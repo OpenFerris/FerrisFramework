@@ -48,14 +48,19 @@ import TreePage from "@/pages/TreePage";
 
 function Toaster() {
   return (
-    <div class="fd-toaster" aria-live="polite" aria-relevant="additions">
+    <div class="ferris-toaster" aria-live="polite" aria-relevant="additions">
       <For each={toasts()}>
         {(toast) => (
-          <div class="fd-toast" data-level={toast.level}>
-            <span class="fd-toast__text">{toast.text}</span>
+          <div
+            class="ferris-toast"
+            data-level={toast.level}
+            data-lifetime={toast.level === "error" ? undefined : "6000"}
+            role={toast.level === "error" ? "alert" : "status"}
+          >
+            <span class="ferris-toast__text">{toast.text}</span>
             <button
               type="button"
-              class="fd-toast__close"
+              class="ferris-toast__close"
               aria-label="Dismiss notification"
               onClick={() => dismissToast(toast.id)}
             >

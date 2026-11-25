@@ -385,8 +385,11 @@ export default function DesktopPage() {
 
         <Show when={failure()}>
           {(message) => (
-            <div class="fd-banner" data-level="error" role="alert">
-              <span>{message()}</span>
+            <div
+              class="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+              role="alert"
+            >
+              <span class="min-w-0 break-words">{message()}</span>
               <Button variant="outline" size="sm" onClick={() => void load()}>
                 {t("views.common.reload")}
               </Button>
@@ -395,8 +398,11 @@ export default function DesktopPage() {
         </Show>
         <Show when={notice()}>
           {(message) => (
-            <div class="fd-banner" data-level="error" role="alert">
-              <span>{message()}</span>
+            <div
+              class="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+              role="alert"
+            >
+              <span class="min-w-0 break-words">{message()}</span>
               <Button variant="outline" size="sm" onClick={() => setNotice(null)}>
                 {t("common.close")}
               </Button>

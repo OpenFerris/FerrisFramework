@@ -26,6 +26,12 @@ import {
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyTitle,
+} from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Icon } from "@/app/icons";
 import { t, tOr } from "@/app/text";
@@ -447,8 +453,11 @@ export function DashboardGrid(props: DashboardGridProps) {
 
       <Show when={failure()}>
         {(message) => (
-          <div class="fd-banner" data-level="error" role="alert">
-            <span>{message()}</span>
+          <div
+            class="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+            role="alert"
+          >
+            <span class="min-w-0 break-words">{message()}</span>
             <Button variant="outline" size="sm" onClick={() => void load()}>
               {t("views.common.retry")}
             </Button>
@@ -457,8 +466,11 @@ export function DashboardGrid(props: DashboardGridProps) {
       </Show>
       <Show when={notice()}>
         {(message) => (
-          <div class="fd-banner" data-level="error" role="alert">
-            <span>{message()}</span>
+          <div
+            class="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+            role="alert"
+          >
+            <span class="min-w-0 break-words">{message()}</span>
             <Button variant="outline" size="sm" onClick={() => setNotice(null)}>
               {t("common.close")}
             </Button>
@@ -479,22 +491,24 @@ export function DashboardGrid(props: DashboardGridProps) {
         <Show
           when={instances().length > 0}
           fallback={
-            <div class="fd-empty flex flex-1 flex-col items-center justify-center gap-2" role="status">
-              <p class="fd-empty__title">
+            <Empty class="flex-1" role="status">
+              <EmptyTitle>
                 {tOr("views.dashboard.empty_title", "No widgets on this board")}
-              </p>
-              <p class="fd-empty__body">
+              </EmptyTitle>
+              <EmptyDescription>
                 {tOr(
                   "views.dashboard.empty_body",
                   "Add one from the widget catalogue while the board is in edit mode.",
                 )}
-              </p>
+              </EmptyDescription>
               <Show when={editable() && editing()}>
-                <Button variant="outline" size="sm" onClick={() => setPaletteOpen(true)}>
-                  {t("views.dashboard.add_widget")}
-                </Button>
+                <EmptyContent>
+                  <Button variant="outline" size="sm" onClick={() => setPaletteOpen(true)}>
+                    {t("views.dashboard.add_widget")}
+                  </Button>
+                </EmptyContent>
               </Show>
-            </div>
+            </Empty>
           }
         >
           <DashboardBoard

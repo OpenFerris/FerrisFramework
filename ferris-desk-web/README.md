@@ -95,8 +95,23 @@ silently.
   (`WebUser`, `DeskLayout`, `SiteSettings`, …). They exist because `ts-rs` only
   covers this repository's DTOs; they are defensive parsers, not business
   logic, and are replaced when the Core types are generated (OpenAPI or ts-rs).
-- `src/styles/components.css` — the `.ferris-*` catalogue ported verbatim; the
-  old `.fd-*` block lives in `legacy-fd.css` until the list/form pages migrate.
+- `src/styles/components.css` — the `.ferris-*` catalogue ported verbatim.
+  There is no scaffold-local stylesheet left: pages use the catalogue or the
+  same Tailwind utilities the Leptos views use.
+
+## Visual parity audit
+
+`node scripts/parity-audit.mjs` measures the claim instead of asserting it:
+
+- `components.css` is compared declaration by declaration against
+  `ferris-web/style/components.css` (comments ignored);
+- the `:root` token names **and values** are compared against
+  `style/tailwind.css`;
+- any `.fd-*` class left in `src/` fails the audit (those were the scaffold's);
+- every `ferris-*` class used must be defined in the catalogue or be a
+  documented hook, and every Leptos route must be present in `App.tsx`.
+
+It exits non-zero on any failure, so CI can gate visual drift.
 
 ## The wasm contract
 

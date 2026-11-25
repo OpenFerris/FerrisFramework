@@ -356,12 +356,15 @@ export default function CalendarPage() {
 
   return (
     <section aria-labelledby="calendar-title" class="flex min-h-full min-w-0 flex-col gap-4">
-      <header class="fd-page__header">
-        <div>
-          <h1 class="fd-page__title" id="calendar-title">
+      <header class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div class="flex min-w-0 flex-col gap-1">
+          <h1
+            class="break-words text-2xl font-semibold tracking-tight text-foreground"
+            id="calendar-title"
+          >
             {title()}
           </h1>
-          <p class="fd-page__subtitle">
+          <p class="max-w-2xl break-words text-sm text-muted-foreground">
             {tOr("views.calendar.title", "Calendar")}
             {" · "}
             {scale() === "month"
@@ -369,12 +372,20 @@ export default function CalendarPage() {
               : tOr("views.calendar.description_week", "Documents per day in one week.")}
           </p>
         </div>
-        <div class="fd-page__actions">
+        <div class="flex min-w-0 flex-wrap items-center gap-2">
           <Show when={doctype() !== "" && meta() !== null}>
-            <A class="fd-button fd-button--md" data-variant="outline" href={listHref()}>
+            <A
+              class="ferris-button ferris-button--outline inline-flex h-9 items-center rounded-md px-4 text-sm"
+              data-variant="outline"
+              href={listHref()}
+            >
               {tOr("desk.breadcrumb.list", "List")}
             </A>
-            <A class="fd-button fd-button--md" data-variant="outline" href={newHref()}>
+            <A
+              class="ferris-button ferris-button--outline inline-flex h-9 items-center rounded-md px-4 text-sm"
+              data-variant="outline"
+              href={newHref()}
+            >
               {tOr("views.common.new", "New")}
             </A>
           </Show>
@@ -403,8 +414,11 @@ export default function CalendarPage() {
 
       <Show when={failure()}>
         {(message) => (
-          <div class="fd-banner" data-level="error" role="alert">
-            <span>{message()}</span>
+          <div
+            class="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+            role="alert"
+          >
+            <span class="min-w-0 break-words">{message()}</span>
             <Button variant="outline" size="sm" onClick={() => void load()}>
               {tOr("views.common.retry", "Retry")}
             </Button>
@@ -414,8 +428,11 @@ export default function CalendarPage() {
 
       <Show when={view()?.error}>
         {(message) => (
-          <div class="fd-banner" data-level="error" role="alert">
-            <span>{message()}</span>
+          <div
+            class="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+            role="alert"
+          >
+            <span class="min-w-0 break-words">{message()}</span>
             <Button
               variant="outline"
               size="sm"

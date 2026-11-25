@@ -146,7 +146,7 @@ export function FormField(props: FormFieldProps) {
     <Show
       when={type() !== "Heading" && type() !== "HTML" && type() !== "Button" && type() !== "Widget"}
       fallback={
-        <div class={`min-w-0${props.wide ? " fd-field--wide" : ""}`}>
+        <div class={`min-w-0${props.wide ? " [grid-column:1/-1]" : ""}`}>
           <Switch>
             <Match when={type() === "Heading"}>
               <HeadingControl {...control()} />
@@ -163,7 +163,7 @@ export function FormField(props: FormFieldProps) {
           </Switch>
           <Show when={props.field.error}>
             {(error) => (
-              <p class="fd-field__error" id={errorId()} role="alert">
+              <p class="text-xs break-words text-destructive" id={errorId()} role="alert">
                 {translate(error())}
               </p>
             )}
@@ -174,7 +174,10 @@ export function FormField(props: FormFieldProps) {
       <Show
         when={type() !== "Table"}
         fallback={
-          <div class="fd-field fd-field--wide min-w-0" role="group">
+          <div
+            class="ferris-field flex min-w-0 flex-col gap-1.5 [grid-column:1/-1]"
+            role="group"
+          >
             <ChildTable
               field={props.field}
               readOnly={props.readOnly}
@@ -187,7 +190,7 @@ export function FormField(props: FormFieldProps) {
         }
       >
         <div
-          class={`fd-field min-w-0${props.wide ? " fd-field--wide" : ""}${props.field.bold ? " fd-field--bold" : ""}`}
+          class={`ferris-field flex min-w-0 flex-col gap-1.5${props.wide ? " [grid-column:1/-1]" : ""}`}
           role="group"
           data-invalid={props.field.error !== null}
           aria-invalid={props.field.error !== null}
@@ -199,40 +202,56 @@ export function FormField(props: FormFieldProps) {
             fallback={
               <>
                 <Show when={caption()}>
-                  <label class="fd-field__label" for={labelable() ? id() : undefined}>
-                    {label()}
+                  <label
+                    class={`ferris-label flex min-w-0 flex-wrap items-center gap-1.5 text-sm${props.field.bold ? " font-semibold" : ""}`}
+                    for={labelable() ? id() : undefined}
+                  >
+                    <span class="min-w-0 break-words">{label()}</span>
                     {requiredMark()}
                   </label>
                 </Show>
                 <FieldControl {...control()} type={type()} />
-                <Show when={description() !== ""}>
-                  <p class="fd-field__hint" id={hintId()}>
-                    {description()}
-                  </p>
-                </Show>
+                <div class="flex min-w-0 flex-col gap-0.5">
+                  <Show when={props.field.error}>
+                    {(error) => (
+                      <p class="text-xs break-words text-destructive" id={errorId()} role="alert">
+                        {translate(error())}
+                      </p>
+                    )}
+                  </Show>
+                  <Show when={description() !== ""}>
+                    <p class="text-xs break-words text-muted-foreground" id={hintId()}>
+                      {description()}
+                    </p>
+                  </Show>
+                </div>
               </>
             }
           >
-            <div class="fd-field__control-row">
+            <div class="flex items-center gap-2">
               <CheckControl {...control()} />
-              <label class="fd-field__label" for={id()}>
-                {label()}
+              <label
+                class={`ferris-label flex min-w-0 flex-wrap items-center gap-1.5 text-sm${props.field.bold ? " font-semibold" : ""}`}
+                for={id()}
+              >
+                <span class="min-w-0 break-words">{label()}</span>
                 {requiredMark()}
               </label>
             </div>
-            <Show when={description() !== ""}>
-              <p class="fd-field__hint" id={hintId()}>
-                {description()}
-              </p>
-            </Show>
-          </Show>
-
-          <Show when={props.field.error}>
-            {(error) => (
-              <p class="fd-field__error" id={errorId()} role="alert">
-                {translate(error())}
-              </p>
-            )}
+            <div class="flex min-w-0 flex-col gap-0.5">
+              <Show when={props.field.error}>
+                {(error) => (
+                  <p class="text-xs break-words text-destructive" id={errorId()} role="alert">
+                    {translate(error())}
+                  </p>
+                )}
+              </Show>
+              <Show when={description() !== ""}>
+                <p class="text-xs break-words text-muted-foreground" id={hintId()}>
+                  {description()}
+                </p>
+              </Show>
+            </div>
           </Show>
         </div>
       </Show>

@@ -244,8 +244,11 @@ export default function DashboardDocPage() {
 
       <Show when={state().kind === "error"}>
         <div class="p-4">
-          <div class="fd-banner" data-level="error" role="alert">
-            <span>{(state() as { message: string }).message}</span>
+          <div
+            class="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+            role="alert"
+          >
+            <span class="min-w-0 break-words">{(state() as { message: string }).message}</span>
             <Button variant="outline" size="sm" onClick={() => void load()}>
               {t("views.common.retry")}
             </Button>

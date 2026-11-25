@@ -17,6 +17,7 @@ import type { Crumb } from "./crumbs";
 import { Icon } from "./icons";
 import { st } from "./text";
 import type { SiteSettings, WebUser } from "./types";
+import { Select } from "@/components/ui/input";
 import { safeHref, userFormRoute, type Workspace } from "@/lib/modules";
 
 export interface TopBarProps {
@@ -350,9 +351,8 @@ export function LanguagePicker() {
       <label class="mb-1 block text-xs font-medium text-muted-foreground" for="desk-language">
         {st("desk.language.label")}
       </label>
-      <select
+      <Select
         id="desk-language"
-        class="fd-select"
         aria-label={st("desk.language.label")}
         value={current()}
         onChange={(event) => {
@@ -379,7 +379,7 @@ export function LanguagePicker() {
             return <option value={code}>{label()}</option>;
           }}
         </For>
-      </select>
+      </Select>
       <Show when={error() !== null}>
         <p class="mt-1 text-xs text-destructive" role="alert">
           {error()}

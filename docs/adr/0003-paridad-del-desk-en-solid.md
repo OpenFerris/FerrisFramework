@@ -158,3 +158,28 @@ Deuda declarada, por orden:
    generación desde OpenAPI cuando el documento se pueda emitir sin servidor.
 6. **Rendimiento**: la build inicial carga todas las páginas; el siguiente
    paso es `lazy()` por ruta con un presupuesto de bundle en CI.
+
+
+## 7. Auditoría visual (M8, 2026-11-25)
+
+`ferris-desk-web/scripts/parity-audit.mjs` es la prueba, no la promesa:
+
+```
+OK   components.css: 631 declarations, identical
+OK   tokens: 46 names and values identical
+OK   .fd-* classes: none left
+OK   ferris-* classes: 80 used, all defined or documented hooks
+OK   routes: 14 Leptos paths covered (+ /desk/:module/:doctype/new)
+```
+
+Lo que se corrigió para llegar ahí: cabeceras de página, banners de feedback,
+estados vacíos, campos (`ferris-field`/`ferris-label` y el orden error→ayuda),
+secciones y grid responsivo 1–4 columnas, pestañas con el primitivo del Desk,
+botones-enlace, `select`, código inline, skip link con utilidades y toasts
+portados de leptoaster. `legacy-fd.css` (800 líneas) se eliminó.
+
+Límites de esta auditoría: compara **CSS, tokens, clases y rutas**, no píxeles.
+No sustituye una captura visual en navegador (no hay navegador headless en el
+contenedor), y no cubre comportamiento con backend real. Las diferencias
+funcionales que quedan (picker de `Link`, mapa, Quill, JsBarcode, widgets de
+plugin) están en §6.

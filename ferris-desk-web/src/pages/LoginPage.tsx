@@ -234,7 +234,7 @@ export default function LoginPage() {
                 <For each={providers()}>
                   {(provider) => (
                     <a
-                      class="fd-button fd-button--md w-full"
+                      class="ferris-button ferris-button--outline inline-flex h-9 w-full items-center justify-center rounded-md px-4 text-sm"
                       data-variant="outline"
                       href={oauthLoginUrl(provider, postLoginTarget(nextParam()))}
                     >

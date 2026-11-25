@@ -299,7 +299,10 @@ export function AppFrame(props: { children?: JSX.Element }): JSX.Element {
 
   const shell = () => (
     <>
-      <a class="fd-skip-link" href="#desk-main">
+      <a
+        class="sr-only focus:not-sr-only focus:absolute focus:left-3 focus:top-3 focus:z-50 focus:rounded-md focus:bg-primary focus:px-4 focus:py-2 focus:text-primary-foreground"
+        href="#desk-main"
+      >
         Skip to content
       </a>
 
@@ -347,10 +350,13 @@ export function AppFrame(props: { children?: JSX.Element }): JSX.Element {
             />
 
             <Show when={session.status() === "offline"}>
-              <div class="fd-banner mx-3 mt-3" data-level="warning" role="status">
+              <div
+                class="mx-3 mt-3 flex items-start gap-2 rounded-lg border border-warning/50 bg-warning/10 px-3 py-2 text-sm text-foreground"
+                role="status"
+              >
                 <span class="font-medium">{st("components.form.field.server_unavailable")}</span>
                 <Show when={session.error() !== null}>
-                  <span class="fd-banner__detail">{session.error()}</span>
+                  <span class="min-w-0 break-words">{session.error()}</span>
                 </Show>
                 <button
                   type="button"
@@ -363,11 +369,11 @@ export function AppFrame(props: { children?: JSX.Element }): JSX.Element {
             </Show>
 
             <Show when={session.site().announcement.trim() !== ""}>
-              <div class="fd-banner mx-3 mt-3" role="note">
-                <span>{session.site().announcement}</span>
+              <div class="flex items-center gap-3 border-b bg-muted px-4 py-2 text-sm" role="note">
+                <span class="min-w-0 flex-1 truncate">{session.site().announcement}</span>
                 <Show when={helpLink() !== null}>
                   <a
-                    class="ml-auto text-sm font-medium underline underline-offset-2"
+                    class="shrink-0 underline"
                     href={helpLink() ?? "#"}
                     target="_blank"
                     rel="noopener noreferrer"

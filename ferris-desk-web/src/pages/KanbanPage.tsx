@@ -307,12 +307,15 @@ export default function KanbanPage() {
 
   return (
     <section aria-labelledby="kanban-title" class="flex min-h-full min-w-0 flex-col gap-4">
-      <header class="fd-page__header">
-        <div>
-          <h1 class="fd-page__title" id="kanban-title">
+      <header class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div class="flex min-w-0 flex-col gap-1">
+          <h1
+            class="break-words text-2xl font-semibold tracking-tight text-foreground"
+            id="kanban-title"
+          >
             {title()}
           </h1>
-          <p class="fd-page__subtitle">
+          <p class="max-w-2xl break-words text-sm text-muted-foreground">
             {module()} · {tOr("desk.breadcrumb.kanban", "Kanban")}
             <Show when={meta()}>
               {(current) => (
@@ -334,7 +337,7 @@ export default function KanbanPage() {
             </Show>
           </p>
         </div>
-        <div class="fd-page__actions">
+        <div class="flex min-w-0 flex-wrap items-center gap-2">
           <Show when={choices().length > 1}>
             <div class="w-48">
               <Select
@@ -351,10 +354,18 @@ export default function KanbanPage() {
             </div>
           </Show>
           <Show when={meta() !== null || routeModule() !== ""}>
-            <A class="fd-button fd-button--md" data-variant="outline" href={listHref()}>
+            <A
+              class="ferris-button ferris-button--outline inline-flex h-9 items-center rounded-md px-4 text-sm"
+              data-variant="outline"
+              href={listHref()}
+            >
               {tOr("desk.breadcrumb.list", "List")}
             </A>
-            <A class="fd-button fd-button--md" data-variant="outline" href={newHref()}>
+            <A
+              class="ferris-button ferris-button--outline inline-flex h-9 items-center rounded-md px-4 text-sm"
+              data-variant="outline"
+              href={newHref()}
+            >
               {tOr("views.common.new", "New")}
             </A>
           </Show>
@@ -368,8 +379,11 @@ export default function KanbanPage() {
 
       <Show when={failure()}>
         {(message) => (
-          <div class="fd-banner" data-level="error" role="alert">
-            <span>{message()}</span>
+          <div
+            class="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+            role="alert"
+          >
+            <span class="min-w-0 break-words">{message()}</span>
             <Button variant="outline" size="sm" onClick={() => void load()}>
               {tOr("views.common.retry", "Retry")}
             </Button>
@@ -379,8 +393,11 @@ export default function KanbanPage() {
 
       <Show when={view()?.error}>
         {(message) => (
-          <div class="fd-banner" data-level="error" role="alert">
-            <span>{message()}</span>
+          <div
+            class="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+            role="alert"
+          >
+            <span class="min-w-0 break-words">{message()}</span>
             <Button variant="outline" size="sm" onClick={() => void reload()}>
               {tOr("views.common.retry", "Retry")}
             </Button>

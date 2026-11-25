@@ -52,6 +52,7 @@ import { LayoutEditor } from "@/components/form/LayoutEditor";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   apiGet,
   apiRequest,
@@ -105,7 +106,6 @@ export default function FormPage() {
   const [missing, setMissing] = createSignal<WasmFailure | null>(null);
   const [activeTab, setActiveTab] = createSignal<string | null>(null);
   const [sidebarOpen, setSidebarOpen] = createSignal(isDesktop());
-  const [narrow, setNarrow] = createSignal(isNarrowScreen());
   const [childMeta, setChildMeta] = createSignal<Record<string, unknown | null>>({});
   const [deleteOpen, setDeleteOpen] = createSignal(false);
   const [renameOpen, setRenameOpen] = createSignal(false);
@@ -606,15 +606,9 @@ export default function FormPage() {
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("beforeunload", onUnload);
 
-    const query = window.matchMedia("(max-width: 767px)");
-    const onNarrow = () => setNarrow(query.matches);
-    onNarrow();
-    query.addEventListener("change", onNarrow);
-
     onCleanup(() => {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("beforeunload", onUnload);
-      query.removeEventListener("change", onNarrow);
     });
   });
 
@@ -724,23 +718,6 @@ export default function FormPage() {
     projectSections(sections(), view()?.fields ?? [], isVisible),
   );
 
-  const tabValueId = (value: string) =>
-    `form-tab-${value === "" ? "general" : value.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
-
-  const moveTab = (offset: number) => {
-    const values = (view()?.tabs ?? []).map(([value]) => value);
-    if (values.length === 0) {
-      return;
-    }
-    const current = values.indexOf(active());
-    const next = values[(current + offset + values.length) % values.length];
-    if (next === undefined) {
-      return;
-    }
-    setActiveTab(next);
-    document.getElementById(tabValueId(next))?.focus();
-  };
-
   const tagsValue = () =>
     view()?.fields.find((field) => field.fieldname === "tags")?.value.text ?? "";
 
@@ -773,8 +750,11 @@ export default function FormPage() {
 
       <Show when={failure()}>
         {(message) => (
-          <div class="fd-banner" data-level="error" role="alert">
-            <span>{message()}</span>
+          <div
+            class="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+            role="alert"
+          >
+            <span class="min-w-0 break-words">{message()}</span>
             <Button variant="outline" size="sm" onClick={() => void load()}>
               Retry
             </Button>
@@ -826,10 +806,13 @@ export default function FormPage() {
             <div class="mt-3 flex flex-col gap-3">
               <Show when={current().error}>
                 {(message) => (
-                  <div class="fd-banner" data-level="error" role="alert">
-                    <span>{translate(message())}</span>
+                  <div
+                    class="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+                    role="alert"
+                  >
+                    <span class="min-w-0 break-words">{translate(message())}</span>
                     <Show when={current().error_detail}>
-                      {(detail) => <span class="fd-banner__detail">{detail()}</span>}
+                      {(detail) => <span class="min-w-0 break-words">{detail()}</span>}
                     </Show>
                   </div>
                 )}
@@ -837,23 +820,31 @@ export default function FormPage() {
 
               <Show when={current().notice}>
                 {(message) => (
-                  <div class="fd-banner" data-level="success" role="status">
-                    {translate(message())}
+                  <div
+                    class="flex items-start gap-2 rounded-lg border border-success/40 bg-success/10 px-3 py-2 text-sm text-success"
+                    role="status"
+                  >
+                    <span class="min-w-0 break-words">{translate(message())}</span>
                   </div>
                 )}
               </Show>
 
               <Show when={current().docstatus !== 0}>
-                <div class="fd-banner" data-level="warning" role="status">
-                  {current().docstatus === 1
-                    ? "This document is submitted: its fields are read-only. Use Amend to create a draft."
-                    : "This document is cancelled: its fields are read-only. Use Amend to create a draft."}
+                <div
+                  class="flex items-start gap-2 rounded-lg border border-warning/50 bg-warning/10 px-3 py-2 text-sm text-foreground"
+                  role="status"
+                >
+                  <span class="min-w-0 break-words">
+                    {current().docstatus === 1
+                      ? "This document is submitted: its fields are read-only. Use Amend to create a draft."
+                      : "This document is cancelled: its fields are read-only. Use Amend to create a draft."}
+                  </span>
                 </div>
               </Show>
             </div>
 
             <form
-              class="fd-form mt-3"
+              class="mt-3"
               onSubmit={(event) => {
                 event.preventDefault();
                 if (
@@ -866,77 +857,39 @@ export default function FormPage() {
             >
               <div class="flex flex-col gap-6 lg:flex-row lg:items-start">
                 <div class="min-w-0 flex-1">
-                  <Show when={current().tabs.length > 1}>
-                    <div
-                      class="fd-tabs"
-                      role="tablist"
-                      aria-label="Form tabs"
-                      onKeyDown={(event) => {
-                        if (event.key === "ArrowRight" || event.key === "ArrowDown") {
-                          event.preventDefault();
-                          moveTab(1);
-                        } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
-                          event.preventDefault();
-                          moveTab(-1);
-                        } else if (event.key === "Home") {
-                          event.preventDefault();
-                          setActiveTab(current().tabs[0]?.[0] ?? "");
-                        } else if (event.key === "End") {
-                          event.preventDefault();
-                          setActiveTab(current().tabs[current().tabs.length - 1]?.[0] ?? "");
-                        }
-                      }}
-                    >
-                      <Index each={current().tabs}>
-                        {(tab) => {
-                          const value = () => tab()[0];
-                          return (
-                            <button
-                              type="button"
-                              role="tab"
-                              id={tabValueId(value())}
-                              class="fd-tabs__tab"
-                              aria-selected={active() === value()}
-                              aria-controls="form-tabpanel"
-                              tabindex={active() === value() ? 0 : -1}
-                              onClick={() => setActiveTab(value())}
-                            >
-                              {tab()[1] === "" ? "General" : tab()[1]}
-                            </button>
-                          );
-                        }}
-                      </Index>
-                    </div>
-                  </Show>
-
-                  <div
-                    role="tabpanel"
-                    id="form-tabpanel"
-                    aria-labelledby={
-                      current().tabs.length > 1 ? tabValueId(active()) : undefined
-                    }
-                    aria-label={current().tabs.length > 1 ? undefined : `${doctype()} fields`}
+                  <Tabs
+                    id="form-tabs"
+                    value={active()}
+                    onValueChange={setActiveTab}
+                    class="w-full"
                   >
+                    <Show when={current().tabs.length > 1}>
+                      <TabsList variant="line" class="w-full justify-start overflow-x-auto">
+                        <Index each={current().tabs}>
+                          {(tab) => (
+                            <TabsTrigger value={tab()[0]}>
+                              {tab()[1] === "" ? "General" : tab()[1]}
+                            </TabsTrigger>
+                          )}
+                        </Index>
+                      </TabsList>
+                    </Show>
+
+                    <TabsContent value={active()}>
                     <Index each={projected()}>
                       {(entry) => {
                         const section = () => entry().section;
                         return (
                           <section
-                            class="fd-section"
+                            class="min-w-0 border-b py-4 last:border-b-0"
                             aria-label={section().heading === "" ? "General" : section().heading}
                           >
                             <Show when={section().heading !== ""}>
-                              <h2 class="fd-section__heading">{section().heading}</h2>
+                              <h3 class="mb-3 break-words text-sm font-semibold">
+                                {section().heading}
+                              </h3>
                             </Show>
-                            <div
-                              class="fd-section__grid"
-                              style={{
-                                // A phone always reads as one column: two
-                                // fields side by side below 768px is a
-                                // two-character input, not a form.
-                                "grid-template-columns": `repeat(${narrow() ? 1 : Math.max(1, section().cols)}, minmax(0, 1fr))`,
-                              }}
-                            >
+                            <div class={sectionGridClass(section().cols)}>
                               <Index each={entry().entries}>
                                 {(item) => {
                                   const field = () => item().field;
@@ -973,7 +926,8 @@ export default function FormPage() {
                         </EmptyDescription>
                       </Empty>
                     </Show>
-                  </div>
+                    </TabsContent>
+                  </Tabs>
                 </div>
 
                 <FormSidebar
@@ -1034,17 +988,29 @@ function FormSkeleton(props: { failure: string | null; missing: WasmFailure | nu
   );
 }
 
+/**
+ * The section grid of `layout.rs` (`FormSectionView`): one column on a phone,
+ * the declared count from `md` up. The four strings are literal because
+ * Tailwind only emits classes it can see in the source.
+ */
+function sectionGridClass(cols: number): string {
+  const count = Math.max(1, cols);
+  if (count === 1) {
+    return "grid grid-cols-1 gap-4";
+  }
+  if (count === 2) {
+    return "grid grid-cols-1 gap-4 md:grid-cols-2";
+  }
+  if (count === 3) {
+    return "grid grid-cols-1 gap-4 md:grid-cols-3";
+  }
+  return "grid grid-cols-1 gap-4 md:grid-cols-4";
+}
+
 function isDesktop(): boolean {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
     return true;
   }
   return window.matchMedia("(min-width: 1024px)").matches;
-}
-
-function isNarrowScreen(): boolean {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
-    return false;
-  }
-  return window.matchMedia("(max-width: 767px)").matches;
 }
 

@@ -19,31 +19,34 @@ export interface MissingArtifactProps {
 export function MissingArtifact(props: MissingArtifactProps) {
   const feature = () => props.failure.feature;
   return (
-    <div class="fd-banner" data-level="warning" role="alert">
-      <div>
-        <p class="fd-empty__title">The {feature()} engine is not built yet</p>
-        <p class="fd-empty__body">
+    <div
+      class="flex items-start gap-2 rounded-lg border border-warning/50 bg-warning/10 px-3 py-2 text-sm text-foreground"
+      role="alert"
+    >
+      <div class="min-w-0 break-words">
+        <p class="text-lg font-semibold leading-none">The {feature()} engine is not built yet</p>
+        <p class="text-sm text-muted-foreground">
           <code>{props.failure.url}</code> could not be loaded, so this page cannot
           open the wasm handle. Build the artifact and reload. Both commands run
           inside the project container, from the repository root:
         </p>
         <For each={artifactInstructions(feature())}>
-          {(command) => <code class="fd-code">{command}</code>}
+          {(command) => <code class="rounded bg-muted px-1 py-0.5 font-mono text-xs">{command}</code>}
         </For>
         <Show when={props.failure.reason === "init"}>
-          <p class="fd-empty__body">
+          <p class="text-sm text-muted-foreground">
             The module was served but failed to initialize:{" "}
-            <span class="fd-banner__detail">{props.failure.detail}</span>
+            <span class="min-w-0 break-words">{props.failure.detail}</span>
           </p>
         </Show>
         <Show when={props.failure.reason === "missing"}>
-          <p class="fd-empty__body">
+          <p class="text-sm text-muted-foreground">
             The dev server serves <code>../pkg/</code> at <code>/pkg/</code>; the
             production build copies it into <code>dist/pkg/</code>. If the files
             exist, check the artifact name matches <code>desk_{feature()}.js</code>.
           </p>
         </Show>
-        <div class="fd-page__actions">
+        <div class="flex min-w-0 flex-wrap items-center gap-2">
           <Button variant="outline" onClick={() => window.location.reload()}>
             Reload after building
           </Button>
