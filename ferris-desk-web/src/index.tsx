@@ -8,8 +8,10 @@ import { render } from "solid-js/web";
 import App from "./App";
 import "./styles/app.css";
 
-// Apply the stored/OS theme before the first paint. The shell owns the toggle;
-// this only avoids a light flash for dark-mode users on a cold load.
+// Apply the stored/OS theme before the first paint. `ThemeProvider` owns the
+// palette and the picker; this only avoids a flash for a dark-mode user and
+// keeps the storage key (`ferris.theme`) and the `data-theme` attribute the
+// same as the Leptos Desk.
 const THEME_KEY = "ferris.theme";
 const storedTheme = (() => {
   try {
@@ -25,7 +27,7 @@ const theme = storedTheme === "light" || storedTheme === "dark"
     ? "dark"
     : "light";
 document.documentElement.dataset.theme = theme;
-document.documentElement.classList.toggle("dark", theme === "dark");
+document.documentElement.style.colorScheme = theme === "dark" ? "dark" : "light";
 
 const root = document.getElementById("root");
 if (root === null) {

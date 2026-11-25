@@ -1,5 +1,6 @@
 /**
- * Low-level table pieces for the virtualized list.
+ * Low-level table pieces for the virtualized list — the Solid twin of the
+ * parts in `ferris_web_ui::components::ui::table`.
  *
  * The list uses ARIA roles on native `<div>`s instead of a real `<table>`
  * because `@tanstack/solid-virtual` positions rows absolutely; absolutely
@@ -7,6 +8,11 @@
  * (`table`, `rowgroup`, `row`, `columnheader`, `cell`) keep the semantics and
  * the keyboard/screen-reader behaviour of a table without pretending the DOM is
  * something it is not.
+ *
+ * Colour stays in `components.css` (`.ferris-table`, `__row:hover`,
+ * `__head`, `__footer`, …); the geometry grid lives in `app.css` next to the
+ * catalog for the same reason: an absolutely positioned row has to share the
+ * column template with its header.
  *
  * Header cells own the sort affordance: a `<button>` inside a `columnheader`,
  * with `aria-sort` on the header itself.
@@ -20,9 +26,9 @@ export type AriaSort = "ascending" | "descending" | "none";
 export interface TableProps extends JSX.HTMLAttributes<HTMLDivElement> {}
 
 export function Table(props: TableProps) {
-  const [local, rest] = splitProps(props, ["class", "children"]);
+  const [local, rest] = splitProps(props, ["class", "children", "role"]);
   return (
-    <div {...rest} role="table" class={clsx("fd-table", local.class)}>
+    <div {...rest} role={local.role ?? "table"} class={clsx("ferris-table", local.class)}>
       {local.children}
     </div>
   );
@@ -36,7 +42,7 @@ export interface TableViewportProps extends JSX.HTMLAttributes<HTMLDivElement> {
 export function TableViewport(props: TableViewportProps) {
   const [local, rest] = splitProps(props, ["class", "children", "elementRef"]);
   return (
-    <div {...rest} ref={local.elementRef} class={clsx("fd-table__viewport", local.class)}>
+    <div {...rest} ref={local.elementRef} class={clsx("ferris-table__viewport", local.class)}>
       {local.children}
     </div>
   );
@@ -74,9 +80,9 @@ export function TableRow(props: TableRowProps) {
       role="row"
       aria-selected={local.selected}
       class={clsx(
-        "fd-table__row",
-        local.head && "fd-table__row--head",
-        local.virtual && "fd-table__row--virtual",
+        "ferris-table__row",
+        local.head && "ferris-table__row--head",
+        local.virtual && "ferris-table__row--virtual",
         local.class,
       )}
       style={style()}
@@ -99,15 +105,15 @@ export function TableHeaderCell(props: TableHeaderCellProps) {
       {...rest}
       role="columnheader"
       aria-sort={local.sort ?? "none"}
-      class={clsx("fd-table__cell", local.class)}
+      class={clsx("ferris-table__cell", local.class)}
     >
       <Show
         when={local.onSort !== undefined}
         fallback={<span>{local.children}</span>}
       >
-        <button type="button" class="fd-table__sort" onClick={() => local.onSort?.()}>
+        <button type="button" class="ferris-table__sort" onClick={() => local.onSort?.()}>
           <span>{local.children}</span>
-          <span class="fd-table__sort-indicator" aria-hidden="true">
+          <span class="ferris-table__sort-indicator" aria-hidden="true">
             {local.sort === "ascending" ? "▲" : local.sort === "descending" ? "▼" : "↕"}
           </span>
         </button>
@@ -121,7 +127,7 @@ export interface TableCellProps extends JSX.HTMLAttributes<HTMLDivElement> {}
 export function TableCell(props: TableCellProps) {
   const [local, rest] = splitProps(props, ["class", "children"]);
   return (
-    <div {...rest} role="cell" class={clsx("fd-table__cell", local.class)}>
+    <div {...rest} role="cell" class={clsx("ferris-table__cell", local.class)}>
       {local.children}
     </div>
   );
@@ -142,7 +148,12 @@ export function TableBody(props: TableBodyProps) {
     return { ...local.style, height };
   };
   return (
-    <div {...rest} role="rowgroup" class={clsx("fd-table__body", local.class)} style={style()}>
+    <div
+      {...rest}
+      role="rowgroup"
+      class={clsx("ferris-table__body", local.class)}
+      style={style()}
+    >
       {local.children}
     </div>
   );
@@ -153,7 +164,7 @@ export interface TableFooterProps extends JSX.HTMLAttributes<HTMLDivElement> {}
 export function TableFooter(props: TableFooterProps) {
   const [local, rest] = splitProps(props, ["class", "children"]);
   return (
-    <div {...rest} class={clsx("fd-table__footer", local.class)}>
+    <div {...rest} class={clsx("ferris-table__footer", local.class)}>
       {local.children}
     </div>
   );

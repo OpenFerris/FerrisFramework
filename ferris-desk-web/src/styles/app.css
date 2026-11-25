@@ -1,17 +1,43 @@
 @import "tailwindcss";
 @import "./tokens.css";
+/* The `.ferris-*` catalog, ported verbatim from `ferris-web/style/components.css`.
+   Every colour, radius and shadow decision for a component lives there. */
+@import "./components.css";
+/* Temporary bridge for the views/shell files that still emit `.fd-*`. See the
+   header of `legacy-fd.css`; delete both the file and this import once the last
+   call site has moved to the `.ferris-*` catalog. */
+@import "./legacy-fd.css";
+
+/* Tailwind has to scan the Solid sources: without this every conditional
+   utility used only in a TSX expression (`data-[state=open]:opacity-100`, …)
+   would be missing from the build. */
+@source "../";
 
 /*
-  The Desk shell's component layer.
+  Base layer + the little structure the `.ferris-*` catalog does not own.
 
-  Tailwind is used for layout utilities only (`flex`, `gap-2`, `py-3`, …). Every
-  colour, radius and shadow lives here and reads a semantic token, so a theme
-  that repaints `:root` rethemes the app without touching a component. There is
-  no `dark:` variant: light and dark are the same class reading a different
-  token value.
+  The split is the Desk's (ADR 0003 §1.3): `components.css` carries colour,
+  radius and shadow for a component; layout, size and motion are Tailwind
+  utilities in the markup (or, for the few pieces that a shared geometry grid
+  depends on, plain rules here). No `dark:` variant exists: light and dark are
+  the same class reading a different token value from `tokens.css`.
 */
 
 @layer base {
+  /* Borders and focus outlines default to tokens, so a control that forgets a
+     colour still follows the theme instead of the browser's palette. */
+  * {
+    @apply border-border outline-ring/50;
+  }
+
+  /* The rail, the list body, the form sidebar and every overlay scroll their
+     own content; the platform default painted a light, arrowed bar inside the
+     dark theme. Thin, token-coloured, transparent track. */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+  }
+
   html,
   body,
   #root {
@@ -20,8 +46,7 @@
 
   body {
     margin: 0;
-    background-color: var(--background);
-    color: var(--foreground);
+    @apply bg-background text-foreground;
     font-family:
       ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial,
       "Noto Sans", sans-serif;
@@ -29,519 +54,113 @@
     -webkit-font-smoothing: antialiased;
   }
 
+  ::selection {
+    background-color: var(--accent);
+    color: var(--accent-foreground);
+  }
+
+  /* A visible ring for anything the component layer does not style itself.
+     Every primitive that paints its own focus ring (`.ferris-button`,
+     `.ferris-input`, `.ferris-switch`, …) carries `outline-none`, and the
+     utilities layer wins the cascade, so this is the fallback rather than a
+     second ring. */
   :focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: 2px;
   }
 
-  ::selection {
-    background-color: var(--accent);
-    color: var(--accent-foreground);
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+
+  dialog {
+    margin: auto;
   }
 }
 
 @layer components {
-  .fd-visually-hidden {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    padding: 0;
-    margin: -1px;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
-    white-space: nowrap;
-    border: 0;
-  }
-
-  .fd-skip-link {
-    position: absolute;
-    top: -100%;
-    left: 0.75rem;
-    z-index: 100;
-    padding: 0.5rem 0.75rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    background-color: var(--popover);
-    color: var(--popover-foreground);
-  }
-  .fd-skip-link:focus-visible {
-    top: 0.75rem;
-  }
-
-  /* ---------------------------------------------------------------- shell */
-
-  .fd-app {
-    min-height: 100%;
-    display: flex;
-    flex-direction: column;
-    background-color: var(--background);
-    color: var(--foreground);
-  }
-
-  .fd-header {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-    padding: 0.5rem 1rem;
-    border-bottom: 1px solid var(--border);
-    background-color: var(--card);
-    color: var(--card-foreground);
-  }
-
-  .fd-header__brand {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.5rem;
-    font-weight: 600;
-    letter-spacing: -0.01em;
-    color: inherit;
-    text-decoration: none;
-  }
-
-  .fd-header__brand:hover {
-    color: var(--primary);
-  }
-
-  .fd-header__spacer {
-    flex: 1;
-  }
-
-  .fd-header__context {
-    color: var(--muted-foreground);
-    font-size: 0.875rem;
-  }
-
-  .fd-main {
-    flex: 1;
-    width: 100%;
-    max-width: 90rem;
-    margin: 0 auto;
-    padding: 1rem;
-  }
-
-  .fd-page__header {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.75rem;
-    margin-bottom: 1rem;
-  }
-
-  .fd-page__title {
-    margin: 0;
-    font-size: 1.375rem;
-    font-weight: 650;
-    letter-spacing: -0.015em;
-  }
-
-  .fd-page__subtitle {
-    margin: 0;
-    color: var(--muted-foreground);
-    font-size: 0.875rem;
-  }
-
-  .fd-page__actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-    margin-left: auto;
-  }
-
-  /* --------------------------------------------------------------- button */
-
-  .fd-button {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 0.375rem;
-    border: 1px solid transparent;
-    border-radius: var(--radius-md);
-    font: inherit;
-    font-weight: 550;
-    line-height: 1;
-    white-space: nowrap;
-    cursor: pointer;
-    text-decoration: none;
-    transition:
-      background-color 120ms ease,
-      border-color 120ms ease,
-      color 120ms ease,
-      box-shadow 120ms ease;
-  }
-
-  .fd-button:disabled,
-  .fd-button[aria-disabled="true"] {
-    cursor: not-allowed;
-    opacity: 0.55;
-  }
-
-  .fd-button--sm {
-    height: 1.875rem;
-    padding: 0 0.625rem;
-    font-size: 0.8125rem;
-  }
-
-  .fd-button--md {
-    height: 2.25rem;
-    padding: 0 0.875rem;
-    font-size: 0.875rem;
-  }
-
-  .fd-button--icon {
-    width: 2.25rem;
-    height: 2.25rem;
-    padding: 0;
-  }
-
-  .fd-button[data-variant="default"] {
-    background-color: var(--primary);
-    color: var(--primary-foreground);
-  }
-  .fd-button[data-variant="default"]:hover:not(:disabled) {
-    background-color: color-mix(in oklab, var(--primary) 88%, transparent);
-  }
-
-  .fd-button[data-variant="secondary"] {
-    background-color: var(--secondary);
-    color: var(--secondary-foreground);
-  }
-  .fd-button[data-variant="secondary"]:hover:not(:disabled) {
-    background-color: color-mix(in oklab, var(--secondary) 78%, var(--foreground));
-  }
-
-  .fd-button[data-variant="outline"] {
-    background-color: var(--background);
-    border-color: var(--input);
-    color: var(--foreground);
-  }
-  .fd-button[data-variant="outline"]:hover:not(:disabled) {
-    background-color: var(--accent);
-    color: var(--accent-foreground);
-  }
-
-  .fd-button[data-variant="ghost"] {
-    background-color: transparent;
-    color: inherit;
-  }
-  .fd-button[data-variant="ghost"]:hover:not(:disabled) {
-    background-color: var(--accent);
-    color: var(--accent-foreground);
-  }
-
-  .fd-button[data-variant="destructive"] {
-    background-color: var(--destructive);
-    color: var(--destructive-foreground);
-  }
-  .fd-button[data-variant="destructive"]:hover:not(:disabled) {
-    background-color: color-mix(in oklab, var(--destructive) 88%, transparent);
-  }
-
-  .fd-button[data-variant="link"] {
-    background-color: transparent;
-    color: var(--primary);
-    text-decoration: underline;
-    text-underline-offset: 0.2em;
-  }
-
-  /* ---------------------------------------------------------------- input */
-
-  .fd-input,
-  .fd-select,
-  .fd-textarea {
-    width: 100%;
-    border: 1px solid var(--input);
-    border-radius: var(--radius-md);
-    background-color: var(--background);
-    color: var(--foreground);
-    font: inherit;
-    font-size: 0.875rem;
-    padding: 0.4375rem 0.625rem;
-    transition:
-      border-color 120ms ease,
-      box-shadow 120ms ease;
-  }
-
-  .fd-input,
-  .fd-select {
-    height: 2.25rem;
-  }
-
-  .fd-textarea {
-    min-height: 5.5rem;
-    resize: vertical;
-    font-family:
-      ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
-  }
-
-  .fd-textarea--code {
-    font-family:
-      ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
-    font-size: 0.8125rem;
-    tab-size: 2;
-  }
-
-  .fd-input:focus-visible,
-  .fd-select:focus-visible,
-  .fd-textarea:focus-visible {
-    outline: none;
-    border-color: var(--ring);
-    box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 40%, transparent);
-  }
-
-  .fd-input[aria-invalid="true"],
-  .fd-select[aria-invalid="true"],
-  .fd-textarea[aria-invalid="true"] {
-    border-color: var(--destructive);
-    box-shadow: 0 0 0 3px color-mix(in oklab, var(--destructive) 18%, transparent);
-  }
-
-  .fd-input[readonly],
-  .fd-textarea[readonly],
-  .fd-select:disabled {
-    background-color: var(--muted);
-    color: var(--muted-foreground);
-  }
-
-  .fd-checkbox {
-    width: 1rem;
-    height: 1rem;
-    accent-color: var(--primary);
-    cursor: pointer;
-  }
-
-  .fd-checkbox:disabled {
-    cursor: not-allowed;
-  }
-
-  /* ---------------------------------------------------------------- badge */
-
-  .fd-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.25rem;
-    border: 1px solid transparent;
-    border-radius: 999px;
-    padding: 0.125rem 0.5rem;
-    font-size: 0.75rem;
-    font-weight: 600;
-    line-height: 1.25rem;
-    white-space: nowrap;
-  }
-
-  .fd-badge[data-variant="default"] {
-    background-color: var(--primary);
-    color: var(--primary-foreground);
-  }
-  .fd-badge[data-variant="secondary"] {
-    background-color: var(--secondary);
-    color: var(--secondary-foreground);
-  }
-  .fd-badge[data-variant="outline"] {
-    border-color: var(--border);
-    color: var(--foreground);
-  }
-  .fd-badge[data-variant="success"] {
-    background-color: color-mix(in oklab, var(--success) 22%, var(--background));
-    color: var(--success);
-  }
-  .fd-badge[data-variant="warning"] {
-    background-color: color-mix(in oklab, var(--warning) 24%, var(--background));
-    color: var(--warning-foreground);
-  }
-  .fd-badge[data-variant="destructive"] {
-    background-color: color-mix(in oklab, var(--destructive) 18%, var(--background));
-    color: var(--destructive);
-  }
-
-  /* ---------------------------------------------------------------- field */
-
-  .fd-form {
-    display: grid;
-    gap: 1rem;
-  }
-
-  .fd-field {
-    display: grid;
-    gap: 0.375rem;
-    min-width: 0;
-  }
-
-  .fd-field--wide {
-    grid-column: 1 / -1;
-  }
-
-  .fd-field__label {
-    display: inline-flex;
-    align-items: baseline;
-    gap: 0.25rem;
-    font-size: 0.8125rem;
-    font-weight: 600;
-    color: var(--foreground);
-  }
-
-  .fd-field--bold .fd-field__label {
-    font-weight: 750;
-  }
-
-  .fd-field__required {
-    color: var(--destructive);
-  }
-
-  .fd-field__hint {
-    margin: 0;
-    font-size: 0.75rem;
-    color: var(--muted-foreground);
-  }
-
-  .fd-field__error {
-    margin: 0;
-    font-size: 0.75rem;
-    font-weight: 550;
-    color: var(--destructive);
-  }
-
-  .fd-field__control-row {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-  }
-
-  /* ---------------------------------------------------------------- tabs */
-
-  .fd-tabs {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.25rem;
-    margin-bottom: 1rem;
-    border-bottom: 1px solid var(--border);
-  }
-
-  .fd-tabs__tab {
-    border: 0;
-    border-bottom: 2px solid transparent;
-    margin-bottom: -1px;
-    padding: 0.5rem 0.75rem;
-    background: transparent;
-    color: var(--muted-foreground);
-    font: inherit;
-    font-size: 0.875rem;
-    font-weight: 550;
-    cursor: pointer;
-  }
-
-  .fd-tabs__tab:hover {
-    color: var(--foreground);
-  }
-
-  .fd-tabs__tab[aria-selected="true"] {
-    color: var(--primary);
-    border-bottom-color: var(--primary);
-  }
-
-  /* ------------------------------------------------------------- section */
-
-  .fd-section {
-    margin-bottom: 1.25rem;
-    padding: 1rem;
+  /* ------------------------------------------------------------------ *
+   * Virtualized table geometry.
+   *
+   * A `tab<DocType>` list renders tens of thousands of rows through
+   * `@tanstack/solid-virtual`, which positions rows absolutely; an absolutely
+   * positioned `<tr>` breaks column alignment in every engine, so the list
+   * uses roles on native `<div>`s. That geometry is structure, not colour: the
+   * colour of every part stays in `components.css` (`.ferris-table__row:hover`,
+   * `.ferris-table__head`, …).
+   * ------------------------------------------------------------------ */
+  .ferris-table {
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
     background-color: var(--card);
-    color: var(--card-foreground);
-  }
-
-  .fd-section__heading {
-    margin: 0 0 0.75rem;
-    font-size: 0.9375rem;
-    font-weight: 650;
-  }
-
-  .fd-section__grid {
-    display: grid;
-    gap: 0.875rem 1rem;
-    grid-template-columns: repeat(var(--fd-section-cols, 2), minmax(0, 1fr));
-  }
-
-  /* --------------------------------------------------------------- table */
-
-  .fd-table {
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    background-color: var(--card);
-    color: var(--card-foreground);
     overflow: hidden;
   }
 
-  .fd-table__viewport {
+  .ferris-table__viewport {
     max-height: 68vh;
     overflow: auto;
     position: relative;
   }
 
-  .fd-table__head {
+  .ferris-table__head {
     position: sticky;
     top: 0;
     z-index: 2;
-    background-color: var(--card);
     border-bottom: 1px solid var(--border);
+    background-color: var(--card);
   }
 
-  .fd-table__row {
+  .ferris-table__row {
     display: grid;
     align-items: center;
     gap: 0.75rem;
+    min-height: 2.75rem;
     padding: 0 0.875rem;
     border-bottom: 1px solid var(--border);
-    min-height: 2.75rem;
   }
-
-  .fd-table__row:last-child {
+  .ferris-table__row:last-child {
     border-bottom: 0;
   }
-
-  .fd-table__row--head {
+  .ferris-table__row--head {
     min-height: 2.5rem;
     font-size: 0.75rem;
     font-weight: 650;
-    text-transform: uppercase;
     letter-spacing: 0.03em;
-    color: var(--muted-foreground);
+    text-transform: uppercase;
   }
-
-  .fd-table__row--virtual {
+  .ferris-table__row--virtual {
     position: absolute;
     inset-inline: 0;
     top: 0;
     background-color: var(--card);
     will-change: transform;
   }
-
-  .fd-table__row--virtual:hover {
-    background-color: var(--muted);
-  }
-
-  .fd-table__row[aria-selected="true"] {
+  /* Row selection is `aria-selected`, which is also what a screen reader
+     announces; `data-state="selected"` (the catalog's generic state) is
+     painted in `components.css` for callers that use it. */
+  .ferris-table__row[aria-selected="true"] {
     background-color: color-mix(in oklab, var(--accent) 70%, var(--card));
   }
 
-  .fd-table__body {
+  .ferris-table__body {
     position: relative;
   }
 
-  .fd-table__cell {
+  .ferris-table__cell {
     min-width: 0;
     overflow: hidden;
+    font-size: 0.875rem;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 0.875rem;
   }
-
-  .fd-table__cell--select {
+  .ferris-table__cell--select {
     display: flex;
     align-items: center;
     justify-content: center;
   }
 
-  .fd-table__sort {
+  .ferris-table__sort {
     display: inline-flex;
     align-items: center;
     gap: 0.25rem;
@@ -550,32 +169,30 @@
     background: transparent;
     color: inherit;
     font: inherit;
+    font-size: inherit;
+    font-weight: inherit;
     letter-spacing: inherit;
     text-transform: inherit;
     cursor: pointer;
   }
-
-  .fd-table__sort:hover {
+  .ferris-table__sort:hover {
     color: var(--foreground);
   }
-
-  .fd-table__sort-indicator {
+  .ferris-table__sort-indicator {
     font-size: 0.625rem;
     color: var(--muted-foreground);
   }
-
-  .fd-table__link {
+  .ferris-table__link {
     color: var(--primary);
-    text-decoration: none;
     font-weight: 550;
+    text-decoration: none;
   }
-
-  .fd-table__link:hover {
+  .ferris-table__link:hover {
     text-decoration: underline;
     text-underline-offset: 0.2em;
   }
 
-  .fd-table__footer {
+  .ferris-table__footer {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -583,244 +200,84 @@
     padding: 0.625rem 0.875rem;
     border-top: 1px solid var(--border);
     font-size: 0.8125rem;
-    color: var(--muted-foreground);
   }
 
-  /* -------------------------------------------------------------- toolbar */
-
-  .fd-toolbar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.5rem;
-    margin-bottom: 0.75rem;
-  }
-
-  .fd-toolbar__search {
-    display: flex;
-    flex: 1 1 16rem;
-    gap: 0.5rem;
-    max-width: 28rem;
-  }
-
-  .fd-toolbar__count {
-    color: var(--muted-foreground);
-    font-size: 0.8125rem;
-  }
-
-  /* -------------------------------------------------------------- banners */
-
-  .fd-banner {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.5rem;
-    margin-bottom: 1rem;
-    padding: 0.625rem 0.875rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    background-color: var(--muted);
-    color: var(--foreground);
-    font-size: 0.875rem;
-  }
-
-  .fd-banner[data-level="error"] {
-    border-color: color-mix(in oklab, var(--destructive) 45%, var(--border));
-    background-color: color-mix(in oklab, var(--destructive) 10%, var(--background));
-    color: var(--destructive);
-  }
-
-  .fd-banner[data-level="warning"] {
-    border-color: color-mix(in oklab, var(--warning) 50%, var(--border));
-    background-color: color-mix(in oklab, var(--warning) 16%, var(--background));
-  }
-
-  .fd-banner[data-level="success"] {
-    border-color: color-mix(in oklab, var(--success) 45%, var(--border));
-    background-color: color-mix(in oklab, var(--success) 10%, var(--background));
-  }
-
-  .fd-banner__detail {
-    font-family:
-      ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
-    font-size: 0.75rem;
-  }
-
-  /* --------------------------------------------------------------- empty */
-
-  .fd-empty {
-    display: grid;
-    place-items: center;
-    gap: 0.5rem;
-    padding: 3rem 1rem;
-    text-align: center;
-    color: var(--muted-foreground);
-  }
-
-  .fd-empty__title {
-    margin: 0;
-    font-size: 1rem;
-    font-weight: 600;
-    color: var(--foreground);
-  }
-
-  .fd-empty__body {
-    margin: 0;
-    max-width: 40rem;
-    font-size: 0.875rem;
-  }
-
-  .fd-code {
-    display: block;
-    margin: 0.5rem 0;
-    padding: 0.75rem;
-    overflow-x: auto;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    background-color: var(--muted);
-    color: var(--foreground);
-    font-family:
-      ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
-    font-size: 0.8125rem;
-    text-align: left;
-    white-space: pre;
-  }
-
-  /* -------------------------------------------------------------- dialog */
-
-  .fd-dialog {
-    width: min(32rem, calc(100vw - 2rem));
-    max-height: calc(100vh - 4rem);
-    overflow: auto;
-    padding: 0;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    background-color: var(--popover);
-    color: var(--popover-foreground);
-    box-shadow: 0 24px 60px color-mix(in oklab, var(--foreground) 22%, transparent);
-  }
-
-  .fd-dialog::backdrop {
+  /* ------------------------------------------------------------------ *
+   * Native dialog backdrops.
+   *
+   * `showModal()` paints the scrim through `::backdrop`, which a Tailwind
+   * utility cannot reach; the colour is the catalog's `--overlay` token (the
+   * same one `.ferris-overlay` uses for the scripted Rust overlays).
+   * ------------------------------------------------------------------ */
+  .ferris-dialog__content::backdrop,
+  .ferris-sheet__content::backdrop {
     background-color: var(--overlay);
   }
 
-  .fd-dialog__header {
-    display: flex;
-    align-items: flex-start;
-    gap: 0.75rem;
-    padding: 1rem 1.25rem 0.5rem;
+  /* ------------------------------------------------------------------ *
+   * Tooltip.
+   *
+   * The Desk's tooltip is CSS-only (`TooltipContent` in `ferris-web-ui`):
+   * visibility follows `:hover` on the wrapper. The port keeps that and adds
+   * `:focus-within`, so a keyboard user gets the same hint; the surface is
+   * the Desk's `bg-foreground/90` + `text-background`, expressed with tokens
+   * because a utility cannot be scoped to a focus state here.
+   * ------------------------------------------------------------------ */
+  .ferris-tooltip {
+    position: relative;
+    display: inline-block;
+    margin-block: 5px;
+    white-space: nowrap;
   }
 
-  .fd-dialog__title {
-    margin: 0;
-    font-size: 1.0625rem;
-    font-weight: 650;
-  }
-
-  .fd-dialog__body {
-    padding: 0.5rem 1.25rem 1rem;
-    font-size: 0.875rem;
-    color: var(--foreground);
-  }
-
-  .fd-dialog__footer {
-    display: flex;
-    justify-content: flex-end;
-    gap: 0.5rem;
-    padding: 0.75rem 1.25rem 1rem;
-  }
-
-  /* --------------------------------------------------------------- toast */
-
-  .fd-toaster {
-    position: fixed;
-    right: 1rem;
-    bottom: 1rem;
-    z-index: 60;
-    display: grid;
-    gap: 0.5rem;
-    width: min(24rem, calc(100vw - 2rem));
-  }
-
-  .fd-toast {
-    display: flex;
-    align-items: flex-start;
-    gap: 0.5rem;
-    padding: 0.625rem 0.75rem;
-    border: 1px solid var(--border);
+  .ferris-tooltip__content {
+    position: absolute;
+    z-index: 1000000;
+    padding: 0.5rem 0.625rem;
     border-radius: var(--radius-md);
-    background-color: var(--popover);
-    color: var(--popover-foreground);
-    box-shadow: 0 12px 32px color-mix(in oklab, var(--foreground) 16%, transparent);
-    font-size: 0.875rem;
+    background-color: color-mix(in oklab, var(--foreground) 90%, transparent);
+    color: var(--background);
+    font-size: 0.75rem;
+    line-height: 1.25rem;
+    white-space: nowrap;
+    box-shadow: 0 10px 15px -3px color-mix(in oklab, var(--foreground) 10%, transparent);
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 150ms ease-in-out;
+  }
+  .ferris-tooltip:hover .ferris-tooltip__content,
+  .ferris-tooltip:focus-within .ferris-tooltip__content {
+    opacity: 1;
   }
 
-  .fd-toast[data-level="success"] {
-    border-left: 4px solid var(--success);
+  .ferris-tooltip__content[data-position="top"] {
+    left: 50%;
+    bottom: 100%;
+    margin-bottom: 0.25rem;
+    transform: translateX(-50%);
   }
-  .fd-toast[data-level="warning"] {
-    border-left: 4px solid var(--warning);
+  .ferris-tooltip__content[data-position="bottom"] {
+    left: 50%;
+    top: 100%;
+    margin-top: 0.25rem;
+    transform: translateX(-50%);
   }
-  .fd-toast[data-level="error"] {
-    border-left: 4px solid var(--destructive);
+  .ferris-tooltip__content[data-position="left"] {
+    right: 100%;
+    top: 50%;
+    margin-right: 0.625rem;
+    transform: translateY(-50%);
   }
-  .fd-toast[data-level="info"] {
-    border-left: 4px solid var(--primary);
-  }
-
-  .fd-toast__text {
-    flex: 1;
-  }
-
-  .fd-toast__close {
-    border: 0;
-    padding: 0 0.25rem;
-    background: transparent;
-    color: var(--muted-foreground);
-    font: inherit;
-    font-size: 1rem;
-    cursor: pointer;
-  }
-
-  .fd-toast__close:hover {
-    color: var(--foreground);
+  .ferris-tooltip__content[data-position="right"] {
+    left: 100%;
+    top: 50%;
+    margin-left: 0.625rem;
+    transform: translateY(-50%);
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .fd-button,
-    .fd-input,
-    .fd-select,
-    .fd-textarea {
+    .ferris-tooltip__content {
       transition: none;
     }
-  }
-
-  /* ------------------------------------------------------------- home */
-
-  .fd-home {
-    max-width: 34rem;
-    margin: 10vh auto 0;
-    padding: 1.5rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    background-color: var(--card);
-    color: var(--card-foreground);
-  }
-
-  .fd-home__title {
-    margin: 0 0 0.25rem;
-    font-size: 1.25rem;
-    font-weight: 650;
-  }
-
-  .fd-home__body {
-    margin: 0 0 1.25rem;
-    color: var(--muted-foreground);
-    font-size: 0.875rem;
-  }
-
-  .fd-home__form {
-    display: grid;
-    gap: 0.75rem;
   }
 }

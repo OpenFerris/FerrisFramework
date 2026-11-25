@@ -1,0 +1,293 @@
+/**
+ * The desk navigation: `/api/modules` -> workspaces the sidebar can draw.
+ *
+ * `DeskLayout::workspaces` is the list of workspaces the loaded apps declared;
+ * `ferris-web/src/app/state.rs` turns each `DeskModule` into a `Workspace`
+ * (label fallback, kind mapping) and this module mirrors that conversion, the
+ * route matching the sidebar uses and the workspace/label indexes the
+ * breadcrumbs and the global search resolve names through.
+ *
+ * Everything here except `fetchDeskLayout` is pure, so the "which workspace
+ * owns this route" rule is testable without a browser.
+ */
+
+import { parseDeskLayout, type DeskIcon, type DeskLayout, type DeskModule } from "@/app/types";
+import { apiRequest } from "./effects";
+
+export type WorkspaceItemKind = "doctype" | "route" | "url" | "group";
+
+export interface WorkspaceItem {
+  name: string;
+  label: string;
+  kind: WorkspaceItemKind;
+  doctype: string | null;
+  icon: string | null;
+  route: string | null;
+  href: string | null;
+  open_in_new_tab: boolean;
+  children: WorkspaceItem[];
+}
+
+export interface Workspace {
+  name: string;
+  label: string;
+  module: string;
+  icon: string | null;
+  items: WorkspaceItem[];
+}
+
+export interface DeskNavigation {
+  workspaces: Workspace[];
+  icons: DeskIcon[];
+}
+
+/** `GET /api/modules`; `null` when the request failed or the body was not a layout. */
+export async function fetchDeskLayout(): Promise<DeskLayout | null> {
+  const outcome = await apiRequest({ method: "GET", path: "/api/modules", body: null });
+  if (!outcome.ok || outcome.status < 200 || outcome.status >= 300) {
+    return null;
+  }
+  return parseDeskLayout(outcome.body);
+}
+
+export async function fetchNavigation(): Promise<DeskNavigation | null> {
+  const layout = await fetchDeskLayout();
+  if (layout === null) {
+    return null;
+  }
+  return {
+    workspaces: toWorkspaces(layout.workspaces ?? []),
+    icons: layout.icons ?? [],
+  };
+}
+
+export function toWorkspaces(modules: DeskModule[]): Workspace[] {
+  return modules.map(toWorkspace);
+}
+
+function toWorkspace(module: DeskModule): Workspace {
+  return {
+    name: module.name,
+    label: module.label !== undefined && module.label.trim() !== "" ? module.label : module.name,
+    module: module.module !== undefined && module.module !== "" ? module.module : module.name,
+    icon: module.icon ?? null,
+    items: (module.items ?? []).map(toItem),
+  };
+}
+
+function toItem(entry: NonNullable<DeskModule["items"]>[number]): WorkspaceItem {
+  let kind: WorkspaceItemKind = "route";
+  if (entry.kind === "doctype") {
+    kind = "doctype";
+  } else if (entry.kind === "url") {
+    kind = "url";
+  } else if (entry.kind === "group") {
+    kind = "group";
+  }
+  return {
+    name: entry.name ?? entry.doctype ?? entry.label,
+    label: entry.label,
+    kind,
+    doctype: entry.doctype ?? null,
+    icon: entry.icon ?? null,
+    route: entry.route ?? null,
+    href: entry.href ?? null,
+    open_in_new_tab: entry.open_in_new_tab ?? false,
+    children: (entry.items ?? []).map(toItem),
+  };
+}
+
+/**
+ * Where selecting a workspace takes you: its first internal link, walking
+ * groups depth-first. External links are skipped so switching a workspace never
+ * leaves the desk. `null` means the workspace has nowhere to go.
+ */
+export function firstRoute(workspace: Workspace): string | null {
+  const walk = (items: WorkspaceItem[]): string | null => {
+    for (const item of items) {
+      if (item.kind === "group") {
+        const nested = walk(item.children);
+        if (nested !== null) {
+          return nested;
+        }
+      } else if (item.kind !== "url" && item.route !== null && item.route !== "") {
+        return item.route;
+      }
+    }
+    return null;
+  };
+  return walk(workspace.items);
+}
+
+/** Whether a route names this workspace (group children included). */
+export function workspaceMatches(workspace: Workspace, route: string): boolean {
+  const walk = (items: WorkspaceItem[]): boolean =>
+    items.some((item) => {
+      if (item.kind === "group") {
+        return walk(item.children);
+      }
+      if (item.kind === "url") {
+        return false;
+      }
+      return item.route !== null && routeIsActive(route, item.route);
+    });
+  return walk(workspace.items);
+}
+
+/**
+ * The workspace the sidebar shows.
+ *
+ * A route that names exactly one workspace decides outright. An ambiguous or
+ * unknown route defers to the user's explicit pick, then to the first match,
+ * then to the first workspace — the same rule as `desk/sidebar/mod.rs`, where
+ * apps may reuse a route across workspaces.
+ */
+export function activeWorkspaceIndex(
+  workspaces: Workspace[],
+  route: string,
+  picked: string | null,
+): number {
+  if (workspaces.length === 0) {
+    return 0;
+  }
+  const matches = workspaces
+    .map((workspace, index) => (workspaceMatches(workspace, route) ? index : -1))
+    .filter((index) => index >= 0);
+  if (matches.length === 1) {
+    return matches[0] ?? 0;
+  }
+  const pickedIndex =
+    picked === null ? -1 : workspaces.findIndex((workspace) => workspace.name === picked);
+  return pickedIndex >= 0 ? pickedIndex : (matches[0] ?? 0);
+}
+
+export function routeIsActive(current: string, target: string): boolean {
+  if (target === "") {
+    return false;
+  }
+  return current === target || current.startsWith(`${target}/`);
+}
+
+/** The list route of a doctype, walking every workspace and group. */
+export function doctypeRoute(workspaces: Workspace[], doctype: string): string | null {
+  const walk = (items: WorkspaceItem[]): string | null => {
+    for (const item of items) {
+      if (
+        item.kind === "doctype" &&
+        item.doctype === doctype &&
+        item.route !== null &&
+        item.route !== ""
+      ) {
+        return item.route;
+      }
+      const nested = walk(item.children);
+      if (nested !== null) {
+        return nested;
+      }
+    }
+    return null;
+  };
+  for (const workspace of workspaces) {
+    const route = walk(workspace.items);
+    if (route !== null) {
+      return route;
+    }
+  }
+  return null;
+}
+
+/**
+ * Where "My profile" goes: the signed-in user's own User form. The module comes
+ * from the feed so a renamed Users workspace still opens; the built-in module
+ * is only the fallback before the navigation lands.
+ */
+export function userFormRoute(workspaces: Workspace[], user: { id: string; email: string }): string {
+  const base = doctypeRoute(workspaces, "User") ?? "/desk/Users/User";
+  const document = user.id.trim() !== "" ? user.id.trim() : user.email.trim();
+  if (document === "") {
+    return base;
+  }
+  return `${base.replace(/\/$/, "")}/${encodeURIComponent(document)}`;
+}
+
+/**
+ * DocType and module labels indexed from the desk navigation.
+ *
+ * The server already translates the labels it ships in `/api/modules`, so the
+ * breadcrumbs and search subtitles read the same language as the sidebar. A
+ * name the navigation does not list falls back to the raw segment.
+ */
+export interface NavLabels {
+  module(name: string): string;
+  doctype(name: string): string;
+}
+
+export function navLabels(workspaces: Workspace[]): NavLabels {
+  const modules: Array<[string, string]> = [];
+  const doctypes: Array<[string, string]> = [];
+
+  const collect = (items: WorkspaceItem[]): void => {
+    for (const item of items) {
+      if (
+        item.doctype !== null &&
+        item.label.trim() !== "" &&
+        item.label !== item.doctype
+      ) {
+        pushOnce(doctypes, item.doctype, item.label);
+      }
+      collect(item.children);
+    }
+  };
+
+  for (const workspace of workspaces) {
+    pushOnce(modules, workspace.module, workspace.label);
+    collect(workspace.items);
+  }
+
+  return {
+    module: (name) => lookup(modules, name) ?? name,
+    doctype: (name) => lookup(doctypes, name) ?? name,
+  };
+}
+
+function pushOnce(pairs: Array<[string, string]>, key: string, value: string): void {
+  if (value.trim() === "") {
+    return;
+  }
+  if (!pairs.some(([seen]) => seen === key)) {
+    pairs.push([key, value]);
+  }
+}
+
+function lookup(pairs: Array<[string, string]>, key: string): string | undefined {
+  return pairs.find(([name]) => name === key)?.[1];
+}
+
+const ALLOWED_SCHEMES = new Set(["http", "https", "mailto", "tel"]);
+
+/**
+ * The allow-list for `href`/`src` values, matching `ferris_web_shared::url`:
+ * relative references and `http`/`https`/`mailto`/`tel`, nothing else. A
+ * workspace URL is metadata, and `javascript:` must never reach an attribute.
+ */
+export function safeHref(value: string | null | undefined): string | null {
+  if (typeof value !== "string") {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (trimmed === "") {
+    return null;
+  }
+  for (const char of trimmed) {
+    const code = char.codePointAt(0) ?? 0;
+    if (code < 0x20 || code === 0x7f) {
+      return null;
+    }
+  }
+  const delimiter = [...trimmed].findIndex((char) => char === ":" || char === "/" || char === "?" || char === "#");
+  if (delimiter === -1 || trimmed[delimiter] !== ":") {
+    return trimmed;
+  }
+  const scheme = trimmed.slice(0, delimiter).toLowerCase();
+  return ALLOWED_SCHEMES.has(scheme) ? trimmed : null;
+}

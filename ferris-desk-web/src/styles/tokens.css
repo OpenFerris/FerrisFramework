@@ -1,14 +1,24 @@
 /*
-  Semantic tokens, ported from `ferris-web/style/tailwind.css` (the shadcn
-  model the current Desk uses). Two rules make them worth porting verbatim:
+  Semantic design tokens — ported verbatim from `ferris-web/style/tailwind.css`
+  (the shadcn model the Leptos Desk uses). This file is the *single* source of
+  colour in `ferris-desk-web`:
 
-    * No component decides a colour: every class in `app.css` reads a token, so
-      a runtime theme that paints `:root` rethemes the whole shell.
+    * No component decides a colour: every class in `components.css` and
+      `app.css` reads a token, so a runtime theme that paints `:root` rethemes
+      the whole shell.
     * Light and dark are the same names with different values. The shell sets
-      `data-theme="dark"` on `<html>`; there is no `dark:` class anywhere.
+      `data-theme` on `<html>`; there is no `dark:` class anywhere and no
+      `.dark` variant — the dark palette hangs off `[data-theme="dark"]`.
 
-  Values are the current Desk's oklch tokens, so the new app starts from the
-  palette users already know instead of a second design language.
+  Naming, values and the light/dark pairing are the current Desk's, so the
+  migration starts from the palette users already know instead of a second
+  design language. Keep `:root`, `[data-theme="dark"]` and `@theme inline`
+  in sync: a token missing from the dark block silently falls back to the light
+  value under a dark theme.
+
+  There are no `--chart-*` tokens in the current Desk, so none are invented
+  here; dashboard charts read `--foreground`/`--muted` like every other chart
+  surface today.
 */
 
 :root {
@@ -16,6 +26,13 @@
 
   --radius: 0.625rem;
 
+  /* Structural (not part of a theme palette): the Desk's chrome metrics.
+     Components read these instead of repeating a width/height literal. */
+  --sidebar-width: 15rem;
+  --sidebar-width-icon: 4rem;
+  --bottom__nav__height: 4rem;
+
+  /* Base palette */
   --background: oklch(1 0 0);
   --foreground: oklch(0.153 0.006 107.1);
   --card: oklch(1 0 0);
@@ -34,23 +51,43 @@
   --input: oklch(0.93 0.007 106.5);
   --ring: oklch(0.737 0.021 106.9);
 
+  /* Status */
   --destructive: oklch(0.577 0.245 27.325);
   --destructive-foreground: oklch(0.988 0.003 106.5);
   --success: oklch(0.723 0.192 149.579);
   --success-foreground: oklch(0.988 0.003 106.5);
   --warning: oklch(0.795 0.184 86.047);
   --warning-foreground: oklch(0.216 0.006 56.043);
+  --info: oklch(0.685 0.169 237.323);
+  --info-foreground: oklch(0.988 0.003 106.5);
 
+  /* Surfaces */
+  --surface: oklch(0.985 0.002 106.5);
+  --surface-foreground: oklch(0.153 0.006 107.1);
   --overlay: oklch(0 0 0 / 50%);
+
+  /* Desk chrome */
   --sidebar: oklch(0.985 0.002 106.5);
   --sidebar-foreground: oklch(0.153 0.006 107.1);
   --sidebar-border: oklch(0.93 0.007 106.5);
   --sidebar-accent: oklch(0.966 0.005 106.5);
   --sidebar-accent-foreground: oklch(0.228 0.013 107.4);
   --sidebar-ring: oklch(0.737 0.021 106.9);
+  --topbar: oklch(1 0 0);
+  --topbar-foreground: oklch(0.153 0.006 107.1);
+  --topbar-border: oklch(0.93 0.007 106.5);
+
+  /* Desk folder accents (user-chosen, fixed hues). Each one paints a folder
+     tile and its picker swatch through `.ferris-desk-folder--*`. */
+  --folder-slate: oklch(0.446 0.043 257.281);
+  --folder-blue: oklch(0.546 0.245 262.881);
+  --folder-emerald: oklch(0.596 0.145 163.225);
+  --folder-amber: oklch(0.555 0.163 48.998);
+  --folder-rose: oklch(0.586 0.253 17.585);
+  --folder-violet: oklch(0.541 0.281 293.009);
 }
 
-:root[data-theme="dark"] {
+[data-theme="dark"] {
   color-scheme: dark;
 
   --background: oklch(0.153 0.006 107.1);
@@ -71,27 +108,46 @@
   --input: oklch(1 0 0 / 15%);
   --ring: oklch(0.58 0.031 107.3);
 
+  /* Status */
   --destructive: oklch(0.704 0.191 22.216);
   --destructive-foreground: oklch(0.988 0.003 106.5);
   --success: oklch(0.696 0.17 162.48);
   --success-foreground: oklch(0.988 0.003 106.5);
   --warning: oklch(0.828 0.189 84.429);
   --warning-foreground: oklch(0.216 0.006 56.043);
+  --info: oklch(0.746 0.16 232.661);
+  --info-foreground: oklch(0.216 0.006 56.043);
 
+  /* Surfaces */
+  --surface: oklch(0.205 0.012 107.3);
+  --surface-foreground: oklch(0.988 0.003 106.5);
   --overlay: oklch(0 0 0 / 60%);
+
+  /* Desk chrome */
   --sidebar: oklch(0.205 0.012 107.3);
   --sidebar-foreground: oklch(0.988 0.003 106.5);
   --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-accent: oklch(0.286 0.016 107.4);
   --sidebar-accent-foreground: oklch(0.988 0.003 106.5);
   --sidebar-ring: oklch(0.58 0.031 107.3);
+  --topbar: oklch(0.228 0.013 107.4);
+  --topbar-foreground: oklch(0.988 0.003 106.5);
+  --topbar-border: oklch(1 0 0 / 10%);
+
+  /* Desk folder accents (lighter shades for contrast on dark surfaces). */
+  --folder-slate: oklch(0.869 0.022 252.894);
+  --folder-blue: oklch(0.809 0.105 251.813);
+  --folder-emerald: oklch(0.845 0.143 164.978);
+  --folder-amber: oklch(0.879 0.169 91.605);
+  --folder-rose: oklch(0.81 0.117 11.638);
+  --folder-violet: oklch(0.811 0.111 293.571);
 }
 
 /*
-  Expose the same names to Tailwind's utility generator. The shell still styles
-  every colour decision in `app.css`; this block exists so layout utilities
-  (`p-4`, `gap-2`) and the occasional semantic utility (`bg-card`) speak the
-  same vocabulary as the component classes.
+  Expose the same names to Tailwind's utility generator. Every colour decision
+  still lives in `components.css`/`app.css`; this block exists so layout
+  utilities (`p-4`, `gap-2`) and the occasional semantic utility (`bg-card`)
+  speak the same vocabulary as the component classes.
 */
 @theme inline {
   --color-background: var(--background);
@@ -114,9 +170,10 @@
   --color-success-foreground: var(--success-foreground);
   --color-warning: var(--warning);
   --color-warning-foreground: var(--warning-foreground);
-  --color-border: var(--border);
-  --color-input: var(--input);
-  --color-ring: var(--ring);
+  --color-info: var(--info);
+  --color-info-foreground: var(--info-foreground);
+  --color-surface: var(--surface);
+  --color-surface-foreground: var(--surface-foreground);
   --color-overlay: var(--overlay);
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
@@ -124,7 +181,18 @@
   --color-sidebar-accent: var(--sidebar-accent);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-ring: var(--sidebar-ring);
-
+  --color-topbar: var(--topbar);
+  --color-topbar-foreground: var(--topbar-foreground);
+  --color-topbar-border: var(--topbar-border);
+  --color-folder-slate: var(--folder-slate);
+  --color-folder-blue: var(--folder-blue);
+  --color-folder-emerald: var(--folder-emerald);
+  --color-folder-amber: var(--folder-amber);
+  --color-folder-rose: var(--folder-rose);
+  --color-folder-violet: var(--folder-violet);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);

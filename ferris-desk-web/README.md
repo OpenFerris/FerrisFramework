@@ -61,12 +61,42 @@ default). Start the backend separately (for example `ferris serve`).
 
 ## Routes
 
-| Route | Screen |
-|---|---|
-| `/` | Minimal "open a DocType" form (no hardcoded catalogue) |
-| `/desk/:module/:doctype` | List. A Single DocType redirects to its form. |
-| `/desk/:module/:doctype/new` | New form. |
-| `/desk/:module/:doctype/:name` | Edit form. |
+The table mirrors the Desk's own (`ferris-web/src/app/routes.rs`), including the
+legacy paths. A screen that has not been migrated yet renders `Placeholder`
+with its name and a pointer to ADR 0003; it never fakes data and never 404s
+silently.
+
+| Route | Screen | State |
+|---|---|---|
+| `/login` | Sign-in, MFA, OAuth, `?next=` | M1 |
+| `/` | Desk dashboard | Placeholder (M5) |
+| `/desk` | Desktop grid | Placeholder (M5) |
+| `/desk/:module/:doctype` | List | M2 (basic list available) |
+| `/desk/:module/:doctype/new` | New form | M3 (basic form available) |
+| `/desk/:module/:doctype/:name` | `DocRoute`: `layout`, a collection keyword, or a document | M1 dispatcher; M3 for `layout` |
+| `/report/:name` | Report | Placeholder (M4) |
+| `/kanban/:doctype` | Kanban | Placeholder (M4) |
+| `/calendar`, `/calendar/:doctype` | Calendar | Placeholder (M4) |
+| `/tree/:doctype` | Tree | Placeholder (M4) |
+| `/gantt/:doctype` | Gantt | Placeholder (M4) |
+| `/settings`, `/settings/*rest` | Settings | Placeholder (M6) |
+| `/*` | App/plugin page | Placeholder (M7) |
+
+## Frame (M1)
+
+- `src/app/session.tsx` — `GET /api/auth/session`, login/MFA/logout, language,
+  `anonymous → /login?next=`, `offline` keeps the shell with a retry banner.
+- `src/app/shell.tsx` — 16 rem rail from `GET /api/modules`, top bar, user menu,
+  notification panel fed by `EventSource('/api/notifications/stream')`, global
+  search (`/api/search`), theme dialog, language picker, mobile drawer and
+  bottom nav.
+- `src/app/routing.ts` — the pure route dispatcher, covered by tests.
+- `src/app/types.ts` — temporary hand mirrors of the Core contract types
+  (`WebUser`, `DeskLayout`, `SiteSettings`, …). They exist because `ts-rs` only
+  covers this repository's DTOs; they are defensive parsers, not business
+  logic, and are replaced when the Core types are generated (OpenAPI or ts-rs).
+- `src/styles/components.css` — the `.ferris-*` catalogue ported verbatim; the
+  old `.fd-*` block lives in `legacy-fd.css` until the list/form pages migrate.
 
 ## The wasm contract
 

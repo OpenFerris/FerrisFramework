@@ -1,0 +1,461 @@
+/**
+ * The Desk frame: session guard, chrome (rail, top bar, mobile drawer and
+ * bottom bar), notifications and the global dialogs.
+ *
+ * The route table lives in `App.tsx`; this component decides what surrounds a
+ * matched route, exactly like `ferris-web/src/app/mod.rs`:
+ *
+ *   - `/login` renders the page alone (no chrome, no guard);
+ *   - `/desk` is the desk grid: no rail, but the same top bar (search,
+ *     notifications, user menu), which is what the Leptos `DeskTopBar` adds;
+ *   - every other page gets the rail, the top bar, the overlays and the mobile
+ *     bar.
+ *
+ * Data is client-loaded once the probe says there is a session. With no backend
+ * the probe reports `offline`: the shell still renders, with an explicit
+ * "server unavailable" banner, rather than bouncing the user through `/login`
+ * forever or showing invented data.
+ */
+
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  Match,
+  on,
+  onCleanup,
+  onMount,
+  Show,
+  Switch,
+  type JSX,
+} from "solid-js";
+import { Navigate, useLocation, useNavigate } from "@solidjs/router";
+
+import { useSession } from "./session";
+import { ThemeDialog } from "./theme";
+import { TopBar } from "./top-bar";
+import { Sidebar, workspaceTarget } from "./sidebar";
+import { MobileDrawer, MobileNav } from "./mobile-shell";
+import { SearchDialog } from "./search-dialog";
+import { NotificationsPanel } from "./notifications-panel";
+import { trail } from "./crumbs";
+import { st } from "./text";
+import {
+  currentTarget,
+  isBareChrome,
+  isLoginPath,
+  loginRedirect,
+} from "./routing";
+import {
+  readMobilePrefs,
+  writeMobilePrefs,
+  type MobilePrefs,
+} from "./mobile";
+import {
+  DEFAULT_NOTIFICATION_SETTINGS,
+  EMPTY_FEED,
+  type Notification,
+  type NotificationFeed,
+  type NotificationSettings,
+} from "./types";
+import {
+  activeWorkspaceIndex,
+  fetchNavigation,
+  navLabels,
+  safeHref,
+  type Workspace,
+} from "@/lib/modules";
+import {
+  applyNotification,
+  connectNotificationStream,
+  dismissFromFeed,
+  dismissNotification,
+  fetchNotificationSettings,
+  fetchNotifications,
+  markAllRead,
+  markAllReadLocally,
+  markOneRead,
+  markReadLocally,
+} from "@/lib/notifications";
+import { pushToast } from "@/lib/effects";
+import ReloginDialog from "@/pages/ReloginDialog";
+
+export function AppFrame(props: { children?: JSX.Element }): JSX.Element {
+  const session = useSession();
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  const [sidebarOpen, setSidebarOpen] = createSignal(true);
+  const [mobileMenuOpen, setMobileMenuOpen] = createSignal(false);
+  const [searchOpen, setSearchOpen] = createSignal(false);
+  const [notificationsOpen, setNotificationsOpen] = createSignal(false);
+  const [themeOpen, setThemeOpen] = createSignal(false);
+  const [picked, setPicked] = createSignal<string | null>(null);
+
+  const [workspaces, setWorkspaces] = createSignal<Workspace[]>([]);
+  const [modulesLoading, setModulesLoading] = createSignal(false);
+  const [modulesError, setModulesError] = createSignal<string | null>(null);
+
+  const [feed, setFeed] = createSignal<NotificationFeed>(EMPTY_FEED);
+  const [notificationSettings, setNotificationSettings] = createSignal<NotificationSettings>(
+    DEFAULT_NOTIFICATION_SETTINGS,
+  );
+  const [notificationsLoading, setNotificationsLoading] = createSignal(false);
+  const [notificationsError, setNotificationsError] = createSignal<string | null>(null);
+
+  const [prefs, setPrefs] = createSignal<MobilePrefs>(readMobilePrefs());
+
+  const loginRoute = (): boolean => isLoginPath(location.pathname);
+  const bare = (): boolean => isBareChrome(location.pathname);
+
+  const activeIndex = createMemo(() =>
+    activeWorkspaceIndex(workspaces(), location.pathname, picked()),
+  );
+  const labels = createMemo(() => navLabels(workspaces()));
+  const crumbs = createMemo(() => trail(location.pathname, labels()));
+  const unread = createMemo(() => (notificationSettings().desktop ? feed().unread : 0));
+
+  const loadNavigation = async (): Promise<void> => {
+    setModulesLoading(true);
+    setModulesError(null);
+    const navigation = await fetchNavigation();
+    setModulesLoading(false);
+    if (navigation === null) {
+      setModulesError(st("components.form.field.server_unavailable"));
+      return;
+    }
+    setWorkspaces(navigation.workspaces);
+  };
+
+  const refreshNotifications = async (): Promise<void> => {
+    setNotificationsLoading(true);
+    setNotificationsError(null);
+    const [nextFeed, nextSettings] = await Promise.all([
+      fetchNotifications(),
+      fetchNotificationSettings(),
+    ]);
+    if (nextSettings !== null) {
+      setNotificationSettings(nextSettings);
+    }
+    if (nextFeed !== null) {
+      setFeed(nextFeed);
+    } else {
+      setNotificationsError(st("components.form.field.server_unavailable"));
+    }
+    setNotificationsLoading(false);
+  };
+
+  // Boot the desk feeds once the probe knows there is a session. An offline
+  // probe still asks for the navigation so the rail can show the real error
+  // with a retry instead of an endless "loading".
+  createEffect(
+    on(
+      () => session.status(),
+      (status) => {
+        if (status === "authenticated") {
+          void loadNavigation();
+          void refreshNotifications();
+        } else if (status === "offline") {
+          void loadNavigation();
+        }
+      },
+      { defer: true },
+    ),
+  );
+
+  // One SSE stream per signed-in user. The stream only prepends (deduped by
+  // id); the unread badge and the panel read the same feed.
+  createEffect(
+    on(
+      () => session.user(),
+      (user) => {
+        if (user === null) {
+          return;
+        }
+        const stream = connectNotificationStream({
+          onNotification: (item: Notification) => {
+            let fresh = false;
+            setFeed((current) => {
+              const result = applyNotification(current, item);
+              fresh = result.fresh;
+              return result.feed;
+            });
+            if (fresh && !notificationsOpen()) {
+              pushToast("info", item.title);
+            }
+          },
+          onStatus: (status) => {
+            if (status === "error") {
+              setNotificationsError(st("components.form.field.server_unavailable"));
+            } else {
+              setNotificationsError(null);
+            }
+          },
+        });
+        onCleanup(() => stream.close());
+      },
+    ),
+  );
+
+  // Tab title: the unread count, honouring the same desktop preference as the
+  // bell. The site name comes from `Website Settings.title_prefix`.
+  createEffect(() => {
+    if (typeof document === "undefined") {
+      return;
+    }
+    const prefix = session.site().title_prefix.trim();
+    const name = prefix === "" ? "Ferris Desk" : prefix;
+    document.title = unread() > 0 ? `(${unread()}) ${name}` : name;
+  });
+
+  // Per-device preferences are read at signal creation (CSR only) and written
+  // back whenever they change; the write skips an equal value.
+  createEffect(() => {
+    writeMobilePrefs(prefs());
+  });
+
+  onMount(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setSearchOpen((open) => !open);
+        return;
+      }
+      if (event.key === "Escape") {
+        setMobileMenuOpen(false);
+        setNotificationsOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    onCleanup(() => window.removeEventListener("keydown", onKey));
+  });
+
+  // A route change closes the drawer; the panel belongs to the page and stays.
+  createEffect(
+    on(
+      () => location.pathname,
+      () => setMobileMenuOpen(false),
+      { defer: true },
+    ),
+  );
+
+  const selectWorkspace = (name: string): void => {
+    setPicked(name);
+    setMobileMenuOpen(false);
+    const target = workspaceTarget(workspaces(), name);
+    if (target !== null) {
+      navigate(target);
+    }
+  };
+
+  const toggleNotifications = (): void => {
+    const next = !notificationsOpen();
+    setNotificationsOpen(next);
+    if (next) {
+      void refreshNotifications();
+    }
+  };
+
+  const markAll = (): void => {
+    setFeed((current) => markAllReadLocally(current));
+    void (async () => {
+      if (!(await markAllRead())) {
+        void refreshNotifications();
+      }
+    })();
+  };
+
+  const dismiss = (item: Notification): void => {
+    setFeed((current) => dismissFromFeed(current, item.id));
+    void (async () => {
+      if (!(await dismissNotification(item.id))) {
+        void refreshNotifications();
+      }
+    })();
+  };
+
+  const openNotification = (item: Notification): void => {
+    setNotificationsOpen(false);
+    setFeed((current) => markReadLocally(current, item.id));
+    void (async () => {
+      if (!(await markOneRead(item.id))) {
+        void refreshNotifications();
+      }
+    })();
+    if (item.route.trim() !== "") {
+      navigate(item.route);
+    }
+  };
+
+  // Dismissing the relogin dialog does not leave a dead session on screen:
+  // the page goes to `/login?next=<here>`, which is the other half of the 401
+  // contract (the dialog is the first half).
+  const leaveToLogin = (): void => {
+    session.clearExpired();
+    session.goToLogin();
+  };
+
+  const helpLink = (): string | null => safeHref(session.site().help_link);
+
+  const shell = () => (
+    <>
+      <a class="fd-skip-link" href="#desk-main">
+        Skip to content
+      </a>
+
+      <div class="flex h-dvh flex-col bg-muted">
+        <div class="flex min-h-0 flex-1">
+          <Show when={!bare()}>
+            <div class="hidden h-full md:flex">
+              <Sidebar
+                workspaces={workspaces()}
+                activeIndex={activeIndex()}
+                pathname={location.pathname}
+                expanded={sidebarOpen()}
+                onToggleExpanded={() => setSidebarOpen((open) => !open)}
+                onSelectWorkspace={selectWorkspace}
+                onOpenSearch={() => setSearchOpen(true)}
+                onOpenNotifications={toggleNotifications}
+                onOpenTheme={() => setThemeOpen(true)}
+                unread={unread()}
+                loading={modulesLoading()}
+                error={modulesError()}
+                onRetry={() => void loadNavigation()}
+                user={session.user()}
+              />
+            </div>
+          </Show>
+
+          <main
+            id="desk-main"
+            tabindex="-1"
+            class="flex min-h-0 flex-1 flex-col overflow-hidden md:pb-0"
+            classList={{ "pb-16": prefs().bottom_nav }}
+          >
+            <TopBar
+              user={session.user()}
+              workspaces={workspaces()}
+              site={session.site()}
+              crumbs={crumbs()}
+              unread={unread()}
+              onOpenSearch={() => setSearchOpen(true)}
+              onOpenNotifications={toggleNotifications}
+              onOpenTheme={() => setThemeOpen(true)}
+              onOpenDrawer={() => setMobileMenuOpen(true)}
+              drawerAvailable={prefs().sidebar_drawer}
+              notificationsOpen={notificationsOpen()}
+            />
+
+            <Show when={session.status() === "offline"}>
+              <div class="fd-banner mx-3 mt-3" data-level="warning" role="status">
+                <span class="font-medium">{st("components.form.field.server_unavailable")}</span>
+                <Show when={session.error() !== null}>
+                  <span class="fd-banner__detail">{session.error()}</span>
+                </Show>
+                <button
+                  type="button"
+                  class="ml-auto inline-flex h-8 items-center rounded-md border border-input px-2.5 text-xs font-medium transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                  onClick={() => session.retry()}
+                >
+                  {st("views.common.reload")}
+                </button>
+              </div>
+            </Show>
+
+            <Show when={session.site().announcement.trim() !== ""}>
+              <div class="fd-banner mx-3 mt-3" role="note">
+                <span>{session.site().announcement}</span>
+                <Show when={helpLink() !== null}>
+                  <a
+                    class="ml-auto text-sm font-medium underline underline-offset-2"
+                    href={helpLink() ?? "#"}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    {st("desk.header.help")}
+                  </a>
+                </Show>
+              </div>
+            </Show>
+
+            <div class="min-h-0 flex-1 overflow-auto">{props.children}</div>
+          </main>
+        </div>
+
+        <MobileNav
+          pathname={location.pathname}
+          unread={unread()}
+          prefs={prefs()}
+          onGoDesk={() => navigate("/desk")}
+          onGoSettings={() => navigate("/settings")}
+          onOpenSearch={() => setSearchOpen(true)}
+          onOpenNotifications={toggleNotifications}
+          onOpenMenu={() => setMobileMenuOpen(true)}
+        />
+
+        <MobileDrawer
+          open={mobileMenuOpen()}
+          onClose={() => setMobileMenuOpen(false)}
+          workspaces={workspaces()}
+          activeIndex={activeIndex()}
+          pathname={location.pathname}
+          onSelectWorkspace={selectWorkspace}
+          onOpenSearch={() => {
+            setMobileMenuOpen(false);
+            setSearchOpen(true);
+          }}
+          onOpenNotifications={() => {
+            setMobileMenuOpen(false);
+            toggleNotifications();
+          }}
+          onOpenTheme={() => {
+            setMobileMenuOpen(false);
+            setThemeOpen(true);
+          }}
+          unread={unread()}
+          loading={modulesLoading()}
+          error={modulesError()}
+          onRetry={() => void loadNavigation()}
+          user={session.user()}
+        />
+
+        <SearchDialog
+          open={searchOpen()}
+          onClose={() => setSearchOpen(false)}
+          workspaces={workspaces()}
+        />
+
+        <NotificationsPanel
+          open={notificationsOpen()}
+          onClose={() => setNotificationsOpen(false)}
+          feed={feed()}
+          loading={notificationsLoading()}
+          error={notificationsError()}
+          onRefresh={() => void refreshNotifications()}
+          onMarkAllRead={markAll}
+          onDismiss={dismiss}
+          onOpen={openNotification}
+        />
+
+        <ThemeDialog open={themeOpen()} onClose={() => setThemeOpen(false)} />
+
+        <ReloginDialog open={session.expired()} onClose={leaveToLogin} />
+      </div>
+    </>
+  );
+
+  return (
+    <Switch>
+      <Match when={loginRoute()}>{props.children}</Match>
+      <Match when={session.status() === "anonymous"}>
+        <Navigate href={loginRedirect(currentTarget(location.pathname, location.search))} />
+      </Match>
+      <Match when={session.status() === "loading"}>
+        <div class="flex min-h-dvh items-center justify-center bg-muted" role="status">
+          <p class="text-sm text-muted-foreground">{st("common.loading")}</p>
+        </div>
+      </Match>
+      <Match when={true}>{shell()}</Match>
+    </Switch>
+  );
+}

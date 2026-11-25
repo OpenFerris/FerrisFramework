@@ -1,0 +1,164 @@
+/**
+ * The Desk's route rules, as pure functions.
+ *
+ * The shapes and the reserved words are the Leptos Desk's
+ * (`ferris-web/src/app/routes.rs`, `views/doc_route.rs`,
+ * `views/services/form_service`): the Solid shell must resolve the same URLs
+ * the same way, or a bookmark stops meaning what it meant.
+ *
+ * Pure on purpose: these are the only pieces of the route table that can be
+ * tested without a DOM, and a wrong dispatcher silently opens a form over a
+ * kanban board.
+ */
+
+export const DESK_PATH = "/desk";
+export const LOGIN_PATH = "/login";
+
+/** Third-segment keywords that name a collection view, not a document. */
+export const COLLECTION_VIEWS = [
+  "list",
+  "kanban",
+  "calendar",
+  "tree",
+  "gantt",
+  "report",
+] as const;
+
+export type CollectionView = (typeof COLLECTION_VIEWS)[number];
+
+export type DocSegment =
+  | { kind: "layout" }
+  | { kind: "collection"; view: CollectionView }
+  | { kind: "document" };
+
+/** `layout` is the fourth reserved word: it opens the layout editor. */
+export const LAYOUT_SEGMENT = "layout";
+
+export function isCollectionView(segment: string): segment is CollectionView {
+  return (COLLECTION_VIEWS as readonly string[]).includes(segment);
+}
+
+/**
+ * Which screen `/desk/:module/:doctype/:name` opens.
+ *
+ * Mirrors `DocRoute`: the segment is lower-cased first (a document called
+ * `KANBAN` is shadowed by the keyword, exactly as on the Leptos side), the
+ * six collection keywords open their view, `layout` opens the editor and
+ * everything else is a document name.
+ */
+export function resolveDocSegment(segment: string | null | undefined): DocSegment {
+  const name = (segment ?? "").toLowerCase();
+  if (name === LAYOUT_SEGMENT) {
+    return { kind: "layout" };
+  }
+  if (isCollectionView(name)) {
+    return { kind: "collection", view: name };
+  }
+  return { kind: "document" };
+}
+
+/**
+ * The `?next=` destination, honoured only when it is a local path.
+ *
+ * A login page that redirected anywhere a request asked would be an open
+ * redirect: `//evil.example` (protocol-relative), an absolute URL, a
+ * backslash-smuggled path or a header-injecting newline all fall back to the
+ * desk home. Mirrors `desk/login.rs::safe_next` case for case.
+ */
+export function safeNext(next: string | null | undefined, fallback = "/"): string {
+  if (typeof next !== "string") {
+    return fallback;
+  }
+  if (
+    next.startsWith("/") &&
+    !next.startsWith("//") &&
+    !next.includes("\\") &&
+    !next.includes("\n") &&
+    !next.includes("\r")
+  ) {
+    return next;
+  }
+  return fallback;
+}
+
+/** The destination after a successful sign-in; `/login` itself is a loop. */
+export function postLoginTarget(next: string | null | undefined): string {
+  const target = safeNext(next, "/");
+  return target === LOGIN_PATH || target.startsWith(`${LOGIN_PATH}?`) ? "/" : target;
+}
+
+/** `/login?next=<path>` with the destination percent-encoded. */
+export function loginRedirect(target: string): string {
+  return `${LOGIN_PATH}?next=${encodeQuery(target || "/")}`;
+}
+
+/** The path and query a 401 should return the user to. */
+export function currentTarget(pathname: string, search: string): string {
+  const query = (search ?? "").replace(/^\?/, "");
+  return query === "" ? pathname : `${pathname}?${query}`;
+}
+
+export function isLoginPath(pathname: string): boolean {
+  const path = pathname.replace(/\/+$/, "");
+  return path === LOGIN_PATH;
+}
+
+/** `/desk` (trailing slash insignificant) draws the desk grid, not the chrome. */
+export function isDeskHome(pathname: string): boolean {
+  return pathname.replace(/\/+$/, "") === DESK_PATH;
+}
+
+/**
+ * Does this page render without the desk chrome? `/login` owns the whole page
+ * and `/desk` is the grid itself. A declared app page can also opt out; M1 only
+ * knows the two built-in routes, so this is the pair page_wants_bare_chrome
+ * starts with.
+ */
+export function isBareChrome(pathname: string): boolean {
+  return isLoginPath(pathname) || isDeskHome(pathname);
+}
+
+const UNRESERVED = /^[A-Za-z0-9\-_.~]$/;
+const encoder = new TextEncoder();
+
+/** Percent-encode one path segment exactly like `ferris_web_shared::route`. */
+export function pathSegment(value: string): string {
+  let out = "";
+  for (const byte of encoder.encode(value)) {
+    const text = String.fromCharCode(byte);
+    out += UNRESERVED.test(text) ? text : `%${byte.toString(16).toUpperCase().padStart(2, "0")}`;
+  }
+  return out;
+}
+
+/** Percent-encode a value for a query string (space becomes `%20`, not `+`). */
+export function encodeQuery(value: string): string {
+  return pathSegment(value);
+}
+
+/** Decode `%XX` escapes; invalid UTF-8 leaves the text as it arrived. */
+export function percentDecode(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+/** Crumb text: percent-decoded with the first letter capitalised. */
+export function crumbLabel(segment: string): string {
+  const decoded = percentDecode(segment);
+  if (decoded === "") {
+    return decoded;
+  }
+  const first = decoded.slice(0, 1).toUpperCase();
+  return `${first}${decoded.slice(1)}`;
+}
+
+/** `/desk/a/b` and `/desk/a/b/c` match the target `/desk/a/b`. */
+export function routeIsActive(current: string, target: string): boolean {
+  if (target === "") {
+    return false;
+  }
+  return current === target || current.startsWith(`${target}/`);
+}

@@ -55,6 +55,38 @@ const CSRF_HEADER = "x-csrf-token";
 
 let csrfToken: string | null = null;
 
+/**
+ * Paths whose 401 is a normal answer rather than an expired session: the
+ * session probe when nobody is signed in, a wrong password and a rejected
+ * second factor. `desk/relogin.rs` excludes the login endpoint for the same
+ * reason — the form must show its own error instead of an expiry dialog.
+ */
+const UNAUTHORIZED_IS_EXPECTED = new Set([
+  "/api/auth/session",
+  "/api/auth/login",
+  "/api/auth/mfa/verify",
+  "/api/auth/logout",
+]);
+
+export type UnauthorizedHandler = (path: string) => void;
+
+let unauthorizedHandler: UnauthorizedHandler | null = null;
+
+/**
+ * Install the one 401 observer (the session provider).
+ *
+ * The transport has no reactive owner and no router context, so it cannot
+ * navigate by itself: it reports the expiry and the shell decides whether to
+ * open the relogin dialog or send the browser to `/login`.
+ */
+export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): void {
+  unauthorizedHandler = handler;
+}
+
+function requestPath(path: string): string {
+  return path.split("?")[0] ?? path;
+}
+
 export type FetchSuccess = { ok: true; status: number; body: unknown };
 export type FetchOutcome = FetchSuccess | { ok: false; code: "network"; message: string };
 
@@ -95,6 +127,9 @@ export async function apiRequest(request: ApiRequest): Promise<FetchOutcome> {
     const token = response.headers.get(CSRF_HEADER);
     if (token !== null && token !== "") {
       csrfToken = token;
+    }
+    if (response.status === 401 && !UNAUTHORIZED_IS_EXPECTED.has(requestPath(request.path))) {
+      unauthorizedHandler?.(request.path);
     }
     const text = await response.text();
     return { ok: true, status: response.status, body: decodeBody(text) };
