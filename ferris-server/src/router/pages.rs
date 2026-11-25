@@ -26,7 +26,9 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use ferris_auth::RateLimiter;
 use ferris_core::{DocumentError, Error};
-use ferris_web::website::{PublicRoute, WebForm, WebPage, normalize_route, resolve_public_route};
+use ferris_website::website::{
+    PublicRoute, WebForm, WebPage, normalize_route, resolve_public_route,
+};
 use tracing::warn;
 
 use super::fallback::not_found_fallback;
@@ -214,7 +216,7 @@ fn method_not_allowed() -> Response {
 
 /// The stored page as a complete HTML document.
 fn page_response(page: &WebPage) -> Response {
-    let rendered = ferris_web::website::WebsiteRouter::new().render_page(page);
+    let rendered = ferris_website::website::WebsiteRouter::new().render_page(page);
     html_response(StatusCode::OK, rendered.html)
 }
 

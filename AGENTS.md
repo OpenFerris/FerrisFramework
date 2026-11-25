@@ -85,12 +85,15 @@ what you did not verify. Keep it small but lossless.
 
 ## 2. What this repository is
 
-FerrisFramework is the product layer. It contains 12 crates and **depends on
+FerrisFramework is the product layer. It contains 15 crates and **depends on
 FerrisCore by relative path**.
 
 | Crate | Responsibility |
 |---|---|
 | `ferris-web` | The Desk application: routes, state, `DocStore` facade, entry points, CSS. |
+| `ferris-desk-core` | Pure Desk state machine: metadata rules, form/list reducers and effects. No UI, no I/O, no runtime (ADR 0002). |
+| `ferris-desk-ports` | Infrastructure traits the Desk adapters implement: HTTP, local store, realtime, clock, messages. |
+| `ferris-website` | CMS/public-site surface: `Website` DocTypes, its workspace, Markdown and page rendering. No Leptos, so the server serves the public site without the Desk UI. |
 | `ferris-realtime` | WebSocket/events. |
 | `ferris-jobs` | Redis-backed queue and worker. |
 | `ferris-scheduler` | Cron scheduler. |
@@ -243,6 +246,13 @@ the API routes inside the shared layers.
 ---
 
 ## 3. Frontend rules (Desk / Leptos)
+
+> **Migración en curso (ADR 0002).** El Desk se está extrayendo a FerrisDesk
+> (SolidJS CSR + núcleo Rust en wasm). Las reglas de esta sección aplican al
+> `ferris-web` que sigue en el árbol hasta que se retire; **no** se añade UI
+> nueva aquí. El núcleo puro vive en `ferris-desk-core` y no puede depender de
+> Leptos, `web-sys`, `tokio` ni `reqwest` (lo prueba
+> `ferris-desk-core/tests/architecture.rs`).
 
 Applies to `ferris-web` here and to `ferris-web-ui` / `ferris-web-shared` in
 Core.

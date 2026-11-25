@@ -1,0 +1,22 @@
+[package]
+name = "ferris-desk-ports"
+version = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+rust-version = { workspace = true }
+authors = { workspace = true }
+repository = { workspace = true }
+description = "Infrastructure ports for the Ferris Desk: transport, local store, realtime, clock, messages"
+
+[lints]
+workspace = true
+
+[dependencies]
+ferris-desk-core = { path = "../ferris-desk-core" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+ts-rs = { workspace = true }
+# Object-safe async traits without a runtime. `?Send` on purpose: the browser's
+# `fetch` and the desktop webview both produce `!Send` futures, and a port that
+# forced `Send` would push a second executor into the wasm bundle.
+async-trait = { workspace = true }

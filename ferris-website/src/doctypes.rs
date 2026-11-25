@@ -1,4 +1,4 @@
-//! DocTypes declared by `ferris-web` (the Website section).
+//! DocTypes declared by `ferris-website` (the Website section).
 //!
 //! The CMS/public-site surface: the pages, the public forms, the two Settings
 //! Singles and the Customize scripts/themes. The
@@ -10,9 +10,8 @@
 //! and written through `get_single`/`save_single`; it has no list view and
 //! its row is created lazily.
 //!
-//! Gating: this module is compiled only under `feature = "ssr"`, the only build
-//! that pulls `ferris-schema/native` and therefore the registry. The wasm
-//! `hydrate` build never sees it, so the API stays out of the browser bundle.
+//! Native: this crate is server-side only. The wasm `hydrate` build does not
+//! depend on it, so the API stays out of the browser bundle.
 //!
 //! Naming: the plan's `Webpage` is declared as Frappe's canonical `Web Page`,
 //! matching the runtime type in [`crate::website::WebPage`] and the module docs

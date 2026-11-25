@@ -1,6 +1,7 @@
 # FerrisFramework
 
-Fachada pública de Ferris: **12 crates** con el Desk, las verticales
+Fachada pública de Ferris: **15 crates** con el Desk, el núcleo puro del Desk,
+el CMS público, las verticales
 opcionales, el host WASM, el servidor y la CLI.
 
 Depende de [`FerrisCore`](https://github.com/OpenFerris/FerrisCore) (9 crates

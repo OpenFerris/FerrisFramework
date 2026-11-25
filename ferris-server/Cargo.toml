@@ -35,6 +35,7 @@ default = [
 api = []
 web = [
     "dep:ferris-web",
+    "dep:ferris-website",
     "dep:leptos",
     "dep:leptos_axum",
     "dep:leptos_config",
@@ -87,6 +88,7 @@ ferris-document = { path = "../../FerrisCore/ferris-document" }
 ferris-files = { path = "../ferris-files", features = ["http"], optional = true }
 ferris-realtime = { path = "../ferris-realtime", optional = true }
 ferris-web = { path = "../ferris-web", features = ["ssr"], optional = true }
+ferris-website = { path = "../ferris-website", optional = true }
 ferris-jobs = { path = "../ferris-jobs", optional = true }
 ferris-scheduler = { path = "../ferris-scheduler", optional = true }
 ferris-email = { path = "../ferris-email", features = ["module"], optional = true }

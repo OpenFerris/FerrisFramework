@@ -36,7 +36,7 @@ pub fn register_doctype_catalog(modules: &ferris_api::ModuleRegistry) {
     ferris_auth::doctypes::register_doctypes();
     // The CMS/public-site surface (pages, web forms, website/portal settings).
     #[cfg(feature = "web")]
-    ferris_web::doctypes::register_doctypes();
+    ferris_website::doctypes::register_doctypes();
     // The unified server's System DocTypes.
     crate::doctypes::register_doctypes();
     // Optional verticals own their declarations: the registry is the only list
@@ -82,7 +82,10 @@ pub fn register_workspace_catalog(modules: &ferris_api::ModuleRegistry) {
         ferris_auth::workspaces::register_workspaces(),
     ));
     #[cfg(feature = "web")]
-    registered.push(("ferris-web", ferris_web::workspaces::register_workspaces()));
+    registered.push((
+        "ferris-website",
+        ferris_website::workspaces::register_workspaces(),
+    ));
     registered.push(("ferris-api", ferris_api::workspaces::register_workspaces()));
     registered.push(("ferris-server", crate::workspaces::register_workspaces()));
 

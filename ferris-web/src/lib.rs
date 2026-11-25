@@ -12,13 +12,10 @@ pub mod api;
 pub mod app;
 pub mod components;
 pub mod desk;
-#[cfg(feature = "ssr")]
-pub mod doctypes;
 pub mod ext;
 #[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
 pub mod hydrate;
 pub mod i18n;
-pub mod markdown;
 pub mod shell;
 pub mod svg;
 #[cfg(test)]
@@ -34,10 +31,6 @@ pub mod preview_assets;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod vendor_assets;
 pub mod web_user;
-#[cfg(feature = "ssr")]
-pub mod website;
-#[cfg(feature = "ssr")]
-pub mod workspaces;
 
 /// Compiled desk stylesheet. Generated from `style/tailwind.css` (source) with:
 /// ``cd ferris-web && node_modules/.bin/tailwindcss -i style/tailwind.css -o style/desk.css --minify``
@@ -52,8 +45,3 @@ pub const DESK_CSS: &str = include_str!("../style/desk.css");
 pub use app::{BareChrome, DeskApp, DeskNav, LoginComplete, provide_bare_chrome, use_bare_chrome};
 pub use shell::DeskShell;
 pub use web_user::WebUser;
-#[cfg(feature = "ssr")]
-pub use website::{
-    Blog, BlogPost, Comment, Discussion, RenderedPage, WebForm, WebFormField, WebPage,
-    WebsiteRouter,
-};

@@ -2,6 +2,15 @@
 resolver = "2"
 members = [
     "ferris-web",
+    # Pure Desk state machine and its infrastructure traits. Extracted from
+    # `ferris-web` (ADR 0002): no Leptos, no I/O, no runtime.
+    "ferris-desk-core",
+    "ferris-desk-ports",
+    "ferris-desk-wasm",
+    # The CMS/public-site surface (DocTypes, workspaces, Markdown, page
+    # rendering). It used to live inside the Leptos crate; the server now
+    # depends on it without pulling the UI.
+    "ferris-website",
     "ferris-realtime",
     "ferris-jobs",
     "ferris-scheduler",
@@ -19,6 +28,8 @@ members = [
 # `cargo check-cli` covers server/CLI/wasm/print/email/files/report.
 default-members = [
     "ferris-web",
+    "ferris-desk-core",
+    "ferris-desk-ports",
     "ferris-realtime",
     "ferris-jobs",
     "ferris-scheduler",
@@ -102,6 +113,13 @@ redis = { version = "0.24", features = ["tokio-comp", "connection-manager", "scr
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+# TypeScript declarations generated from the Rust DTOs (`#[derive(TS)]` +
+# `#[ts(export)]`). The Desk web app imports the generated files, so a renamed
+# field is a TypeScript compile error instead of a `undefined` in the browser.
+# `serde-json-impl` covers the `serde_json::Value` fields the wire contract
+# carries; the `/api/openapi.json` document covers the server side, which lives
+# in FerrisCore and cannot derive this crate's types.
+ts-rs = { version = "12.0", features = ["serde-json-impl"] }
 sha2 = "0.10"
 
 # User-editable print formats. MiniJinja is a runtime, Jinja2-compatible

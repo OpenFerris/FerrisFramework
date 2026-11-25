@@ -1,12 +1,12 @@
-//! The **Website** Desk workspace, declared by `ferris-web`.
+//! The **Website** Desk workspace, declared by `ferris-website`.
 //!
 //! A pure declaration: the module builds the [`WorkspaceSpec`] and hands it to
 //! the framework registry under this crate's owner id. No I/O, and no dependency
 //! on whether every DocType it links is registered — the host's
 //! `register_workspace_catalog()` invokes this after the DocType catalog.
 //!
-//! The desktop/hydrate build has neither `ferris-core` nor the registry, so this
-//! module is `#[cfg(feature = "ssr")]` like [`crate::doctypes`].
+//! This crate is server-side only: the desktop/hydrate build does not depend on
+//! it, so `ferris-core` and the registry are always available here.
 //!
 //! The sidebar lists the public-site DocTypes first, then the Customize group
 //! (`Website Settings` and `Portal Settings` are Singles). `Webpage` from the
@@ -20,7 +20,7 @@ use ferris_core::workspaces::{
 
 /// Registry owner: the crate id. Re-registering under it replaces this crate's
 /// previous layout, so a hot reload never leaves stale links behind.
-pub const OWNER: &str = "ferris-web";
+pub const OWNER: &str = "ferris-website";
 
 /// The Website workspace, in sidebar order.
 #[must_use]

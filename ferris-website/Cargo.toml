@@ -1,0 +1,26 @@
+[package]
+name = "ferris-website"
+version = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+rust-version = { workspace = true }
+authors = { workspace = true }
+repository = { workspace = true }
+description = "CMS/public-site surface: Website DocTypes, workspaces, Markdown and page rendering"
+
+[lints]
+workspace = true
+
+[dependencies]
+# The page renderer is server-side: it needs the engine's error taxonomy and
+# `Db` for public form submissions, but none of Leptos, wasmtime or the UI.
+ferris-core = { path = "../../FerrisCore/ferris-core" }
+ferris-db = { path = "../../FerrisCore/ferris-db" }
+ferris-schema = { path = "../../FerrisCore/ferris-schema" }
+ferris-api = { path = "../../FerrisCore/ferris-api" }
+ferris-document = { path = "../../FerrisCore/ferris-document" }
+ferris-web-shared = { path = "../../FerrisCore/ferris-web-shared" }
+chrono = { workspace = true }
+uuid = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

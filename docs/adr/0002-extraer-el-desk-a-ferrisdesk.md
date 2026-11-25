@@ -17,7 +17,7 @@ puro con bucle comando → estado); el 80 % del coste está en la **Fase 2**
 | Fase | Viabilidad | Coste | Veredicto |
 |---|---|---|---|
 | 1. `desk-core` + `desk-ports` | **Alta** | M | Adelante. Es donde está el valor. |
-| 2. UI web ligera (HTML/CSS/JS o Web Components) | Técnicamente sí | **XL** | No como está planteada. Reescribir la UI no aporta separación: la aporta la Fase 1. |
+| 2. UI web ligera (SolidJS CSR + wasm por feature) | **Alta** (decidida) | **XL** | Adelante. La separación la aporta la Fase 1; la UI se reescribe sobre el contrato generado. |
 | 3. Tauri v2 + `adapter-native` | **Alta** si es *sidecar*; baja si se reimplementa el almacenamiento | M | Adelante, pero con el motor Rust dentro, no con un SQLite paralelo. |
 | 4. Offline-first, Web Components, UniFFI | **Media** | M | La mitad ya existe (Web Components). Solo el offline es trabajo nuevo. |
 
@@ -181,32 +181,147 @@ Total: ~5 200 LOC de lógica real. El resto de `ferris-web` es presentación.
 - **Números.** Nada de `u64` en tipos que crucen `wasm-bindgen` directamente
   (mapea a `BigInt`). Por JSON no hay problema.
 
-### 3.2 Fase 2 — la decisión que cambia el proyecto
+### 3.2 Fase 2 — decisión tomada: SolidJS CSR + wasm por feature
 
-Reescribir la UI significa volver a construir, como mínimo:
+La presentación **no** se queda en Leptos. Se reescribe en SolidJS (CSR), con el
+núcleo Rust compilado a WebAssembly y repartido en módulos por feature. Es una
+decisión de producto, no una optimización: se acepta el coste de reescribir la
+UI a cambio de un runtime pequeño, arranque inmediato y un contrato de tipos
+generado.
 
-listas, formularios (todos los tipos de campo), kanban, calendario, gantt, árbol,
-informes, dashboard con grid y widgets, escritorio con tiles arrastrables,
-buscador global, notificaciones, panel de usuario, login/relogin, ajustes,
-constructor de DocTypes, gestor de permisos, matriz de roles, portal público,
-blog, formularios web, i18n, accesibilidad, CSP con nonce y 353 tests.
+Lo que hay que reconstruir sigue siendo todo: listas, formularios (todos los
+tipos de campo), kanban, calendario, gantt, árbol, informes, dashboard con grid
+y widgets, escritorio con tiles, buscador global, notificaciones, panel de
+usuario, login/relogin, ajustes, constructor de DocTypes, gestor de permisos,
+matriz de roles, portal público, blog, formularios web, i18n, accesibilidad y
+CSP.
 
-| Opción | LOC a reescribir | Riesgo | Qué se conserva |
-|---|---|---|---|
-| **A. Leptos como adaptador** (CSR, sin SSR) | 0 | Bajo | Todo el Desk; el core manda |
-| B. Web Components / HTML+JS desde cero | ~55 000 | **Muy alto** | Solo el contrato |
-| C. Piloto: solo Lista + Formulario genéricos | ~8 000 | Medio | El Desk viejo convive |
+#### Stack
 
-La opción A cumple el objetivo arquitectónico igual que B: la UI deja de tener
-reglas de negocio porque las reglas están en `desk-core`, y la UI se limita a
-`render(view(state))` + `dispatch(cmd)`. La diferencia es que A no tira 79 000
-líneas funcionando. Además, quitar SSR reduce el acoplamiento con el servidor
-(`leptos_axum` desaparece del binario) y el bundle deja de hidratar.
+| Pieza | Elección | Por qué |
+|---|---|---|
+| Framework | `solid-js` + `@solidjs/router` | Reactividad fina sin Virtual DOM: el `ViewState` se pinta con señales, no con diff de árbol |
+| Build | `vite` + `vite-plugin-solid` | Code-splitting por ruta y por módulo wasm; `vite-plugin-wasm` para los `.wasm` |
+| Estilos | `tailwindcss` v4 + variables CSS | Los tokens semánticos que ya existen en `style/components.css` se traducen 1:1 |
+| Componentes | `shadcn-html` (codylindley/shadcn-html, MIT): tokens + CSS por componente + HTML nativo (`<dialog>`, `popover`, `<details>`, CSS anchor positioning) | Cero dependencias y cero JS de framework: el markup es nativo y Solid solo aporta el estado. Los `component-skill.md` documentan estructura y ARIA por componente |
+| Utilidades shadcn | `class-variance-authority`, `clsx` | Variantes tipadas y composición de clases, igual que `variants!`/`tw_merge!` hoy |
+| Tablas | `@tanstack/solid-table` | Sorting/filtrado/visibilidad de columnas con estado propio |
+| Virtualización | `@tanstack/solid-virtual` | Listas de miles de filas sin pintar el DOM completo |
+| Datos remotos | `@tanstack/solid-query` | Caché, reintentos y deduplicación de `fetch` |
+| Tipos | `ts-rs` (Rust) + `openapi-typescript` (servidor) | Autocompletado real en el editor; un rename en Rust rompe el build de TS |
+| Tests | `vitest` + `@solidjs/testing-library`, Playwright para E2E | Unitarios de componentes y flujos completos |
 
-Recomendación: **A ahora, C como banco de pruebas, B solo si A falla por una
-razón medida** (tamaño de bundle, arranque, o la necesidad de incrustar la UI en
-terceros). Cualquier decisión debe tomarse con un número: `wasm-opt -Oz` del
-build CSR y tiempo hasta interactivo, medidos, no estimados.
+Nota sobre shadcn-html: es un proyecto real
+([codylindley/shadcn-html](https://github.com/codylindley/shadcn-html), MIT) que
+implementa el modelo de tokens de shadcn sobre **elementos HTML nativos**:
+`<dialog>` + `showModal()` + `::backdrop` en vez de un modal de JS, la Popover
+API en vez de un dropdown propio, `<details>` para acordeones, `:has()` para el
+estado del padre, CSS anchor positioning en vez de Popper. Cada componente es
+una carpeta con `component-skill.md` (estructura, variantes, ARIA), su CSS y,
+solo cuando el navegador no puede hacerlo, un `component.js`.
+
+La consecuencia para SolidJS es buena: los archivos `component.js` existen para
+enlazar comportamiento sobre HTML que ya está en el DOM (`MutationObserver`), y
+en Solid ese trabajo lo hace la reactividad. Se copian los **tokens y el CSS** y
+se escribe el markup nativo en JSX; no se importa el JS de shadcn-html ni se
+reimplementa el foco o el teclado, porque `showModal()` y `popover` ya lo hacen.
+No hace falta Kobalte.
+
+Riesgo real: algunas de esas APIs (Invoker Commands, CSS anchor positioning,
+`::details-content`, `field-sizing`) no están en todas las versiones de WebView
+que Tauri usa en Linux/Windows/macOS. Hay que fijar el mínimo por plataforma y
+dejar el fallback por escrito antes de depender de ellas; el Desk actual usa
+diálogos propios y no tiene esa dependencia.
+
+#### Reparto de responsabilidades (la regla que evita duplicar estado)
+
+| Estado | Dueño | Nunca |
+|---|---|---|
+| Metadatos, reglas, validación, payload, layout, query de lista | `desk-core` (wasm) | Se recalcula en TS |
+| Caché de red, reintentos, invalidación | TanStack Query | Se guarda en el wasm |
+| Orden/visibilidad de columnas, virtualización | TanStack Table/Virtual | Se persiste en el core |
+| Selección, filtros, paginación, borradores | `desk-core` | Vive en un store paralelo |
+
+Es decir: **TanStack no sustituye al core**. Si TanStack Table guardara el
+orden y el core también, habría dos verdades para el mismo `order_by`. TanStack
+pinta y ordena lo que el `ViewState` ya decidió; el core conserva la autoridad
+sobre el estado que se persiste.
+
+#### wasm por feature
+
+Un solo blob wasm con todo el Desk reproduce el problema que se quiere evitar.
+El núcleo se compila **una vez por feature**, con la misma crate y distintos
+`--features`:
+
+```text
+crates/desk-wasm/
+  src/lib.rs        # fachada wasm-bindgen, todo detrás de cfg(feature)
+  features: form | list | rules
+```
+
+```bash
+cargo build -p desk-wasm --no-default-features --features form \
+  --target wasm32-unknown-unknown --release
+wasm-bindgen --target web --out-name desk_form ...
+```
+
+Cada artefacto contiene solo su feature, y el `import()` de Vite lo carga en la
+ruta que lo usa (el formulario no descarga el motor de listas).
+
+Estado dentro del wasm, no en JSON por comando:
+
+```rust
+// handle estable; el estado vive en el núcleo, la UI solo tiene una copia de la vista
+#[wasm_bindgen] pub fn form_open(meta: &str, doc: &str, is_new: bool) -> u32;
+#[wasm_bindgen] pub fn form_dispatch(handle: u32, command: &str) -> String; // devuelve ViewState + Effects
+#[wasm_bindgen] pub fn form_close(handle: u32);
+```
+
+Enviar el formulario entero en cada tecla sería más lento que el problema que
+resuelve; con el handle, el coste por pulsación es el `ViewState` que la UI
+necesita repintar (y el input se debounce a ~30 ms, como ya hace cualquier
+editor). El adaptador Tauri usará las mismas funciones sobre el mismo crate
+nativo, sin segunda implementación.
+
+#### Tipos Rust → TypeScript
+
+`ts-rs` 12.0 (`serde-compat` + `serde-json-impl`) genera las declaraciones de los
+DTO que cruzan la frontera wasm:
+
+```rust
+#[derive(Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct FieldError { pub fieldname: String, pub key: String, pub args: Vec<(String, String)> }
+```
+
+La exportación corre en `cargo test` y escribe en `bindings/`
+(`TS_RS_EXPORT_DIR` en `.cargo/config.toml`). CI vuelve a generar y falla si el
+árbol cambia, así que un campo renombrado en Rust no puede quedar silencioso en
+TS. `TS_RS_LARGE_INT = "number"` es obligatorio: `serde_json` escribe `i64`/`u64`
+como número JSON y `JSON.parse` devuelve `number`, nunca `bigint`.
+
+Lo que `ts-rs` no puede generar es el contrato del **servidor**
+(`DynMeta`, `DynField`, `ListRequest`), porque vive en FerrisCore. Para eso está
+`openapi-typescript` sobre `GET /api/openapi.json`, que ya existe. Dos
+generadores, dos fronteras, ningún tipo escrito a mano dos veces.
+
+#### Coste y riesgo
+
+La estimación sube de 4–8 semanas (Leptos CSR) a **12–20 semanas** para paridad
+completa, con un hito intermedio obligatorio: lista + formulario genéricos
+funcionando sobre el core antes de tocar kanban/calendario/gantt/dashboard. El
+corpus de paridad (§5) es lo que impide que la reescritura cambie reglas sin que
+nadie lo note.
+
+Riesgos específicos de esta elección:
+
+| Riesgo | Mitigación |
+|---|---|
+| Perder la accesibilidad ya ganada (el Desk actual tiene auditoría de formulario) | Elementos nativos + patrones ARIA de shadcn-html; los tests de accesibilidad se migran, no se borran |
+| APIs nativas no disponibles en todos los WebView de Tauri | Fijar el mínimo por plataforma y documentar el fallback (diálogo propio) antes de depender de `popover`/anchor positioning |
+| CSP con nonce y scripts inline | Solid no inyecta scripts en runtime; el nonce sigue haciendo falta para el bootstrap del wasm |
+| Dos relojes de estado (core vs TanStack) | Tabla de §3.2 y un test de arquitectura que prohíbe `order_by`/`filters` en stores de TS |
+| Bundle de wasm por feature duplicando `desk-core` en cada uno | Presupuesto por artefacto en CI; si molesta, un módulo «core» compartido y features finas encima |
 
 ### 3.3 Fase 3 — Tauri: el camino corto es el *sidecar*
 
@@ -257,10 +372,13 @@ producto. **Sin crear todavía FerrisDesk.**
 3. **Crear `ferris-desk-core` y `ferris-desk-ports` en el workspace** (puros),
    con las reglas de §3.1. Añadirlos a `default-members` para que el chequeo
    barato los cubra.
-4. **Refactorizar `ferris-web` para consumirlos** sin cambiar comportamiento:
-   `FormField` pasa a `field: FieldState { value: String, .. }` + un mapa de
-   señales en la capa Leptos, o un `Store` por índice. La UI sigue igual.
-5. **Construir el corpus de paridad** (§5) mientras el Desk viejo aún corre.
+4. **Congelar el Desk actual como referencia** en lugar de refactorizarlo: la
+   UI Leptos se queda tal cual hasta que SolidJS alcance paridad. Se extrae de
+   ella la lógica (ya copiada al core) y se captura su comportamiento en el
+   corpus; no se reescribe `FormField` para consumir el core, porque ese código
+   se va a retirar.
+5. **Construir el corpus de paridad** (§5) ejecutando el Desk viejo y guardando
+   las respuestas y los estados esperados.
 6. **Añadir el candado arquitectónico**: un test que falle si `desk-core`
    depende de `leptos`, `web-sys`, `tokio` o `reqwest`, y otro que falle si una
    vista llama a `validate_form`/`build_form_payload` fuera del adaptador.
@@ -288,19 +406,29 @@ misma API, sin SSR.
 
 Estimación: 1–2 semanas.
 
-### Fase 2 — presentación
+### Fase 2 — presentación (SolidJS CSR)
 
-Según la decisión de §3.2. Entregable mínimo, sea cual sea la opción:
+Según §3.2. Entregable mínimo:
 
-- `desk-adapter-web`: `HttpTransport` (fetch), `LocalStore` (localStorage),
-  `RealtimeStream` (SSE `/api/notifications/stream`), `Clock`, `Translator`.
+- `desk-adapter-web` (Rust): `HttpTransport` (fetch), `LocalStore`
+  (localStorage/IndexedDB), `RealtimeStream` (SSE `/api/notifications/stream`),
+  `Clock`, `Translator`.
+- `desk-wasm`: una cdylib con `form`, `list` y `rules` como features; un `.wasm`
+  por feature, cargado con `import()` desde la ruta que lo usa.
+- `apps/web` (SolidJS): shell, router, tema, i18n desde `/api/i18n`, y los
+  adaptadores TanStack.
+- Tipos: `bindings/` generado por `ts-rs` en `cargo test`, y
+  `openapi-typescript` sobre `/api/openapi.json`; CI falla si el árbol generado
+  cambia sin commitearse.
 - La UI despacha comandos y pinta `ViewState`. Cero validación propia.
-- Lista y formulario genéricos primero; después el resto de vistas.
-- Presupuesto de bundle y de tiempo hasta interactivo, medidos en CI.
+- Hito 1 obligatorio: lista + formulario genéricos con paridad antes de empezar
+  kanban/calendario/gantt/dashboard.
+- Presupuesto de bundle por artefacto y de tiempo hasta interactivo, medidos en
+  CI.
 
 Salida: checklist de paridad §6 al 100 % para las vistas migradas.
 
-Estimación: 4–8 semanas con A; 12–20 con B.
+Estimación: 12–20 semanas hasta paridad completa (hito 1: 4–6 semanas).
 
 ### Fase 3 — Tauri v2
 
@@ -357,26 +485,33 @@ FerrisDesk/
 ├── crates/
 │   ├── desk-core/        # puro: estado, comandos, efectos, reglas
 │   ├── desk-ports/       # traits de infraestructura (solo core)
+│   ├── desk-wasm/        # fachada wasm-bindgen; features form|list|rules
 │   ├── desk-fixtures/    # corpus de paridad (JSON congelado)
-│   ├── adapter-web/      # fetch, localStorage, SSE, wasm-bindgen
-│   ├── adapter-native/   # cliente del sidecar / reqwest (si 3B)
-│   └── desk-leptos/      # presentación (si opción A)
+│   ├── adapter-web/      # fetch, localStorage, SSE
+│   └── adapter-native/   # cliente del sidecar / reqwest (si 3B)
 ├── apps/
-│   ├── web/              # shell, rutas, tema, assets
+│   ├── web/              # SolidJS: shell, rutas, tema, componentes shadcn
+│   │   ├── src/bindings/ # generado por ts-rs (no editar a mano)
+│   │   └── src/api/      # generado por openapi-typescript
 │   └── tauri/            # Tauri v2: capabilities, sidecar, updater
-├── style/                # tailwind.css, components.css, desk.css
+├── bindings/             # salida de ts-rs (TS_RS_EXPORT_DIR)
+├── style/                # tailwind.css + tokens (portados de components.css)
 ├── Dockerfile / compose.yaml / rust-toolchain.toml
+├── package.json / vite.config.ts / components.json   (en apps/web)
 └── AGENTS.md             # mismo contrato: contenedor, gates, ramas
 ```
 
 Dependencias permitidas:
 
 ```toml
+# desk-core
 ferris-schema = { path = "../../FerrisCore/ferris-schema", default-features = false }
+ts-rs = { version = "12.0", features = ["serde-json-impl"] }
 ```
 
-y nada más de FerrisCore en `desk-core`. `desk-ports` puede añadir
-`async-trait` (solo en los traits). Ningún otro crate del workspace base.
+y nada más de FerrisCore en `desk-core`. `desk-ports` añade `async-trait` (solo
+en los traits) y `ts-rs`. `desk-wasm` añade `wasm-bindgen`. La app web no
+depende de ningún crate de Ferris: consume `bindings/` y la API REST.
 
 ---
 
@@ -413,11 +548,46 @@ Verificación realizada para este documento: solo lectura sobre el árbol
 
 ---
 
-## 10. Decisión pendiente
+## 10. Decisión tomada
 
-La única bifurcación que cambia el plan es la capa de presentación (§3.2). Todo
-lo demás es ejecutable en paralelo y no depende de ella. Se recomienda:
+La capa de presentación queda decidida (§3.2): **SolidJS CSR, shadcn/Kobalte,
+TanStack, un `.wasm` por feature y tipos generados con `ts-rs` +
+`openapi-typescript`**. El orden de ejecución no cambia:
 
-**A + Fase 0 primero.** Extraer el núcleo dentro del monorepo, probarlo contra
-el corpus con el Desk viejo como referencia, y solo después mover el
-repositorio. La separación se demuestra con tests, no con una mudanza.
+**Fase 0 primero.** Extraer el núcleo dentro del monorepo, probarlo contra el
+corpus con el Desk viejo como referencia, y solo después mover el repositorio.
+La reescritura de la UI empieza cuando el core esté probado; el corpus es lo que
+impide que SolidJS cambie reglas sin que nadie lo note.
+
+---
+
+## 11. Estado de ejecución (2026-11-25, rama `feature/desk-core-extraction`)
+
+Hecho y verificado dentro del contenedor del repositorio:
+
+| Entrega | Verificación |
+|---|---|
+| `ferris-website` (CMS fuera de la crate Leptos) | 28 tests; `ferris-web --features ssr`, `ferris-server --features api,web` y `--features api` compilan; `cargo tree` del CMS sin Leptos |
+| `ferris-desk-core` (reglas, formulario, lista, efectos) | 127 tests de lib en 0,21 s, 3 de arquitectura, 1 de corpus, 1 doctest |
+| `ferris-desk-ports` (HTTP, store, realtime, reloj, mensajes) | compila nativo y sin runtime |
+| `ferris-desk-wasm` (`form` / `list` / `rules`) | 3 tests; `cargo check` en `wasm32-unknown-unknown` por feature |
+| Tipos Rust → TS | `bindings/` generado por `ts-rs` en `cargo test`; sin referencias colgantes |
+| Corpus de paridad | `tests/fixtures/rules.json` con 8 casos, incluidas las tres reglas nuevas |
+| Candado arquitectónico | el core no puede depender de Leptos, `web-sys`, `tokio`, `reqwest` ni del motor |
+
+Pendiente, en este orden:
+
+1. Separar la feature `web` en `web` (UI) y `cms` (catálogo público), con la
+   matriz de features de `ferris-server` + `ferris-cli` y sus gates.
+2. Exportar también las **uniones de comandos** con `ts-rs`: hoy no se pueden
+   generar porque `ListCommand` lleva `Filter`, que es contrato del servidor.
+   La solución es un `ListFilter` propio del core (como `ListColumn`) y la
+   conversión en el borde.
+3. `apps/web` (SolidJS + Vite + shadcn-html + TanStack) y el primer hito de
+   paridad: lista + formulario genéricos.
+4. Mover el Desk a FerrisDesk con historia (`git filter-repo`) cuando el corpus
+   esté capturado contra el Desk actual.
+
+Nota de mantenimiento: `wasm-bindgen` resuelve `0.2.130` en `Cargo.lock` y el
+`Dockerfile` instala `wasm-bindgen-cli 0.2.128`. Es una desalineación
+preexistente que hay que corregir antes de generar el glue wasm.
