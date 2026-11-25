@@ -11,7 +11,7 @@ mod device_auth;
 #[cfg(all(feature = "print", feature = "report"))]
 mod modules;
 mod not_found;
-#[cfg(feature = "web")]
+#[cfg(any(feature = "web", feature = "cms"))]
 mod pages;
 #[cfg(all(feature = "web", feature = "wasm"))]
 mod plugin_request;

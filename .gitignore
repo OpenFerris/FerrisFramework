@@ -117,3 +117,6 @@ flamegraph.svg
 
 # Local editor servers
 .vscode-server/
+
+# npm debug logs when HOME is not writable inside the container
+.npm/

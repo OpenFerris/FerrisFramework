@@ -1,0 +1,210 @@
+/**
+ * Loading the wasm artifacts, one per Desk feature.
+ *
+ * The core is compiled once per route family (`--features form`, `--features
+ * list`) and `wasm-bindgen --target web` writes each pair to `../pkg/`. Vite
+ * must not try to resolve those files at build time: they are produced by
+ * cargo, may be absent in a fresh checkout, and the app is expected to boot
+ * without them to show the build instructions. Hence the dynamic `import()`
+ * with `@vite-ignore`: the URL is resolved by the browser at runtime.
+ *
+ * State lives behind a `u32` handle inside the wasm module. This module only
+ * owns the loading and the JSON serialization; `effects.ts` owns the network.
+ */
+
+import type {
+  Envelope,
+  FormCommand,
+  FormEnvelope,
+  ListCommand,
+  ListEnvelope,
+} from "../types/bridge";
+import { parseEnvelope } from "../types/bridge";
+
+export type DeskFeature = "form" | "list";
+
+/** Exports `ferris-desk-wasm` provides under every feature. */
+export interface RulesArtifact {
+  /** wasm-bindgen's initializer for `--target web`. */
+  default: () => Promise<unknown>;
+  eval_rule: (expression: string, fieldsJson: string) => boolean;
+  version: () => string;
+}
+
+export interface FormArtifact extends RulesArtifact {
+  form_open: (
+    doctype: string,
+    module: string,
+    metaJson: string,
+    docJson: string,
+    isNew: boolean,
+  ) => string;
+  form_dispatch: (handle: number, commandJson: string) => string;
+  form_view: (handle: number) => string;
+  form_close: (handle: number) => void;
+}
+
+export interface ListArtifact extends RulesArtifact {
+  list_open: (
+    doctype: string,
+    module: string,
+    viewId: string,
+    metaJson: string,
+    savedJson: string,
+  ) => string;
+  list_dispatch: (handle: number, commandJson: string) => string;
+  list_view: (handle: number) => string;
+  list_close: (handle: number) => void;
+}
+
+export type DeskArtifact = FormArtifact | ListArtifact;
+
+/** Why an artifact could not be loaded. Both cases render instructions. */
+export interface WasmFailure {
+  ok: false;
+  feature: DeskFeature;
+  url: string;
+  /** `missing`: the module (or its `.wasm`) was not served. `init`: it broke. */
+  reason: "missing" | "init";
+  detail: string;
+}
+
+export type WasmLoad<M> =
+  | { ok: true; module: M; url: string; version: string }
+  | WasmFailure;
+
+interface RawArtifact {
+  default?: unknown;
+  version?: unknown;
+  [name: string]: unknown;
+}
+
+const cache = new Map<DeskFeature, Promise<WasmLoad<DeskArtifact>>>();
+
+/**
+ * Load (once) the artifact for one feature.
+ *
+ * A failure is cached too: retrying a missing file on every render would only
+ * spam the console, and the UI offers an explicit reload after the build.
+ */
+export function loadDesk(feature: "form"): Promise<WasmLoad<FormArtifact>>;
+export function loadDesk(feature: "list"): Promise<WasmLoad<ListArtifact>>;
+export function loadDesk(feature: DeskFeature): Promise<WasmLoad<DeskArtifact>>;
+export function loadDesk(feature: DeskFeature): Promise<WasmLoad<DeskArtifact>> {
+  const cached = cache.get(feature);
+  if (cached) {
+    return cached;
+  }
+  const pending = load(feature);
+  cache.set(feature, pending);
+  return pending;
+}
+
+async function load(feature: DeskFeature): Promise<WasmLoad<DeskArtifact>> {
+  const url = artifactUrl(feature);
+  let raw: RawArtifact;
+  try {
+    raw = (await import(/* @vite-ignore */ url)) as RawArtifact;
+  } catch (failure) {
+    return {
+      ok: false,
+      feature,
+      url,
+      reason: "missing",
+      detail: describe(failure),
+    };
+  }
+
+  try {
+    if (typeof raw.default === "function") {
+      await (raw.default as () => Promise<unknown>)();
+    }
+  } catch (failure) {
+    return { ok: false, feature, url, reason: "init", detail: describe(failure) };
+  }
+
+  if (typeof raw.version !== "function") {
+    return {
+      ok: false,
+      feature,
+      url,
+      reason: "init",
+      detail: "the module loaded but does not export `version`; is this the Desk artifact?",
+    };
+  }
+
+  const version = String((raw.version as () => string)());
+  return { ok: true, module: raw as unknown as DeskArtifact, url, version };
+}
+
+/**
+ * The URL the browser fetches. `/pkg/` is served by the Vite plugin in
+ * development and copied into `dist/pkg/` by the build.
+ */
+export function artifactUrl(feature: DeskFeature): string {
+  const base = import.meta.env.BASE_URL || "/";
+  const prefix = base.endsWith("/") ? base : `${base}/`;
+  return `${prefix}pkg/desk_${feature}.js`;
+}
+
+/** The two commands a developer has to run before the artifact exists. */
+export function artifactInstructions(feature: DeskFeature): string[] {
+  const wasm = `target/wasm32-unknown-unknown/release/ferris_desk_wasm.wasm`;
+  return [
+    `cargo build -p ferris-desk-wasm --no-default-features --features ${feature} --release --target wasm32-unknown-unknown`,
+    `wasm-bindgen --target web --out-dir pkg --out-name desk_${feature} ${wasm}`,
+  ];
+}
+
+/* -------------------------------------------------------------------------- */
+/* Typed wrappers: pages never touch JSON strings                             */
+/* -------------------------------------------------------------------------- */
+
+export function openForm(
+  module: FormArtifact,
+  doctype: string,
+  deskModule: string,
+  metaJson: string,
+  docJson: string,
+  isNew: boolean,
+): Envelope<FormEnvelope> {
+  return parseEnvelope<FormEnvelope>(
+    module.form_open(doctype, deskModule, metaJson, docJson, isNew),
+  );
+}
+
+export function dispatchForm(
+  module: FormArtifact,
+  handle: number,
+  command: FormCommand,
+): Envelope<FormEnvelope> {
+  return parseEnvelope<FormEnvelope>(module.form_dispatch(handle, JSON.stringify(command)));
+}
+
+export function openList(
+  module: ListArtifact,
+  doctype: string,
+  deskModule: string,
+  viewId: string,
+  metaJson: string,
+  savedJson: string,
+): Envelope<ListEnvelope> {
+  return parseEnvelope<ListEnvelope>(
+    module.list_open(doctype, deskModule, viewId, metaJson, savedJson),
+  );
+}
+
+export function dispatchList(
+  module: ListArtifact,
+  handle: number,
+  command: ListCommand,
+): Envelope<ListEnvelope> {
+  return parseEnvelope<ListEnvelope>(module.list_dispatch(handle, JSON.stringify(command)));
+}
+
+function describe(failure: unknown): string {
+  if (failure instanceof Error) {
+    return failure.message;
+  }
+  return String(failure);
+}

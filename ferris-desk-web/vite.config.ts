@@ -1,0 +1,125 @@
+/**
+ * Vite configuration for the Desk web shell.
+ *
+ * Two things here are load-bearing beyond the usual Solid/Tailwind setup:
+ *
+ * 1. `@bindings` points at the sibling `../bindings/` directory that `ts-rs`
+ *    writes. The types are generated, never copied: renaming a Rust field must
+ *    fail `tsc` instead of drifting silently.
+ * 2. The wasm artifacts live in `../pkg/` (wasm-bindgen `--target web`). They
+ *    are built by cargo, not by Vite, and they may legitimately be absent while
+ *    the core is being worked on. The dev server serves them at `/pkg/*` and
+ *    the build copies them into `dist/pkg/`; both steps are no-ops when the
+ *    directory does not exist, so `npm run build` always succeeds.
+ */
+import { cpSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { extname, join, normalize, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import tailwindcss from "@tailwindcss/vite";
+import { defineConfig } from "vitest/config";
+import solid from "vite-plugin-solid";
+import type { Plugin, ViteDevServer } from "vite";
+
+const projectRoot = fileURLToPath(new URL(".", import.meta.url));
+const repoRoot = fileURLToPath(new URL("..", import.meta.url));
+/** wasm-bindgen output directory, resolved from this package. */
+const wasmDir = resolve(repoRoot, "pkg");
+/** Where the browser expects the artifacts: URL space, not a filesystem path. */
+const WASM_ROUTE = "/pkg";
+
+const WASM_TYPES: Record<string, string> = {
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".wasm": "application/wasm",
+  ".d.ts": "text/plain; charset=utf-8",
+  ".map": "application/json; charset=utf-8",
+};
+
+function contentType(file: string): string {
+  return WASM_TYPES[extname(file)] ?? "application/octet-stream";
+}
+
+function serveWasmArtifacts(): Plugin {
+  return {
+    name: "ferris-desk-wasm-artifacts",
+    configureServer(server: ViteDevServer) {
+      // `use("/pkg")` strips the mount prefix, so `req.url` is `/desk_form.js`.
+      server.middlewares.use(WASM_ROUTE, (request, response, next) => {
+        const raw = (request.url ?? "/").split("?")[0] ?? "/";
+        const relative = decodeURIComponent(raw);
+        const file = normalize(join(wasmDir, relative));
+        // Refuse traversal outside the artifact directory.
+        if (file !== wasmDir && !file.startsWith(wasmDir + sep)) {
+          next();
+          return;
+        }
+        if (!existsSync(file) || !statSync(file).isFile()) {
+          // Missing artifacts are a documented state, not a server error. Answer
+          // 404 explicitly so the browser's dynamic import fails as a missing
+          // module instead of parsing the SPA fallback's HTML.
+          response.statusCode = 404;
+          response.setHeader("Content-Type", "text/plain; charset=utf-8");
+          response.end(`wasm artifact not built: ${relative}\n`);
+          return;
+        }
+        response.statusCode = 200;
+        response.setHeader("Content-Type", contentType(file));
+        response.setHeader("Cache-Control", "no-store");
+        response.end(readFileSync(file));
+      });
+    },
+    closeBundle() {
+      // Vitest runs a build per environment (client/ssr); copying artifacts and
+      // warning three times is noise, not information.
+      if (process.env.VITEST === "true" || process.env.VITEST === "1") {
+        return;
+      }
+      if (!existsSync(wasmDir)) {
+        this.warn(
+          `no wasm artifacts in ${wasmDir}; build the form/list features with cargo + wasm-bindgen before shipping`,
+        );
+        return;
+      }
+      const target = resolve(projectRoot, "dist", "pkg");
+      mkdirSync(target, { recursive: true });
+      cpSync(wasmDir, target, { recursive: true });
+    },
+  };
+}
+
+// The Dashboard talks to the same origin in production. In development the
+// backend is usually a separate `ferris serve`; point the proxy at it without
+// hardcoding a port in source. `FERRIS_API` overrides the default.
+const apiTarget = process.env.FERRIS_API ?? "http://127.0.0.1:8000";
+
+export default defineConfig({
+  // `solid()` must come first: it compiles TSX before anything else sees it.
+  plugins: [solid(), tailwindcss(), serveWasmArtifacts()],
+  resolve: {
+    alias: {
+      "@bindings": resolve(repoRoot, "bindings"),
+      "@": resolve(projectRoot, "src"),
+    },
+  },
+  server: {
+    port: 5173,
+    strictPort: false,
+    fs: {
+      // `../bindings` is generated outside this package; `../pkg` is served by
+      // the plugin above, not by the fs allow-list.
+      allow: [projectRoot, resolve(repoRoot, "bindings")],
+    },
+    proxy: {
+      "/api": { target: apiTarget, changeOrigin: true },
+    },
+  },
+  build: {
+    target: "es2022",
+    sourcemap: false,
+  },
+  test: {
+    environment: "node",
+    include: ["src/**/*.test.ts"],
+  },
+});

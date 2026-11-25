@@ -18,10 +18,15 @@ workspace = true
 # and only the feature pulls it in, so `--no-default-features --features api`
 # links neither Leptos nor wasmtime nor the verticals. `scheduler` and `email`
 # imply `jobs` because both run on the job queue.
+#
+# `cms` is the public-site surface (Website DocTypes + pages/forms) with no
+# Leptos. `web` is the Desk and implies it: the Website workspace links those
+# DocTypes, so a Desk build cannot leave them out.
 [features]
 default = [
     "api",
     "web",
+    "cms",
     "realtime",
     "jobs",
     "scheduler",
@@ -33,9 +38,10 @@ default = [
     "wasm",
 ]
 api = []
+cms = ["dep:ferris-website"]
 web = [
+    "cms",
     "dep:ferris-web",
-    "dep:ferris-website",
     "dep:leptos",
     "dep:leptos_axum",
     "dep:leptos_config",
@@ -63,6 +69,7 @@ wasm = [
 full = [
     "api",
     "web",
+    "cms",
     "realtime",
     "jobs",
     "scheduler",

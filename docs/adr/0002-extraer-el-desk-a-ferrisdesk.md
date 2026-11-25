@@ -577,17 +577,44 @@ Hecho y verificado dentro del contenedor del repositorio:
 
 Pendiente, en este orden:
 
-1. Separar la feature `web` en `web` (UI) y `cms` (catálogo público), con la
-   matriz de features de `ferris-server` + `ferris-cli` y sus gates.
-2. Exportar también las **uniones de comandos** con `ts-rs`: hoy no se pueden
-   generar porque `ListCommand` lleva `Filter`, que es contrato del servidor.
-   La solución es un `ListFilter` propio del core (como `ListColumn`) y la
-   conversión en el borde.
-3. `apps/web` (SolidJS + Vite + shadcn-html + TanStack) y el primer hito de
-   paridad: lista + formulario genéricos.
-4. Mover el Desk a FerrisDesk con historia (`git filter-repo`) cuando el corpus
+1. ~~Separar `web` y `cms`~~ **hecho**: `cms` es una vertical propia,
+   `web = ["cms", …]`, `--no-default-features --features api,cms` sirve las
+   páginas y formularios guardados sin Leptos, y `host_features`/`ferris doctor`
+   reportan 13/12 nombres. Verificado con `api`, `api,cms`, `api,web`,
+   `api,cms,wasm`, `check-cli`, 97 tests de servidor y 205 de CLI.
+   Limitación conocida: `GET /` sigue siendo 404 en un build solo-CMS porque
+   Core reserva `/` para el home del Desk; servirá la página configurada cuando
+   se decida cómo desambiguar ese caso.
+2. ~~Uniones de comandos en TS~~ **hecho**: `ListFilter`/`ListFilterOp` son
+   espejo local del contrato, `ListQuery`/`Saved*`/`ListCommand` los usan, y
+   `FormCommand`/`ListCommand` se exportan como uniones externamente
+   etiquetadas. Los tres campos `DynMeta` van como `unknown` (el metadato llega
+   por `form_open`), que es lo único que impide que el binding sea autocontenido.
+3. **Front SolidJS** montado en `ferris-desk-web/` (Vite + Solid + TS);
+   `npm run typecheck`, 11 tests y `vite build` verdes (JS 165 kB / 49,8 kB
+   gzip, CSS 26 kB / 5,7 kB gzip). Lista con TanStack Table + Virtual, formulario
+   genérico, `effects.ts` como único `fetch`, tokens shadcn-html. La visibilidad
+   y la validación se piden al core (`eval_rule`), no se reimplementan.
+4. **Artefactos wasm** generados con `ferris-desk-web/scripts/build-wasm.sh`:
+   `desk_form` 584 KB y `desk_list` 568 KB (release, sin `wasm-opt`). Probados
+   con `wasm-bindgen --target nodejs`: `form_open` → `{handle, view, effects}`,
+   campo `ID` sintético, `SetField` aplicado y cero efectos. El dev server
+   sirve `/pkg/desk_list_bg.wasm` con `application/wasm` (200) y 404 explícito
+   cuando falta.
+5. Mover el Desk a FerrisDesk con historia (`git filter-repo`) cuando el corpus
    esté capturado contra el Desk actual.
 
-Nota de mantenimiento: `wasm-bindgen` resuelve `0.2.130` en `Cargo.lock` y el
-`Dockerfile` instala `wasm-bindgen-cli 0.2.128`. Es una desalineación
-preexistente que hay que corregir antes de generar el glue wasm.
+Pendiente inmediato, por orden de valor:
+
+- End-to-end con backend real (login, CSRF, `load_document`, guardado) en un
+  navegador; hoy solo está probada la ABI del wasm y el build estático.
+- `ListView` debería exponer `page_size`, los nombres seleccionados y
+  `BulkProgress::failure_key`; hoy la página mantiene un espejo de selección y
+  estima la altura de fila.
+- `FormView` debe incluir el metadato del DocType hijo para editar tablas dentro
+  del formulario, y un picker de `Link`.
+- Capturar el corpus de paridad (§5) ejecutando el Desk actual.
+
+Nota de mantenimiento resuelta: el `Dockerfile` y `AGENTS.md` citaban
+`wasm-bindgen-cli 0.2.128` mientras `Cargo.lock` resolvía `0.2.130`; ambos
+ficheros se alinearon con el lock, y el contenedor ya tiene instalada la 0.2.130.

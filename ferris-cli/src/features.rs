@@ -47,13 +47,15 @@ use crate::config::CliConfig;
 ///
 /// The names are exactly `ferris_server::host_features::FEATURES` (minus
 /// `full`, which is a reported union rather than an independent switch): `api`
-/// (the always-on base), `web`, `realtime`, `jobs`, `scheduler`, `email`,
+/// (the always-on base), `web` (the Leptos Desk), `cms` (the public-site
+/// surface, which `web` implies), `realtime`, `jobs`, `scheduler`, `email`,
 /// `files`, `print`, `report`, `integrations`, `wasm`. A typo here would make a
 /// check silently pass, which is why the sync is pinned by a test.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Feature {
     Api,
     Web,
+    Cms,
     Realtime,
     Jobs,
     Scheduler,
@@ -67,9 +69,10 @@ pub enum Feature {
 
 impl Feature {
     /// Every subsystem, in the order the reports present them.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Api,
         Self::Web,
+        Self::Cms,
         Self::Realtime,
         Self::Jobs,
         Self::Scheduler,
@@ -87,6 +90,7 @@ impl Feature {
         match self {
             Self::Api => "api",
             Self::Web => "web",
+            Self::Cms => "cms",
             Self::Realtime => "realtime",
             Self::Jobs => "jobs",
             Self::Scheduler => "scheduler",

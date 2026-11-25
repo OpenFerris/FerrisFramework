@@ -7,6 +7,9 @@
 //!
 //! * `web` — `/static/*`, `/pkg/*`, the Leptos SSR tree and the auth guard in
 //!   front of it;
+//! * `cms` — the public-site pages and forms. `web` implies `cms` and already
+//!   serves them through the Desk catch-all; a `cms`-without-`web` build mounts
+//!   the same guard on its own, with no Leptos;
 //! * `wasm` — `/events` (the pubsub bridge), `/plugins/*`, the reserved
 //!   `/api/method/<name>` handlers and the routes an app declares;
 //! * `realtime` — the socket.io engine and its outermost layer (the one
@@ -62,8 +65,12 @@ use super::auth_layers::{bind_ambient_user, require_auth_or_device};
 use super::cors::build_cors_layer;
 use super::fallback::{health, not_found_fallback};
 use super::oauth::oauth_config_from_settings;
+#[cfg(all(feature = "cms", not(feature = "web")))]
+use super::pages::cms_page;
 #[cfg(feature = "web")]
-use super::pages::{plugin_page_paths, public_page_guard, website_form_submit};
+use super::pages::plugin_page_paths;
+#[cfg(any(feature = "web", feature = "cms"))]
+use super::pages::{public_page_guard, website_form_submit};
 #[cfg(feature = "wasm")]
 use super::plugin_http::{
     bind_plugin_user, plugin_describe, plugin_handle_request, plugin_ui_asset, plugin_ui_widget,
@@ -703,6 +710,24 @@ pub fn build_router(
         }
         router = router.nest_service("/pkg", pkg_service);
         info!("web role mounted (Leptos SSR + hydration)");
+    }
+
+    // ADR 0002 Fase 0.1: the public-site surface without the Leptos Desk.
+    // `cms` compiles the Website DocTypes and the stored `Web Page`/`Web Form`
+    // routes; a `web` build serves them through the Desk catch-all above, so
+    // this block exists only when the Desk is not compiled. It is deliberately
+    // independent of `ServerRole::Web`: the CMS is a public site, not a Desk
+    // role. The guard resolves and renders stored pages first; `cms_page` is
+    // the terminal that answers a registry-declared page (whose SSR needs the
+    // missing shell) with the ordinary 404. API 404s stay JSON because the
+    // fallback is the same one every unmatched path uses.
+    #[cfg(all(feature = "cms", not(feature = "web")))]
+    {
+        let cms_surface: Router<AppState> = Router::new()
+            .route("/{*rest}", get(cms_page).post(website_form_submit))
+            .route_layer(from_fn_with_state(app_state.clone(), public_page_guard));
+        router = router.merge(cms_surface);
+        info!("cms surface mounted (public pages + forms, no Leptos)");
     }
 
     // Plugin routes. Two surfaces with different trust levels share the

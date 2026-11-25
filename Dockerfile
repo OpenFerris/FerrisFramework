@@ -57,14 +57,14 @@ RUN ln -sf ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
 # component target. rust-toolchain.toml pins the same versions for editors.
 RUN rustup target add wasm32-unknown-unknown wasm32-wasip2
 
-# `wasm-bindgen` must match the crate version in Cargo.lock (0.2.128). The other
+# `wasm-bindgen` must match the crate version in Cargo.lock (0.2.130). The other
 # two are the tools the CLI invokes for the desktop/component workflow, pinned to
 # an exact version (DX-17) so a rebuild months later does not silently pick a new
 # cargo-leptos/wasm-tools: `--locked` only freezes each tool's own dependency
 # graph, it does not choose the version of the tool itself.
 #   - cargo-leptos 0.3.12 (crates.io)
 #   - wasm-tools 1.263.0 (crates.io; the version the dev image already had)
-RUN cargo install wasm-bindgen-cli --version 0.2.128 --locked \
+RUN cargo install wasm-bindgen-cli --version 0.2.130 --locked \
     && cargo install cargo-leptos --version 0.3.12 --locked \
     && cargo install wasm-tools --version 1.263.0 --locked
 

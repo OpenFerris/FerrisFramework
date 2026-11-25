@@ -48,6 +48,7 @@ static FORM_LIMITER: std::sync::LazyLock<RateLimiter> =
 /// plugins declare. The registry (`ferris_core::ui_extensions`) is populated
 /// when each plugin's `describe()` registers — in the dev flow that happens
 /// before this router is built, so the routes are known at boot.
+#[cfg(feature = "web")]
 pub(super) fn plugin_page_paths() -> Vec<String> {
     let mut paths = Vec::new();
     for app in ferris_core::ui_extensions::registered_ui() {
@@ -66,6 +67,7 @@ pub(super) fn plugin_page_paths() -> Vec<String> {
 /// A declared plugin path (`/blog/:slug`) in axum's pattern syntax
 /// (`/blog/{slug}`); empty segments collapse and a bare `"/"` stays `"/"`.
 /// Already-converted segments (`{slug}`) pass through untouched.
+#[cfg(feature = "web")]
 pub(super) fn axum_page_path(declared: &str) -> String {
     let segments: Vec<String> = declared
         .split('/')
@@ -169,7 +171,7 @@ fn is_declared_page(path: &str) -> bool {
 /// path, segment by segment: `:name` consumes one segment, `*rest` the
 /// remainder (it is always the last declared segment, axum's rule too), a
 /// literal only itself. Empty segments collapse on both sides — the same
-/// normalization [`axum_page_path`] does on the way in.
+/// normalization `axum_page_path` does on the way in.
 pub(super) fn page_path_matches(declared: &str, path: &str) -> bool {
     let declared: Vec<&str> = declared
         .split('/')
@@ -241,6 +243,19 @@ async fn form_response(
         Method::POST => next.run(request).await,
         _ => method_not_allowed(),
     }
+}
+
+/// The GET handler behind a CMS-only `/{*rest}`.
+///
+/// [`public_page_guard`] answers every stored `Web Page` / `Web Form` before the
+/// request reaches this function, so the handler chain renders the same HTML a
+/// Desk build SSRs. What is left is a route the live registry declares, whose
+/// SSR is the Leptos desk shell — not compiled into a `cms`-without-`web`
+/// build. The honest answer is the ordinary 404, through
+/// [`not_found_fallback`] so an API-shaped caller still gets JSON.
+#[cfg(all(feature = "cms", not(feature = "web")))]
+pub(super) async fn cms_page(request: Request) -> Response {
+    not_found_fallback(request).await
 }
 
 /// The POST handler for a published `Web Form`.

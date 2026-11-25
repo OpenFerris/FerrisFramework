@@ -9,14 +9,15 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use ts_rs::TS;
 
 use crate::effect::{Effect, Intent, WriteVerb};
-use crate::meta::{DynMeta, Filter, list_columns, standard_filter_fields};
+use crate::meta::{DynMeta, list_columns, standard_filter_fields};
 use crate::wire::ApiRequest;
 
 use super::{
-    BulkProgress, DEFAULT_ORDER, LIST_PAGE_SIZE, ListQuery, ListState, SavedViewState, encode,
-    list_request, split_order,
+    BulkProgress, DEFAULT_ORDER, LIST_PAGE_SIZE, ListFilter, ListQuery, ListState, SavedViewState,
+    encode, list_request, split_order,
 };
 
 /// The order an empty [`ListCommand::SetOrder`] falls back to.
@@ -27,10 +28,15 @@ const EMPTY_ORDER: &str = "name asc";
 // ────────────────────────────────────────────────────────────────────────────
 
 /// A command the UI dispatches. The only way to mutate [`ListState`].
+///
+/// Exported to TypeScript as an externally tagged union
+/// (`{ "SetFilters": […] }`), which is the shape the wasm facade parses: the
+/// tags, their payloads and the `serde` encoding must not drift from it.
 // `Loaded` carries a page; boxing it would make every arm of the reducer pay
 // for an allocation the adapter frees immediately.
 #[allow(clippy::large_enum_variant)]
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
 pub enum ListCommand {
     /// Bind metadata and (optionally) the persisted view, then load page one.
     ///
@@ -39,13 +45,18 @@ pub enum ListCommand {
     /// result set with no control to clear it (the current Desk does the same
     /// and the persistence effect then removes it from storage).
     Initialise {
+        /// Metadata as raw JSON: `DynMeta` belongs to Core and has no `TS`
+        /// derive, so the binding declares it `unknown` and the generated
+        /// union stays self-contained. The adapter passes the same object it
+        /// received from `load_meta`, unmodified.
+        #[ts(type = "unknown")]
         meta: Option<DynMeta>,
         saved: Option<SavedViewState>,
     },
     /// Replace the advanced filters.
-    SetFilters(Vec<Filter>),
+    SetFilters(Vec<ListFilter>),
     /// Replace the quick-row filters.
-    SetQuickFilters(Vec<Filter>),
+    SetQuickFilters(Vec<ListFilter>),
     /// Replace the search term.
     SetSearch(String),
     /// Set the order, `"<field> <asc|desc>"`. Blank falls back to `name asc`.

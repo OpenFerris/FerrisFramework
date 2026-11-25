@@ -8,10 +8,10 @@ use crate::meta::{DynField, FilterOp, ListResponse};
 // Helpers
 // ────────────────────────────────────────────────────────────────────────────
 
-fn filter(field: &str, op: FilterOp, value: &str) -> Filter {
-    Filter {
+fn filter(field: &str, op: FilterOp, value: &str) -> ListFilter {
+    ListFilter {
         field: field.to_string(),
-        op,
+        op: op.into(),
         value: value.to_string(),
         or: false,
     }
@@ -199,6 +199,69 @@ fn an_unfiltered_query_sends_no_filters_and_no_search() {
     assert_eq!(request.only_liked, None);
     assert_eq!(request.order_by, None);
     assert_eq!(request.fields, None);
+}
+
+// ────────────────────────────────────────────────────────────────────────────
+// Local filter mirror
+// ────────────────────────────────────────────────────────────────────────────
+
+/// `ListFilter` mirrors the contract filter; if an operator stops mapping to
+/// the same wire token the engine would silently receive a different filter.
+#[test]
+fn every_contract_operator_maps_to_the_local_filter_op() {
+    for (_, op) in crate::meta::FILTER_OPERATORS {
+        let local = ListFilterOp::from(*op);
+        assert_eq!(local.as_str(), op.as_str());
+        assert_eq!(FilterOp::from(local), *op);
+    }
+}
+
+/// The tuple and the JSON shape are the contract's, so a filter can cross the
+/// boundary in either direction without rewriting what the engine parses.
+#[test]
+fn the_local_filter_round_trips_through_the_contract_filter() {
+    let contract = Filter {
+        field: "status".to_string(),
+        op: FilterOp::Like,
+        value: "Open".to_string(),
+        or: true,
+    };
+
+    let borrowed = ListFilter::from(&contract);
+    assert_eq!(borrowed.tuple(), contract.tuple());
+    assert_eq!(borrowed.field, "status");
+    assert_eq!(borrowed.op.as_str(), "like");
+    assert!(borrowed.or);
+
+    assert_eq!(ListFilter::from(contract.clone()).tuple(), contract.tuple());
+    assert_eq!(Filter::from(borrowed), contract);
+}
+
+/// A view persisted with the contract's JSON (lowercase `op`, `or` omitted)
+/// still loads into the local types; older saves must not be invalidated.
+#[test]
+fn a_saved_view_written_with_contract_filters_still_parses() {
+    let saved: SavedViewState = serde_json::from_str(
+        r#"{
+            "filters": [{ "field": "status", "op": "equals", "value": "Open" }],
+            "search": "",
+            "extra": {
+                "order_by": "modified desc",
+                "quick_filters": [{ "field": "owner", "op": "like", "value": "ada" }]
+            }
+        }"#,
+    )
+    .expect("the persisted shape has not changed");
+
+    assert_eq!(saved.filters.len(), 1);
+    assert_eq!(saved.filters[0].op, ListFilterOp::Equals);
+    assert!(!saved.filters[0].or, "an omitted or flag is false");
+    let quick = saved
+        .extra
+        .quick_filters
+        .as_ref()
+        .expect("the quick filters are restored");
+    assert_eq!(quick[0].op, ListFilterOp::Like);
 }
 
 // ────────────────────────────────────────────────────────────────────────────

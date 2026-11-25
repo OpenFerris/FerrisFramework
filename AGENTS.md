@@ -20,7 +20,7 @@ FerrisFramework builds inside the **pinned image** defined by this repository.
 | Workspace | this repository at `/workspace`; **FerrisCore at `/FerrisCore`** |
 | Toolchain | `rust-toolchain.toml` pins **1.98.1** |
 | Targets | `wasm32-unknown-unknown`, `wasm32-wasip2` |
-| Also inside | Node 24, `wasm-bindgen-cli` 0.2.128, `cargo-leptos`, `wasm-tools` |
+| Also inside | Node 24, `wasm-bindgen-cli` 0.2.130, `cargo-leptos`, `wasm-tools` |
 | User | non-root `ferris`; `USER_ID`/`GROUP_ID` are build args (default 1000) |
 
 ### Canonical way to run a command
@@ -162,10 +162,12 @@ native-only imports so `unused_crate_dependencies` stays honest.
 ### Compile-time features and the boot matrix
 
 `ferris-server` and `ferris-cli` expose one Cargo feature per subsystem, with
-the **same names and default set**: `api` (base, always on), `web`, `realtime`,
+the **same names and default set**: `api` (base, always on), `web` (the Leptos
+Desk), `cms` (the public-site/CMS surface, which `web` implies), `realtime`,
 `jobs`, `scheduler`, `email`, `files`, `print`, `report`, `integrations`, `wasm`,
-plus `full` as a convenience alias. `--no-default-features --features api,web` is
-the minimal server.
+plus `full` as a convenience alias. `--no-default-features --features api,cms`
+serves the website without Leptos; `--no-default-features --features api,web` is
+the minimal Desk server.
 
 - A feature is compile-time. `false` removes a role/route that was compiled in
   (`ferris-server::server::gate_roles`); `true` never adds a subsystem that was

@@ -33,7 +33,7 @@ use serde_json::Value;
 use ts_rs::TS;
 
 use crate::effect::MessageKey;
-use crate::meta::{DynMeta, Filter, ListRequest, record_name};
+use crate::meta::{DynMeta, Filter, FilterOp, ListRequest, record_name};
 use ferris_web_shared::meta::Column;
 
 /// Rows fetched by the first request and by every scroll-triggered append.
@@ -50,6 +50,144 @@ pub const LIST_PAGE_SIZE: u32 = 20;
 const DEFAULT_ORDER: &str = "creation desc";
 
 // ────────────────────────────────────────────────────────────────────────────
+// Filters
+// ────────────────────────────────────────────────────────────────────────────
+
+/// One structural filter, as the UI composes it.
+///
+/// Mirrors `ferris_schema::contract::list::Filter` field for field so the
+/// generated TypeScript comes from a type this crate owns: the contract type
+/// lives in Core and cannot derive `TS`, and a command carrying it would leave
+/// the Solid app's `dispatch()` untyped.
+///
+/// The JSON is the contract's, byte for byte — [`ListFilterOp`] keeps the same
+/// wire tokens — so a view persisted by the hosted Desk still parses here and
+/// vice versa. [`ListFilter::tuple`] produces the exact `[field, op, value, or]`
+/// row the engine reads; [`Filter`] remains the boundary type and the
+/// conversion between the two is explicit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ListFilter {
+    pub field: String,
+    pub op: ListFilterOp,
+    pub value: String,
+    /// When `true` the filter starts a new OR group on the server.
+    #[serde(default)]
+    pub or: bool,
+}
+
+impl ListFilter {
+    /// The engine's tuple: `(field, op token, value, starts an OR group)`.
+    ///
+    /// Same rows in the same order as `Filter::tuple`, which is what keeps
+    /// `filters_json` emitting the unchanged request body.
+    #[must_use]
+    pub fn tuple(&self) -> (String, String, String, bool) {
+        (
+            self.field.clone(),
+            self.op.as_str().to_string(),
+            self.value.clone(),
+            self.or,
+        )
+    }
+}
+
+impl From<Filter> for ListFilter {
+    fn from(filter: Filter) -> Self {
+        Self {
+            field: filter.field,
+            op: filter.op.into(),
+            value: filter.value,
+            or: filter.or,
+        }
+    }
+}
+
+impl From<&Filter> for ListFilter {
+    fn from(filter: &Filter) -> Self {
+        Self {
+            field: filter.field.clone(),
+            op: filter.op.into(),
+            value: filter.value.clone(),
+            or: filter.or,
+        }
+    }
+}
+
+impl From<ListFilter> for Filter {
+    fn from(filter: ListFilter) -> Self {
+        Self {
+            field: filter.field,
+            op: filter.op.into(),
+            value: filter.value,
+            or: filter.or,
+        }
+    }
+}
+
+/// Comparison operator of a [`ListFilter`].
+///
+/// Mirrors `ferris_schema::contract::list::FilterOp`, including the lowercase
+/// wire tokens (`"like"`, `"equals"`, `"in"`, `"gt"`, `"gte"`, `"lt"`,
+/// `"lte"`), so a filter written by either side deserializes on the other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "lowercase")]
+pub enum ListFilterOp {
+    Like,
+    Equals,
+    In,
+    Gt,
+    Gte,
+    Lt,
+    Lte,
+}
+
+impl ListFilterOp {
+    /// The wire token: the `op` slot of a filter row.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Like => "like",
+            Self::Equals => "equals",
+            Self::In => "in",
+            Self::Gt => "gt",
+            Self::Gte => "gte",
+            Self::Lt => "lt",
+            Self::Lte => "lte",
+        }
+    }
+}
+
+impl From<FilterOp> for ListFilterOp {
+    fn from(op: FilterOp) -> Self {
+        match op {
+            FilterOp::Like => Self::Like,
+            FilterOp::Equals => Self::Equals,
+            FilterOp::In => Self::In,
+            FilterOp::Gt => Self::Gt,
+            FilterOp::Gte => Self::Gte,
+            FilterOp::Lt => Self::Lt,
+            FilterOp::Lte => Self::Lte,
+        }
+    }
+}
+
+impl From<ListFilterOp> for FilterOp {
+    fn from(op: ListFilterOp) -> Self {
+        match op {
+            ListFilterOp::Like => Self::Like,
+            ListFilterOp::Equals => Self::Equals,
+            ListFilterOp::In => Self::In,
+            ListFilterOp::Gt => Self::Gt,
+            ListFilterOp::Gte => Self::Gte,
+            ListFilterOp::Lt => Self::Lt,
+            ListFilterOp::Lte => Self::Lte,
+        }
+    }
+}
+
+// ────────────────────────────────────────────────────────────────────────────
 // Query
 // ────────────────────────────────────────────────────────────────────────────
 
@@ -59,12 +197,13 @@ const DEFAULT_ORDER: &str = "creation desc";
 /// They are kept apart so applying the dropdown never replaces the quick rows,
 /// and merged only when the request is built — exactly what
 /// `ViewQuery::to_list_params` does.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
 pub struct ListQuery {
-    pub filters: Vec<Filter>,
+    pub filters: Vec<ListFilter>,
     /// Filters edited by the quick rows outside the advanced dropdown.
     #[serde(default)]
-    pub quick_filters: Vec<Filter>,
+    pub quick_filters: Vec<ListFilter>,
     pub search: String,
     pub order_by: Option<String>,
     pub limit_start: u64,
@@ -86,7 +225,7 @@ impl ListQuery {
             .filters
             .iter()
             .chain(self.quick_filters.iter())
-            .map(Filter::tuple)
+            .map(ListFilter::tuple)
             .collect();
         if active.is_empty() {
             None
@@ -178,7 +317,8 @@ pub fn view_key(module: &str, doctype: &str, view_id: &str) -> String {
 /// Kept byte-compatible with `ListExtra` in `list_service.rs`: the same three
 /// keys, under the same names, inside `SavedView.extra`. A save written before
 /// quick filters existed still parses (the missing key is `None`).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
 pub struct SavedListState {
     #[serde(default)]
     pub order_by: Option<String>,
@@ -188,7 +328,7 @@ pub struct SavedListState {
     /// [`SavedViewState::filters`]; keeping these here is what lets the two
     /// coexist.
     #[serde(default)]
-    pub quick_filters: Option<Vec<Filter>>,
+    pub quick_filters: Option<Vec<ListFilter>>,
 }
 
 impl SavedListState {
@@ -230,10 +370,11 @@ impl SavedListState {
 
 /// The whole persisted entry of a view (`SavedView` today): advanced filters,
 /// the search term and the view-owned extras.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
 pub struct SavedViewState {
     #[serde(default)]
-    pub filters: Vec<Filter>,
+    pub filters: Vec<ListFilter>,
     #[serde(default)]
     pub search: String,
     #[serde(default)]

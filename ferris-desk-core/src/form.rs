@@ -181,16 +181,27 @@ impl FormState {
 }
 
 /// A command the UI dispatches. [`reduce`] is the only mutation entry point.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+///
+/// Exported to TypeScript as an externally tagged union, so the Solid app's
+/// `dispatch()` autocompletes the tags and type-checks every payload.
+///
+/// Metadata arrives as raw JSON: `DynMeta` belongs to Core and has no `TS`
+/// derive, so the three fields that carry it are declared `unknown` and the
+/// generated union stays self-contained. The adapter forwards the object
+/// `form_open` loaded, unmodified — the form rebuilds its fields from it.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
 pub enum FormCommand {
     /// A document and its metadata finished loading.
     Loaded {
+        #[ts(type = "unknown")]
         meta: DynMeta,
         doc: Value,
         is_new: bool,
     },
     /// Only the metadata arrived (or changed).
     MetaLoaded {
+        #[ts(type = "unknown")]
         meta: DynMeta,
     },
     /// The load failed; the server's message is shown verbatim.
@@ -218,6 +229,7 @@ pub enum FormCommand {
     /// the child `DocType`'s metadata, and an empty object is used otherwise.
     AddChildRow {
         table: String,
+        #[ts(type = "unknown")]
         child_meta: Option<DynMeta>,
     },
     RemoveChildRow {

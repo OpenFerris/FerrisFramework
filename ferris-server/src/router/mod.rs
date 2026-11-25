@@ -1,10 +1,10 @@
 //! Builds the fused axum router that serves the requested roles on one address.
 //!
 //! Submodules follow the features that own them: the desk asset/SSR pieces are
-//! `web`, the plugin host (`/plugins`, declared routes, streams) is `wasm`, the
-//! socket.io shutdown hook is `realtime`. `auth_layers`, `cors`, `fallback`,
-//! `modules`, `notifier`, `oauth`, `security` and `state` are part of the API
-//! base and always compile.
+//! `web`, the public-site pages/forms are `cms` (`web` implies it), the plugin
+//! host (`/plugins`, declared routes, streams) is `wasm`, the socket.io shutdown
+//! hook is `realtime`. `auth_layers`, `cors`, `fallback`, `modules`, `notifier`,
+//! `oauth`, `security` and `state` are part of the API base and always compile.
 
 #[cfg(feature = "web")]
 mod assets;
@@ -18,7 +18,7 @@ mod method_bridge;
 pub(crate) mod modules;
 mod notifier;
 mod oauth;
-#[cfg(feature = "web")]
+#[cfg(any(feature = "web", feature = "cms"))]
 mod pages;
 #[cfg(feature = "wasm")]
 mod plugin_app;

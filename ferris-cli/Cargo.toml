@@ -23,6 +23,7 @@ path = "src/main.rs"
 default = [
     "api",
     "web",
+    "cms",
     "realtime",
     "jobs",
     "scheduler",
@@ -34,6 +35,7 @@ default = [
     "wasm",
 ]
 api = ["ferris-server/api"]
+cms = ["ferris-server/cms"]
 web = ["ferris-server/web"]
 realtime = ["ferris-server/realtime"]
 jobs = ["ferris-server/jobs"]
@@ -49,6 +51,7 @@ wasm = ["dep:ferris-wasm", "ferris-server/wasm"]
 full = [
     "api",
     "web",
+    "cms",
     "realtime",
     "jobs",
     "scheduler",

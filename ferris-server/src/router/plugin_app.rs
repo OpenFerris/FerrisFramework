@@ -13,6 +13,7 @@
 //! immediately (one catch-all) but its `/desk/<app>` pages need a restart, like
 //! every declared route (`plugin_routes::mod`).
 
+#[cfg(feature = "web")]
 use std::sync::Arc;
 
 use axum::Router;
@@ -20,7 +21,9 @@ use axum::body::Body;
 use axum::extract::{Path, Request, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{any, get};
+use axum::routing::any;
+#[cfg(feature = "web")]
+use axum::routing::get;
 use ferris_auth::User;
 use ferris_wasm::descriptor::{NetworkSpec, RouteSpec};
 use ferris_wasm::{HttpRequest, PluginStore, RouteAuth};
