@@ -1,40 +1,36 @@
 /**
- * The list page: metadata -> `list_open` -> effects -> TanStack Table/Virtual.
+ * The list page: metadata -> `list_open` -> effects -> virtual table.
  *
- * The core owns the query, the order, the selection and the paging. TanStack
- * only paints what the last `ListView` said: sorting a column dispatches
- * `ToggleSort`, scrolling dispatches `NextPage`, and every response is fed back
- * with the generation token the envelope claimed. There is no second source of
- * truth for `order` or `rows`.
+ * The core owns the query, the order, the columns, the selection and the
+ * paging. This page paints what the last `ListView` said and dispatches
+ * commands: sorting a column sends `ToggleSort`, scrolling or the footer sends
+ * `NextPage`, the filter builder sends `SetFilters`/`SetQuickFilters`, and the
+ * column picker sends `ToggleColumn`/`ResetColumns`. There is no second source
+ * of truth for `order`, `rows`, `columns` or the selection.
  *
- * Selection is the one exception: `ListView` exposes `selection_count` and
- * `all_page_checked` but not the set of names, so the page mirrors the checked
- * names locally to draw the checkboxes. Commands always carry the name and the
- * core remains authoritative; the mirror is reconciled whenever the core says
- * the selection is empty or covers the whole loaded page. See the README for
- * the gap this works around.
+ * Three things `ListView` does not expose are mirrored here, always as an
+ * *editor* copy while the core stays authoritative (see the README):
+ *
+ * 1. the selected names (only the count and `all_page_checked` travel);
+ * 2. the applied filters and quick rows (the view only carries rows, order and
+ *    columns), needed to seed the panels and to write "save view";
+ * 3. the bulk failure count (`BulkProgress::failure_key` is not in the view),
+ *    inferred from the selection the core keeps after `BulkFinished`.
  */
 
 import { A, useNavigate, useParams } from "@solidjs/router";
-import { createSolidTable, getCoreRowModel, type ColumnDef } from "@tanstack/solid-table";
-import { createVirtualizer } from "@tanstack/solid-virtual";
-import { createEffect, createMemo, createSignal, For, Index, on, onCleanup, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, onCleanup, on, Show } from "solid-js";
 
+import { useSession } from "@/app/session";
+import { tOr } from "@/app/text";
 import { MissingArtifact } from "@/components/MissingArtifact";
-import { BulkDeleteDialog } from "@/components/ListDialogs";
-import { ListToolbar, SelectionBar } from "@/components/ListToolbar";
+import { BulkFailureBanner, BulkRunningBanner, ErrorBanner, type BulkReport } from "@/components/list/ListBanners";
+import { BulkDeleteDialog } from "@/components/list/ListDialogs";
+import { ListIcon } from "@/components/list/icons";
+import { ListTable } from "@/components/list/ListTable";
+import { ListToolbar, SelectionBar } from "@/components/list/ListToolbar";
+import { createListEngagement } from "@/components/list/use-engagement";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/input";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableFooter,
-  TableHeaderCell,
-  TableRow,
-  TableViewport,
-  type AriaSort,
-} from "@/components/ui/table";
 import {
   apiGet,
   errorText,
@@ -46,35 +42,63 @@ import {
   viewKey,
   type ListHooks,
 } from "@/lib/effects";
+import { copyDocumentLink, exportDocuments, printDocument, saveListView } from "@/lib/list-actions";
+import { parseSavedView } from "@/lib/list-filters";
+import {
+  canCreate as metaCanCreate,
+  filterFields as readFilterFields,
+  listColumns,
+  readListMeta,
+  standardFilterFields,
+} from "@/lib/list-meta";
 import { isSingle } from "@/lib/meta";
-import { asRow, cellText, documentPath, rowName, safeWidth, type Row } from "@/lib/rows";
+import FormPage from "@/pages/FormPage";
+import { asRow, documentPath, rowName, type Row } from "@/lib/rows";
 import { translate } from "@/lib/translate";
 import { loadDesk, openList, type ListArtifact, type WasmFailure } from "@/lib/wasm";
-import type { ListCommand, ListView } from "@/types/bridge";
-
-const ROW_HEIGHT = 44;
-const SELECT_COLUMN = "2.5rem";
+import type { ListCommand, ListFilter, ListView, SavedViewState } from "@/types/bridge";
 
 export default function ListPage() {
   const params = useParams();
   const navigate = useNavigate();
+  const session = useSession();
 
   const moduleName = () => params.module ?? "";
   const doctype = () => params.doctype ?? "";
 
   const [artifact, setArtifact] = createSignal<ListArtifact | null>(null);
+  const [metaRaw, setMetaRaw] = createSignal<unknown>(null);
   const [view, setView] = createSignal<ListView | null>(null);
   const [failure, setFailure] = createSignal<string | null>(null);
   const [missing, setMissing] = createSignal<WasmFailure | null>(null);
   const [selected, setSelected] = createSignal<Set<string>>(new Set());
-  const [search, setSearch] = createSignal("");
+  const [advanced, setAdvanced] = createSignal<ListFilter[]>([]);
+  const [quick, setQuick] = createSignal<ListFilter[]>([]);
+  const [onlyLiked, setOnlyLiked] = createSignal(false);
+  const [persistKey, setPersistKey] = createSignal<string | null>(null);
+  const [bulkBatch, setBulkBatch] = createSignal(0);
+  const [bulkReport, setBulkReport] = createSignal<BulkReport | null>(null);
+  // A Single has no list: the one document is edited in place (list_view.rs).
+  const [single, setSingle] = createSignal(false);
 
   let handle: number | null = null;
-  let scrollElement: HTMLDivElement | undefined;
   let disposed = false;
   let fetchingMore = false;
   /** Increments per `load()`; a slower earlier load must not paint over it. */
   let loadToken = 0;
+  let bulkWasRunning = false;
+  let bulkOutcome: { failed: number; total: number } | null = null;
+
+  const meta = createMemo(() => (metaRaw() === null ? null : readListMeta(metaRaw())));
+  const allColumns = createMemo(() => listColumns(meta()));
+  const quickFields = createMemo(() => standardFilterFields(meta()));
+  const filterFields = createMemo(() => readFilterFields(meta()));
+  const canCreate = createMemo(() => metaCanCreate(meta(), session.user()?.roles ?? []));
+  const canPrint = createMemo(() => meta()?.allowPrint === true);
+  const { engagement, likePending, toggleLike } = createListEngagement(
+    doctype,
+    () => view()?.rows ?? [],
+  );
 
   let hooks: ListHooks;
   hooks = {
@@ -93,6 +117,7 @@ export default function ListPage() {
       if (disposed) {
         return;
       }
+      setPersistKey(envelope.persist_key);
       setView(envelope.view);
     },
   };
@@ -103,6 +128,16 @@ export default function ListPage() {
       module.list_close(handle);
     }
     handle = null;
+  };
+
+  /** Seed the editor copies from the entry the core restored. */
+  const seedFromSaved = (saved: SavedViewState | null): void => {
+    setAdvanced(saved?.filters ?? []);
+    const valid = new Set(quickFields().map((field) => field.fieldname));
+    // The core prunes a quick row whose field is no longer a standard filter;
+    // seeding an invisible row would keep narrowing the list with no control.
+    setQuick((saved?.extra.quick_filters ?? []).filter((filter) => valid.has(filter.field)));
+    setOnlyLiked(false);
   };
 
   const load = async () => {
@@ -119,8 +154,15 @@ export default function ListPage() {
     setFailure(null);
     setMissing(null);
     setView(null);
+    setMetaRaw(null);
     setSelected(new Set<string>());
-    setSearch("");
+    setAdvanced([]);
+    setQuick([]);
+    setOnlyLiked(false);
+    setBulkReport(null);
+    setBulkBatch(0);
+    bulkOutcome = null;
+    bulkWasRunning = false;
 
     const loaded = await loadDesk("list");
     if (stale()) {
@@ -132,36 +174,35 @@ export default function ListPage() {
     }
     setArtifact(loaded.module);
 
-    const meta = await apiGet(`/api/doctype/meta/${encodeURIComponent(type)}`);
+    const metaOutcome = await apiGet(`/api/doctype/meta/${encodeURIComponent(type)}`);
     if (stale()) {
       return;
     }
-    if (!meta.ok || meta.status < 200 || meta.status >= 300) {
-      setFailure(errorText(meta, `Could not load the metadata of ${type}`));
+    if (!metaOutcome.ok || metaOutcome.status < 200 || metaOutcome.status >= 300) {
+      setFailure(errorText(metaOutcome, `Could not load the metadata of ${type}`));
       return;
     }
-    if (isSingle(meta.body)) {
-      void navigate(`/desk/${encodeURIComponent(deskModule)}/${encodeURIComponent(type)}/new`, {
-        replace: true,
-      });
+    if (isSingle(metaOutcome.body)) {
+      // The Desk has no list for a Single: its one document is edited in place
+      // at `/desk/:module/:doctype`, the same URL `list_view.rs` serves.
+      setSingle(true);
       return;
     }
+    setMetaRaw(metaOutcome.body);
 
     const key = viewKey(deskModule, type, "list");
-    const saved = readPersisted(key) ?? "";
-    let envelope = openList(
-      loaded.module,
-      type,
-      deskModule,
-      "list",
-      JSON.stringify(meta.body),
-      saved,
-    );
-    if (!envelope.ok && envelope.error.code === "saved" && saved !== "") {
+    const savedText = readPersisted(key) ?? "";
+    const metaJson = JSON.stringify(metaOutcome.body);
+    // What the UI may seed from: a dropped entry must not leave the panels
+    // showing filters the core refused to apply.
+    let savedForUi = savedText;
+    let envelope = openList(loaded.module, type, deskModule, "list", metaJson, savedText);
+    if (!envelope.ok && envelope.error.code === "saved" && savedText !== "") {
       // A persisted view the core cannot parse (older shape, hand-edited JSON)
       // must not brick the list: drop the entry and open with defaults once.
       removePersisted(key);
-      envelope = openList(loaded.module, type, deskModule, "list", JSON.stringify(meta.body), "");
+      savedForUi = "";
+      envelope = openList(loaded.module, type, deskModule, "list", metaJson, "");
     }
     if (!envelope.ok) {
       setFailure(`Could not open the list (${envelope.error.code}): ${envelope.error.message}`);
@@ -169,8 +210,9 @@ export default function ListPage() {
     }
 
     handle = envelope.value.handle;
+    setPersistKey(envelope.value.persist_key);
     setView(envelope.value.view);
-    scrollElement?.scrollTo({ top: 0 });
+    seedFromSaved(parseSavedView(savedForUi));
     // The core computed `persist_key`; if it ever disagrees with the mirrored
     // key, the saved view was read from the wrong entry. Warn instead of
     // silently loading the wrong list on top of the right one.
@@ -183,6 +225,7 @@ export default function ListPage() {
       ...hooks,
       onEnvelope: (next) => {
         if (!stale()) {
+          setPersistKey(next.persist_key);
           setView(next.view);
         }
       },
@@ -218,8 +261,10 @@ export default function ListPage() {
     return listCommand(module, handle, command, hooks);
   };
 
-  // The view only exposes the count and "every loaded row is checked", so the
-  // mirror is reconciled from those two facts.
+  // ── Selection ───────────────────────────────────────────────────────────
+  // `ListView` exposes the count and "every loaded row is checked", so the
+  // mirror is reconciled from those two facts; every command still carries the
+  // name and the core decides.
   createEffect(() => {
     const current = view();
     if (current === null) {
@@ -232,8 +277,48 @@ export default function ListPage() {
       return;
     }
     if (current.all_page_checked) {
-      setSelected(new Set(current.rows.map((row) => rowName(asRow(row))).filter((name) => name !== "")));
+      setSelected(
+        new Set(
+          current.rows.map((row) => rowName(asRow(row))).filter((name) => name !== ""),
+        ),
+      );
     }
+  });
+
+  // After a bulk delete the core keeps the failures selected and reloads. The
+  // failed names are exactly the ones still on the reloaded page, so dropping
+  // every other checked name is the honest reconciliation; the report carries
+  // the count the dialog opened with and the selection the core kept.
+  createEffect(() => {
+    const current = view();
+    if (current === null) {
+      return;
+    }
+    if (current.bulk_running) {
+      bulkWasRunning = true;
+      return;
+    }
+    if (bulkWasRunning) {
+      bulkWasRunning = false;
+      bulkOutcome = { failed: current.selection_count, total: bulkBatch() };
+      // `BulkFinished` starts the reload in the same command, so the usual case
+      // is "wait for the answer"; if the answer already landed by the time the
+      // effect runs, the reconciliation below can happen right away.
+      if (current.loading) {
+        return;
+      }
+    }
+    if (bulkOutcome === null) {
+      return;
+    }
+    const page = new Set(
+      current.rows.map((row) => rowName(asRow(row))).filter((name) => name !== ""),
+    );
+    const kept = [...selected()].filter((name) => page.has(name));
+    const report = bulkOutcome;
+    bulkOutcome = null;
+    setSelected(new Set(kept));
+    setBulkReport(report.failed === 0 ? null : { ...report, names: kept });
   });
 
   const isSelected = (name: string) => name !== "" && selected().has(name);
@@ -251,68 +336,34 @@ export default function ListPage() {
       }
       return next;
     });
-    send({ SelectRow: { name, selected: checked } });
+    void send({ SelectRow: { name, selected: checked } });
   };
 
-  const columns = createMemo(() => view()?.columns ?? []);
-  const hasNameColumn = () => columns().some((column) => column.fieldname === "name");
+  // ── Commands ────────────────────────────────────────────────────────────
+  const applyFilters = (filters: ListFilter[]) => {
+    setAdvanced(filters);
+    void send({ SetFilters: filters });
+  };
 
-  const tableColumns = createMemo<ColumnDef<Row>[]>(() => {
-    const definitions: ColumnDef<Row>[] = [];
-    if (!hasNameColumn()) {
-      definitions.push({
-        id: "__document",
-        header: "Document",
-        enableSorting: false,
-        accessorFn: (row) => rowName(row),
-      });
-    }
-    for (const column of columns()) {
-      definitions.push({
-        id: column.fieldname,
-        header: column.label,
-        enableSorting: column.sortable,
-        accessorFn: (row) => cellText(row, column.fieldname),
-      });
-    }
-    return definitions;
-  });
+  const applyQuickFilters = (filters: ListFilter[]) => {
+    setQuick(filters);
+    void send({ SetQuickFilters: filters });
+  };
 
-  const table = createSolidTable({
-    get data() {
-      return (view()?.rows ?? []) as Row[];
-    },
-    get columns() {
-      return tableColumns();
-    },
-    getCoreRowModel: getCoreRowModel(),
-    manualSorting: true,
-  });
+  const clearFilters = () => {
+    setAdvanced([]);
+    setQuick([]);
+    setOnlyLiked(false);
+    void send("ClearFiltering");
+  };
 
-  const gridTemplate = createMemo(() => {
-    const widths: string[] = [SELECT_COLUMN];
-    if (!hasNameColumn()) {
-      widths.push("minmax(10rem, 1.4fr)");
-    }
-    for (const column of columns()) {
-      widths.push(safeWidth(column.width));
-    }
-    return widths.join(" ");
-  });
+  const toggleOnlyLiked = () => {
+    const next = !onlyLiked();
+    setOnlyLiked(next);
+    void send({ SetOnlyLiked: next });
+  };
 
-  const virtualizer = createVirtualizer({
-    get count() {
-      return view()?.rows.length ?? 0;
-    },
-    getScrollElement: () => scrollElement ?? null,
-    estimateSize: () => ROW_HEIGHT,
-    overscan: 10,
-  });
-
-  // Infinite scroll: the virtualizer tells us when the last visible row is
-  // close to the end of the loaded prefix. The explicit button in the footer is
-  // the keyboard-accessible path to the same command.
-  createEffect(() => {
+  const nextPage = () => {
     const current = view();
     if (
       current === null ||
@@ -323,260 +374,219 @@ export default function ListPage() {
     ) {
       return;
     }
-    const items = virtualizer.getVirtualItems();
-    const last = items[items.length - 1];
-    if (last !== undefined && last.index >= current.rows.length - 4) {
-      fetchingMore = true;
-      const pending = send("NextPage");
-      if (pending === undefined) {
-        fetchingMore = false;
-      } else {
-        void pending.finally(() => {
-          fetchingMore = false;
-        });
-      }
-    }
-  });
-
-  createEffect(() => {
-    const current = view();
-    if (current === null || !current.loading_more) {
+    fetchingMore = true;
+    const pending = send("NextPage");
+    if (pending === undefined) {
       fetchingMore = false;
+      return;
     }
-  });
-
-  const sortDirection = (fieldname: string): AriaSort => {
-    const sort = view()?.sort;
-    if (sort === undefined) {
-      return "none";
-    }
-    if (sort[0] !== fieldname) {
-      return "none";
-    }
-    return sort[1] ? "descending" : "ascending";
+    void pending.finally(() => {
+      fetchingMore = false;
+    });
   };
 
+  // ── Export / print / copy ───────────────────────────────────────────────
+  const selectedRows = (): Row[] => {
+    const current = view();
+    if (current === null) {
+      return [];
+    }
+    return current.rows.map(asRow).filter((row) => isSelected(rowName(row)));
+  };
+
+  const exportRows = (rows: readonly Row[]): void => {
+    const current = view();
+    if (current === null) {
+      return;
+    }
+    const outcome = exportDocuments(doctype(), current.columns, rows);
+    if (!outcome.ok) {
+      pushToast(
+        outcome.reason === "empty" ? "info" : "error",
+        outcome.reason === "empty"
+          ? tOr("components.list.export.empty", "Nothing to export")
+          : tOr("components.list.export.failed", "The file could not be downloaded"),
+      );
+      return;
+    }
+    pushToast(
+      "success",
+      tOr("components.list.export.done", "Exported {count} documents", [
+        ["count", String(outcome.count)],
+      ]),
+    );
+  };
+
+  const printRow = async (name: string): Promise<void> => {
+    const outcome = await printDocument(doctype(), name);
+    if (outcome.ok) {
+      return;
+    }
+    pushToast(
+      "error",
+      outcome.reason === "open"
+        ? tOr("components.print.blocked", "The print view could not be opened")
+        : outcome.message,
+    );
+  };
+
+  const copyLink = async (name: string): Promise<void> => {
+    const copied = await copyDocumentLink(moduleName(), doctype(), name);
+    pushToast(
+      copied ? "success" : "error",
+      copied
+        ? tOr("components.list.row.link_copied", "Link copied")
+        : tOr("components.list.row.copy_failed", "Could not copy the link"),
+    );
+  };
+
+  // ── Saved view ──────────────────────────────────────────────────────────
+  const saveView = (): void => {
+    const current = view();
+    if (current === null) {
+      return;
+    }
+    const key = persistKey() ?? viewKey(moduleName(), doctype(), "list");
+    const declared = allColumns().map((column) => column.fieldname);
+    const visible = current.columns.map((column) => column.fieldname);
+    const allVisible =
+      declared.length > 0 &&
+      visible.length === declared.length &&
+      declared.every((fieldname) => visible.includes(fieldname));
+    saveListView(key, {
+      filters: advanced(),
+      quickFilters: quick(),
+      search: "",
+      orderBy: current.order,
+      visibleColumns: allVisible ? null : visible,
+    });
+    pushToast("success", tOr("components.list.view.saved", "View saved"));
+  };
+
+  const filtered = () => advanced().length > 0 || quick().length > 0 || onlyLiked();
+
+  // ── Render ──────────────────────────────────────────────────────────────
   return (
-    <section aria-labelledby="list-title">
-      <header class="fd-page__header">
-        <div>
-          <h1 class="fd-page__title" id="list-title">
-            {doctype()}
+    <Show when={!single()} fallback={<FormPage />}>
+    <section aria-labelledby="list-title" class="flex min-w-0 flex-col gap-3">
+      <header class="flex flex-wrap items-center gap-3">
+        <div class="min-w-0">
+          <h1 id="list-title" class="m-0 text-xl font-semibold tracking-tight">
+            {meta()?.name ?? doctype()}
           </h1>
-          <p class="fd-page__subtitle">
-            {moduleName()} · list view
-            <Show when={view()}>{(current) => <span> · {current().total} documents</span>}</Show>
+          <p class="m-0 text-sm text-muted-foreground">
+            {moduleName()} · {tOr("desk.breadcrumb.list", "List")}
+            <Show when={view()}>
+              {(current) => (
+                <span>
+                  {" · "}
+                  {tOr("views.common.documents", "{count} documents", [
+                    ["count", String(current().total)],
+                  ])}
+                </span>
+              )}
+            </Show>
           </p>
         </div>
-        <div class="fd-page__actions">
-          <A
-            class="fd-button fd-button--md"
-            data-variant="outline"
-            href={`/desk/${encodeURIComponent(moduleName())}/${encodeURIComponent(doctype())}/new`}
-          >
-            New
-          </A>
-          <Button variant="outline" onClick={() => void load()}>
-            Reload
-          </Button>
+        <div class="ms-auto flex flex-wrap items-center gap-2">
+          <Show when={canCreate()}>
+            <A
+              class={[
+                "ferris-button ferris-button--default inline-flex h-9 items-center",
+                "justify-center gap-2 rounded-md px-4 text-sm font-medium shadow-xs",
+                "max-md:h-10",
+              ].join(" ")}
+              href={documentPath(moduleName(), doctype(), "new")}
+            >
+              <ListIcon name="plus" class="size-4" />
+              {tOr("views.common.new", "New")}
+            </A>
+          </Show>
         </div>
       </header>
 
       <Show when={missing()}>{(wasm) => <MissingArtifact failure={wasm()} />}</Show>
 
       <Show when={failure()}>
-        {(message) => (
-          <div class="fd-banner" data-level="error" role="alert">
-            <span>{message()}</span>
-            <Button variant="outline" size="sm" onClick={() => void load()}>
-              Retry
-            </Button>
-          </div>
-        )}
+        {(message) => <ErrorBanner message={message()} onRetry={() => void load()} />}
       </Show>
 
       <Show when={view()}>
         {(current) => (
           <>
             <ListToolbar
-              doctype={doctype()}
-              search={search()}
-              loaded={current().rows.length}
-              total={current().total}
-              loadingMore={current().loading_more}
-              onSearchInput={setSearch}
-              onSearch={() => send({ SetSearch: search() })}
-              onClearSearch={() => {
-                setSearch("");
-                send({ SetSearch: "" });
-              }}
+              view={current()}
+              allColumns={allColumns()}
+              filters={advanced()}
+              quickFilters={quick()}
+              quickFields={quickFields()}
+              filterFields={filterFields()}
+              onlyLiked={onlyLiked()}
+              onApplyFilters={applyFilters}
+              onClearFilters={clearFilters}
+              onQuickFilters={applyQuickFilters}
+              onToggleOnlyLiked={toggleOnlyLiked}
+              onSort={(field, desc) => void send({ SortBy: { field, desc } })}
+              onToggleColumn={(fieldname, visible) =>
+                void send({ ToggleColumn: { fieldname, visible } })
+              }
+              onResetColumns={() => void send("ResetColumns")}
+              onExportPage={() => exportRows(current().rows.map(asRow))}
+              onExportSelection={() => exportRows(selectedRows())}
+              onReload={() => void send("Reload")}
+              onSaveView={saveView}
             />
 
             <SelectionBar
               count={current().selection_count}
               running={current().bulk_running}
-              onClear={() => send("ClearSelection")}
-              onDelete={() => send("StartBulk")}
+              onClear={() => void send("ClearSelection")}
+              onDelete={() => {
+                setBulkReport(null);
+                setBulkBatch(current().selection_count);
+                void send("StartBulk");
+              }}
             />
 
-            <Show when={current().error}>
-              {(message) => (
-                <div class="fd-banner" data-level="error" role="alert">
-                  <span>{message()}</span>
-                  <Button variant="outline" size="sm" onClick={() => send("Reload")}>
-                    Retry
-                  </Button>
-                </div>
+            <Show when={current().bulk_running}>
+              <BulkRunningBanner total={bulkBatch()} />
+            </Show>
+
+            <Show when={bulkReport()}>
+              {(report) => (
+                <BulkFailureBanner report={report()} onClose={() => setBulkReport(null)} />
               )}
             </Show>
 
-            <Show
-              when={current().rows.length > 0}
-              fallback={
-                <div class="fd-empty" role="status">
-                  <p class="fd-empty__title">
-                    {current().loading ? "Loading…" : "No documents"}
-                  </p>
-                  <p class="fd-empty__body">
-                    {current().loading
-                      ? "The first page is on its way."
-                      : "This view has no rows. Change the filters, or create the first document."}
-                  </p>
-                </div>
-              }
-            >
-              <Table
-                aria-label={`${doctype()} documents`}
-                aria-busy={current().loading}
-                aria-rowcount={current().total + 1}
-                aria-colcount={columns().length + (hasNameColumn() ? 1 : 2)}
-              >
-                <TableViewport elementRef={(element) => (scrollElement = element)}>
-                  <div class="fd-table__head" role="rowgroup">
-                    <TableRow head columns={gridTemplate()}>
-                      <div role="columnheader" class="fd-table__cell fd-table__cell--select">
-                        <Checkbox
-                          aria-label={
-                            current().all_page_checked
-                              ? "Deselect every loaded document"
-                              : "Select every loaded document"
-                          }
-                          checked={current().all_page_checked}
-                          onChange={(event) =>
-                            send({ SelectAllVisible: event.currentTarget.checked })
-                          }
-                        />
-                      </div>
-                      <Index each={table.getHeaderGroups()[0]?.headers ?? []}>
-                        {(header) => {
-                          const column = () => header().column;
-                          return (
-                            <TableHeaderCell
-                              sort={sortDirection(column().id)}
-                              onSort={
-                                column().getCanSort()
-                                  ? () => send({ ToggleSort: { field: column().id } })
-                                  : undefined
-                              }
-                            >
-                              {String(column().columnDef.header ?? column().id)}
-                            </TableHeaderCell>
-                          );
-                        }}
-                      </Index>
-                    </TableRow>
-                  </div>
-
-                  <TableBody height={virtualizer.getTotalSize()}>
-                    <For each={virtualizer.getVirtualItems()}>
-                      {(item) => {
-                        const row = () => (view()?.rows ?? [])[item.index];
-                        return (
-                          <Show when={row()}>
-                            {(value) => {
-                              const record = () => asRow(value());
-                              const name = () => rowName(record());
-                              return (
-                                <TableRow
-                                  virtual
-                                  columns={gridTemplate()}
-                                  selected={isSelected(name())}
-                                  aria-rowindex={item.index + 2}
-                                  style={{
-                                    transform: `translateY(${item.start}px)`,
-                                    height: `${item.size}px`,
-                                  }}
-                                >
-                                  <div
-                                    role="cell"
-                                    class="fd-table__cell fd-table__cell--select"
-                                  >
-                                    <Checkbox
-                                      aria-label={`Select ${name() === "" ? `row ${item.index + 1}` : name()}`}
-                                      checked={isSelected(name())}
-                                      disabled={name() === ""}
-                                      onChange={(event) =>
-                                        toggleRow(name(), event.currentTarget.checked)
-                                      }
-                                    />
-                                  </div>
-                                  <Show when={!hasNameColumn()}>
-                                    <TableCell>
-                                      <Show when={name() !== ""} fallback={<span>—</span>}>
-                                        <A
-                                          class="fd-table__link"
-                                          href={documentPath(moduleName(), doctype(), name())}
-                                        >
-                                          {name()}
-                                        </A>
-                                      </Show>
-                                    </TableCell>
-                                  </Show>
-                                  <Index each={columns()}>
-                                    {(column) => (
-                                      <TableCell>
-                                        <Show
-                                          when={column().fieldname === "name"}
-                                          fallback={cellText(record(), column().fieldname)}
-                                        >
-                                          <Show when={name() !== ""} fallback={<span>—</span>}>
-                                            <A
-                                              class="fd-table__link"
-                                              href={documentPath(moduleName(), doctype(), name())}
-                                            >
-                                              {name()}
-                                            </A>
-                                          </Show>
-                                        </Show>
-                                      </TableCell>
-                                    )}
-                                  </Index>
-                                </TableRow>
-                              );
-                            }}
-                          </Show>
-                        );
-                      }}
-                    </For>
-                  </TableBody>
-                </TableViewport>
-                <TableFooter>
-                  <span>
-                    {current().rows.length} loaded · {current().total} total
-                  </span>
-                  <Show when={current().has_more}>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={current().loading_more}
-                      onClick={() => send("NextPage")}
-                    >
-                      {current().loading_more ? "Loading…" : "Load more"}
-                    </Button>
-                  </Show>
-                </TableFooter>
-              </Table>
+            <Show when={current().error}>
+              {(message) => (
+                <ErrorBanner message={message()} onRetry={() => void send("Reload")} />
+              )}
             </Show>
+
+            <ListTable
+              view={current()}
+              module={moduleName()}
+              doctype={doctype()}
+              titleField={meta()?.titleField ?? "name"}
+              selected={selected()}
+              engagement={engagement()}
+              likePending={likePending()}
+              filtered={filtered()}
+              canCreate={canCreate()}
+              canPrint={canPrint()}
+              onNearEnd={nextPage}
+              onSort={(field) => void send({ ToggleSort: { field } })}
+              onSelectAll={(checked) => void send({ SelectAllVisible: checked })}
+              onSelectRow={toggleRow}
+              onToggleLike={(name) => void toggleLike(name)}
+              onPrint={(name) => void printRow(name)}
+              onCopyLink={(name) => void copyLink(name)}
+              onOpen={(name) => void navigate(documentPath(moduleName(), doctype(), name))}
+              onCreate={() => void navigate(documentPath(moduleName(), doctype(), "new"))}
+              onClearFilters={clearFilters}
+              onLoadMore={nextPage}
+            />
           </>
         )}
       </Show>
@@ -584,9 +594,10 @@ export default function ListPage() {
       <BulkDeleteDialog
         open={view()?.bulk_confirm ?? false}
         count={view()?.selection_count ?? 0}
-        onCancel={() => send("CancelBulk")}
-        onConfirm={() => send("ConfirmBulk")}
+        onCancel={() => void send("CancelBulk")}
+        onConfirm={() => void send("ConfirmBulk")}
       />
     </section>
+    </Show>
   );
 }

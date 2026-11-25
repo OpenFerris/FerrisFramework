@@ -13,7 +13,6 @@
   },
   "dependencies": {
     "@solidjs/router": "^0.15.4",
-    "@tanstack/solid-table": "^8.21.3",
     "@tanstack/solid-virtual": "^3.13.55",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",

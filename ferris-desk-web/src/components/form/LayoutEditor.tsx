@@ -1,0 +1,1111 @@
+/**
+ * The layout editor at `/desk/:module/:doctype/layout`.
+ *
+ * The form route's `layout` segment opens this canvas: the same `FormView` the
+ * document form renders, but every field is a selectable row and the right
+ * column becomes a properties inspector. A save writes **property setters**
+ * (`/api/customization/<doctype>/properties`), which the engine applies to the
+ * effective metadata on the next read — a compiled field moves and changes just
+ * like a custom one, exactly as `edit_mode/*` does in the Leptos Desk.
+ *
+ * Functional slice (the report names the gaps): positions are edited with
+ * `insert_after` (up/down/“move before”), which is enough to move a field
+ * between sections and columns because the section and column breaks are
+ * ordinary fields in that list. Creating and deleting custom fields is
+ * supported; the DocType-level settings dialog, fixture export, drag-and-drop
+ * and the `in_list_view`/`unique`/`in_standard_filter` properties are not.
+ *
+ * The route itself is owned by `App.tsx`; until that router sends the `layout`
+ * segment here it still draws its placeholder. That is outside this file's
+ * ownership (see the report).
+ */
+
+import { A } from "@solidjs/router";
+import { createEffect, createSignal, For, on, Show } from "solid-js";
+
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Checkbox, Input, Select, Textarea } from "@/components/ui/input";
+import { apiGet, apiRequest, errorText } from "@/lib/effects";
+import { dropAnchor, fieldLabel, itemIndex } from "@/lib/form-layout";
+import type { FieldState, FormView } from "@/types/bridge";
+
+import {
+  jsonBody,
+  parseCustomization,
+  type CustomFieldSpec,
+  type Customization,
+} from "./api-types";
+
+const FIELD_TYPES = [
+  "Data",
+  "Text",
+  "Small Text",
+  "Long Text",
+  "Text Editor",
+  "Markdown Editor",
+  "Code",
+  "HTML Editor",
+  "Int",
+  "Float",
+  "Currency",
+  "Percent",
+  "Check",
+  "Select",
+  "Date",
+  "Datetime",
+  "Time",
+  "Week",
+  "Color",
+  "Password",
+  "Email",
+  "Phone",
+  "URL",
+  "JSON",
+  "Attach",
+  "Attach Image",
+  "Attachment Gallery",
+  "Geolocation",
+  "Signature",
+  "Barcode",
+  "Rating",
+  "Duration",
+  "Table MultiSelect",
+  "Link",
+  "Dynamic Link",
+  "Table",
+  "HTML",
+  "Heading",
+  "Button",
+  "Widget",
+  "Read Only",
+  "Tab Break",
+  "Section Break",
+  "Column Break",
+] as const;
+
+type HistoryOp =
+  | {
+      kind: "property";
+      fieldname: string;
+      property: string;
+      before: string | null;
+      after: string | null;
+    }
+  | { kind: "field-create"; spec: CustomFieldSpec }
+  | { kind: "field-delete"; spec: CustomFieldSpec };
+
+interface Draft {
+  label: string;
+  fieldtype: string;
+  options: string;
+  defaultValue: string;
+  description: string;
+  dependsOn: string;
+  placeholder: string;
+  reqd: boolean;
+  hidden: boolean;
+  readOnly: boolean;
+  bold: boolean;
+  allowOnSubmit: boolean;
+  fetchFrom: string;
+  fetchIfEmpty: boolean;
+  precision: string;
+  maxLength: string;
+  minValue: string;
+  maxValue: string;
+}
+
+const EMPTY_DRAFT: Draft = {
+  label: "",
+  fieldtype: "Data",
+  options: "",
+  defaultValue: "",
+  description: "",
+  dependsOn: "",
+  placeholder: "",
+  reqd: false,
+  hidden: false,
+  readOnly: false,
+  bold: false,
+  allowOnSubmit: false,
+  fetchFrom: "",
+  fetchIfEmpty: false,
+  precision: "",
+  maxLength: "",
+  minValue: "",
+  maxValue: "",
+};
+
+export interface LayoutEditorProps {
+  view: FormView;
+  module: string;
+  onRefresh: () => Promise<void>;
+  onNotify: (level: "info" | "success" | "warning" | "error", text: string) => void;
+}
+
+export function LayoutEditor(props: LayoutEditorProps) {
+  const [custom, setCustom] = createSignal<Customization | null>(null);
+  const [selected, setSelected] = createSignal<string | null>(null);
+  const [draft, setDraft] = createSignal<Draft>({ ...EMPTY_DRAFT });
+  const [error, setError] = createSignal<string | null>(null);
+  const [saving, setSaving] = createSignal(false);
+  const [undoStack, setUndoStack] = createSignal<HistoryOp[]>([]);
+  const [redoStack, setRedoStack] = createSignal<HistoryOp[]>([]);
+  const [moveBefore, setMoveBefore] = createSignal("");
+  const [creating, setCreating] = createSignal<CustomFieldSpec | null>(null);
+
+  const base = () => `/api/customization/${encodeURIComponent(props.view.doctype)}`;
+  const flatFields = () => props.view.fields;
+  const flatNames = () => flatFields().map((field) => field.fieldname);
+
+  const loadCustom = async () => {
+    const outcome = await apiGet(base());
+    if (outcome.ok && outcome.status >= 200 && outcome.status < 300) {
+      setCustom(parseCustomization(outcome.body));
+    }
+  };
+
+  createEffect(() => {
+    void props.view.doctype;
+    void loadCustom();
+  });
+
+  const setterFor = (fieldname: string, property: string): string | null => {
+    const found = custom()?.properties.find(
+      (setter) => setter.fieldname === fieldname && setter.property === property,
+    );
+    return found === undefined ? null : found.value;
+  };
+
+  const seed = (field: FieldState): Draft => ({
+    label: field.label,
+    fieldtype: field.fieldtype,
+    options: field.options ?? "",
+    defaultValue: setterFor(field.fieldname, "default") ?? "",
+    description: field.description ?? "",
+    dependsOn: field.depends_on ?? "",
+    placeholder: field.placeholder ?? "",
+    reqd: field.reqd,
+    hidden: setterFor(field.fieldname, "hidden") === "1",
+    readOnly: field.read_only,
+    bold: field.bold,
+    allowOnSubmit: setterFor(field.fieldname, "allow_on_submit") === "1",
+    fetchFrom: field.fetch_from ?? "",
+    fetchIfEmpty: field.fetch_if_empty,
+    precision: field.precision === null ? "" : String(field.precision),
+    maxLength: field.max_length === null ? "" : String(field.max_length),
+    minValue: field.min_value ?? "",
+    maxValue: field.max_value ?? "",
+  });
+
+  const selectedField = () =>
+    selected() === null
+      ? undefined
+      : flatFields().find((field) => field.fieldname === selected());
+
+  createEffect(
+    on(
+      () => [selected(), custom()] as const,
+      () => {
+        const field = selectedField();
+        if (field === undefined) {
+          return;
+        }
+        setDraft(seed(field));
+        setMoveBefore("");
+        setError(null);
+      },
+    ),
+  );
+
+  const patch = <K extends keyof Draft>(key: K, value: Draft[K]) => {
+    setDraft((current) => ({ ...current, [key]: value }));
+  };
+
+  const isDirty = () => {
+    const field = selectedField();
+    if (field === undefined) {
+      return false;
+    }
+    return JSON.stringify(seed(field)) !== JSON.stringify(draft());
+  };
+
+  /* --------------------------------------------------------------- writes */
+
+  const writeProperty = async (
+    fieldname: string,
+    property: string,
+    value: string | null,
+  ): Promise<boolean> => {
+    const request =
+      value === null
+        ? apiRequest({
+            method: "DELETE",
+            path: `${base()}/properties/${encodeURIComponent(property)}?fieldname=${encodeURIComponent(fieldname)}`,
+            body: null,
+          })
+        : apiRequest({
+            method: "POST",
+            path: `${base()}/properties`,
+            body: { fieldname, property, value },
+          });
+    const outcome = await request;
+    if (!outcome.ok || outcome.status < 200 || outcome.status >= 300) {
+      setError(errorText(outcome, `Could not write ${property}`));
+      return false;
+    }
+    return true;
+  };
+
+  const record = (op: HistoryOp) => {
+    setUndoStack((current) => [...current, op]);
+    setRedoStack([]);
+  };
+
+  const saveDraft = async () => {
+    const field = selectedField();
+    if (field === undefined) {
+      return;
+    }
+    const before = seed(field);
+    const after = draft();
+    const changes: Array<{ property: string; before: string | null; after: string | null }> = [];
+    const textPair = (property: string, oldValue: string, newValue: string) => {
+      if (oldValue === newValue) {
+        return;
+      }
+      const previous = setterFor(field.fieldname, property);
+      // Clearing a value only restores the declared one when a setter exists.
+      // Deleting a setter that was never written would answer 404 and turn a
+      // no-op into an error banner.
+      if (newValue.trim() === "") {
+        if (previous !== null) {
+          changes.push({ property, before: previous, after: null });
+        }
+        return;
+      }
+      changes.push({ property, before: previous, after: newValue });
+    };
+    const flagPair = (property: string, oldValue: boolean, newValue: boolean) => {
+      if (oldValue === newValue) {
+        return;
+      }
+      const previous = setterFor(field.fieldname, property);
+      if (!newValue) {
+        if (previous !== null) {
+          changes.push({ property, before: previous, after: null });
+        }
+        return;
+      }
+      changes.push({ property, before: previous, after: "1" });
+    };
+
+    textPair("label", before.label, after.label.trim());
+    textPair("fieldtype", before.fieldtype, after.fieldtype);
+    textPair("options", before.options, after.options);
+    textPair("description", before.description, after.description);
+    textPair("depends_on", before.dependsOn, after.dependsOn);
+    textPair("placeholder", before.placeholder, after.placeholder);
+    textPair("default", before.defaultValue, after.defaultValue);
+    textPair("fetch_from", before.fetchFrom, after.fetchFrom);
+    textPair("precision", before.precision, after.precision.trim());
+    textPair("max_length", before.maxLength, after.maxLength.trim());
+    textPair("min_value", before.minValue, after.minValue.trim());
+    textPair("max_value", before.maxValue, after.maxValue.trim());
+    flagPair("reqd", before.reqd, after.reqd);
+    flagPair("read_only", before.readOnly, after.readOnly);
+    flagPair("bold", before.bold, after.bold);
+    flagPair("hidden", before.hidden, after.hidden);
+    flagPair("allow_on_submit", before.allowOnSubmit, after.allowOnSubmit);
+    flagPair("fetch_if_empty", before.fetchIfEmpty, after.fetchIfEmpty);
+
+    if (changes.length === 0) {
+      setError(null);
+      return;
+    }
+
+    setSaving(true);
+    setError(null);
+    let written = 0;
+    for (const change of changes) {
+      if (await writeProperty(field.fieldname, change.property, change.after)) {
+        written += 1;
+        record({
+          kind: "property",
+          fieldname: field.fieldname,
+          property: change.property,
+          before: change.before,
+          after: change.after,
+        });
+      }
+    }
+    setSaving(false);
+    if (written > 0) {
+      props.onNotify("success", `${written} field ${written === 1 ? "property" : "properties"} saved`);
+      await props.onRefresh();
+      await loadCustom();
+    } else {
+      // Nothing could be written (all edits only "cleared" a declared value):
+      // put the inspector back on the effective metadata instead of leaving an
+      // empty box that looks like a pending change.
+      setDraft(before);
+    }
+  };
+
+  const runOp = async (op: HistoryOp, forward: boolean): Promise<boolean> => {
+    if (op.kind === "property") {
+      const value = forward ? op.after : op.before;
+      return writeProperty(op.fieldname, op.property, value);
+    }
+    if (op.kind === "field-create") {
+      if (forward) {
+        const outcome = await apiRequest({
+          method: "POST",
+          path: `${base()}/fields`,
+          body: jsonBody(op.spec),
+        });
+        return outcome.ok && outcome.status >= 200 && outcome.status < 300;
+      }
+      const outcome = await apiRequest({
+        method: "DELETE",
+        path: `${base()}/fields/${encodeURIComponent(op.spec.fieldname)}`,
+        body: null,
+      });
+      return outcome.ok && outcome.status >= 200 && outcome.status < 300;
+    }
+    // field-delete
+    if (forward) {
+      const outcome = await apiRequest({
+        method: "DELETE",
+        path: `${base()}/fields/${encodeURIComponent(op.spec.fieldname)}`,
+        body: null,
+      });
+      return outcome.ok && outcome.status >= 200 && outcome.status < 300;
+    }
+    const outcome = await apiRequest({
+      method: "POST",
+      path: `${base()}/fields`,
+      body: jsonBody(op.spec),
+    });
+    return outcome.ok && outcome.status >= 200 && outcome.status < 300;
+  };
+
+  const step = async (redo: boolean) => {
+    const stack = redo ? redoStack() : undoStack();
+    const op = stack[stack.length - 1];
+    if (op === undefined) {
+      return;
+    }
+    setSaving(true);
+    if (!(await runOp(op, redo))) {
+      setError("The layout undo could not be written.");
+      setSaving(false);
+      return;
+    }
+    if (redo) {
+      setRedoStack((current) => current.slice(0, -1));
+      setUndoStack((current) => [...current, op]);
+    } else {
+      setUndoStack((current) => current.slice(0, -1));
+      setRedoStack((current) => [...current, op]);
+    }
+    setSaving(false);
+    await props.onRefresh();
+    await loadCustom();
+  };
+
+  /* ---------------------------------------------------------------- moves */
+
+  const moveField = async (fieldname: string, before: string) => {
+    const anchor = dropAnchor(flatNames(), fieldname, before);
+    if (anchor === null) {
+      return;
+    }
+    await moveWithAnchor(fieldname, anchor);
+  };
+
+  const moveWithAnchor = async (fieldname: string, anchor: string) => {
+    const previous = setterFor(fieldname, "insert_after");
+    if (previous === anchor) {
+      return;
+    }
+    if (!(await writeProperty(fieldname, "insert_after", anchor))) {
+      return;
+    }
+    record({
+      kind: "property",
+      fieldname,
+      property: "insert_after",
+      before: previous,
+      after: anchor,
+    });
+    props.onNotify("success", `Moved ${fieldname}`);
+    await props.onRefresh();
+    await loadCustom();
+  };
+
+  const moveToEnd = async (fieldname: string) => {
+    const names = flatNames().filter((name) => name !== fieldname);
+    const last = names[names.length - 1];
+    if (last !== undefined) {
+      await moveWithAnchor(fieldname, last);
+    }
+  };
+
+  const moveUp = (fieldname: string) => {
+    const names = flatNames();
+    const index = names.indexOf(fieldname);
+    const before = index > 0 ? names[index - 1] : undefined;
+    if (before !== undefined) {
+      void moveField(fieldname, before);
+    }
+  };
+
+  const moveDown = (fieldname: string) => {
+    const names = flatNames();
+    const index = names.indexOf(fieldname);
+    const before = index >= 0 ? names[index + 2] : undefined;
+    if (before !== undefined) {
+      void moveField(fieldname, before);
+    } else {
+      void moveToEnd(fieldname);
+    }
+  };
+
+  /* --------------------------------------------------------------- create */
+
+  const beginCreate = () => {
+    setCreating({
+      fieldname: "",
+      fieldtype: "Data",
+      label: "",
+      reqd: false,
+      hidden: false,
+      read_only: false,
+    });
+  };
+
+  const patchCreate = (patchValue: Partial<CustomFieldSpec>) => {
+    setCreating((current) => (current === null ? null : { ...current, ...patchValue }));
+  };
+
+  const commitCreate = async () => {
+    const spec = creating();
+    if (spec === null) {
+      return;
+    }
+    if (!/^[a-z][a-z0-9_]*$/.test(spec.fieldname)) {
+      setError("A fieldname starts with a lowercase letter and uses lowercase letters, digits or _.");
+      return;
+    }
+    setSaving(true);
+    const outcome = await apiRequest({
+      method: "POST",
+      path: `${base()}/fields`,
+      body: jsonBody(spec),
+    });
+    setSaving(false);
+    if (!outcome.ok || outcome.status < 200 || outcome.status >= 300) {
+      setError(errorText(outcome, "Could not create the field"));
+      return;
+    }
+    record({ kind: "field-create", spec });
+    setCreating(null);
+    setSelected(spec.fieldname);
+    props.onNotify("success", `Field ${spec.fieldname} created`);
+    await props.onRefresh();
+    await loadCustom();
+  };
+
+  const deleteCustomField = async (spec: CustomFieldSpec) => {
+    if (typeof window !== "undefined" && !window.confirm(`Delete the custom field ${spec.fieldname}?`)) {
+      return;
+    }
+    setSaving(true);
+    const outcome = await apiRequest({
+      method: "DELETE",
+      path: `${base()}/fields/${encodeURIComponent(spec.fieldname)}`,
+      body: null,
+    });
+    setSaving(false);
+    if (!outcome.ok || outcome.status < 200 || outcome.status >= 300) {
+      setError(errorText(outcome, "Could not delete the field"));
+      return;
+    }
+    record({ kind: "field-delete", spec });
+    if (selected() === spec.fieldname) {
+      setSelected(null);
+    }
+    props.onNotify("success", `Field ${spec.fieldname} deleted`);
+    await props.onRefresh();
+    await loadCustom();
+  };
+
+  /* ---------------------------------------------------------------- render */
+
+  const sectionBreakFor = (tab: string, heading: string): FieldState | undefined => {
+    const fields = flatFields();
+    const sectionIndex = props.view.sections.findIndex(
+      (section) => section.tab === tab && section.heading === heading,
+    );
+    if (sectionIndex < 0) {
+      return undefined;
+    }
+    const section = props.view.sections[sectionIndex];
+    const first = section?.items[0];
+    if (first === undefined) {
+      return undefined;
+    }
+    for (let index = itemIndex(first) - 1; index >= 0; index -= 1) {
+      const field = fields[index];
+      if (field === undefined) {
+        break;
+      }
+      if (field.fieldtype === "Section Break") {
+        return field;
+      }
+      if (field.fieldtype === "Tab Break") {
+        break;
+      }
+    }
+    return undefined;
+  };
+
+  const tabBreakFor = (tab: string): FieldState | undefined =>
+    flatFields().find(
+      (field) => field.fieldtype === "Tab Break" && field.fieldname.trim() === tab,
+    );
+
+  const isBreak = (field: FieldState) =>
+    field.fieldtype === "Tab Break" ||
+    field.fieldtype === "Section Break" ||
+    field.fieldtype === "Column Break";
+
+  const exitHref = () =>
+    `/desk/${encodeURIComponent(props.module)}/${encodeURIComponent(props.view.doctype)}`;
+
+  return (
+    <section class="flex min-w-0 flex-col gap-3" aria-labelledby="layout-title">
+      <header class="flex flex-wrap items-center gap-2 rounded-xl border bg-card px-3 py-2">
+        <A class="ferris-button ferris-button--ghost inline-flex h-8 items-center rounded-md px-2" href={exitHref()}>
+          ← List
+        </A>
+        <div class="min-w-0 flex-1">
+          <h1 id="layout-title" class="truncate text-base font-semibold">
+            Layout · {props.view.doctype}
+          </h1>
+          <p class="text-xs text-muted-foreground">
+            Editing the DocType's shape. Document fields are not written here.
+          </p>
+        </div>
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-label="Undo layout change"
+          disabled={saving() || undoStack().length === 0}
+          onClick={() => void step(false)}
+        >
+          ↶ Undo
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-label="Redo layout change"
+          disabled={saving() || redoStack().length === 0}
+          onClick={() => void step(true)}
+        >
+          ↷ Redo
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={saving()}
+          onClick={() => {
+            void props.onRefresh();
+            void loadCustom();
+          }}
+        >
+          Reload
+        </Button>
+        <A class="ferris-button ferris-button--outline inline-flex h-8 items-center rounded-md border px-3 text-sm" href={exitHref()}>
+          Exit layout
+        </A>
+      </header>
+
+      <Show when={error()}>
+        {(message) => (
+          <p class="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive" role="alert">
+            {message()}
+          </p>
+        )}
+      </Show>
+
+      <div class="grid min-w-0 gap-3 lg:grid-cols-[minmax(0,1fr)_20rem]">
+        <div class="flex min-w-0 flex-col gap-4">
+          <For each={props.view.tabs}>
+            {(tab) => {
+              const tabValue = () => tab[0];
+              const tabLabel = () => tab[1];
+              const tabBreak = () => tabBreakFor(tabValue());
+              return (
+                <div class="flex min-w-0 flex-col gap-2">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <h2 class="text-sm font-semibold text-foreground">
+                      {tabLabel() === "" ? "General" : tabLabel()}
+                    </h2>
+                    <Show when={tabBreak()}>
+                      {(field) => (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          class="h-6 px-2 text-xs text-muted-foreground"
+                          onClick={() => setSelected(field().fieldname)}
+                        >
+                          Tab properties
+                        </Button>
+                      )}
+                    </Show>
+                  </div>
+
+                  <For
+                    each={props.view.sections.filter((section) => section.tab === tabValue())}
+                  >
+                    {(section) => {
+                      const breakField = () => sectionBreakFor(section.tab, section.heading);
+                      return (
+                        <section class="rounded-xl border bg-card p-3">
+                          <div class="mb-2 flex flex-wrap items-center gap-2">
+                            <h3 class="text-sm font-medium">
+                              {section.heading === "" ? "General section" : section.heading}
+                            </h3>
+                            <Badge variant="secondary" size="sm">
+                              {section.cols} {section.cols === 1 ? "column" : "columns"}
+                            </Badge>
+                            <Show when={breakField()}>
+                              {(field) => (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  class="h-6 px-2 text-xs text-muted-foreground"
+                                  onClick={() => setSelected(field().fieldname)}
+                                >
+                                  Section properties
+                                </Button>
+                              )}
+                            </Show>
+                          </div>
+
+                          <ul class="flex flex-col divide-y divide-border">
+                            <For each={section.items}>
+                              {(item) => {
+                                const field = () => flatFields()[itemIndex(item)];
+                                return (
+                                  <Show when={field()}>
+                                    {(current) => (
+                                      <li class="flex min-w-0 items-center gap-2 py-1.5">
+                                        <button
+                                          type="button"
+                                          class={`flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1 text-left text-sm hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none ${
+                                            selected() === current().fieldname
+                                              ? "bg-accent text-accent-foreground"
+                                              : ""
+                                          }`}
+                                          aria-pressed={selected() === current().fieldname}
+                                          onClick={() => setSelected(current().fieldname)}
+                                        >
+                                          <span class="min-w-0 truncate font-medium">
+                                            {fieldLabel(current())}
+                                          </span>
+                                          <span class="min-w-0 truncate font-mono text-xs text-muted-foreground">
+                                            {current().fieldname}
+                                          </span>
+                                          <Badge variant="outline" size="sm">
+                                            {current().fieldtype}
+                                          </Badge>
+                                          <Show when={current().reqd}>
+                                            <Badge variant="warning" size="sm">
+                                              required
+                                            </Badge>
+                                          </Show>
+                                          <Show when={current().read_only}>
+                                            <Badge variant="muted" size="sm">
+                                              read-only
+                                            </Badge>
+                                          </Show>
+                                          <Show when={isBreak(current())}>
+                                            <Badge variant="secondary" size="sm">
+                                              layout marker
+                                            </Badge>
+                                          </Show>
+                                        </button>
+                                        <Button
+                                          variant="ghost"
+                                          size="icon-xs"
+                                          aria-label={`Move ${current().fieldname} up`}
+                                          disabled={saving()}
+                                          onClick={() => moveUp(current().fieldname)}
+                                        >
+                                          <span aria-hidden="true">↑</span>
+                                        </Button>
+                                        <Button
+                                          variant="ghost"
+                                          size="icon-xs"
+                                          aria-label={`Move ${current().fieldname} down`}
+                                          disabled={saving()}
+                                          onClick={() => moveDown(current().fieldname)}
+                                        >
+                                          <span aria-hidden="true">↓</span>
+                                        </Button>
+                                      </li>
+                                    )}
+                                  </Show>
+                                );
+                              }}
+                            </For>
+                          </ul>
+                        </section>
+                      );
+                    }}
+                  </For>
+                </div>
+              );
+            }}
+          </For>
+
+          <section class="rounded-xl border bg-card p-3">
+            <div class="flex items-center justify-between gap-2">
+              <h2 class="text-sm font-semibold">Custom fields</h2>
+              <Button variant="outline" size="sm" disabled={saving()} onClick={beginCreate}>
+                New field
+              </Button>
+            </div>
+            <Show when={(custom()?.fields.length ?? 0) > 0} fallback={<p class="mt-2 text-xs text-muted-foreground">No custom fields on this DocType.</p>}>
+              <ul class="mt-2 flex flex-col divide-y divide-border">
+                <For each={custom()?.fields ?? []}>
+                  {(spec) => (
+                    <li class="flex items-center justify-between gap-2 py-1.5 text-sm">
+                      <span class="min-w-0 truncate">
+                        <span class="font-medium">{spec.fieldname}</span>
+                        <span class="text-xs text-muted-foreground"> · {spec.fieldtype}</span>
+                      </span>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        class="text-destructive"
+                        disabled={saving()}
+                        onClick={() => void deleteCustomField(spec)}
+                      >
+                        Delete
+                      </Button>
+                    </li>
+                  )}
+                </For>
+              </ul>
+            </Show>
+
+            <Show when={creating()}>
+              {(spec) => (
+                <div class="mt-3 flex flex-col gap-2 rounded-lg border border-dashed p-3">
+                  <div class="grid gap-2 sm:grid-cols-2">
+                    <label class="flex flex-col gap-1 text-xs font-medium">
+                      Fieldname
+                      <Input
+                        value={spec().fieldname}
+                        placeholder="priority"
+                        onInput={(event) => patchCreate({ fieldname: event.currentTarget.value })}
+                      />
+                    </label>
+                    <label class="flex flex-col gap-1 text-xs font-medium">
+                      Type
+                      <Select
+                        value={spec().fieldtype}
+                        onChange={(event) => patchCreate({ fieldtype: event.currentTarget.value })}
+                      >
+                        <For each={FIELD_TYPES}>
+                          {(type) => <option value={type}>{type}</option>}
+                        </For>
+                      </Select>
+                    </label>
+                    <label class="flex flex-col gap-1 text-xs font-medium">
+                      Label
+                      <Input
+                        value={spec().label ?? ""}
+                        onInput={(event) => patchCreate({ label: event.currentTarget.value })}
+                      />
+                    </label>
+                    <label class="flex flex-col gap-1 text-xs font-medium">
+                      Options
+                      <Input
+                        value={spec().options ?? ""}
+                        onInput={(event) => patchCreate({ options: event.currentTarget.value })}
+                      />
+                    </label>
+                    <label class="flex flex-col gap-1 text-xs font-medium">
+                      Insert after
+                      <Select
+                        value={spec().insert_after ?? ""}
+                        onChange={(event) =>
+                          patchCreate({ insert_after: event.currentTarget.value || undefined })
+                        }
+                      >
+                        <option value="">— append —</option>
+                        <For each={flatNames()}>
+                          {(name) => <option value={name}>{name}</option>}
+                        </For>
+                      </Select>
+                    </label>
+                    <label class="flex items-center gap-2 self-end text-xs font-medium">
+                      <Checkbox
+                        checked={spec().reqd}
+                        onChange={(event) => patchCreate({ reqd: event.currentTarget.checked })}
+                      />
+                      Required
+                    </label>
+                  </div>
+                  <div class="flex justify-end gap-2">
+                    <Button variant="ghost" size="sm" onClick={() => setCreating(null)}>
+                      Cancel
+                    </Button>
+                    <Button variant="default" size="sm" disabled={saving()} onClick={() => void commitCreate()}>
+                      Create field
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </Show>
+          </section>
+        </div>
+
+        <aside class="flex min-w-0 flex-col gap-2 rounded-xl border bg-card p-3" aria-label="Field properties">
+          <h2 class="text-sm font-semibold">Field properties</h2>
+          <Show
+            when={selectedField()}
+            fallback={
+              <p class="text-xs text-muted-foreground">
+                Select a field or a section to edit its metadata.
+              </p>
+            }
+          >
+            {(field) => (
+              <div class="flex flex-col gap-2">
+                <p class="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
+                  <span class="font-mono">{field().fieldname}</span>
+                  <span>·</span>
+                  <span>{field().fieldtype}</span>
+                </p>
+
+                <label class="flex flex-col gap-1 text-xs font-medium">
+                  Label
+                  <Input
+                    value={draft().label}
+                    onInput={(event) => patch("label", event.currentTarget.value)}
+                  />
+                </label>
+
+                <label class="flex flex-col gap-1 text-xs font-medium">
+                  Type
+                  <Select
+                    value={draft().fieldtype}
+                    disabled={isBreak(field())}
+                    onChange={(event) => patch("fieldtype", event.currentTarget.value)}
+                  >
+                    <For each={FIELD_TYPES}>
+                      {(type) => <option value={type}>{type}</option>}
+                    </For>
+                    <Show
+                      when={!(FIELD_TYPES as readonly string[]).includes(draft().fieldtype)}
+                    >
+                      <option value={draft().fieldtype}>{draft().fieldtype}</option>
+                    </Show>
+                  </Select>
+                </label>
+
+                <label class="flex flex-col gap-1 text-xs font-medium">
+                  Options (newline separated for Select)
+                  <Textarea
+                    rows={2}
+                    value={draft().options}
+                    onInput={(event) => patch("options", event.currentTarget.value)}
+                  />
+                </label>
+
+                <label class="flex flex-col gap-1 text-xs font-medium">
+                  Default
+                  <Input
+                    value={draft().defaultValue}
+                    onInput={(event) => patch("defaultValue", event.currentTarget.value)}
+                  />
+                </label>
+
+                <label class="flex flex-col gap-1 text-xs font-medium">
+                  Description
+                  <Textarea
+                    rows={2}
+                    value={draft().description}
+                    onInput={(event) => patch("description", event.currentTarget.value)}
+                  />
+                </label>
+
+                <label class="flex flex-col gap-1 text-xs font-medium">
+                  Placeholder
+                  <Input
+                    value={draft().placeholder}
+                    onInput={(event) => patch("placeholder", event.currentTarget.value)}
+                  />
+                </label>
+
+                <label class="flex flex-col gap-1 text-xs font-medium">
+                  Show when (depends_on)
+                  <Input
+                    value={draft().dependsOn}
+                    placeholder="eval:doc.status=='Open'"
+                    onInput={(event) => patch("dependsOn", event.currentTarget.value)}
+                  />
+                </label>
+
+                <label class="flex flex-col gap-1 text-xs font-medium">
+                  Fetch from
+                  <Input
+                    value={draft().fetchFrom}
+                    placeholder="customer.territory"
+                    onInput={(event) => patch("fetchFrom", event.currentTarget.value)}
+                  />
+                </label>
+
+                <div class="grid grid-cols-2 gap-2">
+                  <label class="flex flex-col gap-1 text-xs font-medium">
+                    Precision
+                    <Input
+                      value={draft().precision}
+                      inputmode="numeric"
+                      onInput={(event) => patch("precision", event.currentTarget.value)}
+                    />
+                  </label>
+                  <label class="flex flex-col gap-1 text-xs font-medium">
+                    Max length
+                    <Input
+                      value={draft().maxLength}
+                      inputmode="numeric"
+                      onInput={(event) => patch("maxLength", event.currentTarget.value)}
+                    />
+                  </label>
+                  <label class="flex flex-col gap-1 text-xs font-medium">
+                    Min
+                    <Input
+                      value={draft().minValue}
+                      onInput={(event) => patch("minValue", event.currentTarget.value)}
+                    />
+                  </label>
+                  <label class="flex flex-col gap-1 text-xs font-medium">
+                    Max
+                    <Input
+                      value={draft().maxValue}
+                      onInput={(event) => patch("maxValue", event.currentTarget.value)}
+                    />
+                  </label>
+                </div>
+
+                <div class="flex flex-col gap-1">
+                  <label class="flex items-center gap-2 text-xs font-medium">
+                    <Checkbox
+                      checked={draft().reqd}
+                      onChange={(event) => patch("reqd", event.currentTarget.checked)}
+                    />
+                    Required
+                  </label>
+                  <label class="flex items-center gap-2 text-xs font-medium">
+                    <Checkbox
+                      checked={draft().readOnly}
+                      onChange={(event) => patch("readOnly", event.currentTarget.checked)}
+                    />
+                    Read-only
+                  </label>
+                  <label class="flex items-center gap-2 text-xs font-medium">
+                    <Checkbox
+                      checked={draft().hidden}
+                      onChange={(event) => patch("hidden", event.currentTarget.checked)}
+                    />
+                    Hidden
+                  </label>
+                  <label class="flex items-center gap-2 text-xs font-medium">
+                    <Checkbox
+                      checked={draft().bold}
+                      onChange={(event) => patch("bold", event.currentTarget.checked)}
+                    />
+                    Bold label
+                  </label>
+                  <label class="flex items-center gap-2 text-xs font-medium">
+                    <Checkbox
+                      checked={draft().allowOnSubmit}
+                      onChange={(event) => patch("allowOnSubmit", event.currentTarget.checked)}
+                    />
+                    Editable after submit
+                  </label>
+                  <label class="flex items-center gap-2 text-xs font-medium">
+                    <Checkbox
+                      checked={draft().fetchIfEmpty}
+                      onChange={(event) => patch("fetchIfEmpty", event.currentTarget.checked)}
+                    />
+                    Fetch only while empty
+                  </label>
+                </div>
+
+                <label class="flex flex-col gap-1 text-xs font-medium">
+                  Move before
+                  <Select
+                    value={moveBefore()}
+                    onChange={(event) => {
+                      const target = event.currentTarget.value;
+                      setMoveBefore("");
+                      if (target !== "") {
+                        void moveField(field().fieldname, target);
+                      }
+                    }}
+                  >
+                    <option value="">—</option>
+                    <For each={flatNames().filter((name) => name !== field().fieldname)}>
+                      {(name) => <option value={name}>{name}</option>}
+                    </For>
+                  </Select>
+                </label>
+
+                <div class="flex flex-wrap justify-end gap-2">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={saving()}
+                    onClick={() => void moveToEnd(field().fieldname)}
+                  >
+                    Move to end
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={saving() || !isDirty()}
+                    onClick={() => setDraft(seed(field()))}
+                  >
+                    Reset
+                  </Button>
+                  <Button
+                    variant="default"
+                    size="sm"
+                    disabled={saving() || !isDirty()}
+                    onClick={() => void saveDraft()}
+                  >
+                    {saving() ? "Saving…" : "Save properties"}
+                  </Button>
+                </div>
+              </div>
+            )}
+          </Show>
+
+          <p class="mt-2 border-t pt-2 text-xs text-muted-foreground">
+            Not in this slice: DocType-level settings, fixture export, drag-and-drop and the
+            list-view/unique/filter properties. They remain in the Leptos editor.
+          </p>
+        </aside>
+      </div>
+    </section>
+  );
+}

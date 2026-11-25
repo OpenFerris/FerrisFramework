@@ -1,24 +1,32 @@
 /**
- * The form page: metadata + document -> `form_open` -> `FormView` -> fields.
+ * The form page: metadata + document -> `form_open` -> `FormView` -> widgets.
  *
- * The view is the whole contract: labels, required flags, read-only flags,
- * layout (tabs -> sections), per-field errors and the action affordances all
- * arrive in `FormView`. This page does not validate and does not decide
- * `depends_on`; when the view has no "hidden" flag, the page asks the core's
- * own rule engine (`eval_rule`) with the expression the metadata carries. That
- * keeps one implementation of the expression language and fails open on a
- * malformed expression, exactly like the Rust side.
+ * The core owns the shape: labels, flags, layout, validation, the payload and
+ * every write. This page loads the metadata/document, dispatches commands,
+ * performs the effects the core asks for, and renders. It does not validate,
+ * decide permissions or build a second document.
  *
- * The same treatment applies to `read_only_depends_on` and
- * `mandatory_depends_on`: they are UI hints for the input's `readonly`/`aria-required`
- * attributes, never a second validation. The core still rejects a bad payload.
+ * M3 adds the parity pieces around that core:
  *
- * Child tables are shown as their JSON source. Editing rows needs the child
- * DocType's metadata, which `FormView` does not carry yet; `SetChildField` and
- * friends are wired in the bridge for when it does. See the README.
+ * - every `fieldtype` has a widget (`components/form/fields/*`);
+ * - `Table` fields are editable grids driven by `SetChildField` and friends;
+ * - the top bar carries the document actions, print and export;
+ * - the right sidebar carries comments, activity, assignments, attachments,
+ *   shares and tags;
+ * - `/layout` opens the property-setter editor;
+ * - `fetch_from` reads the linked document and writes the target field (the
+ *   core emits no intent for it, so the read is here and the write still goes
+ *   through `SetField`);
+ * - an unsaved-changes guard, keyboard shortcuts and the mobile single column.
+ *
+ * Known gaps are reported in the M3 handoff: the child DocType metadata is not
+ * part of `FormView` (the page fetches it alongside), the link picker is an
+ * identifier input, Leaflet/JsBarcode/Quill/uploaded binaries wait for the
+ * extension host, and the `layout` route needs `App.tsx` to stop drawing its
+ * placeholder.
  */
 
-import { A, useNavigate, useParams } from "@solidjs/router";
+import { useBeforeLeave, useNavigate, useParams, useSearchParams } from "@solidjs/router";
 import {
   createEffect,
   createMemo,
@@ -30,57 +38,92 @@ import {
   Show,
 } from "solid-js";
 
-import { FormField } from "@/components/FormField";
-import { FormToolbar } from "@/components/FormToolbar";
 import { MissingArtifact } from "@/components/MissingArtifact";
-import { Badge } from "@/components/ui/badge";
+import {
+  DeleteDialog,
+  LeaveDialog,
+  RenameDialog,
+  ShortcutsDialog,
+} from "@/components/form/FormDialogs";
+import { FormField } from "@/components/form/FormField";
+import { FormSidebar } from "@/components/form/FormSidebar";
+import { FormTopBar } from "@/components/form/FormTopBar";
+import { LayoutEditor } from "@/components/form/LayoutEditor";
 import { Button } from "@/components/ui/button";
-import { Dialog } from "@/components/ui/dialog";
+import { Empty, EmptyDescription, EmptyTitle } from "@/components/ui/empty";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   apiGet,
+  apiRequest,
   errorText,
   formCommand,
   pushToast,
   runFormEffects,
-  type FetchOutcome,
   type FormHooks,
 } from "@/lib/effects";
+import { printDocument, downloadJson } from "@/lib/files";
+import {
+  exportPayload,
+  isRecord,
+  isWideField,
+  linkTarget,
+  projectSections,
+  type ProjectedSection,
+} from "@/lib/form-layout";
 import { isSingle } from "@/lib/meta";
 import { translate } from "@/lib/translate";
-import {
-  loadDesk,
-  openForm,
-  type FormArtifact,
-  type WasmFailure,
-} from "@/lib/wasm";
+import { loadDesk, openForm, type FormArtifact, type WasmFailure } from "@/lib/wasm";
 import type {
   FieldState,
+  FieldValue,
   FormCommand,
   FormView,
   JsonValue,
 } from "@/types/bridge";
 
+const LAYOUT_SEGMENT = "layout";
+
 export default function FormPage() {
   const params = useParams();
   const navigate = useNavigate();
+  const [search] = useSearchParams();
 
   const moduleName = () => params.module ?? "";
   const doctype = () => params.doctype ?? "";
   const documentName = () => params.name ?? "";
   const isNew = () => documentName() === "";
+  const isLayout = () => documentName() === LAYOUT_SEGMENT;
+  const restoreToken = (): string | null => {
+    const token = search.restore;
+    return typeof token === "string" && token.trim() !== "" ? token : null;
+  };
 
   const [artifact, setArtifact] = createSignal<FormArtifact | null>(null);
   const [view, setView] = createSignal<FormView | null>(null);
+  const [doc, setDoc] = createSignal<JsonValue>(null);
   const [failure, setFailure] = createSignal<string | null>(null);
   const [missing, setMissing] = createSignal<WasmFailure | null>(null);
   const [activeTab, setActiveTab] = createSignal<string | null>(null);
+  const [sidebarOpen, setSidebarOpen] = createSignal(isDesktop());
+  const [narrow, setNarrow] = createSignal(isNarrowScreen());
+  const [childMeta, setChildMeta] = createSignal<Record<string, unknown | null>>({});
   const [deleteOpen, setDeleteOpen] = createSignal(false);
+  const [renameOpen, setRenameOpen] = createSignal(false);
+  const [shortcutsOpen, setShortcutsOpen] = createSignal(false);
+  const [leaveOpen, setLeaveOpen] = createSignal(false);
 
   let handle: number | null = null;
   let metaValue: unknown = null;
   let disposed = false;
   /** Increments per `load()`; a slower earlier load must not paint over it. */
   let loadToken = 0;
+  const childMetaPending = new Set<string>();
+  const fetchTimers = new Map<string, number>();
+  let bypassLeave = false;
+  let bypassTimer: number | undefined;
+  let pendingLeave: import("@solidjs/router").BeforeLeaveEventArgs | null = null;
+
+  /* ---------------------------------------------------------------- helpers */
 
   const close = () => {
     const module = artifact();
@@ -90,8 +133,8 @@ export default function FormPage() {
     handle = null;
   };
 
-  const fetchDocument = async (): Promise<FetchOutcome | null> => {
-    if (isNew() && !isSingle(metaValue)) {
+  const fetchDocument = async () => {
+    if (isLayout()) {
       return null;
     }
     if (isSingle(metaValue) || !isNew()) {
@@ -103,40 +146,79 @@ export default function FormPage() {
     return null;
   };
 
+  const isOk = (outcome: Awaited<ReturnType<typeof apiGet>>): boolean =>
+    outcome.ok && outcome.status >= 200 && outcome.status < 300;
+
+  const refreshDoc = async () => {
+    // A Single has no `:name` segment but still has a stored document; only a
+    // genuinely empty (not-yet-created) record has nothing to read.
+    if (isLayout() || (isNew() && !isSingle(metaValue))) {
+      setDoc(null);
+      return;
+    }
+    const outcome = await fetchDocument();
+    if (!disposed && outcome !== null && isOk(outcome) && outcome.ok) {
+      setDoc(outcome.body as JsonValue);
+    }
+  };
+
+  const bypassGuard = () => {
+    bypassLeave = true;
+    if (bypassTimer !== undefined) {
+      window.clearTimeout(bypassTimer);
+    }
+    bypassTimer = window.setTimeout(() => {
+      bypassLeave = false;
+    }, 0);
+  };
+
+  let refreshMetaImpl: () => Promise<void> = async () => {};
+
   let hooks: FormHooks;
   hooks = {
     translate,
     navigate: (to, replace) => {
+      bypassGuard();
       void navigate(to, { replace });
     },
     notify: pushToast,
     meta: () => metaValue,
     isNew,
     reload: async () => {
+      if (isLayout()) {
+        await refreshMetaImpl();
+        return;
+      }
       const module = artifact();
       if (module === null || handle === null) {
+        return;
+      }
+      if (isNew() && !isSingle(metaValue)) {
+        // A new document has nothing to fetch; re-reading the metadata is what
+        // resets the form to its declared defaults.
+        await formCommand(
+          module,
+          handle,
+          { Loaded: { meta: metaValue, doc: null, is_new: true } },
+          hooks,
+        );
         return;
       }
       const outcome = await fetchDocument();
       if (outcome === null) {
         return;
       }
-      if (!outcome.ok || outcome.status < 200 || outcome.status >= 300) {
+      if (!isOk(outcome) || !outcome.ok) {
         pushToast("error", errorText(outcome, "Could not reload the document"));
         return;
       }
       await formCommand(
         module,
         handle,
-        {
-          Loaded: {
-            meta: metaValue,
-            doc: outcome.body as JsonValue,
-            is_new: false,
-          },
-        },
+        { Loaded: { meta: metaValue, doc: outcome.body as JsonValue, is_new: false } },
         hooks,
       );
+      await refreshDoc();
     },
     onEnvelope: (envelope) => {
       if (disposed) {
@@ -145,6 +227,29 @@ export default function FormPage() {
       setView(envelope.view);
     },
   };
+
+  /** Re-read the metadata into the live handle (layout writes). */
+  const refreshMeta = async () => {
+    const module = artifact();
+    if (module === null || handle === null) {
+      return;
+    }
+    const outcome = await apiGet(`/api/doctype/meta/${encodeURIComponent(doctype())}`);
+    if (!isOk(outcome) || !outcome.ok) {
+      pushToast("error", errorText(outcome, `Could not reload the metadata of ${doctype()}`));
+      return;
+    }
+    metaValue = outcome.body;
+    await formCommand(
+      module,
+      handle,
+      { Loaded: { meta: metaValue, doc: null, is_new: false } },
+      hooks,
+    );
+  };
+  refreshMetaImpl = refreshMeta;
+
+  /* ------------------------------------------------------------------ load */
 
   const load = async () => {
     const token = ++loadToken;
@@ -160,7 +265,10 @@ export default function FormPage() {
     setMissing(null);
     setView(null);
     setActiveTab(null);
+    setChildMeta({});
+    childMetaPending.clear();
     metaValue = null;
+    setDoc(null);
 
     const loaded = await loadDesk("form");
     if (stale()) {
@@ -176,7 +284,7 @@ export default function FormPage() {
     if (stale()) {
       return;
     }
-    if (!meta.ok || meta.status < 200 || meta.status >= 300) {
+    if (!isOk(meta) || !meta.ok) {
       setFailure(errorText(meta, `Could not load the metadata of ${type}`));
       return;
     }
@@ -186,17 +294,20 @@ export default function FormPage() {
     if (stale()) {
       return;
     }
-    if (document !== null && (!document.ok || document.status < 200 || document.status >= 300)) {
+    if (document !== null && (!isOk(document) || !document.ok)) {
       setFailure(errorText(document, `Could not load ${type} ${documentName()}`.trim()));
       return;
     }
+
+    const documentBody = document !== null && document.ok ? document.body : null;
+    setDoc(documentBody as JsonValue);
 
     const envelope = openForm(
       loaded.module,
       type,
       moduleName(),
       JSON.stringify(metaValue),
-      document !== null && document.ok ? JSON.stringify(document.body) : "",
+      documentBody === null ? "" : JSON.stringify(documentBody),
       isNew() && !isSingle(metaValue),
     );
     if (!envelope.ok) {
@@ -227,6 +338,19 @@ export default function FormPage() {
     ),
   );
 
+  onCleanup(() => {
+    disposed = true;
+    close();
+    for (const timer of fetchTimers.values()) {
+      window.clearTimeout(timer);
+    }
+    if (bypassTimer !== undefined) {
+      window.clearTimeout(bypassTimer);
+    }
+  });
+
+  /* --------------------------------------------------------------- commands */
+
   const send = (command: FormCommand) => {
     const module = artifact();
     if (module === null || handle === null) {
@@ -235,30 +359,142 @@ export default function FormPage() {
     void formCommand(module, handle, command, hooks);
   };
 
-  onMount(() => {
-    const saveShortcut = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
-        event.preventDefault();
-        if (view()?.actions.can_save === true) {
-          send("Save");
-        }
-      }
-    };
-    window.addEventListener("keydown", saveShortcut);
-    onCleanup(() => window.removeEventListener("keydown", saveShortcut));
-  });
+  const sendText = (fieldname: string, text: string) => {
+    send({
+      SetField: {
+        field: fieldname,
+        value: { text, checked: false },
+      },
+    });
+    scheduleFetchFrom(fieldname, text);
+  };
 
-  onCleanup(() => {
-    disposed = true;
-    close();
-  });
+  const sendCheck = (fieldname: string, checked: boolean) => {
+    send({ SetCheck: { field: fieldname, checked } });
+  };
+
+  const sendValue = (fieldname: string, value: FieldValue) => {
+    send({ SetField: { field: fieldname, value } });
+  };
+
+  /* -------------------------------------------------------------- fetch_from */
+
+  const scheduleFetchFrom = (sourceName: string, value: string) => {
+    const current = view();
+    if (current === null || value.trim() === "") {
+      return;
+    }
+    const hasTargets = current.fields.some(
+      (field) => field.fetch_from !== null && field.fetch_from.startsWith(`${sourceName}.`),
+    );
+    if (!hasTargets) {
+      return;
+    }
+    const previous = fetchTimers.get(sourceName);
+    if (previous !== undefined) {
+      window.clearTimeout(previous);
+    }
+    const timer = window.setTimeout(() => {
+      fetchTimers.delete(sourceName);
+      void applyFetchFrom(sourceName, value);
+    }, 350);
+    fetchTimers.set(sourceName, timer);
+  };
+
+  const applyFetchFrom = async (sourceName: string, value: string) => {
+    if (disposed) {
+      return;
+    }
+    const current = view();
+    if (current === null) {
+      return;
+    }
+    const source = current.fields.find((field) => field.fieldname === sourceName);
+    if (source === undefined) {
+      return;
+    }
+    const targetDoctype = linkTarget(source, current.fields);
+    if (targetDoctype === "" || value.trim() === "") {
+      return;
+    }
+    const outcome = await apiGet(
+      `/api/resource/${encodeURIComponent(targetDoctype)}/${encodeURIComponent(value)}`,
+    );
+    // A failed read leaves the target untouched, exactly like the Leptos
+    // `install_fetch_from` effect: a typo must not blank a field the user
+    // already filled in.
+    if (!isOk(outcome) || !outcome.ok || !isRecord(outcome.body)) {
+      return;
+    }
+    if (disposed) {
+      return;
+    }
+    const linked = outcome.body;
+    const latest = view();
+    if (latest === null) {
+      return;
+    }
+    // The user may have kept typing while the read was in flight. The debounce
+    // scheduled a newer fetch for the newer value; this stale answer must not
+    // overwrite it.
+    if (latest.fields.find((field) => field.fieldname === sourceName)?.value.text !== value) {
+      return;
+    }
+    for (const field of latest.fields) {
+      const spec = field.fetch_from;
+      if (spec === null) {
+        continue;
+      }
+      const [from, target] = spec.split(".");
+      if (from !== sourceName || target === undefined || target === "") {
+        continue;
+      }
+      if (field.fetch_if_empty && field.value.text.trim() !== "") {
+        continue;
+      }
+      const raw = linked[target];
+      if (raw === undefined || raw === null) {
+        continue;
+      }
+      if (field.fieldtype === "Check") {
+        sendCheck(field.fieldname, raw === true || raw === 1 || raw === "1" || raw === "true");
+        continue;
+      }
+      const text =
+        typeof raw === "string"
+          ? raw
+          : typeof raw === "number" || typeof raw === "boolean"
+            ? String(raw)
+            : JSON.stringify(raw);
+      sendValue(field.fieldname, { text, checked: field.value.checked });
+    }
+  };
+
+  /* ------------------------------------------------------------- child meta */
+
+  const ensureChildMeta = (childDoctype: string) => {
+    const type = childDoctype.trim();
+    if (type === "" || childMeta()[type] !== undefined || childMetaPending.has(type)) {
+      return;
+    }
+    childMetaPending.add(type);
+    void (async () => {
+      const outcome = await apiGet(`/api/doctype/meta/${encodeURIComponent(type)}`);
+      childMetaPending.delete(type);
+      if (isOk(outcome) && outcome.ok) {
+        setChildMeta((current) => ({ ...current, [type]: outcome.body }));
+      } else {
+        // Cache the failure: a broken child Doctype must not be requested on
+        // every render.
+        setChildMeta((current) => ({ ...current, [type]: null }));
+      }
+    })();
+  };
+
+  /* ----------------------------------------------------------------- rules */
 
   const fieldsJson = createMemo(() => JSON.stringify(view()?.fields ?? []));
 
-  /**
-   * Ask the core's rule engine. A missing expression is visible; a malformed
-   * one fails open, matching `ferris_desk_core::rules::evaluate_fields`.
-   */
   const evalRule = (expression: string | null | undefined): boolean => {
     const module = artifact();
     if (module === null || expression === null || expression === undefined || expression === "") {
@@ -273,9 +509,36 @@ export default function FormPage() {
 
   const isVisible = (field: FieldState) => evalRule(field.depends_on);
   const isReadOnly = (field: FieldState) =>
-    field.read_only || (field.read_only_depends_on !== null && !evalRule(field.read_only_depends_on));
+    field.read_only ||
+    (field.read_only_depends_on !== null && evalRule(field.read_only_depends_on));
   const isRequired = (field: FieldState) =>
     field.reqd || (field.mandatory_depends_on !== null && evalRule(field.mandatory_depends_on));
+
+  /* --------------------------------------------------------------- refresh */
+
+  createEffect(
+    on(
+      () => view()?.saving,
+      (saving, previous) => {
+        if (previous === true && saving === false) {
+          void refreshDoc();
+        }
+      },
+      { defer: true },
+    ),
+  );
+
+  createEffect(
+    on(
+      () => view()?.name,
+      (name, previous) => {
+        if (previous !== undefined && name !== previous && name !== "") {
+          void refreshDoc();
+        }
+      },
+      { defer: true },
+    ),
+  );
 
   createEffect(() => {
     const current = view();
@@ -287,6 +550,163 @@ export default function FormPage() {
       setActiveTab(current.default_tab);
     }
   });
+
+  /* ------------------------------------------------------------- shortcuts */
+
+  onMount(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.defaultPrevented) {
+        return;
+      }
+      // A dialog owns the keyboard while it is open: Ctrl+S inside a rename
+      // prompt must not save the document behind it.
+      if (document.querySelector("dialog[open]") !== null) {
+        return;
+      }
+      // The layout route edits metadata, not a document: a save there would
+      // create an empty record with the doctype's name as its payload.
+      if (isLayout()) {
+        return;
+      }
+      const key = event.key.toLowerCase();
+      if (key === "s") {
+        event.preventDefault();
+        const current = view();
+        if (
+          current !== null &&
+          current.actions.can_save &&
+          (current.docstatus === 0 || current.dirty)
+        ) {
+          send("Save");
+        }
+        return;
+      }
+      if (key === "enter") {
+        const current = view();
+        if (current === null) {
+          return;
+        }
+        event.preventDefault();
+        if (current.actions.can_submit && !current.dirty && !current.is_new) {
+          send("Submit");
+        } else if (
+          current.actions.can_save &&
+          (current.docstatus === 0 || current.dirty)
+        ) {
+          send("Save");
+        }
+      }
+    };
+    const onUnload = (event: BeforeUnloadEvent) => {
+      if (view()?.dirty === true) {
+        event.preventDefault();
+        event.returnValue = "";
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("beforeunload", onUnload);
+
+    const query = window.matchMedia("(max-width: 767px)");
+    const onNarrow = () => setNarrow(query.matches);
+    onNarrow();
+    query.addEventListener("change", onNarrow);
+
+    onCleanup(() => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("beforeunload", onUnload);
+      query.removeEventListener("change", onNarrow);
+    });
+  });
+
+  /* ----------------------------------------------------------- leave guard */
+
+  useBeforeLeave((event) => {
+    if (bypassLeave || event.defaultPrevented) {
+      return;
+    }
+    if (view()?.dirty !== true) {
+      return;
+    }
+    event.preventDefault();
+    pendingLeave = event;
+    setLeaveOpen(true);
+  });
+
+  const confirmLeave = () => {
+    setLeaveOpen(false);
+    const event = pendingLeave;
+    pendingLeave = null;
+    if (event !== null) {
+      event.retry(true);
+    }
+  };
+
+  const stay = () => {
+    pendingLeave = null;
+    setLeaveOpen(false);
+  };
+
+  /* ------------------------------------------------------------ interactions */
+
+  const invokeMethod = async (method: string, label: string) => {
+    const current = view();
+    if (method === "" || current === null || current.name === "" || current.is_new) {
+      return;
+    }
+    const outcome = await apiRequest({
+      method: "POST",
+      path: `/api/method/${encodeURIComponent(method)}`,
+      body: {
+        doctype: current.doctype,
+        name: current.name,
+        doc: doc(),
+      },
+    });
+    if (!isOk(outcome) || !outcome.ok) {
+      pushToast("error", `${label} failed: ${errorText(outcome)}`);
+      return;
+    }
+    pushToast("success", `${label} ran`);
+    await hooks.reload();
+  };
+
+  const doPrint = async () => {
+    const current = view();
+    if (current === null || current.name === "" || current.is_new) {
+      return;
+    }
+    try {
+      await printDocument(current.doctype, current.name);
+    } catch (failure) {
+      pushToast("error", failure instanceof Error ? failure.message : String(failure));
+    }
+  };
+
+  const doExport = () => {
+    const current = view();
+    if (current === null) {
+      return;
+    }
+    const stem = `${current.doctype}-${current.name === "" ? "new" : current.name}`.replace(
+      /[\\/:*?"<>|]/g,
+      "-",
+    );
+    const filename = `${stem}.json`;
+    downloadJson(filename, exportPayload(current.fields));
+    pushToast("success", `Exported ${filename}`);
+  };
+
+  const doCopy = async () => {
+    const text = JSON.stringify(doc(), null, 2);
+    try {
+      await navigator.clipboard.writeText(text);
+      pushToast("success", "Document JSON copied");
+    } catch {
+      pushToast("error", "The clipboard is not available in this browser");
+    }
+  };
+
+  /* ------------------------------------------------------------------- view */
 
   const active = () => {
     const current = view();
@@ -300,7 +720,9 @@ export default function FormPage() {
     (view()?.sections ?? []).filter((section) => section.tab === active()),
   );
 
-  const fieldAt = (index: number): FieldState | undefined => view()?.fields[index];
+  const projected = createMemo<ProjectedSection[]>(() =>
+    projectSections(sections(), view()?.fields ?? [], isVisible),
+  );
 
   const tabValueId = (value: string) =>
     `form-tab-${value === "" ? "general" : value.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
@@ -319,41 +741,34 @@ export default function FormPage() {
     document.getElementById(tabValueId(next))?.focus();
   };
 
-  return (
-    <section aria-labelledby="form-title">
-      <header class="fd-page__header">
-        <div>
-          <h1 class="fd-page__title" id="form-title">
-            <Show when={view()} fallback={doctype()}>
-              {(current) => current().title}
-            </Show>
-          </h1>
-          <p class="fd-page__subtitle">
-            {doctype()}
-            <Show when={!isNew()}> · {documentName()}</Show>
-            <Show when={view()?.is_single}> · single</Show>
-          </p>
-        </div>
-        <div class="fd-page__actions">
-          <Show when={view()?.dirty}>
-            <Badge variant="warning">Unsaved changes</Badge>
-          </Show>
-          <Show when={view()?.is_new}>
-            <Badge variant="default">New</Badge>
-          </Show>
-          <Show when={view()?.saving}>
-            <Badge variant="secondary">Saving…</Badge>
-          </Show>
-          <A
-            class="fd-button fd-button--md"
-            data-variant="outline"
-            href={`/desk/${encodeURIComponent(moduleName())}/${encodeURIComponent(doctype())}`}
-          >
-            Back to list
-          </A>
-        </div>
-      </header>
+  const tagsValue = () =>
+    view()?.fields.find((field) => field.fieldname === "tags")?.value.text ?? "";
 
+  const tagsReadOnly = createMemo(() => {
+    const field = view()?.fields.find((candidate) => candidate.fieldname === "tags");
+    return field === undefined ? true : isReadOnly(field);
+  });
+
+  const formContext = () => ({
+    doctype: view()?.doctype ?? doctype(),
+    name: view()?.name ?? "",
+    isNew: view()?.is_new ?? isNew(),
+    doc: doc(),
+    reload: () => void hooks.reload(),
+    notify: pushToast,
+    invokeMethod: (method: string, label: string) => void invokeMethod(method, label),
+  });
+
+  const listHref = () =>
+    `/desk/${encodeURIComponent(moduleName())}/${encodeURIComponent(doctype())}`;
+
+  const childMetaFor = (field: FieldState): unknown => {
+    const type = (field.options ?? "").trim();
+    return type === "" ? null : (childMeta()[type] ?? null);
+  };
+
+  return (
+    <section aria-label={isLayout() ? "Layout editor" : "Document form"}>
       <Show when={missing()}>{(wasm) => <MissingArtifact failure={wasm()} />}</Show>
 
       <Show when={failure()}>
@@ -367,217 +782,269 @@ export default function FormPage() {
         )}
       </Show>
 
-      <Show when={view()}>
+      <Show when={view()} fallback={<FormSkeleton failure={failure()} missing={missing()} />}>
         {(current) => (
-          <form
-            class="fd-form"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (view()?.actions.can_save === true) {
-                send("Save");
-              }
-            }}
+          <Show
+            when={!isLayout()}
+            fallback={
+              <LayoutEditor
+                view={current()}
+                module={moduleName()}
+                onRefresh={refreshMeta}
+                onNotify={pushToast}
+              />
+            }
           >
-            <Show when={current().error}>
-              {(message) => (
-                <div class="fd-banner" data-level="error" role="alert">
-                  <span>{translate(message())}</span>
-                  <Show when={current().error_detail}>
-                    {(detail) => <span class="fd-banner__detail">{detail()}</span>}
-                  </Show>
-                </div>
-              )}
-            </Show>
-
-            <Show when={current().notice}>
-              {(message) => (
-                <div class="fd-banner" data-level="success" role="status">
-                  {translate(message())}
-                </div>
-              )}
-            </Show>
-
-            <FormToolbar
-              actions={current().actions}
-              busy={current().saving || current().loading}
+            <FormTopBar
+              view={current()}
+              module={moduleName()}
+              sidebarOpen={sidebarOpen()}
+              restoreToken={restoreToken()}
+              canPrint={true}
               onCommand={(command) => send(command)}
+              onRename={() => setRenameOpen(true)}
               onDelete={() => setDeleteOpen(true)}
+              onRestore={() => {
+                const token = restoreToken();
+                if (token !== null) {
+                  send({ Restore: { token } });
+                }
+              }}
+              onPrint={() => void doPrint()}
+              onExport={doExport}
+              onCopyJson={() => void doCopy()}
+              onReload={() => void hooks.reload()}
+              onToggleSidebar={() => setSidebarOpen(!sidebarOpen())}
+              onShortcuts={() => setShortcutsOpen(true)}
+              onLayout={() => {
+                // The leave guard owns the "you have unsaved edits" question;
+                // entering the layout editor must not discard them silently.
+                void navigate(`${listHref()}/layout`);
+              }}
             />
 
-            <Show when={current().tabs.length > 1}>
-              <div
-                class="fd-tabs"
-                role="tablist"
-                aria-label="Form tabs"
-                onKeyDown={(event) => {
-                  if (event.key === "ArrowRight" || event.key === "ArrowDown") {
-                    event.preventDefault();
-                    moveTab(1);
-                  } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
-                    event.preventDefault();
-                    moveTab(-1);
-                  } else if (event.key === "Home") {
-                    event.preventDefault();
-                    setActiveTab(current().tabs[0]?.[0] ?? "");
-                  } else if (event.key === "End") {
-                    event.preventDefault();
-                    setActiveTab(current().tabs[current().tabs.length - 1]?.[0] ?? "");
-                  }
-                }}
-              >
-                <Index each={current().tabs}>
-                  {(tab) => {
-                    const value = () => tab()[0];
-                    const label = () => tab()[1];
-                    return (
-                      <button
-                        type="button"
-                        role="tab"
-                        id={tabValueId(value())}
-                        class="fd-tabs__tab"
-                        aria-selected={active() === value()}
-                        aria-controls="form-tabpanel"
-                        tabindex={active() === value() ? 0 : -1}
-                        onClick={() => setActiveTab(value())}
-                      >
-                        {label() === "" ? "General" : label()}
-                      </button>
-                    );
-                  }}
-                </Index>
-              </div>
-            </Show>
-
-            <div
-              role="tabpanel"
-              id="form-tabpanel"
-              aria-labelledby={
-                current().tabs.length > 1 ? tabValueId(active()) : undefined
-              }
-              aria-label={
-                current().tabs.length > 1 ? undefined : `${doctype()} fields`
-              }
-              tabindex={0}
-            >
-              <Index each={sections()}>
-                {(section) => (
-                  <section
-                    class="fd-section"
-                    aria-label={section().heading === "" ? "General" : section().heading}
-                  >
-                    <Show when={section().heading !== ""}>
-                      <h2 class="fd-section__heading">{section().heading}</h2>
+            <div class="mt-3 flex flex-col gap-3">
+              <Show when={current().error}>
+                {(message) => (
+                  <div class="fd-banner" data-level="error" role="alert">
+                    <span>{translate(message())}</span>
+                    <Show when={current().error_detail}>
+                      {(detail) => <span class="fd-banner__detail">{detail()}</span>}
                     </Show>
+                  </div>
+                )}
+              </Show>
+
+              <Show when={current().notice}>
+                {(message) => (
+                  <div class="fd-banner" data-level="success" role="status">
+                    {translate(message())}
+                  </div>
+                )}
+              </Show>
+
+              <Show when={current().docstatus !== 0}>
+                <div class="fd-banner" data-level="warning" role="status">
+                  {current().docstatus === 1
+                    ? "This document is submitted: its fields are read-only. Use Amend to create a draft."
+                    : "This document is cancelled: its fields are read-only. Use Amend to create a draft."}
+                </div>
+              </Show>
+            </div>
+
+            <form
+              class="fd-form mt-3"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (
+                  current().actions.can_save &&
+                  (current().docstatus === 0 || current().dirty)
+                ) {
+                  send("Save");
+                }
+              }}
+            >
+              <div class="flex flex-col gap-6 lg:flex-row lg:items-start">
+                <div class="min-w-0 flex-1">
+                  <Show when={current().tabs.length > 1}>
                     <div
-                      class="fd-section__grid"
-                      style={{
-                        "grid-template-columns": `repeat(${Math.max(1, section().cols)}, minmax(0, 1fr))`,
+                      class="fd-tabs"
+                      role="tablist"
+                      aria-label="Form tabs"
+                      onKeyDown={(event) => {
+                        if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+                          event.preventDefault();
+                          moveTab(1);
+                        } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+                          event.preventDefault();
+                          moveTab(-1);
+                        } else if (event.key === "Home") {
+                          event.preventDefault();
+                          setActiveTab(current().tabs[0]?.[0] ?? "");
+                        } else if (event.key === "End") {
+                          event.preventDefault();
+                          setActiveTab(current().tabs[current().tabs.length - 1]?.[0] ?? "");
+                        }
                       }}
                     >
-                      <Index each={section().items}>
-                        {(entry) => {
-                          const fieldIndex = () => {
-                            const item = entry();
-                            return "Field" in item ? item.Field : item.Table;
-                          };
-                          const field = () => fieldAt(fieldIndex());
-                          const wide = () => {
-                            const current = field();
-                            const item = entry();
-                            if (current === undefined) {
-                              return false;
-                            }
-                            return (
-                              "Table" in item ||
-                              current.fieldtype === "Table" ||
-                              current.fieldtype === "JSON" ||
-                              current.fieldtype === "Text"
-                            );
-                          };
+                      <Index each={current().tabs}>
+                        {(tab) => {
+                          const value = () => tab()[0];
                           return (
-                            <Show when={field()}>
-                              {(current) => (
-                                <Show when={isVisible(current())}>
-                                  <FormField
-                                    field={current()}
-                                    wide={wide()}
-                                    readOnly={isReadOnly(current())}
-                                    required={isRequired(current())}
-                                    onValue={(value) =>
-                                      send({
-                                        SetField: {
-                                          field: current().fieldname,
-                                          value,
-                                        },
-                                      })
-                                    }
-                                    onCheck={(checked) =>
-                                      send({
-                                        SetField: {
-                                          field: current().fieldname,
-                                          value: {
-                                            text: current().value.text,
-                                            checked,
-                                          },
-                                        },
-                                      })
-                                    }
-                                    onBlur={() =>
-                                      send({ Blur: { field: current().fieldname } })
-                                    }
-                                  />
-                                </Show>
-                              )}
-                            </Show>
+                            <button
+                              type="button"
+                              role="tab"
+                              id={tabValueId(value())}
+                              class="fd-tabs__tab"
+                              aria-selected={active() === value()}
+                              aria-controls="form-tabpanel"
+                              tabindex={active() === value() ? 0 : -1}
+                              onClick={() => setActiveTab(value())}
+                            >
+                              {tab()[1] === "" ? "General" : tab()[1]}
+                            </button>
                           );
                         }}
                       </Index>
                     </div>
-                  </section>
-                )}
-              </Index>
+                  </Show>
 
-              <Show when={sections().length === 0}>
-                <div class="fd-empty" role="status">
-                  <p class="fd-empty__title">No fields on this tab</p>
-                  <p class="fd-empty__body">
-                    The DocType's metadata declares no visible field for this tab.
-                  </p>
+                  <div
+                    role="tabpanel"
+                    id="form-tabpanel"
+                    aria-labelledby={
+                      current().tabs.length > 1 ? tabValueId(active()) : undefined
+                    }
+                    aria-label={current().tabs.length > 1 ? undefined : `${doctype()} fields`}
+                  >
+                    <Index each={projected()}>
+                      {(entry) => {
+                        const section = () => entry().section;
+                        return (
+                          <section
+                            class="fd-section"
+                            aria-label={section().heading === "" ? "General" : section().heading}
+                          >
+                            <Show when={section().heading !== ""}>
+                              <h2 class="fd-section__heading">{section().heading}</h2>
+                            </Show>
+                            <div
+                              class="fd-section__grid"
+                              style={{
+                                // A phone always reads as one column: two
+                                // fields side by side below 768px is a
+                                // two-character input, not a form.
+                                "grid-template-columns": `repeat(${narrow() ? 1 : Math.max(1, section().cols)}, minmax(0, 1fr))`,
+                              }}
+                            >
+                              <Index each={entry().entries}>
+                                {(item) => {
+                                  const field = () => item().field;
+                                  return (
+                                    <FormField
+                                      field={field()}
+                                      wide={isWideField(field(), item().kind)}
+                                      readOnly={isReadOnly(field())}
+                                      required={isRequired(field())}
+                                      ctx={formContext()}
+                                      childMeta={childMetaFor(field())}
+                                      onNeedMeta={ensureChildMeta}
+                                      onCommand={send}
+                                      onText={(text) => sendText(field().fieldname, text)}
+                                      onCheck={(checked) =>
+                                        sendCheck(field().fieldname, checked)
+                                      }
+                                      onBlur={() => send({ Blur: { field: field().fieldname } })}
+                                    />
+                                  );
+                                }}
+                              </Index>
+                            </div>
+                          </section>
+                        );
+                      }}
+                    </Index>
+
+                    <Show when={projected().length === 0}>
+                      <Empty role="status">
+                        <EmptyTitle>No fields on this tab</EmptyTitle>
+                        <EmptyDescription>
+                          The DocType's metadata declares no visible field for this tab.
+                        </EmptyDescription>
+                      </Empty>
+                    </Show>
+                  </div>
                 </div>
-              </Show>
-            </div>
-          </form>
+
+                <FormSidebar
+                  view={current()}
+                  open={sidebarOpen()}
+                  tagsValue={tagsValue()}
+                  tagsReadOnly={tagsReadOnly()}
+                  onClose={() => setSidebarOpen(false)}
+                  onSetField={(fieldname, text) => sendText(fieldname, text)}
+                />
+              </div>
+            </form>
+          </Show>
         )}
       </Show>
 
-      <Dialog
-        open={deleteOpen() && (view()?.actions.can_delete ?? false)}
-        title="Delete this document?"
-        description="Deleting is permanent for a submitted document only through the server's own rules; the toast reports the outcome."
-        onClose={() => setDeleteOpen(false)}
-        footer={
-          <>
-            <Button variant="outline" onClick={() => setDeleteOpen(false)}>
-              Keep it
-            </Button>
-            <Button
-              variant="destructive"
-              onClick={() => {
-                setDeleteOpen(false);
-                send("Delete");
-              }}
-            >
-              Delete
-            </Button>
-          </>
+      <DeleteDialog
+        open={
+          deleteOpen() &&
+          (view()?.actions.can_delete ?? false) &&
+          (view()?.docstatus ?? 0) === 0
         }
-      >
-        <p>
-          The server decides whether this document can be deleted. If it can, the
-          form navigates back to the list.
-        </p>
-      </Dialog>
+        name={view()?.name ?? ""}
+        onClose={() => setDeleteOpen(false)}
+        onConfirm={() => send("Delete")}
+      />
+      <RenameDialog
+        open={renameOpen() && (view()?.actions.can_rename ?? false)}
+        current={view()?.name ?? ""}
+        onClose={() => setRenameOpen(false)}
+        onSubmit={(name) => send({ Rename: { to: name } })}
+      />
+      <LeaveDialog open={leaveOpen()} onStay={stay} onLeave={confirmLeave} />
+      <ShortcutsDialog open={shortcutsOpen()} onClose={() => setShortcutsOpen(false)} />
     </section>
   );
+}
+
+/* -------------------------------------------------------------------------- */
+
+function FormSkeleton(props: { failure: string | null; missing: WasmFailure | null }) {
+  return (
+    <Show
+      when={props.failure === null && props.missing === null}
+      fallback={<span class="sr-only">The form could not be loaded.</span>}
+    >
+      <div class="flex flex-col gap-3" aria-busy="true" aria-live="polite">
+        <h1 id="form-title" class="sr-only">
+          Loading the form…
+        </h1>
+        <span class="sr-only">Loading the form…</span>
+        <Skeleton class="h-14 w-full" />
+        <Skeleton class="h-9 w-2/3" />
+        <Skeleton class="h-40 w-full" />
+        <Skeleton class="h-40 w-full" />
+      </div>
+    </Show>
+  );
+}
+
+function isDesktop(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return true;
+  }
+  return window.matchMedia("(min-width: 1024px)").matches;
+}
+
+function isNarrowScreen(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return false;
+  }
+  return window.matchMedia("(max-width: 767px)").matches;
 }
 

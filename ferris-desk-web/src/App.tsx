@@ -1,43 +1,50 @@
 /**
- * The Desk's route table, in the Leptos Desk's order.
+ * The Desk's route table, in the Leptos Desk's order
+ * (`ferris-web/src/app/routes.rs`).
  *
  *   /login                        sign-in, outside the chrome
- *   /                             dashboards (M5)          -> placeholder
- *   /desk                         the desk grid (M5)        -> placeholder
- *   /desk/:module/:doctype        list
+ *   /                             dashboards
+ *   /desk                         the desk grid
+ *   /desk/:module/:doctype        list (a Single renders its form in place)
  *   /desk/:module/:doctype/new    new document (compat route, see below)
- *   /desk/:module/:doctype/:name  DocRoute: layout / collection / form
+ *   /desk/:module/:doctype/:name  DocRoute: layout / collection / document
  *   /report/:name                 legacy section routes
  *   /kanban/:doctype
  *   /calendar[/:doctype]
  *   /tree/:doctype
  *   /gantt/:doctype
- *   /settings[/…]                 M6                       -> placeholder
- *   /…                            app/plugin page (M7)      -> placeholder
+ *   /settings[/…]
+ *   /…                            app/plugin page (M7)
  *
  * The catch-all is last on purpose: every specific route wins and only a path
  * nothing else claims falls through to the plugin page, never to a silent 404.
  *
  * `/desk/:module/:doctype/new` is declared as a literal as well as being a
- * valid `:name`: the Leptos form treats the `new` segment as "unsaved document"
- * (`form_service.rs::is_new`), while the ported `FormPage` still decides "new"
- * by an empty `name`. Keeping the literal route makes the URL behave the same
- * (and the form page treats it as a blank document) until M3 unifies the rule.
+ * valid `:name`: Solid Router ranks the literal above the parameter, and the
+ * form treats a blank name as an unsaved document.
  */
 
 import { Route, Router, useLocation, useParams } from "@solidjs/router";
 import { createMemo, For, Match, Switch, type JSX } from "solid-js";
 
-import { dismissToast, toasts } from "@/lib/effects";
+import DocumentRoute from "@/app/document-route";
 import { SessionProvider } from "@/app/session";
-import { ThemeProvider } from "@/app/theme";
 import { AppFrame } from "@/app/shell";
-import { st } from "@/app/text";
-import { resolveDocSegment, type CollectionView } from "@/app/routing";
+import { ThemeProvider } from "@/app/theme";
+import { resolveDocSegment } from "@/app/routing";
+import { dismissToast, toasts } from "@/lib/effects";
+import CalendarPage from "@/pages/CalendarPage";
+import DashboardPage from "@/pages/DashboardPage";
+import DesktopPage from "@/pages/DesktopPage";
 import FormPage from "@/pages/FormPage";
+import GanttPage from "@/pages/GanttPage";
+import KanbanPage from "@/pages/KanbanPage";
 import ListPage from "@/pages/ListPage";
 import LoginPage from "@/pages/LoginPage";
 import Placeholder from "@/pages/Placeholder";
+import ReportPage from "@/pages/ReportPage";
+import SettingsPage from "@/pages/SettingsPage";
+import TreePage from "@/pages/TreePage";
 
 function Toaster() {
   return (
@@ -72,23 +79,6 @@ function Root(props: { children?: JSX.Element }) {
   );
 }
 
-function collectionName(view: CollectionView): string {
-  switch (view) {
-    case "list":
-      return st("desk.breadcrumb.list");
-    case "kanban":
-      return st("desk.breadcrumb.kanban");
-    case "calendar":
-      return st("desk.breadcrumb.calendar");
-    case "tree":
-      return st("desk.breadcrumb.tree");
-    case "gantt":
-      return st("desk.breadcrumb.gantt");
-    case "report":
-      return st("desk.breadcrumb.report");
-  }
-}
-
 /**
  * `/desk/:module/:doctype/:name`: the third segment is a collection keyword, the
  * layout editor, or a document name — the same dispatcher as `DocRoute`.
@@ -96,123 +86,40 @@ function collectionName(view: CollectionView): string {
 function DocRoute() {
   const params = useParams();
   const segment = createMemo(() => resolveDocSegment(params.name));
-  const collection = (): CollectionView | null => {
+  const collection = createMemo(() => {
     const resolved = segment();
     return resolved.kind === "collection" ? resolved.view : null;
-  };
-  const doctype = (): string => params.doctype ?? "";
-  const module = (): string => params.module ?? "";
+  });
 
   return (
-    <Switch
-      fallback={
-        <FormPage />
-      }
-    >
+    <Switch fallback={<DocumentRoute />}>
       <Match when={segment().kind === "layout"}>
-        <Placeholder
-          view={st("desk.breadcrumb.layout")}
-          name={doctype()}
-          note={module()}
-          path={`/desk/${module()}/${doctype()}/layout`}
-        />
+        <FormPage />
       </Match>
-
-      <Match when={collection() !== null}>
-        <Switch
-          fallback={
-            <Placeholder
-              view={collection() === null ? "" : collectionName(collection() as CollectionView)}
-              name={doctype()}
-              note={module()}
-              path={`/desk/${module()}/${doctype()}/${params.name ?? ""}`}
-            />
-          }
-        >
-          <Match when={collection() === "list"}>
-            <ListPage />
-          </Match>
-        </Switch>
+      <Match when={collection() === "list"}>
+        <ListPage />
+      </Match>
+      <Match when={collection() === "kanban"}>
+        <KanbanPage />
+      </Match>
+      <Match when={collection() === "calendar"}>
+        <CalendarPage />
+      </Match>
+      <Match when={collection() === "tree"}>
+        <TreePage />
+      </Match>
+      <Match when={collection() === "gantt"}>
+        <GanttPage />
+      </Match>
+      <Match when={collection() === "report"}>
+        <ReportPage />
       </Match>
     </Switch>
   );
 }
 
-function DashboardPlaceholder() {
-  return <Placeholder view="Dashboard" path="/" />;
-}
-
-function DesktopPlaceholder() {
-  return <Placeholder view="Desktop" path="/desk" />;
-}
-
-function ReportPlaceholder() {
-  const params = useParams();
-  return (
-    <Placeholder
-      view={st("desk.breadcrumb.report")}
-      name={params.name ?? ""}
-      path={`/report/${params.name ?? ""}`}
-    />
-  );
-}
-
-function KanbanPlaceholder() {
-  const params = useParams();
-  return (
-    <Placeholder
-      view={st("desk.breadcrumb.kanban")}
-      name={params.doctype ?? ""}
-      path={`/kanban/${params.doctype ?? ""}`}
-    />
-  );
-}
-
-function CalendarPlaceholder() {
-  const params = useParams();
-  return (
-    <Placeholder
-      view={st("desk.breadcrumb.calendar")}
-      name={params.doctype ?? ""}
-      path={params.doctype === undefined ? "/calendar" : `/calendar/${params.doctype}`}
-    />
-  );
-}
-
-function TreePlaceholder() {
-  const params = useParams();
-  return (
-    <Placeholder
-      view={st("desk.breadcrumb.tree")}
-      name={params.doctype ?? ""}
-      path={`/tree/${params.doctype ?? ""}`}
-    />
-  );
-}
-
-function GanttPlaceholder() {
-  const params = useParams();
-  return (
-    <Placeholder
-      view={st("desk.breadcrumb.gantt")}
-      name={params.doctype ?? ""}
-      path={`/gantt/${params.doctype ?? ""}`}
-    />
-  );
-}
-
-function SettingsPlaceholder() {
-  const params = useParams();
-  return (
-    <Placeholder
-      view={st("nav.settings")}
-      note={params.rest ?? ""}
-      path={params.rest === undefined ? "/settings" : `/settings/${params.rest}`}
-    />
-  );
-}
-
-function PluginPagePlaceholder() {
+/** A path no Desk route claimed: an app-declared page (M7 mounts it). */
+function PluginPage() {
   const location = useLocation();
   return <Placeholder view="Plugin page" path={location.pathname} />;
 }
@@ -221,20 +128,20 @@ export default function App() {
   return (
     <Router root={Root}>
       <Route path="/login" component={LoginPage} />
-      <Route path="/" component={DashboardPlaceholder} />
-      <Route path="/desk" component={DesktopPlaceholder} />
+      <Route path="/" component={DashboardPage} />
+      <Route path="/desk" component={DesktopPage} />
       <Route path="/desk/:module/:doctype" component={ListPage} />
       <Route path="/desk/:module/:doctype/new" component={FormPage} />
       <Route path="/desk/:module/:doctype/:name" component={DocRoute} />
-      <Route path="/report/:name" component={ReportPlaceholder} />
-      <Route path="/kanban/:doctype" component={KanbanPlaceholder} />
-      <Route path="/calendar" component={CalendarPlaceholder} />
-      <Route path="/calendar/:doctype" component={CalendarPlaceholder} />
-      <Route path="/tree/:doctype" component={TreePlaceholder} />
-      <Route path="/gantt/:doctype" component={GanttPlaceholder} />
-      <Route path="/settings" component={SettingsPlaceholder} />
-      <Route path="/settings/*rest" component={SettingsPlaceholder} />
-      <Route path="*" component={PluginPagePlaceholder} />
+      <Route path="/report/:name" component={ReportPage} />
+      <Route path="/kanban/:doctype" component={KanbanPage} />
+      <Route path="/calendar" component={CalendarPage} />
+      <Route path="/calendar/:doctype" component={CalendarPage} />
+      <Route path="/tree/:doctype" component={TreePage} />
+      <Route path="/gantt/:doctype" component={GanttPage} />
+      <Route path="/settings" component={SettingsPage} />
+      <Route path="/settings/*rest" component={SettingsPage} />
+      <Route path="*" component={PluginPage} />
     </Router>
   );
 }

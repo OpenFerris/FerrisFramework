@@ -1,0 +1,550 @@
+/**
+ * The dashboard engine: load the effective layout, draw the board, and own the
+ * builder (edit mode, undo/cancel, palette, per-instance settings and board
+ * appearance).
+ *
+ * This is the Solid counterpart of `views/dashboard/view.rs` and it is mounted
+ * by both the home page (`/`) and a document dashboard
+ * (`/desk/:module/:doctype/:name`), so there is one grid, one save path and one
+ * normalizer — never a second dashboard renderer.
+ *
+ * Saving is a `PUT` of the complete state (widgets + configuration); the
+ * server's answer is what gets drawn, because it re-runs the same
+ * `contract::layout::normalize` and clamps the style numbers. What is seen is
+ * therefore what the next load reproduces.
+ */
+
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  on,
+  onCleanup,
+  onMount,
+  Show,
+} from "solid-js";
+
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Icon } from "@/app/icons";
+import { t, tOr } from "@/app/text";
+import {
+  boardGap,
+  boardStyle,
+  boardVars,
+  catalogByCategory,
+  newInstance,
+  normalizeForCatalog,
+  type AppUi,
+  type DashboardConfig,
+  type DashboardStyle,
+  type Placement,
+  type WidgetDef,
+  type WidgetInstance,
+} from "@/lib/dashboard";
+import {
+  fetchLayout,
+  fetchSettings,
+  restoreLayout,
+  saveLayout,
+  saveSettings,
+  type LayoutTarget,
+} from "./data";
+import { DashboardBoard } from "./DashboardBoard";
+import { WidgetPalette } from "./WidgetPalette";
+import { WidgetSettings } from "./WidgetSettings";
+import { BoardSettings } from "./BoardSettings";
+
+export interface DashboardGridProps {
+  apps: AppUi[];
+  owner: string;
+  dashboardId: string;
+  label: string;
+  seed: WidgetInstance[];
+  /** Set when the document itself is the dashboard (`document` binding). */
+  document?: { doctype: string; name: string } | null;
+  declaredStyle?: DashboardStyle | null;
+}
+
+interface Snapshot {
+  widgets: WidgetInstance[];
+  config: DashboardConfig;
+}
+
+function cloneWidgets(widgets: WidgetInstance[]): WidgetInstance[] {
+  return widgets.map((widget) => ({
+    ...widget,
+    params: widget.params.map(([name, value]) => [name, value] as [string, string]),
+    style: widget.style === undefined ? undefined : { ...widget.style },
+  }));
+}
+
+function cloneConfig(config: DashboardConfig): DashboardConfig {
+  return { dashboard_id: config.dashboard_id, style: { ...config.style } };
+}
+
+function emptyConfig(): DashboardConfig {
+  return { style: {} };
+}
+
+export function DashboardGrid(props: DashboardGridProps) {
+  const target = (): LayoutTarget =>
+    props.document === undefined || props.document === null
+      ? { kind: "app", owner: props.owner, id: props.dashboardId }
+      : { kind: "document", doctype: props.document.doctype, name: props.document.name };
+
+  const [instances, setInstances] = createSignal<WidgetInstance[]>(
+    normalizeForCatalog(props.apps, props.owner, props.seed),
+  );
+  const [snapshot, setSnapshot] = createSignal<WidgetInstance[]>(instances());
+  const [config, setConfig] = createSignal<DashboardConfig>(emptyConfig());
+  const [snapshotConfig, setSnapshotConfig] = createSignal<DashboardConfig>(emptyConfig());
+  const [globalStyle, setGlobalStyle] = createSignal<DashboardStyle>({});
+  const [globalEditable, setGlobalEditable] = createSignal(false);
+  const [editable, setEditable] = createSignal(false);
+  const [customized, setCustomized] = createSignal(false);
+  const [editing, setEditing] = createSignal(false);
+  const [loading, setLoading] = createSignal(true);
+  const [saving, setSaving] = createSignal(false);
+  const [failure, setFailure] = createSignal<string | null>(null);
+  const [notice, setNotice] = createSignal<string | null>(null);
+  const [selected, setSelected] = createSignal<string | null>(null);
+  const [paletteOpen, setPaletteOpen] = createSignal(false);
+  const [settingsOpen, setSettingsOpen] = createSignal(false);
+  const [styleDraft, setStyleDraft] = createSignal<DashboardStyle>({});
+  const [globalDraft, setGlobalDraft] = createSignal<DashboardStyle>({});
+  const [history, setHistory] = createSignal<Snapshot[]>([]);
+  const [refresh, setRefresh] = createSignal(0);
+
+  let loadToken = 0;
+  let disposed = false;
+
+  const boardDraft = (): DashboardStyle => (settingsOpen() ? styleDraft() : config().style);
+  const effective = () =>
+    boardStyle(globalStyle(), props.declaredStyle ?? undefined, {
+      dashboard_id: props.dashboardId,
+      style: boardDraft(),
+    });
+  const gap = () => boardGap(effective());
+  const variables = () => boardVars(effective());
+
+  const title = () => (props.label.trim() === "" ? props.dashboardId : props.label);
+  const selectedInstance = createMemo(() => {
+    const id = selected();
+    return id === null ? undefined : instances().find((widget) => widget.id === id);
+  });
+
+  createEffect(() => {
+    const id = selected();
+    if (id !== null && !instances().some((widget) => widget.id === id)) {
+      setSelected(null);
+    }
+  });
+
+  const load = async (): Promise<void> => {
+    const token = ++loadToken;
+    setLoading(true);
+    setFailure(null);
+    const [layout, settings] = await Promise.all([fetchLayout(target()), fetchSettings()]);
+    if (disposed || token !== loadToken) {
+      return;
+    }
+    if (layout.ok) {
+      const widgets = normalizeForCatalog(props.apps, props.owner, layout.value.widgets);
+      setInstances(widgets);
+      setSnapshot(widgets);
+      setConfig(layout.value.config);
+      setSnapshotConfig(cloneConfig(layout.value.config));
+      setEditable(layout.value.editable);
+      setCustomized(layout.value.customized);
+    } else {
+      setFailure(layout.message);
+    }
+    if (settings.ok) {
+      setGlobalStyle(settings.value.style);
+      setGlobalEditable(settings.value.editable);
+      setGlobalDraft(settings.value.style);
+    }
+    setLoading(false);
+  };
+
+  createEffect(
+    on(
+      () => [props.owner, props.dashboardId, props.document?.doctype, props.document?.name] as const,
+      () => {
+        void load();
+      },
+    ),
+  );
+
+  // Native widgets follow a slow heartbeat outside edit mode, like the Leptos
+  // board: editing does not repaint data under the user's hands.
+  onMount(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    const handle = window.setInterval(() => {
+      if (!editing()) {
+        setRefresh((current) => current + 1);
+      }
+    }, 15_000);
+    onCleanup(() => window.clearInterval(handle));
+  });
+
+  onCleanup(() => {
+    disposed = true;
+  });
+
+  const pushHistory = (): void => {
+    setHistory((current) =>
+      [...current, { widgets: cloneWidgets(instances()), config: cloneConfig(config()) }].slice(-25),
+    );
+  };
+
+  const mutate = (widgets: WidgetInstance[], nextConfig?: DashboardConfig): void => {
+    pushHistory();
+    setInstances(normalizeForCatalog(props.apps, props.owner, widgets));
+    if (nextConfig !== undefined) {
+      setConfig(nextConfig);
+    }
+  };
+
+  const startEdit = (): void => {
+    setInstances((current) => normalizeForCatalog(props.apps, props.owner, current));
+    setSnapshot(cloneWidgets(instances()));
+    setSnapshotConfig(cloneConfig(config()));
+    setHistory([]);
+    setEditing(true);
+    setNotice(null);
+  };
+
+  const cancelEdit = (): void => {
+    setInstances(cloneWidgets(snapshot()));
+    setConfig(cloneConfig(snapshotConfig()));
+    setEditing(false);
+    setSelected(null);
+    setPaletteOpen(false);
+    setSettingsOpen(false);
+    setHistory([]);
+    setNotice(null);
+  };
+
+  const undo = (): void => {
+    const current = history();
+    const previous = current[current.length - 1];
+    if (previous === undefined) {
+      return;
+    }
+    setHistory(current.slice(0, -1));
+    setInstances(previous.widgets);
+    setConfig(previous.config);
+  };
+
+  const save = async (): Promise<void> => {
+    setSaving(true);
+    setNotice(null);
+    const result = await saveLayout(target(), instances(), config());
+    if (disposed) {
+      return;
+    }
+    setSaving(false);
+    if (!result.ok) {
+      setNotice(result.message);
+      return;
+    }
+    const widgets = normalizeForCatalog(props.apps, props.owner, result.value.widgets);
+    setInstances(widgets);
+    setSnapshot(cloneWidgets(widgets));
+    setConfig(result.value.config);
+    setSnapshotConfig(cloneConfig(result.value.config));
+    setCustomized(result.value.customized);
+    setEditing(false);
+    setSelected(null);
+    setPaletteOpen(false);
+    setSettingsOpen(false);
+    setHistory([]);
+    setNotice(null);
+  };
+
+  const restore = async (): Promise<void> => {
+    if (props.document !== undefined && props.document !== null) {
+      return;
+    }
+    setSaving(true);
+    const result = await restoreLayout(target());
+    if (disposed) {
+      return;
+    }
+    setSaving(false);
+    if (!result.ok) {
+      setNotice(result.message);
+      return;
+    }
+    const widgets = normalizeForCatalog(props.apps, props.owner, result.value.widgets);
+    setInstances(widgets);
+    setSnapshot(cloneWidgets(widgets));
+    setConfig(result.value.config);
+    setSnapshotConfig(cloneConfig(result.value.config));
+    setCustomized(false);
+    setEditing(false);
+    setSelected(null);
+    setSettingsOpen(false);
+    setHistory([]);
+    setNotice(null);
+  };
+
+  const addWidget = (owner: string, def: WidgetDef): void => {
+    const instance = newInstance(instances(), owner, def);
+    mutate([...instances(), instance]);
+    setPaletteOpen(false);
+    setSelected(instance.id);
+  };
+
+  const removeWidget = (id: string): void => {
+    mutate(instances().filter((widget) => widget.id !== id));
+    setSelected(null);
+    setSettingsOpen(false);
+  };
+
+  const applyWidget = (next: WidgetInstance): void => {
+    mutate(instances().map((widget) => (widget.id === next.id ? next : widget)));
+    setSelected(null);
+    setSettingsOpen(false);
+  };
+
+  const placeWidget = (id: string, placement: Placement): void => {
+    const next = instances().map((widget) =>
+      widget.id === id
+        ? {
+            ...widget,
+            col: placement.col,
+            row: placement.row,
+            span: placement.span,
+            rows: placement.rows,
+          }
+        : widget,
+    );
+    // The moved widget goes first: `normalize` places in order, so the box the
+    // user chose keeps its cell and the ones it overlapped move aside.
+    const moved = next.find((widget) => widget.id === id);
+    const ordered =
+      moved === undefined ? next : [moved, ...next.filter((widget) => widget.id !== id)];
+    mutate(ordered);
+  };
+
+  const openSettings = (): void => {
+    setSelected(null);
+    setStyleDraft({ ...config().style });
+    setGlobalDraft({ ...globalStyle() });
+    setSettingsOpen(true);
+  };
+
+  const applyStyle = (): void => {
+    mutate(instances(), { ...config(), style: { ...styleDraft() } });
+    setSettingsOpen(false);
+  };
+
+  const saveGlobal = async (): Promise<void> => {
+    setSaving(true);
+    const result = await saveSettings(globalDraft());
+    if (disposed) {
+      return;
+    }
+    setSaving(false);
+    if (!result.ok) {
+      setNotice(result.message);
+      return;
+    }
+    setGlobalStyle(result.value.style);
+    setGlobalEditable(result.value.editable);
+    setGlobalDraft(result.value.style);
+    setNotice(null);
+    setSettingsOpen(false);
+  };
+
+  const restoreScope = (scope: "board" | "global"): void => {
+    if (scope === "global") {
+      setGlobalDraft({});
+    } else {
+      setStyleDraft({});
+    }
+  };
+
+  const paletteGroups = createMemo(() => catalogByCategory(props.apps));
+
+  return (
+    <section class="flex h-full min-h-0 flex-col gap-3 p-4">
+      <header class="flex flex-wrap items-start justify-between gap-3">
+        <div class="min-w-0">
+          <h1 class="truncate text-2xl font-semibold tracking-tight text-foreground">
+            {title()}
+          </h1>
+          <p class="truncate text-xs text-muted-foreground">
+            <code>{props.owner}</code>
+            <Show when={props.dashboardId !== ""}>
+              <span> · {props.dashboardId}</span>
+            </Show>
+          </p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <Show when={customized()}>
+            <Badge variant="muted" size="sm">
+              {t("views.dashboard.customized_badge")}
+            </Badge>
+          </Show>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => void load()}
+            disabled={loading() || editing()}
+          >
+            {t("views.common.reload")}
+          </Button>
+          <Show when={editable()}>
+            <Show
+              when={editing()}
+              fallback={
+                <Button variant="outline" size="sm" onClick={startEdit}>
+                  <span aria-hidden="true">✎</span>
+                  {t("views.dashboard.edit")}
+                </Button>
+              }
+            >
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={history().length === 0 || saving()}
+                onClick={undo}
+              >
+                {tOr("views.common.undo", "Undo")}
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => setPaletteOpen(true)}>
+                <span aria-hidden="true">+</span>
+                {t("views.dashboard.add_widget")}
+              </Button>
+              <Button variant="outline" size="sm" onClick={openSettings}>
+                <Icon name="settings" class="size-4" />
+                {t("views.dashboard.configuration")}
+              </Button>
+              <Show when={customized()}>
+                <Button variant="outline" size="sm" onClick={() => void restore()} disabled={saving()}>
+                  <Icon name="x" class="size-4" />
+                  {t("views.dashboard.restore_app")}
+                </Button>
+              </Show>
+              <Button variant="ghost" size="sm" onClick={cancelEdit}>
+                {t("common.cancel")}
+              </Button>
+              <Button variant="default" size="sm" onClick={() => void save()} disabled={saving()}>
+                <Icon name="check" class="size-4" />
+                {t("common.save")}
+              </Button>
+            </Show>
+          </Show>
+        </div>
+      </header>
+
+      <Show when={failure()}>
+        {(message) => (
+          <div class="fd-banner" data-level="error" role="alert">
+            <span>{message()}</span>
+            <Button variant="outline" size="sm" onClick={() => void load()}>
+              {t("views.common.retry")}
+            </Button>
+          </div>
+        )}
+      </Show>
+      <Show when={notice()}>
+        {(message) => (
+          <div class="fd-banner" data-level="error" role="alert">
+            <span>{message()}</span>
+            <Button variant="outline" size="sm" onClick={() => setNotice(null)}>
+              {t("common.close")}
+            </Button>
+          </div>
+        )}
+      </Show>
+
+      <Show
+        when={!loading() || instances().length > 0}
+        fallback={
+          <div class="flex flex-1 flex-col gap-3" role="status" aria-live="polite">
+            <span class="sr-only">{t("common.loading")}</span>
+            <Skeleton class="h-48 w-full" />
+            <Skeleton class="h-24 w-2/3" />
+          </div>
+        }
+      >
+        <Show
+          when={instances().length > 0}
+          fallback={
+            <div class="fd-empty flex flex-1 flex-col items-center justify-center gap-2" role="status">
+              <p class="fd-empty__title">
+                {tOr("views.dashboard.empty_title", "No widgets on this board")}
+              </p>
+              <p class="fd-empty__body">
+                {tOr(
+                  "views.dashboard.empty_body",
+                  "Add one from the widget catalogue while the board is in edit mode.",
+                )}
+              </p>
+              <Show when={editable() && editing()}>
+                <Button variant="outline" size="sm" onClick={() => setPaletteOpen(true)}>
+                  {t("views.dashboard.add_widget")}
+                </Button>
+              </Show>
+            </div>
+          }
+        >
+          <DashboardBoard
+            apps={props.apps}
+            owner={props.owner}
+            instances={instances}
+            gap={gap}
+            editing={editing}
+            boardVars={variables}
+            selectedId={selected}
+            refresh={refresh}
+            onSelect={(id) => {
+              setSettingsOpen(false);
+              setSelected(id);
+            }}
+            onRemove={removeWidget}
+            onPlace={placeWidget}
+          />
+        </Show>
+      </Show>
+
+      <WidgetPalette
+        open={paletteOpen() && editing()}
+        groups={paletteGroups()}
+        onClose={() => setPaletteOpen(false)}
+        onAdd={addWidget}
+      />
+
+      <WidgetSettings
+        open={selected() !== null}
+        instance={selectedInstance()}
+        apps={props.apps}
+        owner={props.owner}
+        onClose={() => setSelected(null)}
+        onApply={applyWidget}
+        onRemove={removeWidget}
+      />
+
+      <BoardSettings
+        open={settingsOpen()}
+        boardDraft={styleDraft()}
+        globalDraft={globalDraft()}
+        globalEditable={globalEditable()}
+        onBoardChange={(patch) => setStyleDraft((current) => ({ ...current, ...patch }))}
+        onGlobalChange={(patch) => setGlobalDraft((current) => ({ ...current, ...patch }))}
+        onApply={applyStyle}
+        onSaveGlobal={() => void saveGlobal()}
+        onRestore={restoreScope}
+        onClose={() => setSettingsOpen(false)}
+      />
+    </section>
+  );
+}

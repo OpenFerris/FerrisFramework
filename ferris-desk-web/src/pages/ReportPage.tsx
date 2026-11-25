@@ -1,0 +1,362 @@
+/**
+ * `/report/:name` (and the DocRoute's `report` segment): a doctype rendered as
+ * a table with filters, totals, the server's status split, CSV export and print.
+ *
+ * Ported from `ferris-web/src/views/report_view.rs`. The contract that matters:
+ *
+ *   * The three status counters are **three list calls** with
+ *     `limit_page_length=1`, read from the response's `total` — never a count of
+ *     the rows on screen.
+ *   * The split describes the filtered set *without* the operator's status
+ *     filter; the table honours every filter.
+ *   * `docstatus` filters use the document's word (`draft`/`submitted`/
+ *     `cancelled`), not the table's smallint.
+ *   * Export is the server's `GET /api/data/export/{doctype}` CSV, so bans and
+ *     permissions are the same ones a list obeys.
+ *
+ * The report name *is* the doctype on the legacy route; the page reads
+ * `params.doctype` first so the canonical `/desk/:module/:doctype/report` URL
+ * works when it is mounted there.
+ */
+
+import { useParams } from "@solidjs/router";
+import { createEffect, createMemo, createSignal, on, onCleanup, Show } from "solid-js";
+
+import { ReportCounters } from "@/components/collections/report/ReportCounters";
+import { ReportFilters } from "@/components/collections/report/ReportFilters";
+import { ReportTable } from "@/components/collections/report/ReportTable";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { tOr } from "@/app/text";
+import { apiGet, apiRequest, errorText, pushToast } from "@/lib/effects";
+import {
+  STATUS_RANKS,
+  exportPath,
+  filtersJson,
+  isSubmittable,
+  mergeStatusCounts,
+  reportColumns,
+  reportFilters,
+  reportTitle,
+  withStatus,
+  type ReportColumn,
+  type StatusCounts,
+} from "@/lib/report";
+import type { JsonValue } from "@/types/bridge";
+
+/** Rows read for the table. The counters come from the server, so this is
+ * only the visible page. */
+const PAGE = 500;
+
+interface ListBody {
+  data: JsonValue[];
+  total: number;
+}
+
+function isListBody(body: unknown): body is ListBody {
+  if (body === null || typeof body !== "object") {
+    return false;
+  }
+  const candidate = body as { data?: unknown; total?: unknown };
+  return Array.isArray(candidate.data) && typeof candidate.total === "number";
+}
+
+async function fetchMeta(doctype: string): Promise<unknown> {
+  const outcome = await apiGet(`/api/doctype/meta/${encodeURIComponent(doctype)}`);
+  if (!outcome.ok) {
+    throw new Error(outcome.message);
+  }
+  if (outcome.status < 200 || outcome.status >= 300) {
+    throw new Error(errorText(outcome, `Could not load the metadata of ${doctype}`));
+  }
+  return outcome.body;
+}
+
+async function fetchList(
+  doctype: string,
+  filters: string,
+  pageLength: number,
+  fields: string[] | null,
+): Promise<ListBody> {
+  const outcome = await apiRequest({
+    method: "POST",
+    path: `/api/resource/${encodeURIComponent(doctype)}/list`,
+    body: {
+      limit_start: 0,
+      limit_page_length: pageLength,
+      filters,
+      order_by: "creation desc",
+      fields,
+      search: null,
+    },
+  });
+  if (!outcome.ok) {
+    throw new Error(outcome.message);
+  }
+  if (outcome.status < 200 || outcome.status >= 300) {
+    throw new Error(errorText(outcome, "Could not load the report rows"));
+  }
+  if (!isListBody(outcome.body)) {
+    throw new Error("The list response is not a list envelope.");
+  }
+  return outcome.body;
+}
+
+/** Save a text body the browser just fetched as a file. */
+function saveText(filename: string, mime: string, text: string): void {
+  const blob = new Blob([text], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  // Let the click start before dropping the object URL.
+  window.setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+export default function ReportPage() {
+  const params = useParams();
+
+  const doctype = () => {
+    const canonical = params.doctype ?? "";
+    if (canonical !== "") {
+      return canonical;
+    }
+    return params.name ?? "";
+  };
+  const routeModule = () => params.module ?? "";
+
+  const [meta, setMeta] = createSignal<unknown>(null);
+  const [rows, setRows] = createSignal<JsonValue[]>([]);
+  const [total, setTotal] = createSignal(0);
+  const [counts, setCounts] = createSignal<StatusCounts | null>(null);
+  const [loading, setLoading] = createSignal(true);
+  const [failure, setFailure] = createSignal<string | null>(null);
+
+  const [period, setPeriod] = createSignal("");
+  const [status, setStatus] = createSignal("");
+  const [keyword, setKeyword] = createSignal("");
+
+  let disposed = false;
+  let loadToken = 0;
+  let exporting = false;
+
+  const submittable = () => isSubmittable(meta());
+  const title = () => reportTitle(meta(), doctype());
+  const moduleName = () => {
+    const source = meta();
+    if (source !== null && typeof source === "object" && !Array.isArray(source)) {
+      const module = (source as { module?: unknown }).module;
+      if (typeof module === "string" && module !== "") {
+        return module;
+      }
+    }
+    return routeModule() !== "" ? routeModule() : doctype();
+  };
+
+  const run = async () => {
+    const token = ++loadToken;
+    const stale = () => disposed || token !== loadToken;
+    const type = doctype();
+    if (type === "") {
+      setFailure("The route does not name a DocType.");
+      setLoading(false);
+      return;
+    }
+
+    setLoading(true);
+    setFailure(null);
+    setCounts(null);
+
+    // Read the controls once, at "Run" time: typing in a box must not fire a
+    // request, and two writes then one fetch is what the Rust view does too.
+    const filters = reportFilters({
+      period: period(),
+      status: status(),
+      keyword: keyword(),
+    });
+    const encoded = filtersJson(filters);
+
+    try {
+      const loaded = await fetchMeta(type);
+      if (stale()) {
+        return;
+      }
+      setMeta(loaded);
+
+      const page = await fetchList(type, encoded, PAGE, null);
+      if (stale()) {
+        return;
+      }
+      setRows(page.data);
+      setTotal(page.total);
+
+      if (isSubmittable(loaded)) {
+        const results = await Promise.all(
+          STATUS_RANKS.map(async (rank) => {
+            // One row per counter: the number is the server's `total`.
+            const counted = await fetchList(
+              type,
+              filtersJson(withStatus(filters, rank)),
+              1,
+              ["name"],
+            );
+            return { rank, total: counted.total };
+          }),
+        );
+        if (stale()) {
+          return;
+        }
+        setCounts(mergeStatusCounts(results));
+      } else {
+        // `docstatus` is a lifecycle column: a doctype without a submit/cancel
+        // flow has nothing to count, and three zeroes would invent a workflow.
+        setCounts([0, 0, 0]);
+      }
+    } catch (error) {
+      if (!stale()) {
+        setFailure(error instanceof Error ? error.message : String(error));
+      }
+    } finally {
+      if (!stale()) {
+        setLoading(false);
+      }
+    }
+  };
+
+  createEffect(
+    on(
+      () => doctype(),
+      () => {
+        // A new report starts from its own neutral filters, not from the
+        // previous doctype's boxes.
+        setPeriod("");
+        setStatus("");
+        setKeyword("");
+        void run();
+      },
+    ),
+  );
+
+  onCleanup(() => {
+    disposed = true;
+  });
+
+  const columns = createMemo<ReportColumn[]>(() => reportColumns(meta()));
+
+  const exportCsv = async () => {
+    if (exporting) {
+      return;
+    }
+    const type = doctype();
+    if (type === "") {
+      return;
+    }
+    exporting = true;
+    try {
+      const outcome = await apiRequest({ method: "GET", path: exportPath(type), body: null });
+      if (!outcome.ok) {
+        pushToast("error", outcome.message);
+        return;
+      }
+      if (outcome.status < 200 || outcome.status >= 300) {
+        pushToast("error", errorText(outcome, "Could not export the DocType"));
+        return;
+      }
+      if (typeof outcome.body !== "string") {
+        pushToast("error", "The export response is not CSV.");
+        return;
+      }
+      saveText(`${type}.csv`, "text/csv;charset=utf-8", outcome.body);
+    } finally {
+      exporting = false;
+    }
+  };
+
+  return (
+    <section class="mx-auto flex h-full min-h-0 w-full min-w-0 flex-col gap-4 overflow-y-auto p-4" aria-labelledby="report-title">
+      <header class="flex flex-wrap items-start justify-between gap-3">
+        <div class="min-w-0">
+          <h1 id="report-title" class="truncate text-xl font-semibold text-foreground">
+            {title()}
+          </h1>
+          <p class="text-sm text-muted-foreground">
+            {tOr("views.report.description", "Document type report with filters, totals and export.")}
+          </p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <Badge variant="secondary">
+            {tOr("views.report.rows", "{count} rows", [["count", String(total())]])}
+          </Badge>
+          <Show when={total() > PAGE}>
+            <Badge variant="warning">{tOr("views.common.showing_first_500", "Showing the first 500")}</Badge>
+          </Show>
+          <Show when={submittable()}>
+            <Badge variant="info">{tOr("views.report.with_status_flow", "With status flow")}</Badge>
+          </Show>
+        </div>
+      </header>
+
+      <ReportCounters
+        total={total()}
+        counts={counts()}
+        submittable={submittable()}
+        loading={loading()}
+      />
+
+      <ReportFilters
+        period={period()}
+        status={status()}
+        keyword={keyword()}
+        busy={loading()}
+        submittable={submittable()}
+        onPeriod={setPeriod}
+        onStatus={setStatus}
+        onKeyword={setKeyword}
+        onRun={() => void run()}
+        onExport={() => void exportCsv()}
+        onPrint={() => window.print()}
+      />
+
+      <Show when={failure()}>
+        {(message) => (
+          <div class="ferris-alert rounded-lg border p-3 text-sm" role="alert">
+            <p class="font-medium">{tOr("common.error", "Something went wrong")}</p>
+            <p class="text-muted-foreground">{message()}</p>
+            <Button size="sm" variant="outline" class="mt-2" onClick={() => void run()}>
+              {tOr("views.common.retry", "Retry")}
+            </Button>
+          </div>
+        )}
+      </Show>
+
+      <Show when={loading() && rows().length === 0}>
+        <div class="flex flex-col gap-2 rounded-xl border border-border p-4" role="status" aria-live="polite">
+          <span class="text-sm text-muted-foreground">{tOr("common.loading", "Loading…")}</span>
+          <Skeleton class="h-6 w-full" />
+          <Skeleton class="h-6 w-11/12" />
+          <Skeleton class="h-6 w-10/12" />
+        </div>
+      </Show>
+
+      <Show when={!loading() && failure() === null}>
+        <ReportTable
+          doctype={doctype()}
+          title={title()}
+          columns={columns()}
+          rows={rows()}
+          loading={loading()}
+        />
+        <p class="text-xs text-muted-foreground">
+          {tOr("views.report.loaded_note", "{loaded} of {total} rows on this page; totals come from the server.", [
+            ["loaded", String(rows().length)],
+            ["total", String(total())],
+          ])}
+        </p>
+      </Show>
+    </section>
+  );
+}

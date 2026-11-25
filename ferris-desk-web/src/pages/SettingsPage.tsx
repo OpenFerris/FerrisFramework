@@ -1,0 +1,124 @@
+/**
+ * `/settings` and `/settings/*rest`: the settings shell.
+ *
+ * The section is the URL, not local state, exactly like
+ * `ferris-web/src/views/settings_view.rs`: every tab is a real link that can be
+ * bookmarked and survives a reload, an unknown section lands on General, and a
+ * section with no ported screen says so inside the content rather than drawing
+ * an empty panel. Tab order is the Leptos order: General, Permissions,
+ * DocTypes, Security, About.
+ *
+ * The tab list and the section rule live in `lib/settings.ts` (pure, tested).
+ */
+
+import { A, useLocation } from "@solidjs/router";
+import { createMemo, For, Match, Switch } from "solid-js";
+
+import { version } from "../../package.json";
+import { st, tOr } from "@/app/text";
+import DocTypeBuilder from "@/components/settings/DocTypeBuilder";
+import GeneralSection from "@/components/settings/GeneralSection";
+import PermissionsSection from "@/components/settings/PermissionsSection";
+import SecuritySection from "@/components/settings/SecuritySection";
+import { NotMigrated, SettingsPanel } from "@/components/settings/Section";
+import { SETTINGS_TABS, settingsTabForPath, type SettingsTabId } from "@/lib/settings";
+
+export default function SettingsPage() {
+  const location = useLocation();
+  const tab = createMemo<SettingsTabId>(() => settingsTabForPath(location.pathname));
+
+  return (
+    <div class="mx-auto flex h-full w-full max-w-6xl flex-col gap-4 overflow-y-auto p-4">
+      <header class="flex flex-col gap-1">
+        <h1 class="text-xl font-semibold tracking-tight text-foreground" id="settings-title">
+          {st("nav.settings")}
+        </h1>
+        <p class="text-sm text-muted-foreground">
+          {tOr(
+            "views.settings.description",
+            "Site settings, account security, engine diagnostics and custom permissions.",
+          )}
+        </p>
+      </header>
+
+      <nav
+        class="flex flex-wrap items-center gap-1 rounded-lg border border-border bg-surface p-1"
+        aria-label={tOr("views.settings.sections_aria", "Settings sections")}
+      >
+        <For each={SETTINGS_TABS}>
+          {(definition) => {
+            const active = () => tab() === definition.id;
+            return (
+              <A
+                href={definition.path}
+                aria-current={active() ? "page" : undefined}
+                class="inline-flex h-8 items-center rounded-md px-3 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 max-md:h-10"
+                classList={{
+                  "bg-background text-foreground shadow-xs": active(),
+                  "text-muted-foreground hover:bg-accent hover:text-accent-foreground": !active(),
+                }}
+              >
+                {tOr(definition.labelKey, definition.labelFallback)}
+              </A>
+            );
+          }}
+        </For>
+      </nav>
+
+      <Switch
+        fallback={
+          <NotMigrated
+            view={tOr("nav.settings", "Settings")}
+            note={tOr(
+              "views.settings.not_migrated_note",
+              "This settings section has no screen yet.",
+            )}
+            path={location.pathname}
+          />
+        }
+      >
+        <Match when={tab() === "general"}>
+          <GeneralSection />
+        </Match>
+        <Match when={tab() === "permissions"}>
+          <PermissionsSection />
+        </Match>
+        <Match when={tab() === "doctypes"}>
+          <DocTypeBuilder />
+        </Match>
+        <Match when={tab() === "security"}>
+          <SecuritySection />
+        </Match>
+        <Match when={tab() === "about"}>
+          <AboutSection />
+        </Match>
+      </Switch>
+    </div>
+  );
+}
+
+/** About: only values that are true by construction. */
+function AboutSection() {
+  return (
+    <SettingsPanel
+      title={tOr("views.settings.about_title", "About Ferris")}
+      description={tOr(
+        "views.settings.about_description",
+        "Metadata-driven application framework, written in Rust.",
+      )}
+    >
+      <p class="text-sm text-foreground">
+        <span class="text-muted-foreground">
+          {tOr("views.settings.desk_version", "Desk version: ")}
+        </span>
+        {version}
+      </p>
+      <p class="text-sm text-muted-foreground">
+        {tOr(
+          "views.settings.about_note",
+          "Build data does not describe the server; use «Check server» in General for that.",
+        )}
+      </p>
+    </SettingsPanel>
+  );
+}

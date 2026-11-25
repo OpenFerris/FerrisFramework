@@ -1,0 +1,62 @@
+/**
+ * The list's own glyphs.
+ *
+ * `src/app/icons.tsx` is the shell's set (M1) and belongs to the frame; the list
+ * needs a few more shapes than it carries, so they live here until the two sets
+ * are merged. Every glyph is `currentColor`: colour comes from the surrounding
+ * token class, never from the path.
+ */
+
+import { For, type JSX } from "solid-js";
+
+const SHAPES = {
+  filter: ["M3 5h18", "M6 12h12", "M10 19h4"],
+  plus: ["M12 5v14", "M5 12h14"],
+  x: ["m6 6 12 12", "m18 6-12 12"],
+  columns: ["M4 5h16v14H4z", "M10 5v14", "M16 5v14"],
+  "arrow-up": ["M12 19V5", "m6 11 6-6 6 6"],
+  "arrow-down": ["M12 5v14", "m6 13 6 6 6-6"],
+  heart: [
+    "M12 20s-7-4.35-7-9a4 4 0 0 1 7-2.65A4 4 0 0 1 19 11c0 4.65-7 9-7 9z",
+  ],
+  message: ["M4 5h16v11H9l-5 4z"],
+  trash: ["M4 7h16", "M9 7V4h6v3", "M6 7l1 14h10l1-14", "M10 11v6", "M14 11v6"],
+  download: ["M12 4v11", "m7 10 5 5 5-5", "M4 20h16"],
+  printer: ["M7 8V3h10v5", "M5 8h14v8H5z", "M8 16h8v5H8z"],
+  more: ["M6 12h.01", "M12 12h.01", "M18 12h.01"],
+  refresh: ["M20 12a8 8 0 1 1-2.34-5.66", "M20 4v5h-5"],
+  "chevron-down": ["m6 9 6 6 6-6"],
+  check: ["m5 12 4 4L19 6"],
+  save: ["M5 4h11l3 3v13H5z", "M8 4v6h8V4", "M8 15h8v5H8z"],
+  file: ["M6 3h8l4 4v14H6z", "M14 3v4h4", "M9 12h6", "M9 16h6"],
+  external: ["M14 4h6v6", "M20 4 11 13", "M20 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h5"],
+  copy: ["M9 9h11v11H9z", "M5 15H4V4h11v1"],
+} as const;
+
+export type ListIconName = keyof typeof SHAPES;
+
+export interface ListIconProps {
+  name: ListIconName;
+  class?: string;
+  /** Screen-reader text; decorative when omitted. */
+  label?: string;
+}
+
+export function ListIcon(props: ListIconProps): JSX.Element {
+  return (
+    <svg
+      class={props.class ?? "size-4"}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.75"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden={props.label === undefined ? "true" : undefined}
+      role={props.label === undefined ? undefined : "img"}
+      aria-label={props.label}
+    >
+      <For each={SHAPES[props.name]}>{(path) => <path d={path} />}</For>
+    </svg>
+  );
+}

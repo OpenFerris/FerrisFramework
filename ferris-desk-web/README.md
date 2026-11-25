@@ -69,18 +69,18 @@ silently.
 | Route | Screen | State |
 |---|---|---|
 | `/login` | Sign-in, MFA, OAuth, `?next=` | M1 |
-| `/` | Desk dashboard | Placeholder (M5) |
-| `/desk` | Desktop grid | Placeholder (M5) |
-| `/desk/:module/:doctype` | List | M2 (basic list available) |
-| `/desk/:module/:doctype/new` | New form | M3 (basic form available) |
-| `/desk/:module/:doctype/:name` | `DocRoute`: `layout`, a collection keyword, or a document | M1 dispatcher; M3 for `layout` |
-| `/report/:name` | Report | Placeholder (M4) |
-| `/kanban/:doctype` | Kanban | Placeholder (M4) |
-| `/calendar`, `/calendar/:doctype` | Calendar | Placeholder (M4) |
-| `/tree/:doctype` | Tree | Placeholder (M4) |
-| `/gantt/:doctype` | Gantt | Placeholder (M4) |
-| `/settings`, `/settings/*rest` | Settings | Placeholder (M6) |
-| `/*` | App/plugin page | Placeholder (M7) |
+| `/` | Desk dashboard | M5 |
+| `/desk` | Desktop grid | M5 |
+| `/desk/:module/:doctype` | List (a Single renders its form here) | M2 |
+| `/desk/:module/:doctype/new` | New form | M3 |
+| `/desk/:module/:doctype/:name` | `DocRoute`: `layout`, a collection keyword, or a document (form or dashboard per `DynMeta.view`) | M3/M5 |
+| `/report/:name` | Report | M4 |
+| `/kanban/:doctype` | Kanban | M4 |
+| `/calendar`, `/calendar/:doctype` | Calendar | M4 |
+| `/tree/:doctype` | Tree | M4 |
+| `/gantt/:doctype` | Gantt | M4 |
+| `/settings`, `/settings/*rest` | Settings | M6 |
+| `/*` | App/plugin page | Placeholder (M7, the last milestone: the extension model changes with the JS environment) |
 
 ## Frame (M1)
 

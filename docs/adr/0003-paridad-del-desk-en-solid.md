@@ -53,16 +53,60 @@ pesan poco en LOC y mucho en producto.
 | # | Hito | Criterio de salida |
 |---|---|---|
 | M1 | **Marco**: sesión/login/MFA/OAuth/relogin, shell (sidebar, top bar, menú, notificaciones, tema, idioma, móvil), tabla de rutas completa, i18n/tema/site-settings | **Hecho** (2026-11-25): 20 tests, typecheck y build verdes; rutas y chrome 1:1, vistas no migradas explícitas |
-| M2 | **Lista**: filtros avanzados/rápidos, columnas, vistas guardadas, export/print, engagement | Paridad con `list_service`/`view_core` |
-| M3 | **Formulario**: tablas hijas, todos los tipos, sidebar, barra superior, layout | Paridad con `form_service` |
-| M4 | **Colecciones**: kanban, calendario, gantt, árbol, informe | Paridad con las cuatro vistas |
-| M5 | **Dashboard** + escritorio con tiles + widget host | Paridad con `views/dashboard` y `desk/desktop` |
-| M6 | **Ajustes**: doctype builder, permisos, DocPerm, seguridad | Paridad con `views/settings_*` |
-| M7 | **Extensiones** y sitio público | Slots 1:1 y custom elements montados |
+| M2 | **Lista**: filtros avanzados/rápidos, columnas, vistas guardadas, export/print, engagement | **Hecho** (2026-11-25): paridad con `list_service`/`view_core`; mirrors de selección/fallos declarados |
+| M3 | **Formulario**: tablas hijas, todos los tipos, sidebar, barra superior, layout | **Hecho** (2026-11-25): paridad con `form_service`; picker de Link, mapa y Quill quedan como widgets |
+| M4 | **Colecciones**: kanban, calendario, gantt, árbol, informe | **Hecho** (2026-11-25): las cinco vistas con sus modelos portados |
+| M5 | **Dashboard** + escritorio con tiles + widget host | **Hecho** (2026-11-25): grid 12 columnas, estilos, widgets `host.*`, escritorio; widgets de plugin esperan M7 |
+| M6 | **Ajustes**: doctype builder, permisos, DocPerm, seguridad | **Hecho** (2026-11-25): cinco secciones; sesiones activas y cambio de contraseña no existen en el servidor |
 | M8 | **Auditoría** | Diff de rutas, de clases CSS, de claves i18n y de tests de accesibilidad |
+| M7 | **Extensiones** y sitio público — **aplazado al final** | Slots y custom elements montados, contra el modelo que salga del entorno JS (ver §5) |
 
 M1 no entrega producto terminado; entrega la estructura para que M2–M7 no
 inventen una segunda navegación ni un segundo sistema visual.
+
+## 5. M7 aplazado: el sistema de extensiones va a cambiar
+
+Decisión (2026-11-25): **M7 no se construye contra el modelo actual**. La
+incorporación de un entorno JavaScript para las apps implica revisar el sistema
+de extensiones, y portar ahora los 13 slots, el loader de assets y los custom
+elements sería trabajo que habría que deshacer.
+
+Lo que **no** se hace en M2–M6:
+
+- No se implementan slots (`shell.header`, `form.toolbar.*`, `list.row.actions`,
+  …), ni `ui-extensions`, ni el loader de `<script>`/`<style>` de apps.
+- No se replica el contrato de custom elements ni el shadow DOM del host
+  Leptos.
+- No se inventan hooks de cliente (`on_load`, `on_change`, `before_save`).
+
+Lo que **sí** se deja preparado en M2–M6, para que M7 sea barato:
+
+- Los puntos de montaje son componentes con nombre y props explícitas (por
+  ejemplo `FormToolbar` con huecos izquierdo/derecho), no lógica de plugin
+  incrustada en la página.
+- Las páginas no asumen de dónde sale un widget: el dashboard ya resuelve cada
+  instancia por un `WidgetHost` propio, que M7 sustituirá o completará.
+- Nada de la UI decide validación, permisos ni guardado; eso sigue en el core
+  y en el servidor, así que un script de cliente no puede saltárselo.
+
+Preguntas que debe cerrar el diseño del entorno JS antes de M7:
+
+1. **Aislamiento**: worker, iframe o shadow DOM; qué impide que un script lea
+   la sesión o el DOM del Desk.
+2. **Ciclo de vida**: qué hooks existen (`on_load`, `on_change`, `before_save`)
+   y cuáles son sólo presentación. Los `before_save`/`validate` del servidor
+   siguen siendo la autoridad.
+3. **Capacidades**: qué puede pedir un script (red, almacenamiento, documentos)
+   y cómo se concede; el host WIT actual ya tiene un modelo de capacidades que
+   conviene no duplicar con otra semántica.
+4. **Assets y versiones**: cómo se cargan, cachean y revocan; qué pasa si el
+   script falla o tarda.
+5. **Relación con las apps WIT**: ¿dos mecanismos (servidor + cliente) o uno
+   con dos caras? Si son dos, tienen que compartir el descriptor.
+
+Hasta que exista esa decisión, M7 queda al final y el Desk Solid no anuncia
+extensiones: las vistas no migradas y los widgets de plugin se declaran como
+tales.
 
 ## 4. Restricciones
 
@@ -83,3 +127,34 @@ de FerrisCore y `ts-rs` solo cubre los DTO de este repositorio; la alternativa
 documento OpenAPI se pueda emitir sin arrancar el servidor. Hasta entonces el
 espejo es explícito, con parsers defensivos y sin lógica de negocio, y el README
 lo señala. No se considera paridad completa de tipos hasta que se genere.
+
+
+## 6. Estado de ejecución (2026-11-25)
+
+El Desk Solid cubre M1–M6. Rutas cableadas en `src/App.tsx`: `/`, `/desk`,
+`/desk/:module/:doctype[/new|/list|/kanban|/calendar|/tree|/gantt|/report]`,
+`/desk/:module/:doctype/:name` (formulario o dashboard según `DynMeta.view`),
+`/report/:name`, `/kanban/:doctype`, `/calendar[/:doctype]`, `/tree/:doctype`,
+`/gantt/:doctype`, `/settings[/…]` y la catch-all de apps.
+
+Verificado: `npm run typecheck` limpio; **172 tests** en 15 archivos; `vite
+build` con CSS 102,6 kB (16,8 gzip) y JS 576,2 kB (156,6 gzip). Un solo `fetch`
+en todo el front (`effects.ts`, incluido el transporte binario de
+`rawRequest`); sin colores literales fuera de `tokens.css`.
+
+Deuda declarada, por orden:
+
+1. **Mirrors de `ListView`**: selección, fallos de bulk y `only_liked` no
+   viajan en la vista. La corrección es proyectarlos desde el core, no
+   mantenerlos en TS.
+2. **Metadato hijo en `FormView`**: las tablas se editan con columnas derivadas
+   de las filas cuando `/api/doctype/meta/<hijo>` no ha llegado. Debe venir en
+   la vista.
+3. **Widgets pendientes**: picker de `Link` (hoy identificador), mapa de
+   Geolocalización, Quill/JsBarcode/Leaflet reales, widgets de plugin (M7).
+4. **i18n del chrome**: las cadenas nuevas del Desk Solid usan `tOr` con
+   fallback inglés; faltan claves en el catálogo de Core.
+5. **Tipos de Core espejados** (`src/app/types.ts`, engagement): sustituir por
+   generación desde OpenAPI cuando el documento se pueda emitir sin servidor.
+6. **Rendimiento**: la build inicial carga todas las páginas; el siguiente
+   paso es `lazy()` por ruta con un presupuesto de bundle en CI.

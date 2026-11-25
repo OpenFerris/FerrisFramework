@@ -142,6 +142,45 @@ export async function apiRequest(request: ApiRequest): Promise<FetchOutcome> {
   }
 }
 
+/**
+ * Raw transport for bodies `apiRequest` cannot carry: a multipart upload sends
+ * a `File`, and a print render answers a PDF. This is the only other `fetch` in
+ * the app, and it shares the session cookie and the CSRF capture, so those
+ * flows are gated exactly like a JSON write.
+ */
+export async function rawRequest(
+  path: string,
+  init: {
+    method?: string;
+    headers?: Record<string, string>;
+    body?: BodyInit | null;
+    accept?: string;
+  } = {},
+): Promise<Response> {
+  const method = init.method ?? "GET";
+  const headers: Record<string, string> = {
+    Accept: init.accept ?? "application/json",
+    ...(init.headers ?? {}),
+  };
+  if (csrfToken !== null && isMutating(method)) {
+    headers[CSRF_HEADER] = csrfToken;
+  }
+  const response = await fetch(path, {
+    method,
+    headers,
+    credentials: "same-origin",
+    body: init.body ?? undefined,
+  });
+  const token = response.headers.get(CSRF_HEADER);
+  if (token !== null && token !== "") {
+    csrfToken = token;
+  }
+  if (response.status === 401 && !UNAUTHORIZED_IS_EXPECTED.has(requestPath(path))) {
+    unauthorizedHandler?.(path);
+  }
+  return response;
+}
+
 /** A GET outside the reducer contract (metadata, document, i18n, session). */
 export async function apiGet(path: string): Promise<FetchOutcome> {
   return apiRequest({ method: "GET", path, body: null });

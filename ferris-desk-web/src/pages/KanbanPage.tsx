@@ -1,0 +1,455 @@
+/**
+ * The kanban board page: metadata -> a list handle -> grouped columns.
+ *
+ * There is no kanban reducer in the core, so the board reads the same list
+ * contract the list page does (`openCollection`): the server already answered
+ * with the documents, the total, the paging and the generation token. What this
+ * page owns is the grouping (`lib/collection-kanban.ts`) and the one write a
+ * move performs.
+ *
+ * The move is honest, like the Leptos view: the card is placed in the target
+ * column immediately, the `PUT` is awaited, and a refusal puts the card back
+ * and shows the server's message. A success reloads the page of records; the
+ * optimistic position stays until the reload lands, so the card never snaps
+ * back to the old column for the duration of the request.
+ *
+ * Routes served: `/desk/:module/:doctype/kanban` (canonical) and the legacy
+ * `/kanban/:doctype`, whose module comes from the metadata.
+ */
+
+import { A, useLocation, useNavigate, useParams } from "@solidjs/router";
+import { createEffect, createMemo, createSignal, on, onCleanup, Show } from "solid-js";
+
+import { tOr } from "@/app/text";
+import { KanbanBoard, KanbanSkeleton } from "@/components/collections/kanban/KanbanBoard";
+import { MissingArtifact } from "@/components/MissingArtifact";
+import { Button } from "@/components/ui/button";
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyTitle,
+} from "@/components/ui/empty";
+import { Select } from "@/components/ui/input";
+import {
+  apiGet,
+  apiRequest,
+  errorText,
+  listCommand,
+  pushToast,
+  type FetchOutcome,
+  type FetchSuccess,
+  type ListHooks,
+} from "@/lib/effects";
+import {
+  kanbanColumns,
+  moveBody,
+  readKanbanMeta,
+  type KanbanMeta,
+} from "@/lib/collection-kanban";
+import { fieldByName, fieldLabel } from "@/lib/collection-meta";
+import { closeCollection, KANBAN_PAGE, KANBAN_VIEW, openCollection } from "@/lib/collection-list";
+import { asRow } from "@/lib/rows";
+import { translate } from "@/lib/translate";
+import { loadDesk, type ListArtifact, type WasmFailure } from "@/lib/wasm";
+import type { ListView } from "@/types/bridge";
+
+function succeeded(outcome: FetchOutcome): outcome is FetchSuccess {
+  return outcome.ok && outcome.status >= 200 && outcome.status < 300;
+}
+
+function queryValue(search: string, key: string): string {
+  return new URLSearchParams(search).get(key) ?? "";
+}
+
+export default function KanbanPage() {
+  const params = useParams();
+  const navigate = useNavigate();
+  const location = useLocation();
+
+  const routeModule = () => params.module ?? "";
+  const doctype = () => params.doctype ?? "";
+  const groupBy = createMemo(() => queryValue(location.search, "group_by"));
+
+  const [view, setView] = createSignal<ListView | null>(null);
+  const [meta, setMeta] = createSignal<KanbanMeta | null>(null);
+  const [missing, setMissing] = createSignal<WasmFailure | null>(null);
+  const [failure, setFailure] = createSignal<string | null>(null);
+  const [moved, setMoved] = createSignal<Record<string, string>>({});
+  const [dragging, setDragging] = createSignal<string | null>(null);
+  const [over, setOver] = createSignal<string | null>(null);
+  const [moving, setMoving] = createSignal<string | null>(null);
+
+  let artifact: ListArtifact | null = null;
+  let handle: number | null = null;
+  let disposed = false;
+  /** Increments per `load()`; a slower earlier load must not paint over it. */
+  let loadToken = 0;
+
+  const module = () => {
+    const declared = meta()?.module ?? "";
+    return declared !== "" ? declared : routeModule() !== "" ? routeModule() : doctype();
+  };
+  const title = () => {
+    const current = meta();
+    return current !== null && current.label !== "" ? current.label : doctype();
+  };
+  const listHref = () =>
+    `/desk/${encodeURIComponent(module())}/${encodeURIComponent(doctype())}`;
+  const newHref = () => `${listHref()}/new`;
+
+  const choices = createMemo(() => {
+    const current = meta();
+    if (current === null) {
+      return [];
+    }
+    const list = current.groupFields.map((field) => ({
+      value: field.fieldname,
+      label: fieldLabel(field),
+    }));
+    if (!list.some((choice) => choice.value === current.group.field)) {
+      const field = fieldByName(current.fields, current.group.field);
+      list.unshift({
+        value: current.group.field,
+        label: field === null ? current.group.field : fieldLabel(field),
+      });
+    }
+    return list;
+  });
+
+  const columns = createMemo(() => {
+    const current = meta();
+    const loaded = view();
+    if (current === null || loaded === null) {
+      return [];
+    }
+    return kanbanColumns(loaded.rows.map(asRow), current.group, moved());
+  });
+
+  /** The first page has not arrived yet: no rows to paint, a request in flight. */
+  const initialLoading = () => {
+    const current = view();
+    return current !== null && current.loading && current.rows.length === 0;
+  };
+
+  const close = () => {
+    closeCollection(artifact, handle);
+    handle = null;
+  };
+
+  const makeHooks = (stale: () => boolean): ListHooks => ({
+    translate,
+    navigate: (to, replace) => {
+      void navigate(to, { replace });
+    },
+    notify: pushToast,
+    reload: () => {
+      void reload();
+    },
+    onEnvelope: (envelope) => {
+      if (!stale()) {
+        setView(envelope.view);
+      }
+    },
+  });
+  let hooks: ListHooks = makeHooks(() => disposed);
+
+  const reload = async () => {
+    if (artifact !== null && handle !== null) {
+      await listCommand(artifact, handle, "Reload", hooks);
+    }
+  };
+
+  const load = async () => {
+    const token = ++loadToken;
+    const stale = () => disposed || token !== loadToken;
+    const type = doctype();
+
+    close();
+    setView(null);
+    setMeta(null);
+    setFailure(null);
+    setMissing(null);
+    setMoved({});
+    setOver(null);
+    setDragging(null);
+    setMoving(null);
+
+    if (type === "") {
+      setFailure("The route does not name a DocType.");
+      return;
+    }
+
+    const loaded = await loadDesk("list");
+    if (stale()) {
+      return;
+    }
+    if (!loaded.ok) {
+      setMissing(loaded);
+      return;
+    }
+    artifact = loaded.module;
+
+    const metaOutcome = await apiGet(`/api/doctype/meta/${encodeURIComponent(type)}`);
+    if (stale()) {
+      return;
+    }
+    if (!succeeded(metaOutcome)) {
+      setFailure(errorText(metaOutcome, `Could not load the metadata of ${type}`));
+      return;
+    }
+    const read = readKanbanMeta(metaOutcome.body, groupBy());
+    setMeta(read);
+
+    const deskModule = read.module !== "" ? read.module : routeModule() !== "" ? routeModule() : type;
+    hooks = makeHooks(stale);
+    const opened = await openCollection({
+      artifact: loaded.module,
+      doctype: type,
+      module: deskModule,
+      viewId: KANBAN_VIEW,
+      metaJson: JSON.stringify(metaOutcome.body),
+      filters: [],
+      pageSize: KANBAN_PAGE,
+      hooks,
+    });
+    if (stale()) {
+      if (opened.ok) {
+        loaded.module.list_close(opened.handle);
+      }
+      return;
+    }
+    if (!opened.ok) {
+      setFailure(opened.message);
+      return;
+    }
+    handle = opened.handle;
+  };
+
+  createEffect(
+    on(
+      () => [routeModule(), doctype(), groupBy()] as const,
+      () => {
+        void load();
+      },
+    ),
+  );
+
+  onCleanup(() => {
+    disposed = true;
+    close();
+  });
+
+  const chooseGroup = (field: string) => {
+    const search = new URLSearchParams(location.search);
+    if (field === "") {
+      search.delete("group_by");
+    } else {
+      search.set("group_by", field);
+    }
+    const suffix = search.toString();
+    void navigate(`${location.pathname}${suffix === "" ? "" : `?${suffix}`}`, { replace: true });
+  };
+
+  const moveCard = async (name: string, target: string) => {
+    const current = meta();
+    if (current === null || !current.group.movable || moving() !== null || name === "") {
+      return;
+    }
+    const type = doctype();
+    if (type === "") {
+      return;
+    }
+    setFailure(null);
+    setMoving(name);
+    setMoved((positions) => ({ ...positions, [name]: target }));
+
+    const outcome = await apiRequest({
+      method: "PUT",
+      path: `/api/resource/${encodeURIComponent(type)}/${encodeURIComponent(name)}`,
+      body: moveBody(current.group.field, target),
+    });
+    setMoving(null);
+
+    if (!succeeded(outcome)) {
+      setMoved((positions) => {
+        const next = { ...positions };
+        delete next[name];
+        return next;
+      });
+      const message = tOr(
+        "views.kanban.move_failed",
+        "Could not move “{name}” to “{target}”: {message}",
+        [
+          ["name", name],
+          ["target", target],
+          ["message", errorText(outcome, "the update was refused")],
+        ],
+      );
+      setFailure(message);
+      pushToast("error", message);
+      return;
+    }
+
+    await reload();
+    if (view()?.error === null) {
+      // The refreshed page carries the accepted move; the overlay has done its
+      // job. A failed reload keeps it: the server did accept the write.
+      setMoved({});
+    }
+  };
+
+  const loadMore = () => {
+    if (artifact !== null && handle !== null) {
+      void listCommand(artifact, handle, "NextPage", hooks);
+    }
+  };
+
+  return (
+    <section aria-labelledby="kanban-title" class="flex min-h-full min-w-0 flex-col gap-4">
+      <header class="fd-page__header">
+        <div>
+          <h1 class="fd-page__title" id="kanban-title">
+            {title()}
+          </h1>
+          <p class="fd-page__subtitle">
+            {module()} · {tOr("desk.breadcrumb.kanban", "Kanban")}
+            <Show when={meta()}>
+              {(current) => (
+                <span>
+                  {" · "}
+                  {tOr("views.kanban.group_field", "Grouping")}: {current().group.field}
+                </span>
+              )}
+            </Show>
+            <Show when={view()}>
+              {(current) => (
+                <span>
+                  {" · "}
+                  {tOr("views.common.documents", "{count} documents", [
+                    ["count", String(current().total)],
+                  ])}
+                </span>
+              )}
+            </Show>
+          </p>
+        </div>
+        <div class="fd-page__actions">
+          <Show when={choices().length > 1}>
+            <div class="w-48">
+              <Select
+                class="h-9"
+                aria-label={tOr("views.kanban.group_field", "Grouping")}
+                value={meta()?.group.field ?? ""}
+                onChange={(event) => chooseGroup(event.currentTarget.value)}
+              >
+                <option value="">{tOr("views.kanban.group_field", "Grouping")}</option>
+                {choices().map((choice) => (
+                  <option value={choice.value}>{choice.label}</option>
+                ))}
+              </Select>
+            </div>
+          </Show>
+          <Show when={meta() !== null || routeModule() !== ""}>
+            <A class="fd-button fd-button--md" data-variant="outline" href={listHref()}>
+              {tOr("desk.breadcrumb.list", "List")}
+            </A>
+            <A class="fd-button fd-button--md" data-variant="outline" href={newHref()}>
+              {tOr("views.common.new", "New")}
+            </A>
+          </Show>
+          <Button variant="outline" onClick={() => void load()}>
+            {tOr("views.common.reload", "Reload")}
+          </Button>
+        </div>
+      </header>
+
+      <Show when={missing()}>{(wasm) => <MissingArtifact failure={wasm()} />}</Show>
+
+      <Show when={failure()}>
+        {(message) => (
+          <div class="fd-banner" data-level="error" role="alert">
+            <span>{message()}</span>
+            <Button variant="outline" size="sm" onClick={() => void load()}>
+              {tOr("views.common.retry", "Retry")}
+            </Button>
+          </div>
+        )}
+      </Show>
+
+      <Show when={view()?.error}>
+        {(message) => (
+          <div class="fd-banner" data-level="error" role="alert">
+            <span>{message()}</span>
+            <Button variant="outline" size="sm" onClick={() => void reload()}>
+              {tOr("views.common.retry", "Retry")}
+            </Button>
+          </div>
+        )}
+      </Show>
+
+      <Show when={meta()} fallback={<Show when={!failure() && !missing()}><KanbanSkeleton /></Show>}>
+        {(current) => (
+          <Show when={view()} fallback={<Show when={!failure() && !missing()}><KanbanSkeleton /></Show>}>
+            <Show when={!initialLoading()} fallback={<KanbanSkeleton />}>
+              <Show
+                when={(view()?.rows.length ?? 0) > 0}
+                fallback={
+                  <Empty>
+                    <EmptyHeader>
+                      <EmptyTitle>{tOr("views.common.no_documents", "No documents")}</EmptyTitle>
+                      <EmptyDescription>
+                        {tOr(
+                          "views.kanban.empty_description",
+                          "This DocType has no documents to show on the board yet.",
+                        )}
+                      </EmptyDescription>
+                    </EmptyHeader>
+                  </Empty>
+                }
+              >
+                <div
+                  aria-busy={view()?.loading ?? false}
+                  data-view="kanban"
+                  data-doctype={doctype()}
+                  data-group-by={current().group.field}
+                >
+                  <KanbanBoard
+                    module={module()}
+                    doctype={doctype()}
+                    titleField={current().titleField}
+                    spec={current().group}
+                    columns={columns()}
+                    cardFields={current().cardFields}
+                    moving={moving()}
+                    dragging={dragging()}
+                    over={over()}
+                    hasMore={view()?.has_more ?? false}
+                    loadingMore={view()?.loading_more ?? false}
+                    onMove={(name, target) => void moveCard(name, target)}
+                    onDragStart={setDragging}
+                    onDragEnd={() => setDragging(null)}
+                    onDragOver={setOver}
+                    onDrop={(name, target) => {
+                      setDragging(null);
+                      void moveCard(name, target);
+                    }}
+                    onLoadMore={loadMore}
+                  />
+                </div>
+                <Show when={view()?.has_more}>
+                  <p class="mt-2 text-xs text-muted-foreground" role="status">
+                    {tOr("views.kanban.showing", "Showing the first {page} of {total} documents.", [
+                      ["page", String(view()?.rows.length ?? 0)],
+                      ["total", String(view()?.total ?? 0)],
+                    ])}
+                  </p>
+                </Show>
+              </Show>
+            </Show>
+          </Show>
+        )}
+      </Show>
+    </section>
+  );
+}
