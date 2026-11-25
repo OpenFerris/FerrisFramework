@@ -36,6 +36,7 @@ import { ThemeDialog } from "./theme";
 import { TopBar } from "./top-bar";
 import { Sidebar, workspaceTarget } from "./sidebar";
 import { MobileDrawer, MobileNav } from "./mobile-shell";
+import { FormBarProvider } from "@/components/form/form-bar";
 import { SearchDialog } from "./search-dialog";
 import { NotificationsPanel } from "./notifications-panel";
 import { trail } from "./crumbs";
@@ -335,6 +336,9 @@ export function AppFrame(props: { children?: JSX.Element }): JSX.Element {
             class="flex min-h-0 flex-1 flex-col overflow-hidden md:pb-0"
             classList={{ "pb-16": prefs().bottom_nav }}
           >
+            {/* The route content publishes the form's status/actions and the
+                bar above reads them: both must live under one provider. */}
+            <FormBarProvider>
             <TopBar
               user={session.user()}
               workspaces={workspaces()}
@@ -385,6 +389,7 @@ export function AppFrame(props: { children?: JSX.Element }): JSX.Element {
             </Show>
 
             <div class="min-h-0 flex-1 overflow-auto">{props.children}</div>
+            </FormBarProvider>
           </main>
         </div>
 

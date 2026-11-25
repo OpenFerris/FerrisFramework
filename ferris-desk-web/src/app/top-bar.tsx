@@ -12,12 +12,23 @@
 import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { A, useLocation } from "@solidjs/router";
 
+import { useFormBar } from "@/components/form/form-bar";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown";
+import { Select } from "@/components/ui/input";
+
 import { useSession } from "./session";
 import type { Crumb } from "./crumbs";
 import { Icon } from "./icons";
 import { st } from "./text";
 import type { SiteSettings, WebUser } from "./types";
-import { Select } from "@/components/ui/input";
 import { safeHref, userFormRoute, type Workspace } from "@/lib/modules";
 
 export interface TopBarProps {
@@ -36,6 +47,12 @@ export interface TopBarProps {
 
 export function TopBar(props: TopBarProps) {
   const location = useLocation();
+  const formBar = useFormBar();
+  // `null` everywhere except while a document form is mounted. The form route
+  // has one bar: the form's breadcrumbs/status/actions replace the global
+  // search and the personal shortcuts, exactly as the Leptos shared top bar
+  // does (the search palette and the user menu stay in the rail).
+  const form = () => formBar?.state() ?? null;
   const isDeskHome = () => location.pathname.replace(/\/+$/, "") === "/desk";
   const notificationLabel = () =>
     props.unread > 0
@@ -54,7 +71,7 @@ export function TopBar(props: TopBarProps) {
   };
 
   return (
-    <header class="sticky top-0 z-30 border-b border-topbar-border bg-topbar text-topbar-foreground">
+    <header class="ferris-topbar sticky top-0 z-30 border-b border-topbar-border bg-topbar text-topbar-foreground">
       <div class="grid h-12 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 px-3">
         <div class="flex min-w-0 max-w-[45vw] items-center gap-1 md:max-w-none">
           <Show when={props.drawerAvailable}>
@@ -67,14 +84,16 @@ export function TopBar(props: TopBarProps) {
               <Icon name="menu" class="size-5" />
             </button>
           </Show>
-          <A
-            href="/desk"
-            class="flex size-9 items-center justify-center rounded-lg bg-primary text-sm font-bold text-primary-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-            title="Ferris Desk"
-            aria-label={st("desk.topbar.home")}
-          >
-            F
-          </A>
+          <Show when={form() === null}>
+            <A
+              href="/desk"
+              class="flex size-9 items-center justify-center rounded-lg bg-primary text-sm font-bold text-primary-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              title="Ferris Desk"
+              aria-label={st("desk.topbar.home")}
+            >
+              F
+            </A>
+          </Show>
           <Show when={!isDeskHome() && props.crumbs.length > 0}>
             <span class="min-w-0 truncate pl-1 text-sm font-medium md:hidden">
               {currentCrumb()}
@@ -117,66 +136,136 @@ export function TopBar(props: TopBarProps) {
               </For>
             </nav>
           </Show>
+          <Show when={form()}>
+            {(state) => (
+              <span class="flex shrink-0 items-center gap-2 pl-1" aria-live="polite">
+                <Show when={state().status}>
+                  {(status) => (
+                    <Badge variant={status().variant}>{status().label}</Badge>
+                  )}
+                </Show>
+                <Show when={state().saving}>
+                  <Badge variant="secondary">Saving…</Badge>
+                </Show>
+              </span>
+            )}
+          </Show>
         </div>
 
         <div class="flex min-w-0 justify-center px-1">
-          <button
-            type="button"
-            class="flex h-9 w-full max-w-md items-center gap-2 rounded-md border border-input bg-background px-3 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 max-md:h-10"
-            aria-label={st("desk.topbar.search")}
-            onClick={props.onOpenSearch}
-          >
-            <Icon name="search" class="size-4 shrink-0" />
-            <span class="min-w-0 flex-1 truncate text-left">
-              {st("desk.topbar.search_placeholder")}
-            </span>
-            <kbd class="hidden shrink-0 rounded border border-border px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground sm:inline">
-              Ctrl K
-            </kbd>
-          </button>
-        </div>
-
-        <div class="flex items-center gap-1">
-          <Show when={helpLink() !== null}>
-            <a
-              class="inline-flex size-9 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-              href={helpLink() ?? "#"}
-              target="_blank"
-              rel="noopener noreferrer"
-              title={st("desk.header.help")}
-              aria-label={st("desk.header.help")}
+          <Show when={form() === null}>
+            <button
+              type="button"
+              class="flex h-9 w-full max-w-md items-center gap-2 rounded-md border border-input bg-background px-3 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 max-md:h-10"
+              aria-label={st("desk.topbar.search")}
+              onClick={props.onOpenSearch}
             >
-              <Icon name="book" class="size-5" />
-            </a>
-          </Show>
-
-          <button
-            type="button"
-            class="relative inline-flex size-9 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-            title={notificationLabel()}
-            aria-label={notificationLabel()}
-            aria-expanded={props.notificationsOpen ? "true" : "false"}
-            onClick={props.onOpenNotifications}
-          >
-            <Icon name="bell" class="size-5" />
-            <Show when={props.unread > 0}>
-              <span
-                class="absolute right-1.5 top-1.5 min-w-4 rounded-full bg-primary px-1 text-center text-[10px] font-semibold leading-4 text-primary-foreground"
-                aria-hidden="true"
-              >
-                {props.unread > 99 ? "99+" : props.unread}
+              <Icon name="search" class="size-4 shrink-0" />
+              <span class="min-w-0 flex-1 truncate text-left">
+                {st("desk.topbar.search_placeholder")}
               </span>
-            </Show>
-          </button>
-
-          <Show when={props.user !== null}>
-            <UserMenu
-              user={props.user as WebUser}
-              workspaces={props.workspaces}
-              onOpenTheme={props.onOpenTheme}
-            />
+              <kbd class="hidden shrink-0 rounded border border-border px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground sm:inline">
+                Ctrl K
+              </kbd>
+            </button>
           </Show>
         </div>
+
+        <Show
+          when={form()}
+          fallback={
+            <div class="flex items-center gap-1">
+              <Show when={helpLink() !== null}>
+                <a
+                  class="inline-flex size-9 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                  href={helpLink() ?? "#"}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={st("desk.header.help")}
+                  aria-label={st("desk.header.help")}
+                >
+                  <Icon name="book" class="size-5" />
+                </a>
+              </Show>
+
+              <button
+                type="button"
+                class="relative inline-flex size-9 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                title={notificationLabel()}
+                aria-label={notificationLabel()}
+                aria-expanded={props.notificationsOpen ? "true" : "false"}
+                onClick={props.onOpenNotifications}
+              >
+                <Icon name="bell" class="size-5" />
+                <Show when={props.unread > 0}>
+                  <span
+                    class="absolute right-1.5 top-1.5 min-w-4 rounded-full bg-primary px-1 text-center text-[10px] font-semibold leading-4 text-primary-foreground"
+                    aria-hidden="true"
+                  >
+                    {props.unread > 99 ? "99+" : props.unread}
+                  </span>
+                </Show>
+              </button>
+
+              <Show when={props.user !== null}>
+                <UserMenu
+                  user={props.user as WebUser}
+                  workspaces={props.workspaces}
+                  onOpenTheme={props.onOpenTheme}
+                />
+              </Show>
+            </div>
+          }
+        >
+          {(state) => (
+            <div class="flex min-w-0 items-center gap-1.5">
+              <Show when={state().primary}>
+                {(primary) => (
+                  <Button
+                    variant="default"
+                    size="sm"
+                    disabled={primary().disabled}
+                    onClick={() => primary().run()}
+                  >
+                    {primary().label}
+                  </Button>
+                )}
+              </Show>
+
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  class="h-8 w-8 shrink-0 px-0"
+                  aria-label="More actions"
+                  title="More actions"
+                >
+                  <span aria-hidden="true">⋯</span>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <For each={state().groups}>
+                    {(group, groupIndex) => (
+                      <>
+                        <Show when={groupIndex() > 0}>
+                          <DropdownMenuSeparator />
+                        </Show>
+                        <For each={group.items}>
+                          {(item) => (
+                            <DropdownMenuItem
+                              disabled={item.disabled}
+                              class={item.destructive ? "text-destructive" : undefined}
+                              onSelect={() => item.run()}
+                            >
+                              {item.label}
+                            </DropdownMenuItem>
+                          )}
+                        </For>
+                      </>
+                    )}
+                  </For>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+          )}
+        </Show>
       </div>
     </header>
   );

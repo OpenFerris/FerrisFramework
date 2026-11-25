@@ -1,29 +1,28 @@
 /**
- * The document's top bar, in Frappe's page-head order.
+ * The document's contribution to the Desk's single top bar.
  *
  * What a user may do is read from `FormView.actions`; this component only
- * paints it. The primary button follows Frappe's `get_action_status`
- * precedence — Submit on a clean draft, Save while it is dirty, Update on a
- * submitted draft, Cancel on a clean submitted document, Amend on a cancelled
- * one — because a dirty document cannot be submitted without silently dropping
- * the edit.
+ * publishes it. The bar itself is the shell's (`src/app/top-bar.tsx`), which is
+ * the same arrangement as the Leptos Desk: `FormTopBar` writes the status and
+ * the actions into the shared registry and the shell bar renders them, so the
+ * form route has one row — breadcrumbs, status, primary action and menu — and no
+ * search field or second page card.
  *
- * The menu carries everything that is not the primary action, and the two
- * icon-only controls (print, export) that deserve a direct click.
+ * The primary button follows Frappe's `get_action_status` precedence — Submit on
+ * a clean submittable draft, Save while it is dirty, Update on a submitted draft,
+ * Cancel on a clean submitted document, Amend on a cancelled one — because a
+ * dirty document cannot be submitted without silently dropping the edit.
+ *
+ * The menu carries everything that is not the primary action, grouped the way
+ * the Desk groups its own: document lifecycle first, then the tools, then the
+ * chrome (sidebar, shortcuts, back to the list). Print is offered here and in
+ * the sidebar header, exactly when a stored document exists.
  */
 
-import { useNavigate } from "@solidjs/router";
-import { Show } from "solid-js";
+import { createEffect, onCleanup } from "solid-js";
+import { useNavigate, type Navigator } from "@solidjs/router";
 
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown";
+import { useFormBar, type FormBarMenuGroup, type FormBarState } from "./form-bar";
 import type { FormCommand, FormView } from "@/types/bridge";
 
 export interface FormTopBarProps {
@@ -46,225 +45,179 @@ export interface FormTopBarProps {
   onLayout: () => void;
 }
 
-interface PrimaryAction {
-  label: string;
-  run: () => void;
-}
-
+/**
+ * Publish the form's bar state. The component renders nothing: the shell bar is
+ * the only top bar on the route.
+ */
 export function FormTopBar(props: FormTopBarProps) {
+  const registry = useFormBar();
   const navigate = useNavigate();
 
-  const listHref = () =>
-    `/desk/${encodeURIComponent(props.module)}/${encodeURIComponent(props.view.doctype)}`;
+  // Publish once during the mount pass so the shell bar never paints the
+  // global search for a frame on the way into a form; the effect below keeps
+  // it in step with the document afterwards.
+  registry?.publish(formBarState(props, navigate));
 
-  /** A save only makes sense on a draft, or on a submitted draft with an edit. */
-  const canSave = () =>
-    props.view.actions.can_save && (props.view.docstatus === 0 || props.view.dirty);
+  createEffect(() => {
+    registry?.publish(formBarState(props, navigate));
+  });
 
-  /** A dirty draft must be saved before it can be submitted. */
-  const canSubmit = () => props.view.actions.can_submit && !props.view.dirty;
+  onCleanup(() => registry?.publish(null));
 
-  const primary = (): PrimaryAction | null => {
-    const view = props.view;
-    if (canSubmit() && !view.is_new && view.docstatus === 0) {
-      return { label: "Submit", run: () => props.onCommand("Submit") };
-    }
-    if (view.docstatus === 0) {
-      return canSave() ? { label: "Save", run: () => props.onCommand("Save") } : null;
-    }
-    if (view.docstatus === 1 && view.dirty && canSave()) {
-      return { label: "Update", run: () => props.onCommand("Save") };
-    }
-    if (view.docstatus === 1 && view.actions.can_cancel) {
-      return { label: "Cancel document", run: () => props.onCommand("Cancel") };
-    }
-    if (view.docstatus === 2 && view.actions.can_amend) {
-      return { label: "Amend", run: () => props.onCommand("Amend") };
-    }
-    return null;
+  return null;
+}
+
+/** A save only makes sense on a draft, or on a submitted draft with an edit. */
+function canSave(view: FormView): boolean {
+  return view.actions.can_save && (view.docstatus === 0 || view.dirty);
+}
+
+/** A dirty draft must be saved before it can be submitted. */
+function canSubmit(view: FormView): boolean {
+  return view.actions.can_submit && !view.dirty;
+}
+
+function primaryAction(view: FormView, props: FormTopBarProps) {
+  if (canSubmit(view) && !view.is_new && view.docstatus === 0) {
+    return { label: "Submit", run: () => props.onCommand("Submit") };
+  }
+  if (view.docstatus === 0) {
+    return canSave(view) ? { label: "Save", run: () => props.onCommand("Save") } : null;
+  }
+  if (view.docstatus === 1 && view.dirty && canSave(view)) {
+    return { label: "Update", run: () => props.onCommand("Save") };
+  }
+  if (view.docstatus === 1 && view.actions.can_cancel) {
+    return { label: "Cancel document", run: () => props.onCommand("Cancel") };
+  }
+  if (view.docstatus === 2 && view.actions.can_amend) {
+    return { label: "Amend", run: () => props.onCommand("Amend") };
+  }
+  return null;
+}
+
+function statusOf(view: FormView): FormBarState["status"] {
+  if (view.dirty || (view.is_new && view.docstatus === 0)) {
+    return { label: "Not saved", variant: "warning" };
+  }
+  if (view.docstatus === 1) {
+    return { label: "Submitted", variant: "success" };
+  }
+  if (view.docstatus === 2) {
+    return { label: "Cancelled", variant: "destructive" };
+  }
+  return { label: "Draft", variant: "secondary" };
+}
+
+function menuGroups(
+  view: FormView,
+  props: FormTopBarProps,
+  navigate: Navigator,
+): FormBarMenuGroup[] {
+  const listHref = `/desk/${encodeURIComponent(props.module)}/${encodeURIComponent(view.doctype)}`;
+  const busy = view.saving || view.loading;
+
+  const lifecycle: FormBarMenuGroup = {
+    items: [
+      {
+        label: "Save",
+        disabled: !canSave(view) || busy,
+        run: () => props.onCommand("Save"),
+      },
+      {
+        label: "Submit",
+        disabled: !canSubmit(view) || busy,
+        run: () => props.onCommand("Submit"),
+      },
+      {
+        label: "Cancel document",
+        disabled: !view.actions.can_cancel || busy,
+        run: () => props.onCommand("Cancel"),
+      },
+      {
+        label: "Amend",
+        disabled: !view.actions.can_amend || busy,
+        run: () => props.onCommand("Amend"),
+      },
+      {
+        label: "Duplicate",
+        disabled: !view.actions.can_duplicate || busy,
+        run: () => props.onCommand("Duplicate"),
+      },
+      {
+        label: "Rename…",
+        disabled: !view.actions.can_rename || busy,
+        run: () => props.onRename(),
+      },
+      ...(props.restoreToken === null
+        ? []
+        : [{ label: "Restore", disabled: busy, run: () => props.onRestore() }]),
+      ...(view.actions.can_delete && view.docstatus === 0
+        ? [
+            {
+              label: "Delete…",
+              disabled: busy,
+              destructive: true,
+              run: () => props.onDelete(),
+            },
+          ]
+        : []),
+    ],
   };
 
-  const status = () => {
-    const view = props.view;
-    if (view.dirty || (view.is_new && view.docstatus === 0)) {
-      return { label: "Not saved", variant: "warning" as const };
-    }
-    if (view.docstatus === 1) {
-      return { label: "Submitted", variant: "success" as const };
-    }
-    if (view.docstatus === 2) {
-      return { label: "Cancelled", variant: "destructive" as const };
-    }
-    return { label: "Draft", variant: "secondary" as const };
+  const tools: FormBarMenuGroup = {
+    items: [
+      {
+        label: "Print",
+        disabled: view.is_new || view.name === "" || !props.canPrint,
+        run: () => props.onPrint(),
+      },
+      { label: "Export JSON", run: () => props.onExport() },
+      { label: "Copy document JSON", run: () => props.onCopyJson() },
+      { label: "Reload", run: () => props.onReload() },
+      ...(view.is_single
+        ? []
+        : [
+            {
+              label: `New ${view.doctype}`,
+              run: () => void navigate(`${listHref}/new`),
+            },
+          ]),
+      {
+        label: "Layout editor",
+        disabled: view.is_new,
+        run: () => props.onLayout(),
+      },
+    ],
   };
 
-  const busy = () => props.view.saving || props.view.loading;
-  const label = () => props.view.title || props.view.doctype;
+  const chrome: FormBarMenuGroup = {
+    items: [
+      {
+        label: props.sidebarOpen ? "Hide sidebar" : "Show sidebar",
+        run: () => props.onToggleSidebar(),
+      },
+      { label: "Keyboard shortcuts", run: () => props.onShortcuts() },
+      { label: "Back to list", run: () => void navigate(listHref) },
+    ],
+  };
 
-  return (
-    <header class="flex min-w-0 flex-wrap items-center gap-2 rounded-xl border bg-card px-3 py-2 text-card-foreground">
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label="Back to list"
-        onClick={() => void navigate(listHref())}
-      >
-        <span aria-hidden="true">←</span>
-      </Button>
+  return [lifecycle, tools, chrome];
+}
 
-      <div class="flex min-w-0 flex-1 flex-col">
-        <h1 id="form-title" class="truncate text-base leading-tight font-semibold">
-          {label()}
-        </h1>
-        <p class="truncate text-xs text-muted-foreground">
-          {props.view.doctype}
-          <Show when={props.view.name !== ""}>
-            <span> · {props.view.name}</span>
-          </Show>
-          <Show when={props.view.is_single}>
-            <span> · single</span>
-          </Show>
-        </p>
-      </div>
-
-      <div class="flex items-center gap-2" aria-live="polite">
-        <Badge variant={status().variant} size="sm">
-          {status().label}
-        </Badge>
-        <Show when={props.view.saving}>
-          <Badge variant="secondary" size="sm">
-            Saving…
-          </Badge>
-        </Show>
-      </div>
-
-      <div class="flex items-center gap-1">
-        <Show when={primary()}>
-          {(action) => (
-            <Button
-              variant="default"
-              size="sm"
-              disabled={busy()}
-              onClick={() => action().run()}
-            >
-              {action().label}
-            </Button>
-          )}
-        </Show>
-
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Print"
-          title="Print"
-          disabled={props.view.is_new || props.view.name === "" || !props.canPrint}
-          onClick={() => props.onPrint()}
-        >
-          <span aria-hidden="true" class="text-xs font-semibold">
-            PDF
-          </span>
-        </Button>
-
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Export JSON"
-          title="Export JSON"
-          onClick={() => props.onExport()}
-        >
-          <span aria-hidden="true">↓</span>
-        </Button>
-
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label={props.sidebarOpen ? "Hide sidebar" : "Show sidebar"}
-          title={props.sidebarOpen ? "Hide sidebar" : "Show sidebar"}
-          onClick={() => props.onToggleSidebar()}
-        >
-          <span aria-hidden="true">▤</span>
-        </Button>
-
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            class="h-8 px-2 text-sm"
-            aria-label="More actions"
-            title="More actions"
-          >
-            <span aria-hidden="true">⋯</span>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem disabled={!canSave()} onSelect={() => props.onCommand("Save")}>
-              Save
-            </DropdownMenuItem>
-            <DropdownMenuItem disabled={!canSubmit()} onSelect={() => props.onCommand("Submit")}>
-              Submit
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              disabled={!props.view.actions.can_cancel}
-              onSelect={() => props.onCommand("Cancel")}
-            >
-              Cancel document
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              disabled={!props.view.actions.can_amend}
-              onSelect={() => props.onCommand("Amend")}
-            >
-              Amend
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              disabled={!props.view.actions.can_duplicate}
-              onSelect={() => props.onCommand("Duplicate")}
-            >
-              Duplicate
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              disabled={!props.view.actions.can_rename}
-              onSelect={() => props.onRename()}
-            >
-              Rename…
-            </DropdownMenuItem>
-            <Show when={props.restoreToken !== null}>
-              <DropdownMenuItem onSelect={() => props.onRestore()}>Restore</DropdownMenuItem>
-            </Show>
-            <Show when={props.view.actions.can_delete && props.view.docstatus === 0}>
-              <DropdownMenuItem class="text-destructive" onSelect={() => props.onDelete()}>
-                Delete…
-              </DropdownMenuItem>
-            </Show>
-
-            <DropdownMenuSeparator />
-
-            <DropdownMenuItem
-              disabled={props.view.is_new || props.view.name === "" || !props.canPrint}
-              onSelect={() => props.onPrint()}
-            >
-              Print
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => props.onExport()}>Export JSON</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => props.onCopyJson()}>Copy document JSON</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => props.onReload()}>Reload</DropdownMenuItem>
-            <Show when={!props.view.is_single}>
-              <DropdownMenuItem onSelect={() => void navigate(`${listHref()}/new`)}>
-                New {props.view.doctype}
-              </DropdownMenuItem>
-            </Show>
-            <DropdownMenuItem disabled={props.view.is_new} onSelect={() => props.onLayout()}>
-              Layout editor
-            </DropdownMenuItem>
-
-            <DropdownMenuSeparator />
-
-            <DropdownMenuItem onSelect={() => props.onToggleSidebar()}>
-              {props.sidebarOpen ? "Hide sidebar" : "Show sidebar"}
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => props.onShortcuts()}>Keyboard shortcuts</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => void navigate(listHref())}>Back to list</DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
-    </header>
-  );
+function formBarState(props: FormTopBarProps, navigate: Navigator): FormBarState {
+  const view = props.view;
+  const primary = primaryAction(view, props);
+  const busy = view.saving || view.loading;
+  return {
+    status: statusOf(view),
+    saving: view.saving,
+    primary:
+      primary === null
+        ? null
+        : { label: primary.label, disabled: busy, run: primary.run },
+    groups: menuGroups(view, props, navigate),
+  };
 }
 
 /** The tab strip's own labels are core-derived; this is only the "more" list. */

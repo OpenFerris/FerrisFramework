@@ -1,70 +1,58 @@
 /**
- * The form's right sidebar.
+ * The form's static right sidebar — the 18rem column beside the fields.
  *
- * Tabs, in the order the Leptos sidebar declares its collaboration surfaces
- * (`sidebar/items.rs`: assignments → attachments → shares → tags), with the two
- * engagement feeds the Desk renders next to the fields — comments and activity
- * — first because they are the reason to open the sidebar on a document.
+ * The layout is the Leptos Desk's (`views/form/sidebar`): a card with the open
+ * document's picture (or initials), title and subtitle, plus its print action;
+ * one row per collaboration surface — Assign, Attachments, Tags, Share — each
+ * with a `+` that opens just that surface; then the provenance footer (who
+ * edited it and who created it, with relative times). Comments and activity are
+ * *not* here: they live below the fields, full width, in `FormEngagement`.
  *
  * Every list is a real endpoint; every mutation is a request with the same
  * shapes `ferris-web/src/api/client` uses:
  *
- *   GET/POST/DELETE /api/engagement/{doctype}/{name}/{comments|assignments|attachments|shares}
- *   GET              /api/activity/{doctype}/{name}
+ *   GET/POST/DELETE /api/engagement/{doctype}/{name}/{assignments|attachments|shares}
  *
- * A `new` document has no name, so every panel except Tags says so instead of
- * offering a write that would 404.
+ * Tags are the document's own `tags` field, written through the ordinary form
+ * command. A `new` document has no name, so every panel except Tags says so
+ * instead of offering a write that would 404.
  */
 
 import { createEffect, createSignal, For, on, Show } from "solid-js";
 
 import { Button } from "@/components/ui/button";
-import { Input, Select, Textarea } from "@/components/ui/input";
-import { Skeleton } from "@/components/ui/skeleton";
-import {
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
-} from "@/components/ui/tabs";
+import { Input, Select } from "@/components/ui/input";
 import { apiGet, apiRequest, errorText } from "@/lib/effects";
 import { fileUrl, uploadFile } from "@/lib/files";
 import { joinTags, relativeAge, splitTags } from "@/lib/form-layout";
-import type { FormView } from "@/types/bridge";
+import type { FormView, JsonValue } from "@/types/bridge";
 
 import {
-  parseActivity,
   parseAssignments,
   parseAttachments,
-  parseComments,
   parseShares,
-  type ActivityEntry,
-  type ActivityKind,
   type Assignment,
   type Attachment,
-  type DocComment,
   type Share,
 } from "./api-types";
+import { FormIcon } from "./FormIcon";
 
 export interface FormSidebarProps {
   view: FormView;
   open: boolean;
+  /** The raw stored document, for the title, image and provenance. */
+  doc: JsonValue;
+  /** `DynMeta.title_field`, when the metadata declared one. */
+  titleField: string | null;
   tagsValue: string;
   tagsReadOnly: boolean;
+  canPrint: boolean;
   onClose: () => void;
+  onPrint: () => void;
   onSetField: (field: string, text: string) => void;
 }
 
-type Tab = "comments" | "activity" | "assignments" | "attachments" | "shares" | "tags";
-
-const TABS: ReadonlyArray<{ value: Tab; label: string }> = [
-  { value: "comments", label: "Comments" },
-  { value: "activity", label: "Activity" },
-  { value: "assignments", label: "Assign" },
-  { value: "attachments", label: "Files" },
-  { value: "shares", label: "Share" },
-  { value: "tags", label: "Tags" },
-];
+type Section = "assign" | "files" | "tags" | "share";
 
 function okOutcome(outcome: Awaited<ReturnType<typeof apiGet>>): boolean {
   return outcome.ok && outcome.status >= 200 && outcome.status < 300;
@@ -75,19 +63,13 @@ function bodyOf(outcome: Awaited<ReturnType<typeof apiGet>>): unknown {
 }
 
 export function FormSidebar(props: FormSidebarProps) {
-  const [active, setActive] = createSignal<Tab>("comments");
   const [loading, setLoading] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
-
-  const [comments, setComments] = createSignal<DocComment[]>([]);
-  const [activity, setActivity] = createSignal<ActivityEntry[]>([]);
   const [assignments, setAssignments] = createSignal<Assignment[]>([]);
   const [attachments, setAttachments] = createSignal<Attachment[]>([]);
   const [shares, setShares] = createSignal<Share[]>([]);
 
-  const [commentDraft, setCommentDraft] = createSignal("");
-  const [replyTo, setReplyTo] = createSignal<string | null>(null);
-  const [replyDraft, setReplyDraft] = createSignal("");
+  const [openSection, setOpenSection] = createSignal<Section | null>(null);
   const [assignUser, setAssignUser] = createSignal("");
   const [shareUser, setShareUser] = createSignal("");
   const [shareLevel, setShareLevel] = createSignal<"read" | "write">("read");
@@ -101,34 +83,81 @@ export function FormSidebar(props: FormSidebarProps) {
 
   const canWrite = () => !props.view.is_new && props.view.name !== "";
 
-  const loadComments = async () => {
-    if (!canWrite()) {
-      setComments([]);
-      return;
-    }
-    const outcome = await apiGet(`${base()}/comments`);
-    if (!okOutcome(outcome)) {
-      setError(errorText(outcome, "Could not load the comments"));
-      return;
-    }
-    setError(null);
-    setComments(parseComments(bodyOf(outcome)));
+  const toggle = (section: Section): void => {
+    setOpenSection((current) => (current === section ? null : section));
   };
 
-  const loadActivity = async () => {
-    if (!canWrite()) {
-      setActivity([]);
-      return;
+  /* ------------------------------------------------------------- document identity */
+
+  const rawText = (key: string): string => {
+    const raw = props.doc;
+    if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+      return "";
     }
-    const outcome = await apiGet(
-      `/api/activity/${encodeURIComponent(props.view.doctype)}/${encodeURIComponent(props.view.name)}`,
-    );
-    if (!okOutcome(outcome)) {
-      setError(errorText(outcome, "Could not load the activity"));
-      return;
+    const value = (raw as Record<string, unknown>)[key];
+    if (typeof value === "string") {
+      return value.trim();
     }
-    setActivity(parseActivity(bodyOf(outcome)));
+    if (typeof value === "number") {
+      return String(value);
+    }
+    return "";
   };
+
+  const fieldText = (fieldname: string): string => {
+    const field = props.view.fields.find((candidate) => candidate.fieldname === fieldname);
+    return field === undefined ? "" : field.value.text.trim();
+  };
+
+  const title = (): string => {
+    const declared = props.titleField;
+    if (declared !== null && declared !== "" && declared !== "name") {
+      const value = fieldText(declared) || rawText(declared);
+      if (value !== "") {
+        return value;
+      }
+    }
+    // The shared heuristic (`ferris_web_shared::meta::doc_label`): a document
+    // with a human name is shown by it, never by an opaque id.
+    for (const key of [
+      "full_name",
+      "display_name",
+      "email",
+      "subject",
+      "project_name",
+      "title",
+      "task",
+      "short_text",
+      "label",
+      "description",
+    ]) {
+      const value = fieldText(key) || rawText(key);
+      if (value !== "") {
+        return value;
+      }
+    }
+    return rawText("name") || props.view.title || props.view.doctype;
+  };
+
+  const subtitle = (): string => {
+    if (props.view.doctype.toLowerCase() === "user") {
+      return fieldText("email") || rawText("email");
+    }
+    const name = rawText("name") || props.view.name;
+    return name === title() ? "" : name;
+  };
+
+  const image = (): string => {
+    for (const key of ["image", "user_image", "photo"]) {
+      const value = rawText(key);
+      if (value !== "") {
+        return value;
+      }
+    }
+    return "";
+  };
+
+  /* ------------------------------------------------------------- collaboration data */
 
   const loadCollaboration = async () => {
     if (!canWrite()) {
@@ -137,6 +166,7 @@ export function FormSidebar(props: FormSidebarProps) {
       setShares([]);
       return;
     }
+    setLoading(true);
     const [assign, files, grants] = await Promise.all([
       apiGet(`${base()}/assignments`),
       apiGet(`${base()}/attachments`),
@@ -154,13 +184,9 @@ export function FormSidebar(props: FormSidebarProps) {
     if (!okOutcome(assign) || !okOutcome(files) || !okOutcome(grants)) {
       const first = !okOutcome(assign) ? assign : !okOutcome(files) ? files : grants;
       setError(errorText(first, "Could not load the document's collaboration panel"));
+    } else {
+      setError(null);
     }
-  };
-
-  const reloadAll = async () => {
-    setLoading(true);
-    setError(null);
-    await Promise.all([loadComments(), loadActivity(), loadCollaboration()]);
     setLoading(false);
   };
 
@@ -168,35 +194,12 @@ export function FormSidebar(props: FormSidebarProps) {
     on(
       () => [props.view.doctype, props.view.name, props.view.is_new] as const,
       () => {
-        void reloadAll();
+        void loadCollaboration();
       },
     ),
   );
 
-  /* ---------------------------------------------------------------- comments */
-
-  const postComment = async (body: string, parent: string | null) => {
-    if (body.trim() === "" || !canWrite()) {
-      return;
-    }
-    const outcome = await apiRequest({
-      method: "POST",
-      path: `${base()}/comments`,
-      body: { body, parent },
-    });
-    if (!okOutcome(outcome)) {
-      setError(errorText(outcome, "Could not post the comment"));
-      return;
-    }
-    if (parent === null) {
-      setCommentDraft("");
-    } else {
-      setReplyDraft("");
-    }
-    await Promise.all([loadComments(), loadActivity()]);
-  };
-
-  /* ------------------------------------------------------------- assignments */
+  /* ------------------------------------------------------------------ assignments */
 
   const addAssignment = async () => {
     const user = assignUser().trim();
@@ -213,6 +216,7 @@ export function FormSidebar(props: FormSidebarProps) {
       return;
     }
     setAssignUser("");
+    setOpenSection(null);
     await loadCollaboration();
   };
 
@@ -229,7 +233,7 @@ export function FormSidebar(props: FormSidebarProps) {
     setAssignments((current) => current.filter((entry) => entry.assigned_to !== user));
   };
 
-  /* ------------------------------------------------------------- attachments */
+  /* ------------------------------------------------------------------ attachments */
 
   const registerAttachment = async (name: string, href: string, size: number) => {
     const outcome = await apiRequest({
@@ -273,7 +277,7 @@ export function FormSidebar(props: FormSidebarProps) {
     setAttachments((current) => current.filter((entry) => entry.id !== id));
   };
 
-  /* ------------------------------------------------------------------ shares */
+  /* ----------------------------------------------------------------------- shares */
 
   const addShare = async () => {
     const user = shareUser().trim();
@@ -290,6 +294,7 @@ export function FormSidebar(props: FormSidebarProps) {
       return;
     }
     setShareUser("");
+    setOpenSection(null);
     await loadCollaboration();
   };
 
@@ -306,7 +311,7 @@ export function FormSidebar(props: FormSidebarProps) {
     setShares((current) => current.filter((entry) => entry.user !== user));
   };
 
-  /* -------------------------------------------------------------------- tags */
+  /* ------------------------------------------------------------------------- tags */
 
   const tags = () => splitTags(props.tagsValue);
 
@@ -327,194 +332,375 @@ export function FormSidebar(props: FormSidebarProps) {
     );
   };
 
-  /* ------------------------------------------------------------------- view */
+  /* ------------------------------------------------------------------------- view */
 
   return (
     <aside
-      class={`min-w-0 flex-col gap-3 rounded-xl border bg-card p-3 text-card-foreground${
-        props.open ? " flex" : " hidden"
-      } lg:w-72 lg:shrink-0`}
+      class={`${props.open ? "flex" : "hidden"} w-full min-w-0 shrink-0 flex-col gap-4`}
       aria-label="Document sidebar"
       aria-busy={loading()}
       data-name="FormSidebar"
     >
+      <div class="flex flex-col gap-3">
+        <div class="flex items-start justify-between gap-2">
+          <Show
+            when={image() !== ""}
+            fallback={
+              <span
+                class="flex size-14 shrink-0 items-center justify-center rounded-xl bg-muted text-lg font-medium text-muted-foreground select-none"
+                aria-hidden="true"
+              >
+                {initials(title())}
+              </span>
+            }
+          >
+            <img
+              src={image()}
+              alt=""
+              class="size-14 shrink-0 rounded-xl bg-muted object-cover"
+            />
+          </Show>
+          <div class="flex items-center gap-0.5">
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Print"
+              title="Print"
+              disabled={props.view.is_new || props.view.name === "" || !props.canPrint}
+              onClick={() => props.onPrint()}
+            >
+              <FormIcon name="printer" class="size-4" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              class="lg:hidden"
+              aria-label="Close sidebar"
+              onClick={() => props.onClose()}
+            >
+              <FormIcon name="x" class="size-4" />
+            </Button>
+          </div>
+        </div>
+
+        <div class="flex min-w-0 flex-col gap-0.5">
+          <p class="truncate text-base font-semibold text-foreground" title={title()}>
+            {title()}
+          </p>
+          <Show when={subtitle() !== ""}>
+            <p class="truncate text-sm text-muted-foreground">{subtitle()}</p>
+          </Show>
+        </div>
+      </div>
+
+      <div class="h-px w-full shrink-0 bg-border" role="presentation" />
+
       <Show when={loading()}>
         <p class="sr-only" role="status">
           Loading the document's collaboration panel…
         </p>
       </Show>
-      <div class="flex items-center justify-between gap-2">
-        <div class="min-w-0">
-          <p class="truncate text-sm font-semibold">
-            {props.view.title || props.view.doctype}
-          </p>
-          <p class="truncate text-xs text-muted-foreground">
-            {props.view.name === "" ? "Not saved yet" : props.view.name}
-          </p>
-        </div>
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          class="lg:hidden"
-          aria-label="Close sidebar"
-          onClick={() => props.onClose()}
-        >
-          <span aria-hidden="true">×</span>
-        </Button>
-      </div>
-
-      <Show when={!canWrite()}>
-        <p class="rounded-md border border-dashed bg-muted/40 px-2 py-1.5 text-xs text-muted-foreground">
-          Save the document to comment, assign, attach or share it. Tags can be set before
-          saving.
-        </p>
-      </Show>
 
       <Show when={error()}>
         {(message) => (
-          <p class="rounded-md border border-destructive/40 bg-destructive/10 px-2 py-1.5 text-xs text-destructive" role="alert">
+          <div
+            class="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+            role="alert"
+          >
             {message()}
-          </p>
+          </div>
         )}
       </Show>
 
-      <Tabs value={active()} onValueChange={(value) => setActive(value as Tab)} id="form-sidebar">
-        <TabsList variant="line" class="w-full max-w-full overflow-x-auto">
-          <For each={TABS}>
-            {(tab) => (
-              <TabsTrigger value={tab.value} class="text-xs">
-                {tab.label}
-              </TabsTrigger>
-            )}
-          </For>
-        </TabsList>
+      {/* ---- Assign ---- */}
+      <section class="flex flex-col gap-2">
+        <SidebarRow
+          icon="user-plus"
+          label="Assign"
+          ariaLabel="Assign a user"
+          onAdd={() => toggle("assign")}
+        />
+        <Show when={assignments().length > 0}>
+          <ul class="flex flex-col gap-1.5">
+            <For each={assignments()}>
+              {(entry) => (
+                <li class="flex items-center justify-between gap-2 text-sm">
+                  <span class="min-w-0 truncate">{entry.assigned_to}</span>
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label={`Remove assignment for ${entry.assigned_to}`}
+                    disabled={!canWrite()}
+                    onClick={() => void removeAssignment(entry.assigned_to)}
+                  >
+                    <FormIcon name="x" class="size-3.5" />
+                  </Button>
+                </li>
+              )}
+            </For>
+          </ul>
+        </Show>
+        <Show when={openSection() === "assign"}>
+          <div class="flex items-center gap-2">
+            <Input
+              type="text"
+              value={assignUser()}
+              disabled={!canWrite()}
+              placeholder="user@example.com"
+              aria-label="Assign a user"
+              onInput={(event) => setAssignUser(event.currentTarget.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  void addAssignment();
+                }
+              }}
+            />
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={!canWrite() || assignUser().trim() === ""}
+              onClick={() => void addAssignment()}
+            >
+              Assign
+            </Button>
+          </div>
+        </Show>
+      </section>
 
-        <TabsContent value="comments">
-          <CommentsPanel
-            comments={comments()}
-            loading={loading()}
-            disabled={!canWrite()}
-            draft={commentDraft()}
-            replyTo={replyTo()}
-            replyDraft={replyDraft()}
-            onDraft={setCommentDraft}
-            onReplyTo={setReplyTo}
-            onReplyDraft={setReplyDraft}
-            onPost={(body) => void postComment(body, null)}
-            onReply={(parent, body) => {
-              void postComment(body, parent);
-              setReplyTo(null);
-              setReplyDraft("");
-            }}
-          />
-        </TabsContent>
-
-        <TabsContent value="activity">
-          <ActivityPanel entries={activity()} loading={loading()} />
-        </TabsContent>
-
-        <TabsContent value="assignments">
-          <AssignmentsPanel
-            entries={assignments()}
-            loading={loading()}
-            disabled={!canWrite()}
-            user={assignUser()}
-            onUser={setAssignUser}
-            onAdd={() => void addAssignment()}
-            onRemove={(user) => void removeAssignment(user)}
-          />
-        </TabsContent>
-
-        <TabsContent value="attachments">
-          <AttachmentsPanel
-            entries={attachments()}
-            loading={loading()}
-            disabled={!canWrite()}
-            busy={uploadBusy()}
-            url={attachmentUrl()}
-            onUrl={setAttachmentUrl}
-            onPick={() => filePicker?.click()}
-            onAddUrl={() => {
-              const value = attachmentUrl().trim();
-              if (value === "") {
-                return;
-              }
-              const name = value.split("/").pop() ?? "attachment";
-              void registerAttachment(name, value, 0);
-              setAttachmentUrl("");
-            }}
-            onRemove={(id) => void removeAttachment(id)}
-          />
-        </TabsContent>
-
-        <TabsContent value="shares">
-          <SharesPanel
-            entries={shares()}
-            loading={loading()}
-            disabled={!canWrite()}
-            user={shareUser()}
-            level={shareLevel()}
-            onUser={setShareUser}
-            onLevel={setShareLevel}
-            onAdd={() => void addShare()}
-            onRemove={(user) => void removeShare(user)}
-          />
-        </TabsContent>
-
-        <TabsContent value="tags">
+      {/* ---- Attachments ---- */}
+      <section class="flex flex-col gap-2">
+        <SidebarRow
+          icon="paperclip"
+          label="Attachments"
+          ariaLabel="Attach a file"
+          onAdd={() => toggle("files")}
+        />
+        <Show when={attachments().length > 0}>
+          <ul class="flex flex-col gap-1.5">
+            <For each={attachments()}>
+              {(entry) => (
+                <li class="flex items-center justify-between gap-2 text-sm">
+                  <a
+                    href={entry.file_url}
+                    target="_blank"
+                    rel="noreferrer noopener"
+                    class="min-w-0 truncate text-primary underline-offset-2 hover:underline"
+                  >
+                    {entry.file_name}
+                  </a>
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label={`Remove ${entry.file_name}`}
+                    disabled={!canWrite()}
+                    onClick={() => void removeAttachment(entry.id)}
+                  >
+                    <FormIcon name="x" class="size-3.5" />
+                  </Button>
+                </li>
+              )}
+            </For>
+          </ul>
+        </Show>
+        <Show when={openSection() === "files"}>
           <div class="flex flex-col gap-2">
-            <p class="text-xs text-muted-foreground">
-              Tags are the document's own field; saving the form persists them.
-            </p>
-            <div class="flex flex-wrap gap-1">
-              <For each={tags()}>
-                {(tag) => (
-                  <span class="inline-flex max-w-full min-w-0 items-center gap-1 rounded-md border bg-secondary px-2 py-0.5 text-xs text-secondary-foreground">
-                    <span class="truncate">{tag}</span>
-                    <Show when={!props.tagsReadOnly}>
-                      <button
-                        type="button"
-                        class="shrink-0 text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                        aria-label={`Remove tag ${tag}`}
-                        onClick={() => removeTag(tag)}
-                      >
-                        <span aria-hidden="true">×</span>
-                      </button>
-                    </Show>
-                  </span>
-                )}
-              </For>
-              <Show when={tags().length === 0}>
-                <span class="text-xs text-muted-foreground">No tags</span>
-              </Show>
+            <div class="flex flex-wrap items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={!canWrite() || uploadBusy()}
+                onClick={() => filePicker?.click()}
+              >
+                {uploadBusy() ? "Uploading…" : "Upload file"}
+              </Button>
             </div>
             <div class="flex items-center gap-2">
               <Input
-                type="text"
-                value={tagDraft()}
-                disabled={props.tagsReadOnly}
-                placeholder="New tag"
-                aria-label="New tag"
-                onInput={(event) => setTagDraft(event.currentTarget.value)}
+                type="url"
+                value={attachmentUrl()}
+                disabled={!canWrite()}
+                placeholder="Attach by URL"
+                aria-label="Attach by URL"
+                onInput={(event) => setAttachmentUrl(event.currentTarget.value)}
                 onKeyDown={(event) => {
                   if (event.key === "Enter") {
                     event.preventDefault();
-                    addTag();
+                    const value = attachmentUrl().trim();
+                    if (value !== "") {
+                      const name = value.split("/").pop() ?? "attachment";
+                      void registerAttachment(name, value, 0);
+                      setAttachmentUrl("");
+                    }
                   }
                 }}
               />
               <Button
                 variant="outline"
                 size="sm"
-                disabled={props.tagsReadOnly || tagDraft().trim() === ""}
-                onClick={addTag}
+                disabled={!canWrite() || attachmentUrl().trim() === ""}
+                onClick={() => {
+                  const value = attachmentUrl().trim();
+                  if (value !== "") {
+                    const name = value.split("/").pop() ?? "attachment";
+                    void registerAttachment(name, value, 0);
+                    setAttachmentUrl("");
+                  }
+                }}
               >
-                Add
+                Attach
               </Button>
             </div>
           </div>
-        </TabsContent>
-      </Tabs>
+        </Show>
+      </section>
+
+      {/* ---- Tags ---- */}
+      <section class="flex flex-col gap-2">
+        <SidebarRow
+          icon="tag"
+          label="Tags"
+          ariaLabel="Add a tag"
+          onAdd={() => toggle("tags")}
+        />
+        <Show when={tags().length > 0}>
+          <div class="flex flex-wrap gap-1">
+            <For each={tags()}>
+              {(tag) => (
+                <span class="inline-flex max-w-full min-w-0 items-center gap-1 rounded-md border bg-secondary px-2 py-0.5 text-xs text-secondary-foreground">
+                  <span class="truncate">{tag}</span>
+                  <Show when={!props.tagsReadOnly}>
+                    <button
+                      type="button"
+                      class="shrink-0 text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                      aria-label={`Remove tag ${tag}`}
+                      onClick={() => removeTag(tag)}
+                    >
+                      <FormIcon name="x" class="size-3" />
+                    </button>
+                  </Show>
+                </span>
+              )}
+            </For>
+          </div>
+        </Show>
+        <Show when={openSection() === "tags"}>
+          <div class="flex items-center gap-2">
+            <Input
+              type="text"
+              value={tagDraft()}
+              disabled={props.tagsReadOnly}
+              placeholder="New tag"
+              aria-label="New tag"
+              onInput={(event) => setTagDraft(event.currentTarget.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  addTag();
+                }
+              }}
+            />
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={props.tagsReadOnly || tagDraft().trim() === ""}
+              onClick={addTag}
+            >
+              Add
+            </Button>
+          </div>
+        </Show>
+      </section>
+
+      {/* ---- Share ---- */}
+      <section class="flex flex-col gap-2">
+        <SidebarRow
+          icon="share-2"
+          label="Share"
+          ariaLabel="Share with a user"
+          onAdd={() => toggle("share")}
+        />
+        <Show when={shares().length > 0}>
+          <ul class="flex flex-col gap-1.5">
+            <For each={shares()}>
+              {(entry) => (
+                <li class="flex items-center justify-between gap-2 text-sm">
+                  <span class="min-w-0 truncate">{entry.user}</span>
+                  <span class="shrink-0 text-xs text-muted-foreground">
+                    {entry.write ? "Can edit" : entry.read ? "Can view" : "—"}
+                  </span>
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label={`Remove share for ${entry.user}`}
+                    disabled={!canWrite()}
+                    onClick={() => void removeShare(entry.user)}
+                  >
+                    <FormIcon name="x" class="size-3.5" />
+                  </Button>
+                </li>
+              )}
+            </For>
+          </ul>
+        </Show>
+        <Show when={openSection() === "share"}>
+          <div class="flex items-center gap-2">
+            <div class="w-28 shrink-0">
+              <Select
+                value={shareLevel()}
+                disabled={!canWrite()}
+                aria-label="Share permission"
+                onChange={(event) =>
+                  setShareLevel(event.currentTarget.value === "write" ? "write" : "read")
+                }
+              >
+                <option value="read">Can view</option>
+                <option value="write">Can edit</option>
+              </Select>
+            </div>
+            <Input
+              type="text"
+              value={shareUser()}
+              disabled={!canWrite()}
+              placeholder="user@example.com"
+              aria-label="Share with a user"
+              onInput={(event) => setShareUser(event.currentTarget.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  void addShare();
+                }
+              }}
+            />
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={!canWrite() || shareUser().trim() === ""}
+              onClick={() => void addShare()}
+            >
+              Share
+            </Button>
+          </div>
+        </Show>
+      </section>
+
+      <div class="h-px w-full shrink-0 bg-border" role="presentation" />
+
+      {/* ---- Provenance ---- */}
+      <section class="flex flex-col gap-3" aria-label="Document provenance">
+        <ProvenanceLine
+          icon="pencil"
+          label="Last edited by"
+          who={editedBy(props.doc)}
+          at={stampOf(props.doc, "modified")}
+        />
+        <ProvenanceLine
+          icon="user-round"
+          label="Created by"
+          who={stampOf(props.doc, "owner")}
+          at={stampOf(props.doc, "creation")}
+        />
+      </section>
 
       <input
         ref={(node) => (filePicker = node)}
@@ -531,411 +717,109 @@ export function FormSidebar(props: FormSidebarProps) {
 }
 
 /* -------------------------------------------------------------------------- */
-/* Panels                                                                     */
+/* Rows and provenance                                                        */
 /* -------------------------------------------------------------------------- */
 
-interface CommentsProps {
-  comments: DocComment[];
-  loading: boolean;
-  disabled: boolean;
-  draft: string;
-  replyTo: string | null;
-  replyDraft: string;
-  onDraft: (value: string) => void;
-  onReplyTo: (id: string | null) => void;
-  onReplyDraft: (value: string) => void;
-  onPost: (body: string) => void;
-  onReply: (parent: string, body: string) => void;
-}
-
-function CommentsPanel(props: CommentsProps) {
-  const roots = () => props.comments.filter((comment) => comment.parent === null || comment.parent === "");
-  const replies = (parent: string) =>
-    props.comments.filter((comment) => comment.parent === parent);
-
-  return (
-    <div class="flex flex-col gap-3">
-      <Show when={props.loading}>
-        <Skeleton class="h-16 w-full" />
-      </Show>
-      <Show when={!props.loading && roots().length === 0}>
-        <p class="rounded-lg border border-dashed px-3 py-4 text-center text-xs text-muted-foreground">
-          No comments yet.
-        </p>
-      </Show>
-      <For each={roots()}>
-        {(comment) => (
-          <div class="flex flex-col gap-2">
-            <article class="rounded-lg bg-muted/40 px-3 py-2">
-              <p class="flex flex-wrap items-baseline gap-x-2 text-xs text-muted-foreground">
-                <span class="font-medium text-foreground">{comment.commented_by || "Someone"}</span>
-                <span title={comment.created_at}>
-                  {relativeAge(comment.created_at, Date.now())} ago
-                </span>
-              </p>
-              <p class="mt-1 text-sm whitespace-pre-wrap break-words">{comment.body}</p>
-              <Show when={!props.disabled}>
-                <button
-                  type="button"
-                  class="mt-1 text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
-                  onClick={() => props.onReplyTo(comment.id)}
-                >
-                  Reply
-                </button>
-              </Show>
-            </article>
-            <For each={replies(comment.id)}>
-              {(reply) => (
-                <article class="ms-6 rounded-lg border bg-card px-3 py-2">
-                  <p class="flex flex-wrap items-baseline gap-x-2 text-xs text-muted-foreground">
-                    <span class="font-medium text-foreground">{reply.commented_by || "Someone"}</span>
-                    <span title={reply.created_at}>
-                      {relativeAge(reply.created_at, Date.now())} ago
-                    </span>
-                  </p>
-                  <p class="mt-1 text-sm whitespace-pre-wrap break-words">{reply.body}</p>
-                </article>
-              )}
-            </For>
-            <Show when={props.replyTo === comment.id}>
-              <div class="ms-6 flex flex-col gap-2 rounded-lg border bg-card p-2">
-                <Textarea
-                  rows={2}
-                  value={props.replyDraft}
-                  placeholder="Reply…"
-                  aria-label="Reply"
-                  onInput={(event) => props.onReplyDraft(event.currentTarget.value)}
-                />
-                <div class="flex justify-end gap-2">
-                  <Button variant="ghost" size="sm" onClick={() => props.onReplyTo(null)}>
-                    Cancel
-                  </Button>
-                  <Button
-                    variant="default"
-                    size="sm"
-                    disabled={props.replyDraft.trim() === ""}
-                    onClick={() => props.onReply(comment.id, props.replyDraft)}
-                  >
-                    Reply
-                  </Button>
-                </div>
-              </div>
-            </Show>
-          </div>
-        )}
-      </For>
-
-      <div class="flex flex-col gap-2 rounded-lg border bg-card p-2">
-        <Textarea
-          rows={2}
-          value={props.draft}
-          placeholder={props.disabled ? "Save the document to comment" : "Write a comment…"}
-          aria-label="New comment"
-          disabled={props.disabled}
-          onInput={(event) => props.onDraft(event.currentTarget.value)}
-        />
-        <div class="flex justify-end">
-          <Button
-            variant="default"
-            size="sm"
-            disabled={props.disabled || props.draft.trim() === ""}
-            onClick={() => props.onPost(props.draft)}
-          >
-            Comment
-          </Button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-const KIND_LABELS: Record<ActivityKind, string> = {
-  create: "created the document",
-  update: "updated",
-  submit: "submitted the document",
-  cancel: "cancelled the document",
-  amend: "amended the document",
-  delete: "deleted the document",
-  comment: "commented",
-  reply: "replied",
-  like: "liked the document",
-};
-
-function ActivityPanel(props: { entries: ActivityEntry[]; loading: boolean }) {
-  const ordered = () => [...props.entries].reverse();
-  return (
-    <div class="flex flex-col gap-3">
-      <Show when={props.loading}>
-        <Skeleton class="h-16 w-full" />
-      </Show>
-      <Show when={!props.loading && ordered().length === 0}>
-        <p class="rounded-lg border border-dashed px-3 py-4 text-center text-xs text-muted-foreground">
-          No activity yet.
-        </p>
-      </Show>
-      <ol class="flex flex-col gap-3">
-        <For each={ordered()}>
-          {(entry) => (
-            <li class="flex flex-col gap-1 border-s ps-3">
-              <p class="flex flex-wrap items-baseline gap-x-1.5 text-sm">
-                <span class="font-medium">{entry.actor || "Someone"}</span>
-                <span class="text-muted-foreground">{KIND_LABELS[entry.kind]}</span>
-                <span class="ms-auto text-xs whitespace-nowrap text-muted-foreground" title={entry.at}>
-                  {relativeAge(entry.at, Date.now())} ago
-                </span>
-              </p>
-              <Show when={entry.fields.length > 0}>
-                <div class="flex flex-wrap gap-1">
-                  <For each={entry.fields}>
-                    {(field) => (
-                      <span class="rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
-                        {field}
-                      </span>
-                    )}
-                  </For>
-                </div>
-              </Show>
-              <Show when={entry.detail !== null && entry.detail?.trim() !== ""}>
-                <p class="rounded-md bg-muted/40 px-2 py-1 text-xs break-words text-muted-foreground">
-                  {entry.detail}
-                </p>
-              </Show>
-            </li>
-          )}
-        </For>
-      </ol>
-    </div>
-  );
-}
-
-interface AssignmentsProps {
-  entries: Assignment[];
-  loading: boolean;
-  disabled: boolean;
-  user: string;
-  onUser: (value: string) => void;
+function SidebarRow(props: {
+  icon: string;
+  label: string;
+  ariaLabel: string;
   onAdd: () => void;
-  onRemove: (user: string) => void;
+}) {
+  return (
+    <div class="flex items-center justify-between gap-2">
+      <span class="flex items-center gap-2 text-sm font-medium text-foreground">
+        <FormIcon name={props.icon} class="size-4 text-muted-foreground" />
+        {props.label}
+      </span>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        class="size-7 text-muted-foreground hover:text-foreground"
+        aria-label={props.ariaLabel}
+        title={props.ariaLabel}
+        onClick={() => props.onAdd()}
+      >
+        <FormIcon name="plus" class="size-4" />
+      </Button>
+    </div>
+  );
 }
 
-function AssignmentsPanel(props: AssignmentsProps) {
+function ProvenanceLine(props: {
+  icon: string;
+  label: string;
+  who: string;
+  at: string;
+}) {
+  const age = (): string => {
+    if (props.at.trim() === "") {
+      return "";
+    }
+    const stamp = Date.parse(props.at);
+    if (!Number.isFinite(stamp)) {
+      return "";
+    }
+    if (Date.now() - stamp < 60_000) {
+      return "now";
+    }
+    return `${relativeAge(props.at, Date.now())} ago`;
+  };
   return (
-    <div class="flex flex-col gap-2">
-      <Show when={props.loading}>
-        <Skeleton class="h-10 w-full" />
-      </Show>
-      <Show when={!props.loading && props.entries.length === 0}>
-        <p class="text-xs text-muted-foreground">Nobody is assigned yet.</p>
-      </Show>
-      <ul class="flex flex-col gap-1.5">
-        <For each={props.entries}>
-          {(entry) => (
-            <li class="flex items-center justify-between gap-2 text-sm">
-              <span class="min-w-0 truncate">{entry.assigned_to}</span>
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label={`Remove assignment for ${entry.assigned_to}`}
-                disabled={props.disabled}
-                onClick={() => props.onRemove(entry.assigned_to)}
-              >
-                <span aria-hidden="true">×</span>
-              </Button>
-            </li>
-          )}
-        </For>
-      </ul>
-      <div class="flex items-center gap-2">
-        <Input
-          type="text"
-          value={props.user}
-          disabled={props.disabled}
-          placeholder="user@example.com"
-          aria-label="Assign a user"
-          onInput={(event) => props.onUser(event.currentTarget.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              event.preventDefault();
-              props.onAdd();
-            }
-          }}
-        />
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={props.disabled || props.user.trim() === ""}
-          onClick={() => props.onAdd()}
-        >
-          Assign
-        </Button>
+    <div class="flex items-start gap-2">
+      <FormIcon name={props.icon} class="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+      <div class="flex min-w-0 flex-col gap-0.5">
+        <p class="text-sm leading-5 text-muted-foreground">
+          {props.label}{" "}
+          <span class="font-medium text-foreground">{props.who.trim() === "" ? "—" : props.who}</span>
+        </p>
+        <p class="text-xs text-muted-foreground" title={props.at}>
+          {age()}
+        </p>
       </div>
     </div>
   );
 }
 
-interface AttachmentsProps {
-  entries: Attachment[];
-  loading: boolean;
-  disabled: boolean;
-  busy: boolean;
-  url: string;
-  onUrl: (value: string) => void;
-  onPick: () => void;
-  onAddUrl: () => void;
-  onRemove: (id: string) => void;
+/* -------------------------------------------------------------------------- */
+/* Pure helpers (mirrors of `sidebar/helpers.rs`)                             */
+/* -------------------------------------------------------------------------- */
+
+function readDoc(doc: JsonValue, key: string): string {
+  if (doc === null || typeof doc !== "object" || Array.isArray(doc)) {
+    return "";
+  }
+  const value = (doc as Record<string, unknown>)[key];
+  if (typeof value === "string") {
+    return value.trim();
+  }
+  if (typeof value === "number") {
+    return String(value);
+  }
+  return "";
 }
 
-function AttachmentsPanel(props: AttachmentsProps) {
-  return (
-    <div class="flex flex-col gap-2">
-      <Show when={props.loading}>
-        <Skeleton class="h-10 w-full" />
-      </Show>
-      <Show when={!props.loading && props.entries.length === 0}>
-        <p class="text-xs text-muted-foreground">No files attached.</p>
-      </Show>
-      <ul class="flex flex-col gap-1.5">
-        <For each={props.entries}>
-          {(entry) => (
-            <li class="flex items-center justify-between gap-2 text-sm">
-              <a
-                href={entry.file_url}
-                target="_blank"
-                rel="noreferrer noopener"
-                class="min-w-0 truncate text-primary underline-offset-2 hover:underline"
-              >
-                {entry.file_name}
-              </a>
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label={`Remove ${entry.file_name}`}
-                disabled={props.disabled}
-                onClick={() => props.onRemove(entry.id)}
-              >
-                <span aria-hidden="true">×</span>
-              </Button>
-            </li>
-          )}
-        </For>
-      </ul>
-      <div class="flex flex-wrap items-center gap-2">
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={props.disabled || props.busy}
-          onClick={() => props.onPick()}
-        >
-          {props.busy ? "Uploading…" : "Upload file"}
-        </Button>
-      </div>
-      <div class="flex items-center gap-2">
-        <Input
-          type="url"
-          value={props.url}
-          disabled={props.disabled}
-          placeholder="Attach by URL"
-          aria-label="Attach by URL"
-          onInput={(event) => props.onUrl(event.currentTarget.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              event.preventDefault();
-              props.onAddUrl();
-            }
-          }}
-        />
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={props.disabled || props.url.trim() === ""}
-          onClick={() => props.onAddUrl()}
-        >
-          Attach
-        </Button>
-      </div>
-    </div>
-  );
+function editedBy(doc: JsonValue): string {
+  const modified = readDoc(doc, "modified_by");
+  return modified === "" || modified === "—" ? readDoc(doc, "owner") : modified;
 }
 
-interface SharesProps {
-  entries: Share[];
-  loading: boolean;
-  disabled: boolean;
-  user: string;
-  level: "read" | "write";
-  onUser: (value: string) => void;
-  onLevel: (value: "read" | "write") => void;
-  onAdd: () => void;
-  onRemove: (user: string) => void;
+function stampOf(doc: JsonValue, key: string): string {
+  return readDoc(doc, key);
 }
 
-function SharesPanel(props: SharesProps) {
-  return (
-    <div class="flex flex-col gap-2">
-      <Show when={props.loading}>
-        <Skeleton class="h-10 w-full" />
-      </Show>
-      <Show when={!props.loading && props.entries.length === 0}>
-        <p class="text-xs text-muted-foreground">This document is not shared.</p>
-      </Show>
-      <ul class="flex flex-col gap-1.5">
-        <For each={props.entries}>
-          {(entry) => (
-            <li class="flex items-center justify-between gap-2 text-sm">
-              <span class="min-w-0 truncate">{entry.user}</span>
-              <span class="shrink-0 text-xs text-muted-foreground">
-                {entry.write ? "Can edit" : entry.read ? "Can view" : "—"}
-              </span>
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label={`Remove share for ${entry.user}`}
-                disabled={props.disabled}
-                onClick={() => props.onRemove(entry.user)}
-              >
-                <span aria-hidden="true">×</span>
-              </Button>
-            </li>
-          )}
-        </For>
-      </ul>
-      <div class="flex items-center gap-2">
-        <div class="w-28 shrink-0">
-          <Select
-            value={props.level}
-            disabled={props.disabled}
-            aria-label="Share permission"
-            onChange={(event) =>
-              props.onLevel(event.currentTarget.value === "write" ? "write" : "read")
-            }
-          >
-            <option value="read">Can view</option>
-            <option value="write">Can edit</option>
-          </Select>
-        </div>
-        <Input
-          type="text"
-          value={props.user}
-          disabled={props.disabled}
-          placeholder="user@example.com"
-          aria-label="Share with a user"
-          onInput={(event) => props.onUser(event.currentTarget.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              event.preventDefault();
-              props.onAdd();
-            }
-          }}
-        />
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={props.disabled || props.user.trim() === ""}
-          onClick={() => props.onAdd()}
-        >
-          Share
-        </Button>
-      </div>
-    </div>
-  );
+/** The Desk's initials rule (`users::initials`): at most two parts, uppercased. */
+function initials(label: string): string {
+  const stem = label.split("@")[0] ?? label;
+  let out = "";
+  for (const part of stem.split(/[._\- ]/)) {
+    const first = part.charAt(0);
+    if (first !== "") {
+      out += first.toUpperCase();
+    }
+    if (out.length >= 2) {
+      break;
+    }
+  }
+  return out === "" ? "?" : out;
 }

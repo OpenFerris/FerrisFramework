@@ -33,11 +33,7 @@ function cellValue(row: JsonValue, fieldname: string): JsonValue {
 }
 
 function cellText(column: ReportColumn, value: JsonValue): string {
-  if (typeof value === "boolean") {
-    return value
-      ? tOr("components.list.filter.yes", "Yes")
-      : tOr("components.list.filter.no", "No");
-  }
+  // `displayValue` is the Desk's single rule for a boolean cell (`Sí`/`No`).
   return displayValue(column.fieldtype, value);
 }
 

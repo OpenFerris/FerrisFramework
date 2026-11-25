@@ -164,7 +164,7 @@ export function ListTable(props: ListTableProps) {
   );
 
   return (
-    <div class="flex min-w-0 flex-col gap-2">
+    <div class="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-2">
       <Table
         aria-label={tOr("components.list.table.label", "{doctype} documents", [
           ["doctype", props.doctype],
@@ -275,27 +275,6 @@ export function ListTable(props: ListTableProps) {
           </Show>
         </TableViewport>
 
-        <TableFooter>
-          <span>
-            {tOr("components.list.table.shown_of", "{shown} of {total}", [
-              ["shown", String(props.view.rows.length)],
-              ["total", String(props.view.total)],
-            ])}{" "}
-            {tOr("components.list.table.loaded", "loaded")}
-          </span>
-          <Show when={props.view.has_more}>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={props.view.loading_more}
-              onClick={props.onLoadMore}
-            >
-              {props.view.loading_more
-                ? tOr("components.list.table.loading_more", "Loading more…")
-                : tOr("components.list.table.load_more", "Load more")}
-            </Button>
-          </Show>
-        </TableFooter>
       </Table>
 
       <Show when={props.view.rows.length === 0 && !props.view.loading && props.view.error === null}>

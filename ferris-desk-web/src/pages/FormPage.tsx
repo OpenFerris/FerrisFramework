@@ -45,6 +45,7 @@ import {
   RenameDialog,
   ShortcutsDialog,
 } from "@/components/form/FormDialogs";
+import { FormEngagement } from "@/components/form/FormEngagement";
 import { FormField } from "@/components/form/FormField";
 import { FormSidebar } from "@/components/form/FormSidebar";
 import { FormTopBar } from "@/components/form/FormTopBar";
@@ -53,6 +54,7 @@ import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { readMobilePrefs } from "@/app/mobile";
 import {
   apiGet,
   apiRequest,
@@ -105,7 +107,14 @@ export default function FormPage() {
   const [failure, setFailure] = createSignal<string | null>(null);
   const [missing, setMissing] = createSignal<WasmFailure | null>(null);
   const [activeTab, setActiveTab] = createSignal<string | null>(null);
-  const [sidebarOpen, setSidebarOpen] = createSignal(isDesktop());
+  // Desktop always shows the 18rem column; a phone only when the device asked
+  // for it (Ajustes → Móvil), the same `use_mobile_prefs` rule as the Desk.
+  const [sidebarOpen, setSidebarOpen] = createSignal(
+    isDesktop() || readMobilePrefs().form_sidebar,
+  );
+  // `DynMeta.title_field`, for the sidebar's document card. The field value is
+  // read live from `FormView.fields`, so the card follows an edit.
+  const [titleField, setTitleField] = createSignal<string | null>(null);
   const [childMeta, setChildMeta] = createSignal<Record<string, unknown | null>>({});
   const [deleteOpen, setDeleteOpen] = createSignal(false);
   const [renameOpen, setRenameOpen] = createSignal(false);
@@ -240,6 +249,7 @@ export default function FormPage() {
       return;
     }
     metaValue = outcome.body;
+    setTitleField(readTitleField(outcome.body));
     await formCommand(
       module,
       handle,
@@ -266,6 +276,7 @@ export default function FormPage() {
     setView(null);
     setActiveTab(null);
     setChildMeta({});
+    setTitleField(null);
     childMetaPending.clear();
     metaValue = null;
     setDoc(null);
@@ -289,6 +300,7 @@ export default function FormPage() {
       return;
     }
     metaValue = meta.body;
+    setTitleField(readTitleField(meta.body));
 
     const document = await fetchDocument();
     if (stale()) {
@@ -745,7 +757,10 @@ export default function FormPage() {
   };
 
   return (
-    <section aria-label={isLayout() ? "Layout editor" : "Document form"}>
+    <section
+      aria-label={isLayout() ? "Layout editor" : "Document form"}
+      class="flex min-w-0 flex-col lg:h-full lg:min-h-0"
+    >
       <Show when={missing()}>{(wasm) => <MissingArtifact failure={wasm()} />}</Show>
 
       <Show when={failure()}>
@@ -775,6 +790,9 @@ export default function FormPage() {
               />
             }
           >
+            {/* The page has no visible title row: the breadcrumb in the shell
+                bar names the page, exactly like the Desk. The surface keeps the
+                form's accessible name on the enclosing `<section>`. */}
             <FormTopBar
               view={current()}
               module={moduleName()}
@@ -803,143 +821,182 @@ export default function FormPage() {
               }}
             />
 
-            <div class="mt-3 flex flex-col gap-3">
-              <Show when={current().error}>
-                {(message) => (
-                  <div
-                    class="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
-                    role="alert"
-                  >
-                    <span class="min-w-0 break-words">{translate(message())}</span>
-                    <Show when={current().error_detail}>
-                      {(detail) => <span class="min-w-0 break-words">{detail()}</span>}
-                    </Show>
-                  </div>
-                )}
-              </Show>
+            {/* The document surface is the white card the Desk paints; the
+                banner strip is always mounted (height 0 while empty), which is
+                what keeps the same gap above the fields as the tour row in
+                `form_view/mod.rs`. */}
+            <div class="flex min-h-full min-w-0 flex-col gap-4 bg-card px-5 py-4 lg:h-full lg:min-h-0 lg:overflow-hidden">
+              <div class="flex flex-col gap-3">
+                <Show when={current().error}>
+                  {(message) => (
+                    <div
+                      class="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+                      role="alert"
+                    >
+                      <span class="min-w-0 break-words">{translate(message())}</span>
+                      <Show when={current().error_detail}>
+                        {(detail) => <span class="min-w-0 break-words">{detail()}</span>}
+                      </Show>
+                    </div>
+                  )}
+                </Show>
 
-              <Show when={current().notice}>
-                {(message) => (
+                <Show when={current().notice}>
+                  {(message) => (
+                    <div
+                      class="flex items-start gap-2 rounded-lg border border-success/40 bg-success/10 px-3 py-2 text-sm text-success"
+                      role="status"
+                    >
+                      <span class="min-w-0 break-words">{translate(message())}</span>
+                    </div>
+                  )}
+                </Show>
+
+                <Show when={current().docstatus !== 0}>
                   <div
-                    class="flex items-start gap-2 rounded-lg border border-success/40 bg-success/10 px-3 py-2 text-sm text-success"
+                    class="flex items-start gap-2 rounded-lg border border-warning/50 bg-warning/10 px-3 py-2 text-sm text-foreground"
                     role="status"
                   >
-                    <span class="min-w-0 break-words">{translate(message())}</span>
+                    <span class="min-w-0 break-words">
+                      {current().docstatus === 1
+                        ? "This document is submitted: its fields are read-only. Use Amend to create a draft."
+                        : "This document is cancelled: its fields are read-only. Use Amend to create a draft."}
+                    </span>
                   </div>
-                )}
-              </Show>
-
-              <Show when={current().docstatus !== 0}>
-                <div
-                  class="flex items-start gap-2 rounded-lg border border-warning/50 bg-warning/10 px-3 py-2 text-sm text-foreground"
-                  role="status"
-                >
-                  <span class="min-w-0 break-words">
-                    {current().docstatus === 1
-                      ? "This document is submitted: its fields are read-only. Use Amend to create a draft."
-                      : "This document is cancelled: its fields are read-only. Use Amend to create a draft."}
-                  </span>
-                </div>
-              </Show>
-            </div>
-
-            <form
-              class="mt-3"
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (
-                  current().actions.can_save &&
-                  (current().docstatus === 0 || current().dirty)
-                ) {
-                  send("Save");
-                }
-              }}
-            >
-              <div class="flex flex-col gap-6 lg:flex-row lg:items-start">
-                <div class="min-w-0 flex-1">
-                  <Tabs
-                    id="form-tabs"
-                    value={active()}
-                    onValueChange={setActiveTab}
-                    class="w-full"
-                  >
-                    <Show when={current().tabs.length > 1}>
-                      <TabsList variant="line" class="w-full justify-start overflow-x-auto">
-                        <Index each={current().tabs}>
-                          {(tab) => (
-                            <TabsTrigger value={tab()[0]}>
-                              {tab()[1] === "" ? "General" : tab()[1]}
-                            </TabsTrigger>
-                          )}
-                        </Index>
-                      </TabsList>
-                    </Show>
-
-                    <TabsContent value={active()}>
-                    <Index each={projected()}>
-                      {(entry) => {
-                        const section = () => entry().section;
-                        return (
-                          <section
-                            class="min-w-0 border-b py-4 last:border-b-0"
-                            aria-label={section().heading === "" ? "General" : section().heading}
-                          >
-                            <Show when={section().heading !== ""}>
-                              <h3 class="mb-3 break-words text-sm font-semibold">
-                                {section().heading}
-                              </h3>
-                            </Show>
-                            <div class={sectionGridClass(section().cols)}>
-                              <Index each={entry().entries}>
-                                {(item) => {
-                                  const field = () => item().field;
-                                  return (
-                                    <FormField
-                                      field={field()}
-                                      wide={isWideField(field(), item().kind)}
-                                      readOnly={isReadOnly(field())}
-                                      required={isRequired(field())}
-                                      ctx={formContext()}
-                                      childMeta={childMetaFor(field())}
-                                      onNeedMeta={ensureChildMeta}
-                                      onCommand={send}
-                                      onText={(text) => sendText(field().fieldname, text)}
-                                      onCheck={(checked) =>
-                                        sendCheck(field().fieldname, checked)
-                                      }
-                                      onBlur={() => send({ Blur: { field: field().fieldname } })}
-                                    />
-                                  );
-                                }}
-                              </Index>
-                            </div>
-                          </section>
-                        );
-                      }}
-                    </Index>
-
-                    <Show when={projected().length === 0}>
-                      <Empty role="status">
-                        <EmptyTitle>No fields on this tab</EmptyTitle>
-                        <EmptyDescription>
-                          The DocType's metadata declares no visible field for this tab.
-                        </EmptyDescription>
-                      </Empty>
-                    </Show>
-                    </TabsContent>
-                  </Tabs>
-                </div>
-
-                <FormSidebar
-                  view={current()}
-                  open={sidebarOpen()}
-                  tagsValue={tagsValue()}
-                  tagsReadOnly={tagsReadOnly()}
-                  onClose={() => setSidebarOpen(false)}
-                  onSetField={(fieldname, text) => sendText(fieldname, text)}
-                />
+                </Show>
               </div>
-            </form>
+
+              <form
+                class="flex min-w-0 flex-col lg:min-h-0 lg:flex-1"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (
+                    current().actions.can_save &&
+                    (current().docstatus === 0 || current().dirty)
+                  ) {
+                    send("Save");
+                  }
+                }}
+              >
+                {/* `lg:grid-rows-1` is load-bearing in the Desk: with an
+                    implicit `auto` row the columns grow past the frame instead
+                    of scrolling. The left wrapper is `display: contents` below
+                    `lg`, so a phone reads fields → sidebar → comments. */}
+                <div class="flex min-h-0 flex-1 flex-col gap-6 lg:grid lg:grid-cols-[minmax(0,1fr)_18rem] lg:grid-rows-1 lg:items-stretch">
+                  <div class="flex min-w-0 flex-col gap-6 max-lg:contents lg:col-start-1 lg:row-start-1 lg:h-full lg:min-h-0 lg:overflow-y-auto">
+                    <div class="order-1 flex min-w-0 flex-col gap-6 lg:order-none">
+                      <Tabs
+                        id="form-tabs"
+                        value={active()}
+                        onValueChange={setActiveTab}
+                        class="w-full"
+                      >
+                        <Show when={current().tabs.length > 1}>
+                          <TabsList variant="line" class="w-full justify-start overflow-x-auto">
+                            <Index each={current().tabs}>
+                              {(tab) => (
+                                <TabsTrigger value={tab()[0]}>
+                                  {tab()[1] === "" ? "General" : tab()[1]}
+                                </TabsTrigger>
+                              )}
+                            </Index>
+                          </TabsList>
+                        </Show>
+
+                        <TabsContent value={active()}>
+                        <Index each={projected()}>
+                          {(entry) => {
+                            const section = () => entry().section;
+                            return (
+                              <section
+                                class="min-w-0 border-b py-4 last:border-b-0"
+                                aria-label={section().heading === "" ? "General" : section().heading}
+                              >
+                                <Show when={section().heading !== ""}>
+                                  <h3 class="mb-3 break-words text-sm font-semibold">
+                                    {section().heading}
+                                  </h3>
+                                </Show>
+                                <div class={sectionGridClass(section().cols)}>
+                                  <Index each={entry().entries}>
+                                    {(item) => {
+                                      const field = () => item().field;
+                                      const wide = () => isWideField(field(), item().kind);
+                                      return (
+                                        <div
+                                          class={`relative min-w-0 py-2${wide() ? " [grid-column:1/-1]" : ""}`}
+                                          data-fieldname={field().fieldname}
+                                        >
+                                          <FormField
+                                            field={field()}
+                                            wide={wide()}
+                                            readOnly={isReadOnly(field())}
+                                            required={isRequired(field())}
+                                            ctx={formContext()}
+                                            childMeta={childMetaFor(field())}
+                                            onNeedMeta={ensureChildMeta}
+                                            onCommand={send}
+                                            onText={(text) => sendText(field().fieldname, text)}
+                                            onCheck={(checked) =>
+                                              sendCheck(field().fieldname, checked)
+                                            }
+                                            onBlur={() => send({ Blur: { field: field().fieldname } })}
+                                          />
+                                        </div>
+                                      );
+                                    }}
+                                  </Index>
+                                </div>
+                              </section>
+                            );
+                          }}
+                        </Index>
+
+                        <Show when={projected().length === 0}>
+                          <Empty role="status">
+                            <EmptyTitle>No fields on this tab</EmptyTitle>
+                            <EmptyDescription>
+                              The DocType's metadata declares no visible field for this tab.
+                            </EmptyDescription>
+                          </Empty>
+                        </Show>
+                        </TabsContent>
+                      </Tabs>
+                    </div>
+
+                    {/* Comments and activity belong to a stored document and
+                        sit below the fields, full width — not in the 18rem
+                        column (`FormEngagement` in the Desk). */}
+                    <Show when={!current().is_new}>
+                      <div class="order-3 min-w-0 lg:order-none">
+                        <FormEngagement view={current()} />
+                      </div>
+                    </Show>
+                  </div>
+
+                  <div
+                    class={
+                      sidebarOpen()
+                        ? "order-2 flex min-h-0 w-full min-w-0 flex-col gap-6 lg:col-start-2 lg:row-start-1 lg:h-full lg:overflow-y-auto"
+                        : "hidden"
+                    }
+                  >
+                    <FormSidebar
+                      view={current()}
+                      open={sidebarOpen()}
+                      doc={doc()}
+                      titleField={titleField()}
+                      tagsValue={tagsValue()}
+                      tagsReadOnly={tagsReadOnly()}
+                      canPrint={true}
+                      onClose={() => setSidebarOpen(false)}
+                      onPrint={() => void doPrint()}
+                      onSetField={(fieldname, text) => sendText(fieldname, text)}
+                    />
+                  </div>
+                </div>
+              </form>
+            </div>
           </Show>
         )}
       </Show>
@@ -1012,5 +1069,14 @@ function isDesktop(): boolean {
     return true;
   }
   return window.matchMedia("(min-width: 1024px)").matches;
+}
+
+/** `DynMeta.title_field`, read defensively from the raw metadata object. */
+function readTitleField(meta: unknown): string | null {
+  if (meta === null || typeof meta !== "object") {
+    return null;
+  }
+  const value = (meta as { title_field?: unknown }).title_field;
+  return typeof value === "string" && value.trim() !== "" ? value.trim() : null;
 }
 

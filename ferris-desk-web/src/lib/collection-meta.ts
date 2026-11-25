@@ -193,7 +193,7 @@ export function displayValue(value: JsonValue | undefined): string {
     return value;
   }
   if (typeof value === "boolean") {
-    return value ? "Yes" : "No";
+    return value ? "Sí" : "No";
   }
   if (typeof value === "number") {
     return String(value);

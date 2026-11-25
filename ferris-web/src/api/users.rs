@@ -22,7 +22,7 @@
 //!   different tenant on the same process);
 //! * **bounded** — [`MAX_PROFILES`] entries, evicted a slice at a time, so a
 //!   long-lived SSR process cannot grow it without limit;
-//! * **expiring** — an entry older than [`PROFILE_TTL`] is re-read;
+//! * **expiring** — an entry older than [`PROFILE_TTL_MS`] is re-read;
 //! * **invalidatable** — [`forget`] drops one person (a profile update) and
 //!   [`forget_all`] drops everything (a sign-out).
 //!
@@ -35,7 +35,6 @@ use std::collections::HashMap;
 #[cfg(target_arch = "wasm32")]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
 
 #[cfg(target_arch = "wasm32")]
 use leptos::prelude::Callable;
@@ -60,7 +59,7 @@ const MAX_PROFILES: usize = 512;
 
 /// How long a resolved profile is trusted. A renamed user or a changed email
 /// reaches the Desk within this window without a second invalidation path.
-const PROFILE_TTL: Duration = Duration::from_secs(300);
+const PROFILE_TTL_MS: u64 = 300_000;
 
 /// One cached answer, with the identity it was filed under and when it was
 /// read.
@@ -72,12 +71,12 @@ const PROFILE_TTL: Duration = Duration::from_secs(300);
 struct Entry {
     id: String,
     profile: Profile,
-    at: Instant,
+    at: u64,
 }
 
 impl Entry {
     fn fresh(&self, id: &str) -> bool {
-        self.id == id && self.at.elapsed() < PROFILE_TTL
+        self.id == id && now_ms().saturating_sub(self.at) < PROFILE_TTL_MS
     }
 }
 
@@ -188,6 +187,30 @@ pub fn is_user_field(fieldname: &str) -> bool {
     USER_FIELDS.contains(&fieldname)
 }
 
+/// Milliseconds from a clock that exists on every target.
+///
+/// `std::time::Instant::now()` panics on `wasm32-unknown-unknown` ("time not
+/// implemented on this platform"), and the Desk hydrates there: the cache would
+/// crash the page the first time a list rendered an owner name. The browser
+/// clock is `Date.now()`; native keeps `SystemTime`.
+fn now_ms() -> u64 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        // Date.now() is a non-negative integer number of milliseconds.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let value = js_sys::Date::now() as u64;
+        value
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |duration| {
+                u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+            })
+    }
+}
+
 /// First letters of a name, for an avatar fallback (`Administrator` → `A`).
 #[must_use]
 pub fn initials(label: &str) -> String {
@@ -243,7 +266,7 @@ pub fn remember_profile(id: &str, label: &str, email: &str) {
                 label: label.to_string(),
                 email: email.trim().to_string(),
             },
-            at: Instant::now(),
+            at: now_ms(),
         },
     );
 }

@@ -53,6 +53,7 @@ import {
 } from "@/lib/list-meta";
 import { isSingle } from "@/lib/meta";
 import FormPage from "@/pages/FormPage";
+import { useFormBar } from "@/components/form/form-bar";
 import { asRow, documentPath, rowName, type Row } from "@/lib/rows";
 import { translate } from "@/lib/translate";
 import { loadDesk, openList, type ListArtifact, type WasmFailure } from "@/lib/wasm";
@@ -465,45 +466,48 @@ export default function ListPage() {
 
   const filtered = () => advanced().length > 0 || quick().length > 0 || onlyLiked();
 
+  // The shell's bar belongs to the route: a list publishes its primary action
+  // and menu exactly like a form does, so the global search and the personal
+  // shortcuts step aside (`form-bar.tsx` is the shared bar registry). `null`
+  // restores the default bar when the page leaves.
+  const bar = useFormBar();
+  createEffect(() => {
+    if (bar === null) {
+      return;
+    }
+    const canNew = canCreate();
+    bar.publish({
+      status: null,
+      saving: false,
+      primary: canNew
+        ? {
+            label: tOr("views.common.new", "New"),
+            disabled: false,
+            run: () => void navigate(documentPath(moduleName(), doctype(), "new")),
+          }
+        : null,
+      groups: [
+        {
+          items: [
+            {
+              label: tOr("views.common.refresh", "Refresh"),
+              run: () => void send("Reload"),
+            },
+            {
+              label: tOr("common.export", "Export"),
+              run: () => exportRows((view()?.rows ?? []).map(asRow)),
+            },
+          ],
+        },
+      ],
+    });
+  });
+  onCleanup(() => bar?.publish(null));
+
   // ── Render ──────────────────────────────────────────────────────────────
   return (
     <Show when={!single()} fallback={<FormPage />}>
-    <section aria-labelledby="list-title" class="flex min-w-0 flex-col gap-3">
-      <header class="flex flex-wrap items-center gap-3">
-        <div class="min-w-0">
-          <h1 id="list-title" class="m-0 text-xl font-semibold tracking-tight">
-            {meta()?.name ?? doctype()}
-          </h1>
-          <p class="m-0 text-sm text-muted-foreground">
-            {moduleName()} · {tOr("desk.breadcrumb.list", "List")}
-            <Show when={view()}>
-              {(current) => (
-                <span>
-                  {" · "}
-                  {tOr("views.common.documents", "{count} documents", [
-                    ["count", String(current().total)],
-                  ])}
-                </span>
-              )}
-            </Show>
-          </p>
-        </div>
-        <div class="ms-auto flex flex-wrap items-center gap-2">
-          <Show when={canCreate()}>
-            <A
-              class={[
-                "ferris-button ferris-button--default inline-flex h-9 items-center",
-                "justify-center gap-2 rounded-md px-4 text-sm font-medium shadow-xs",
-                "max-md:h-10",
-              ].join(" ")}
-              href={documentPath(moduleName(), doctype(), "new")}
-            >
-              <ListIcon name="plus" class="size-4" />
-              {tOr("views.common.new", "New")}
-            </A>
-          </Show>
-        </div>
-      </header>
+    <section aria-label={meta()?.name ?? doctype()} class="flex min-w-0 flex-col gap-3 p-4">
 
       <Show when={missing()}>{(wasm) => <MissingArtifact failure={wasm()} />}</Show>
 

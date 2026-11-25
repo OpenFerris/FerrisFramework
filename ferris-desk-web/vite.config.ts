@@ -111,7 +111,11 @@ export default defineConfig({
       allow: [projectRoot, resolve(repoRoot, "bindings")],
     },
     proxy: {
-      "/api": { target: apiTarget, changeOrigin: true },
+      // Keep the browser's Host: a site answers only its own `host_name`
+      // (a different Host gets 421), so rewriting it to the upstream address
+      // makes every API call fail behind a site. The target stays the
+      // loopback address the server listens on.
+      "/api": { target: apiTarget, changeOrigin: false },
     },
   },
   build: {

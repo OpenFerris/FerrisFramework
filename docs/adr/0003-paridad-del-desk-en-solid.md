@@ -183,3 +183,46 @@ No sustituye una captura visual en navegador (no hay navegador headless en el
 contenedor), y no cubre comportamiento con backend real. Las diferencias
 funcionales que quedan (picker de `Link`, mapa, Quill, JsBarcode, widgets de
 plugin) están en §6.
+
+
+## 8. Verificación con navegador real (2026-11-25)
+
+`ferris-desk-web/scripts/e2e-cdp.mjs` conduce Chromium (CDP, sin Playwright)
+contra un `ferris serve` real con SQLite y el Desk Leptos en el mismo origen de
+sesión. Resultado de la última ejecución (1440×900):
+
+| Comprobación | Resultado |
+|---|---|
+| Login (usuario real, cookie + CSRF) | OK |
+| `POST /api/resource/Role` con token | **201** |
+| `POST` sin token | **403** |
+| Guardar desde el formulario Solid y leerlo por API | OK |
+| Borrar | **204** |
+| Sidebar / top bar / main | 240 px / 1200×49 / 1200, idénticos |
+| Primer campo del formulario | `x=260, y=113, w=838, h=68` en **ambos** |
+| Sidebar del formulario | 18 rem en ambos |
+| Tabla de lista | Solid `x=256, y=157, w=1168`; Leptos `x=257, y=170, w=1166` |
+
+Lo que se corrigió a raíz de esta verificación: ancho del rail (16→15 rem),
+`.ferris-desk-sidebar__panel`/`.ferris-topbar`/items, barra de ruta única
+(el formulario publica estado/acción/menú en la barra del shell; la lista
+publica `New` + menú), grid `1fr/18rem` del formulario, sidebar de 18 rem con
+ID/Assign/Attachments/Tags/Share/Last edited, comentarios bajo los campos,
+`p-4` y sin `h1` en la lista, cabeceras de tabla sin mayúsculas, `Sí/No` como
+el Desk, sin línea/footer de “loaded”, sin menú de fila, chevrons de carpeta y
+altura completa de la tabla.
+
+Pendiente conocido:
+
+- La tabla de la lista queda 13 px más arriba y su tarjeta es de altura de
+  contenido, no `h-full` (el Desk la estira).
+- La barra de la lista pone refresh/export en el menú `⋯`; el Desk los pinta
+  como iconos. El `+ New` sí coincide.
+- Faltan prev/next y el corazón del documento en el formulario (`FormView` no
+  trae vecinos ni like), y el “Last edited by” muestra el id hasta que se
+  resuelva el nombre.
+- **Bug preexistente del Desk Leptos**: al hidratar en wasm32 el `owner` de una
+  fila dispara `Instant::now()` y el hook de pánico registra “time not
+  implemented on this platform”. Se corrigió `api/users.rs` (reloj portable);
+  la cadena de pánico restante está en el Desk que se retira y no bloquea la
+  comparación (la tabla se pinta).

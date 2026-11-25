@@ -121,9 +121,8 @@
   .ferris-table__row--head {
     min-height: 2.5rem;
     font-size: 0.75rem;
-    font-weight: 650;
-    letter-spacing: 0.03em;
-    text-transform: uppercase;
+    font-weight: 500;
+    color: var(--muted-foreground);
   }
   .ferris-table__row--virtual {
     position: absolute;

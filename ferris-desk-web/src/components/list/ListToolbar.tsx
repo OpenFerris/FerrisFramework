@@ -138,15 +138,6 @@ export function ListToolbar(props: ListToolbarProps) {
         </div>
       </div>
 
-      <div class="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-        <span role="status">
-          {shown()} {tOr("components.list.table.loaded", "loaded")}
-          <Show when={props.view.loading_more}> · {tOr("components.list.table.loading_more", "Loading more…")}</Show>
-        </span>
-        <Show when={props.view.loading}>
-          <span>· {tOr("common.loading", "Loading…")}</span>
-        </Show>
-      </div>
     </div>
   );
 }

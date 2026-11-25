@@ -57,8 +57,8 @@ export function Sidebar(props: SidebarProps) {
 
   return (
     <aside
-      class="relative flex h-full flex-shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground transition-[width] duration-300 select-none"
-      classList={{ "w-64": props.expanded, "w-16": !props.expanded }}
+      class="ferris-desk-sidebar__panel relative flex h-full flex-shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground transition-[width] duration-300 select-none"
+      classList={{ "w-[var(--sidebar-width)]": props.expanded, "w-[var(--sidebar-width-icon)]": !props.expanded }}
       aria-label={st("nav.workspaces")}
     >
       <div classList={{ "p-4": props.expanded, "p-3": !props.expanded }}>
@@ -374,7 +374,9 @@ function Group(props: {
         aria-expanded={props.open ? "true" : "false"}
         onClick={() => props.onToggleGroup(props.groupKey)}
       >
-        <Icon name={props.item.icon ?? "folder"} class="size-4 shrink-0" />
+        <Show when={props.item.icon}>
+          {(name) => <Icon name={name()} class="size-4 shrink-0" />}
+        </Show>
         <Show when={!props.collapsed}>
           <span class="min-w-0 flex-1 truncate text-left">{props.item.label}</span>
           <span class="text-muted-foreground/70 transition-transform duration-200" classList={{ "rotate-90": props.open }}>
@@ -412,7 +414,8 @@ function Leaf(props: {
   collapsed: boolean;
   depth: number;
 }) {
-  const icon = (): string => props.item.icon ?? (props.item.kind === "url" ? "external" : "file");
+  const icon = (): string | null =>
+    props.item.icon ?? (props.item.kind === "url" ? "external" : null);
   const active = (): boolean =>
     props.item.route !== null && routeIsActive(props.pathname, props.item.route);
 
@@ -429,7 +432,7 @@ function Leaf(props: {
     if (href === null) {
       return (
         <span class={tile()} title={props.item.label}>
-          <Icon name={icon()} class="size-4 shrink-0" />
+          <Show when={icon()}>{(name) => <Icon name={name()} class="size-4 shrink-0" />}</Show>
           <Show when={!props.collapsed}>
             <span class="min-w-0 flex-1 truncate">{props.item.label}</span>
           </Show>
@@ -446,7 +449,7 @@ function Leaf(props: {
         title={props.item.label}
         aria-label={props.item.label}
       >
-        <Icon name={icon()} class="size-4 shrink-0" />
+        <Show when={icon()}>{(name) => <Icon name={name()} class="size-4 shrink-0" />}</Show>
         <Show when={!props.collapsed}>
           <span class="min-w-0 flex-1 truncate">{props.item.label}</span>
           <Show when={props.item.open_in_new_tab}>
@@ -473,6 +476,8 @@ function Leaf(props: {
       href={props.item.route}
       class={tile()}
       classList={{
+        "ferris-desk-sidebar__item": true,
+        "ferris-desk-sidebar__item--active": active(),
         "bg-sidebar-accent font-medium text-sidebar-accent-foreground": active(),
         "text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground": !active(),
       }}
@@ -480,7 +485,7 @@ function Leaf(props: {
       aria-current={active() ? "page" : undefined}
       aria-label={props.item.label}
     >
-      <Icon name={icon()} class="size-4 shrink-0" />
+      <Show when={icon()}>{(name) => <Icon name={name()} class="size-4 shrink-0" />}</Show>
       <Show when={!props.collapsed}>
         <span class="min-w-0 flex-1 truncate">{props.item.label}</span>
       </Show>

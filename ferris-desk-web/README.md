@@ -209,3 +209,31 @@ ARIA table roles with `aria-sort`, labelled checkboxes, `aria-invalid` +
 `aria-describedby` + `role="alert"` on field errors, roving `tabindex` on tabs
 with arrow-key navigation, a skip link, visible focus rings from the `--ring`
 token, and light/dark tokens with no `dark:` colour variants.
+
+## End-to-end check (Chromium + real server)
+
+`parity-audit.mjs` checks the source. `scripts/e2e-cdp.mjs` checks the running
+product: it drives Chromium over the DevTools protocol (no Playwright), logs in
+against a real `ferris serve` site, creates a document over the API (CSRF
+included), screenshots the dashboard/list/form in the Solid app **and** the
+Leptos Desk, measures the same regions in both, edits and saves the form, and
+deletes the document. It needs Chromium on the host and a bench:
+
+```bash
+# in the container: a site + the dev server
+ferris init /tmp/bench && cd /tmp/bench
+ferris site new demo --db-type sqlite --admin-email admin@demo.local --admin-password '…'
+ferris site migrate demo && ferris serve --site demo --port 8000 --all
+cd /workspace/ferris-desk-web && FERRIS_API=http://127.0.0.1:8000 npm run dev -- --host 0.0.0.0
+
+# on the host
+node ferris-desk-web/scripts/e2e-cdp.mjs \
+  --solid http://127.0.0.1:5173 --leptos http://127.0.0.1:8000 \
+  --user admin@demo.local --password '…' --module Users --doctype Role
+```
+
+The last measured run (1440×900) matched the form exactly
+(`x=260, y=113, w=838, h=68` in both) and the shell exactly
+(sidebar 240 px, top bar 1200×49); the list table sits 13 px higher in the
+Solid app and its card is content-height. Screenshots and `report.json` are
+written to `--out` (default `/tmp/opencode/e2e`).

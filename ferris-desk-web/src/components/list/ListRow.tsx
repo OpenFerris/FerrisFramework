@@ -77,10 +77,6 @@ export function ListRow(props: ListRowProps) {
   };
 
   const cellTextFor = (column: ListColumn): string => {
-    if (column.fieldtype === "Check") {
-      const value = props.row[column.fieldname];
-      return value === true ? tOr("components.list.filter.yes", "Yes") : value === false ? tOr("components.list.filter.no", "No") : "";
-    }
     if (column.fieldtype === "Datetime") {
       // The stored RFC 3339 stamp is unreadable in a dense list; the hosted Desk
       // shows the age and keeps the exact date in the tooltip.
@@ -221,34 +217,6 @@ export function ListRow(props: ListRowProps) {
             <span class="tabular-nums">{props.engagement.likeCount}</span>
           </button>
 
-          <span data-row-action="true" onClick={(event) => event.stopPropagation()}>
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                class="h-7! w-7! justify-center border-0! bg-transparent! p-0! text-muted-foreground hover:bg-muted! max-md:h-10! max-md:w-10!"
-                aria-label={tOr("components.list.row.actions", "Actions for {name}", [
-                  ["name", name()],
-                ])}
-              >
-                <ListIcon name="more" class="size-4" />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem href={href()}>
-                  <ListIcon name="external" class="size-4" />
-                  {tOr("components.list.row.open", "Open {name}", [["name", name()]])}
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => props.onCopyLink(name())}>
-                  <ListIcon name="copy" class="size-4" />
-                  {tOr("components.list.row.copy_link", "Copy link")}
-                </DropdownMenuItem>
-                <Show when={props.canPrint}>
-                  <DropdownMenuItem onSelect={() => props.onPrint(name())}>
-                    <ListIcon name="printer" class="size-4" />
-                    {tOr("views.common.print", "Print")}
-                  </DropdownMenuItem>
-                </Show>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </span>
         </div>
       </TableCell>
     </TableRow>
