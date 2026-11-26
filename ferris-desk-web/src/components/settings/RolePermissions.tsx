@@ -253,7 +253,7 @@ export function RolePermissionsCard(props: { catalogue: string[] }) {
       </div>
 
       <Show when={dirty()}>
-        <p class="text-sm font-medium text-foreground" role="status">
+        <p class="text-sm text-warning" role="status">
           {tOr("views.docperm.unsaved", "Unsaved changes.")}
         </p>
       </Show>
@@ -323,7 +323,14 @@ export function RolePermissionsCard(props: { catalogue: string[] }) {
                         )}
                       </For>
                       <th scope="col" class="px-3 py-2 text-center font-semibold text-foreground">
-                        {tOr("views.docperm.if_owner", "Owner only")}
+                        <span
+                          title={tOr(
+                            "views.docperm.if_owner_hint",
+                            "The rule only applies to documents the user owns.",
+                          )}
+                        >
+                          {tOr("views.docperm.if_owner", "Owner only")}
+                        </span>
                       </th>
                     </tr>
                   </thead>

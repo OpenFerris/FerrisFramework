@@ -81,6 +81,29 @@ export function SessionProvider(props: { children?: JSX.Element }): JSX.Element 
   const [error, setError] = createSignal<string | null>(null);
   const [expired, setExpired] = createSignal(false);
 
+  /**
+   * Tell the catalogue loader which language the account asked for.
+   *
+   * `lib/translate.ts` reads `<html lang>` first; the static SPA entry always
+   * says `en`. The signed-in account's stored language has to win, otherwise
+   * the picker's reload would bring back the English catalogue.
+   */
+  const applyDocumentLanguage = (language: string | null | undefined): void => {
+    if (typeof document === "undefined") {
+      return;
+    }
+    const chosen = (language ?? "").trim();
+    const tag =
+      chosen !== ""
+        ? chosen
+        : typeof navigator === "undefined"
+          ? ""
+          : navigator.language.trim();
+    if (tag !== "") {
+      document.documentElement.lang = tag;
+    }
+  };
+
   const loadPublicData = (): void => {
     void ensureCatalogue();
     void (async () => {
@@ -103,9 +126,13 @@ export function SessionProvider(props: { children?: JSX.Element }): JSX.Element 
   const bootstrap = (): void => {
     setStatus("loading");
     setError(null);
-    loadPublicData();
     void (async () => {
       const probe = await probeSession();
+      // The catalogue needs the account's language before it loads: the static
+      // entry point says `en`, and a signed-in Spanish user must not be given
+      // English just because `index.html` was written that way.
+      applyDocumentLanguage(probe.kind === "authenticated" ? probe.user.language : null);
+      loadPublicData();
       if (probe.kind === "authenticated") {
         setUser(probe.user);
         setStatus("authenticated");

@@ -595,3 +595,124 @@ fn a_write_waits_until_the_load_lands() {
     );
     assert!(!state.saving);
 }
+
+// ────────────────────────────────────────────────────────────────────────────
+// Projection extras
+// ────────────────────────────────────────────────────────────────────────────
+
+#[test]
+fn the_neighbours_command_feeds_the_projection() {
+    let mut state = loaded_state();
+    assert!(
+        state.view().neighbors.is_none(),
+        "no list context until the adapter loads it"
+    );
+
+    let effects = reduce(
+        &mut state,
+        FormCommand::NeighboursLoaded {
+            prev: Some("TASK-0".to_owned()),
+            next: Some("TASK-2".to_owned()),
+        },
+    );
+    assert!(effects.is_empty(), "neighbours are data, not a request");
+    let neighbours = state.view().neighbors.expect("the answer is projected");
+    assert_eq!(neighbours.prev.as_deref(), Some("TASK-0"));
+    assert_eq!(neighbours.next.as_deref(), Some("TASK-2"));
+
+    // A document at the end of the list keeps one side empty.
+    reduce(
+        &mut state,
+        FormCommand::NeighboursLoaded {
+            prev: None,
+            next: Some("TASK-9".to_owned()),
+        },
+    );
+    let neighbours = state.view().neighbors.expect("still loaded");
+    assert!(neighbours.prev.is_none());
+    assert_eq!(neighbours.next.as_deref(), Some("TASK-9"));
+
+    // An answered empty list is still an answer, not "not loaded".
+    reduce(
+        &mut state,
+        FormCommand::NeighboursLoaded {
+            prev: None,
+            next: None,
+        },
+    );
+    let neighbours = state.view().neighbors.expect("the answer arrived");
+    assert!(neighbours.prev.is_none());
+    assert!(neighbours.next.is_none());
+}
+
+#[test]
+fn the_engagement_command_feeds_the_projection() {
+    let mut state = loaded_state();
+    let view = state.view();
+    assert!(!view.liked);
+    assert_eq!(view.like_count, 0);
+
+    let effects = reduce(
+        &mut state,
+        FormCommand::EngagementLoaded {
+            liked: true,
+            like_count: 7,
+        },
+    );
+    assert!(effects.is_empty(), "engagement is data, not a request");
+    assert!(state.view().liked);
+    assert_eq!(state.view().like_count, 7);
+
+    reduce(
+        &mut state,
+        FormCommand::EngagementLoaded {
+            liked: false,
+            like_count: 0,
+        },
+    );
+    assert!(!state.view().liked);
+    assert_eq!(state.view().like_count, 0);
+}
+
+#[test]
+fn a_new_load_clears_the_previous_neighbours_and_engagement() {
+    let mut state = loaded_state();
+    reduce(
+        &mut state,
+        FormCommand::NeighboursLoaded {
+            prev: Some("TASK-0".to_owned()),
+            next: Some("TASK-2".to_owned()),
+        },
+    );
+    reduce(
+        &mut state,
+        FormCommand::EngagementLoaded {
+            liked: true,
+            like_count: 7,
+        },
+    );
+
+    reduce(
+        &mut state,
+        FormCommand::Loaded {
+            meta: meta(vec![data_field("subject")]),
+            doc: json!({ "name": "TASK-2", "docstatus": 0 }),
+            is_new: false,
+        },
+    );
+    let view = state.view();
+    assert!(view.neighbors.is_none());
+    assert!(!view.liked);
+    assert_eq!(view.like_count, 0);
+}
+
+#[test]
+fn the_view_projects_the_print_permission_from_the_metadata() {
+    let mut state = loaded_state();
+    assert!(!state.view().allow_print);
+
+    let mut printable = meta(vec![data_field("subject")]);
+    printable.allow_print = true;
+    reduce(&mut state, FormCommand::MetaLoaded { meta: printable });
+    assert!(state.view().allow_print);
+}

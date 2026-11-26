@@ -8,26 +8,24 @@
  * effective metadata on the next read — a compiled field moves and changes just
  * like a custom one, exactly as `edit_mode/*` does in the Leptos Desk.
  *
- * Functional slice (the report names the gaps): positions are edited with
- * `insert_after` (up/down/“move before”), which is enough to move a field
- * between sections and columns because the section and column breaks are
- * ordinary fields in that list. Creating and deleting custom fields is
- * supported; the DocType-level settings dialog, fixture export, drag-and-drop
- * and the `in_list_view`/`unique`/`in_standard_filter` properties are not.
- *
- * The route itself is owned by `App.tsx`; until that router sends the `layout`
- * segment here it still draws its placeholder. That is outside this file's
- * ownership (see the report).
+ * Functional slice: positions are edited with `insert_after` (up/down/“move
+ * before”), which is enough to move a field between sections and columns
+ * because the section and column breaks are ordinary fields in that list.
+ * Creating and deleting custom fields is supported, as are the listing flags
+ * (`in_list_view`, `in_standard_filter`, `unique`), the DocType-level settings
+ * dialog and the whole-customization fixture export. Drag-and-drop reordering,
+ * the scoped (ticked) export and the remaining advanced field properties are
+ * the gaps named at the bottom of the inspector.
  */
 
 import { A } from "@solidjs/router";
-import { createEffect, createSignal, For, on, Show } from "solid-js";
+import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox, Input, Select, Textarea } from "@/components/ui/input";
 import { apiGet, apiRequest, errorText } from "@/lib/effects";
-import { dropAnchor, fieldLabel, itemIndex } from "@/lib/form-layout";
+import { dropAnchor, fieldLabel, isRecord, itemIndex } from "@/lib/form-layout";
 import type { FieldState, FormView } from "@/types/bridge";
 
 import {
@@ -36,6 +34,8 @@ import {
   type CustomFieldSpec,
   type Customization,
 } from "./api-types";
+import { LayoutExport } from "./LayoutExport";
+import { LayoutSettings } from "./LayoutSettings";
 
 const FIELD_TYPES = [
   "Data",
@@ -114,6 +114,10 @@ interface Draft {
   maxLength: string;
   minValue: string;
   maxValue: string;
+  /** Listing properties, seeded from the effective metadata. */
+  inListView: boolean;
+  inStandardFilter: boolean;
+  unique: boolean;
 }
 
 const EMPTY_DRAFT: Draft = {
@@ -135,6 +139,9 @@ const EMPTY_DRAFT: Draft = {
   maxLength: "",
   minValue: "",
   maxValue: "",
+  inListView: false,
+  inStandardFilter: false,
+  unique: false,
 };
 
 export interface LayoutEditorProps {
@@ -154,6 +161,9 @@ export function LayoutEditor(props: LayoutEditorProps) {
   const [redoStack, setRedoStack] = createSignal<HistoryOp[]>([]);
   const [moveBefore, setMoveBefore] = createSignal("");
   const [creating, setCreating] = createSignal<CustomFieldSpec | null>(null);
+  const [meta, setMeta] = createSignal<unknown>(null);
+  const [settingsOpen, setSettingsOpen] = createSignal(false);
+  const [exportOpen, setExportOpen] = createSignal(false);
 
   const base = () => `/api/customization/${encodeURIComponent(props.view.doctype)}`;
   const flatFields = () => props.view.fields;
@@ -166,10 +176,43 @@ export function LayoutEditor(props: LayoutEditorProps) {
     }
   };
 
+  // The effective metadata carries the listing flags (`in_list_view`,
+  // `unique`, `in_standard_filter`) and the DocType-level settings. `FormView`
+  // projects fields for rendering, not every property, so the editor reads the
+  // metadata endpoint too — the same source `edit_mode` seeds from.
+  const loadMeta = async () => {
+    const outcome = await apiGet(`/api/doctype/meta/${encodeURIComponent(props.view.doctype)}`);
+    if (outcome.ok && outcome.status >= 200 && outcome.status < 300) {
+      setMeta(outcome.body);
+    }
+  };
+
   createEffect(() => {
     void props.view.doctype;
     void loadCustom();
+    void loadMeta();
   });
+
+  /** One raw field of the effective metadata, when it is there. */
+  const metaField = (fieldname: string): Record<string, unknown> | null => {
+    const source = meta();
+    if (!isRecord(source)) {
+      return null;
+    }
+    const fields = source["fields"];
+    if (!Array.isArray(fields)) {
+      return null;
+    }
+    for (const entry of fields) {
+      if (isRecord(entry) && entry["fieldname"] === fieldname) {
+        return entry;
+      }
+    }
+    return null;
+  };
+
+  const metaFlag = (fieldname: string, property: string): boolean =>
+    metaField(fieldname)?.[property] === true;
 
   const setterFor = (fieldname: string, property: string): string | null => {
     const found = custom()?.properties.find(
@@ -197,6 +240,9 @@ export function LayoutEditor(props: LayoutEditorProps) {
     maxLength: field.max_length === null ? "" : String(field.max_length),
     minValue: field.min_value ?? "",
     maxValue: field.max_value ?? "",
+    inListView: metaFlag(field.fieldname, "in_list_view"),
+    inStandardFilter: metaFlag(field.fieldname, "in_standard_filter"),
+    unique: metaFlag(field.fieldname, "unique"),
   });
 
   const selectedField = () =>
@@ -206,7 +252,7 @@ export function LayoutEditor(props: LayoutEditorProps) {
 
   createEffect(
     on(
-      () => [selected(), custom()] as const,
+      () => [selected(), custom(), meta()] as const,
       () => {
         const field = selectedField();
         if (field === undefined) {
@@ -319,6 +365,9 @@ export function LayoutEditor(props: LayoutEditorProps) {
     flagPair("hidden", before.hidden, after.hidden);
     flagPair("allow_on_submit", before.allowOnSubmit, after.allowOnSubmit);
     flagPair("fetch_if_empty", before.fetchIfEmpty, after.fetchIfEmpty);
+    flagPair("in_list_view", before.inListView, after.inListView);
+    flagPair("in_standard_filter", before.inStandardFilter, after.inStandardFilter);
+    flagPair("unique", before.unique, after.unique);
 
     if (changes.length === 0) {
       setError(null);
@@ -414,6 +463,31 @@ export function LayoutEditor(props: LayoutEditorProps) {
     await props.onRefresh();
     await loadCustom();
   };
+
+  // Ctrl/⌘+Z and Ctrl/⌘+Shift+Z over the layout operation stack, exactly like
+  // `topbar/shortcuts.rs`. An editable target keeps the browser's own text
+  // undo: hijacking it inside a property input would make the editor feel
+  // broken.
+  onMount(() => {
+    const handler = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "z") {
+        return;
+      }
+      const target = event.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.isContentEditable ||
+          ["input", "textarea", "select"].includes(target.tagName.toLowerCase()))
+      ) {
+        return;
+      }
+      event.preventDefault();
+      void step(event.shiftKey);
+    };
+    window.addEventListener("keydown", handler);
+    onCleanup(() => window.removeEventListener("keydown", handler));
+  });
+
 
   /* ---------------------------------------------------------------- moves */
 
@@ -577,6 +651,32 @@ export function LayoutEditor(props: LayoutEditorProps) {
       (field) => field.fieldtype === "Tab Break" && field.fieldname.trim() === tab,
     );
 
+  /** The column breaks of one section, in reading order, for direct selection. */
+  const columnBreaksFor = (tab: string, heading: string): FieldState[] => {
+    const fields = flatFields();
+    const breakField = sectionBreakFor(tab, heading);
+    const start = breakField === undefined ? 0 : fields.indexOf(breakField) + 1;
+    if (start < 0) {
+      return [];
+    }
+    const out: FieldState[] = [];
+    for (let index = start; index < fields.length; index += 1) {
+      const field = fields[index];
+      if (field === undefined) {
+        break;
+      }
+      // The next section or tab closes the run: a column break there belongs
+      // to the following section.
+      if (field.fieldtype === "Section Break" || field.fieldtype === "Tab Break") {
+        break;
+      }
+      if (field.fieldtype === "Column Break") {
+        out.push(field);
+      }
+    }
+    return out;
+  };
+
   const isBreak = (field: FieldState) =>
     field.fieldtype === "Tab Break" ||
     field.fieldtype === "Section Break" ||
@@ -624,9 +724,26 @@ export function LayoutEditor(props: LayoutEditorProps) {
           onClick={() => {
             void props.onRefresh();
             void loadCustom();
+            void loadMeta();
           }}
         >
           Reload
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={saving() || meta() === null}
+          onClick={() => setSettingsOpen(true)}
+        >
+          DocType settings
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={saving()}
+          onClick={() => setExportOpen(true)}
+        >
+          Export fixtures
         </Button>
         <A class="ferris-button ferris-button--outline inline-flex h-8 items-center rounded-md border px-3 text-sm" href={exitHref()}>
           Exit layout
@@ -694,6 +811,18 @@ export function LayoutEditor(props: LayoutEditorProps) {
                                 </Button>
                               )}
                             </Show>
+                            <For each={columnBreaksFor(section.tab, section.heading)}>
+                              {(field, index) => (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  class="h-6 px-2 text-xs text-muted-foreground"
+                                  onClick={() => setSelected(field.fieldname)}
+                                >
+                                  Column {index() + 1} properties
+                                </Button>
+                              )}
+                            </For>
                           </div>
 
                           <ul class="flex flex-col divide-y divide-border">
@@ -1049,6 +1178,34 @@ export function LayoutEditor(props: LayoutEditorProps) {
                     />
                     Fetch only while empty
                   </label>
+                  <div class="mt-2 border-t pt-2">
+                    <p class="mb-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+                      Listing
+                    </p>
+                    <label class="flex items-center gap-2 text-xs font-medium">
+                      <Checkbox
+                        checked={draft().inListView}
+                        onChange={(event) => patch("inListView", event.currentTarget.checked)}
+                      />
+                      Show in list view
+                    </label>
+                    <label class="flex items-center gap-2 text-xs font-medium">
+                      <Checkbox
+                        checked={draft().inStandardFilter}
+                        onChange={(event) =>
+                          patch("inStandardFilter", event.currentTarget.checked)
+                        }
+                      />
+                      Show in standard filters
+                    </label>
+                    <label class="flex items-center gap-2 text-xs font-medium">
+                      <Checkbox
+                        checked={draft().unique}
+                        onChange={(event) => patch("unique", event.currentTarget.checked)}
+                      />
+                      Unique
+                    </label>
+                  </div>
                 </div>
 
                 <label class="flex flex-col gap-1 text-xs font-medium">
@@ -1101,11 +1258,30 @@ export function LayoutEditor(props: LayoutEditorProps) {
           </Show>
 
           <p class="mt-2 border-t pt-2 text-xs text-muted-foreground">
-            Not in this slice: DocType-level settings, fixture export, drag-and-drop and the
-            list-view/unique/filter properties. They remain in the Leptos editor.
+            Drag-and-drop reordering, the scoped (ticked) fixture export and the
+            remaining advanced field properties are still handled by the reference editor.
           </p>
         </aside>
       </div>
+
+      <LayoutSettings
+        open={settingsOpen()}
+        doctype={props.view.doctype}
+        meta={meta()}
+        onClose={() => setSettingsOpen(false)}
+        onSaved={async () => {
+          await props.onRefresh();
+          await loadMeta();
+          await loadCustom();
+        }}
+        onNotify={props.onNotify}
+      />
+      <LayoutExport
+        open={exportOpen()}
+        doctype={props.view.doctype}
+        onClose={() => setExportOpen(false)}
+        onNotify={props.onNotify}
+      />
     </section>
   );
 }

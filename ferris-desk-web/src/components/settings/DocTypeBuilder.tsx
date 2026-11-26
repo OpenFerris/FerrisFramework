@@ -64,6 +64,42 @@ export default function DocTypeBuilder() {
   const busy = () => loading() || saving();
   const hasFields = () => draft().fields.length > 0;
 
+  /** What the next save would change, in the user's words. */
+  const diffSummary = (): string => {
+    const current = diff();
+    const named = (fields: string[]): string =>
+      fields.filter((name) => name !== "").join(", ");
+    const parts: string[] = [];
+    if (current.added.length > 0 && named(current.added) !== "") {
+      parts.push(
+        tOr("views.doctype_builder.diff_added", "Added: {fields}.", [
+          ["fields", named(current.added)],
+        ]),
+      );
+    }
+    if (current.removed.length > 0 && named(current.removed) !== "") {
+      parts.push(
+        tOr("views.doctype_builder.diff_removed", "Removed: {fields}.", [
+          ["fields", named(current.removed)],
+        ]),
+      );
+    }
+    if (current.changed.length > 0 && named(current.changed) !== "") {
+      parts.push(
+        tOr("views.doctype_builder.diff_changed", "Changed: {fields}.", [
+          ["fields", named(current.changed)],
+        ]),
+      );
+    }
+    if (current.reordered) {
+      parts.push(tOr("views.doctype_builder.diff_reordered", "Field order changed."));
+    }
+    if (current.moduleChanged) {
+      parts.push(tOr("views.doctype_builder.diff_module", "Module changed."));
+    }
+    return parts.join(" ");
+  };
+
   const loadCatalogue = async (): Promise<void> => {
     const result = await fetchDeskCatalogue();
     if (result.ok) {
@@ -87,7 +123,8 @@ export default function DocTypeBuilder() {
     setLoading(true);
     setError(null);
     setNotice(null);
-    setCompiled(null);
+    // `compiled` is replaced only by the answer: a failed load must not turn
+    // the previous "declared in code" explanation into a blank form.
     const result = await loadDocType(name);
     setLoading(false);
     if (!result.ok) {
@@ -121,7 +158,11 @@ export default function DocTypeBuilder() {
   };
 
   const save = async (): Promise<void> => {
-    if (compiled() !== null || busy()) {
+    if (
+      compiled() !== null ||
+      busy() ||
+      (savedDraft() !== null && !diff().dirty)
+    ) {
       return;
     }
     const current = draft();
@@ -284,6 +325,7 @@ export default function DocTypeBuilder() {
                 readOnly={editing() !== null}
                 aria-describedby="doctype-name-hint"
                 placeholder="Invoice"
+                autocomplete="off"
                 onInput={(event) =>
                   setDraft((current) => ({ ...current, name: event.currentTarget.value }))
                 }
@@ -427,11 +469,21 @@ export default function DocTypeBuilder() {
           <Show when={diff().dirty}>
             <p class="text-sm text-warning" role="status">
               {tOr("views.doctype_builder.unsaved", "Unsaved changes.")}
+              <Show when={diffSummary() !== ""}>
+                <span class="ms-1 text-muted-foreground">{diffSummary()}</span>
+              </Show>
             </p>
           </Show>
 
           <div class="flex flex-wrap items-center gap-2">
-            <Button type="submit" variant="default" size="sm" disabled={busy() || !diff().dirty}>
+            <Button
+              type="submit"
+              variant="default"
+              size="sm"
+              // A new form may be saved while blank so the same validation the
+              // reference shows can speak; an existing one only when it changed.
+              disabled={busy() || (savedDraft() !== null && !diff().dirty)}
+            >
               {saving()
                 ? tOr("views.doctype_builder.saving", "Saving…")
                 : tOr("views.doctype_builder.save", "Save")}

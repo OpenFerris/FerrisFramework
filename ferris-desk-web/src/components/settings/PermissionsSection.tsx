@@ -3,8 +3,8 @@
  *
  * `RolePermissionsCard` comes first (the DocPerm matrix), then
  * `CustomPermissionsCard` (permission types and grants). Both read the same
- * DocType catalogue, fetched once here from `/api/modules`, so the two pickers
- * cannot disagree and the page opens with a single catalogue request.
+ * DocType catalogue, fetched once here from `/api/desk-layout`, so the two
+ * pickers cannot disagree and the page opens with a single catalogue request.
  */
 
 import { createSignal, onMount, Show } from "solid-js";

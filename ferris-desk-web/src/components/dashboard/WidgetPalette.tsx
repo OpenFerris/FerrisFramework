@@ -42,9 +42,10 @@ export function WidgetPalette(props: WidgetPaletteProps) {
   });
 
   const total = createMemo(() => props.groups.reduce((sum, group) => sum + group.entries.length, 0));
+  const allEntries = createMemo(() => props.groups.flatMap((group) => group.entries));
   const active = createMemo(() =>
     shelf() === null || shelf() === ALL
-      ? props.groups.flatMap((group) => group.entries)
+      ? allEntries()
       : (props.groups.find((group) => group.key === shelf())?.entries ?? []),
   );
 
@@ -115,6 +116,7 @@ export function WidgetPalette(props: WidgetPaletteProps) {
                 title={t(ALL)}
                 count={total()}
                 glyph="grid"
+                previews={allEntries()}
                 onClick={() => setShelf(ALL)}
               />
             </li>
@@ -125,6 +127,7 @@ export function WidgetPalette(props: WidgetPaletteProps) {
                     title={group.key === UNGROUPED ? t(UNGROUPED) : group.key}
                     count={group.entries.length}
                     glyph={group.key === UNGROUPED ? "folder" : "grid"}
+                    previews={group.entries}
                     onClick={() => setShelf(group.key)}
                   />
                 </li>
@@ -141,23 +144,37 @@ function ShelfCard(props: {
   title: string;
   count: number;
   glyph: string;
+  previews: CatalogEntry[];
   onClick: () => void;
 }) {
+  const mosaic = () => props.previews.slice(0, 4);
   return (
     <button
       type="button"
-      class="flex w-full items-center gap-3 rounded-lg border border-border bg-card p-3 text-left transition-colors hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+      class="flex w-full flex-col overflow-hidden rounded-lg border border-border bg-card text-left transition-colors hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
       onClick={props.onClick}
     >
-      <span class="flex size-9 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
-        <Icon name={props.glyph} class="size-4" />
+      <span class="flex items-center gap-3 border-b border-border px-3 py-2">
+        <span class="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+          <Icon name={props.glyph} class="size-4" />
+        </span>
+        <span class="min-w-0 flex-1 truncate text-sm font-medium">{props.title}</span>
+        <span class="shrink-0 text-xs text-muted-foreground">
+          {tOr("views.dashboard.widget_count", "{count} widgets", [
+            ["count", String(props.count)],
+          ])}
+        </span>
       </span>
-      <span class="min-w-0 flex-1 truncate text-sm font-medium">{props.title}</span>
-      <span class="shrink-0 text-xs text-muted-foreground">
-        {tOr("views.dashboard.widget_count", "{count} widgets", [
-          ["count", String(props.count)],
-        ])}
-      </span>
+      <Show when={mosaic().length > 0}>
+        <span
+          class="grid gap-1 bg-background p-2"
+          classList={{ "grid-cols-1": mosaic().length <= 1, "grid-cols-2": mosaic().length > 1 }}
+        >
+          <For each={mosaic()}>
+            {(entry) => <WidgetPreview def={entry.def} owner={entry.owner} />}
+          </For>
+        </span>
+      </Show>
     </button>
   );
 }
@@ -168,24 +185,117 @@ function WidgetCard(props: { entry: CatalogEntry; onAdd: () => void }) {
   return (
     <button
       type="button"
-      class="flex h-full w-full flex-col gap-2 rounded-lg border border-border bg-card p-3 text-left transition-colors hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+      class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-border bg-card text-left transition-colors hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
       onClick={props.onAdd}
     >
-      <span class="flex items-start justify-between gap-2">
+      <span class="flex items-start justify-between gap-2 border-b border-border px-3 py-2">
         <span class="min-w-0 truncate text-sm font-medium">{label()}</span>
         <Badge variant="secondary" size="sm">
           {props.entry.owner}
         </Badge>
       </span>
-      <span class="flex items-center gap-2 text-xs text-muted-foreground">
-        <span class="rounded bg-muted px-1.5 py-0.5">{props.entry.def.type || "widget"}</span>
-        <span class="min-w-0 truncate">{`${props.entry.owner}.${props.entry.def.name}`}</span>
+      <span class="flex justify-center bg-background p-2">
+        <WidgetPreview def={props.entry.def} owner={props.entry.owner} />
       </span>
-      <Show when={props.entry.def.description !== undefined}>
-        <span class="line-clamp-2 text-xs text-muted-foreground">
-          {props.entry.def.description}
+      <span class="flex flex-col gap-1 px-3 py-2">
+        <span class="flex items-center gap-2 text-xs text-muted-foreground">
+          <span class="rounded bg-muted px-1.5 py-0.5">{props.entry.def.type || "widget"}</span>
+          <span class="min-w-0 truncate">{`${props.entry.owner}.${props.entry.def.name}`}</span>
         </span>
-      </Show>
+        <Show when={props.entry.def.description !== undefined}>
+          <span class="line-clamp-2 text-xs text-muted-foreground">
+            {props.entry.def.description}
+          </span>
+        </Show>
+      </span>
     </button>
+  );
+}
+
+/**
+ * A plugin asset preview. The shipped host images live under
+ * `/static/previews`, which the Solid server does not mount (the bundle is
+ * `dist/` only), so only URLs that are actually served are requested; every
+ * other definition gets the kind illustration below. A failing URL also falls
+ * back instead of leaving a broken image.
+ */
+function previewUrl(def: WidgetDef): string | null {
+  const raw = (def.preview ?? "").trim();
+  if (raw === "") {
+    return null;
+  }
+  // The host catalog points at `/static/previews/*` (the Leptos asset route).
+  // The Solid bundle carries the same files under `public/previews`, copied to
+  // `dist/previews`, so the shipped image renders instead of the fallback sketch.
+  if (raw.startsWith("/static/previews/")) {
+    return raw.replace("/static/previews/", "/previews/");
+  }
+  if (raw.startsWith("/plugins/") || /^https?:\/\//.test(raw) || raw.startsWith("data:image/")) {
+    return raw;
+  }
+  return null;
+}
+
+function WidgetPreview(props: { def: WidgetDef; owner: string }) {
+  const [failed, setFailed] = createSignal(false);
+  const src = () => previewUrl(props.def);
+  const alt = () =>
+    t("views.dashboard.preview_alt", [
+      ["title", props.def.label === "" ? `${props.owner}.${props.def.name}` : props.def.label],
+    ]);
+  return (
+    <span class="flex aspect-[4/3] w-full items-center justify-center overflow-hidden rounded border border-border bg-card">
+      <Show
+        when={src() !== null && !failed()}
+        fallback={<KindPreview kind={props.def.type} />}
+      >
+        <img
+          src={src() ?? ""}
+          alt={alt()}
+          loading="lazy"
+          class="h-full w-full object-contain"
+          onError={() => setFailed(true)}
+        />
+      </Show>
+    </span>
+  );
+}
+
+/** The kind fallback: a token-only sketch of a stat, a chart or a table. */
+function KindPreview(props: { kind: string }) {
+  const kind = () => props.kind;
+  return (
+    <span class="flex h-full w-full flex-col gap-1.5 p-2" aria-hidden="true">
+      <span class="h-1.5 w-8 rounded-full bg-muted-foreground/50" />
+      <Show
+        when={kind() === "stat"}
+        fallback={
+          <Show
+            when={kind() === "table"}
+            fallback={
+              <span class="flex min-h-0 flex-1 items-end gap-1 pt-1">
+                <For each={[55, 75, 40, 88, 62]}>
+                  {(height) => (
+                    <span class="flex-1 rounded-t bg-primary/30" style={{ height: `${height}%` }} />
+                  )}
+                </For>
+              </span>
+            }
+          >
+            <span class="flex min-h-0 flex-1 flex-col justify-center gap-1">
+              <span class="h-1.5 w-full rounded-full bg-muted" />
+              <span class="h-1.5 w-5/6 rounded-full bg-muted" />
+              <span class="h-1.5 w-full rounded-full bg-muted" />
+            </span>
+          </Show>
+        }
+      >
+        <span class="flex min-h-0 flex-1 items-center justify-between gap-2 pt-1">
+          <span class="h-5 w-12 rounded bg-foreground/80" />
+          <span class="h-8 w-10 rounded bg-muted" />
+        </span>
+        <span class="h-2 w-16 rounded bg-primary/20" />
+      </Show>
+    </span>
   );
 }

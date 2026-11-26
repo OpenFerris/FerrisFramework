@@ -20,9 +20,18 @@ import type { FieldState, FormCommand } from "@/types/bridge";
 
 import { ChildTable } from "./ChildTable";
 import { CheckControl, RatingControl, SelectControl } from "./fields/choice";
-import { DateControl, DatetimeControl, TimeControl, WeekControl } from "./fields/date";
+import {
+  DateControl,
+  DatetimeControl,
+  TimeControl,
+  WeekControl,
+} from "./fields/date";
 import { LinkControl, MultiLinkControl, TagsControl } from "./fields/link";
-import { CurrencyControl, NumberControl, PercentControl } from "./fields/number";
+import {
+  CurrencyControl,
+  NumberControl,
+  PercentControl,
+} from "./fields/number";
 import { MarkdownControl, RichTextControl } from "./fields/rich";
 import {
   AttachControl,
@@ -47,7 +56,12 @@ import {
   TextAreaControl,
   UrlControl,
 } from "./fields/text";
-import { NO_CAPTION, NO_FOR_LABEL, type ControlProps, type FormContext } from "./fields/types";
+import {
+  NO_CAPTION,
+  NO_FOR_LABEL,
+  type ControlProps,
+  type FormContext,
+} from "./fields/types";
 
 export interface FormFieldProps {
   field: FieldState;
@@ -67,7 +81,8 @@ export interface FormFieldProps {
 
 export function FormField(props: FormFieldProps) {
   const type = () => props.field.fieldtype;
-  const id = () => `field-${props.field.fieldname.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
+  const id = () =>
+    `field-${props.field.fieldname.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
   const errorId = () => `${id()}-error`;
   const hintId = () => `${id()}-hint`;
   const label = () => props.field.label || props.field.fieldname;
@@ -76,14 +91,18 @@ export function FormField(props: FormFieldProps) {
     if (props.field.placeholder !== null) {
       return props.field.placeholder;
     }
-    return props.field.placeholder_key === null ? "" : translate(props.field.placeholder_key);
+    return props.field.placeholder_key === null
+      ? ""
+      : translate(props.field.placeholder_key);
   };
 
   const description = () => {
     if (props.field.description !== null) {
       return props.field.description;
     }
-    return props.field.description_key === null ? "" : translate(props.field.description_key);
+    return props.field.description_key === null
+      ? ""
+      : translate(props.field.description_key);
   };
 
   const describedBy = () => {
@@ -144,7 +163,12 @@ export function FormField(props: FormFieldProps) {
 
   return (
     <Show
-      when={type() !== "Heading" && type() !== "HTML" && type() !== "Button" && type() !== "Widget"}
+      when={
+        type() !== "Heading" &&
+        type() !== "HTML" &&
+        type() !== "Button" &&
+        type() !== "Widget"
+      }
       fallback={
         <div class={`min-w-0${props.wide ? " [grid-column:1/-1]" : ""}`}>
           <Switch>
@@ -163,7 +187,11 @@ export function FormField(props: FormFieldProps) {
           </Switch>
           <Show when={props.field.error}>
             {(error) => (
-              <p class="text-xs break-words text-destructive" id={errorId()} role="alert">
+              <p
+                class="text-xs break-words text-destructive"
+                id={errorId()}
+                role="alert"
+              >
                 {translate(error())}
               </p>
             )}
@@ -197,62 +225,37 @@ export function FormField(props: FormFieldProps) {
           aria-required={props.required}
           aria-describedby={describedBy()}
         >
-          <Show
-            when={type() === "Check"}
-            fallback={
-              <>
-                <Show when={caption()}>
-                  <label
-                    class={`ferris-label flex min-w-0 flex-wrap items-center gap-1.5 text-sm${props.field.bold ? " font-semibold" : ""}`}
-                    for={labelable() ? id() : undefined}
-                  >
-                    <span class="min-w-0 break-words">{label()}</span>
-                    {requiredMark()}
-                  </label>
-                </Show>
-                <FieldControl {...control()} type={type()} />
-                <div class="flex min-w-0 flex-col gap-0.5">
-                  <Show when={props.field.error}>
-                    {(error) => (
-                      <p class="text-xs break-words text-destructive" id={errorId()} role="alert">
-                        {translate(error())}
-                      </p>
-                    )}
-                  </Show>
-                  <Show when={description() !== ""}>
-                    <p class="text-xs break-words text-muted-foreground" id={hintId()}>
-                      {description()}
-                    </p>
-                  </Show>
-                </div>
-              </>
-            }
-          >
-            <div class="flex items-center gap-2">
-              <CheckControl {...control()} />
-              <label
-                class={`ferris-label flex min-w-0 flex-wrap items-center gap-1.5 text-sm${props.field.bold ? " font-semibold" : ""}`}
-                for={id()}
-              >
-                <span class="min-w-0 break-words">{label()}</span>
-                {requiredMark()}
-              </label>
-            </div>
-            <div class="flex min-w-0 flex-col gap-0.5">
-              <Show when={props.field.error}>
-                {(error) => (
-                  <p class="text-xs break-words text-destructive" id={errorId()} role="alert">
-                    {translate(error())}
-                  </p>
-                )}
-              </Show>
-              <Show when={description() !== ""}>
-                <p class="text-xs break-words text-muted-foreground" id={hintId()}>
-                  {description()}
-                </p>
-              </Show>
-            </div>
+          <Show when={caption()}>
+            <label
+              class={`ferris-label flex min-w-0 flex-wrap items-center gap-1.5 text-sm${props.field.bold ? " font-semibold" : ""}`}
+              for={labelable() ? id() : undefined}
+            >
+              <span class="min-w-0 break-words">{label()}</span>
+              {requiredMark()}
+            </label>
           </Show>
+          <FieldControl {...control()} type={type()} />
+          <div class="flex min-w-0 flex-col gap-0.5">
+            <Show when={props.field.error}>
+              {(error) => (
+                <p
+                  class="text-xs break-words text-destructive"
+                  id={errorId()}
+                  role="alert"
+                >
+                  {translate(error())}
+                </p>
+              )}
+            </Show>
+            <Show when={description() !== ""}>
+              <p
+                class="text-xs break-words text-muted-foreground"
+                id={hintId()}
+              >
+                {description()}
+              </p>
+            </Show>
+          </div>
         </div>
       </Show>
     </Show>
@@ -269,6 +272,9 @@ function FieldControl(props: ControlSwitchProps) {
       <Match when={props.type === "Select"}>
         <SelectControl {...props} />
       </Match>
+      <Match when={props.type === "Check"}>
+        <CheckControl {...props} />
+      </Match>
       <Match when={props.type === "Rating"}>
         <RatingControl {...props} />
       </Match>
@@ -281,7 +287,13 @@ function FieldControl(props: ControlSwitchProps) {
       <Match when={props.field.fieldname === "tags"}>
         <TagsControl {...props} />
       </Match>
-      <Match when={props.type === "Text" || props.type === "Small Text" || props.type === "Long Text"}>
+      <Match
+        when={
+          props.type === "Text" ||
+          props.type === "Small Text" ||
+          props.type === "Long Text"
+        }
+      >
         <TextAreaControl {...props} />
       </Match>
       <Match when={props.type === "Text Editor"}>

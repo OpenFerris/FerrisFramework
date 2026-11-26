@@ -46,6 +46,8 @@ export interface KanbanMeta extends MetaView {
   cardFields: MetaField[];
   /** Fields the grouping picker offers. */
   groupFields: MetaField[];
+  /** The declared `kanban_group_field`, even when it no longer resolves. */
+  declaredGroupField: string | null;
 }
 
 /** One column and its loaded cards, in server order. */
@@ -106,7 +108,8 @@ export function groupSpec(
 /** The metadata a kanban page needs, read once per DocType. */
 export function readKanbanMeta(value: unknown, override?: string | null): KanbanMeta {
   const base = readMeta(value);
-  const group = groupSpec(base, override, readString(value, "kanban_group_field"));
+  const declaredGroup = readString(value, "kanban_group_field");
+  const group = groupSpec(base, override, declaredGroup);
   // A declared `kanban_card_fields` wins. Without one the Desk only shows the
   // title and the timestamp; the board still reads better with the fields the
   // DocType already marked for its list, so those fill the gap (three at most).
@@ -122,7 +125,22 @@ export function readKanbanMeta(value: unknown, override?: string | null): Kanban
     group,
     cardFields,
     groupFields: base.fields.filter(groupCandidate),
+    declaredGroupField: declaredGroup === "" ? null : declaredGroup,
   };
+}
+
+/**
+ * The declared grouping field when the metadata no longer declares it.
+ *
+ * A stale `kanban_group_field` makes `groupSpec` fall back to another field;
+ * without this the board would silently change the grouping the user chose.
+ */
+export function staleKanbanGroupField(meta: KanbanMeta): string | null {
+  const declared = meta.declaredGroupField;
+  if (declared === null) {
+    return null;
+  }
+  return meta.fields.some((field) => field.fieldname === declared) ? null : declared;
 }
 
 /**
@@ -204,12 +222,31 @@ export function moveTargets(keys: string[], current: string): string[] {
   return keys.filter((key) => key !== current);
 }
 
+/**
+ * The neighbouring column, in the declared order, that a card can move to.
+ *
+ * Ports `neighbour` from `kanban_view/model.rs`: the card arrows walk the
+ * columns one step at a time, and a value outside the declared order has no
+ * neighbour (guessing one would move the card somewhere the user did not ask).
+ */
+export function neighbour(
+  current: string,
+  labels: readonly string[],
+  forward: boolean,
+): string | null {
+  const index = labels.indexOf(current);
+  if (index === -1) {
+    return null;
+  }
+  return labels[index + (forward ? 1 : -1)] ?? null;
+}
+
 /** The patch one move writes: the grouping field, or the empty value. */
 export function moveBody(field: string, target: string): Record<string, string> {
   return { [field]: target === EMPTY_COLUMN ? "" : target };
 }
 
-/** A column's visible label (`—` is the empty value, never a literal dash). */
+/** A column's visible label (`—` is the empty value, the Desk's own mark). */
 export function columnLabel(key: string): string {
-  return key === EMPTY_COLUMN ? "(empty)" : key;
+  return key === EMPTY_COLUMN ? EMPTY_COLUMN : key;
 }

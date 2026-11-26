@@ -853,6 +853,78 @@ fn a_restored_quick_filter_for_a_removed_field_is_dropped() {
     assert_eq!(state.query.quick_filters[0].field, "status");
 }
 
+// ────────────────────────────────────────────────────────────────────────────
+// Projection extras
+// ────────────────────────────────────────────────────────────────────────────
+
+#[test]
+fn the_view_projects_the_page_size_selection_and_like_filter() {
+    let mut state = initialised();
+    let view = state.view();
+    assert_eq!(view.page_size, u64::from(LIST_PAGE_SIZE));
+    assert!(view.selected.is_empty());
+    assert!(!view.only_liked);
+
+    loaded(&mut state, &["TASK-2", "TASK-1"], 2);
+    reduce(&mut state, ListCommand::SetPageSize(50));
+    assert_eq!(state.view().page_size, 50);
+
+    reduce(&mut state, ListCommand::SetOnlyLiked(true));
+    assert!(state.view().only_liked);
+
+    reduce(
+        &mut state,
+        ListCommand::SelectRow {
+            name: "TASK-2".to_string(),
+            selected: true,
+        },
+    );
+    reduce(
+        &mut state,
+        ListCommand::SelectRow {
+            name: "TASK-1".to_string(),
+            selected: true,
+        },
+    );
+    assert_eq!(
+        state.view().selected,
+        vec!["TASK-1".to_string(), "TASK-2".to_string()],
+        "the names travel sorted, not only the count"
+    );
+}
+
+#[test]
+fn the_view_projects_the_bulk_failure_message() {
+    let mut state = initialised();
+    loaded(&mut state, &["TASK-1", "TASK-2"], 2);
+    assert_eq!(state.view().bulk_failure, None);
+
+    reduce(&mut state, ListCommand::SelectAllVisible(true));
+    reduce(&mut state, ListCommand::StartBulk);
+    reduce(&mut state, ListCommand::ConfirmBulk);
+    assert_eq!(
+        state.view().bulk_failure,
+        None,
+        "nothing is reported while the loop runs"
+    );
+
+    reduce(
+        &mut state,
+        ListCommand::BulkFinished {
+            failed: vec![("TASK-2".to_string(), "Locked".to_string())],
+        },
+    );
+    let message = state
+        .view()
+        .bulk_failure
+        .expect("a partial failure is projected");
+    assert_eq!(message.key, "components.bulk.partial");
+
+    // Starting another batch clears the previous report.
+    reduce(&mut state, ListCommand::StartBulk);
+    assert_eq!(state.view().bulk_failure, None);
+}
+
 #[test]
 fn the_persisted_key_matches_the_desk_layout() {
     let state = ListState::new("Task", "Projects", "list");

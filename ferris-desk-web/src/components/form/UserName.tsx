@@ -1,0 +1,121 @@
+/**
+ * A user id drawn as the person's name, with the id kept as the tooltip.
+ *
+ * Every provenance row, assignee and comment author is an id on the wire. The
+ * label is blank until the (cached) lookup answers — printing the id first
+ * would flash a UUID exactly where the name belongs — and falls back to the id
+ * when the user no longer exists, like `users::display` in the reference,
+ * instead of leaving the row blank.
+ */
+
+import { createEffect, createSignal, onCleanup, Show } from "solid-js";
+
+import { cachedUserLabel, loadUser } from "@/lib/users";
+
+export interface UserNameProps {
+  id: string;
+  class?: string;
+}
+
+export function UserName(props: UserNameProps) {
+  const [label, setLabel] = createSignal<string | null>(null);
+
+  createEffect(() => {
+    const id = props.id.trim();
+    setLabel(null);
+    if (id === "") {
+      return;
+    }
+    const cached = cachedUserLabel(id);
+    if (cached !== undefined) {
+      setLabel(cached);
+      return;
+    }
+    let live = true;
+    onCleanup(() => {
+      live = false;
+    });
+    void loadUser(id).then((profile) => {
+      if (live) {
+        // The reference's `users::display` falls back to the id: a deleted
+        // user leaves a readable row instead of a blank one.
+        setLabel(profile !== null ? profile.label : id);
+      }
+    });
+  });
+
+  return (
+    <Show when={label()}>
+      {(text) => (
+        <span class={props.class ?? "font-medium text-foreground"} title={props.id}>
+          {text()}
+        </span>
+      )}
+    </Show>
+  );
+}
+
+export interface UserAvatarProps {
+  id: string;
+  class?: string;
+}
+
+/**
+ * The initials of a user id, for the comment thread.
+ *
+ * Decorative (`aria-hidden`): the same row prints the resolved name through
+ * `UserName`, so announcing the initials twice would only add noise.
+ */
+export function UserAvatar(props: UserAvatarProps) {
+  const [label, setLabel] = createSignal<string | null>(null);
+
+  createEffect(() => {
+    const id = props.id.trim();
+    setLabel(null);
+    if (id === "") {
+      return;
+    }
+    const cached = cachedUserLabel(id);
+    if (cached !== undefined) {
+      setLabel(cached);
+      return;
+    }
+    let live = true;
+    onCleanup(() => {
+      live = false;
+    });
+    void loadUser(id).then((profile) => {
+      if (live) {
+        setLabel(profile !== null ? profile.label : id);
+      }
+    });
+  });
+
+  return (
+    <span
+      class={
+        props.class ??
+        "mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full bg-muted text-[11px] font-medium text-muted-foreground select-none"
+      }
+      aria-hidden="true"
+    >
+      {initials(label() ?? props.id)}
+    </span>
+  );
+}
+
+/** The Desk's initials rule (`users::initials`): at most two parts, uppercased. */
+export function initials(label: string): string {
+  const stem = label.split("@")[0] ?? label;
+  let out = "";
+  for (const part of stem.split(/[._\- ]/)) {
+    const first = part.charAt(0);
+    if (first !== "") {
+      out += first.toUpperCase();
+    }
+    if (out.length >= 2) {
+      break;
+    }
+  }
+  return out === "" ? "?" : out;
+}

@@ -218,6 +218,16 @@ export default function DashboardDocPage() {
       });
       return;
     }
+    // A fixed declaration can only be placed by the feed. An empty answer is
+    // "not found"; a failed one is an error to retry, never a false claim that
+    // the dashboard does not exist.
+    if (!feedOutcome.ok) {
+      setState({
+        kind: "error",
+        message: feedOutcome.message,
+      });
+      return;
+    }
     setState({
       kind: "ready",
       apps,

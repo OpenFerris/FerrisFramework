@@ -51,6 +51,48 @@ export async function fetchNotificationSettings(): Promise<NotificationSettings 
   return parseNotificationSettings(outcome.body);
 }
 
+/**
+ * `PUT /api/notification-settings`: persist the desktop/sign-in preferences.
+ *
+ * The shell re-reads both the settings and the feed after a save because the
+ * `desktop` flag is what decides whether the badge is drawn at all; a local
+ * copy that did not land would leave the chrome disagreeing with the server.
+ */
+export async function saveNotificationSettings(
+  settings: NotificationSettings,
+): Promise<string | null> {
+  const outcome = await apiRequest({
+    method: "PUT",
+    path: "/api/notification-settings",
+    body: {
+      desktop: settings.desktop,
+      notify_on_login: settings.notify_on_login,
+    },
+  });
+  if (!outcome.ok) {
+    return outcome.message;
+  }
+  if (!isSuccess(outcome.status)) {
+    return apiMessage(outcome);
+  }
+  return null;
+}
+
+/** The API's own message for a non-2xx answer, or the status. */
+function apiMessage(outcome: { status: number; body: unknown }): string {
+  const body = outcome.body;
+  if (body !== null && typeof body === "object" && "message" in body) {
+    const message = (body as { message?: unknown }).message;
+    if (typeof message === "string" && message.trim() !== "") {
+      return message;
+    }
+  }
+  if (typeof body === "string" && body.trim() !== "") {
+    return body;
+  }
+  return `HTTP ${outcome.status}`;
+}
+
 /** `POST /api/notifications/read`. */
 export async function markAllRead(): Promise<boolean> {
   const outcome = await apiRequest({

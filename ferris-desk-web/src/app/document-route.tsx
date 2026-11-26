@@ -15,13 +15,13 @@
  */
 
 import { useParams } from "@solidjs/router";
-import { createResource, Show } from "solid-js";
+import { createResource, lazy, Show } from "solid-js";
 
 import { Skeleton } from "@/components/ui/skeleton";
 import { isDashboardMeta } from "@/lib/dashboard";
 import { apiGet } from "@/lib/effects";
-import DashboardDocPage from "@/pages/DashboardDocPage";
-import FormPage from "@/pages/FormPage";
+const DashboardDocPage = lazy(() => import("@/pages/DashboardDocPage"));
+const FormPage = lazy(() => import("@/pages/FormPage"));
 
 async function loadMeta(doctype: string | undefined): Promise<unknown> {
   if (doctype === undefined || doctype === "") {

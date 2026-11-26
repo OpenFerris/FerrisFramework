@@ -119,6 +119,52 @@ export function firstRoute(workspace: Workspace): string | null {
   return walk(workspace.items);
 }
 
+/**
+ * One layer of the workspace switcher: a desk folder with the workspaces it
+ * groups, or a loose workspace (`folder === null`).
+ *
+ * Mirrors `desk/sidebar/header_dropdown.rs::workspaces_menu`: the user's own
+ * arrangement decides the order and folders, and any workspace the arrangement
+ * does not mention is appended so it can never become unreachable.
+ */
+export interface WorkspaceGroup {
+  folder: DeskIcon | null;
+  workspaces: Workspace[];
+}
+
+export function workspaceGroups(icons: DeskIcon[], workspaces: Workspace[]): WorkspaceGroup[] {
+  const byName = new Map(workspaces.map((workspace) => [workspace.name, workspace]));
+  const placed = new Set<string>();
+  const groups: WorkspaceGroup[] = [];
+
+  for (const icon of icons) {
+    if (icon.kind === "folder") {
+      const members: Workspace[] = [];
+      for (const member of icon.items ?? []) {
+        const workspace = byName.get(member.id);
+        if (workspace !== undefined && !placed.has(workspace.name)) {
+          placed.add(workspace.name);
+          members.push(workspace);
+        }
+      }
+      groups.push({ folder: icon, workspaces: members });
+      continue;
+    }
+    const workspace = byName.get(icon.id);
+    if (workspace !== undefined && !placed.has(workspace.name)) {
+      placed.add(workspace.name);
+      groups.push({ folder: null, workspaces: [workspace] });
+    }
+  }
+
+  for (const workspace of workspaces) {
+    if (!placed.has(workspace.name)) {
+      groups.push({ folder: null, workspaces: [workspace] });
+    }
+  }
+  return groups;
+}
+
 /** Whether a route names this workspace (group children included). */
 export function workspaceMatches(workspace: Workspace, route: string): boolean {
   const walk = (items: WorkspaceItem[]): boolean =>

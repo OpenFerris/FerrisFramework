@@ -62,9 +62,7 @@ export function CalendarDayCell(props: CalendarDayCellProps) {
               ? "flex size-5 items-center justify-center rounded-full bg-primary text-[11px] font-semibold text-primary-foreground focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:outline-none"
               : "flex size-5 items-center justify-center rounded-full text-[11px] font-medium text-muted-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:outline-none"
           }
-          aria-label={tOr("views.calendar.create_on", "Create a document on {date}", [
-            ["date", longLabel()],
-          ])}
+          aria-label={tOr("views.common.create_document", "Create document")}
           aria-current={isToday() ? "date" : undefined}
           title={longLabel()}
         >

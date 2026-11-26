@@ -5,11 +5,10 @@
 //!
 //! Each mount is guarded by the feature that provides its handlers:
 //!
-//! * `web` — `/static/*`, `/pkg/*`, the Leptos SSR tree and the auth guard in
-//!   front of it;
-//! * `cms` — the public-site pages and forms. `web` implies `cms` and already
-//!   serves them through the Desk catch-all; a `cms`-without-`web` build mounts
-//!   the same guard on its own, with no Leptos;
+//! * `web` — the built Solid Desk: its one `index.html` and the files beside
+//!   it, served by the browser catch-all (`cms_page`). No server-side render;
+//! * `cms` — the public-site pages and forms, rendered by `ferris-website`;
+//!   `web` implies `cms` and shares the same catch-all;
 //! * `wasm` — `/events` (the pubsub bridge), `/plugins/*`, the reserved
 //!   `/api/method/<name>` handlers and the routes an app declares;
 //! * `realtime` — the socket.io engine and its outermost layer (the one
@@ -18,11 +17,7 @@
 //! The API role, the public session endpoints, OAuth, health and the global
 //! layers are unconditional: they are the `api` base every build carries.
 
-#[cfg(feature = "web")]
-use std::collections::HashSet;
 use std::sync::Arc;
-#[cfg(feature = "web")]
-use std::sync::Once;
 use std::time::Duration;
 
 #[cfg(feature = "wasm")]
@@ -42,12 +37,6 @@ use ferris_auth::{AuthState, OAuthManager};
 use ferris_db::Db;
 #[cfg(feature = "wasm")]
 use ferris_wasm::set_realtime_broadcaster;
-#[cfg(feature = "web")]
-use leptos::view;
-#[cfg(feature = "web")]
-use leptos_axum::{AxumRouteListing, LeptosRoutes, generate_route_list};
-#[cfg(feature = "web")]
-use leptos_config::Env;
 #[cfg(feature = "realtime")]
 use socketioxide::layer::SocketIoLayer;
 use tower_http::{limit::RequestBodyLimitLayer, timeout::TimeoutLayer, trace::TraceLayer};
@@ -59,18 +48,14 @@ use crate::server::ServerSettings;
 #[cfg(feature = "wasm")]
 use crate::sse::{FanoutBroadcaster, PubsubBus, sse_events};
 
-#[cfg(feature = "web")]
-use super::assets::{desk_css, pkg_no_store, preview_asset, vendor_asset};
 use super::auth_layers::{bind_ambient_user, require_auth_or_device};
 use super::cors::build_cors_layer;
+#[cfg(feature = "web")]
+use super::desk::DeskAssets;
 use super::fallback::{health, not_found_fallback};
 use super::oauth::oauth_config_from_settings;
-#[cfg(all(feature = "cms", not(feature = "web")))]
-use super::pages::cms_page;
-#[cfg(feature = "web")]
-use super::pages::plugin_page_paths;
 #[cfg(any(feature = "web", feature = "cms"))]
-use super::pages::{public_page_guard, website_form_submit};
+use super::pages::{cms_page, public_page_guard, website_form_submit};
 #[cfg(feature = "wasm")]
 use super::plugin_http::{
     bind_plugin_user, plugin_describe, plugin_handle_request, plugin_ui_asset, plugin_ui_widget,
@@ -85,14 +70,6 @@ use super::plugins::register_plugin_methods;
 use super::realtime::watch_realtime_shutdown;
 use super::security::{SecurityPolicy, security_headers_with_policy};
 use super::state::AppState;
-#[cfg(feature = "web")]
-use super::state::{LeptosConfig, LeptosState};
-#[cfg(feature = "web")]
-use super::web_auth::{bind_desk_user, provide_desk_context, web_auth_guard};
-
-/// Ensures the Leptos futures executor is initialized at most once per process.
-#[cfg(feature = "web")]
-static LEPTOS_EXECUTOR_INIT: Once = Once::new();
 
 /// The `Host` names this process serves.
 ///
@@ -202,7 +179,7 @@ const fn oauth_config_from_doctypes(_pool: &Db) -> Option<ferris_auth::OAuthConf
     None
 }
 
-/// Fuse REST API, realtime socket.io and the desk web UI (with Leptos SSR + hydration)
+/// Fuse REST API, realtime socket.io, the public CMS and the Solid Desk SPA
 /// into a single router.
 pub fn build_router(
     settings: &ServerSettings,
@@ -233,21 +210,20 @@ pub fn build_router(
         warn!("ui extensions (host): {warning}");
     }
 
+    // The Desk is a static SPA: resolve its bundle once, at boot. A missing
+    // bundle is a warning, not a boot failure — the API must keep serving.
     #[cfg(feature = "web")]
-    let pkg_dir = resolve_pkg_dir();
-
-    #[cfg(feature = "web")]
-    let leptos_config = LeptosConfig {
-        output_name: "ferris-web".into(),
-        // The shell emits `/pkg/...`; only the directory ServeDir reads from
-        // moves to the framework bundle when the project has none.
-        site_root: "./".into(),
-        site_pkg_dir: "pkg".into(),
-        // `serve` is a production process: `Env::DEV` made Leptos inject the
-        // `AutoReload` inline script, which the strict CSP then blocked. Only
-        // `ferris dev` (settings.dev) needs the dev environment.
-        env: if settings.dev { Env::DEV } else { Env::PROD },
-        desk_css_dev: settings.desk_css_dev.clone().map(Arc::from),
+    let desk = if settings.roles.has(ServerRole::Web) {
+        let assets = DeskAssets::load();
+        if assets.is_none() {
+            warn!(
+                "web role enabled but no Desk SPA bundle was found; build it with \
+                 `npm ci && npm run build` in ferris-desk-web or set FERRIS_DESK_DIR"
+            );
+        }
+        assets
+    } else {
+        None
     };
 
     // Process-wide pubsub bus: the registered broadcaster feeds it and the
@@ -340,9 +316,7 @@ pub fn build_router(
 
     let app_state = AppState {
         #[cfg(feature = "web")]
-        leptos: LeptosState {
-            config: leptos_config,
-        },
+        desk,
         api: ApiState::with_policy_path(pool.clone(), settings.policy_path.clone())
             // Same `AuthConfig` as the login gate, so the authenticated MFA
             // self-service routes agree with the login flow's settings.
@@ -582,152 +556,22 @@ pub fn build_router(
         }
     }
 
-    #[cfg(feature = "web")]
-    if settings.roles.has(ServerRole::Web) {
-        LEPTOS_EXECUTOR_INIT.call_once(|| {
-            if let Err(e) = any_spawner::Executor::init_futures_executor() {
-                warn!("leptos futures executor init returned an error: {e}");
-            }
-        });
-
-        // Single source of truth for the route list: reused for SSR routing.
-        let mut route_list = generate_route_list(|| view! { <ferris_web::DeskShell /> });
-
-        // Fase 2: dashboards and website pages the loaded plugins declare
-        // become real SSR routes, registered as concrete paths with the same
-        // shape (SSR mode, HTTP methods) the generator used for the desk's
-        // own routes: cheap, and exactly what the boot-time snapshot gives.
-        // The desk's trailing catch-all `<Route>` (the only static tree
-        // position that can cover arbitrary plugin paths) comes out of this
-        // list and goes back in below behind the Fase 3 guard — registered
-        // bare, `/{*rest}` would swallow every unknown path — API 404s
-        // included — and SSR the whole desk shell instead.
-        let catch_all = route_list
-            .iter()
-            .position(|listing| listing.path() == "/{*rest}")
-            .map(|index| route_list.remove(index));
-        if let Some(sample) = route_list.first() {
-            let mode = sample.mode().clone();
-            let methods: Vec<_> = sample.methods().collect();
-            let mut seen: HashSet<String> = route_list
-                .iter()
-                .map(|listing| listing.path().to_string())
-                .collect();
-            for path in plugin_page_paths() {
-                if seen.insert(path.clone()) {
-                    route_list.push(AxumRouteListing::new(
-                        path,
-                        mode.clone(),
-                        methods.clone(),
-                        Vec::new(),
-                    ));
-                }
-            }
-        }
-
-        // `web_auth_guard` wraps the whole desk router: it is what turns a
-        // sessionless `/desk/…` into a `302 /login?next=…` (instead of SSR-ing
-        // the chrome as a guest) and an already-signed-in `/login` into a
-        // `302` back to the desk. It also resolves the caller so the SSR pass
-        // paints the real identity. Assets and plugin/website pages registered
-        // on this router pass through untouched.
-        let leptos_router: Router<AppState> = Router::new()
-            .route("/static/desk.css", get(desk_css))
-            // T2-F4: committed third-party libraries (leaflet, jsbarcode, quill,
-            // marked), compiled into the binary like `desk.css`. Same
-            // auth treatment as every other asset: `web_auth_guard` passes
-            // `/static/…` straight through (it is not a desk path).
-            .route("/static/vendor/{*path}", get(vendor_asset))
-            // D3: widget-catalog preview images, same embedded-table
-            // treatment and same auth pass-through as `/static/vendor`.
-            .route("/static/previews/{*path}", get(preview_asset))
-            .leptos_routes_with_context(
-                &app_state,
-                route_list,
-                {
-                    let pool = app_state.api.pool.clone();
-                    let i18n = app_state.i18n.clone();
-                    move || provide_desk_context(pool.clone(), &i18n)
-                },
-                || view! { <ferris_web::DeskShell /> },
-            )
-            // The engine's ambient user for the SSR bridge. `DocStore::Server`
-            // authorises through `ferris_document::current_user()`; without it
-            // the pre-render read as an anonymous caller. Applied before the
-            // guard in code so the guard stays the outer layer: it resolves the
-            // identity once and inserts `DeskIdentity` into the request
-            // extensions this layer reads.
-            .route_layer(from_fn(bind_desk_user))
-            .route_layer(from_fn_with_state(auth_state.clone(), web_auth_guard));
-
-        router = router.merge(leptos_router);
-
-        // Fase 3: the catch-all returns as a dynamic guard against the LIVE
-        // registry *and* the stored website rows — a page a plugin declares
-        // after boot (dev hot-reload) or a `Web Page`/`Web Form` an
-        // administrator publishes SSRs without a restart, and everything else
-        // still takes `not_found_fallback`, which is what keeps API 404s JSON
-        // and the outermost socket.io layer untouched (riesgo R2, pinned by the
-        // `dynamic_page_guard_tests` below). The concrete boot routes above
-        // keep winning for the paths they know — matchit prefers their
-        // static/param segments over the splat — so the guard only runs for
-        // paths nothing else claimed.
-        if let Some(catch_all) = catch_all {
-            let pool = app_state.api.pool.clone();
-            let i18n = app_state.i18n.clone();
-            let dynamic_pages: Router<AppState> = Router::new()
-                .leptos_routes_with_context(
-                    &app_state,
-                    vec![catch_all],
-                    move || provide_desk_context(pool.clone(), &i18n),
-                    || view! { <ferris_web::DeskShell /> },
-                )
-                // A published `Web Form` also answers POST. The GET splat is
-                // the Leptos catch-all; POST is the one method it does not
-                // register, so the same path takes a second method route
-                // instead of a second router. An unknown POST still reaches
-                // `not_found_fallback` from the handler and stays JSON for API
-                // callers.
-                .route("/{*rest}", axum::routing::post(website_form_submit))
-                .route_layer(from_fn_with_state(app_state.clone(), public_page_guard));
-            router = router.merge(dynamic_pages);
-            info!(
-                "dynamic page guard mounted (/{{*rest}} consults the live registry and stored pages)"
-            );
-        }
-
-        // Fase 7: serve the hydrate wasm bundle generated by wasm-bindgen.
-        // `HydrationScripts` in the SSR shell references `/pkg/{output_name}.js`.
-        //
-        // In dev the bundle is rewritten in place on every rebuild, so the
-        // browser must not hold on to a previous `ferris-web.js`: a glue from an
-        // older build paired with the new wasm fails to link (see
-        // `pkg_no_store`). Production keeps the default caching.
-        let mut pkg_service =
-            Router::new().fallback_service(tower_http::services::ServeDir::new(pkg_dir));
-        if settings.dev {
-            pkg_service = pkg_service.layer(from_fn(pkg_no_store));
-        }
-        router = router.nest_service("/pkg", pkg_service);
-        info!("web role mounted (Leptos SSR + hydration)");
-    }
-
-    // ADR 0002 Fase 0.1: the public-site surface without the Leptos Desk.
-    // `cms` compiles the Website DocTypes and the stored `Web Page`/`Web Form`
-    // routes; a `web` build serves them through the Desk catch-all above, so
-    // this block exists only when the Desk is not compiled. It is deliberately
-    // independent of `ServerRole::Web`: the CMS is a public site, not a Desk
-    // role. The guard resolves and renders stored pages first; `cms_page` is
-    // the terminal that answers a registry-declared page (whose SSR needs the
-    // missing shell) with the ordinary 404. API 404s stay JSON because the
-    // fallback is the same one every unmatched path uses.
-    #[cfg(all(feature = "cms", not(feature = "web")))]
+    // The public-site surface: stored `Web Page`/`Web Form` routes rendered by
+    // `ferris-website`. It is deliberately independent of `ServerRole::Web`:
+    // the CMS is a public site, not a Desk role. Its terminal (`cms_page`) is
+    // the SPA's `index.html` in a `web` build and the ordinary 404 otherwise,
+    // so one catch-all serves both. API 404s stay JSON because they never
+    // reach this route.
+    #[cfg(feature = "cms")]
     {
+        // `/{*rest}` does not match the bare root, and `/` is the Desk home:
+        // it needs the SPA entry point like any other client route.
         let cms_surface: Router<AppState> = Router::new()
+            .route("/", get(cms_page))
             .route("/{*rest}", get(cms_page).post(website_form_submit))
             .route_layer(from_fn_with_state(app_state.clone(), public_page_guard));
         router = router.merge(cms_surface);
-        info!("cms surface mounted (public pages + forms, no Leptos)");
+        info!("cms surface mounted (public pages, forms and the Desk SPA terminal)");
     }
 
     // Plugin routes. Two surfaces with different trust levels share the
@@ -806,13 +650,8 @@ pub fn build_router(
             .layer(from_fn_with_state(auth_state.clone(), bind_plugin_user))
             .layer(from_fn(bind_client_identity));
         router = router.merge(plugin_api);
-        #[cfg(feature = "web")]
-        {
-            let desk_pages = super::plugin_app::desk_router(plugins)
-                .layer(from_fn_with_state(auth_state.clone(), bind_plugin_user))
-                .layer(from_fn_with_state(auth_state.clone(), web_auth_guard));
-            router = router.merge(desk_pages);
-        }
+        // App-owned `/desk/<app>/*` pages are client routes of the Solid Desk
+        // (its `PluginPage` catch-all), not server-rendered routes.
         info!("app namespaces mounted at /api/plugins/ and /desk/<app>/");
 
         // Register one `/api/method/<name>` handler per API method the plugin
@@ -925,52 +764,6 @@ pub fn build_router(
     // ✅ Aquí se resuelve el estado: `Router<AppState>` → `Router<()>`.
     // Esta es la conversión que `axum::serve` + `into_make_service()` necesitan.
     router.with_state(app_state)
-}
-
-/// Locate the hydrate bundle the SSR shell references.
-///
-/// `./pkg` is the normal deployment layout, but a site created in an otherwise
-/// empty project directory has no bundle next to its `sites/`. The CLI binary
-/// built from this workspace can still serve the framework's own
-/// `ferris-web/pkg`; without this fallback `/pkg/ferris-web.js` is a 404 with an
-/// empty MIME type and the Desk never hydrates.
-#[cfg(feature = "web")]
-fn resolve_pkg_dir() -> std::path::PathBuf {
-    let usable = |dir: &std::path::Path| dir.join("ferris-web.js").is_file();
-
-    let local = std::path::PathBuf::from("pkg");
-    if usable(&local) {
-        return local;
-    }
-    if let Ok(home) = std::env::var("FERRIS_HOME") {
-        for candidate in [
-            std::path::PathBuf::from(&home).join("ferris-web/pkg"),
-            std::path::PathBuf::from(&home).join("pkg"),
-        ] {
-            if usable(&candidate) {
-                return candidate;
-            }
-        }
-    }
-    if let Ok(data) = std::env::var("FERRIS_DATA_DIR") {
-        for candidate in [
-            std::path::PathBuf::from(&data).join("ferris-web/pkg"),
-            std::path::PathBuf::from(&data).join("pkg"),
-        ] {
-            if usable(&candidate) {
-                return candidate;
-            }
-        }
-    }
-    // Only meaningful when the CLI was built from the workspace; that is the
-    // same fallback `framework_root` uses for the WIT.
-    if let Some(root) = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent() {
-        let candidate = root.join("ferris-web/pkg");
-        if usable(&candidate) {
-            return candidate;
-        }
-    }
-    local
 }
 
 #[cfg(test)]

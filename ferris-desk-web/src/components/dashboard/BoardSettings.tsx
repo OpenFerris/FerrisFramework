@@ -4,13 +4,13 @@
  * the Desk's global base.
  *
  * Colours are semantic tokens only. The contract can carry a free-form
- * `background_custom`, but this Desk does not offer one: a literal colour would
- * have to reach an inline style, and ADR 0003 §1.3 keeps colours in the
- * `.ferris-*` catalog reading `var(--token)`. A stored custom value is
- * preserved untouched; it simply does not repaint the board.
+ * `background_custom`, but this Desk does not offer one in the control: a
+ * token name is what both panels store and an app-declared custom value is
+ * validated before it repaints (see `appearance.ts`), never escaped into a
+ * class name.
  */
 
-import { createEffect, createSignal, Show } from "solid-js";
+import { For, Show } from "solid-js";
 
 import { Sheet } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
@@ -20,27 +20,18 @@ import {
   MAX_GAP,
   MAX_PADDING,
   MAX_RADIUS,
+  SURFACE_TOKENS,
   type DashboardStyle,
 } from "@/lib/dashboard";
 
-/** Tokens the background picker offers: names, never colours. */
-const BACKGROUNDS = [
-  "",
-  "background",
-  "card",
-  "muted",
-  "accent",
-  "primary",
-  "secondary",
-  "sidebar",
-  "transparent",
-] as const;
-
 export interface BoardSettingsProps {
   open: boolean;
+  /** Which style the drawer edits; the parent owns it so the board previews it. */
+  scope: "board" | "global";
   boardDraft: DashboardStyle;
   globalDraft: DashboardStyle;
   globalEditable: boolean;
+  onScopeChange: (scope: "board" | "global") => void;
   onBoardChange: (patch: Partial<DashboardStyle>) => void;
   onGlobalChange: (patch: Partial<DashboardStyle>) => void;
   onApply: () => void;
@@ -50,18 +41,10 @@ export interface BoardSettingsProps {
 }
 
 export function BoardSettings(props: BoardSettingsProps) {
-  const [scope, setScope] = createSignal<"board" | "global">("board");
-
-  createEffect(() => {
-    if (!props.open || !props.globalEditable) {
-      setScope("board");
-    }
-  });
-
   const style = (): DashboardStyle =>
-    scope() === "global" ? props.globalDraft : props.boardDraft;
+    props.scope === "global" ? props.globalDraft : props.boardDraft;
   const change = (patch: Partial<DashboardStyle>): void => {
-    if (scope() === "global") {
+    if (props.scope === "global") {
       props.onGlobalChange(patch);
     } else {
       props.onBoardChange(patch);
@@ -71,8 +54,8 @@ export function BoardSettings(props: BoardSettingsProps) {
   return (
     <Sheet
       open={props.open}
-      title={scope() === "global" ? t("views.dashboard.global_config") : t("views.dashboard.configuration")}
-      description={scope() === "global" ? t("views.dashboard.global_note") : undefined}
+      title={props.scope === "global" ? t("views.dashboard.global_config") : t("views.dashboard.configuration")}
+      description={props.scope === "global" ? t("views.dashboard.global_note") : undefined}
       onClose={props.onClose}
       closeLabel={t("views.dashboard.close_config")}
       class="w-[min(24rem,100vw)]"
@@ -82,9 +65,9 @@ export function BoardSettings(props: BoardSettingsProps) {
             variant="ghost"
             size="sm"
             class="mr-auto"
-            onClick={() => props.onRestore(scope())}
+            onClick={() => props.onRestore(props.scope)}
           >
-            {scope() === "global"
+            {props.scope === "global"
               ? t("views.dashboard.restore_defaults")
               : t("views.dashboard.restore_global")}
           </Button>
@@ -94,9 +77,9 @@ export function BoardSettings(props: BoardSettingsProps) {
           <Button
             variant="default"
             size="sm"
-            onClick={() => (scope() === "global" ? props.onSaveGlobal() : props.onApply())}
+            onClick={() => (props.scope === "global" ? props.onSaveGlobal() : props.onApply())}
           >
-            {scope() === "global" ? t("views.dashboard.save_global") : t("views.common.apply")}
+            {props.scope === "global" ? t("views.dashboard.save_global") : t("views.common.apply")}
           </Button>
         </div>
       }
@@ -108,14 +91,14 @@ export function BoardSettings(props: BoardSettingsProps) {
           class="grid grid-cols-2 gap-1 rounded-md bg-muted p-1"
         >
           <ScopeButton
-            active={scope() === "board"}
+            active={props.scope === "board"}
             label={t("views.dashboard.scope_board")}
-            onClick={() => setScope("board")}
+            onClick={() => props.onScopeChange("board")}
           />
           <ScopeButton
-            active={scope() === "global"}
+            active={props.scope === "global"}
             label={t("views.dashboard.scope_global")}
-            onClick={() => setScope("global")}
+            onClick={() => props.onScopeChange("global")}
           />
         </div>
       </Show>
@@ -133,12 +116,14 @@ export function BoardSettings(props: BoardSettingsProps) {
         />
         <NumberField
           label={t("views.dashboard.style.padding")}
+          hint={t("views.dashboard.style.padding_hint")}
           value={style().padding_px}
           max={MAX_PADDING}
           onChange={(value) => change({ padding_px: value })}
         />
         <NumberField
           label={t("views.dashboard.style.radius")}
+          hint={t("views.dashboard.style.radius_hint")}
           value={style().border_radius}
           max={MAX_RADIUS}
           onChange={(value) => change({ border_radius: value })}
@@ -152,17 +137,28 @@ export function BoardSettings(props: BoardSettingsProps) {
         <label class="flex flex-col gap-1.5">
           <span class="text-xs font-medium">{t("views.dashboard.style.board_background")}</span>
           <Select
-            value={style().background ?? ""}
+            value={style().background ?? (style().background_custom === undefined ? "" : "custom")}
             onChange={(event) => {
               const value = event.currentTarget.value;
-              change({ background: value === "" ? undefined : value });
+              change({
+                background: value === "" ? undefined : value,
+                background_custom: undefined,
+              });
             }}
           >
-            {BACKGROUNDS.map((token) => (
-              <option value={token}>
-                {token === "" ? t("views.dashboard.style.default") : token}
-              </option>
-            ))}
+            <option value="">{t("views.dashboard.style.default")}</option>
+            <option value="none">{t("views.dashboard.style.no_background")}</option>
+            <For each={SURFACE_TOKENS}>
+              {([token, key]) => <option value={token}>{t(key)}</option>}
+            </For>
+            <Show
+              when={
+                style().background_custom !== undefined &&
+                style().background === undefined
+              }
+            >
+              <option value="custom">{t("views.dashboard.style.custom")}</option>
+            </Show>
           </Select>
         </label>
       </section>
@@ -182,6 +178,9 @@ export function BoardSettings(props: BoardSettingsProps) {
           />
           <span>{t("views.dashboard.show_title_fullscreen")}</span>
         </label>
+        <p class="text-[0.65rem] text-muted-foreground">
+          {t("views.dashboard.fullscreen_note")}
+        </p>
       </section>
     </Sheet>
   );

@@ -12,6 +12,7 @@ import {
   rangeFilters,
   readCalendarMeta,
   shiftPeriod,
+  staleCalendarFields,
   todayDay,
   weekCells,
   weekStart,
@@ -186,5 +187,14 @@ describe("readCalendarMeta", () => {
   it("honours a real date_field override and ignores a stale one", () => {
     expect(readCalendarMeta(meta, "subject").dateField).toBe("subject");
     expect(readCalendarMeta(meta, "gone").dateField).toBe("starts_on");
+  });
+
+  it("names the declared fields the metadata dropped", () => {
+    expect(staleCalendarFields(readCalendarMeta(meta))).toEqual([]);
+    const stale = { ...meta, date_field: "gone", calendar_end_field: "also_gone" };
+    expect(staleCalendarFields(readCalendarMeta(stale))).toEqual([
+      { labelKey: "views.calendar.date_field", field: "gone" },
+      { labelKey: "views.calendar.end_field", field: "also_gone" },
+    ]);
   });
 });

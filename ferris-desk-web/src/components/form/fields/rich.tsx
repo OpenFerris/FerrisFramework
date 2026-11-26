@@ -1,108 +1,152 @@
 /**
- * The two rich-text fieldtypes.
+ * The two rich-text fieldtypes, on the same libraries the reference Desk
+ * vendors.
  *
- * The Leptos Desk loads Quill and marked from the extension host. M3 cannot add
- * an npm dependency and the host is M7, so this is the dependency-free slice:
+ * - `Text Editor` is Quill over a contenteditable div, with the `snow` theme
+ *   and the reference's toolbar (`bold`, `italic`, `underline`, `link`,
+ *   `blockquote`, `code-block`, ordered/bullet lists, `clean`). The value is
+ *   still the editor's HTML string, so the wire contract does not change.
+ * - `Markdown Editor` is a monospace textarea and, on toggle, a preview parsed
+ *   with `marked`.
  *
- * - `Text Editor` is a real `contenteditable` with the small toolbar the form
- *   needs, and its stored HTML is scrubbed through the same allow-list the
- *   Leptos build applies (`lib/form-html.ts`) before it is painted;
- * - `Markdown Editor` is the source textarea plus a safe preview
- *   (`lib/form-markdown.ts`).
+ * Both libraries arrive through `lib/form-vendors.ts`: a dynamic `import()`
+ * runs only when a field of that type mounts, so a form without rich fields
+ * pays nothing. Quill's `snow` stylesheet and Leaflet's base CSS travel with
+ * their chunk for the same reason.
  *
- * Both keep the stored value exactly as the user wrote it: the sanitizer is for
- * *rendering*, never for round-tripping the document.
+ * Security is unchanged from the reference: every HTML string painted with
+ * `innerHTML` first goes through `sanitizeHtml` (CMP-10), and marked's output is
+ * sanitized before it reaches the DOM. The sanitizer is for rendering only —
+ * the stored value round-trips exactly as Quill wrote it.
+ *
+ * Both widgets keep a dependency-free fallback: if the vendor chunk fails to
+ * load (an offline deploy, a blocked asset), the field stays editable instead
+ * of becoming a dead box, and the console names the failure.
  */
 
-import { createEffect, createSignal, Show } from "solid-js";
+import { createEffect, createSignal, onCleanup, onMount, Show } from "solid-js";
 
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/input";
 import { sanitizeHtml } from "@/lib/form-html";
 import { renderMarkdown } from "@/lib/form-markdown";
+import { translate } from "@/lib/translate";
+import {
+  loadMarked,
+  loadQuill,
+  type MarkedNamespace,
+  type QuillInstance,
+} from "@/lib/form-vendors";
 
 import type { ControlProps } from "./types";
 
-type EditorMode = "rich" | "source";
+const QUILL_OPTIONS = {
+  theme: "snow",
+  modules: {
+    toolbar: [
+      ["bold", "italic", "underline", "link"],
+      ["blockquote", "code-block"],
+      [{ list: "ordered" }, { list: "bullet" }],
+      ["clean"],
+    ],
+  },
+};
 
 export function RichTextControl(props: ControlProps) {
-  const [mode, setMode] = createSignal<EditorMode>("rich");
-  let editor: HTMLDivElement | undefined;
+  const [ready, setReady] = createSignal(false);
+  const [failed, setFailed] = createSignal(false);
+  let container: HTMLDivElement | undefined;
+  let editor: QuillInstance | null = null;
+  let disposed = false;
+  /** The exact HTML the last `text-change` wrote to the core. */
+  let lastEmitted: string | null = null;
+
+  const ariaLabel = () => props.field.label || props.field.fieldname;
 
   const emit = () => {
-    if (editor !== undefined) {
-      props.onText(editor.innerHTML);
+    if (editor !== null && !disposed) {
+      const html = editor.root.innerHTML;
+      lastEmitted = html;
+      props.onText(html);
     }
   };
 
-  // External changes (a load, a `fetch_from`, another widget) flow in; the
-  // editor's own keystrokes are skipped because it holds the focus, which is
-  // what keeps the caret from jumping on every dispatch.
+  onMount(() => {
+    void (async () => {
+      const Quill = await loadQuill();
+      if (disposed || container === undefined) {
+        return;
+      }
+      if (Quill === null) {
+        setFailed(true);
+        return;
+      }
+      const placeholder =
+        props.field.placeholder !== null
+          ? props.field.placeholder
+          : props.field.placeholder_key !== null
+            ? translate(props.field.placeholder_key)
+            : "";
+      try {
+        editor = new Quill(container, { ...QUILL_OPTIONS, placeholder });
+        editor.on("text-change", emit);
+        editor.root.addEventListener("blur", () => props.onBlur());
+        if (props.readOnly) {
+          editor.enable(false);
+        }
+        setReady(true);
+        // Quill normalizes the initial markup; paint the stored value through
+        // its clipboard so the first render matches the document.
+        applyExternal(props.field.value.text);
+      } catch (error) {
+        console.error("ferris: Quill refused the editor container", error);
+        setFailed(true);
+      }
+    })();
+  });
+
+  const applyExternal = (html: string) => {
+    if (editor === null || disposed) {
+      return;
+    }
+    const clean = sanitizeHtml(html);
+    if (editor.root.innerHTML === clean) {
+      return;
+    }
+    try {
+      editor.setContents(editor.clipboard.convert({ html: clean }));
+    } catch (error) {
+      // A malformed delta must not take the editor down; the source fallback
+      // still shows the stored value.
+      console.error("ferris: Quill could not convert the stored HTML", error);
+    }
+  };
+
+  // External changes (a load, a `fetch_from`, another widget) flow in. A
+  // text-change caused by our own `setContents` settles because Quill's
+  // normalized HTML is then written back to the core once.
   createEffect(() => {
-    mode();
     const value = props.field.value.text;
-    const node = editor;
-    if (node === undefined) {
-      return;
-    }
-    if (typeof document !== "undefined" && document.activeElement === node) {
-      return;
-    }
-    const clean = sanitizeHtml(value);
-    if (node.innerHTML !== clean) {
-      node.innerHTML = clean;
+    if (ready() && value !== lastEmitted) {
+      applyExternal(value);
     }
   });
 
-  const exec = (command: string, value?: string) => {
-    if (editor === undefined) {
-      return;
+  createEffect(() => {
+    if (editor !== null) {
+      editor.enable(!props.readOnly);
     }
-    editor.focus();
-    // `execCommand` is deprecated but it is the only editing primitive that
-    // ships with the browser; a real editor bundle arrives with the host.
-    document.execCommand?.(command, false, value);
-    emit();
-  };
+  });
 
-  const addLink = () => {
-    const url = window.prompt("Link URL", "https://");
-    if (url !== null && url.trim() !== "") {
-      exec("createLink", url.trim());
-    }
-  };
+  onCleanup(() => {
+    disposed = true;
+    editor = null;
+  });
 
   return (
-    <div class="flex min-w-0 flex-col gap-2" data-name="__TextEditorField">
-      <Show when={!props.readOnly}>
-        <div class="flex flex-wrap items-center gap-1 rounded-md border bg-muted/40 p-1">
-          <Button variant="ghost" size="sm" aria-label="Bold" onClick={() => exec("bold")}>
-            <span class="font-bold">B</span>
-          </Button>
-          <Button variant="ghost" size="sm" aria-label="Italic" onClick={() => exec("italic")}>
-            <span class="italic">I</span>
-          </Button>
-          <Button variant="ghost" size="sm" aria-label="Underline" onClick={() => exec("underline")}>
-            <span class="underline">U</span>
-          </Button>
-          <Button variant="ghost" size="sm" aria-label="Bulleted list" onClick={() => exec("insertUnorderedList")}>
-            • List
-          </Button>
-          <Button variant="ghost" size="sm" aria-label="Link" onClick={addLink}>
-            Link
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => setMode(mode() === "rich" ? "source" : "rich")}
-          >
-            {mode() === "rich" ? "HTML" : "Editor"}
-          </Button>
-        </div>
-      </Show>
-
+    <div class="flex min-w-0 flex-col gap-2 ferris-quill" data-name="__TextEditorField">
       <Show
-        when={mode() === "rich"}
+        when={!failed()}
         fallback={
           <Textarea
             id={props.id}
@@ -111,36 +155,78 @@ export function RichTextControl(props: ControlProps) {
             spellcheck={false}
             readonly={props.readOnly}
             value={props.field.value.text}
-            aria-label={props.field.label || props.field.fieldname}
+            aria-label={ariaLabel()}
             aria-describedby={props.describedBy}
             onInput={(event) => props.onText(event.currentTarget.value)}
+            onBlur={() => props.onBlur()}
           />
         }
       >
+        {/* Quill owns this subtree from the moment it initializes; the id and
+            the data-name are the reference's DOM hooks. The toolbar is a
+            sibling Quill injects into this wrapper. */}
         <div
-          ref={(node) => (editor = node)}
-          id={props.id}
-          class="min-h-28 rounded-md border bg-background px-3 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
-          contenteditable={!props.readOnly}
+          ref={(node) => (container = node)}
+          id={`${props.id}-quill`}
+          class="text-sm max-md:text-base"
           role="textbox"
           aria-multiline="true"
-          aria-label={props.field.label || props.field.fieldname}
+          aria-label={ariaLabel()}
           aria-describedby={props.describedBy}
           aria-invalid={props.field.error !== null}
-          onInput={emit}
-          onBlur={() => props.onBlur()}
+          aria-readonly={props.readOnly}
         />
       </Show>
-      <p class="text-xs text-muted-foreground">
-        Rich-text rendering is the built-in editor; the Quill bundle mounts here when
-        the extension host lands.
-      </p>
     </div>
   );
 }
 
 export function MarkdownControl(props: ControlProps) {
   const [preview, setPreview] = createSignal(false);
+  const [html, setHtml] = createSignal("");
+  const [loading, setLoading] = createSignal(false);
+  let marked: MarkedNamespace | null = null;
+  let renderToken = 0;
+  let disposed = false;
+
+  const render = async (source: string) => {
+    const token = ++renderToken;
+    if (marked === null) {
+      setLoading(true);
+      marked = await loadMarked();
+      if (disposed || token !== renderToken) {
+        return;
+      }
+    }
+    if (marked === null) {
+      // No marked bundle: the built-in renderer still gives a safe preview.
+      setHtml(renderMarkdown(source));
+      setLoading(false);
+      return;
+    }
+    try {
+      const parsed = await marked.parse(source);
+      if (disposed || token !== renderToken) {
+        return;
+      }
+      setHtml(sanitizeHtml(String(parsed)));
+    } catch (error) {
+      console.error("ferris: marked could not parse the preview", error);
+      setHtml(renderMarkdown(source));
+    }
+    setLoading(false);
+  };
+
+  createEffect(() => {
+    if (!preview()) {
+      return;
+    }
+    void render(props.field.value.text);
+  });
+
+  onCleanup(() => {
+    disposed = true;
+  });
 
   return (
     <div class="flex min-w-0 flex-col gap-2" data-name="__MarkdownField">
@@ -153,8 +239,15 @@ export function MarkdownControl(props: ControlProps) {
             rows={6}
             readonly={props.readOnly}
             value={props.field.value.text}
-            placeholder={props.field.placeholder ?? "Markdown source"}
+            placeholder={
+              props.field.placeholder !== null
+                ? props.field.placeholder
+                : props.field.placeholder_key !== null
+                  ? translate(props.field.placeholder_key)
+                  : ""
+            }
             maxlength={props.field.max_length ?? undefined}
+            class="font-mono text-sm max-md:text-base"
             aria-invalid={props.field.error !== null}
             aria-required={props.required}
             aria-describedby={props.describedBy}
@@ -163,13 +256,21 @@ export function MarkdownControl(props: ControlProps) {
           />
         }
       >
-        <div
-          class="min-h-24 rounded-md border bg-card px-3 py-2 text-sm leading-relaxed text-card-foreground"
-          innerHTML={renderMarkdown(props.field.value.text)}
-        />
+        <div class="min-h-24 rounded-md border bg-card p-3 text-sm leading-relaxed text-card-foreground">
+          <Show
+            when={!loading()}
+            fallback={<p class="text-sm text-muted-foreground">Rendering the preview…</p>}
+          >
+            <div innerHTML={html()} />
+          </Show>
+        </div>
       </Show>
       <div class="flex justify-end">
-        <Button variant="ghost" size="sm" onClick={() => setPreview(!preview())}>
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => setPreview(!preview())}
+        >
           {preview() ? "Edit" : "Preview"}
         </Button>
       </div>

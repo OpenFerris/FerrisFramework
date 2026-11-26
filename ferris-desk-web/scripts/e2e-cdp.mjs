@@ -8,7 +8,7 @@
  *   - Chromium on the host (the browser is not in the dev image).
  *
  *   node scripts/e2e-cdp.mjs --solid http://127.0.0.1:5173 \
- *     --leptos http://127.0.0.1:8000 --user admin@demo.local \
+ *     --reference http://127.0.0.1:8000   # or `none` --user admin@demo.local \
  *     --password '…' --module Users --doctype Role --edit description
  *
  * It logs in, creates a document over the API (checking the CSRF gate),
@@ -21,7 +21,7 @@
  * End-to-end harness: real Chromium (CDP), real Ferris server, the Solid app
  * and the Leptos Desk side by side.
  *
- *   node cdp.mjs --solid http://127.0.0.1:5173 --leptos http://127.0.0.1:8000 \
+ *   node cdp.mjs --solid http://127.0.0.1:5173 --reference http://127.0.0.1:8000   # or `none` \
  *     --user admin@demo.local --password '…' --module Users --doctype Role \
  *     --edit description --out /tmp/opencode/e2e
  */
@@ -37,7 +37,10 @@ for (let index = 2; index < process.argv.length; index += 1) {
 }
 
 const SOLID = args.get("solid") ?? "http://127.0.0.1:5173";
-const LEPTOS = args.get("leptos") ?? "http://127.0.0.1:8000";
+// The reference Desk is optional: the product ships the SPA, so the audit can
+// run against the server bundle alone (`--reference none`).
+const REFERENCE = (args.get("reference") ?? args.get("leptos") ?? "none").trim();
+const HAS_REFERENCE = REFERENCE !== "" && REFERENCE !== "none";
 const USER = args.get("user") ?? "admin@demo.local";
 const PASSWORD = args.get("password") ?? "";
 const MODULE = args.get("module") ?? "Users";
@@ -128,7 +131,9 @@ async function waitFor(sessionId, expression, label, timeout = 25_000) {
 
 async function navigate(sessionId, url) {
   await send("Page.navigate", { url }, sessionId);
-  await waitFor(sessionId, "document.readyState === 'complete'", `load ${url}`, 35_000);
+  // The Leptos form hydrates the debug wasm bundle (~350 MB); a 35 s ceiling
+  // is not enough for `readyState` on a cold browser.
+  await waitFor(sessionId, "document.readyState === 'complete'", `load ${url}`, 120_000);
   await sleep(700);
 }
 
@@ -153,19 +158,39 @@ async function setInput(sessionId, selector, value) {
 }
 
 const REGIONS = `(() => {
-  const box = (selector) => {
-    const el = document.querySelector(selector);
+  const rect = (el) => {
     if (!el) return null;
     const r = el.getBoundingClientRect();
     return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) };
   };
+  const box = (selector) => rect(document.querySelector(selector));
+  const parentOf = (selector) => {
+    const el = document.querySelector(selector);
+    return el ? rect(el.parentElement) : null;
+  };
   return {
-    sidebar: box(".ferris-desk-sidebar"),
+    sidebar: box(".ferris-desk-sidebar, .ferris-desk-sidebar__panel"),
     topbar: box(".ferris-topbar"),
     main: box("main"),
     table: box(".ferris-table"),
+    card: parentOf(".ferris-table"),
+    row: rect(document.querySelector(".ferris-table tbody tr, .ferris-table__row--virtual")),
+    head: box(".ferris-table thead, .ferris-table__head"),
     field: box(".ferris-field"),
     title: box("h1"),
+    stack: (() => {
+      const out = [];
+      let node = document.querySelector("main")?.firstElementChild ?? null;
+      for (let depth = 0; depth < 4 && node; depth += 1) {
+        out.push({
+          tag: node.tagName.toLowerCase(),
+          cls: String(node.className).slice(0, 120),
+          rect: rect(node),
+        });
+        node = node.firstElementChild;
+      }
+      return out;
+    })(),
   };
 })()`;
 
@@ -229,17 +254,22 @@ try {
   report.screenshots.solidList = await screenshot(page, "solid-list");
   report.listSolid = await evaluate(page, REGIONS);
 
-  await navigate(page, `${LEPTOS}${listPath}`);
-  await waitFor(page, "!!document.querySelector('.ferris-table, main')", "leptos list");
-  await waitFor(page, "document.querySelectorAll('.ferris-table tbody tr').length > 0", "leptos list rows", 90_000);
-  await sleep(1200);
-  report.screenshots.leptosList = await screenshot(page, "leptos-list");
-  report.listLeptos = await evaluate(page, REGIONS);
+  if (HAS_REFERENCE) {
+    await navigate(page, `${REFERENCE}${listPath}`);
+    await waitFor(page, "!!document.querySelector('.ferris-table, main')", "reference list");
+    await waitFor(page, "document.querySelectorAll('.ferris-table__row--virtual, .ferris-table tbody tr').length > 0", "list rows", 90_000);
+    await sleep(1200);
+    report.screenshots.leptosList = await screenshot(page, "leptos-list");
+    report.listLeptos = await evaluate(page, REGIONS);
+  }
 
   // 5. Form: Solid, edit and save.
   const formPath = `${listPath}/${encodeURIComponent(name)}`;
   await navigate(page, `${SOLID}${formPath}`);
   await waitFor(page, "!!document.querySelector('.ferris-field')", "solid form");
+  // The provenance names resolve after the document (they are a second fetch);
+  // a screenshot taken on the first paint would show the blank placeholder.
+  await sleep(1200);
   report.screenshots.solidForm = await screenshot(page, "solid-form");
   report.formSolid = await evaluate(page, REGIONS);
 
@@ -247,7 +277,8 @@ try {
   await setInput(page, `#field-${EDIT_FIELD}`, edited);
   const saved = await evaluate(page, `(() => {
     const button = [...document.querySelectorAll('button')]
-      .find((node) => node.textContent.trim() === 'Save' && !node.disabled);
+      .find((node) => node.textContent.trim() === 'Save' && !node.disabled
+        && node.offsetParent !== null);
     if (!button) return false;
     button.click();
     return true;
@@ -262,10 +293,12 @@ try {
   report.steps.push({ step: "form-save", ok: true, field: EDIT_FIELD, value: edited });
 
   // 6. The same form in the Leptos Desk.
-  await navigate(page, `${LEPTOS}${formPath}`);
-  await waitFor(page, "!!document.querySelector('.ferris-field, form')", "leptos form");
-  report.screenshots.leptosForm = await screenshot(page, "leptos-form");
-  report.formLeptos = await evaluate(page, REGIONS);
+  if (HAS_REFERENCE) {
+    await navigate(page, `${REFERENCE}${formPath}`);
+    await waitFor(page, "!!document.querySelector('.ferris-field, form')", "reference form");
+    report.screenshots.leptosForm = await screenshot(page, "leptos-form");
+    report.formLeptos = await evaluate(page, REGIONS);
+  }
 
   // 7. Clean up.
   const removed = await evaluate(page, `(async () => {

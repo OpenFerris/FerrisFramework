@@ -24,11 +24,12 @@ import { st, t, tOr } from "@/app/text";
 import type { DeskIcon } from "@/app/types";
 import { firstRoute, fetchNavigation, type Workspace } from "@/lib/modules";
 import { pushToast } from "@/lib/effects";
-import { DesktopIconGrid, type Seam } from "@/components/dashboard/DesktopTiles";
+import { DesktopIconGrid, folderColorLabel, folderIconLabel, type Seam } from "@/components/dashboard/DesktopTiles";
 import {
   FOLDER_COLORS,
   FOLDER_ICONS,
   addFolder,
+  closestAttr,
   deleteFolder,
   editFolder,
   fetchDeskIcons,
@@ -43,11 +44,6 @@ import {
 } from "@/lib/desktop";
 
 type State = "loading" | "ready" | "error";
-
-function closestAttr(target: Element, name: string): string {
-  const element = target.closest(`[${name}]`);
-  return element?.getAttribute(name) ?? "";
-}
 
 export default function DesktopPage() {
   const navigate = useNavigate();
@@ -156,11 +152,6 @@ export default function DesktopPage() {
     navigate(route);
   };
 
-  const openFolder = (id: string): void => {
-    setFolderId(id);
-    setFolderOpen(true);
-  };
-
   const startNewFolder = (): void => {
     const created = addFolder(icons(), t("desk.desktop.new_folder"));
     save(created.icons);
@@ -244,7 +235,8 @@ export default function DesktopPage() {
     }
     const folderButton = target.closest("[data-folder]");
     if (folderButton !== null) {
-      openFolder(folderButton.getAttribute("data-folder") ?? "");
+      setFolderId(folderButton.getAttribute("data-folder") ?? "");
+      setFolderOpen(true);
       return;
     }
     const workspace = target.closest("[data-workspace]");
@@ -468,8 +460,16 @@ export default function DesktopPage() {
         </Show>
       </div>
 
-      <Dialog open={folderOpen()} title={folderLabel()} onClose={() => setFolderOpen(false)}>
-        <div data-folder-scope={folderId() ?? ""} class="min-h-40">
+      <Dialog
+        open={folderOpen()}
+        title={folderLabel()}
+        onClose={() => setFolderOpen(false)}
+        class="w-[30rem] max-w-[calc(100vw-2rem)]"
+      >
+        <div
+          data-folder-scope={folderId() ?? ""}
+          class="max-h-[22rem] overflow-y-auto overscroll-contain"
+        >
           <Show
             when={folderMembers().length > 0}
             fallback={
@@ -483,7 +483,7 @@ export default function DesktopPage() {
               editing={editing}
               over={over}
               selectedId={selectedId}
-              folders={[]}
+              folders={folders()}
               onOpen={openWorkspace}
               onFile={(id, folder) =>
                 save(moveToFolder(icons(), id, folder === "" ? null : folder))
@@ -530,7 +530,7 @@ export default function DesktopPage() {
                 {([value, glyph]) => (
                   <button
                     type="button"
-                    aria-label={value}
+                    aria-label={folderIconLabel(value)}
                     aria-pressed={formIcon() === value}
                     class="flex size-9 items-center justify-center rounded-md border transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     classList={{ "border-primary": formIcon() === value }}
@@ -549,12 +549,16 @@ export default function DesktopPage() {
                 {([value, classes]) => (
                   <button
                     type="button"
-                    aria-label={value}
+                    aria-label={folderColorLabel(value)}
                     aria-pressed={formColor() === value}
-                    class={`size-9 rounded-md border-2 ${classes}`}
-                    classList={{ "border-ring": formColor() === value }}
+                    class={`flex size-9 items-center justify-center rounded-md border-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${classes}`}
+                    classList={{ "ring-2 ring-ring": formColor() === value }}
                     onClick={() => setFormColor(value)}
-                  />
+                  >
+                    <Show when={formColor() === value}>
+                      <Icon name="check" class="size-4 text-foreground" />
+                    </Show>
+                  </button>
                 )}
               </For>
             </div>

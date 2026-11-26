@@ -125,7 +125,7 @@ export default function LoginPage() {
       <div class="mx-4 w-full max-w-sm">
         <div class="rounded-xl border border-border bg-card p-6 text-card-foreground shadow-sm">
           <div class="mb-6 flex items-center gap-3">
-            <div class="flex size-10 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+            <div class="ferris-login__logo flex size-10 items-center justify-center rounded-lg">
               <span class="text-xl font-bold" aria-hidden="true">
                 F
               </span>
@@ -210,7 +210,8 @@ export default function LoginPage() {
             <Show when={error() !== null}>
               <p
                 role="alert"
-                class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+                aria-live="assertive"
+                class="ferris-login__error rounded-md border px-3 py-2 text-sm"
               >
                 {error()}
               </p>

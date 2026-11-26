@@ -206,6 +206,12 @@ impl Guest for MyComponent {{
                 channel: "app:announcements".to_string(),
             }}]),
             config: None,
+            // Locales this app translates itself into. The messages live in
+            // `locales/<tag>.toml` next to `plugin.toml`; the installer
+            // refuses a declaration and a directory that disagree. The
+            // scaffold ships `locales/en.toml`, so the declaration starts
+            // with the one catalogue it actually has.
+            locales: Some(vec!["en".to_string()]),
             plugin_version: Some("0.1.0".to_string()),
             requires: None,
         }})

@@ -90,9 +90,11 @@ function DiagnosticsCard() {
     setChecking(true);
     setError(null);
     setResult(null);
-    const [health, catalogue] = await Promise.all([fetchHealthStatus(), fetchDeskCatalogue()]);
-    setChecking(false);
+    // `/health` first, exactly like `settings_view.rs`: when the server is not
+    // there, that is the answer worth showing, and the layout read is skipped.
+    const health = await fetchHealthStatus();
     if (!health.ok) {
+      setChecking(false);
       setError(
         tOr("views.settings.health_failed", "/health did not respond: {message}", [
           ["message", health.message],
@@ -100,6 +102,8 @@ function DiagnosticsCard() {
       );
       return;
     }
+    const catalogue = await fetchDeskCatalogue();
+    setChecking(false);
     if (!catalogue.ok) {
       setError(catalogue.message);
       return;

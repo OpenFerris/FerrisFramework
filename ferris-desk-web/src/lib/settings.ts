@@ -1,113 +1,23 @@
 /**
- * Settings: the pure half — tab resolution and the `DocType` builder draft.
+ * Settings: the pure `DocType` builder draft.
  *
- * Both are free of Solid, the DOM and the network so they can be tested with
- * plain Node. Tab resolution mirrors `settings_view.rs` (including "unknown
- * section lands on General"); the draft mirrors
+ * Free of Solid, the DOM and the network so it can be tested with plain Node.
+ * Tab resolution lives in `components/settings/tabs.ts`. The draft mirrors
  * `settings_doctype_builder/draft.rs`, with a wider editable subset and an
  * `extra` map so a save never drops metadata the builder does not show.
+ *
+ * The wider subset is the one the reference exposes across its builder and its
+ * field inspector (`settings_doctype_builder/field_editor.rs` +
+ * `components/views/form/edit_mode/schema.rs`): every property here is applied
+ * by the engine (`apply_field_property`), so a control never edits a flag the
+ * server would ignore. Anything outside the subset still round-trips through
+ * `extra`.
  *
  * The endpoints live in `components/settings/api.ts`; this module never calls
  * `fetch`.
  */
 
 import type { JsonValue } from "@/types/bridge";
-
-/* -------------------------------------------------------------------------- */
-/* Tabs                                                                        */
-/* -------------------------------------------------------------------------- */
-
-export type SettingsTabId = "general" | "permissions" | "doctypes" | "security" | "about";
-
-export interface SettingsTabDefinition {
-  id: SettingsTabId;
-  /** The URL the tab links to, byte-for-byte the Leptos one. */
-  path: string;
-  /** Catalogue key; the Core catalogue may not carry it yet. */
-  labelKey: string;
-  labelFallback: string;
-}
-
-/**
- * The settings sections, in `settings_view.rs`'s order: General, Permissions,
- * DocTypes, Security, About. `/settings` *is* General (`general` has no path of
- * its own, exactly like the Leptos tab).
- */
-export const SETTINGS_TABS: readonly SettingsTabDefinition[] = [
-  {
-    id: "general",
-    path: "/settings",
-    labelKey: "views.settings.tab_general",
-    labelFallback: "General",
-  },
-  {
-    id: "permissions",
-    path: "/settings/permissions",
-    labelKey: "views.settings.tab_permissions",
-    labelFallback: "Permissions",
-  },
-  {
-    id: "doctypes",
-    path: "/settings/doctypes",
-    // Not in the Core catalogue yet: the Leptos page uses `tr_or` for it.
-    labelKey: "views.settings.tab_doctypes",
-    labelFallback: "DocTypes",
-  },
-  {
-    id: "security",
-    path: "/settings/security",
-    labelKey: "views.settings.tab_security",
-    labelFallback: "Security",
-  },
-  {
-    id: "about",
-    path: "/settings/about",
-    labelKey: "views.settings.tab_about",
-    labelFallback: "About",
-  },
-];
-
-const TAB_BY_SECTION: Record<string, SettingsTabId> = {
-  general: "general",
-  permissions: "permissions",
-  doctypes: "doctypes",
-  security: "security",
-  about: "about",
-};
-
-/**
- * The `*rest` part of `/settings/*rest`, with the trailing slash dropped.
- *
- * `/settings` and `/settings/` are the empty section; anything outside
- * `/settings` is treated as empty rather than mistaken for a section.
- */
-export function settingsSection(pathname: string): string {
-  const clean = (pathname ?? "").replace(/\/+$/, "");
-  if (clean === "" || clean === "/settings") {
-    return "";
-  }
-  if (clean.startsWith("/settings/")) {
-    return clean.slice("/settings/".length);
-  }
-  return "";
-}
-
-/**
- * Which tab the URL opens, mirroring `settings_view.rs::is`.
- *
- * `""`, `general` and every unrecognised section (an old bookmark such as
- * `/settings/profile`) land on General; the four real sections match only
- * exactly, so a typo never opens a half-empty permissions screen.
- */
-export function resolveSettingsTab(section: string | null | undefined): SettingsTabId {
-  const value = (section ?? "").replace(/\/+$/, "");
-  return TAB_BY_SECTION[value] ?? "general";
-}
-
-/** The tab for a full pathname (`/settings/security/` -> `security`). */
-export function settingsTabForPath(pathname: string): SettingsTabId {
-  return resolveSettingsTab(settingsSection(pathname));
-}
 
 /* -------------------------------------------------------------------------- */
 /* DocType builder: field vocabulary                                           */
@@ -162,11 +72,20 @@ export interface DoctypeFieldDraft {
   reqd: boolean;
   unique: boolean;
   read_only: boolean;
+  hidden: boolean;
   depends_on: string;
   mandatory_depends_on: string;
   read_only_depends_on: string;
   in_list_view: boolean;
   in_standard_filter: boolean;
+  fetch_from: string;
+  /** Numeric `FieldMeta` properties, kept as text so "unset" stays distinct. */
+  precision: string;
+  max_length: string;
+  min_value: string;
+  max_value: string;
+  columns: string;
+  permlevel: string;
   /** Every other `FieldMeta` property, preserved verbatim across an edit. */
   extra: Record<string, JsonValue>;
 }
@@ -193,11 +112,19 @@ const FIELD_KEYS: ReadonlySet<string> = new Set([
   "reqd",
   "unique",
   "read_only",
+  "hidden",
   "depends_on",
   "mandatory_depends_on",
   "read_only_depends_on",
   "in_list_view",
   "in_standard_filter",
+  "fetch_from",
+  "precision",
+  "max_length",
+  "min_value",
+  "max_value",
+  "columns",
+  "permlevel",
 ]);
 
 /** The doctype keys this builder owns; everything else is `extra`. */
@@ -225,11 +152,19 @@ export function newFieldDraft(): DoctypeFieldDraft {
     reqd: false,
     unique: false,
     read_only: false,
+    hidden: false,
     depends_on: "",
     mandatory_depends_on: "",
     read_only_depends_on: "",
     in_list_view: false,
     in_standard_filter: false,
+    fetch_from: "",
+    precision: "",
+    max_length: "",
+    min_value: "",
+    max_value: "",
+    columns: "",
+    permlevel: "",
     extra: {},
   };
 }
@@ -258,6 +193,11 @@ function flag(value: unknown): boolean {
   return value === true;
 }
 
+/** A numeric property as the text its control shows; unset is the empty string. */
+function numberText(value: unknown): string {
+  return typeof value === "number" && Number.isFinite(value) ? String(value) : "";
+}
+
 function extrasOf(source: Record<string, unknown>, known: ReadonlySet<string>): Record<string, JsonValue> {
   const extra: Record<string, JsonValue> = {};
   for (const [key, value] of Object.entries(source)) {
@@ -281,11 +221,19 @@ export function fieldFromWire(id: number, value: unknown): DoctypeFieldDraft {
     reqd: flag(source.reqd),
     unique: flag(source.unique),
     read_only: flag(source.read_only),
+    hidden: flag(source.hidden),
     depends_on: text(source.depends_on),
     mandatory_depends_on: text(source.mandatory_depends_on),
     read_only_depends_on: text(source.read_only_depends_on),
     in_list_view: flag(source.in_list_view),
     in_standard_filter: flag(source.in_standard_filter),
+    fetch_from: text(source.fetch_from),
+    precision: numberText(source.precision),
+    max_length: numberText(source.max_length),
+    min_value: text(source.min_value),
+    max_value: text(source.max_value),
+    columns: numberText(source.columns),
+    permlevel: numberText(source.permlevel),
     extra: extrasOf(source, FIELD_KEYS),
   };
 }
@@ -318,6 +266,25 @@ function putText(wire: Record<string, JsonValue>, key: string, value: string): v
   }
 }
 
+/**
+ * Write a numeric property when the control holds a finite number.
+ *
+ * The wire types are `u8`/`u32`; the server owns the range and integer checks,
+ * so a value it should reject (a negative, a fraction, an out-of-range one) is
+ * sent instead of silently clamped or dropped. An empty field means "leave the
+ * default".
+ */
+function putNumber(wire: Record<string, JsonValue>, key: string, value: string): void {
+  const trimmed = value.trim();
+  if (trimmed === "") {
+    return;
+  }
+  const parsed = Number(trimmed);
+  if (Number.isFinite(parsed)) {
+    wire[key] = parsed;
+  }
+}
+
 /** Project one row back to the wire, dropping blank optional values. */
 export function fieldToWire(field: DoctypeFieldDraft): Record<string, JsonValue> {
   const wire: Record<string, JsonValue> = { ...field.extra };
@@ -326,6 +293,7 @@ export function fieldToWire(field: DoctypeFieldDraft): Record<string, JsonValue>
   wire.reqd = field.reqd;
   wire.unique = field.unique;
   wire.read_only = field.read_only;
+  wire.hidden = field.hidden;
   wire.in_list_view = field.in_list_view;
   wire.in_standard_filter = field.in_standard_filter;
   putText(wire, "label", field.label);
@@ -334,6 +302,13 @@ export function fieldToWire(field: DoctypeFieldDraft): Record<string, JsonValue>
   putText(wire, "depends_on", field.depends_on);
   putText(wire, "mandatory_depends_on", field.mandatory_depends_on);
   putText(wire, "read_only_depends_on", field.read_only_depends_on);
+  putText(wire, "fetch_from", field.fetch_from);
+  putText(wire, "min_value", field.min_value);
+  putText(wire, "max_value", field.max_value);
+  putNumber(wire, "precision", field.precision);
+  putNumber(wire, "max_length", field.max_length);
+  putNumber(wire, "columns", field.columns);
+  putNumber(wire, "permlevel", field.permlevel);
   return wire;
 }
 
@@ -493,23 +468,15 @@ function canonical(value: JsonValue | undefined): string {
   return JSON.stringify(value ?? null);
 }
 
+/**
+ * Compare the bodies a save would send, not the control values.
+ *
+ * Going through `fieldToWire` means every editable property is covered once,
+ * blanks compare the same as absent, and `extra` is included automatically; a
+ * field added to the model cannot be forgotten here.
+ */
 function sameField(left: DoctypeFieldDraft, right: DoctypeFieldDraft): boolean {
-  return (
-    left.fieldname.trim() === right.fieldname.trim() &&
-    left.fieldtype === right.fieldtype &&
-    left.label.trim() === right.label.trim() &&
-    left.options.trim() === right.options.trim() &&
-    left.default.trim() === right.default.trim() &&
-    left.reqd === right.reqd &&
-    left.unique === right.unique &&
-    left.read_only === right.read_only &&
-    left.in_list_view === right.in_list_view &&
-    left.in_standard_filter === right.in_standard_filter &&
-    left.depends_on.trim() === right.depends_on.trim() &&
-    left.mandatory_depends_on.trim() === right.mandatory_depends_on.trim() &&
-    left.read_only_depends_on.trim() === right.read_only_depends_on.trim() &&
-    canonical(left.extra) === canonical(right.extra)
-  );
+  return canonical(fieldToWire(left)) === canonical(fieldToWire(right));
 }
 
 /**

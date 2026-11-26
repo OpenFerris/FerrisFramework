@@ -392,6 +392,10 @@ export interface CalendarMeta extends MetaView {
   endField: string | null;
   /** `date_field` is not declared: the grid positions by `creation`. */
   fallbackDate: boolean;
+  /** The declarations as written, even when they no longer resolve. */
+  declaredDateField: string | null;
+  declaredEndField: string | null;
+  declaredTitleField: string | null;
 }
 
 /**
@@ -419,5 +423,38 @@ export function readCalendarMeta(value: unknown, override?: string | null): Cale
     endField: declaredEnd !== "" && declaredEnd !== dateField ? declaredEnd : null,
     titleField: title !== "" ? title : base.titleField,
     fallbackDate: dateField === "creation",
+    declaredDateField: declared === "" ? null : declared,
+    declaredEndField: declaredEnd === "" ? null : declaredEnd,
+    declaredTitleField: title === "" ? null : title,
   };
+}
+
+/** One configured calendar field the metadata no longer declares. */
+export interface StaleCalendarField {
+  /** Catalogue key of the setting's label (`views.calendar.date_field`, …). */
+  labelKey: string;
+  field: string;
+}
+
+/**
+ * The configured fields this metadata does not declare, in display order.
+ *
+ * A stale date field would place every event on the fallback `creation`
+ * column; saying so is the difference between "the calendar is wrong" and
+ * "the calendar is telling you its configuration is wrong".
+ */
+export function staleCalendarFields(meta: CalendarMeta): StaleCalendarField[] {
+  const declared = new Set(meta.fields.map((field) => field.fieldname));
+  const configured: Array<[string, string | null]> = [
+    ["views.calendar.date_field", meta.declaredDateField],
+    ["views.calendar.end_field", meta.declaredEndField],
+    ["views.calendar.title_field", meta.declaredTitleField],
+  ];
+  const out: StaleCalendarField[] = [];
+  for (const [labelKey, field] of configured) {
+    if (field !== null && !declared.has(field)) {
+      out.push({ labelKey, field });
+    }
+  }
+  return out;
 }

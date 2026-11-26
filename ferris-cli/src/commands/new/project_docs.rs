@@ -84,6 +84,15 @@ only called for an app that declares a route, each dispatch names the matched
 connections arrive through `handle-stream` (frames) and `handle-stream-event`
 (`opened` / `closed` / `error`).
 
+## Locales
+
+The scaffold declares `locales = ["en"]` in `describe()` and ships
+`locales/en.toml`. Add one file per tag and list the same tag in
+`describe().locales`; `ferris app install` refuses a declaration and a
+directory that disagree. Metadata labels follow the host convention
+`doctype.<X>.label`, `field.<X>.<field>.label` and `workspace.<X>.label`, so
+the app is translated without changing identifiers.
+
 ## Permissions (`docperm.toml`)
 
 A WASM descriptor declares DocTypes but has no permissions field. The

@@ -16,6 +16,45 @@ import { cloneWidget, resolveRefIn } from "./grid";
 /* Appearance (port of views/dashboard/style.rs)                              */
 /* -------------------------------------------------------------------------- */
 
+/** Semantic surfaces the pickers offer; names, never colours. */
+export const SURFACE_TOKENS: ReadonlyArray<readonly [string, string]> = [
+  ["card", "views.dashboard.surface.card"],
+  ["muted", "views.dashboard.surface.muted"],
+  ["accent", "views.dashboard.surface.accent"],
+  ["secondary", "views.dashboard.surface.secondary"],
+  ["background", "views.dashboard.surface.background"],
+  ["primary", "views.dashboard.surface.primary"],
+  ["surface", "views.dashboard.surface.surface"],
+  ["info", "views.dashboard.surface.info"],
+  ["success", "views.dashboard.surface.success"],
+  ["warning", "views.dashboard.surface.warning"],
+  ["destructive", "views.dashboard.surface.destructive"],
+];
+
+/** Border tokens; `none` is the explicit "no border". */
+export const BORDER_TOKENS: ReadonlyArray<readonly [string, string]> = [
+  ["none", "views.dashboard.border.none"],
+  ["border", "views.dashboard.border.border"],
+  ["input", "views.dashboard.border.input"],
+  ["primary", "views.dashboard.border.primary"],
+  ["secondary", "views.dashboard.border.secondary"],
+  ["muted", "views.dashboard.border.muted"],
+  ["accent", "views.dashboard.border.accent"],
+  ["destructive", "views.dashboard.border.destructive"],
+  ["success", "views.dashboard.border.success"],
+  ["warning", "views.dashboard.border.warning"],
+  ["info", "views.dashboard.border.info"],
+];
+
+/** The elevation scale the render understands. */
+export const SHADOW_TOKENS: ReadonlyArray<readonly [string, string]> = [
+  ["none", "views.dashboard.shadow.none"],
+  ["xs", "views.dashboard.shadow.xs"],
+  ["sm", "views.dashboard.shadow.sm"],
+  ["md", "views.dashboard.shadow.md"],
+  ["lg", "views.dashboard.shadow.lg"],
+];
+
 /** Effective board style: saved override over declared style over global. */
 export function boardStyle(
   global: DashboardStyle,
@@ -84,15 +123,55 @@ function tokenRef(token: string | undefined): string | undefined {
   return `var(--${clean})`;
 }
 
-function background(token: string | undefined): string | undefined {
-  const clean = (token ?? "").trim();
-  if (clean === "") {
+/** Maximum length of a free-form colour; a config row cannot carry a sheet. */
+const MAX_COLOR_LEN = 64;
+
+/**
+ * A free-form colour, accepted only if it looks like one: `#hex`, a colour
+ * function, a `var(--token)` reference or a plain keyword. Validation happens
+ * at the edge because the value ends up in a `style` attribute; the token is
+ * the preferred path and wins whenever it exists.
+ */
+function customColor(value: string | undefined): string | undefined {
+  const clean = (value ?? "").trim();
+  if (clean === "" || clean.length > MAX_COLOR_LEN) {
     return undefined;
   }
-  if (clean.toLowerCase() === "none" || clean.toLowerCase() === "transparent") {
-    return "transparent";
+  if (clean.startsWith("#")) {
+    const hex = clean.slice(1);
+    return hex.length >= 3 && hex.length <= 8 && /^[0-9a-fA-F]+$/.test(hex)
+      ? clean
+      : undefined;
   }
-  return tokenRef(clean);
+  const varMatch = /^var\((--[A-Za-z0-9-]+)\)$/.exec(clean);
+  if (varMatch !== null) {
+    return clean;
+  }
+  const lower = clean.toLowerCase();
+  if (["rgb(", "rgba(", "hsl(", "hsla(", "oklch(", "oklab(", "lab(", "lch(", "color("].some(
+    (prefix) => lower.startsWith(prefix),
+  )) {
+    const safe =
+      clean.endsWith(")") &&
+      !lower.includes("url(") &&
+      /^[A-Za-z0-9(),.%/\- +]+$/.test(clean);
+    return safe ? clean : undefined;
+  }
+  return /^[A-Za-z]+$/.test(clean) ? clean : undefined;
+}
+
+function background(token: string | undefined, custom?: string): string | undefined {
+  const clean = (token ?? "").trim();
+  if (clean !== "") {
+    if (clean.toLowerCase() === "none" || clean.toLowerCase() === "transparent") {
+      return "transparent";
+    }
+    const reference = tokenRef(clean);
+    if (reference !== undefined) {
+      return reference;
+    }
+  }
+  return customColor(custom);
 }
 
 function shadow(token: string | undefined): string | undefined {
@@ -127,10 +206,10 @@ function pushVar(out: string[], name: string, value: string | undefined): void {
   }
 }
 
-/** Board custom properties (geometry and token backgrounds only). */
+/** Board custom properties (geometry and validated backgrounds only). */
 export function boardVars(style: DashboardStyle): string {
   const vars: string[] = [];
-  pushVar(vars, "--ferris-board-bg", background(style.background));
+  pushVar(vars, "--ferris-board-bg", background(style.background, style.background_custom));
   if (style.border_radius !== undefined) {
     pushVar(vars, "--ferris-board-radius", `${Math.min(style.border_radius, MAX_RADIUS)}px`);
   }
@@ -143,7 +222,7 @@ export function boardVars(style: DashboardStyle): string {
 /** Tile custom properties (tokens, numeric geometry, token shadows). */
 export function tileVars(style: StyleSpec): string {
   const vars: string[] = [];
-  pushVar(vars, "--ferris-tile-bg", background(style.background));
+  pushVar(vars, "--ferris-tile-bg", background(style.background, style.background_custom));
   const border =
     style.border_color === undefined
       ? undefined
@@ -168,19 +247,185 @@ export function tileVars(style: StyleSpec): string {
 /* Widget parameters                                                          */
 /* -------------------------------------------------------------------------- */
 
-export type ParamControl = "check" | "select" | "number" | "json" | "date" | "time" | "text";
+/**
+ * Every canonical fieldtype the wire vocabulary knows
+ * (`ferris_schema::fieldtype::FIELDTYPES`). Kept in the same order so the
+ * mapping below reads against the Rust list.
+ */
+const FIELD_TYPES: ReadonlySet<string> = new Set([
+  "Data",
+  "Link",
+  "Dynamic Link",
+  "Select",
+  "Table",
+  "Table MultiSelect",
+  "Check",
+  "Int",
+  "Float",
+  "Currency",
+  "Percent",
+  "Rating",
+  "Duration",
+  "Date",
+  "Datetime",
+  "Time",
+  "Week",
+  "Text",
+  "Small Text",
+  "Long Text",
+  "Text Editor",
+  "Markdown Editor",
+  "Code",
+  "HTML",
+  "HTML Editor",
+  "JSON",
+  "Password",
+  "Secret",
+  "Color",
+  "Image",
+  "File",
+  "Attach",
+  "Attach Image",
+  "Attachment Gallery",
+  "Signature",
+  "Barcode",
+  "Geolocation",
+  "Phone",
+  "Email",
+  "URL",
+  "Read Only",
+  "Button",
+  "Heading",
+  "Widget",
+  "Tab Break",
+  "Section Break",
+  "Column Break",
+]);
+
+/**
+ * Fieldtypes a widget parameter may be edited with: the form catalog minus the
+ * document-bound entries, plus `Table MultiSelect`. `Read Only` is drawable
+ * but carries no value; layout markers arrange the panel.
+ */
+const PARAM_FIELDTYPES: ReadonlySet<string> = new Set([
+  "Data",
+  "Text",
+  "Small Text",
+  "Long Text",
+  "Text Editor",
+  "Markdown Editor",
+  "Code",
+  "Link",
+  "Dynamic Link",
+  "Select",
+  "Int",
+  "Float",
+  "Currency",
+  "Percent",
+  "Rating",
+  "Duration",
+  "Check",
+  "Date",
+  "Datetime",
+  "Time",
+  "Week",
+  "Password",
+  "Color",
+  "Email",
+  "Phone",
+  "URL",
+  "JSON",
+  "Geolocation",
+  "Signature",
+  "Barcode",
+  "Image",
+  "File",
+  "Attach",
+  "Attach Image",
+  "Table MultiSelect",
+  "Tab Break",
+  "Section Break",
+  "Column Break",
+  "Heading",
+  "HTML",
+  "Read Only",
+]);
+
+/** Fieldtypes that arrange the panel but never carry a stored value. */
+const LAYOUT_FIELDTYPES: ReadonlySet<string> = new Set([
+  "Tab Break",
+  "Section Break",
+  "Column Break",
+  "Heading",
+  "HTML",
+]);
+
+/** Canonical wire spelling of a fieldtype, or `undefined` when unknown. */
+export function canonicalFieldtype(name: string): string | undefined {
+  const trimmed = name.trim();
+  return FIELD_TYPES.has(trimmed) ? trimmed : undefined;
+}
+
+/**
+ * The form fieldtype that edits a widget parameter, mirroring
+ * `views/dashboard/params/fieldtype.rs`: a canonical drawable fieldtype wins
+ * as declared, then `options` means a select, then the legacy kinds map to
+ * their equivalents, and anything unknown degrades to `Data`.
+ */
+export function paramFieldtype(param: WidgetParam): string {
+  const canonical = canonicalFieldtype(param["value-type"]);
+  if (canonical !== undefined && PARAM_FIELDTYPES.has(canonical)) {
+    return canonical;
+  }
+  if (param.options.length > 0) {
+    return "Select";
+  }
+  switch (param["value-type"]) {
+    case "bool":
+      return "Check";
+    case "number":
+      return "Float";
+    case "doctype":
+      return "Link";
+    case "json":
+      return "JSON";
+    default:
+      return "Data";
+  }
+}
+
+export type ParamControl =
+  | "layout"
+  | "check"
+  | "select"
+  | "number"
+  | "json"
+  | "textarea"
+  | "link"
+  | "date"
+  | "datetime"
+  | "time"
+  | "week"
+  | "color"
+  | "email"
+  | "url"
+  | "password"
+  | "readonly"
+  | "text";
 
 /** The control a widget parameter is edited with. */
 export function paramControl(param: WidgetParam): ParamControl {
-  if (param.options.length > 0) {
-    return "select";
-  }
-  const type = param["value-type"];
-  switch (type) {
-    case "bool":
+  switch (paramFieldtype(param)) {
+    case "Tab Break":
+    case "Section Break":
+    case "Column Break":
+    case "Heading":
+    case "HTML":
+      return "layout";
     case "Check":
       return "check";
-    case "number":
+    case "Select":
+      return "select";
     case "Int":
     case "Float":
     case "Currency":
@@ -188,23 +433,53 @@ export function paramControl(param: WidgetParam): ParamControl {
     case "Rating":
     case "Duration":
       return "number";
-    case "json":
+    case "Date":
+      return "date";
+    case "Datetime":
+      return "datetime";
+    case "Time":
+      return "time";
+    case "Week":
+      return "week";
     case "JSON":
     case "Code":
+      return "json";
     case "Text":
     case "Small Text":
     case "Long Text":
     case "Text Editor":
     case "Markdown Editor":
-      return "json";
-    case "Date":
-      return "date";
-    case "Datetime":
-    case "Time":
-      return "time";
+      return "textarea";
+    case "Link":
+    case "Dynamic Link":
+      return "link";
+    case "Color":
+      return "color";
+    case "Email":
+      return "email";
+    case "URL":
+      return "url";
+    case "Password":
+    case "Secret":
+      return "password";
+    case "Read Only":
+      return "readonly";
     default:
       return "text";
   }
+}
+
+/**
+ * Whether this parameter can write a value back. Layout markers and
+ * display-only fields (`Read Only`, `HTML`, `Button`, `Table`, …) arrange the
+ * panel but never create a `("", "")` key in the instance.
+ */
+export function paramCarriesValue(param: WidgetParam): boolean {
+  const fieldtype = paramFieldtype(param);
+  if (LAYOUT_FIELDTYPES.has(fieldtype)) {
+    return false;
+  }
+  return !["Read Only", "Table", "Button", "Attachment Gallery"].includes(fieldtype);
 }
 
 /** Value of a parameter for an instance: stored first, definition's default next. */
@@ -215,9 +490,11 @@ export function paramValue(instance: WidgetInstance, param: WidgetParam): string
 
 /**
  * Write the edited values back with the contract's materialization rules
- * (`views/dashboard/params/sync.rs`): empty removes the key, a Check becomes
- * `"1"`/`"0"` only when it differs from the default, and an untouched default
- * is never frozen into the instance.
+ * (`views/dashboard/params/sync.rs`): an empty value removes the key, a
+ * non-check value equal to the definition's default is not frozen into the
+ * instance, a `Check` always stores `"1"` when checked, and only stores `"0"`
+ * when that overrides a default of `"1"`. Layout markers and display-only
+ * fields are skipped.
  */
 export function applyParams(
   instance: WidgetInstance,
@@ -226,7 +503,7 @@ export function applyParams(
 ): WidgetInstance {
   const next = cloneWidget(instance);
   for (const param of defs) {
-    if (param.hidden) {
+    if (param.hidden || !paramCarriesValue(param)) {
       continue;
     }
     const value = values[param.name];
@@ -234,30 +511,22 @@ export function applyParams(
       continue;
     }
     const hadKey = next.params.some(([name]) => name === param.name);
-    const control = paramControl(param);
-    const stored = control === "check" ? (value === "1" ? "1" : value === "0" ? "0" : "") : value;
-    if (control === "check") {
-      if (stored === "1") {
-        if (!hadKey && param.default === "1") {
-          continue;
-        }
+    if (paramControl(param) === "check") {
+      if (value === "1") {
         upsert(next, param.name, "1");
-      } else if (stored === "0") {
-        if (param.default === "1") {
-          upsert(next, param.name, "0");
-        } else {
-          next.params = next.params.filter(([name]) => name !== param.name);
-        }
+      } else if (param.default === "1") {
+        upsert(next, param.name, "0");
+      } else {
+        next.params = next.params.filter(([name]) => name !== param.name);
       }
       continue;
     }
-    const trimmed = stored.trim();
-    if (trimmed === "") {
+    if (value === "") {
       next.params = next.params.filter(([name]) => name !== param.name);
-    } else if (!hadKey && trimmed === (param.default ?? "")) {
+    } else if (!hadKey && value === (param.default ?? "")) {
       continue;
     } else {
-      upsert(next, param.name, trimmed);
+      upsert(next, param.name, value);
     }
   }
   return next;

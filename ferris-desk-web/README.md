@@ -232,8 +232,9 @@ node ferris-desk-web/scripts/e2e-cdp.mjs \
   --user admin@demo.local --password '…' --module Users --doctype Role
 ```
 
-The last measured run (1440×900) matched the form exactly
-(`x=260, y=113, w=838, h=68` in both) and the shell exactly
-(sidebar 240 px, top bar 1200×49); the list table sits 13 px higher in the
-Solid app and its card is content-height. Screenshots and `report.json` are
-written to `--out` (default `/tmp/opencode/e2e`).
+The last measured run (1440×900) was against the SPA served by the binary
+itself (`ferris serve --api --web`, no Vite, no Leptos): login, create 201,
+CSRF 403, form save and delete 204, zero console errors. The form and the
+shell match exactly (`field 260,113,838×68`, sidebar 240 px, top bar 1200×49)
+and so does the list (`table 257,170,1166×713`, head 40, row 39). Screenshots
+and `report.json` are written to `--out` (default `/tmp/opencode/e2e`).

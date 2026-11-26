@@ -8,11 +8,19 @@ import {
   boardHeight,
   boardStyle,
   catalogByCategory,
+  dashboardBinding,
+  formatLabel,
+  formatWidgets,
   gridSizeForKind,
   normalizeWidgets,
+  paramControl,
+  paramFieldtype,
   placementOf,
   resolveSizing,
+  sizingFor,
   tileStyle,
+  tileVars,
+  widgetInstances,
   type AppUi,
   type WidgetDef,
   type WidgetInstance,
@@ -109,6 +117,24 @@ describe("grid placement", () => {
     );
     expect(boardHeight(0, 12)).toBe("height: calc(1 * 84px - 12px);");
   });
+
+  it("resolves a tile's sizing from its catalog definition", () => {
+    const apps: AppUi[] = [
+      {
+        owner: "host",
+        dashboards: [],
+        widgets: [
+          {
+            ...def("stat", "stat"),
+            size: { span: 4, rows: 2 },
+            min: { span: 2, rows: 2 },
+          },
+        ],
+      },
+    ];
+    expect(sizingFor(apps, "host", "host.stat").size).toEqual({ span: 4, rows: 2 });
+    expect(sizingFor(apps, "host", "host.gone").size).toEqual({ span: 6, rows: 3 });
+  });
 });
 
 describe("catalogue", () => {
@@ -142,29 +168,30 @@ describe("appearance precedence", () => {
 });
 
 describe("widget parameters", () => {
+  function param(
+    name: string,
+    valueType: string,
+    extra: Partial<WidgetParam> = {},
+  ): WidgetParam {
+    return {
+      name,
+      "value-type": valueType,
+      default: extra.default,
+      options: extra.options ?? [],
+      required: extra.required ?? false,
+      read_only: extra.read_only ?? false,
+      hidden: extra.hidden ?? false,
+      ...extra,
+    };
+  }
+
   const params: WidgetParam[] = [
-    {
-      name: "doctype",
-      "value-type": "doctype",
-      default: "Task",
-      options: [],
-      required: true,
-      read_only: false,
-      hidden: false,
-    },
-    {
-      name: "enabled",
-      "value-type": "bool",
-      default: "1",
-      options: [],
-      required: false,
-      read_only: false,
-      hidden: false,
-    },
+    param("doctype", "doctype", { default: "Task", required: true }),
+    param("enabled", "bool", { default: "1" }),
   ];
 
-  it("does not freeze an untouched default", () => {
-    const next = applyParams(instance("a"), { doctype: "Task", enabled: "1" }, params);
+  it("does not freeze an untouched non-check default", () => {
+    const next = applyParams(instance("a"), { doctype: "Task", enabled: "0" }, [params[0]!]);
     expect(next.params).toEqual([]);
   });
 
@@ -175,6 +202,104 @@ describe("widget parameters", () => {
 
     const stored = { ...instance("a"), params: [["doctype", "Task"]] as Array<[string, string]> };
     const cleared = applyParams(stored, { doctype: "", enabled: "1" }, params);
-    expect(cleared.params).toEqual([]);
+    expect(cleared.params).toContainEqual(["enabled", "1"]);
+    expect(cleared.params.some(([key]) => key === "doctype")).toBe(false);
+  });
+
+  it("stores a checked Check (sync_params rules)", () => {
+    const next = applyParams(instance("a"), { doctype: "", enabled: "1" }, params);
+    expect(next.params).toContainEqual(["enabled", "1"]);
+  });
+
+  it("only writes \"0\" when that overrides a default of \"1\"", () => {
+    const noDefault = param("dense", "bool");
+    const unchecked = applyParams(instance("a"), { dense: "0" }, [noDefault]);
+    expect(unchecked.params).toEqual([]);
+    const overridden = applyParams(instance("a"), { enabled: "0" }, [params[1]!]);
+    expect(overridden.params).toEqual([["enabled", "0"]]);
+  });
+
+  it("skips layout markers and display-only fields", () => {
+    const defs = [
+      param("datos", "Section Break", { default: "stray" }),
+      param("nota", "Heading", { default: "stray" }),
+      param("mirror", "Read Only", { default: "stray" }),
+      param("page-size", "number"),
+    ];
+    const next = applyParams(
+      instance("a"),
+      { datos: "x", nota: "y", mirror: "z", "page-size": "25" },
+      defs,
+    );
+    expect(next.params).toEqual([["page-size", "25"]]);
+  });
+
+  it("maps value types to the same controls as the form renderer", () => {
+    expect(paramFieldtype(param("x", "bool"))).toBe("Check");
+    expect(paramControl(param("x", "bool"))).toBe("check");
+    expect(paramControl(param("x", "number"))).toBe("number");
+    expect(paramControl(param("x", "doctype"))).toBe("link");
+    expect(paramControl(param("x", "JSON"))).toBe("json");
+    expect(paramControl(param("x", "Code"))).toBe("json");
+    expect(paramControl(param("x", "Text"))).toBe("textarea");
+    expect(paramControl(param("x", "Date"))).toBe("date");
+    expect(paramControl(param("x", "Datetime"))).toBe("datetime");
+    expect(paramControl(param("x", "Week"))).toBe("week");
+    expect(paramControl(param("x", "Color"))).toBe("color");
+    expect(paramControl(param("x", "Select", { options: ["a", "b"] }))).toBe("select");
+    expect(paramControl(param("x", "Section Break"))).toBe("layout");
+    expect(paramControl(param("x", "not-a-fieldtype"))).toBe("text");
+  });
+});
+
+describe("tile appearance", () => {
+  it("prefers a semantic token and validates a free-form colour", () => {
+    const token = tileVars({ background: "card", background_custom: "#123456" });
+    expect(token).toContain("--ferris-tile-bg: var(--card);");
+    expect(token).not.toContain("#123456");
+
+    expect(tileVars({ background_custom: "#123456" })).toContain("#123456");
+    expect(tileVars({ background_custom: "red; background-image: url(x)" })).toBe("");
+  });
+});
+
+describe("document dashboard bindings", () => {
+  it("resolves wrapper, document, fixed and native in that order", () => {
+    expect(
+      dashboardBinding(
+        { view: "dashboard", dashboard: { link_field: "panel", dashboard: "fixed" } },
+        "PANEL-1",
+      ),
+    ).toEqual({ kind: "link", field: "panel" });
+
+    expect(
+      dashboardBinding(
+        { view: "dashboard", dashboard: { document: { widgets: "rows" } } },
+        "PANEL-1",
+      ),
+    ).toEqual({ kind: "document", format: { widgets: "rows" } });
+
+    expect(
+      dashboardBinding({ view: "dashboard", dashboard: { dashboard: "sales" } }, "PANEL-1"),
+    ).toEqual({ kind: "direct", id: "sales", native: false });
+
+    expect(dashboardBinding({ view: "dashboard" }, "PANEL-1")).toEqual({
+      kind: "direct",
+      id: "PANEL-1",
+      native: true,
+    });
+  });
+
+  it("uses the canonical field names when the format leaves them unbound", () => {
+    expect(formatLabel({})).toBe("label");
+    expect(formatWidgets({})).toBe("widgets");
+    expect(formatLabel({ label: "titulo" })).toBe("titulo");
+    expect(formatWidgets({ widgets: "" })).toBe("widgets");
+  });
+
+  it("reads a document's widgets as an array or as JSON text", () => {
+    expect(widgetInstances([{ id: "a", widget: "host.stat", params: [] }])).toHaveLength(1);
+    expect(widgetInstances('[{"id":"b","widget":"host.table","params":[]}]')).toHaveLength(1);
+    expect(widgetInstances("{not json")).toEqual([]);
   });
 });

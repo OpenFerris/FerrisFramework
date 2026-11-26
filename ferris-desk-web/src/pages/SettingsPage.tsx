@@ -8,10 +8,11 @@
  * an empty panel. Tab order is the Leptos order: General, Permissions,
  * DocTypes, Security, About.
  *
- * The tab list and the section rule live in `lib/settings.ts` (pure, tested).
+ * The tab list and the section rule live in `components/settings/tabs.ts`
+ * (pure, tested).
  */
 
-import { A, useLocation } from "@solidjs/router";
+import { useLocation, useNavigate } from "@solidjs/router";
 import { createMemo, For, Match, Switch } from "solid-js";
 
 import { version } from "../../package.json";
@@ -21,10 +22,11 @@ import GeneralSection from "@/components/settings/GeneralSection";
 import PermissionsSection from "@/components/settings/PermissionsSection";
 import SecuritySection from "@/components/settings/SecuritySection";
 import { NotMigrated, SettingsPanel } from "@/components/settings/Section";
-import { SETTINGS_TABS, settingsTabForPath, type SettingsTabId } from "@/lib/settings";
+import { SETTINGS_TABS, settingsTabForPath, type SettingsTabId } from "@/components/settings/tabs";
 
 export default function SettingsPage() {
   const location = useLocation();
+  const navigate = useNavigate();
   const tab = createMemo<SettingsTabId>(() => settingsTabForPath(location.pathname));
 
   return (
@@ -49,17 +51,37 @@ export default function SettingsPage() {
           {(definition) => {
             const active = () => tab() === definition.id;
             return (
-              <A
+              // A plain anchor, not the router's `A`: the router only sets
+              // `aria-current` on an exact match, so General would not be
+              // announced at `/settings/profile` (an unknown section that
+              // renders General). The reference sets `"page"` explicitly.
+              <a
                 href={definition.path}
-                aria-current={active() ? "page" : undefined}
+                aria-current={active() ? "page" : "false"}
                 class="inline-flex h-8 items-center rounded-md px-3 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 max-md:h-10"
                 classList={{
                   "bg-background text-foreground shadow-xs": active(),
                   "text-muted-foreground hover:bg-accent hover:text-accent-foreground": !active(),
                 }}
+                onClick={(event) => {
+                  // Keep the browser's own behaviour for a new tab/window or a
+                  // modified click; only an ordinary left click is a route.
+                  if (
+                    event.defaultPrevented ||
+                    event.button !== 0 ||
+                    event.metaKey ||
+                    event.ctrlKey ||
+                    event.shiftKey ||
+                    event.altKey
+                  ) {
+                    return;
+                  }
+                  event.preventDefault();
+                  void navigate(definition.path);
+                }}
               >
                 {tOr(definition.labelKey, definition.labelFallback)}
-              </A>
+              </a>
             );
           }}
         </For>

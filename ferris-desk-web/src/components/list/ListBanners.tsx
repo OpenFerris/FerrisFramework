@@ -2,25 +2,17 @@
  * The list's banners: a read failure, a bulk delete in flight and the partial
  * failure of the last bulk delete.
  *
- * `ListView` exposes `error` but not `BulkProgress::failed` (the core keeps
- * `failure_key` inside `BulkProgress`, and the view does not carry it). The
- * page therefore infers the failed *count* from the selection the core keeps
- * after `BulkFinished` and lists the names still loaded; the per-document
- * server reason is not available to the UI yet, which is why the banner says
- * "could not delete N of M" and names them instead of inventing a reason.
+ * `ListView.bulk_failure` is the catalogue key the core builds
+ * (`BulkProgress::failure_key`); the banner translates that key instead of
+ * inferring a count from the selection or inventing a per-document reason.
  */
 
 import { Show } from "solid-js";
 
 import { tOr } from "@/app/text";
 import { Button } from "@/components/ui/button";
-
-export interface BulkReport {
-  failed: number;
-  total: number;
-  /** The failed names still loaded; empty when the reload dropped them. */
-  names: readonly string[];
-}
+import { messageText } from "@/lib/list-projection";
+import type { MessageKey } from "@/types/bridge";
 
 export interface ErrorBannerProps {
   message: string;
@@ -65,30 +57,18 @@ export function BulkRunningBanner(props: { total: number }) {
 }
 
 export interface BulkFailureBannerProps {
-  report: BulkReport;
-  onClose: () => void;
+  /** The core's projected failure: a catalogue key and its arguments. */
+  message: MessageKey;
 }
 
+/**
+ * The partial-failure banner.
+ *
+ * `list_view.rs` renders the bulk report through the same `ListErrorBanner` as
+ * a read failure (`banner_error = bulk_failure.or(error)`), so it is the
+ * destructive tone, not a warning: the operation the user asked for did not
+ * fully happen.
+ */
 export function BulkFailureBanner(props: BulkFailureBannerProps) {
-  return (
-    <div
-      class="flex flex-wrap items-center gap-2 rounded-md border border-warning/50 bg-warning/15 px-3 py-2 text-sm"
-      role="alert"
-    >
-      <span class="min-w-0 flex-1">
-        {tOr(
-          "components.bulk.partial",
-          "Could not delete {failed} of {total} documents: {lines}",
-          [
-            ["failed", String(props.report.failed)],
-            ["total", String(props.report.total)],
-            ["lines", props.report.names.join(", ")],
-          ],
-        )}
-      </span>
-      <Button variant="ghost" size="sm" onClick={props.onClose}>
-        {tOr("common.close", "Close")}
-      </Button>
-    </div>
-  );
+  return <ErrorBanner message={messageText(props.message)} />;
 }

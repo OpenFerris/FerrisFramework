@@ -2,10 +2,10 @@
  * One row of the list.
  *
  * The row is the largest click target, but every control inside it keeps its
- * own behaviour: the checkbox, the title link, the like button and the action
- * menu are all real elements, and a click landing on any of them does not open
- * the document. Enter on a focused row opens it, which is the keyboard path the
- * hosted Desk provides too.
+ * own behaviour: the checkbox and the like button are real elements, and a
+ * click landing on either does not open the document. The title link and
+ * Enter on a focused row are the keyboard paths the hosted Desk provides too.
+ * The row carries no extra "⋯" menu: the reference row has none.
  */
 
 import { A } from "@solidjs/router";
@@ -14,17 +14,12 @@ import { Index, Show } from "solid-js";
 import { tOr } from "@/app/text";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/input";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown";
 import { TableCell, TableRow } from "@/components/ui/table";
 import { ListIcon } from "@/components/list/icons";
+import { UserName } from "@/components/form/UserName";
 import type { RowEngagement } from "@/components/list/use-engagement";
 import { docStatus, stampAge } from "@/lib/list-format";
-import { displayValue } from "@/lib/list-meta";
+import { displayValue, isUserField } from "@/lib/list-meta";
 import { documentPath, rowName, type Row } from "@/lib/rows";
 import type { ListColumn } from "@/types/bridge";
 
@@ -46,11 +41,8 @@ export interface ListRowProps {
   /** Virtualizer placement. */
   start: number;
   size: number;
-  canPrint: boolean;
   onSelect: (name: string, selected: boolean) => void;
   onToggleLike: (name: string) => void;
-  onPrint: (name: string) => void;
-  onCopyLink: (name: string) => void;
   onOpen: (name: string) => void;
 }
 
@@ -77,6 +69,18 @@ export function ListRow(props: ListRowProps) {
   };
 
   const cellTextFor = (column: ListColumn): string => {
+    if (column.fieldtype === "Check") {
+      const value = props.row[column.fieldname];
+      // The reference hardcodes `Sí`/`No` in `display_value`; the catalogue is
+      // the locale-aware rule, so English shows Yes/No and Spanish Sí/No.
+      if (value === true) {
+        return tOr("components.list.filter.yes", "Yes");
+      }
+      if (value === false) {
+        return tOr("components.list.filter.no", "No");
+      }
+      return "";
+    }
     if (column.fieldtype === "Datetime") {
       // The stored RFC 3339 stamp is unreadable in a dense list; the hosted Desk
       // shows the age and keeps the exact date in the tooltip.
@@ -99,6 +103,9 @@ export function ListRow(props: ListRowProps) {
       role="row"
       tabindex={0}
       aria-label={rowLabel()}
+      data-row-url={href()}
+      data-state={props.selected ? "selected" : "unselected"}
+      class="cursor-pointer outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset"
       style={{
         transform: `translateY(${props.start}px)`,
         height: `${props.size}px`,
@@ -135,20 +142,45 @@ export function ListRow(props: ListRowProps) {
           objects are rebuilt on every envelope, and a keyed `For` would throw
           the cells (and any focus inside them) away each time. */}
       <Index each={props.columns}>
-        {(column) => (
-          <TableCell>
-            <Show
-              when={column().fieldname === props.titleField || column().fieldname === "name"}
-              fallback={<span title={cellTitle(column())}>{cellTextFor(column())}</span>}
-            >
-              <Show when={name() !== ""} fallback={<span>—</span>}>
-                <A class="ferris-table__link" href={href()} title={cellTitle(column())}>
-                  {cellTextFor(column())}
-                </A>
+        {(column) => {
+          return (
+            <TableCell>
+              <Show
+                when={column().fieldtype === "Datetime"}
+                fallback={
+                  <Show
+                    when={isUserField(column().fieldname) && cellTextFor(column()) !== ""}
+                    fallback={
+                      <Show
+                        when={
+                          column().fieldname === props.titleField &&
+                          column().fieldname !== "name"
+                        }
+                        fallback={
+                          <span title={cellTitle(column())}>{cellTextFor(column())}</span>
+                        }
+                      >
+                        <Show when={name() !== ""} fallback={<span>—</span>}>
+                          <A
+                            class="ferris-table__link"
+                            href={href()}
+                            title={cellTitle(column())}
+                          >
+                            {cellTextFor(column())}
+                          </A>
+                        </Show>
+                      </Show>
+                    }
+                  >
+                    <UserName id={cellTextFor(column())} />
+                  </Show>
+                }
+              >
+                <span title={cellTitle(column())}>{cellTextFor(column())}</span>
               </Show>
-            </Show>
-          </TableCell>
-        )}
+            </TableCell>
+          );
+        }}
       </Index>
 
       <TableCell>
@@ -167,7 +199,7 @@ export function ListRow(props: ListRowProps) {
 
       <TableCell class="whitespace-nowrap">
         <div class="flex items-center justify-end gap-2 sm:gap-3">
-          <span class="hidden text-xs tabular-nums text-muted-foreground sm:inline" title={age().exact}>
+          <span class="text-xs tabular-nums text-muted-foreground" title={age().exact}>
             {age().age}
           </span>
 
@@ -210,13 +242,15 @@ export function ListRow(props: ListRowProps) {
             disabled={props.likePending}
             onClick={() => props.onToggleLike(name())}
           >
+            {/* The Desk's row heart carries the state, not the aggregate
+                count: the number is a column of its own in engagement views,
+                and repeating it here made the meta cell wider than the
+                reference. */}
             <ListIcon
               name="heart"
               class={props.engagement.liked ? "size-3.5 fill-current" : "size-3.5"}
             />
-            <span class="tabular-nums">{props.engagement.likeCount}</span>
           </button>
-
         </div>
       </TableCell>
     </TableRow>

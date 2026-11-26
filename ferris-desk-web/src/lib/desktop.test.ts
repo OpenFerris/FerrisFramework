@@ -58,6 +58,19 @@ describe("desk arrangement", () => {
     expect(moveRelative(nested, "y", -1)[0]?.items?.map((item) => item.id)).toEqual(["y", "x"]);
   });
 
+  it("files a workspace dropped onto a folder tile", () => {
+    const start = [workspace("a"), folder("f1", [])];
+    const filed = moveIcon(start, "a", { target: "f1", after: false });
+    expect(filed[0]?.items?.map((item) => item.id)).toEqual(["a"]);
+  });
+
+  it("never nests a folder inside another one", () => {
+    const start = [folder("f1", []), folder("f2", [])];
+    const moved = moveIcon(start, "f2", { target: "f1", after: true });
+    expect(moved.map((icon) => icon.id)).toEqual(["f1", "f2"]);
+    expect(moved[0]?.items ?? []).toEqual([]);
+  });
+
   it("hiding a filed workspace parks it at the root with the flag", () => {
     const start = [folder("f1", [workspace("x"), workspace("y")]), workspace("z")];
     const hidden = hideIcon(start, "x", true);

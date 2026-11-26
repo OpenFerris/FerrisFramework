@@ -93,6 +93,25 @@
     overflow: hidden;
   }
 
+  /* The list wraps its table in the Desk's card (`rounded-xl border bg-card`),
+     so the table itself drops the surface and stretches to the card's height.
+     A page that renders a bare table keeps the bordered box above. */
+  .ferris-table--fill {
+    display: flex;
+    height: 100%;
+    min-height: 0;
+    flex-direction: column;
+    border: 0;
+    border-radius: 0;
+    background-color: transparent;
+    overflow: visible;
+  }
+  .ferris-table--fill .ferris-table__viewport {
+    flex: 1;
+    min-height: 0;
+    max-height: none;
+  }
+
   .ferris-table__viewport {
     max-height: 68vh;
     overflow: auto;
@@ -111,7 +130,7 @@
     display: grid;
     align-items: center;
     gap: 0.75rem;
-    min-height: 2.75rem;
+    min-height: 2.4375rem;
     padding: 0 0.875rem;
     border-bottom: 1px solid var(--border);
   }
@@ -174,7 +193,8 @@
     color: var(--foreground);
   }
   .ferris-table__sort-indicator {
-    font-size: 0.625rem;
+    font-size: inherit;
+    font-weight: 400;
     color: var(--muted-foreground);
   }
   .ferris-table__link {
@@ -384,5 +404,60 @@
     .ferris-toast[data-lifetime]::after {
       animation: none;
     }
+  }
+}
+
+/*
+  Vendored-widget integration.
+
+  The libraries (Quill snow, Leaflet) ship their own colours and geometry. The
+  rules here only bridge them to the Desk's tokens: the editor gets the same
+  border, radius and focus ring as `.ferris-input`, and the Leaflet marker uses
+  `--primary` instead of Leaflet's hardcoded blue. No literal colour appears.
+*/
+@layer components {
+  .ferris-quill .ql-toolbar.ql-snow {
+    border-color: var(--border);
+    border-start-start-radius: var(--radius-md);
+    border-start-end-radius: var(--radius-md);
+    background-color: var(--muted);
+  }
+
+  .ferris-quill .ql-container.ql-snow {
+    border-color: var(--border);
+    border-end-start-radius: var(--radius-md);
+    border-end-end-radius: var(--radius-md);
+    background-color: var(--background);
+    font-family: inherit;
+    font-size: inherit;
+  }
+
+  .ferris-quill .ql-editor {
+    min-height: 7rem;
+    color: var(--foreground);
+  }
+
+  .ferris-quill .ql-editor.ql-blank::before {
+    color: var(--muted-foreground);
+    font-style: normal;
+  }
+
+  .ferris-quill:focus-within .ql-container.ql-snow {
+    border-color: var(--ring);
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent);
+  }
+
+  .ferris-geo-marker {
+    background-color: var(--primary);
+    border: 2px solid var(--background);
+    border-radius: 9999px;
+    box-shadow: 0 1px 3px color-mix(in oklab, var(--foreground) 30%, transparent);
+  }
+
+  .leaflet-container.ferris-geo-map {
+    background-color: var(--muted);
+    font-family: inherit;
+    /* Leaflet paints its controls and attribution with its own palette. */
+    color: var(--foreground);
   }
 }

@@ -632,12 +632,16 @@ impl ListState {
             loading_more: self.loading_more,
             error: self.error.clone(),
             selection_count: self.selection.len(),
+            selected: self.selected_names(),
             all_page_checked: self.all_page_checked(),
             has_more: self.has_more(),
+            page_size: self.page_size,
+            only_liked: self.query.only_liked,
             order: self.order.clone(),
             sort: split_order(&self.order),
             bulk_confirm: self.bulk_confirm,
             bulk_running: self.bulk.running,
+            bulk_failure: self.bulk.failure_key(),
         }
     }
 
@@ -697,15 +701,24 @@ pub struct ListView {
     pub loading_more: bool,
     pub error: Option<String>,
     pub selection_count: usize,
+    /// The selected document names, sorted.
+    pub selected: Vec<String>,
     /// Every loaded row is selected.
     pub all_page_checked: bool,
     pub has_more: bool,
+    /// Rows per request, as [`ListState::page_size`] holds it.
+    pub page_size: u64,
+    /// Only the documents the user liked are shown.
+    pub only_liked: bool,
     /// `"<field> <asc|desc>"`.
     pub order: String,
     /// The same order split into `(field, is_desc)`.
     pub sort: (String, bool),
     pub bulk_confirm: bool,
     pub bulk_running: bool,
+    /// The bulk delete report, ready to paint, or `None` when there is nothing
+    /// to say (still running, all succeeded, never started).
+    pub bulk_failure: Option<MessageKey>,
 }
 
 mod reduce;

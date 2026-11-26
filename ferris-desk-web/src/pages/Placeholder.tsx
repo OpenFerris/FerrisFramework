@@ -14,6 +14,7 @@
 import { Show } from "solid-js";
 
 import { Empty, EmptyDescription, EmptyTitle } from "@/components/ui/empty";
+import { st } from "@/app/text";
 
 export interface PlaceholderProps {
   /** The screen's name: `Kanban`, `Calendar`, `Settings`, … */
@@ -41,7 +42,7 @@ export default function Placeholder(props: PlaceholderProps) {
             <span class="text-muted-foreground"> · {props.name}</span>
           </Show>
         </EmptyTitle>
-        <EmptyDescription>Not migrated yet — see ADR 0003.</EmptyDescription>
+        <EmptyDescription>{st("views.common.not_migrated")}</EmptyDescription>
         <Show when={props.note !== undefined && props.note !== ""}>
           <EmptyDescription class="text-xs">{props.note}</EmptyDescription>
         </Show>

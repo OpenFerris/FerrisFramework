@@ -1,10 +1,12 @@
 /**
  * One document on a kanban board.
  *
- * The card is a real drag source **and** a keyboard move: the `select` in the
- * footer changes the grouping field without a pointer, which is the accessible
- * equivalent of a drop (`aria-grabbed` / `aria-dropeffect` describe the drag to
- * assistive technology, but a screen reader cannot drag).
+ * The card is a real drag source **and** a keyboard move: the chevrons in the
+ * footer move it to the neighbouring column, which is the accessible equivalent
+ * of a drop (`aria-grabbed` / `aria-dropeffect` describe the drag to assistive
+ * technology, but a screen reader cannot drag). This is the same pair of arrows
+ * `kanban_view/mod.rs` renders, so a board behaves the same with a pointer, a
+ * keyboard or a touch screen.
  *
  * The title is a link to the document's form, so a card keeps the Desk's
  * "click opens the form" contract; dragging is the write.
@@ -13,9 +15,9 @@
 import { A } from "@solidjs/router";
 import { For, Show } from "solid-js";
 
-import { Select } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
+import { Icon } from "@/app/icons";
 import { tOr } from "@/app/text";
-import { columnLabel } from "@/lib/collection-kanban";
 import { documentPath } from "@/lib/rows";
 
 export interface KanbanCardDetail {
@@ -30,13 +32,22 @@ export interface KanbanCardProps {
   title: string;
   creation: string;
   details: KanbanCardDetail[];
-  targets: string[];
+  /** The column before/after this one, in board order; `null` at the edge. */
+  prev: string | null;
+  next: string | null;
   movable: boolean;
+  /** A move of this card is in flight. */
   moving: boolean;
+  /** A move of any card is in flight: the write is serialized on the board. */
+  busy: boolean;
   grabbed: boolean;
   onDragStart: (name: string) => void;
   onDragEnd: () => void;
   onMove: (name: string, target: string) => void;
+}
+
+function moveLabel(target: string): string {
+  return tOr("views.kanban.move_to", "Move to {target}", [["target", target]]);
 }
 
 export function KanbanCard(props: KanbanCardProps) {
@@ -45,7 +56,7 @@ export function KanbanCard(props: KanbanCardProps) {
   return (
     <li
       class="flex flex-col gap-1 rounded-md border border-border bg-card p-2 text-card-foreground shadow-xs transition-[opacity,box-shadow] duration-150 hover:shadow-sm focus-within:ring-[3px] focus-within:ring-ring/50 motion-reduce:transition-none"
-      draggable={props.movable && !props.moving}
+      draggable={props.movable && !props.busy}
       aria-grabbed={props.movable ? props.grabbed : undefined}
       data-document={props.name}
       onDragStart={(event) => {
@@ -89,30 +100,40 @@ export function KanbanCard(props: KanbanCardProps) {
         </dl>
       </Show>
 
-      <div class="mt-1 flex min-w-0 flex-wrap items-center justify-between gap-2">
+      <div class="mt-1 flex min-w-0 items-center justify-between gap-2">
         <span class="min-w-0 truncate text-xs text-muted-foreground">{props.creation}</span>
-        <Show when={props.movable && props.targets.length > 0}>
-          <div class="w-32 min-w-0" onDragStart={(event) => event.stopPropagation()}>
-            <Select
-              class="h-7 py-0 text-xs max-md:h-9"
-              value=""
-              disabled={props.moving}
-              aria-label={tOr("views.kanban.move_card", "Move “{name}” to another column", [
-                ["name", props.title],
-              ])}
-              onChange={(event) => {
-                const target = event.currentTarget.value;
-                event.currentTarget.value = "";
-                if (target !== "") {
-                  props.onMove(props.name, target);
-                }
-              }}
-            >
-              <option value="">{tOr("views.kanban.move_menu", "Move to…")}</option>
-              <For each={props.targets}>
-                {(target) => <option value={target}>{columnLabel(target)}</option>}
-              </For>
-            </Select>
+        <Show when={props.movable && (props.prev !== null || props.next !== null)}>
+          <div class="flex shrink-0 items-center gap-1">
+            <Show when={props.prev !== null}>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                disabled={props.busy}
+                aria-label={moveLabel(props.prev ?? "")}
+                onClick={() => {
+                  if (props.prev !== null) {
+                    props.onMove(props.name, props.prev);
+                  }
+                }}
+              >
+                <Icon name="chevron-right" class="size-4 rotate-180" />
+              </Button>
+            </Show>
+            <Show when={props.next !== null}>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                disabled={props.busy}
+                aria-label={moveLabel(props.next ?? "")}
+                onClick={() => {
+                  if (props.next !== null) {
+                    props.onMove(props.name, props.next);
+                  }
+                }}
+              >
+                <Icon name="chevron-right" class="size-4" />
+              </Button>
+            </Show>
           </div>
         </Show>
       </div>

@@ -323,9 +323,12 @@ pub fn prepare(zone: &Zone, command: &mut Commands, config: &mut CliConfig) -> R
         | Commands::Restore(_)
         | Commands::Shell(_)
         | Commands::RolePermissions(_)
-        | Commands::Doctor
         | Commands::Info
         | Commands::Config(_) => {
+            crate::commands::site::apply_site_by_name(config, name)?;
+        }
+        #[cfg(feature = "wasm")]
+        Commands::Doctor => {
             crate::commands::site::apply_site_by_name(config, name)?;
         }
         Commands::Site(args) => match &mut args.command {
@@ -395,6 +398,7 @@ fn command_name(command: &Commands) -> &'static str {
         Commands::Shell(_) => "shell",
         Commands::Benchmark(_) => "benchmark",
         Commands::Info => "info",
+        #[cfg(feature = "wasm")]
         Commands::Doctor => "doctor",
         Commands::Config(_) => "config",
         Commands::RolePermissions(_) => "role-permissions",

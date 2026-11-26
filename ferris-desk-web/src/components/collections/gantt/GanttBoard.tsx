@@ -36,7 +36,7 @@ import { documentPath } from "@/lib/rows";
 /** Column width per zoom, in pixels. Also the keyboard's scroll step. */
 const CELL_WIDTH: Record<GanttZoom, number> = { day: 28, week: 64, month: 120 };
 
-const LABEL_WIDTH = "16rem";
+const LABEL_WIDTH = "14rem";
 
 export interface GanttBoardProps {
   doctype: string;

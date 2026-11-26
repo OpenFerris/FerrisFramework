@@ -72,8 +72,36 @@ jobs:
       - run: cargo check -p ferris-cli --features full
         working-directory: framework
 
+  desk:
+    name: Desk SPA
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: framework/ferris-desk-web
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: framework
+      # `parity-audit.mjs` reads the reference catalogue (`../ferris-web/style`);
+      # the build itself needs no Rust checkout.
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/FerrisCore
+          path: FerrisCore
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: framework/ferris-desk-web/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: node scripts/parity-audit.mjs
+
   wasm:
-    name: Wasm (hydrate + ssr)
+    name: Wasm (reference Leptos Desk)
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:

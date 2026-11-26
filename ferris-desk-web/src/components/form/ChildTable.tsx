@@ -149,7 +149,12 @@ export function ChildTable(props: ChildTableProps) {
                       scope="col"
                       class="px-3 py-2 text-left font-medium whitespace-nowrap"
                     >
-                      {column.label}
+                      <span>{column.label}</span>
+                      <Show when={column.required}>
+                        <span class="text-destructive" aria-hidden="true">
+                          {" *"}
+                        </span>
+                      </Show>
                     </th>
                   )}
                 </For>
@@ -161,7 +166,7 @@ export function ChildTable(props: ChildTableProps) {
               </tr>
             </thead>
             <tbody>
-              <Show when={rows().length > 0} fallback={<EmptyRows colSpan={colSpan()} />}>
+              <Show when={rows().length > 0} fallback={<EmptyRows colSpan={colSpan()} required={props.required} />}>
                 <Index each={rows()}>
                   {(row, index) => (
                     <tr class="border-t border-border">
@@ -173,6 +178,7 @@ export function ChildTable(props: ChildTableProps) {
                             column={column}
                             table={props.field.fieldname}
                             readOnly={props.readOnly || column.readOnly}
+                            required={column.required}
                             onSet={setCell}
                           />
                         )}
@@ -233,14 +239,20 @@ export function ChildTable(props: ChildTableProps) {
   );
 }
 
-function EmptyRows(props: { colSpan: number }) {
+function EmptyRows(props: { colSpan: number; required: boolean }) {
   return (
     <tr>
       <td
         class="px-3 py-6 text-center text-muted-foreground"
         colspan={String(Math.max(1, props.colSpan))}
       >
-        No rows. {props.colSpan > 0 ? "Add one with “Add row”." : ""}
+        {props.required ? (
+          <span class="text-destructive">
+            This table is required: add at least one row.
+          </span>
+        ) : (
+          <>No rows. {props.colSpan > 0 ? "Add one with “Add row”." : ""}</>
+        )}
       </td>
     </tr>
   );
@@ -252,6 +264,7 @@ interface CellProps {
   column: ChildColumn;
   table: string;
   readOnly: boolean;
+  required: boolean;
   onSet: (row: number, fieldname: string, value: JsonValue) => void;
 }
 
@@ -293,6 +306,7 @@ function Cell(props: CellProps) {
           column={props.column}
           value={text()}
           checked={childCellBool(value())}
+          required={props.required}
           onText={onInput}
           onCheck={(checked) =>
             props.onSet(props.index, props.column.fieldname, checked)
@@ -309,6 +323,7 @@ interface SwitchCellProps {
   column: ChildColumn;
   value: string;
   checked: boolean;
+  required: boolean;
   onText: (raw: string) => void;
   onCheck: (checked: boolean) => void;
 }
@@ -320,6 +335,7 @@ function SwitchCell(props: SwitchCellProps) {
         id={props.id}
         checked={props.checked}
         aria-label={props.label}
+        aria-required={props.required}
         onChange={(event) => props.onCheck(event.currentTarget.checked)}
       />
     );
@@ -335,6 +351,7 @@ function SwitchCell(props: SwitchCellProps) {
         class="h-8 min-w-28 text-sm"
         value={props.value}
         aria-label={props.label}
+        aria-required={props.required}
         onChange={(event) => props.onText(event.currentTarget.value)}
       >
         <option value="">—</option>
@@ -350,6 +367,7 @@ function SwitchCell(props: SwitchCellProps) {
         class="h-8 min-w-32 text-sm"
         value={props.value}
         aria-label={props.label}
+        aria-required={props.required}
         // The cell writes on `change` (blur), not on every keystroke: the core
         // stores a typed JSON value, and rewriting it while the user types
         // would turn `2.` into `2` before the decimal digit arrives.
@@ -365,6 +383,7 @@ function SwitchCell(props: SwitchCellProps) {
         class="h-8 min-w-40 text-sm"
         value={toDatetimeLocal(props.value)}
         aria-label={props.label}
+        aria-required={props.required}
         onChange={(event) => props.onText(fromDatetimeLocal(event.currentTarget.value))}
       />
     );
@@ -382,6 +401,7 @@ function SwitchCell(props: SwitchCellProps) {
       class="h-8 min-w-32 text-sm"
       value={props.value}
       aria-label={props.label}
+      aria-required={props.required}
       onChange={(event) => props.onText(event.currentTarget.value)}
     />
   );

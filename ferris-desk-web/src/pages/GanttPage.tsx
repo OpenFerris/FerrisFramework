@@ -155,7 +155,7 @@ export default function GanttPage() {
 
   createEffect(
     on(
-      () => doctype(),
+      () => [routeModule(), doctype()] as const,
       () => {
         void load();
       },
@@ -220,42 +220,63 @@ export default function GanttPage() {
   };
 
   return (
-    <section class="mx-auto flex h-full min-h-0 w-full min-w-0 flex-col gap-4 p-4" aria-labelledby="gantt-title">
-      <header class="flex flex-wrap items-start justify-between gap-3">
-        <div class="min-w-0">
-          <h1 id="gantt-title" class="truncate text-xl font-semibold text-foreground">
+    <section
+      class="mx-auto flex h-full min-h-0 w-full min-w-0 flex-col gap-4 p-4"
+      aria-labelledby="gantt-title"
+    >
+      <header class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div class="flex min-w-0 flex-col gap-1">
+          <h1
+            id="gantt-title"
+            class="break-words text-2xl font-semibold tracking-tight text-foreground"
+          >
             {title() !== "" ? title() : doctype()}
           </h1>
-          <p class="text-sm text-muted-foreground">
+          <p class="max-w-2xl break-words text-sm text-muted-foreground">
             {tOr("views.gantt.description", "Documents as bars between the start date and the end date.")}
           </p>
         </div>
-        <GanttToolbar
-          zoom={zoom()}
-          newHref={newHref()}
-          busy={loading()}
-          onZoom={setZoom}
-          onReload={() => void load()}
-        />
+        <div class="flex min-w-0 flex-wrap items-center gap-2">
+          <GanttToolbar
+            zoom={zoom()}
+            newHref={newHref()}
+            busy={loading()}
+            onZoom={setZoom}
+            onReload={() => void load()}
+          />
+        </div>
       </header>
 
-      <Show when={staleSettings() !== ""}>
+      <Show when={staleSettings()}>
         {(details) => (
-          <div class="ferris-alert rounded-lg border p-3 text-sm" role="status">
-            <p class="font-medium">{tOr("views.common.stale_settings", "This view points at fields that no longer exist.")}</p>
-            <p class="text-muted-foreground">{details()}</p>
+          <div
+            class="flex items-start gap-2 rounded-lg border border-warning/50 bg-warning/10 px-3 py-2 text-sm text-foreground"
+            role="status"
+          >
+            <span class="min-w-0 break-words">
+              {tOr(
+                "views.common.stale_settings",
+                "This view's configuration points at fields that no longer exist. {details}",
+                [["details", details()]],
+              )}
+            </span>
           </div>
         )}
       </Show>
 
       <Show when={failure()}>
         {(message) => (
-          <div class="ferris-alert rounded-lg border p-3 text-sm" role="alert">
-            <p class="font-medium">{tOr("common.error", "Something went wrong")}</p>
-            <p class="text-muted-foreground">{message()}</p>
-            <Button size="sm" variant="outline" class="mt-2" onClick={() => void load()}>
-              {tOr("views.common.retry", "Retry")}
-            </Button>
+          <div
+            class="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+            role="alert"
+          >
+            <div class="min-w-0">
+              <p class="font-medium">{tOr("common.error", "Something went wrong")}</p>
+              <p class="break-words">{message()}</p>
+              <Button size="sm" variant="outline" class="mt-2" onClick={() => void load()}>
+                {tOr("views.common.retry", "Retry")}
+              </Button>
+            </div>
           </div>
         )}
       </Show>

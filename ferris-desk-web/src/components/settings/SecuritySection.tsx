@@ -49,6 +49,8 @@ export default function SecuritySection() {
 
   const load = async (): Promise<void> => {
     setLoading(true);
+    setError(null);
+    setNotice(null);
     const result = await fetchMfaState();
     setLoading(false);
     if (result.ok) {

@@ -277,17 +277,39 @@ export default function ReportPage() {
   };
 
   return (
-    <section class="mx-auto flex h-full min-h-0 w-full min-w-0 flex-col gap-4 overflow-y-auto p-4" aria-labelledby="report-title">
-      <header class="flex flex-wrap items-start justify-between gap-3">
-        <div class="min-w-0">
-          <h1 id="report-title" class="truncate text-xl font-semibold text-foreground">
+    <section
+      class="mx-auto flex h-full min-h-0 w-full min-w-0 flex-col gap-4 overflow-y-auto p-4"
+      aria-labelledby="report-title"
+    >
+      <header class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div class="flex min-w-0 flex-col gap-1">
+          <h1
+            id="report-title"
+            class="break-words text-2xl font-semibold tracking-tight text-foreground"
+          >
             {title()}
           </h1>
-          <p class="text-sm text-muted-foreground">
+          <p class="max-w-2xl break-words text-sm text-muted-foreground">
             {tOr("views.report.description", "Document type report with filters, totals and export.")}
           </p>
         </div>
-        <div class="flex flex-wrap items-center gap-2">
+      </header>
+
+      <ReportCounters
+        total={total()}
+        counts={counts()}
+        submittable={submittable()}
+        loading={loading()}
+      />
+
+      <div class="ferris-card flex flex-col gap-1 rounded-xl border p-4">
+        <h2 class="text-base font-semibold tracking-tight text-foreground">
+          {tOr("views.report.summary_title", "Summary")}
+        </h2>
+        <p class="ferris-card__description text-sm">
+          {tOr("views.report.summary_description", "Rows of the filtered set and their status flow.")}
+        </p>
+        <div class="mt-1 flex flex-wrap items-center gap-2">
           <Badge variant="secondary">
             {tOr("views.report.rows", "{count} rows", [["count", String(total())]])}
           </Badge>
@@ -298,14 +320,7 @@ export default function ReportPage() {
             <Badge variant="info">{tOr("views.report.with_status_flow", "With status flow")}</Badge>
           </Show>
         </div>
-      </header>
-
-      <ReportCounters
-        total={total()}
-        counts={counts()}
-        submittable={submittable()}
-        loading={loading()}
-      />
+      </div>
 
       <ReportFilters
         period={period()}
@@ -323,12 +338,17 @@ export default function ReportPage() {
 
       <Show when={failure()}>
         {(message) => (
-          <div class="ferris-alert rounded-lg border p-3 text-sm" role="alert">
-            <p class="font-medium">{tOr("common.error", "Something went wrong")}</p>
-            <p class="text-muted-foreground">{message()}</p>
-            <Button size="sm" variant="outline" class="mt-2" onClick={() => void run()}>
-              {tOr("views.common.retry", "Retry")}
-            </Button>
+          <div
+            class="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+            role="alert"
+          >
+            <div class="min-w-0">
+              <p class="font-medium">{tOr("common.error", "Something went wrong")}</p>
+              <p class="break-words">{message()}</p>
+              <Button size="sm" variant="outline" class="mt-2" onClick={() => void run()}>
+                {tOr("views.common.retry", "Retry")}
+              </Button>
+            </div>
           </div>
         )}
       </Show>

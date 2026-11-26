@@ -234,6 +234,30 @@ export function prettify(name: string): string {
     .join(" ");
 }
 
+/**
+ * Fields the engine stores as a user id.
+ *
+ * Mirror of `ferris_web::api::users::USER_FIELDS`: a cell for one of these is
+ * drawn with `UserName`, never as the raw UUID.
+ */
+const USER_FIELDS: ReadonlySet<string> = new Set([
+  "owner",
+  "modified_by",
+  "created_by",
+  "updated_by",
+  "assigned_to",
+  "commented_by",
+  "comment_by",
+  "raised_by",
+  "reporter",
+  "assignee",
+  "user",
+]);
+
+export function isUserField(fieldname: string): boolean {
+  return USER_FIELDS.has(fieldname);
+}
+
 /** The label a field renders with: the declared one, or the prettified name. */
 export function labelOf(field: ListMetaField): string {
   return field.label !== null && field.label !== "" ? field.label : prettify(field.fieldname);

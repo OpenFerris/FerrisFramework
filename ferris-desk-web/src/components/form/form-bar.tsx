@@ -23,6 +23,8 @@ import {
   type JSX,
 } from "solid-js";
 
+import type { ListIconName } from "@/components/list/icons";
+
 export type FormBarStatusVariant =
   | "secondary"
   | "warning"
@@ -38,6 +40,18 @@ export interface FormBarPrimary {
   label: string;
   /** Inert while a mutation is in flight (`FormView.saving`). */
   disabled: boolean;
+  /** The plain button's action. Omitted when the primary opens a menu. */
+  run?: () => void;
+  /** Leading glyph, e.g. the `+` on a list's "New". */
+  icon?: ListIconName;
+  /** When present the primary is a dropdown (a list with rows selected). */
+  menu?: FormBarMenuItem[];
+}
+
+/** One icon-only action beside the primary (`Reload`, `Export`). */
+export interface FormBarIcon {
+  icon: ListIconName;
+  label: string;
   run: () => void;
 }
 
@@ -59,6 +73,8 @@ export interface FormBarState {
   primary: FormBarPrimary | null;
   /** Groups are drawn with a divider between them, like the Desk's menu. */
   groups: FormBarMenuGroup[];
+  /** Icon buttons between the breadcrumbs and the primary action. */
+  actions?: FormBarIcon[];
 }
 
 export interface FormBarRegistry {

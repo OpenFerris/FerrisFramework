@@ -8,9 +8,56 @@
 import { For, Show } from "solid-js";
 
 import { Icon } from "@/app/icons";
-import { t } from "@/app/text";
+import { t, tOr } from "@/app/text";
 import type { DeskIcon } from "@/app/types";
-import { folderColorClass } from "@/lib/desktop";
+import { FOLDER_ICONS, folderColorClass } from "@/lib/desktop";
+
+const FOLDER_ICON_LABELS: Record<string, string> = {
+  Folder: "desk.folder.icon.folder",
+  Boxes: "desk.folder.icon.boxes",
+  Briefcase: "desk.folder.icon.briefcase",
+  Building2: "desk.folder.icon.building",
+  Truck: "desk.folder.icon.truck",
+  Receipt: "desk.folder.icon.receipt",
+  Users: "desk.folder.icon.users",
+  Wrench: "desk.folder.icon.wrench",
+};
+
+const FOLDER_COLOR_LABELS: Record<string, string> = {
+  slate: "desk.folder.color.slate",
+  blue: "desk.folder.color.blue",
+  emerald: "desk.folder.color.emerald",
+  amber: "desk.folder.color.amber",
+  rose: "desk.folder.color.rose",
+  violet: "desk.folder.color.violet",
+};
+
+/** The translated name of a folder icon key (the persisted value stays ASCII). */
+export function folderIconLabel(value: string): string {
+  const key = FOLDER_ICON_LABELS[value];
+  return key === undefined ? value : tOr(key, value);
+}
+
+/** The translated name of a folder accent key. */
+export function folderColorLabel(value: string): string {
+  const key = FOLDER_COLOR_LABELS[value];
+  return key === undefined ? value : tOr(key, value);
+}
+
+/** The glyph for a stored folder icon value (the value is the persisted key). */
+function folderGlyph(icon: string | null | undefined): string {
+  const value = (icon ?? "").trim() || "Folder";
+  return FOLDER_ICONS.find(([stored]) => stored === value)?.[1] ?? "folder";
+}
+
+/** The glyph for a workspace icon; the shell's alias table covers the rest. */
+function workspaceGlyph(icon: string | null | undefined): string {
+  const value = (icon ?? "").trim();
+  if (value === "" || value.toLowerCase() === "layout-dashboard") {
+    return "grid";
+  }
+  return value;
+}
 
 export interface Seam {
   id: string;
@@ -95,7 +142,7 @@ function WorkspaceTile(props: {
         draggable={props.editing() && !hidden()}
         title={hidden() ? accessible() : label()}
         aria-label={hidden() ? accessible() : label()}
-        class="flex size-16 items-center justify-center rounded-2xl bg-primary/10 text-primary transition-transform hover:scale-105 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+        class="flex size-16 touch-manipulation items-center justify-center rounded-2xl bg-primary/10 text-primary transition-transform hover:scale-105 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
         classList={{
           "cursor-grab": props.editing() && !hidden(),
           "ring-2 ring-ring": props.over()?.id === props.icon.id,
@@ -112,7 +159,7 @@ function WorkspaceTile(props: {
           }
         }}
       >
-        <Icon name={props.icon.icon ?? "grid"} class="size-9" />
+        <Icon name={workspaceGlyph(props.icon.icon)} class="size-9" />
       </button>
       <span class="line-clamp-2 mt-2 min-h-8 w-full text-center text-xs leading-4 text-foreground">
         {label()}
@@ -166,13 +213,13 @@ function FolderTile(props: {
         draggable={props.editing()}
         title={label()}
         aria-label={label()}
-        class={`flex size-16 items-center justify-center rounded-2xl transition-transform hover:scale-105 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 ${folderColorClass(props.icon.color)}`}
+        class={`flex size-16 touch-manipulation items-center justify-center rounded-2xl transition-transform hover:scale-105 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 ${folderColorClass(props.icon.color)}`}
         classList={{
           "cursor-grab": props.editing(),
           "ring-2 ring-ring": props.over()?.id === props.icon.id,
         }}
       >
-        <Icon name={props.icon.icon ?? "folder"} class="size-9" />
+        <Icon name={folderGlyph(props.icon.icon)} class="size-9" />
       </button>
       <span class="line-clamp-2 mt-2 min-h-8 w-full text-center text-xs leading-4 text-foreground">
         {count() === 0
@@ -207,7 +254,7 @@ function TileButton(props: {
       data-icon={props.icon}
       title={props.label}
       aria-label={props.label}
-      class="flex size-7 items-center justify-center rounded-full border bg-background text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      class="flex size-8 items-center justify-center rounded-full border bg-background text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
       <span aria-hidden="true">{props.glyph}</span>
     </button>

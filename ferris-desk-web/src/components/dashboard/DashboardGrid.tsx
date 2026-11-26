@@ -120,18 +120,30 @@ export function DashboardGrid(props: DashboardGridProps) {
   const [settingsOpen, setSettingsOpen] = createSignal(false);
   const [styleDraft, setStyleDraft] = createSignal<DashboardStyle>({});
   const [globalDraft, setGlobalDraft] = createSignal<DashboardStyle>({});
+  const [scope, setScope] = createSignal<"board" | "global">("board");
   const [history, setHistory] = createSignal<Snapshot[]>([]);
   const [refresh, setRefresh] = createSignal(0);
 
   let loadToken = 0;
   let disposed = false;
 
-  const boardDraft = (): DashboardStyle => (settingsOpen() ? styleDraft() : config().style);
-  const effective = () =>
-    boardStyle(globalStyle(), props.declaredStyle ?? undefined, {
+  /**
+   * The resolved appearance every consumer reads. While the configuration
+   * drawer is open the board previews the draft of the active scope: the
+   * board's own override, or the global base under it — exactly the rule
+   * `views/dashboard/view.rs` applies, so the drawer previews what the active
+   * scope is about to change.
+   */
+  const effective = () => {
+    const open = settingsOpen();
+    const board =
+      open && scope() === "board" ? styleDraft() : config().style;
+    const base = open && scope() === "global" ? globalDraft() : globalStyle();
+    return boardStyle(base, props.declaredStyle ?? undefined, {
       dashboard_id: props.dashboardId,
-      style: boardDraft(),
+      style: board,
     });
+  };
   const gap = () => boardGap(effective());
   const variables = () => boardVars(effective());
 
@@ -170,7 +182,11 @@ export function DashboardGrid(props: DashboardGridProps) {
     if (settings.ok) {
       setGlobalStyle(settings.value.style);
       setGlobalEditable(settings.value.editable);
-      setGlobalDraft(settings.value.style);
+      // A drawer opened before the answer arrived seeded its global draft from
+      // the previous value; refresh it unless the user is editing that scope.
+      if (!settingsOpen() || scope() !== "global") {
+        setGlobalDraft(settings.value.style);
+      }
     }
     setLoading(false);
   };
@@ -343,12 +359,18 @@ export function DashboardGrid(props: DashboardGridProps) {
     setSelected(null);
     setStyleDraft({ ...config().style });
     setGlobalDraft({ ...globalStyle() });
+    setScope("board");
     setSettingsOpen(true);
+  };
+
+  const closeSettings = (): void => {
+    setSettingsOpen(false);
+    setScope("board");
   };
 
   const applyStyle = (): void => {
     mutate(instances(), { ...config(), style: { ...styleDraft() } });
-    setSettingsOpen(false);
+    closeSettings();
   };
 
   const saveGlobal = async (): Promise<void> => {
@@ -366,7 +388,7 @@ export function DashboardGrid(props: DashboardGridProps) {
     setGlobalEditable(result.value.editable);
     setGlobalDraft(result.value.style);
     setNotice(null);
-    setSettingsOpen(false);
+    closeSettings();
   };
 
   const restoreScope = (scope: "board" | "global"): void => {
@@ -549,15 +571,17 @@ export function DashboardGrid(props: DashboardGridProps) {
 
       <BoardSettings
         open={settingsOpen()}
+        scope={scope()}
         boardDraft={styleDraft()}
         globalDraft={globalDraft()}
         globalEditable={globalEditable()}
+        onScopeChange={setScope}
         onBoardChange={(patch) => setStyleDraft((current) => ({ ...current, ...patch }))}
         onGlobalChange={(patch) => setGlobalDraft((current) => ({ ...current, ...patch }))}
         onApply={applyStyle}
         onSaveGlobal={() => void saveGlobal()}
         onRestore={restoreScope}
-        onClose={() => setSettingsOpen(false)}
+        onClose={closeSettings}
       />
     </section>
   );

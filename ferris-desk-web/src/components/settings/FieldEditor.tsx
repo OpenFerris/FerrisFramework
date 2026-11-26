@@ -228,6 +228,140 @@ export function FieldEditor(props: FieldEditorProps) {
         </SettingsField>
       </div>
 
+      <div class="flex flex-col gap-3 border-t border-border pt-3">
+        <h4 class="text-xs font-semibold text-foreground">
+          {tOr("views.doctype_builder.field_advanced", "Advanced")}
+        </h4>
+
+        <div class="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
+          <SettingsField
+            id={`${id()}-fetch-from`}
+            label={tOr("views.doctype_builder.field_fetch_from", "Fetch from")}
+            hint={tOr(
+              "views.doctype_builder.field_fetch_from_hint",
+              "source_field.target_field, copied when the link changes.",
+            )}
+          >
+            <Input
+              id={`${id()}-fetch-from`}
+              class="h-8"
+              value={props.field.fetch_from}
+              disabled={props.disabled}
+              placeholder="customer.customer_name"
+              aria-describedby={`${id()}-fetch-from-hint`}
+              onInput={(event) => set({ fetch_from: event.currentTarget.value })}
+            />
+          </SettingsField>
+
+          <SettingsField
+            id={`${id()}-precision`}
+            label={tOr("views.doctype_builder.field_precision", "Precision")}
+          >
+            <Input
+              id={`${id()}-precision`}
+              class="h-8"
+              type="number"
+              min="0"
+              max="255"
+              step="1"
+              inputMode="numeric"
+              value={props.field.precision}
+              disabled={props.disabled}
+              onInput={(event) => set({ precision: event.currentTarget.value })}
+            />
+          </SettingsField>
+
+          <SettingsField
+            id={`${id()}-max-length`}
+            label={tOr("views.doctype_builder.field_max_length", "Max length")}
+          >
+            <Input
+              id={`${id()}-max-length`}
+              class="h-8"
+              type="number"
+              min="0"
+              step="1"
+              inputMode="numeric"
+              value={props.field.max_length}
+              disabled={props.disabled}
+              onInput={(event) => set({ max_length: event.currentTarget.value })}
+            />
+          </SettingsField>
+
+          <SettingsField
+            id={`${id()}-columns`}
+            label={tOr("views.doctype_builder.field_columns", "Columns")}
+            hint={tOr(
+              "views.doctype_builder.field_columns_hint",
+              "Layout width out of twelve; empty uses the default.",
+            )}
+          >
+            <Input
+              id={`${id()}-columns`}
+              class="h-8"
+              type="number"
+              min="0"
+              max="255"
+              step="1"
+              inputMode="numeric"
+              value={props.field.columns}
+              disabled={props.disabled}
+              aria-describedby={`${id()}-columns-hint`}
+              onInput={(event) => set({ columns: event.currentTarget.value })}
+            />
+          </SettingsField>
+
+          <SettingsField
+            id={`${id()}-min-value`}
+            label={tOr("views.doctype_builder.field_min", "Minimum")}
+          >
+            <Input
+              id={`${id()}-min-value`}
+              class="h-8"
+              value={props.field.min_value}
+              disabled={props.disabled}
+              onInput={(event) => set({ min_value: event.currentTarget.value })}
+            />
+          </SettingsField>
+
+          <SettingsField
+            id={`${id()}-max-value`}
+            label={tOr("views.doctype_builder.field_max", "Maximum")}
+          >
+            <Input
+              id={`${id()}-max-value`}
+              class="h-8"
+              value={props.field.max_value}
+              disabled={props.disabled}
+              onInput={(event) => set({ max_value: event.currentTarget.value })}
+            />
+          </SettingsField>
+
+          <SettingsField
+            id={`${id()}-permlevel`}
+            label={tOr("views.doctype_builder.field_permlevel", "Permission level")}
+            hint={tOr(
+              "views.doctype_builder.field_permlevel_hint",
+              "0 is the document level; higher levels gate field access.",
+            )}
+          >
+            <Input
+              id={`${id()}-permlevel`}
+              class="h-8"
+              type="number"
+              min="0"
+              max="255"
+              step="1"
+              inputMode="numeric"
+              value={props.field.permlevel}
+              disabled={props.disabled}
+              aria-describedby={`${id()}-permlevel-hint`}
+              onInput={(event) => set({ permlevel: event.currentTarget.value })}
+            />
+          </SettingsField>
+        </div>
+      </div>
+
       <div class="flex flex-wrap items-center gap-x-5 gap-y-2">
         <div class="flex items-center gap-2">
           <Checkbox
@@ -260,6 +394,17 @@ export function FieldEditor(props: FieldEditorProps) {
           />
           <label for={`${id()}-unique`} class="text-sm text-foreground">
             {tOr("views.doctype_builder.field_unique", "Unique")}
+          </label>
+        </div>
+        <div class="flex items-center gap-2">
+          <Checkbox
+            id={`${id()}-hidden`}
+            checked={props.field.hidden}
+            disabled={props.disabled}
+            onChange={(event) => set({ hidden: event.currentTarget.checked })}
+          />
+          <label for={`${id()}-hidden`} class="text-sm text-foreground">
+            {tOr("views.doctype_builder.field_hidden", "Hidden")}
           </label>
         </div>
         <div class="flex items-center gap-2">

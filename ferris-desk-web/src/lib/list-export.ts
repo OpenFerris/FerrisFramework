@@ -1,5 +1,5 @@
 /**
- * Export and print of the list, in the browser.
+ * Export of the list, in the browser.
  *
  * Export is the current page (or the selected rows) as CSV, built client-side
  * exactly like `ferris-web/src/api/export.rs::build_csv`: the engine has no
@@ -8,19 +8,16 @@
  * with `=`, `+`, `-` or `@` is prefixed with `'` so a spreadsheet does not run
  * it.
  *
- * Print has one endpoint, `POST /api/print/{doctype}/{name}`, and it renders
- * **one** document (`ferris-print/src/http/mod.rs`). There is no list-wide
- * print route, so a row is the largest unit the UI may offer. It asks the
- * renderer for `format: "html"` because the transport in `lib/effects.ts`
- * decodes every response as text; asking for a PDF there would hand the page a
- * lossy string instead of bytes.
+ * There is no list-wide print: the only print endpoint renders **one**
+ * document (`ferris-print/src/http/mod.rs`), and the reference list
+ * (`list_view.rs`) exposes no print action at all. A list print button would
+ * invent a route, so the list offers export only.
  */
 
 import type { JsonValue } from "@/types/bridge";
 import type { ListColumn } from "@/types/bridge";
 
 import { displayValue } from "./list-meta";
-import { pathSegment } from "@/app/routing";
 
 type Row = Record<string, JsonValue>;
 
@@ -87,57 +84,6 @@ export function downloadText(filename: string, mime: string, content: string): b
     anchor.download = filename;
     anchor.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** The print endpoint's path for one document. */
-export function printPath(doctype: string, name: string): string {
-  return `/api/print/${pathSegment(doctype)}/${pathSegment(name)}`;
-}
-
-/**
- * Open the tab that will show the print render.
- *
- * Called synchronously from the click: a `window.open` after an `await` has
- * lost the user gesture and browsers block it. The caller closes the tab if the
- * render fails.
- */
-export function openBlankTab(): Window | null {
-  if (typeof window === "undefined") {
-    return null;
-  }
-  try {
-    const tab = window.open("", "_blank");
-    if (tab !== null) {
-      // `window.open` with `noopener` returns `null`, so sever the link here.
-      tab.opener = null;
-    }
-    return tab;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Show rendered print HTML in the tab `openBlankTab` returned.
- *
- * Returns `false` when no tab could be used; the caller then reports the
- * failure instead of pretending a document opened.
- */
-export function showHtmlInTab(tab: Window | null, html: string): boolean {
-  if (tab === null || tab.closed) {
-    return false;
-  }
-  try {
-    const blob = new Blob([html], { type: "text/html;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    tab.location.replace(url);
-    // The tab reads the blob after this task; one minute is well past that and
-    // keeps a long-lived view from accumulating object URLs.
-    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
     return true;
   } catch {
     return false;

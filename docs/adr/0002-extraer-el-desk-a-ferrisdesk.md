@@ -618,3 +618,29 @@ Pendiente inmediato, por orden de valor:
 Nota de mantenimiento resuelta: el `Dockerfile` y `AGENTS.md` citaban
 `wasm-bindgen-cli 0.2.128` mientras `Cargo.lock` resolvía `0.2.130`; ambos
 ficheros se alinearon con el lock, y el contenedor ya tiene instalada la 0.2.130.
+
+## 12. Ejecución del corte de servidor (2026-11-26)
+
+El Desk Solid sustituye al Leptos en el camino de producción. Medido con
+`ferris serve` real (sitio SQLite, admin real) y Chromium:
+
+| Pieza | Estado |
+|---|---|
+| `ferris-server` `web` | Sirve el bundle estático (`index.html` + `assets/` + `pkg/`). Sin SSR, sin `leptos*` en el árbol de dependencias (`cargo tree -p ferris-server` no los nombra). |
+| Feature `web` | `web = ["cms"]`; el CMS se monta siempre y su terminal (`cms_page`) es el `index.html` de la SPA. |
+| Rutas | `/`, `/desk`, `/login`, `/settings`, `/report`, `/kanban`, `/calendar`, `/tree`, `/gantt` y el resto de rutas del cliente responden la SPA. Un fichero ausente es **404**, no la shell. |
+| Página pública | `Web Page`/`Web Form` guardadas siguen ganando a la SPA; se corrigió el lookup de `route` guardada sin barra inicial (`about` se sirve en `/about`). |
+| `ferris serve` | Sin cambios de flags: el rol `web` resuelve el bundle desde `FERRIS_DESK_DIR`, `./desk` o el checkout (`ferris-desk-web/dist`) y avisa (sin abortar) si falta. |
+| `ferris dev` | Deja de construir/publicar el hydrate de Leptos; asegura el bundle SPA (lo construye con npm la primera vez) y sirve un único proceso. El hot-reload del frontend es `npm run dev` en `ferris-desk-web` (Vite proxya `/api`). |
+| `ferris build` (script raíz) | Construye la SPA y el binario; ya no ejecuta `wasm-bindgen` sobre `ferris-web`. |
+| CI | Job `Desk SPA` (`npm ci`, typecheck, tests, build, auditoría de paridad); el job de Leptos queda como referencia. |
+| `ferris-web` | Congelado como referencia de paridad; ningún crate de producto lo enlaza. |
+
+Verificado en vivo: login, `POST /api/resource` (201), `POST` sin CSRF (403),
+guardado desde el formulario, borrado (204), 0 errores de consola; `/assets/*`
+y `/pkg/*.wasm` con su MIME; `/static/desk.css` y un `.js` inexistente dan 404;
+`/` y una ruta de cliente dan el `index.html`; `/smoke-page` renderiza la página
+CMS guardada.
+
+Pendiente de este corte: el hot-reload integrado (hoy `npm run dev` en paralelo),
+los dashboards/páginas de plugin (M7) y la retirada física de `ferris-web`.

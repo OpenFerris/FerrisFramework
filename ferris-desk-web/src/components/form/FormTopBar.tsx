@@ -23,6 +23,7 @@ import { createEffect, onCleanup } from "solid-js";
 import { useNavigate, type Navigator } from "@solidjs/router";
 
 import { useFormBar, type FormBarMenuGroup, type FormBarState } from "./form-bar";
+import type { FormNeighbors } from "@/lib/form-projection";
 import type { FormCommand, FormView } from "@/types/bridge";
 
 export interface FormTopBarProps {
@@ -32,7 +33,11 @@ export interface FormTopBarProps {
   /** A deleted document's restore token, when the route carries one. */
   restoreToken: string | null;
   canPrint: boolean;
+  /** `FormView.neighbors`, null until the adapter has loaded the pair. */
+  neighbors: FormNeighbors | null;
   onCommand: (command: FormCommand) => void;
+  onPrev: () => void;
+  onNext: () => void;
   onRename: () => void;
   onDelete: () => void;
   onRestore: () => void;
@@ -74,7 +79,7 @@ function canSave(view: FormView): boolean {
 
 /** A dirty draft must be saved before it can be submitted. */
 function canSubmit(view: FormView): boolean {
-  return view.actions.can_submit && !view.dirty;
+  return !view.is_new && view.actions.can_submit && !view.dirty;
 }
 
 function primaryAction(view: FormView, props: FormTopBarProps) {
@@ -97,6 +102,10 @@ function primaryAction(view: FormView, props: FormTopBarProps) {
 }
 
 function statusOf(view: FormView): FormBarState["status"] {
+  // A Single has no lifecycle; only unsaved changes are worth a pill.
+  if (view.is_single && !view.dirty) {
+    return null;
+  }
   if (view.dirty || (view.is_new && view.docstatus === 0)) {
     return { label: "Not saved", variant: "warning" };
   }
@@ -141,7 +150,8 @@ function menuGroups(
       },
       {
         label: "Duplicate",
-        disabled: !view.actions.can_duplicate || busy,
+        disabled:
+          !view.actions.can_duplicate || view.docstatus !== 0 || busy,
         run: () => props.onCommand("Duplicate"),
       },
       {
@@ -205,6 +215,36 @@ function menuGroups(
   return [lifecycle, tools, chrome];
 }
 
+function navActions(view: FormView, props: FormTopBarProps) {
+  // Frappe hides record navigation for a new document and for a Single: there
+  // is no neighbour to walk to.
+  if (view.is_new || view.is_single || view.name === "") {
+    return [];
+  }
+  const neighbors = props.neighbors;
+  if (neighbors === null) {
+    return [];
+  }
+  const out = [];
+  // The shell's icon button carries no disabled state, so a missing neighbour
+  // is omitted instead of drawn inert. Both ends present is the common case.
+  if (neighbors.prev !== null) {
+    out.push({
+      icon: "chevron-left" as const,
+      label: "Previous document",
+      run: () => props.onPrev(),
+    });
+  }
+  if (neighbors.next !== null) {
+    out.push({
+      icon: "chevron-right" as const,
+      label: "Next document",
+      run: () => props.onNext(),
+    });
+  }
+  return out;
+}
+
 function formBarState(props: FormTopBarProps, navigate: Navigator): FormBarState {
   const view = props.view;
   const primary = primaryAction(view, props);
@@ -212,6 +252,7 @@ function formBarState(props: FormTopBarProps, navigate: Navigator): FormBarState
   return {
     status: statusOf(view),
     saving: view.saving,
+    actions: navActions(view, props),
     primary:
       primary === null
         ? null
@@ -224,6 +265,8 @@ function formBarState(props: FormTopBarProps, navigate: Navigator): FormBarState
 export const FORM_SHORTCUTS: ReadonlyArray<[string, string]> = [
   ["Ctrl / ⌘ + S", "Save the document"],
   ["Ctrl / ⌘ + Enter", "Submit (or save while it has unsaved changes)"],
+  ["Ctrl / ⌘ + Z", "Undo a layout change (layout editor)"],
+  ["Ctrl / ⌘ + Shift + Z", "Redo a layout change (layout editor)"],
   ["Tab / Shift + Tab", "Move through the fields in order"],
   ["Arrow keys", "Move between form tabs"],
 ];

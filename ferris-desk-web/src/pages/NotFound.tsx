@@ -8,6 +8,7 @@
 import { A, useLocation } from "@solidjs/router";
 
 import { Empty, EmptyContent, EmptyDescription, EmptyTitle } from "@/components/ui/empty";
+import { st } from "@/app/text";
 
 export default function NotFound() {
   const location = useLocation();
@@ -15,19 +16,17 @@ export default function NotFound() {
     <div class="mx-auto flex h-full w-full max-w-2xl flex-col justify-center gap-4 p-4">
       <Empty aria-labelledby="not-found-title">
         <EmptyTitle id="not-found-title">
-          Nothing lives at <code>{location.pathname}</code>
+          {st("views.common.not_found_title", [["path", location.pathname]])}
         </EmptyTitle>
         <EmptyDescription>
-          The Desk route is <code>/desk/&lt;module&gt;/&lt;doctype&gt;</code> for a
-          list and <code>/desk/&lt;module&gt;/&lt;doctype&gt;/&lt;name&gt;</code> for
-          a form.
+          {st("views.common.not_found_route_hint")}
         </EmptyDescription>
         <EmptyContent>
           <A
             class="inline-flex h-9 max-md:h-10 items-center gap-2 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
             href="/"
           >
-            Open a DocType
+            {st("views.common.open_doctype")}
           </A>
         </EmptyContent>
       </Empty>

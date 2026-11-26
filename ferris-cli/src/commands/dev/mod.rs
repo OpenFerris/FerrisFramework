@@ -2,7 +2,7 @@
 //! app plugin. Must run inside a `ferris new` project directory.
 
 mod artifact;
-mod hydrate;
+mod desk;
 mod project;
 mod run;
 mod seed;
@@ -10,7 +10,6 @@ mod watch;
 
 pub use run::run;
 
-pub(crate) use artifact::artifact_is_current;
 pub(crate) use project::{app_core_wasm_path, build_app_wasm, check_ferris_project};
 pub(crate) use watch::{start_watcher, watch_and_reload};
 

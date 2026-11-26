@@ -39,15 +39,9 @@ default = [
 ]
 api = []
 cms = ["dep:ferris-website"]
-web = [
-    "cms",
-    "dep:ferris-web",
-    "dep:leptos",
-    "dep:leptos_axum",
-    "dep:leptos_config",
-    "dep:any_spawner",
-    "dep:serde",
-]
+# The Desk is the Solid SPA: `web` adds its static terminal on top of `cms`,
+# nothing is server-rendered and no Leptos dependency is linked.
+web = ["cms"]
 realtime = ["dep:ferris-realtime", "dep:socketioxide"]
 jobs = ["dep:ferris-jobs", "dep:redis", "dep:async-trait"]
 scheduler = ["jobs", "dep:ferris-scheduler"]
@@ -94,7 +88,6 @@ ferris-document = { path = "../../FerrisCore/ferris-document" }
 # Verticals: each one optional, pulled in only by its own feature.
 ferris-files = { path = "../ferris-files", features = ["http"], optional = true }
 ferris-realtime = { path = "../ferris-realtime", optional = true }
-ferris-web = { path = "../ferris-web", features = ["ssr"], optional = true }
 ferris-website = { path = "../ferris-website", optional = true }
 ferris-jobs = { path = "../ferris-jobs", optional = true }
 ferris-scheduler = { path = "../ferris-scheduler", optional = true }
@@ -109,11 +102,7 @@ ferris-wasm = { path = "../ferris-wasm", optional = true }
 # build or link a stack (socketioxide, tungstenite, a second executor) nobody
 # asked for.
 async-trait = { workspace = true, optional = true }
-any_spawner = { workspace = true, optional = true }
 futures-util = { workspace = true, optional = true }
-leptos = { workspace = true, features = ["ssr"], optional = true }
-leptos_axum = { workspace = true, optional = true }
-leptos_config = { workspace = true, optional = true }
 parking_lot = { workspace = true, optional = true }
 redis = { workspace = true, optional = true }
 socketioxide = { workspace = true, optional = true }
@@ -134,6 +123,7 @@ sha2 = { workspace = true }
 time = { workspace = true }
 tokio = { workspace = true }
 tokio-rustls = { workspace = true }
+tower = { workspace = true }
 tower-http = { workspace = true }
 tracing = { workspace = true }
 uuid = { workspace = true }

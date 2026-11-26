@@ -51,8 +51,10 @@ describe("filter serialisation", () => {
     expect(filter?.or).toBe(false);
   });
 
-  it("moves a blank row's group boundary to the next kept row", () => {
-    // First row is blank but starts a group; the second row must inherit it.
+  it("drops a blank row's group boundary with the row", () => {
+    // The reference builder (`filter_group.rs`) filters empty rows out and
+    // keeps each remaining row's own `or`; it does not move a boundary onto
+    // the next row. Sending a different tuple set than the Desk is the bug.
     const filters = toFilters([
       draft({ field: "name", value: "" }),
       draft({ field: "status", value: "Open", or: false }),
@@ -63,7 +65,7 @@ describe("filter serialisation", () => {
 
     const withFirstKept = toFilters([
       draft({ field: "owner", value: "ana", or: false }),
-      draft({ field: "name", value: "" }), // blank, carries no boundary
+      draft({ field: "name", value: "", or: true }),
       draft({ field: "status", value: "Open", or: true }),
     ]);
     expect(withFirstKept.map((filter) => [filter.field, filter.or])).toEqual([

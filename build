@@ -1,31 +1,41 @@
 #!/bin/sh
-# Bundle hidratado de ferris-web + binario del host.
+# Builds the two halves of the product:
 #
-# El perfil del wasm y la ruta que lee `wasm-bindgen` tienen que coincidir: si
-# se compila sin `--release`, el artefacto vive en `debug/` y no en `release/`.
-# Ese desajuste era el `failed reading
-# 'target/wasm32-unknown-unknown/release/ferris_web.wasm'`.
+#   1. the Solid Desk SPA (`ferris-desk-web` -> `ferris-desk-web/dist`);
+#   2. the `ferris` binary, which serves that bundle (and the API) from one
+#      address.
 #
-#   sh ./build                 # perfil debug (iteración rápida)
-#   PROFILE=release sh ./build # bundle de release (más pequeño)
+# Uso:
+#   sh ./build
+#   PROFILE=release sh ./build
 set -eu
 
-profile="${PROFILE:-debug}"
-target="wasm32-unknown-unknown"
-bundle="ferris-web/pkg"
-wasm="target/$target/$profile/ferris_web.wasm"
-
-release_flag=""
-if [ "$profile" = "release" ]; then
-    release_flag="--release"
+# Un lanzamiento accidental con sudo deja artefactos root en target/ y en el
+# caché de npm.
+if [ "$(id -u)" -eq 0 ]; then
+    echo "Error: no ejecutes este script como root; usa tu usuario normal." >&2
+    exit 1
 fi
 
-rm -rf "$bundle"
-# --locked: the bundle must come from the committed Cargo.lock, never from a
-# freshly resolved dependency graph. $release_flag stays unquoted on purpose
-# (it expands to one word, or to nothing in the debug profile).
-cargo build --locked -p ferris-web --lib $release_flag --no-default-features --features hydrate --target "$target"
-wasm-bindgen --target web --out-dir "$bundle" --out-name ferris-web "$wasm"
-# The host binary follows the same profile as the bundle: a "release" bundle
-# carrying a debug server was DX-16.
-cargo build --locked -p ferris-cli --bin ferris $release_flag --features full
+PROFILE="${PROFILE:-debug}"
+CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target}"
+desk="ferris-desk-web"
+
+PROFILE_ARGS=""
+if [ "$PROFILE" = "release" ]; then
+    PROFILE_ARGS="--release"
+fi
+
+echo "==> Construyendo el Desk (Solid + Vite, perfil de producción)"
+if [ ! -d "$desk/node_modules" ]; then
+    (cd "$desk" && npm ci --no-audit --no-fund)
+fi
+(cd "$desk" && npm run build)
+
+echo "==> Compilando el binario ferris ($PROFILE)"
+# shellcheck disable=SC2086
+cargo build --locked -p ferris-cli --bin ferris $PROFILE_ARGS --features full
+
+echo "==> Build completado:"
+echo "    Desk:   $desk/dist/index.html"
+echo "    Binario: $CARGO_TARGET_DIR/$PROFILE/ferris"

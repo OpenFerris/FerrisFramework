@@ -14,8 +14,9 @@
  *
  * Routes served: `/desk/:module/:doctype/calendar` (canonical), and the legacy
  * `/calendar/:doctype` and `/calendar` (which offers a DocType picker, as the
- * Desk does). Clicking a day opens the form with that date pre-filled through
- * `?<date_field>=YYYY-MM-DD`; clicking an event opens its document.
+ * Desk does). Clicking a day opens the new-document form carrying the date as a
+ * query parameter (`?<date_field>=YYYY-MM-DD`); seeding the field is
+ * `FormPage`'s contract, which today only reads `?restore`.
  */
 
 import { A, useLocation, useNavigate, useParams } from "@solidjs/router";
@@ -26,6 +27,7 @@ import { CalendarAgenda } from "@/components/collections/calendar/CalendarAgenda
 import { CalendarGrid } from "@/components/collections/calendar/CalendarGrid";
 import { CalendarToolbar } from "@/components/collections/calendar/CalendarToolbar";
 import { MissingArtifact } from "@/components/MissingArtifact";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Empty,
@@ -47,6 +49,7 @@ import {
   readCalendarMeta,
   shiftPeriod,
   shortDay,
+  staleCalendarFields,
   todayDay,
   windowKey,
   type CalendarEntry,
@@ -113,10 +116,6 @@ export default function CalendarPage() {
     const declared = meta()?.module ?? "";
     return declared !== "" ? declared : routeModule() !== "" ? routeModule() : doctype();
   };
-  const title = () => {
-    const current = meta();
-    return current !== null && current.label !== "" ? current.label : tOr("views.calendar.title", "Calendar");
-  };
   const listHref = () =>
     `/desk/${encodeURIComponent(module())}/${encodeURIComponent(doctype())}`;
   const newHref = () => `${listHref()}/new`;
@@ -160,7 +159,36 @@ export default function CalendarPage() {
     );
   });
 
+  /** The declared `date_field`/`end`/`title` settings when they no longer resolve. */
+  const staleSettings = createMemo(() => {
+    const current = meta();
+    if (current === null) {
+      return "";
+    }
+    const labels: Record<string, string> = {
+      "views.calendar.date_field": "Date",
+      "views.calendar.end_field": "End date",
+      "views.calendar.title_field": "Title",
+    };
+    const details = staleCalendarFields(current)
+      .map((entry) =>
+        tOr("views.common.unresolved_field", "{label}: the field “{field}” does not exist in this DocType.", [
+          ["label", tOr(entry.labelKey, labels[entry.labelKey] ?? entry.field)],
+          ["field", entry.field],
+        ]),
+      )
+      .join(" ");
+    return details === ""
+      ? ""
+      : tOr(
+          "views.common.stale_settings",
+          "This view's configuration points at fields that no longer exist. {details}",
+          [["details", details]],
+        );
+  });
+
   const eventHref = (name: string) => documentPath(module(), doctype(), name);
+
   const createHref = (day: string): string => {
     const current = meta();
     if (current === null || current.fallbackDate) {
@@ -355,18 +383,19 @@ export default function CalendarPage() {
   };
 
   return (
-    <section aria-labelledby="calendar-title" class="flex min-h-full min-w-0 flex-col gap-4">
+    <section
+      aria-labelledby="calendar-title"
+      class="mx-auto flex h-full min-h-0 w-full min-w-0 flex-col gap-4 p-4"
+    >
       <header class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div class="flex min-w-0 flex-col gap-1">
           <h1
             class="break-words text-2xl font-semibold tracking-tight text-foreground"
             id="calendar-title"
           >
-            {title()}
+            {tOr("views.calendar.title", "Calendar")}
           </h1>
           <p class="max-w-2xl break-words text-sm text-muted-foreground">
-            {tOr("views.calendar.title", "Calendar")}
-            {" · "}
             {scale() === "month"
               ? tOr("views.calendar.description_month", "Documents per day in a monthly grid.")
               : tOr("views.calendar.description_week", "Documents per day in one week.")}
@@ -448,6 +477,17 @@ export default function CalendarPage() {
         )}
       </Show>
 
+      <Show when={staleSettings()}>
+        {(details) => (
+          <div
+            class="flex items-start gap-2 rounded-lg border border-warning/50 bg-warning/10 px-3 py-2 text-sm text-foreground"
+            role="status"
+          >
+            <span class="min-w-0 break-words">{details()}</span>
+          </div>
+        )}
+      </Show>
+
       <Show when={doctype() === "" && !missing()}>
         <Empty>
           <EmptyHeader>
@@ -482,55 +522,70 @@ export default function CalendarPage() {
                 onScale={setScale}
               />
 
-              <div class="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                <span>
-                  {tOr("views.calendar.showing", "{shown} of {total} documents", [
-                    ["shown", String(view()?.rows.length ?? 0)],
-                    ["total", String(view()?.total ?? 0)],
-                  ])}
-                </span>
-                <Show when={current().fallbackDate}>
-                  <span>
-                    {tOr(
-                      "views.calendar.fallback_date",
-                      "The DocType declares no date field: “creation” is used.",
-                    )}
-                  </span>
-                </Show>
-                <Show when={(view()?.rows.length ?? 0) === 0}>
-                  <span role="status">
-                    {tOr(
-                      "views.calendar.no_events",
-                      "No document falls in the shown period: change month or check the date field.",
-                    )}
-                  </span>
-                </Show>
-              </div>
+              <Show when={(view()?.rows.length ?? 0) > 0}>
+                <div class="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                  <Badge variant="secondary" size="sm">
+                    {tOr("views.calendar.showing", "{shown} of {total} documents", [
+                      ["shown", String(view()?.rows.length ?? 0)],
+                      ["total", String(view()?.total ?? 0)],
+                    ])}
+                  </Badge>
+                  <Show when={current().fallbackDate}>
+                    <span>
+                      {tOr(
+                        "views.calendar.fallback_date",
+                        "The DocType declares no date field: “creation” is used.",
+                      )}
+                    </span>
+                  </Show>
+                  <Show when={(view()?.total ?? 0) > (view()?.rows.length ?? 0)}>
+                    <Badge variant="warning" size="sm">
+                      {tOr("views.common.showing_first", "Showing the first {count}", [
+                        ["count", String(CALENDAR_PAGE)],
+                      ])}
+                    </Badge>
+                  </Show>
+                </div>
+              </Show>
 
-              <div
-                aria-busy={view()?.loading ?? false}
-                data-view="calendar"
-                data-doctype={doctype()}
-                data-scale={scale()}
-                data-date-field={current().dateField}
+              <Show
+                when={(view()?.rows.length ?? 0) > 0}
+                fallback={
+                  <Empty>
+                    <EmptyHeader>
+                      <EmptyTitle>{tOr("views.common.no_documents", "No documents")}</EmptyTitle>
+                      <EmptyDescription>
+                        {tOr("views.calendar.empty_description", "This DocType has no documents yet.")}
+                      </EmptyDescription>
+                    </EmptyHeader>
+                  </Empty>
+                }
               >
-                <CalendarGrid
-                  heading={heading()}
-                  days={cells()}
-                  anchor={anchor()}
-                  today={today()}
-                  scale={scale()}
-                  byDay={byDay()}
-                  eventHref={eventHref}
-                  createHref={createHref}
-                />
-                <CalendarAgenda
-                  byDay={byDay()}
-                  today={today()}
-                  eventHref={eventHref}
-                  createHref={createHref}
-                />
-              </div>
+                <div
+                  aria-busy={view()?.loading ?? false}
+                  data-view="calendar"
+                  data-doctype={doctype()}
+                  data-scale={scale()}
+                  data-date-field={current().dateField}
+                >
+                  <CalendarGrid
+                    heading={heading()}
+                    days={cells()}
+                    anchor={anchor()}
+                    today={today()}
+                    scale={scale()}
+                    byDay={byDay()}
+                    eventHref={eventHref}
+                    createHref={createHref}
+                  />
+                  <CalendarAgenda
+                    byDay={byDay()}
+                    today={today()}
+                    eventHref={eventHref}
+                    createHref={createHref}
+                  />
+                </div>
+              </Show>
             </Show>
           </Show>
         )}

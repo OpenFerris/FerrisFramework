@@ -26,6 +26,8 @@ export interface WidgetHostProps {
   apps: AppUi[];
   defaultOwner: string;
   reference: string;
+  /** Instance id, unique within the dashboard (`data-instance`). */
+  instanceId?: string;
   label?: string;
   showTitle?: boolean;
   subtitle?: string;
@@ -81,7 +83,11 @@ function WidgetHeader(props: {
 
 function Placeholder(props: { reference: string; element?: string }) {
   return (
-    <div class="m-3 rounded-md border border-dashed p-3 text-xs text-muted-foreground">
+    <div
+      class="m-3 rounded-md border border-dashed p-3 text-xs text-muted-foreground"
+      data-name="WidgetPlaceholder"
+      data-widget-mount={props.element}
+    >
       <p>
         {tOr("views.widget.pending", "Pending widget: {reference}", [
           ["reference", props.reference],
@@ -120,7 +126,11 @@ export function WidgetHost(props: WidgetHostProps) {
   });
 
   return (
-    <div class="flex h-full min-w-0 flex-col" data-widget={props.reference}>
+    <div
+      class="flex h-full min-w-0 flex-col"
+      data-widget={props.reference}
+      data-instance={props.instanceId}
+    >
       <WidgetHeader
         title={header().title}
         subtitle={header().subtitle}
@@ -240,8 +250,8 @@ function HostStat(props: { doctype: string; docstatus: string; refresh: number }
         </span>
       </Show>
       <Show when={state().kind !== "error"}>
-        <span class="text-2xl font-semibold text-foreground">
-          {state().kind === "ready" ? (state() as { value: number }).value.toLocaleString() : "…"}
+        <span class="text-2xl font-semibold text-foreground" aria-live="polite">
+          {state().kind === "ready" ? String((state() as { value: number }).value) : "…"}
         </span>
         <span class="text-muted-foreground" aria-hidden="true">
           <Icon name="report" class="size-6" />
@@ -257,7 +267,7 @@ function HostTrend(props: { doctype: string; days: number; refresh: number }) {
 
   createEffect(() => {
     const doctype = props.doctype;
-    const days = Math.max(props.days, 1);
+    const days = Math.max(props.days, 0);
     props.refresh;
     const current = ++token;
     setState({ kind: "loading" });
@@ -281,7 +291,8 @@ function HostTrend(props: { doctype: string; days: number; refresh: number }) {
           byDay.set(day, (byDay.get(day) ?? 0) + 1);
         }
       }
-      const points = [...byDay.entries()].sort(([a], [b]) => a.localeCompare(b)).slice(-days);
+      const sorted = [...byDay.entries()].sort(([a], [b]) => a.localeCompare(b));
+      const points = days === 0 ? [] : sorted.slice(-days);
       setState({ kind: "ready", value: points });
     });
   });
@@ -322,34 +333,106 @@ function HostTrend(props: { doctype: string; days: number; refresh: number }) {
               </p>
             );
           }
+          const chart = areaChart(current, max());
           return (
             <figure
               class="flex min-h-0 flex-1 flex-col gap-1"
               aria-label={tOr("views.widget.documents", "Documents")}
             >
-              <div class="flex min-h-0 flex-1 items-end gap-1">
-                <For each={current}>
-                  {([day, count]) => (
-                    <div
-                      class="min-w-0 flex-1 rounded-t bg-primary"
-                      style={{ height: `${Math.max((count / Math.max(max(), 1)) * 100, 3)}%` }}
-                      title={`${day}: ${count}`}
-                    >
-                      <span class="sr-only">{`${day}: ${count}`}</span>
-                    </div>
-                  )}
-                </For>
+              <div class="relative min-h-0 flex-1">
+                <svg
+                  role="img"
+                  aria-label={tOr("views.widget.trend_chart", "Documents over time")}
+                  viewBox="0 0 100 100"
+                  preserveAspectRatio="none"
+                  class="h-full w-full text-primary"
+                >
+                  <g class="text-border" stroke="currentColor" stroke-width="0.4">
+                    <line x1="0" y1="25" x2="100" y2="25" />
+                    <line x1="0" y1="50" x2="100" y2="50" />
+                    <line x1="0" y1="75" x2="100" y2="75" />
+                  </g>
+                  <path d={chart.area} class="fill-primary/10" />
+                  <path
+                    d={chart.line}
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.5"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    vector-effect="non-scaling-stroke"
+                  />
+                  <For each={chart.coords}>
+                    {(point) => (
+                      <circle
+                        cx={point.x}
+                        cy={point.y}
+                        r="1.1"
+                        class="fill-primary"
+                        vector-effect="non-scaling-stroke"
+                      />
+                    )}
+                  </For>
+                </svg>
+                <span class="absolute inset-y-0 start-0 flex flex-col justify-between py-0.5 text-[0.55rem] text-muted-foreground">
+                  <span>{max()}</span>
+                  <span>0</span>
+                </span>
               </div>
-              <div class="flex justify-between text-[0.6rem] text-muted-foreground">
+              <figcaption class="flex justify-between text-[0.6rem] text-muted-foreground">
                 <span>{current[0]?.[0] ?? ""}</span>
                 <span>{current[current.length - 1]?.[0] ?? ""}</span>
-              </div>
+              </figcaption>
+              <ul class="sr-only">
+                <For each={current}>
+                  {([day, count]) => (
+                    <li>{`${day}: ${count}`}</li>
+                  )}
+                </For>
+              </ul>
             </figure>
           );
         }}
       </Show>
     </div>
   );
+}
+
+interface TrendCoord {
+  x: number;
+  y: number;
+}
+
+/**
+ * The polyline and the filled area of the trend, in a 100×100 viewBox. Kept
+ * pure so the chart has no layout reads and the same points always draw the
+ * same path; the container stretches it (`preserveAspectRatio="none"`) and the
+ * stroke opts out of that stretching.
+ */
+function areaChart(
+  points: Array<[string, number]>,
+  max: number,
+): { line: string; area: string; coords: TrendCoord[] } {
+  const top = 4;
+  const bottom = 96;
+  const highest = Math.max(max, 1);
+  const coords = points.map(([, count], index) => ({
+    x: points.length <= 1 ? 50 : (index / (points.length - 1)) * 100,
+    y: bottom - (Math.max(count, 0) / highest) * (bottom - top),
+  }));
+  if (coords.length === 0) {
+    return { line: "", area: "", coords };
+  }
+  const line = coords
+    .map((point, index) => `${index === 0 ? "M" : "L"}${point.x.toFixed(2)} ${point.y.toFixed(2)}`)
+    .join(" ");
+  const first = coords[0]!;
+  const last = coords[coords.length - 1]!;
+  return {
+    line,
+    area: `${line} L${last.x.toFixed(2)} ${bottom} L${first.x.toFixed(2)} ${bottom} Z`,
+    coords,
+  };
 }
 
 function statusOf(row: Record<string, unknown>): { label: string; variant: "success" | "destructive" | "secondary" } {
@@ -394,9 +477,9 @@ function HostTable(props: { doctype: string; limit: number; order: string; refre
         </p>
       </Show>
       <Show when={state().kind !== "error"}>
-        <table class="w-full border-collapse text-left text-xs">
+        <table class="w-full min-w-[280px] border-collapse text-left text-xs">
           <thead>
-            <tr class="border-b border-border text-muted-foreground">
+            <tr class="border-b border-border bg-muted/40 text-muted-foreground">
               <th scope="col" class="py-1 pr-2 font-medium">
                 {t("views.widget.name")}
               </th>

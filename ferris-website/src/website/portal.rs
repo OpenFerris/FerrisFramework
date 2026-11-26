@@ -156,12 +156,16 @@ async fn stored_row(
             query.filters = HashMap::from([("route".to_string(), Value::string(route))]);
         }
         RouteMatch::Normalized => {
-            // `like` is the case-insensitive substring operator; the exact
-            // check below rejects a superset such as `/about-us` for `/about`.
+            // The request path is normalised (`/about`); a stored route may be
+            // authored either way (`about` or `/about`). The SQL prefilter is
+            // the *unprefixed* path so both rows reach the exact check below,
+            // which rejects a superset such as `/about-us` for `/about`.
+            let needle = route.trim_start_matches('/');
+            let needle = if needle.is_empty() { "/" } else { needle };
             query.filter_ops = vec![ferris_document::ListFilter {
                 field: "route".to_string(),
                 op: ferris_document::FilterOp::Like,
-                value: Value::string(route),
+                value: Value::string(needle),
                 or: false,
             }];
         }
@@ -229,5 +233,43 @@ mod tests {
         assert!(normalized_route_matches("/about", "/about"));
         assert!(!normalized_route_matches("/about-us", "/about"));
         assert!(!normalized_route_matches("/blog", "/about"));
+    }
+
+    #[test]
+    fn a_stored_route_without_a_slash_names_the_same_page() {
+        assert!(normalized_route_matches("about", "/about"));
+    }
+
+    /// The SQL prefilter must not exclude the row the Rust check accepts: a
+    /// page authored as `about` is served at `/about`.
+    #[tokio::test]
+    async fn a_page_saved_without_a_leading_slash_is_resolved() {
+        crate::doctypes::register_doctypes();
+        let db = ferris_db::memory_db().await.unwrap();
+        let meta = crate::doctypes::web_page_meta();
+        let engine = ferris_document::DocumentEngine::new(db.clone());
+        let ctx = ferris_document::EngineContext::new("Web Page", "")
+            .with_meta(&meta)
+            .allow_anonymous(true);
+        engine
+            .create(
+                &ctx,
+                ferris_core::value!({
+                    "title": "About",
+                    "route": "portal-about-without-slash",
+                    "published": true,
+                    "content_type": "HTML",
+                    "main_section": "<p>About us</p>"
+                }),
+            )
+            .await
+            .expect("the page is stored");
+        let route = resolve_public_route(&db, "/portal-about-without-slash")
+            .await
+            .expect("the lookup answers");
+        assert!(
+            matches!(route, PublicRoute::Page(_)),
+            "a slash-less stored route must resolve at its normalised path"
+        );
     }
 }

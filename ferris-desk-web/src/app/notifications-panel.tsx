@@ -1,139 +1,311 @@
 /**
- * The notifications panel, anchored to the right edge under the top bar.
+ * The notifications panel, anchored under the top bar beside the rail.
  *
  * It is a view of the feed the shell owns: opening it refreshes from the REST
  * endpoint (catching anything raised before the tab connected), while the SSE
  * stream keeps it live. The badge, the panel and the tab title all read the
  * same `unread` count, so they cannot disagree.
  *
- * Three states are explicit — loading, error, empty — because a failed fetch
- * rendered as "you're all caught up" is a lie the user cannot act on.
+ * The panel carries the Desk's three actions — settings, mark all read and
+ * close — and the desktop/sign-in preferences live in the same dialog as in
+ * `desk/notifications_panel.rs`. Three feed states are explicit — loading,
+ * error, empty — because a failed fetch rendered as "you're all caught up" is
+ * a lie the user cannot act on.
  */
 
-import { For, Show } from "solid-js";
+import { createEffect, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+
+import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
+import { Switch } from "@/components/ui/switch";
 
 import { Icon } from "./icons";
 import { st } from "./text";
-import type { Notification, NotificationFeed } from "./types";
+import type { Notification, NotificationFeed, NotificationSettings } from "./types";
 import { formatAge } from "@/lib/notifications";
 
 export interface NotificationsPanelProps {
   open: boolean;
   onClose: () => void;
   feed: NotificationFeed;
+  settings: NotificationSettings;
   loading: boolean;
   error: string | null;
+  /** Whether the persistent rail is on screen; on `/desk` it is not. */
+  rail?: boolean;
+  sidebarExpanded?: boolean;
   onRefresh: () => void;
   onMarkAllRead: () => void;
   onDismiss: (item: Notification) => void;
   onOpen: (item: Notification) => void;
+  /** Persist the preferences; resolves to the server's error, or `null`. */
+  onSaveSettings: (settings: NotificationSettings) => Promise<string | null>;
 }
 
 export function NotificationsPanel(props: NotificationsPanelProps) {
+  const [settingsOpen, setSettingsOpen] = createSignal(false);
+  const [draft, setDraft] = createSignal<NotificationSettings>(props.settings);
+  const [saving, setSaving] = createSignal(false);
+  const [saveError, setSaveError] = createSignal<string | null>(null);
+
+  // The panel's open flag is the shell's; closing it from the bell or the
+  // bottom bar must take the settings dialog with it instead of leaving it
+  // stranded over a closed panel.
+  createEffect(() => {
+    if (!props.open) {
+      setSettingsOpen(false);
+    }
+  });
+
+  // Escape closes the panel like every other Desk overlay. The settings dialog
+  // is a native `<dialog>` and handles its own Escape; the panel must stay open
+  // underneath it, so this listener is inert while the dialog is up.
+  onMount(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if (props.open && !settingsOpen() && event.key === "Escape") {
+        props.onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    onCleanup(() => window.removeEventListener("keydown", onKey));
+  });
+
+  const close = (): void => {
+    setSettingsOpen(false);
+    props.onClose();
+  };
+
+  const openSettings = (): void => {
+    setDraft({ ...props.settings });
+    setSaveError(null);
+    setSettingsOpen(true);
+  };
+
+  const saveSettings = async (): Promise<void> => {
+    if (saving()) {
+      return;
+    }
+    setSaving(true);
+    setSaveError(null);
+    const message = await props.onSaveSettings({ ...draft() });
+    setSaving(false);
+    if (message !== null) {
+      // Keep the dialog open with the user's toggles so a failed write can be
+      // retried instead of closing as if it had stored the choice.
+      setSaveError(
+        st("desk.notifications.save_error", [["message", message]]),
+      );
+      return;
+    }
+    setSettingsOpen(false);
+  };
+
+  const offset = (): string => {
+    if (props.rail === false) {
+      return "max-md:left-0 md:left-0";
+    }
+    return props.sidebarExpanded === false
+      ? "max-md:left-0 md:left-[var(--sidebar-width-icon)]"
+      : "max-md:left-0 md:left-[var(--sidebar-width)]";
+  };
+
   return (
-    <Show when={props.open}>
-      <div
-        class="fixed inset-0 z-40 bg-overlay md:hidden"
-        aria-hidden="true"
-        onClick={props.onClose}
-      />
-      <aside
-        role="dialog"
-        aria-modal="false"
-        aria-label={st("desk.notifications.title")}
-        class="fixed inset-y-0 right-0 z-50 flex w-full max-w-96 flex-col border-l border-border bg-background shadow-2xl md:top-12"
-      >
-        <div class="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-2">
-          <h2 class="text-sm font-semibold">{st("desk.notifications.title")}</h2>
-          <div class="flex items-center gap-1">
-            <button
-              type="button"
-              class="inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-              onClick={props.onMarkAllRead}
-            >
-              <Icon name="check" class="size-3.5" />
-              {st("desk.notifications.mark_all_read")}
-            </button>
-            <button
-              type="button"
-              class="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-              aria-label={st("common.close")}
-              onClick={props.onClose}
-            >
-              <Icon name="x" class="size-4" />
-            </button>
-          </div>
-        </div>
-
-        <div class="min-h-0 flex-1 overflow-y-auto p-1">
-          <Show when={props.loading}>
-            <p class="px-3 py-6 text-sm text-muted-foreground">{st("common.loading")}</p>
-          </Show>
-
-          <Show when={!props.loading && props.error !== null}>
-            <div class="px-3 py-6" role="alert">
-              <p class="text-sm font-medium text-destructive">
-                {st("components.form.field.server_unavailable")}
-              </p>
-              <p class="mt-1 break-words text-xs text-muted-foreground">{props.error}</p>
-              <button
-                type="button"
-                class="mt-3 inline-flex h-8 items-center rounded-md border border-input px-2.5 text-xs font-medium transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-                onClick={props.onRefresh}
+    <>
+      <Show when={props.open}>
+        <div
+          class="fixed inset-0 z-40 bg-overlay md:hidden"
+          aria-hidden="true"
+          onClick={close}
+        />
+        <aside
+          role="dialog"
+          aria-modal="false"
+          aria-label={st("desk.notifications.title")}
+          class={`fixed bottom-0 right-0 top-12 z-50 flex w-full flex-col border-l border-border bg-background shadow-2xl md:w-96 ${offset()}`}
+        >
+          <div class="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2">
+            <h2 class="text-sm font-semibold">{st("desk.notifications.title")}</h2>
+            <div class="ml-auto flex items-center gap-1">
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                class="size-7"
+                aria-label={st("desk.notifications.settings")}
+                title={st("desk.notifications.settings")}
+                onClick={openSettings}
               >
-                {st("views.common.reload")}
-              </button>
+                <Icon name="settings" class="size-4" />
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                class="size-7"
+                aria-label={st("desk.notifications.mark_all_read")}
+                title={st("desk.notifications.mark_all_read")}
+                onClick={props.onMarkAllRead}
+              >
+                <Icon name="check-check" class="size-4" />
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                class="size-7"
+                aria-label={st("common.close")}
+                title={st("common.close")}
+                onClick={close}
+              >
+                <Icon name="x" class="size-4" />
+              </Button>
             </div>
-          </Show>
+          </div>
 
-          <Show when={!props.loading && props.error === null && props.feed.items.length === 0}>
-            <div class="px-3 py-10 text-center">
-              <p class="text-sm font-medium">{st("desk.notifications.empty_title")}</p>
-              <p class="mt-1 text-xs text-muted-foreground">
-                {st("desk.notifications.empty_body")}
-              </p>
-            </div>
-          </Show>
+          <div class="min-h-0 flex-1 overflow-y-auto p-3">
+            <Show when={props.loading}>
+              <p class="px-3 py-6 text-sm text-muted-foreground">{st("common.loading")}</p>
+            </Show>
 
-          <For each={props.feed.items}>
-            {(item) => (
-              <div class="flex items-stretch gap-1 rounded-md hover:bg-muted">
+            <Show when={!props.loading && props.error !== null}>
+              <div class="px-1 py-6" role="alert">
+                <p class="text-sm font-medium text-destructive">
+                  {st("components.form.field.server_unavailable")}
+                </p>
+                <p class="mt-1 break-words text-xs text-muted-foreground">{props.error}</p>
                 <button
                   type="button"
-                  class="flex min-w-0 flex-1 items-start gap-2 px-2 py-2 text-left focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-                  onClick={() => props.onOpen(item)}
+                  class="mt-3 inline-flex h-8 items-center rounded-md border border-input px-2.5 text-xs font-medium transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                  onClick={props.onRefresh}
                 >
-                  <span
-                    class="mt-1.5 size-1.5 shrink-0 rounded-full bg-primary"
-                    classList={{ "opacity-0": item.read }}
-                    aria-hidden="true"
-                  />
-                  <span class="min-w-0 flex-1">
-                    <span class="block truncate text-sm font-medium">{item.title}</span>
-                    <Show when={item.description !== ""}>
-                      <span class="mt-0.5 line-clamp-2 block text-xs text-muted-foreground">
-                        {item.description}
-                      </span>
-                    </Show>
-                    <span class="mt-1 block text-[11px] text-muted-foreground">
-                      {formatAge(item.created_at, st("desk.notifications.now"))}
-                    </span>
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  class="shrink-0 px-2 text-muted-foreground transition-colors hover:text-destructive focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-                  aria-label={st("desk.notifications.dismiss_label")}
-                  title={st("desk.notifications.dismiss")}
-                  onClick={() => props.onDismiss(item)}
-                >
-                  <Icon name="x" class="size-3.5" />
+                  {st("views.common.reload")}
                 </button>
               </div>
-            )}
-          </For>
+            </Show>
+
+            <Show
+              when={!props.loading && props.error === null && props.feed.items.length === 0}
+            >
+              <div class="flex flex-col items-center gap-2 px-4 py-12 text-center">
+                <Icon name="inbox" class="size-8 text-muted-foreground/60" />
+                <p class="text-sm font-medium">{st("desk.notifications.empty_title")}</p>
+                <p class="text-xs text-muted-foreground">
+                  {st("desk.notifications.empty_body")}
+                </p>
+              </div>
+            </Show>
+
+            <ul class="flex flex-col divide-y divide-border/60">
+              <For each={props.feed.items}>
+                {(item) => (
+                  <li class="flex items-start gap-1">
+                    <button
+                      type="button"
+                      class="flex w-full items-start gap-3 px-1 py-2.5 text-left transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                      onClick={() => props.onOpen(item)}
+                    >
+                      <span class="relative mt-0.5 shrink-0">
+                        <Icon name="bell" class="size-4 text-muted-foreground" />
+                        <Show when={!item.read}>
+                          <span
+                            class="absolute -right-1 -top-1 size-2 rounded-full bg-primary"
+                            aria-hidden="true"
+                          />
+                        </Show>
+                      </span>
+                      <span class="flex min-w-0 flex-1 flex-col gap-0.5">
+                        <span class="truncate text-sm font-medium">{item.title}</span>
+                        <Show when={item.description.trim() !== ""}>
+                          <span class="line-clamp-2 text-xs text-muted-foreground">
+                            {item.description}
+                          </span>
+                        </Show>
+                      </span>
+                      <span class="shrink-0 text-[10px] text-muted-foreground">
+                        {formatAge(item.created_at, st("desk.notifications.now"))}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      class="mt-1 inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 max-md:size-10"
+                      aria-label={st("desk.notifications.dismiss_label")}
+                      title={st("desk.notifications.dismiss")}
+                      onClick={() => props.onDismiss(item)}
+                    >
+                      <Icon name="x" class="size-3.5" />
+                    </button>
+                  </li>
+                )}
+              </For>
+            </ul>
+          </div>
+        </aside>
+      </Show>
+
+      <Dialog
+        open={settingsOpen()}
+        title={st("desk.notifications.settings")}
+        description={st("desk.notifications.settings_description")}
+        onClose={() => setSettingsOpen(false)}
+        class="max-w-sm"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setSettingsOpen(false)}>
+              {st("common.cancel")}
+            </Button>
+            <Button disabled={saving()} onClick={() => void saveSettings()}>
+              {saving() ? st("desk.notifications.saving") : st("common.save")}
+            </Button>
+          </>
+        }
+      >
+        <div class="flex flex-col gap-1">
+          <SettingsToggle
+            label={st("desk.notifications.setting.badge_label")}
+            help={st("desk.notifications.setting.badge_help")}
+            checked={draft().desktop}
+            onCheckedChange={(checked) =>
+              setDraft((current) => ({ ...current, desktop: checked }))
+            }
+          />
+          <SettingsToggle
+            label={st("desk.notifications.setting.welcome_label")}
+            help={st("desk.notifications.setting.welcome_help")}
+            checked={draft().notify_on_login}
+            onCheckedChange={(checked) =>
+              setDraft((current) => ({ ...current, notify_on_login: checked }))
+            }
+          />
         </div>
-      </aside>
-    </Show>
+
+        <Show when={saveError() !== null}>
+          <p
+            role="alert"
+            class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+          >
+            {saveError()}
+          </p>
+        </Show>
+      </Dialog>
+    </>
+  );
+}
+
+/** One row of the settings dialog: a label, its help text and the toggle. */
+function SettingsToggle(props: {
+  label: string;
+  help: string;
+  checked: boolean;
+  onCheckedChange: (checked: boolean) => void;
+}): import("solid-js").JSX.Element {
+  return (
+    <div class="flex items-center justify-between gap-4 rounded-lg border border-border/60 p-3">
+      <div class="flex min-w-0 flex-col gap-0.5">
+        <span class="text-sm font-medium">{props.label}</span>
+        <span class="text-xs text-muted-foreground">{props.help}</span>
+      </div>
+      <Switch
+        aria-label={props.label}
+        checked={props.checked}
+        onCheckedChange={props.onCheckedChange}
+      />
+    </div>
   );
 }

@@ -20,6 +20,11 @@ import {
   setRight,
 } from "../components/settings/permissions-model";
 import {
+  resolveSettingsTab,
+  settingsSection,
+  settingsTabForPath,
+} from "../components/settings/tabs";
+import {
   appendField,
   blankDoctypeDraft,
   doctypePayload,
@@ -32,9 +37,6 @@ import {
   parseDoctypeDraft,
   removeField,
   replaceField,
-  resolveSettingsTab,
-  settingsSection,
-  settingsTabForPath,
   validateDoctypeDraft,
   type DoctypeDraft,
 } from "./settings";
@@ -240,6 +242,98 @@ describe("DocType wire round trip", () => {
     expect(wire.label).toBeUndefined();
     expect(wire.options).toBeUndefined();
     expect(wire.depends_on).toBeUndefined();
+  });
+});
+
+describe("DocType advanced field properties", () => {
+  const meta = {
+    name: "Invoice",
+    module: "Custom",
+    fields: [
+      {
+        fieldname: "total",
+        fieldtype: "Currency",
+        hidden: true,
+        precision: 2,
+        max_length: 32,
+        min_value: "0",
+        max_value: "9999.99",
+        fetch_from: "customer.credit_limit",
+        columns: 6,
+        permlevel: 1,
+        width: "12rem",
+      },
+    ],
+    permissions: [],
+  };
+
+  it("round-trips every property the field inspector edits", () => {
+    const draft = parseDoctypeDraft(meta);
+    const field = draft.fields[0];
+    expect(field).toBeDefined();
+    if (field === undefined) {
+      return;
+    }
+    expect(field.hidden).toBe(true);
+    expect(field.precision).toBe("2");
+    expect(field.max_length).toBe("32");
+    expect(field.min_value).toBe("0");
+    expect(field.max_value).toBe("9999.99");
+    expect(field.fetch_from).toBe("customer.credit_limit");
+    expect(field.columns).toBe("6");
+    expect(field.permlevel).toBe("1");
+
+    const wire = fieldToWire(field);
+    expect(wire.hidden).toBe(true);
+    expect(wire.precision).toBe(2);
+    expect(wire.max_length).toBe(32);
+    expect(wire.min_value).toBe("0");
+    expect(wire.max_value).toBe("9999.99");
+    expect(wire.fetch_from).toBe("customer.credit_limit");
+    expect(wire.columns).toBe(6);
+    expect(wire.permlevel).toBe(1);
+    // Unlisted metadata still travels untouched.
+    expect(wire.width).toBe("12rem");
+  });
+
+  it("omits unset numbers and sends an explicit zero", () => {
+    const blank = fieldToWire(newFieldDraft());
+    for (const key of ["precision", "max_length", "columns", "permlevel"]) {
+      expect(blank[key]).toBeUndefined();
+    }
+    const zero = fieldToWire({
+      ...newFieldDraft(),
+      fieldname: "level",
+      permlevel: "0",
+      columns: "0",
+    });
+    expect(zero.permlevel).toBe(0);
+    expect(zero.columns).toBe(0);
+  });
+
+  it("counts an advanced-only change as a changed field", () => {
+    const saved = parseDoctypeDraft(meta);
+    const field = saved.fields[0];
+    expect(field).toBeDefined();
+    if (field === undefined) {
+      return;
+    }
+    const hidden = replaceField(saved, { ...field, hidden: false });
+    expect(draftDiff(saved, hidden)).toMatchObject({
+      dirty: true,
+      changed: ["total"],
+      added: [],
+      removed: [],
+    });
+    const precision = replaceField(saved, { ...field, precision: "4" });
+    expect(draftDiff(saved, precision).changed).toEqual(["total"]);
+  });
+
+  it("does not call a load dirty when only unshown extras differ in key order", () => {
+    const loaded = parseDoctypeDraft(meta);
+    const wire = fieldToWire(loaded.fields[0] ?? newFieldDraft());
+    const reparsed = parseDoctypeDraft({ ...meta, fields: [wire] });
+    expect(draftDiff(loaded, reparsed).dirty).toBe(false);
   });
 });
 

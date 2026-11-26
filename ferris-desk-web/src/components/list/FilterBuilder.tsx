@@ -146,22 +146,18 @@ export function FilterBuilder(props: FilterBuilderProps) {
     setOpen(false);
   };
 
-  const count = () => props.filters.length;
-
   return (
-    <Popover open={open()} onOpenChange={setOpen}>
-      <PopoverTrigger
-        class="h-8! gap-1.5 px-2.5! text-sm max-md:h-10!"
-        aria-label={tOr("components.list.filter.title", "Filters")}
-        title={tOr("components.list.filter.title", "Filters")}
-        disabled={fields().length === 0}
-      >
-        <ListIcon name="filter" class="size-4" />
-        <span class="hidden sm:inline">{tOr("components.list.filter.title", "Filters")}</span>
-        <Show when={count() > 0}>
-          <span class="ferris-badge ferris-badge--secondary px-1.5 text-[10px]">{count()}</span>
-        </Show>
-      </PopoverTrigger>
+    <div class="inline-flex items-stretch">
+      <Popover open={open()} onOpenChange={setOpen}>
+        <PopoverTrigger
+          class="h-8! gap-1.5 rounded-r-none px-2.5! text-sm max-md:h-10!"
+          aria-label={tOr("components.list.filter.title", "Filters")}
+          title={tOr("components.list.filter.title", "Filters")}
+          disabled={fields().length === 0}
+        >
+          <ListIcon name="filter" class="size-4" />
+          <span class="hidden sm:inline">{tOr("components.list.filter.title", "Filters")}</span>
+        </PopoverTrigger>
 
       <PopoverContent
         // `menu` drops the generic popover's fixed 250px width and its p-4, so
@@ -215,7 +211,7 @@ export function FilterBuilder(props: FilterBuilderProps) {
                       </label>
                       <Select
                         id={`filter-field-${row().id}`}
-                        class="min-w-0 flex-1 sm:max-w-44"
+                        class="h-8! min-w-0 flex-1 sm:max-w-44"
                         value={row().field}
                         onChange={(event) => pickField(row().id, event.currentTarget.value)}
                       >
@@ -229,6 +225,7 @@ export function FilterBuilder(props: FilterBuilderProps) {
                       <div class="min-w-0 sm:w-36">
                         <Select
                           aria-label={`${label()} — ${tOr("components.list.filter.operator", "Operator")}`}
+                          class="h-8!"
                           value={row().op}
                           onChange={(event) =>
                             update(row().id, {
@@ -252,6 +249,7 @@ export function FilterBuilder(props: FilterBuilderProps) {
                             <FilterValueInput
                               field={field()}
                               value={row().value}
+                              class="h-8! w-full"
                               label={tOr("components.list.filter.value_of", "Value of {field}", [
                                 ["field", label()],
                               ])}
@@ -293,7 +291,21 @@ export function FilterBuilder(props: FilterBuilderProps) {
             </div>
           </Show>
         </div>
-      </PopoverContent>
-    </Popover>
+        </PopoverContent>
+      </Popover>
+
+      {/* The second half of the Desk's filter group: drops every restriction
+          without opening the panel (`components.list.filter.clear_all`). */}
+      <Button
+        variant="outline"
+        size="icon-sm"
+        class="rounded-l-none border-l-0"
+        aria-label={tOr("components.list.filter.clear_all", "Clear all filters")}
+        title={tOr("components.list.filter.clear_all", "Clear all filters")}
+        onClick={clear}
+      >
+        <ListIcon name="x" class="size-4" />
+      </Button>
+    </div>
   );
 }

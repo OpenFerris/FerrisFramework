@@ -22,6 +22,7 @@ const SHAPES: Record<string, string[]> = {
   x: ["m6 6 12 12", "m18 6-12 12"],
   "chevron-down": ["m6 9 6 6 6-6"],
   "chevron-right": ["m9 6 6 6-6 6"],
+  "chevron-left": ["m15 6-6 6 6 6"],
   panel: ["M3 5h18v14H3z", "M9 5v14", "M13 10l-2 2 2 2"],
   user: ["M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8z", "M4 21a8 8 0 0 1 16 0"],
   users: [
@@ -56,6 +57,17 @@ const SHAPES: Record<string, string[]> = {
   globe: ["M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z", "M3 12h18", "M12 3a14 14 0 0 1 0 18", "M12 3a14 14 0 0 0 0 18"],
   sun: ["M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10z", "M12 2v2", "M12 20v2", "M2 12h2", "M20 12h2"],
   moon: ["M20 14.5A8.5 8.5 0 0 1 9.5 4a7.5 7.5 0 1 0 10.5 10.5z"],
+  layers: ["m12 3 9 5-9 5-9-5z", "m3 13 9 5 9-5", "m3 17 9 5 9-5"],
+  refresh: ["M20 12a8 8 0 1 1-2.34-5.66", "M20 4v5h-5"],
+  "refresh-cw": ["M20 12a8 8 0 1 1-2.34-5.66", "M20 4v5h-5"],
+  maximize: ["M8 3H3v5", "M16 3h5v5", "M21 16v5h-5", "M3 16v5h5"],
+  minimize: ["M8 3v5H3", "M16 3v5h5", "M21 16h-5v5", "M3 16h5v5"],
+  info: ["M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z", "M12 11v6", "M12 7h.01"],
+  inbox: ["M4 4h16v16H4z", "M4 14h5l2 3h2l2-3h5"],
+  star: [
+    "M12 3.5l2.6 5.3 5.9.9-4.3 4.2 1 5.9-5.2-2.8-5.2 2.8 1-5.9L3.5 9.7l5.9-.9z",
+  ],
+  "check-check": ["m3 12 4 4L15 8", "m11 12 4 4 6-8"],
   dot: ["M5 12h.01", "M12 12h.01", "M19 12h.01"],
 };
 
@@ -89,24 +101,48 @@ const ALIASES: Record<string, string> = {
   gantt: "gantt",
   globe: "globe",
   language: "globe",
+  layers: "layers",
+  submenu: "layers",
+  "refresh-cw": "refresh",
+  refreshcw: "refresh",
+  maximize2: "maximize",
+  minimize2: "minimize",
+  "circle-help": "info",
+  circlehelp: "info",
+  "help-circle": "info",
+  helpcircle: "info",
+  inbox: "inbox",
+  star: "star",
+  "check-check": "check-check",
+  checkcheck: "check-check",
+  "user-round": "user",
+  userround: "user",
 };
 
 export type IconName = string | null | undefined;
 
 function normalize(name: IconName): string {
-  return (name ?? "").toLowerCase().replace(/[\s_-]/g, "");
+  return (name ?? "").toLowerCase().trim();
 }
 
 export function iconFor(name: IconName): string {
-  const key = normalize(name);
-  if (key === "") {
+  const raw = normalize(name);
+  if (raw === "") {
     return "dot";
   }
-  const alias = ALIASES[key];
+  // Metadata spells icons the Lucide way (`chevron-right`, `panel-left`);
+  // the alias table uses the compact form. Try both, and keep the hyphenated
+  // shape names intact — stripping `-` before the lookup turned every
+  // `chevron-*` into the "unknown" dot.
+  const compact = raw.replace(/[\s_-]/g, "");
+  const alias = ALIASES[raw] ?? ALIASES[compact];
   if (alias !== undefined) {
     return alias;
   }
-  return key in SHAPES ? key : "dot";
+  if (raw in SHAPES) {
+    return raw;
+  }
+  return compact in SHAPES ? compact : "dot";
 }
 
 export interface IconProps {

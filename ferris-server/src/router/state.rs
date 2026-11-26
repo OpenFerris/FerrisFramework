@@ -1,75 +1,26 @@
-//! Axum application state and the Leptos SSR configuration it carries.
+//! Axum application state.
 //!
-//! The state is assembled from the substates the compiled features provide:
-//! Leptos only with `web`, the pubsub bus and the plugin store only with `wasm`,
-//! `api`, `auth` and `session` are
-//! always there — they are what an API-only server is made of.
+//! The state is assembled from the substates the compiled features provide: the
+//! built Desk SPA only with `web`, the pubsub bus and the plugin store only
+//! with `wasm`; `api`, `auth` and `session` are always there — they are what an
+//! API-only server is made of.
 
 use std::sync::Arc;
 
+#[cfg(feature = "wasm")]
+use crate::sse::PubsubBus;
 use axum::extract::FromRef;
 use ferris_api::{ApiState, OAuthState, SessionHandlers};
 use ferris_auth::AuthState;
 use ferris_core::I18n;
-#[cfg(feature = "web")]
-use leptos_config::{Env, LeptosOptions};
-
-#[cfg(feature = "wasm")]
-use crate::sse::PubsubBus;
-
-/// Minimal cloneable Leptos configuration for hydration.
-/// Mirrors the necessary fields from `LeptosOptions` which is not `Clone`.
-#[cfg(feature = "web")]
-#[derive(Clone, Debug)]
-pub struct LeptosConfig {
-    pub output_name: Arc<str>,
-    pub site_root: Arc<str>,
-    pub site_pkg_dir: Arc<str>,
-    pub env: Env,
-    /// Dev mode: serve `/static/desk.css` from this file so theme edits apply
-    /// without a server restart. `None` → serve the embedded stylesheet.
-    pub desk_css_dev: Option<Arc<std::path::Path>>,
-}
-
-#[cfg(feature = "web")]
-impl From<LeptosConfig> for LeptosOptions {
-    fn from(cfg: LeptosConfig) -> Self {
-        Self::builder()
-            .output_name(cfg.output_name)
-            .site_root(cfg.site_root)
-            .site_pkg_dir(cfg.site_pkg_dir)
-            .env(cfg.env)
-            .build()
-    }
-}
-
-#[cfg(feature = "web")]
-impl FromRef<LeptosConfig> for LeptosOptions {
-    fn from_ref(cfg: &LeptosConfig) -> Self {
-        cfg.clone().into()
-    }
-}
-
-/// Shared state for Leptos SSR.
-#[cfg(feature = "web")]
-#[derive(Clone)]
-pub struct LeptosState {
-    pub(super) config: LeptosConfig,
-}
-
-#[cfg(feature = "web")]
-impl FromRef<LeptosState> for LeptosOptions {
-    fn from_ref(state: &LeptosState) -> Self {
-        state.config.clone().into()
-    }
-}
 
 /// Unified application state containing all substates.
 #[derive(Clone)]
 pub struct AppState {
-    /// SSR configuration: desk asset paths, Leptos env. Absent without `web`.
+    /// The built Solid Desk, when the `web` role found a bundle. Absent
+    /// without `web`, or when the deployment did not build the SPA.
     #[cfg(feature = "web")]
-    pub leptos: LeptosState,
+    pub(crate) desk: Option<super::desk::DeskAssets>,
     pub api: ApiState,
     pub auth: AuthState,
     /// Public session endpoints (login/logout/session): shares the auth
@@ -97,13 +48,6 @@ pub struct AppState {
     pub plugins: Option<Arc<ferris_wasm::PluginStore>>,
     /// Locale policy and embedded catalogues.
     pub i18n: I18n,
-}
-
-#[cfg(feature = "web")]
-impl FromRef<AppState> for LeptosOptions {
-    fn from_ref(state: &AppState) -> LeptosOptions {
-        state.leptos.config.clone().into()
-    }
 }
 
 impl FromRef<AppState> for ApiState {

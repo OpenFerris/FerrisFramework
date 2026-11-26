@@ -45,6 +45,7 @@ import {
   kanbanColumns,
   moveBody,
   readKanbanMeta,
+  staleKanbanGroupField,
   type KanbanMeta,
 } from "@/lib/collection-kanban";
 import { fieldByName, fieldLabel } from "@/lib/collection-meta";
@@ -124,6 +125,31 @@ export default function KanbanPage() {
       return [];
     }
     return kanbanColumns(loaded.rows.map(asRow), current.group, moved());
+  });
+
+  /** The declared grouping field when the metadata no longer declares it. */
+  const staleSettings = createMemo(() => {
+    const current = meta();
+    if (current === null) {
+      return "";
+    }
+    const field = staleKanbanGroupField(current);
+    if (field === null) {
+      return "";
+    }
+    const detail = tOr(
+      "views.common.unresolved_field",
+      "{label}: the field “{field}” does not exist in this DocType.",
+      [
+        ["label", tOr("views.kanban.group_field", "Grouping")],
+        ["field", field],
+      ],
+    );
+    return tOr(
+      "views.common.stale_settings",
+      "This view's configuration points at fields that no longer exist. {details}",
+      [["details", detail]],
+    );
   });
 
   /** The first page has not arrived yet: no rows to paint, a request in flight. */
@@ -306,7 +332,10 @@ export default function KanbanPage() {
   };
 
   return (
-    <section aria-labelledby="kanban-title" class="flex min-h-full min-w-0 flex-col gap-4">
+    <section
+      aria-labelledby="kanban-title"
+      class="mx-auto flex h-full min-h-0 w-full min-w-0 flex-col gap-4 p-4"
+    >
       <header class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div class="flex min-w-0 flex-col gap-1">
           <h1
@@ -316,25 +345,10 @@ export default function KanbanPage() {
             {title()}
           </h1>
           <p class="max-w-2xl break-words text-sm text-muted-foreground">
-            {module()} · {tOr("desk.breadcrumb.kanban", "Kanban")}
-            <Show when={meta()}>
-              {(current) => (
-                <span>
-                  {" · "}
-                  {tOr("views.kanban.group_field", "Grouping")}: {current().group.field}
-                </span>
-              )}
-            </Show>
-            <Show when={view()}>
-              {(current) => (
-                <span>
-                  {" · "}
-                  {tOr("views.common.documents", "{count} documents", [
-                    ["count", String(current().total)],
-                  ])}
-                </span>
-              )}
-            </Show>
+            {tOr(
+              "views.kanban.description",
+              "Board of the document type: each column is a value of the grouping field.",
+            )}
           </p>
         </div>
         <div class="flex min-w-0 flex-wrap items-center gap-2">
@@ -391,6 +405,17 @@ export default function KanbanPage() {
         )}
       </Show>
 
+      <Show when={staleSettings()}>
+        {(details) => (
+          <div
+            class="flex items-start gap-2 rounded-lg border border-warning/50 bg-warning/10 px-3 py-2 text-sm text-foreground"
+            role="status"
+          >
+            <span class="min-w-0 break-words">{details()}</span>
+          </div>
+        )}
+      </Show>
+
       <Show when={view()?.error}>
         {(message) => (
           <div
@@ -439,6 +464,7 @@ export default function KanbanPage() {
                     columns={columns()}
                     cardFields={current().cardFields}
                     moving={moving()}
+                    busy={moving() !== null}
                     dragging={dragging()}
                     over={over()}
                     hasMore={view()?.has_more ?? false}

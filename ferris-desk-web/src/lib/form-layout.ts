@@ -419,6 +419,7 @@ export interface ChildColumn {
   fieldtype: string;
   options: string | null;
   readOnly: boolean;
+  required: boolean;
 }
 
 /**
@@ -460,6 +461,7 @@ export function childColumns(meta: unknown, rows: readonly JsonValue[]): ChildCo
         fieldtype: stringOf(field["fieldtype"]) || "Data",
         options: stringOf(field["options"]) || null,
         readOnly: field["read_only"] === true,
+        required: field["reqd"] === true,
       };
     });
   }
@@ -484,7 +486,8 @@ export function childColumnsEqual(a: readonly ChildColumn[], b: readonly ChildCo
       column.label === other.label &&
       column.fieldtype === other.fieldtype &&
       column.options === other.options &&
-      column.readOnly === other.readOnly
+      column.readOnly === other.readOnly &&
+      column.required === other.required
     );
   });
 }
@@ -518,6 +521,7 @@ function derivedColumns(rows: readonly JsonValue[]): ChildColumn[] {
         fieldtype: inferFieldtype(value),
         options: null,
         readOnly: false,
+        required: false,
       });
     }
   }

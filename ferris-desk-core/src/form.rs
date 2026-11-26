@@ -110,6 +110,18 @@ pub enum WriteOutcome {
     },
 }
 
+/// The list neighbours of the open document.
+///
+/// `prev` and `next` are the document names that precede and follow the open
+/// one in the list the user came from. `None` on either side means the document
+/// is the first (or last) of that list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct FormNeighbours {
+    pub prev: Option<String>,
+    pub next: Option<String>,
+}
+
 /// The form state: the only source of truth about what the form holds.
 // The `allow_*` flags mirror the wire contract one-for-one: grouping them into
 // an enum would invent a second vocabulary the metadata does not have.
@@ -131,6 +143,13 @@ pub struct FormState {
     /// panel read it; the editable values live in [`Self::fields`].
     pub doc: Value,
     pub docstatus: i64,
+    /// The list neighbours of the open document; `None` until the adapter has
+    /// loaded them.
+    pub neighbours: Option<FormNeighbours>,
+    /// The current user liked the open document.
+    pub liked: bool,
+    /// How many users liked it.
+    pub like_count: u32,
     pub fields: Vec<FieldState>,
     /// Fingerprint of the fields at the last load or successful save.
     pub baseline: String,
@@ -207,6 +226,18 @@ pub enum FormCommand {
     /// The load failed; the server's message is shown verbatim.
     LoadFailed {
         message: String,
+    },
+    /// The list neighbours of the open document arrived. `prev`/`next` are the
+    /// adjacent document names, `None` at either end of the list.
+    NeighboursLoaded {
+        prev: Option<String>,
+        next: Option<String>,
+    },
+    /// The open document's engagement counters arrived. No I/O: the adapter
+    /// already knows both values when it dispatches this.
+    EngagementLoaded {
+        liked: bool,
+        like_count: u32,
     },
     /// Write one field's value.
     SetField {
@@ -305,6 +336,12 @@ pub struct FormView {
     pub docstatus: i64,
     pub is_new: bool,
     pub is_single: bool,
+    /// The list neighbours of the open document; `None` until they are loaded.
+    pub neighbors: Option<FormNeighbours>,
+    /// The current user liked the open document.
+    pub liked: bool,
+    /// How many users liked it.
+    pub like_count: u32,
     pub fields: Vec<FieldState>,
     /// `(tab value, human label)`, empty tab value = "General".
     pub tabs: Vec<(String, String)>,
@@ -316,6 +353,8 @@ pub struct FormView {
     pub error: Option<MessageKey>,
     pub error_detail: Option<String>,
     pub notice: Option<MessageKey>,
+    /// The metadata allows printing this doctype.
+    pub allow_print: bool,
     pub actions: FormActions,
 }
 
@@ -331,6 +370,9 @@ pub fn view(state: &FormState) -> FormView {
         docstatus: state.docstatus,
         is_new: state.is_new,
         is_single: state.is_single,
+        neighbors: state.neighbours.clone(),
+        liked: state.liked,
+        like_count: state.like_count,
         fields: state.fields.clone(),
         tabs,
         default_tab,
@@ -341,6 +383,7 @@ pub fn view(state: &FormState) -> FormView {
         error: state.error.clone(),
         error_detail: state.error_detail.clone(),
         notice: state.notice.clone(),
+        allow_print: state.allow_print,
         actions: actions_of(state),
     }
 }
@@ -393,6 +436,15 @@ pub fn reduce(state: &mut FormState, command: FormCommand) -> Vec<Effect> {
         FormCommand::Loaded { meta, doc, is_new } => loaded(state, meta, doc, is_new),
         FormCommand::MetaLoaded { meta } => meta_loaded(state, meta),
         FormCommand::LoadFailed { message } => load_failed(state, message),
+        FormCommand::NeighboursLoaded { prev, next } => {
+            state.neighbours = Some(FormNeighbours { prev, next });
+            Vec::new()
+        }
+        FormCommand::EngagementLoaded { liked, like_count } => {
+            state.liked = liked;
+            state.like_count = like_count;
+            Vec::new()
+        }
         FormCommand::SetField { field, value } => {
             if let Some(target) = state.fields.iter_mut().find(|f| f.fieldname == field) {
                 target.value = value;
@@ -464,6 +516,11 @@ fn loaded(state: &mut FormState, meta: DynMeta, doc: Value, is_new: bool) -> Vec
         .unwrap_or_default()
         .to_owned();
     state.docstatus = doc.get("docstatus").map_or(0, docstatus_rank);
+    // A load replaces the document, so the previous document's neighbours and
+    // engagement must not survive it; the adapter dispatches the new values.
+    state.neighbours = None;
+    state.liked = false;
+    state.like_count = 0;
     state.fields = build_fields(&meta, &doc, is_new);
     state.baseline = fingerprint(&state.fields);
     state.doc = doc;

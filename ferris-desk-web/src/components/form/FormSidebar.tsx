@@ -2,11 +2,12 @@
  * The form's static right sidebar — the 18rem column beside the fields.
  *
  * The layout is the Leptos Desk's (`views/form/sidebar`): a card with the open
- * document's picture (or initials), title and subtitle, plus its print action;
- * one row per collaboration surface — Assign, Attachments, Tags, Share — each
- * with a `+` that opens just that surface; then the provenance footer (who
- * edited it and who created it, with relative times). Comments and activity are
- * *not* here: they live below the fields, full width, in `FormEngagement`.
+ * document's picture (or initials), title and subtitle, plus its print and like
+ * actions; one row per collaboration surface — Assign, Attachments, Tags,
+ * Share — each with a `+` that opens just that surface; then the provenance
+ * footer (who edited it and who created it, with relative times). Comments and
+ * activity are *not* here: they live below the fields, full width, in
+ * `FormEngagement`, exactly like `form_view/mod.rs`.
  *
  * Every list is a real endpoint; every mutation is a request with the same
  * shapes `ferris-web/src/api/client` uses:
@@ -35,6 +36,7 @@ import {
   type Attachment,
   type Share,
 } from "./api-types";
+import { UserName } from "@/components/form/UserName";
 import { FormIcon } from "./FormIcon";
 
 export interface FormSidebarProps {
@@ -47,6 +49,11 @@ export interface FormSidebarProps {
   tagsValue: string;
   tagsReadOnly: boolean;
   canPrint: boolean;
+  /** The open document's like state (`FormView.liked`/`like_count`). */
+  liked: boolean;
+  likeCount: number;
+  likePending: boolean;
+  onToggleLike: () => void;
   onClose: () => void;
   onPrint: () => void;
   onSetField: (field: string, text: string) => void;
@@ -373,6 +380,20 @@ export function FormSidebar(props: FormSidebarProps) {
             </Button>
             <Button
               variant="ghost"
+              size="icon-sm"
+              aria-label={props.liked ? "Unlike this document" : "Like this document"}
+              title={`${props.likeCount} ${props.likeCount === 1 ? "like" : "likes"}`}
+              aria-pressed={props.liked}
+              disabled={props.view.is_new || props.view.name === "" || props.likePending}
+              onClick={() => props.onToggleLike()}
+            >
+              <FormIcon
+                name="heart"
+                class={props.liked ? "size-4 fill-current text-destructive" : "size-4"}
+              />
+            </Button>
+            <Button
+              variant="ghost"
               size="icon-xs"
               class="lg:hidden"
               aria-label="Close sidebar"
@@ -425,7 +446,9 @@ export function FormSidebar(props: FormSidebarProps) {
             <For each={assignments()}>
               {(entry) => (
                 <li class="flex items-center justify-between gap-2 text-sm">
-                  <span class="min-w-0 truncate">{entry.assigned_to}</span>
+                  <span class="min-w-0 truncate">
+                    <UserName id={entry.assigned_to} />
+                  </span>
                   <Button
                     variant="ghost"
                     size="icon-xs"
@@ -625,7 +648,9 @@ export function FormSidebar(props: FormSidebarProps) {
             <For each={shares()}>
               {(entry) => (
                 <li class="flex items-center justify-between gap-2 text-sm">
-                  <span class="min-w-0 truncate">{entry.user}</span>
+                  <span class="min-w-0 truncate">
+                    <UserName id={entry.user} />
+                  </span>
                   <span class="shrink-0 text-xs text-muted-foreground">
                     {entry.write ? "Can edit" : entry.read ? "Can view" : "—"}
                   </span>
@@ -771,7 +796,9 @@ function ProvenanceLine(props: {
       <div class="flex min-w-0 flex-col gap-0.5">
         <p class="text-sm leading-5 text-muted-foreground">
           {props.label}{" "}
-          <span class="font-medium text-foreground">{props.who.trim() === "" ? "—" : props.who}</span>
+          <Show when={props.who.trim() !== ""} fallback={<span>—</span>}>
+            <UserName id={props.who} />
+          </Show>
         </p>
         <p class="text-xs text-muted-foreground" title={props.at}>
           {age()}

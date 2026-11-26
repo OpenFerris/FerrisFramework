@@ -13,7 +13,7 @@
  * error banner belongs to the page (it also covers metadata failures).
  */
 
-import { createEffect, createMemo, For, Index, Show } from "solid-js";
+import { createEffect, createMemo, For, Index, onCleanup, onMount, Show, createSignal } from "solid-js";
 import { createVirtualizer } from "@tanstack/solid-virtual";
 
 import { tOr } from "@/app/text";
@@ -22,7 +22,6 @@ import { Checkbox } from "@/components/ui/input";
 import {
   Empty,
   EmptyContent,
-  EmptyDescription,
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
@@ -31,8 +30,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
   TableBody,
-  TableCell,
-  TableFooter,
   TableHeaderCell,
   TableRow,
   TableViewport,
@@ -41,14 +38,26 @@ import {
 import { ListIcon } from "@/components/list/icons";
 import { ListRow } from "@/components/list/ListRow";
 import type { RowEngagement } from "@/components/list/use-engagement";
-import { safeWidth, rowName, type Row } from "@/lib/rows";
+import { rowName, type Row } from "@/lib/rows";
 import type { ListView } from "@/types/bridge";
 
-const ROW_HEIGHT = 44;
+const ROW_HEIGHT = 39;
+/** A phone row is the primary navigation target; 48px is the Desk's `max-md`. */
+const MOBILE_ROW_HEIGHT = 48;
 const SELECT_COLUMN = "2.5rem";
-const STATUS_COLUMN = "7rem";
-const META_COLUMN = "12rem";
+const STATUS_COLUMN = "6.25rem";
+const META_COLUMN = "11.25rem";
+/** The same three tracks in pixels, for the computed horizontal floor. */
+const SELECT_COLUMN_PX = 40;
+const STATUS_COLUMN_PX = 100;
+const META_COLUMN_PX = 180;
+/** `.ferris-table__row` horizontal padding (`0 0.875rem`). */
+const ROW_PADDING_PX = 28;
 const LOAD_MORE_THRESHOLD = 4;
+/** The Desk's table floor: below this the viewport scrolls sideways. */
+const MIN_TABLE_WIDTH = 720;
+/** Floor for a metadata column when the server declares no width. */
+const MIN_COLUMN_WIDTH = 128;
 
 export interface ListTableProps {
   view: ListView;
@@ -60,8 +69,9 @@ export interface ListTableProps {
   likePending: boolean;
   /** Whether a filter, a quick row or the like toggle is active. */
   filtered: boolean;
+  /** Whether "only my favourites" is the active filter (header heart). */
+  onlyLiked: boolean;
   canCreate: boolean;
-  canPrint: boolean;
   /** Called when the viewport gets close to the end of the loaded prefix. */
   onNearEnd: () => void;
   onScrollElement?: (element: HTMLDivElement) => void;
@@ -69,12 +79,31 @@ export interface ListTableProps {
   onSelectAll: (selected: boolean) => void;
   onSelectRow: (name: string, selected: boolean) => void;
   onToggleLike: (name: string) => void;
-  onPrint: (name: string) => void;
-  onCopyLink: (name: string) => void;
+  /** Toggle "only my favourites" from the header heart. */
+  onToggleOnlyLiked: () => void;
   onOpen: (name: string) => void;
   onCreate: () => void;
   onClearFilters: () => void;
   onLoadMore: () => void;
+}
+
+/** The first-load skeleton: the list surface, before `ListView` exists. */
+export function ListSkeleton() {
+  return (
+    <div
+      class="flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card"
+      aria-busy="true"
+    >
+      <div class="flex flex-col gap-2 p-3">
+        <Skeleton class="h-9 w-full" />
+        <For each={Array.from({ length: 6 }, (_, index) => index)}>
+          {(index) => (
+            <Skeleton class={index % 3 === 0 ? "h-9 w-full" : "h-9 w-11/12"} />
+          )}
+        </For>
+      </div>
+    </div>
+  );
 }
 
 /** `aria-sort` for one column, from the core's `(field, is_desc)` pair. */
@@ -93,7 +122,11 @@ export function ListTable(props: ListTableProps) {
   const gridTemplate = createMemo(() => {
     const widths: string[] = [SELECT_COLUMN];
     for (const column of columns()) {
-      widths.push(safeWidth(column.width));
+      // Native table layout (`ferris-web`'s `<table>`) sizes a column from its
+      // content and shares the remaining space; equal `1fr` tracks truncated a
+      // UUID at 200px while the Desk showed it whole. `max-content` restores
+      // the content floor; the `1fr` ceiling still fills the row.
+      widths.push(`minmax(max-content, 1fr)`);
     }
     widths.push(STATUS_COLUMN, META_COLUMN);
     return widths.join(" ");
@@ -103,18 +136,45 @@ export function ListTable(props: ListTableProps) {
    * The narrowest the grid may become before the viewport scrolls instead.
    * Virtual rows are absolutely positioned, so their width has to be set
    * explicitly or a phone would squeeze every column to a few pixels.
+   *
+   * The floor is computed from the same pieces the grid uses (the select,
+   * status and meta tracks, one floor per metadata column, the row's padding
+   * and gaps) and then clamped to the Desk's `min-w-[720px]`; it is not a
+   * single hardcoded number that stops matching when a column is hidden.
    */
-  const minWidth = createMemo(
-    () => `${(1 + columns().length) * 8 + 2.5 + 7 + 12}rem`,
-  );
+  const minWidth = createMemo(() => {
+    const gaps = (columns().length + 2) * 12;
+    const tracks =
+      SELECT_COLUMN_PX +
+      STATUS_COLUMN_PX +
+      META_COLUMN_PX +
+      columns().length * MIN_COLUMN_WIDTH;
+    return `${Math.max(MIN_TABLE_WIDTH, tracks + gaps + ROW_PADDING_PX)}px`;
+  });
 
+  const [compactRows, setCompactRows] = createSignal(false);
   const virtualizer = createVirtualizer({
     get count() {
       return props.view.rows.length;
     },
     getScrollElement: () => scrollElement ?? null,
-    estimateSize: () => ROW_HEIGHT,
+    estimateSize: () => (compactRows() ? MOBILE_ROW_HEIGHT : ROW_HEIGHT),
     overscan: 10,
+  });
+
+  // The Desk grows a row to 48px below `md` so a finger gets a real target.
+  // The virtualizer positions absolutely, so the estimate has to move with the
+  // viewport and the cached measurements have to be dropped.
+  onMount(() => {
+    const query = window.matchMedia("(max-width: 767px)");
+    const sync = () => setCompactRows(query.matches);
+    sync();
+    query.addEventListener("change", sync);
+    onCleanup(() => query.removeEventListener("change", sync));
+  });
+  createEffect(() => {
+    compactRows();
+    virtualizer.measure();
   });
 
   // One trigger for the next page: the window's end, not a scroll listener.
@@ -166,10 +226,11 @@ export function ListTable(props: ListTableProps) {
   return (
     <div class="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-2">
       <Table
+        class="ferris-table--fill"
         aria-label={tOr("components.list.table.label", "{doctype} documents", [
           ["doctype", props.doctype],
         ])}
-        aria-busy={props.view.loading}
+        aria-busy={props.view.loading || props.view.loading_more}
         aria-rowcount={props.view.total + 1}
         aria-colcount={columns().length + 3}
       >
@@ -180,7 +241,7 @@ export function ListTable(props: ListTableProps) {
           }}
         >
           <div class="ferris-table__head" role="rowgroup">
-            <TableRow head columns={gridTemplate()} style={{ "min-width": minWidth() }}>
+            <TableRow head columns={gridTemplate()} style={{ "min-width": minWidth() }} class="min-h-[39px]!">
               <div role="columnheader" class="ferris-table__cell ferris-table__cell--select">
                 <Checkbox
                   aria-label={
@@ -217,11 +278,32 @@ export function ListTable(props: ListTableProps) {
               </TableHeaderCell>
 
               <TableHeaderCell class="text-right">
-                <span class="font-normal text-muted-foreground">
-                  {tOr("components.list.table.shown_of", "{shown} of {total}", [
-                    ["shown", String(props.view.rows.length)],
-                    ["total", String(props.view.total)],
-                  ])}
+                <span class="flex items-center justify-end gap-2">
+                  <span class="font-normal tabular-nums text-muted-foreground">
+                    {tOr("components.list.table.shown_of", "{shown} of {total}", [
+                      ["shown", String(props.view.rows.length)],
+                      ["total", String(props.view.total)],
+                    ])}
+                  </span>
+                  {/* The "only my favourites" toggle sits where the Desk puts
+                      it: in the results header, beside the row count. */}
+                  <button
+                    type="button"
+                    class={
+                      props.onlyLiked
+                        ? "inline-flex size-7 items-center justify-center rounded-md text-destructive outline-none transition-colors hover:bg-muted focus-visible:ring-1 focus-visible:ring-ring"
+                        : "inline-flex size-7 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-destructive focus-visible:ring-1 focus-visible:ring-ring"
+                    }
+                    aria-pressed={props.onlyLiked ? "true" : "false"}
+                    aria-label={tOr("components.list.table.only_liked", "Only my favourites")}
+                    title={tOr("components.list.table.only_liked", "Only my favourites")}
+                    onClick={() => props.onToggleOnlyLiked()}
+                  >
+                    <ListIcon
+                      name="heart"
+                      class={props.onlyLiked ? "size-4 fill-current" : "size-4"}
+                    />
+                  </button>
                 </span>
               </TableHeaderCell>
             </TableRow>
@@ -258,11 +340,8 @@ export function ListTable(props: ListTableProps) {
                             rowIndex={item.index + 2}
                             start={item.start}
                             size={item.size}
-                            canPrint={props.canPrint}
                             onSelect={props.onSelectRow}
                             onToggleLike={props.onToggleLike}
-                            onPrint={props.onPrint}
-                            onCopyLink={props.onCopyLink}
                             onOpen={props.onOpen}
                           />
                         );
@@ -281,35 +360,25 @@ export function ListTable(props: ListTableProps) {
         <Empty>
           <EmptyHeader>
             <EmptyMedia variant="icon">
-              <ListIcon name={props.filtered ? "filter" : "file"} class="size-5" />
+              <ListIcon name="inbox" class="size-5" />
             </EmptyMedia>
             <EmptyTitle>
               {props.filtered
                 ? tOr("components.list.empty.filtered", "No results match the applied filters.")
                 : tOr("components.list.empty.none", "No documents yet.")}
             </EmptyTitle>
-            <EmptyDescription>
-              {props.filtered
-                ? tOr(
-                    "components.list.empty.filtered_hint",
-                    "Clear the filters to see the whole list.",
-                  )
-                : tOr(
-                    "components.list.empty.none_hint",
-                    "Create the first document to get started.",
-                  )}
-            </EmptyDescription>
           </EmptyHeader>
           <EmptyContent>
-            <Show when={props.filtered}>
-              <Button variant="outline" onClick={props.onClearFilters}>
-                {tOr("components.list.empty.clear_filters", "Clear filters")}
-              </Button>
-            </Show>
-            <Show when={!props.filtered && props.canCreate}>
+            <Show when={props.canCreate}>
               <Button onClick={props.onCreate}>
                 <ListIcon name="plus" class="size-4" />
                 {tOr("components.list.empty.create", "Create")}
+              </Button>
+            </Show>
+            <Show when={props.filtered}>
+              <Button variant="outline" onClick={props.onClearFilters}>
+                <ListIcon name="filter-x" class="size-4" />
+                {tOr("components.list.empty.clear_filters", "Clear filters")}
               </Button>
             </Show>
           </EmptyContent>

@@ -3,21 +3,22 @@
  * the gallery, and the three that are not inputs at all (`HTML`, `Button`,
  * `Widget`) plus `Heading`.
  *
- * The pieces that need a vendor library in the Leptos build are honest
- * dependency-free slices: the geolocation field is a lat/long pair until
- * Leaflet arrives, the barcode is a value plus a clearly-labelled placeholder
- * strip until JsBarcode does, and the gallery/sidebar upload through the same
+ * `Geolocation` uses the vendored Leaflet map and `Barcode` the vendored
+ * JsBarcode renderer, both through `lib/form-vendors.ts` so the chunk is only
+ * fetched when the field appears. Files and the gallery upload through the same
  * `/api/files` + `/api/engagement` endpoints with the binary helper from
  * `lib/files.ts`.
  */
 
-import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
 
 import { Button } from "@/components/ui/button";
-import { Input, Textarea } from "@/components/ui/input";
+import { Input } from "@/components/ui/input";
 import { apiGet, apiRequest, errorText, type FetchOutcome } from "@/lib/effects";
 import { displayFileUrl, fileUrl, splitFileUrl, uploadFile } from "@/lib/files";
-import { formatLatLon, parseLatLon } from "@/lib/form-layout";
+import { barcodeFormat } from "@/lib/form-barcode";
+import { parseGeoValue } from "@/lib/form-geo";
+import { loadJsBarcode, loadLeaflet, type LeafletNamespace } from "@/lib/form-vendors";
 
 import { parseAttachments, type Attachment } from "../api-types";
 import type { ControlProps } from "./types";
@@ -63,91 +64,170 @@ export function ColorControl(props: ControlProps) {
 /* -------------------------------------------------------------------------- */
 
 export function GeolocationControl(props: ControlProps) {
-  const parsed = () => parseLatLon(props.field.value.text);
-  const [lat, setLat] = createSignal("");
-  const [lon, setLon] = createSignal("");
+  const [ready, setReady] = createSignal(false);
+  const [unavailable, setUnavailable] = createSignal(false);
+  let mapNode: HTMLDivElement | undefined;
+  let leaflet: LeafletNamespace | null = null;
+  let map: any = null;
+  let group: any = null;
+  let disposed = false;
 
-  // A stored value (a document load, a reload) seeds the pair. Unparseable
-  // text — a GeoJSON FeatureCollection from the old Desk — stays visible in the
-  // raw editor below instead of being silently discarded.
+  const mapId = () => `${props.id}-map`;
+  const label = () => props.field.label || props.field.fieldname;
+
+  const markerIcon = () =>
+    leaflet?.divIcon({
+      className: "ferris-geo-marker",
+      iconSize: [14, 14],
+      iconAnchor: [7, 7],
+    });
+
+  const addMarker = (lat: number, lon: number) => {
+    if (leaflet === null || group === null) {
+      return;
+    }
+    const marker = leaflet.marker([lat, lon], {
+      icon: markerIcon(),
+      draggable: !props.readOnly,
+    });
+    marker.on("dragend", () => {
+      if (props.readOnly) {
+        return;
+      }
+      const point = marker.getLatLng();
+      write(point.lat, point.lng);
+    });
+    group.addLayer(marker);
+  };
+
+  const write = (lat: number, lon: number) => {
+    if (leaflet === null || group === null) {
+      return;
+    }
+    group.clearLayers();
+    addMarker(lat, lon);
+    const geojson = group.toGeoJSON();
+    props.onText(JSON.stringify(geojson));
+  };
+
+  const paint = (raw: string) => {
+    if (leaflet === null || group === null || map === null) {
+      return;
+    }
+    group.clearLayers();
+    const value = parseGeoValue(raw);
+    if (value.kind === "latlon") {
+      addMarker(value.lat, value.lon);
+    } else if (value.kind === "geojson") {
+      try {
+        const layer = leaflet.geoJSON(value.value);
+        group.addLayer(layer);
+      } catch (error) {
+        // Invalid GeoJSON is data from the document, not a UI failure: the
+        // raw input below still shows it and the map simply stays empty.
+        console.error("ferris: Leaflet refused the stored GeoJSON", error);
+      }
+    }
+    const bounds = group.getBounds();
+    if (bounds?.isValid()) {
+      map.fitBounds(bounds, { padding: [16, 16] });
+    }
+  };
+
+  onMount(() => {
+    void (async () => {
+      leaflet = await loadLeaflet();
+      if (disposed || mapNode === undefined) {
+        return;
+      }
+      if (leaflet === null) {
+        setUnavailable(true);
+        return;
+      }
+      try {
+        map = leaflet.map(mapNode);
+        leaflet
+          .tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+            attribution:
+              '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+            maxZoom: 19,
+          })
+          .addTo(map);
+        group = leaflet.featureGroup().addTo(map);
+        map.on("click", (event: { latlng: { lat: number; lng: number } }) => {
+          if (props.readOnly) {
+            return;
+          }
+          write(event.latlng.lat, event.latlng.lng);
+        });
+        map.invalidateSize();
+        setReady(true);
+        paint(props.field.value.text);
+      } catch (error) {
+        console.error("ferris: Leaflet could not mount the map", error);
+        setUnavailable(true);
+      }
+    })();
+  });
+
   createEffect(() => {
-    const value = props.field.value.text;
-    const point = parsed();
-    if (point !== null) {
-      setLat(String(point.lat));
-      setLon(String(point.lon));
-    } else if (value.trim() === "") {
-      setLat("");
-      setLon("");
+    // `readOnly` is read here because `paint` uses it for the marker's
+    // draggability: a `read_only_depends_on` rule that flips must rebuild the
+    // marker, not leave a draggable one on a protected field.
+    props.readOnly;
+    const raw = props.field.value.text;
+    if (ready()) {
+      paint(raw);
     }
   });
 
-  const raw = () => props.field.value.text.trim() !== "" && parsed() === null;
-  const commit = () => props.onText(formatLatLon(lat(), lon()));
+  onCleanup(() => {
+    disposed = true;
+    if (map !== null) {
+      // `remove()` detaches Leaflet's window and DOM listeners; dropping the
+      // reference alone would leave them pointing at a dead container.
+      map.remove();
+      map = null;
+      group = null;
+    }
+  });
 
   return (
     <div class="flex min-w-0 flex-col gap-2" data-name="__GeolocationField">
-      <div class="flex h-32 items-center justify-center rounded-md border border-dashed bg-muted/40 px-4 text-center text-xs text-muted-foreground">
-        Map widget pending: the Leaflet map arrives with the extension host. Edit the
-        coordinate pair below.
-      </div>
-      <Show
-        when={!raw()}
-        fallback={
-          <Textarea
-            id={props.id}
-            code
-            rows={4}
-            value={props.field.value.text}
-            readonly={props.readOnly}
-            aria-label={`${props.field.label || props.field.fieldname} GeoJSON`}
-            aria-describedby={props.describedBy}
-            onInput={(event) => props.onText(event.currentTarget.value)}
-            onBlur={() => props.onBlur()}
-          />
-        }
+      <div
+        ref={(node) => (mapNode = node)}
+        id={mapId()}
+        class="ferris-geo-map h-64 w-full overflow-hidden rounded-md border bg-card"
+        role="region"
+        aria-label={`${label()} map`}
+        aria-busy={!ready() && !unavailable()}
       >
-        <div class="flex min-w-0 flex-col gap-2 sm:flex-row">
-          <label class="flex min-w-0 flex-1 flex-col gap-1 text-xs text-muted-foreground">
-            Latitude
-            <Input
-              id={props.id}
-              type="text"
-              inputmode="decimal"
-              value={lat()}
-              readonly={props.readOnly}
-              placeholder="41.3874"
-              aria-invalid={props.field.error !== null}
-              aria-required={props.required}
-              onInput={(event) => setLat(event.currentTarget.value)}
-              onBlur={commit}
-            />
-          </label>
-          <label class="flex min-w-0 flex-1 flex-col gap-1 text-xs text-muted-foreground">
-            Longitude
-            <Input
-              type="text"
-              inputmode="decimal"
-              value={lon()}
-              readonly={props.readOnly}
-              placeholder="2.1686"
-              onInput={(event) => setLon(event.currentTarget.value)}
-              onBlur={commit}
-            />
-          </label>
-        </div>
-      </Show>
-      <Show when={!props.readOnly}>
-        <div class="flex justify-end">
-          <Button variant="ghost" size="sm" onClick={() => {
-            setLat("");
-            setLon("");
-            props.onText("");
-          }}>
+        <Show when={unavailable()}>
+          <p class="flex h-full items-center justify-center px-4 text-center text-xs text-muted-foreground">
+            The map could not load. The coordinate value below is still editable.
+          </p>
+        </Show>
+      </div>
+      <div class="flex min-w-0 items-center gap-2">
+        <Input
+          id={props.id}
+          type="text"
+          value={props.field.value.text}
+          readonly={props.readOnly}
+          placeholder={props.field.placeholder ?? "40.4168, -3.7038 or GeoJSON"}
+          aria-label={label()}
+          aria-invalid={props.field.error !== null}
+          aria-required={props.required}
+          aria-describedby={props.describedBy}
+          onInput={(event) => props.onText(event.currentTarget.value)}
+          onBlur={() => props.onBlur()}
+        />
+        <Show when={!props.readOnly}>
+          <Button variant="ghost" size="sm" onClick={() => props.onText("")}>
             Clear
           </Button>
-        </div>
-      </Show>
+        </Show>
+      </div>
     </div>
   );
 }
@@ -298,17 +378,57 @@ export function SignatureControl(props: ControlProps) {
 /* -------------------------------------------------------------------------- */
 
 export function BarcodeControl(props: ControlProps) {
-  const bars = () => {
-    const out: number[] = [];
-    for (const character of props.field.value.text.slice(0, 48)) {
-      const code = character.codePointAt(0) ?? 0;
-      for (let bit = 0; bit < 8; bit += 1) {
-        out.push((code >> bit) & 1);
-      }
-      out.push(0);
+  const format = () => barcodeFormat(props.field.options);
+  let svg: SVGSVGElement | undefined;
+  let disposed = false;
+  let renderToken = 0;
+  const [failed, setFailed] = createSignal(false);
+
+  createEffect(() => {
+    const token = ++renderToken;
+    const value = props.field.value.text;
+    const symbology = format();
+    const node = svg;
+    if (node === undefined) {
+      return;
     }
-    return out;
-  };
+    // A stale barcode must not survive a value the format cannot express.
+    node.innerHTML = "";
+    if (value.trim() === "") {
+      return;
+    }
+    void (async () => {
+      const render = await loadJsBarcode();
+      if (disposed || node !== svg || token !== renderToken) {
+        return;
+      }
+      if (render === null) {
+        setFailed(true);
+        return;
+      }
+      setFailed(false);
+      try {
+        render(node, value, {
+          format: symbology,
+          displayValue: true,
+          lineColor: "currentColor",
+          background: "transparent",
+          height: 64,
+          margin: 4,
+          fontSize: 12,
+        });
+      } catch (error) {
+        // Wrong characters for the chosen format (letters in an EAN, say) make
+        // JsBarcode throw: the input above still holds the value.
+        console.error("ferris: the barcode value does not fit the chosen format", error);
+      }
+    })();
+  });
+
+  onCleanup(() => {
+    disposed = true;
+  });
+
   return (
     <div class="flex min-w-0 flex-col gap-2" data-name="__BarcodeField">
       <Input
@@ -324,23 +444,22 @@ export function BarcodeControl(props: ControlProps) {
         onInput={(event) => props.onText(event.currentTarget.value)}
         onBlur={() => props.onBlur()}
       />
-      <Show when={props.field.value.text.trim() !== ""}>
-        <div
-          class="flex h-14 items-stretch justify-center gap-px overflow-hidden rounded-md border bg-card px-3 py-2"
-          role="img"
-          aria-label="Barcode preview (decorative until the barcode bundle is hosted)"
-        >
-          <For each={bars()}>
-            {(bit) => (
-              <span
-                class={`${bit === 1 ? "w-0.5 bg-foreground" : "w-px bg-transparent"}`}
-              />
-            )}
-          </For>
-        </div>
+      {/* Always in the DOM (hidden while empty) so the effect finds the SVG
+          the moment a value appears, exactly like the reference. */}
+      <div
+        class="flex justify-center rounded-md border bg-card p-3"
+        classList={{ hidden: props.field.value.text.trim() === "" }}
+      >
+        <svg
+          ref={(node) => (svg = node)}
+          id={`${props.id}-barcode`}
+          class="h-16 w-full max-w-sm text-foreground"
+          aria-hidden="true"
+        />
+      </div>
+      <Show when={failed() && props.field.value.text.trim() !== ""}>
         <p class="text-xs text-muted-foreground">
-          Symbology rendering pending: JsBarcode arrives with the extension host. The value
-          above is what the document stores.
+          The barcode renderer could not load; the value above is what the document stores.
         </p>
       </Show>
     </div>

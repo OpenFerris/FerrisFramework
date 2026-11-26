@@ -1,20 +1,18 @@
 /**
- * The list toolbar: quick filters, the advanced builder, ordering, columns,
- * the like filter, export and "save view".
+ * The list toolbar: quick filters, the advanced builder, ordering and columns.
  *
- * Everything here dispatches a command; nothing filters, sorts or exports in
- * the browser except the CSV itself, which is built from the rows the core
- * already loaded (the engine has no list export route).
+ * It is the body toolbar of `list_view.rs` and nothing else: reload, export and
+ * the selection actions live in the shell's top bar (`pages/ListPage.tsx`
+ * publishes them), and the "only my favourites" toggle lives in the table
+ * header next to the row count. Keeping those out of here is what makes the
+ * list route have one bar and one page surface instead of two toolbars.
+ *
+ * Everything here dispatches a command; nothing filters or sorts in the
+ * browser.
  */
 
-import { Show } from "solid-js";
-
-import { tOr } from "@/app/text";
-import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown";
 import { ColumnPicker } from "@/components/list/ColumnPicker";
 import { FilterBuilder } from "@/components/list/FilterBuilder";
-import { ListIcon } from "@/components/list/icons";
 import { OrderBy } from "@/components/list/OrderBy";
 import { QuickFilters } from "@/components/list/QuickFilters";
 import type { ListMetaField } from "@/lib/list-meta";
@@ -32,147 +30,54 @@ export interface ListToolbarProps {
   quickFields: readonly ListMetaField[];
   /** Fields the advanced builder may target. */
   filterFields: readonly ListMetaField[];
-  /** Whether "only my favourites" is on (the core does not echo it). */
-  onlyLiked: boolean;
   onApplyFilters: (filters: ListFilter[]) => void;
   onClearFilters: () => void;
   onQuickFilters: (filters: ListFilter[]) => void;
-  onToggleOnlyLiked: () => void;
   onSort: (field: string, desc: boolean) => void;
   onToggleColumn: (fieldname: string, visible: boolean) => void;
   onResetColumns: () => void;
-  onExportPage: () => void;
-  onExportSelection: () => void;
-  onReload: () => void;
-  onSaveView: () => void;
 }
 
 export function ListToolbar(props: ListToolbarProps) {
   const sortable = () => props.allColumns.filter((column) => column.sortable);
-  const shown = () => `${props.view.rows.length} of ${props.view.total}`;
 
+  // One `flex-wrap` row, exactly `list_view.rs`: the quick-filter strip and
+  // the actions share a line while they fit and wrap together when they do
+  // not. The old `flex-col` wrapper forced two rows at every width and added a
+  // gap the Desk does not draw.
   return (
-    <div class="flex min-w-0 flex-col gap-2">
-      <div class="flex min-w-0 flex-wrap items-center justify-between gap-2">
-        <QuickFilters
-          fields={props.quickFields}
-          filters={props.quickFilters}
-          onChange={props.onQuickFilters}
+    <div class="flex min-w-0 flex-wrap items-center justify-between gap-2">
+      <QuickFilters
+        fields={props.quickFields}
+        filters={props.quickFilters}
+        onChange={props.onQuickFilters}
+      />
+
+      <div class="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:shrink-0 sm:justify-end">
+        <FilterBuilder
+          filters={props.filters}
+          fields={props.filterFields}
+          onApply={props.onApplyFilters}
+          onClear={props.onClearFilters}
         />
 
-        <div class="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:shrink-0 sm:justify-end">
-          <FilterBuilder
-            filters={props.filters}
-            fields={props.filterFields}
-            onApply={props.onApplyFilters}
-            onClear={props.onClearFilters}
-          />
+        <OrderBy
+          sort={props.view.sort}
+          fields={sortable()}
+          onSort={props.onSort}
+        />
 
-          <OrderBy
-            sort={props.view.sort}
-            fields={sortable()}
-            onSort={props.onSort}
-          />
+        <ColumnPicker
+          all={props.allColumns}
+          visible={props.view.columns}
+          onToggle={props.onToggleColumn}
+          onReset={props.onResetColumns}
+        />
 
-          <ColumnPicker
-            all={props.allColumns}
-            visible={props.view.columns}
-            onToggle={props.onToggleColumn}
-            onReset={props.onResetColumns}
-          />
-
-          <Button
-            variant={props.onlyLiked ? "secondary" : "outline"}
-            size="icon-sm"
-            aria-pressed={props.onlyLiked}
-            aria-label={tOr("components.list.table.only_liked", "Only my favourites")}
-            title={tOr("components.list.table.only_liked", "Only my favourites")}
-            onClick={props.onToggleOnlyLiked}
-          >
-            <ListIcon name="heart" class={props.onlyLiked ? "size-4 fill-current" : "size-4"} />
-          </Button>
-
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              class="h-8! gap-1.5 px-2.5! text-sm max-md:h-10!"
-              aria-label={tOr("views.list.export", "Export")}
-              title={tOr("views.list.export", "Export")}
-            >
-              <ListIcon name="download" class="size-4" />
-              <span class="hidden sm:inline">{tOr("views.list.export", "Export")}</span>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem disabled={props.view.rows.length === 0} onSelect={props.onExportPage}>
-                <ListIcon name="download" class="size-4" />
-                {tOr("views.list.export_page", "Export page")}
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                disabled={props.view.selection_count === 0}
-                onSelect={props.onExportSelection}
-              >
-                <ListIcon name="download" class="size-4" />
-                {tOr("views.list.export_selection", "Export selection")}
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-
-          <Button
-            variant="outline"
-            size="icon-sm"
-            aria-label={tOr("components.list.view.save", "Save current view")}
-            title={tOr("components.list.view.save", "Save current view")}
-            onClick={props.onSaveView}
-          >
-            <ListIcon name="save" class="size-4" />
-          </Button>
-
-          <Button
-            variant="outline"
-            size="icon-sm"
-            aria-label={tOr("views.common.reload", "Reload")}
-            title={tOr("views.common.reload", "Reload")}
-            onClick={props.onReload}
-          >
-            <ListIcon name="refresh" class="size-4" />
-          </Button>
-        </div>
+        {/* `SLOT_LIST_TOOLBAR_BULK`'s anchor, as in `list_view.rs`. It is
+            hidden until an app declares the slot (M7). */}
+        <div class="hidden" data-slot="list.toolbar.bulk" aria-hidden="true" />
       </div>
-
     </div>
-  );
-}
-
-export interface SelectionBarProps {
-  count: number;
-  running: boolean;
-  onClear: () => void;
-  onDelete: () => void;
-}
-
-/** The "N selected" bar; it disappears when the core's selection is empty. */
-export function SelectionBar(props: SelectionBarProps) {
-  return (
-    <Show when={props.count > 0}>
-      <div
-        class="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted px-3 py-2 text-sm"
-        role="status"
-      >
-        <span>
-          {tOr("components.list.selection.count", "{count} selected", [
-            ["count", String(props.count)],
-          ])}
-          <Show when={props.running}> · {tOr("views.list.deleting", "deleting…")}</Show>
-        </span>
-        <div class="flex flex-wrap items-center gap-2">
-          <Button variant="ghost" size="sm" onClick={props.onClear}>
-            {tOr("components.list.selection.clear", "Clear selection")}
-          </Button>
-          <Button variant="destructive" size="sm" disabled={props.running} onClick={props.onDelete}>
-            <ListIcon name="trash" class="size-4" />
-            {tOr("views.list.delete_selection", "Delete selected")}
-          </Button>
-        </div>
-      </div>
-    </Show>
   );
 }

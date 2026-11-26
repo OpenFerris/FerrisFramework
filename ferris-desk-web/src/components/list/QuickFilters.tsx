@@ -36,7 +36,7 @@ export function QuickFilters(props: QuickFiltersProps) {
   return (
     <Show when={props.fields.length > 0}>
       <div
-        class="flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-2"
+        class="flex w-full min-w-0 items-center gap-2 overflow-x-auto sm:w-auto sm:flex-wrap sm:overflow-visible"
         role="group"
         aria-label={tOr("components.list.quick_filters", "Quick filters")}
       >
@@ -98,37 +98,42 @@ function QuickFilterRow(props: QuickFilterRowProps) {
     props.onChange(withQuickFilter(props.filters, props.field.fieldname, toFilter(draft)));
   };
 
+  // One connected outline control: label, operator and value share a border
+  // (`button-group` in the Desk). The label keeps the left edge, the value the
+  // right one, and the operator drops its side borders to avoid a double line.
+  const placeholder = () =>
+    tOr("components.list.filter.value_of", "Value of {field}", [["field", label()]]);
+
   return (
     <div
-      class="flex min-w-0 items-center gap-1.5"
+      class="inline-flex min-w-0 shrink-0 items-stretch"
       role="group"
       aria-label={label()}
       onFocusIn={() => setFocused(true)}
       onFocusOut={() => setFocused(false)}
     >
-      <span class="max-w-32 truncate text-xs font-medium text-muted-foreground">
+      <span class="flex h-8 max-w-[140px] shrink-0 items-center truncate rounded-l-md border border-r-0 border-input bg-transparent px-2.5 text-xs max-md:h-10">
         {label()}
       </span>
-      <div class="w-28 shrink-0">
-        <OperatorSelect
-          fieldtype={props.field.fieldtype}
-          value={operator()}
-          label={`${label()} — ${tOr("components.list.filter.operator", "Operator")}`}
-          onChange={(op) => {
-            setOperator(op);
-            commit(op, value());
-          }}
-        />
-      </div>
-      <div class="w-36 shrink-0 sm:w-40">
-        <FilterValueInput
-          field={props.field}
-          value={value()}
-          label={`${label()} — ${tOr("components.list.filter.value", "Value")}`}
-          onInput={setValue}
-          onCommit={() => commit(operator(), value())}
-        />
-      </div>
+      <OperatorSelect
+        fieldtype={props.field.fieldtype}
+        value={operator()}
+        label={`${label()} — ${tOr("components.list.filter.operator", "Operator")}`}
+        triggerClass="h-8 rounded-none border-x-0 bg-transparent! px-2 max-md:h-10"
+        onChange={(op) => {
+          setOperator(op);
+          commit(op, value());
+        }}
+      />
+      <FilterValueInput
+        field={props.field}
+        value={value()}
+        label={placeholder()}
+        placeholder={placeholder()}
+        class="h-8! w-40 rounded-l-none rounded-r-md border-l-0 bg-transparent! text-sm max-md:h-10! max-md:text-base"
+        onInput={setValue}
+        onCommit={() => commit(operator(), value())}
+      />
     </div>
   );
 }

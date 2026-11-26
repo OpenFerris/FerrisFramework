@@ -11,6 +11,7 @@ import { For, type JSX } from "solid-js";
 
 const SHAPES = {
   filter: ["M3 5h18", "M6 12h12", "M10 19h4"],
+  "filter-x": ["M3 5h18", "M6 12h8", "M10 19h4", "m16 14 5 5", "m21 14-5 5"],
   plus: ["M12 5v14", "M5 12h14"],
   x: ["m6 6 12 12", "m18 6-12 12"],
   columns: ["M4 5h16v14H4z", "M10 5v14", "M16 5v14"],
@@ -19,6 +20,10 @@ const SHAPES = {
   heart: [
     "M12 20s-7-4.35-7-9a4 4 0 0 1 7-2.65A4 4 0 0 1 19 11c0 4.65-7 9-7 9z",
   ],
+  inbox: [
+    "M22 12h-6l-2 3h-4l-2-3H2",
+    "M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z",
+  ],
   message: ["M4 5h16v11H9l-5 4z"],
   trash: ["M4 7h16", "M9 7V4h6v3", "M6 7l1 14h10l1-14", "M10 11v6", "M14 11v6"],
   download: ["M12 4v11", "m7 10 5 5 5-5", "M4 20h16"],
@@ -26,6 +31,14 @@ const SHAPES = {
   more: ["M6 12h.01", "M12 12h.01", "M18 12h.01"],
   refresh: ["M20 12a8 8 0 1 1-2.34-5.66", "M20 4v5h-5"],
   "chevron-down": ["m6 9 6 6 6-6"],
+  "chevron-up": ["m6 15 6-6 6 6"],
+  "chevron-left": ["m15 18-6-6 6-6"],
+  "chevron-right": ["m9 18 6-6-6-6"],
+  "chevrons-up": ["m7 11 5-5 5 5", "m7 18 5-5 5 5"],
+  "chevrons-down": ["m7 6 5 5 5-5", "m7 13 5 5 5-5"],
+  equal: ["M5 9h14", "M5 15h14"],
+  "case-sensitive": ["M3 18 7 6l4 12", "M4.5 14h5", "M14 9a3 3 0 0 1 6 0v9", "M20 14a3 3 0 0 0-6 0"],
+  list: ["M8 6h13", "M8 12h13", "M8 18h13", "M3 6h.01", "M3 12h.01", "M3 18h.01"],
   check: ["m5 12 4 4L19 6"],
   save: ["M5 4h11l3 3v13H5z", "M8 4v6h8V4", "M8 15h8v5H8z"],
   file: ["M6 3h8l4 4v14H6z", "M14 3v4h4", "M9 12h6", "M9 16h6"],

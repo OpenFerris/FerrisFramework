@@ -355,6 +355,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+/** The value of the nearest ancestor carrying `name`, or an empty string. */
+export function closestAttr(target: Element, name: string): string {
+  return target.closest(`[${name}]`)?.getAttribute(name) ?? "";
+}
+
 function parseIcon(value: unknown): DeskIcon | null {
   if (!isRecord(value)) {
     return null;

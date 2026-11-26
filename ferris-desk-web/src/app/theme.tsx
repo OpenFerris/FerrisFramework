@@ -21,9 +21,11 @@ import {
   type JSX,
 } from "solid-js";
 
+import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
+import { Icon } from "./icons";
 import { parseThemes, type ThemeSpec } from "@/app/types";
-import { st } from "@/app/text";
+import { st, tOr } from "@/app/text";
 import { useSession } from "./session";
 import { apiGet } from "@/lib/effects";
 
@@ -208,33 +210,83 @@ export function ThemeDialog(props: { open: boolean; onClose: () => void }): JSX.
             {(spec) => {
               const active = () => theme.current() === spec.id;
               return (
-                <button
-                  type="button"
+                <Button
+                  variant={active() ? "accent" : "ghost"}
+                  data-theme-id={spec.id}
                   role="option"
                   aria-selected={active() ? "true" : "false"}
-                  class="flex w-full items-center justify-between gap-3 rounded-md border border-border px-3 py-2 text-left text-sm transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                  class="h-auto w-full justify-start gap-3 py-2"
                   onClick={() => {
                     theme.select(spec.id);
                     props.onClose();
                   }}
                 >
-                  <span class="flex min-w-0 flex-col">
-                    <span class="truncate font-medium">
-                      {spec.label !== "" && spec.label !== undefined ? spec.label : spec.id}
-                    </span>
+                  <ThemePreview spec={spec} />
+                  <span class="flex min-w-0 flex-1 flex-col items-start">
+                    <span class="truncate text-sm font-medium">{themeLabel(spec)}</span>
                     <span class="truncate text-xs text-muted-foreground">{spec.id}</span>
                   </span>
                   <Show when={active()}>
-                    <span class="text-primary" aria-hidden="true">
-                      ●
-                    </span>
+                    <Icon name="check" class="size-4 shrink-0" />
                   </Show>
-                </button>
+                </Button>
               );
             }}
           </For>
         </Show>
       </div>
     </Dialog>
+  );
+}
+
+/** A theme's catalogue label, falling back to what the server declared. */
+function themeLabel(spec: ThemeSpec): string {
+  const declared =
+    spec.label !== undefined && spec.label.trim() !== "" ? spec.label : spec.id;
+  return tOr(`theme.${spec.id}.label`, declared);
+}
+
+/** One palette variable of a theme, with the desk token as the fallback. */
+function paletteVar(spec: ThemeSpec, name: string, fallback: string): string {
+  const key = name.replace(/^--/, "");
+  for (const [variable, value] of spec.vars ?? []) {
+    if (variable.replace(/^--/, "") === key) {
+      return value;
+    }
+  }
+  return fallback;
+}
+
+/**
+ * Miniature of a theme: a window frame painted with that theme's own palette,
+ * so the choice is made on the colours and not on the name (the Leptos
+ * `theme_dialog.rs` preview).
+ */
+function ThemePreview(props: { spec: ThemeSpec }): JSX.Element {
+  const frame = () => paletteVar(props.spec, "--border", "var(--border)");
+  const windowBg = () => paletteVar(props.spec, "--background", "var(--background)");
+  const titleBar = () => paletteVar(props.spec, "--muted", "var(--muted)");
+  const dot = () => paletteVar(props.spec, "--muted-foreground", "var(--muted-foreground)");
+  const bar = () => paletteVar(props.spec, "--accent", "var(--accent)");
+  return (
+    <span
+      aria-hidden="true"
+      class="flex h-16 w-24 shrink-0 flex-col overflow-hidden rounded-md border"
+      style={`border-color:${frame()};background:${windowBg()}`}
+    >
+      <span
+        class="flex h-4 items-center gap-1 rounded-t-md px-1.5"
+        style={`background:${titleBar()}`}
+      >
+        <span class="size-1.5 rounded-full opacity-70" style={`background:${dot()}`} />
+        <span class="size-1.5 rounded-full opacity-70" style={`background:${dot()}`} />
+        <span class="size-1.5 rounded-full opacity-70" style={`background:${dot()}`} />
+      </span>
+      <span class="flex flex-1 flex-col gap-1 p-1.5">
+        <span class="h-1.5 rounded-sm" style={`background:${bar()}`} />
+        <span class="h-1.5 w-3/4 rounded-sm" style={`background:${bar()}`} />
+        <span class="h-1.5 w-1/2 rounded-sm" style={`background:${bar()}`} />
+      </span>
+    </span>
   );
 }

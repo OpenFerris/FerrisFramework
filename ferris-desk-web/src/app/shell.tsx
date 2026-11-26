@@ -55,6 +55,7 @@ import {
 import {
   DEFAULT_NOTIFICATION_SETTINGS,
   EMPTY_FEED,
+  type DeskIcon,
   type Notification,
   type NotificationFeed,
   type NotificationSettings,
@@ -77,6 +78,7 @@ import {
   markAllReadLocally,
   markOneRead,
   markReadLocally,
+  saveNotificationSettings,
 } from "@/lib/notifications";
 import { pushToast } from "@/lib/effects";
 import ReloginDialog from "@/pages/ReloginDialog";
@@ -94,6 +96,7 @@ export function AppFrame(props: { children?: JSX.Element }): JSX.Element {
   const [picked, setPicked] = createSignal<string | null>(null);
 
   const [workspaces, setWorkspaces] = createSignal<Workspace[]>([]);
+  const [icons, setIcons] = createSignal<DeskIcon[]>([]);
   const [modulesLoading, setModulesLoading] = createSignal(false);
   const [modulesError, setModulesError] = createSignal<string | null>(null);
 
@@ -126,6 +129,7 @@ export function AppFrame(props: { children?: JSX.Element }): JSX.Element {
       return;
     }
     setWorkspaces(navigation.workspaces);
+    setIcons(navigation.icons);
   };
 
   const refreshNotifications = async (): Promise<void> => {
@@ -144,6 +148,23 @@ export function AppFrame(props: { children?: JSX.Element }): JSX.Element {
       setNotificationsError(st("components.form.field.server_unavailable"));
     }
     setNotificationsLoading(false);
+  };
+
+  /**
+   * Persist the notification preferences.
+   *
+   * The panel owns the draft while its settings dialog is open; the shell owns
+   * the committed value because the desktop flag paints the badge in three
+   * places (rail, top bar, tab title). A failure returns the server's message
+   * and keeps the dialog open with the user's toggles.
+   */
+  const saveNotifications = async (next: NotificationSettings): Promise<string | null> => {
+    const message = await saveNotificationSettings(next);
+    if (message !== null) {
+      return message;
+    }
+    setNotificationSettings(next);
+    return null;
   };
 
   // Boot the desk feeds once the probe knows there is a session. An offline
@@ -215,8 +236,19 @@ export function AppFrame(props: { children?: JSX.Element }): JSX.Element {
     writeMobilePrefs(prefs());
   });
 
+  // Turning the drawer preference off while it is open must close it now, not
+  // leave a hidden flag that reappears the next time the bar is pressed.
+  createEffect(() => {
+    if (!prefs().sidebar_drawer) {
+      setMobileMenuOpen(false);
+    }
+  });
+
   onMount(() => {
     const onKey = (event: KeyboardEvent): void => {
+      if (loginRoute()) {
+        return;
+      }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
         setSearchOpen((open) => !open);
@@ -224,7 +256,6 @@ export function AppFrame(props: { children?: JSX.Element }): JSX.Element {
       }
       if (event.key === "Escape") {
         setMobileMenuOpen(false);
-        setNotificationsOpen(false);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -304,7 +335,7 @@ export function AppFrame(props: { children?: JSX.Element }): JSX.Element {
         class="sr-only focus:not-sr-only focus:absolute focus:left-3 focus:top-3 focus:z-50 focus:rounded-md focus:bg-primary focus:px-4 focus:py-2 focus:text-primary-foreground"
         href="#desk-main"
       >
-        Skip to content
+        {st("common.skip_to_content")}
       </a>
 
       <div class="flex h-dvh flex-col bg-muted">
@@ -313,11 +344,14 @@ export function AppFrame(props: { children?: JSX.Element }): JSX.Element {
             <div class="hidden h-full md:flex">
               <Sidebar
                 workspaces={workspaces()}
+                icons={icons()}
+                site={session.site()}
                 activeIndex={activeIndex()}
                 pathname={location.pathname}
                 expanded={sidebarOpen()}
                 onToggleExpanded={() => setSidebarOpen((open) => !open)}
                 onSelectWorkspace={selectWorkspace}
+                onPinWorkspace={(name) => setPicked(name)}
                 onOpenSearch={() => setSearchOpen(true)}
                 onOpenNotifications={toggleNotifications}
                 onOpenTheme={() => setThemeOpen(true)}
@@ -402,15 +436,20 @@ export function AppFrame(props: { children?: JSX.Element }): JSX.Element {
           onOpenSearch={() => setSearchOpen(true)}
           onOpenNotifications={toggleNotifications}
           onOpenMenu={() => setMobileMenuOpen(true)}
+          notificationsOpen={notificationsOpen()}
+          menuOpen={mobileMenuOpen()}
         />
 
         <MobileDrawer
           open={mobileMenuOpen()}
           onClose={() => setMobileMenuOpen(false)}
           workspaces={workspaces()}
+          icons={icons()}
+          site={session.site()}
           activeIndex={activeIndex()}
           pathname={location.pathname}
           onSelectWorkspace={selectWorkspace}
+          onPinWorkspace={(name) => setPicked(name)}
           onOpenSearch={() => {
             setMobileMenuOpen(false);
             setSearchOpen(true);
@@ -440,12 +479,16 @@ export function AppFrame(props: { children?: JSX.Element }): JSX.Element {
           open={notificationsOpen()}
           onClose={() => setNotificationsOpen(false)}
           feed={feed()}
+          settings={notificationSettings()}
           loading={notificationsLoading()}
           error={notificationsError()}
           onRefresh={() => void refreshNotifications()}
           onMarkAllRead={markAll}
           onDismiss={dismiss}
           onOpen={openNotification}
+          onSaveSettings={saveNotifications}
+          rail={!bare()}
+          sidebarExpanded={sidebarOpen()}
         />
 
         <ThemeDialog open={themeOpen()} onClose={() => setThemeOpen(false)} />

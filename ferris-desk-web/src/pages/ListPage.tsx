@@ -8,27 +8,23 @@
  * column picker sends `ToggleColumn`/`ResetColumns`. There is no second source
  * of truth for `order`, `rows`, `columns` or the selection.
  *
- * Three things `ListView` does not expose are mirrored here, always as an
- * *editor* copy while the core stays authoritative (see the README):
- *
- * 1. the selected names (only the count and `all_page_checked` travel);
- * 2. the applied filters and quick rows (the view only carries rows, order and
- *    columns), needed to seed the panels and to write "save view";
- * 3. the bulk failure count (`BulkProgress::failure_key` is not in the view),
- *    inferred from the selection the core keeps after `BulkFinished`.
+ * The selected names, the page size, "only my favourites" and the bulk failure
+ * all travel in `ListView` (`selected`, `page_size`, `only_liked`,
+ * `bulk_failure`); `listProjection` only tolerates a stale wasm artifact. The
+ * applied filters and quick rows stay here because the view does not carry
+ * them: they seed the panels and write "save view".
  */
 
-import { A, useNavigate, useParams } from "@solidjs/router";
+import { useNavigate, useParams } from "@solidjs/router";
 import { createEffect, createMemo, createSignal, onCleanup, on, Show } from "solid-js";
 
 import { useSession } from "@/app/session";
 import { tOr } from "@/app/text";
 import { MissingArtifact } from "@/components/MissingArtifact";
-import { BulkFailureBanner, BulkRunningBanner, ErrorBanner, type BulkReport } from "@/components/list/ListBanners";
+import { BulkFailureBanner, BulkRunningBanner, ErrorBanner } from "@/components/list/ListBanners";
 import { BulkDeleteDialog } from "@/components/list/ListDialogs";
-import { ListIcon } from "@/components/list/icons";
-import { ListTable } from "@/components/list/ListTable";
-import { ListToolbar, SelectionBar } from "@/components/list/ListToolbar";
+import { ListSkeleton, ListTable } from "@/components/list/ListTable";
+import { ListToolbar } from "@/components/list/ListToolbar";
 import { createListEngagement } from "@/components/list/use-engagement";
 import { Button } from "@/components/ui/button";
 import {
@@ -42,8 +38,9 @@ import {
   viewKey,
   type ListHooks,
 } from "@/lib/effects";
-import { copyDocumentLink, exportDocuments, printDocument, saveListView } from "@/lib/list-actions";
+import { exportDocuments } from "@/lib/list-actions";
 import { parseSavedView } from "@/lib/list-filters";
+import { listProjection } from "@/lib/list-projection";
 import {
   canCreate as metaCanCreate,
   filterFields as readFilterFields,
@@ -72,13 +69,10 @@ export default function ListPage() {
   const [view, setView] = createSignal<ListView | null>(null);
   const [failure, setFailure] = createSignal<string | null>(null);
   const [missing, setMissing] = createSignal<WasmFailure | null>(null);
-  const [selected, setSelected] = createSignal<Set<string>>(new Set());
   const [advanced, setAdvanced] = createSignal<ListFilter[]>([]);
   const [quick, setQuick] = createSignal<ListFilter[]>([]);
-  const [onlyLiked, setOnlyLiked] = createSignal(false);
-  const [persistKey, setPersistKey] = createSignal<string | null>(null);
+  const [, setPersistKey] = createSignal<string | null>(null);
   const [bulkBatch, setBulkBatch] = createSignal(0);
-  const [bulkReport, setBulkReport] = createSignal<BulkReport | null>(null);
   // A Single has no list: the one document is edited in place (list_view.rs).
   const [single, setSingle] = createSignal(false);
 
@@ -87,15 +81,17 @@ export default function ListPage() {
   let fetchingMore = false;
   /** Increments per `load()`; a slower earlier load must not paint over it. */
   let loadToken = 0;
-  let bulkWasRunning = false;
-  let bulkOutcome: { failed: number; total: number } | null = null;
 
   const meta = createMemo(() => (metaRaw() === null ? null : readListMeta(metaRaw())));
+  const projection = createMemo(() => listProjection(view()));
+  /** The core's checked names, as a set for the row renderers. */
+  const selection = createMemo<ReadonlySet<string>>(() => new Set(projection().selected));
+  /** The core's like filter. */
+  const onlyLiked = (): boolean => projection().onlyLiked;
   const allColumns = createMemo(() => listColumns(meta()));
   const quickFields = createMemo(() => standardFilterFields(meta()));
   const filterFields = createMemo(() => readFilterFields(meta()));
   const canCreate = createMemo(() => metaCanCreate(meta(), session.user()?.roles ?? []));
-  const canPrint = createMemo(() => meta()?.allowPrint === true);
   const { engagement, likePending, toggleLike } = createListEngagement(
     doctype,
     () => view()?.rows ?? [],
@@ -138,7 +134,6 @@ export default function ListPage() {
     // The core prunes a quick row whose field is no longer a standard filter;
     // seeding an invisible row would keep narrowing the list with no control.
     setQuick((saved?.extra.quick_filters ?? []).filter((filter) => valid.has(filter.field)));
-    setOnlyLiked(false);
   };
 
   const load = async () => {
@@ -156,14 +151,10 @@ export default function ListPage() {
     setMissing(null);
     setView(null);
     setMetaRaw(null);
-    setSelected(new Set<string>());
+    setSingle(false);
     setAdvanced([]);
     setQuick([]);
-    setOnlyLiked(false);
-    setBulkReport(null);
     setBulkBatch(0);
-    bulkOutcome = null;
-    bulkWasRunning = false;
 
     const loaded = await loadDesk("list");
     if (stale()) {
@@ -263,80 +254,14 @@ export default function ListPage() {
   };
 
   // ── Selection ───────────────────────────────────────────────────────────
-  // `ListView` exposes the count and "every loaded row is checked", so the
-  // mirror is reconciled from those two facts; every command still carries the
-  // name and the core decides.
-  createEffect(() => {
-    const current = view();
-    if (current === null) {
-      return;
-    }
-    if (current.selection_count === 0) {
-      if (selected().size !== 0) {
-        setSelected(new Set<string>());
-      }
-      return;
-    }
-    if (current.all_page_checked) {
-      setSelected(
-        new Set(
-          current.rows.map((row) => rowName(asRow(row))).filter((name) => name !== ""),
-        ),
-      );
-    }
-  });
-
-  // After a bulk delete the core keeps the failures selected and reloads. The
-  // failed names are exactly the ones still on the reloaded page, so dropping
-  // every other checked name is the honest reconciliation; the report carries
-  // the count the dialog opened with and the selection the core kept.
-  createEffect(() => {
-    const current = view();
-    if (current === null) {
-      return;
-    }
-    if (current.bulk_running) {
-      bulkWasRunning = true;
-      return;
-    }
-    if (bulkWasRunning) {
-      bulkWasRunning = false;
-      bulkOutcome = { failed: current.selection_count, total: bulkBatch() };
-      // `BulkFinished` starts the reload in the same command, so the usual case
-      // is "wait for the answer"; if the answer already landed by the time the
-      // effect runs, the reconciliation below can happen right away.
-      if (current.loading) {
-        return;
-      }
-    }
-    if (bulkOutcome === null) {
-      return;
-    }
-    const page = new Set(
-      current.rows.map((row) => rowName(asRow(row))).filter((name) => name !== ""),
-    );
-    const kept = [...selected()].filter((name) => page.has(name));
-    const report = bulkOutcome;
-    bulkOutcome = null;
-    setSelected(new Set(kept));
-    setBulkReport(report.failed === 0 ? null : { ...report, names: kept });
-  });
-
-  const isSelected = (name: string) => name !== "" && selected().has(name);
+  // `ListView.selected` is the checked set; the core prunes it against the
+  // loaded rows, so the page never reconciles a second copy.
+  const isSelected = (name: string) => name !== "" && selection().has(name);
 
   const toggleRow = (name: string, checked: boolean) => {
     if (name === "") {
       return;
     }
-    setSelected((current) => {
-      const next = new Set(current);
-      if (checked) {
-        next.add(name);
-      } else {
-        next.delete(name);
-      }
-      return next;
-    });
     void send({ SelectRow: { name, selected: checked } });
   };
 
@@ -354,14 +279,11 @@ export default function ListPage() {
   const clearFilters = () => {
     setAdvanced([]);
     setQuick([]);
-    setOnlyLiked(false);
     void send("ClearFiltering");
   };
 
   const toggleOnlyLiked = () => {
-    const next = !onlyLiked();
-    setOnlyLiked(next);
-    void send({ SetOnlyLiked: next });
+    void send({ SetOnlyLiked: !onlyLiked() });
   };
 
   const nextPage = () => {
@@ -418,51 +340,8 @@ export default function ListPage() {
     );
   };
 
-  const printRow = async (name: string): Promise<void> => {
-    const outcome = await printDocument(doctype(), name);
-    if (outcome.ok) {
-      return;
-    }
-    pushToast(
-      "error",
-      outcome.reason === "open"
-        ? tOr("components.print.blocked", "The print view could not be opened")
-        : outcome.message,
-    );
-  };
-
-  const copyLink = async (name: string): Promise<void> => {
-    const copied = await copyDocumentLink(moduleName(), doctype(), name);
-    pushToast(
-      copied ? "success" : "error",
-      copied
-        ? tOr("components.list.row.link_copied", "Link copied")
-        : tOr("components.list.row.copy_failed", "Could not copy the link"),
-    );
-  };
-
-  // ── Saved view ──────────────────────────────────────────────────────────
-  const saveView = (): void => {
-    const current = view();
-    if (current === null) {
-      return;
-    }
-    const key = persistKey() ?? viewKey(moduleName(), doctype(), "list");
-    const declared = allColumns().map((column) => column.fieldname);
-    const visible = current.columns.map((column) => column.fieldname);
-    const allVisible =
-      declared.length > 0 &&
-      visible.length === declared.length &&
-      declared.every((fieldname) => visible.includes(fieldname));
-    saveListView(key, {
-      filters: advanced(),
-      quickFilters: quick(),
-      search: "",
-      orderBy: current.order,
-      visibleColumns: allVisible ? null : visible,
-    });
-    pushToast("success", tOr("components.list.view.saved", "View saved"));
-  };
+  // The view persists on every change (`persist_key` from the core); the Desk
+  // has no separate "save view" button, so neither does this page.
 
   const filtered = () => advanced().length > 0 || quick().length > 0 || onlyLiked();
 
@@ -475,31 +354,61 @@ export default function ListPage() {
     if (bar === null) {
       return;
     }
+    const current = view();
+    const selected = current?.selection_count ?? 0;
     const canNew = canCreate();
+    // The Desk's list bar: the reload/export icons, then one primary that is
+    // "New" when nothing is selected and the selection menu when rows are
+    // checked (`TopBarAction::SelectionMenu`). The page body is left with the
+    // filters and the table; it never grows a second toolbar.
     bar.publish({
       status: null,
       saving: false,
-      primary: canNew
-        ? {
-            label: tOr("views.common.new", "New"),
-            disabled: false,
-            run: () => void navigate(documentPath(moduleName(), doctype(), "new")),
-          }
-        : null,
-      groups: [
+      actions: [
         {
-          items: [
-            {
-              label: tOr("views.common.refresh", "Refresh"),
-              run: () => void send("Reload"),
-            },
-            {
-              label: tOr("common.export", "Export"),
-              run: () => exportRows((view()?.rows ?? []).map(asRow)),
-            },
-          ],
+          icon: "refresh",
+          label: tOr("views.common.reload", "Reload"),
+          run: () => void send("Reload"),
+        },
+        {
+          icon: "download",
+          label: tOr("views.list.export", "Export"),
+          run: () => exportRows((current?.rows ?? []).map(asRow)),
         },
       ],
+      primary: canNew
+        ? selected > 0
+          ? {
+              label:
+                selected === 1
+                  ? tOr("views.list.selection_one", "1 action")
+                  : tOr("views.list.selection_many", "{count} actions", [
+                      ["count", String(selected)],
+                    ]),
+              disabled: false,
+              menu: [
+                {
+                  label: tOr("views.common.delete", "Delete"),
+                  destructive: true,
+                  run: () => {
+                    setBulkBatch(selected);
+                    void send("StartBulk");
+                  },
+                },
+                {
+                  label: tOr("views.list.export_selection", "Export selection"),
+                  run: () => exportRows(selectedRows()),
+                },
+              ],
+            }
+          : {
+              label: tOr("views.common.new", "New"),
+              icon: "plus" as const,
+              disabled: false,
+              run: () => void navigate(documentPath(moduleName(), doctype(), "new")),
+            }
+        : null,
+      groups: [],
     });
   });
   onCleanup(() => bar?.publish(null));
@@ -507,12 +416,21 @@ export default function ListPage() {
   // ── Render ──────────────────────────────────────────────────────────────
   return (
     <Show when={!single()} fallback={<FormPage />}>
-    <section aria-label={meta()?.name ?? doctype()} class="flex min-w-0 flex-col gap-3 p-4">
+    <section
+      aria-label={meta()?.name ?? doctype()}
+      class="mx-auto flex h-full min-h-0 w-full min-w-0 flex-col gap-4 p-4"
+    >
 
       <Show when={missing()}>{(wasm) => <MissingArtifact failure={wasm()} />}</Show>
 
       <Show when={failure()}>
         {(message) => <ErrorBanner message={message()} onRetry={() => void load()} />}
+      </Show>
+
+      {/* The first load has no view yet: the skeleton owns the surface so the
+          page does not jump from blank to a full table. */}
+      <Show when={view() === null && failure() === null && missing() === null}>
+        <ListSkeleton />
       </Show>
 
       <Show when={view()}>
@@ -525,72 +443,63 @@ export default function ListPage() {
               quickFilters={quick()}
               quickFields={quickFields()}
               filterFields={filterFields()}
-              onlyLiked={onlyLiked()}
               onApplyFilters={applyFilters}
               onClearFilters={clearFilters}
               onQuickFilters={applyQuickFilters}
-              onToggleOnlyLiked={toggleOnlyLiked}
               onSort={(field, desc) => void send({ SortBy: { field, desc } })}
               onToggleColumn={(fieldname, visible) =>
                 void send({ ToggleColumn: { fieldname, visible } })
               }
               onResetColumns={() => void send("ResetColumns")}
-              onExportPage={() => exportRows(current().rows.map(asRow))}
-              onExportSelection={() => exportRows(selectedRows())}
-              onReload={() => void send("Reload")}
-              onSaveView={saveView}
-            />
-
-            <SelectionBar
-              count={current().selection_count}
-              running={current().bulk_running}
-              onClear={() => void send("ClearSelection")}
-              onDelete={() => {
-                setBulkReport(null);
-                setBulkBatch(current().selection_count);
-                void send("StartBulk");
-              }}
             />
 
             <Show when={current().bulk_running}>
               <BulkRunningBanner total={bulkBatch()} />
             </Show>
 
-            <Show when={bulkReport()}>
-              {(report) => (
-                <BulkFailureBanner report={report()} onClose={() => setBulkReport(null)} />
-              )}
+            {/* The core projects the failure as a catalogue key; the banner
+                shows that key (translated) instead of guessing a reason. */}
+            <Show when={projection().bulkFailure}>
+              {(message) => <BulkFailureBanner message={message()} />}
             </Show>
 
-            <Show when={current().error}>
+            <Show when={projection().bulkFailure === null ? current().error : null}>
               {(message) => (
                 <ErrorBanner message={message()} onRetry={() => void send("Reload")} />
               )}
             </Show>
 
-            <ListTable
-              view={current()}
-              module={moduleName()}
-              doctype={doctype()}
-              titleField={meta()?.titleField ?? "name"}
-              selected={selected()}
-              engagement={engagement()}
-              likePending={likePending()}
-              filtered={filtered()}
-              canCreate={canCreate()}
-              canPrint={canPrint()}
-              onNearEnd={nextPage}
-              onSort={(field) => void send({ ToggleSort: { field } })}
-              onSelectAll={(checked) => void send({ SelectAllVisible: checked })}
-              onSelectRow={toggleRow}
-              onToggleLike={(name) => void toggleLike(name)}
-              onPrint={(name) => void printRow(name)}
-              onCopyLink={(name) => void copyLink(name)}
-              onOpen={(name) => void navigate(documentPath(moduleName(), doctype(), name))}
-              onCreate={() => void navigate(documentPath(moduleName(), doctype(), "new"))}
-              onClearFilters={clearFilters}
-              onLoadMore={nextPage}
-            />
+            {/* OpenUI mount point (`list.before-table`) exactly where
+                `list_view.rs` puts `SLOT_LIST_BEFORE_TABLE`. No app declares it
+                yet (M7), but the anchor is part of the layout contract: the
+                reference keeps it in the flex column, so the table starts at
+                the same y. */}
+            <div data-slot="list.before-table" aria-hidden="true" />
+
+            <div class="flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card">
+              <ListTable
+                view={current()}
+                module={moduleName()}
+                doctype={doctype()}
+                titleField={meta()?.titleField ?? "name"}
+                selected={selection()}
+                engagement={engagement()}
+                likePending={likePending()}
+                filtered={filtered()}
+                onlyLiked={onlyLiked()}
+                canCreate={canCreate()}
+                onNearEnd={nextPage}
+                onSort={(field) => void send({ ToggleSort: { field } })}
+                onSelectAll={(checked) => void send({ SelectAllVisible: checked })}
+                onSelectRow={toggleRow}
+                onToggleLike={(name) => void toggleLike(name)}
+                onToggleOnlyLiked={toggleOnlyLiked}
+                onOpen={(name) => void navigate(documentPath(moduleName(), doctype(), name))}
+                onCreate={() => void navigate(documentPath(moduleName(), doctype(), "new"))}
+                onClearFilters={clearFilters}
+                onLoadMore={nextPage}
+              />
+            </div>
           </>
         )}
       </Show>

@@ -1,18 +1,23 @@
 /**
- * One kanban column: a drop target, its cards, its count and its "load more".
+ * One kanban column: a drop target, its cards and its count.
  *
  * The count is the number of **loaded** cards, not the server's total for that
- * value (the list endpoint answers per query, not per column). The subtitle on
- * the page shows the query's total, so the two numbers never pretend to be the
- * same thing.
+ * value (the list endpoint answers per query, not per column). The board shows
+ * the query's total and its single "load more" control below the columns, so
+ * the two numbers never pretend to be the same thing.
  */
 
 import { createUniqueId, For, Show } from "solid-js";
 
 import { tOr } from "@/app/text";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { columnLabel, type KanbanColumn as Column, type KanbanGroupSpec } from "@/lib/collection-kanban";
+import {
+  columnLabel,
+  EMPTY_COLUMN,
+  neighbour,
+  type KanbanColumn as Column,
+  type KanbanGroupSpec,
+} from "@/lib/collection-kanban";
 import { displayValue, fieldLabel, type MetaField } from "@/lib/collection-meta";
 import { asRow, type Row } from "@/lib/rows";
 
@@ -24,26 +29,31 @@ export interface KanbanColumnProps {
   titleField: string;
   spec: KanbanGroupSpec;
   column: Column;
-  /** Every column key, for the keyboard move menu. */
+  /** Every column key, in board order, for the card's neighbouring arrows. */
   keys: string[];
   cardFields: MetaField[];
+  /** The card whose move is in flight, and whether any move is in flight. */
   moving: string | null;
+  busy: boolean;
   dragging: string | null;
   over: boolean;
-  hasMore: boolean;
-  loadingMore: boolean;
   onMove: (name: string, target: string) => void;
   onDragStart: (name: string) => void;
   onDragEnd: () => void;
   onDragOver: (key: string | null) => void;
   onDrop: (name: string, target: string) => void;
-  onLoadMore: () => void;
 }
 
 export function KanbanColumn(props: KanbanColumnProps) {
   const headingId = createUniqueId();
-  const targets = () => props.keys.filter((key) => key !== props.column.key);
   const cards = () => props.column.cards.map(asRow);
+  // The arrows walk the declared columns only: the empty column is a drop
+  // target, but the Desk's `neighbour` never makes it the next declared value.
+  // A card already in the empty column keeps an arrow back into the board.
+  const moveKeys = () =>
+    props.column.key === EMPTY_COLUMN
+      ? props.keys
+      : props.keys.filter((key) => key !== EMPTY_COLUMN);
 
   const detailsOf = (row: Row): KanbanCardDetail[] => {
     const details: KanbanCardDetail[] = [];
@@ -65,7 +75,7 @@ export function KanbanColumn(props: KanbanColumnProps) {
 
   return (
     <section
-      class="w-72 shrink-0 snap-start"
+      class="w-72 shrink-0 snap-start sm:w-auto"
       aria-labelledby={headingId}
       aria-dropeffect={props.spec.movable ? "move" : "none"}
       data-column={props.column.key}
@@ -130,9 +140,11 @@ export function KanbanColumn(props: KanbanColumnProps) {
                     title={displayValue(row[props.titleField]).trim() || name()}
                     creation={displayValue(row["creation"]).slice(0, 10)}
                     details={detailsOf(row)}
-                    targets={targets()}
+                    prev={neighbour(props.column.key, moveKeys(), false)}
+                    next={neighbour(props.column.key, moveKeys(), true)}
                     movable={props.spec.movable}
                     moving={props.moving === name()}
+                    busy={props.busy}
                     grabbed={props.dragging === name()}
                     onDragStart={props.onDragStart}
                     onDragEnd={props.onDragEnd}
@@ -148,26 +160,6 @@ export function KanbanColumn(props: KanbanColumnProps) {
             </li>
           </Show>
         </ul>
-
-        <div class="flex flex-wrap items-center justify-end gap-2 border-t border-border px-3 py-2">
-          <Show when={props.hasMore}>
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={props.loadingMore}
-              onClick={() => props.onLoadMore()}
-            >
-              {props.loadingMore ? `${tOr("common.loading", "Loading…")}` : "Load more"}
-            </Button>
-          </Show>
-          <Show when={!props.hasMore && props.column.cards.length > 0}>
-            <span class="text-xs text-muted-foreground">
-              {tOr("views.common.documents", "{count} documents", [
-                ["count", String(props.column.cards.length)],
-              ])}
-            </span>
-          </Show>
-        </div>
       </div>
     </section>
   );

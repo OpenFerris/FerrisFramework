@@ -90,7 +90,7 @@ FerrisCore by relative path**.
 
 | Crate | Responsibility |
 |---|---|
-| `ferris-web` | The Desk application: routes, state, `DocStore` facade, entry points, CSS. |
+| `ferris-web` | **Reference** Leptos Desk (routes, state, `DocStore`, CSS). Retired from serving by ADR 0003; it stays in the tree until the Solid parity is signed off and receives no new UI. |
 | `ferris-desk-core` | Pure Desk state machine: metadata rules, form/list reducers and effects. No UI, no I/O, no runtime (ADR 0002). |
 | `ferris-desk-ports` | Infrastructure traits the Desk adapters implement: HTTP, local store, realtime, clock, messages. |
 | `ferris-website` | CMS/public-site surface: `Website` DocTypes, its workspace, Markdown and page rendering. No Leptos, so the server serves the public site without the Desk UI. |
@@ -103,11 +103,32 @@ FerrisCore by relative path**.
 | `ferris-report` | Report vertical (routed module). |
 | `ferris-integrations` | OAuth/Google/LDAP/webhook DocTypes and runtime adapters. |
 | `ferris-wasm` | Native wasmtime **host** + `wit/ferris.wit` component contract. |
-| `ferris-server` | axum router, server roles, module composition root, feature gate. |
+| `ferris-server` | axum router, server roles, module composition root, feature gate. The `web` role serves the Solid Desk SPA (static files) and the CMS. |
 | `ferris-cli` | `ferris init/new/dev/serve/run/build/app/migrate/generate/deploy/tenant/shell/benchmark/info/doctor/config/role-permissions`, with the available commands selected by the working directory (bench root, site, app or none). |
 
 Workspace: `resolver = "2"`, edition 2024, version **0.4.0**, Rust **1.98.1**,
 MIT.
+
+### The Desk is the Solid SPA
+
+The product Desk is `ferris-desk-web/` (SolidJS + Vite, CSR) over
+`ferris-desk-core` (pure Rust, compiled to wasm by feature). The server does
+**not** server-render it: the `web` role serves the built bundle and one
+`index.html`, and the browser resolves the route and calls `/api`.
+
+- Build: `cd ferris-desk-web && npm ci && npm run build` (or `sh ./build`, which
+  builds the SPA and the `ferris` binary). Output: `dist/` with `index.html`,
+  hashed `assets/` and `pkg/*.wasm`.
+- Serve: the bundle is resolved from `FERRIS_DESK_DIR`, then `./desk`, then the
+  workspace `ferris-desk-web/dist` (compile-time sibling). A deployment ships
+  `desk/index.html` beside the binary or sets the variable.
+- Routes: `/` and the client prefixes (`/desk`, `/login`, `/settings`, `/report`,
+  `/kanban`, `/calendar`, `/tree`, `/gantt`, …) answer `index.html`. Stored
+  `Web Page`/`Web Form` rows win over the shell; a missing asset is a **404**,
+  never the HTML shell.
+- `ferris-web` remains as the reference implementation for the parity audit
+  (`ferris-desk-web/scripts/parity-audit.mjs`, ADR 0003) and is not linked by
+  `ferris-server`/`ferris-cli`.
 
 ### Document storage is columnar
 
@@ -162,12 +183,12 @@ native-only imports so `unused_crate_dependencies` stays honest.
 ### Compile-time features and the boot matrix
 
 `ferris-server` and `ferris-cli` expose one Cargo feature per subsystem, with
-the **same names and default set**: `api` (base, always on), `web` (the Leptos
-Desk), `cms` (the public-site/CMS surface, which `web` implies), `realtime`,
+the **same names and default set**: `api` (base, always on), `web` (the Solid
+Desk SPA, which implies `cms`), `cms` (the public-site/CMS surface), `realtime`,
 `jobs`, `scheduler`, `email`, `files`, `print`, `report`, `integrations`, `wasm`,
 plus `full` as a convenience alias. `--no-default-features --features api,cms`
-serves the website without Leptos; `--no-default-features --features api,web` is
-the minimal Desk server.
+serves the public website alone; `--no-default-features --features api,web` is
+the minimal Desk server (API + CMS + SPA terminal).
 
 - A feature is compile-time. `false` removes a role/route that was compiled in
   (`ferris-server::server::gate_roles`); `true` never adds a subsystem that was
@@ -247,17 +268,31 @@ the API routes inside the shared layers.
 
 ---
 
-## 3. Frontend rules (Desk / Leptos)
+## 3. Frontend rules (Solid Desk)
 
-> **Migración en curso (ADR 0002).** El Desk se está extrayendo a FerrisDesk
-> (SolidJS CSR + núcleo Rust en wasm). Las reglas de esta sección aplican al
-> `ferris-web` que sigue en el árbol hasta que se retire; **no** se añade UI
-> nueva aquí. El núcleo puro vive en `ferris-desk-core` y no puede depender de
-> Leptos, `web-sys`, `tokio` ni `reqwest` (lo prueba
+> **Migración ejecutada en el servidor (ADR 0002/0003).** `ferris serve` sirve el
+> Desk Solid (`ferris-desk-web/dist`); el Desk Leptos no se renderiza ni se
+> enlaza. `ferris-web` queda como referencia congelada para la auditoría de
+> paridad y **no** recibe UI nueva. El núcleo puro vive en `ferris-desk-core` y
+> no puede depender de Leptos, `web-sys`, `tokio` ni `reqwest` (lo prueba
 > `ferris-desk-core/tests/architecture.rs`).
 
-Applies to `ferris-web` here and to `ferris-web-ui` / `ferris-web-shared` in
-Core.
+Rules for the product UI (`ferris-desk-web`):
+
+- **One `fetch`**: `ferris-desk-web/src/lib/effects.ts` (plus the shell's
+  session/catalogue bootstrap). A component dispatches a command/effect; it
+  never calls the network directly.
+- **Types from `bindings/`**, generated by `ts-rs`; the server contract comes
+  from OpenAPI. Do not hand-write a DTO that a generated one covers.
+- **Tokens, not colours**: `src/styles/tokens.css` + the `.ferris-*` catalogue
+  ported from `ferris-web/style/components.css`; no literal colour, no `dark:`.
+- **No rules in the UI**: validation, permissions and `depends_on` evaluation
+  live in `ferris-desk-core` or the server; the UI paints `ViewState`.
+- **Unmigrated views are declared**, never filled with fake data or a silent
+  404.
+
+The Leptos rules below apply only to the reference `ferris-web` and to
+`ferris-web-ui` / `ferris-web-shared` in Core; do not extend them.
 
 - **Dependency direction**: `ferris-web → ferris-web-ui → ferris-web-shared`.
   Never invert it.
@@ -307,14 +342,15 @@ All commands run inside the dev container via `dx '…'`.
 | Typecheck | `cargo check --all-targets` | always |
 | Heavy crates | `cargo check-cli` | if you touched `ferris-cli`, `ferris-server` or `ferris-wasm` |
 | Feature matrix | `cargo check -p ferris-cli --no-default-features --features api` and `--features full` | if you touched `features.rs` or a `[features]` table |
-| Hydrate | `cargo check -p ferris-web --features hydrate --target wasm32-unknown-unknown` | if you touched browser Desk code |
-| SSR binary | `cargo check -p ferris-web --bin ferris-web-ssr --features ssr,wasm-runtime` | if you touched the SSR bridge or a `ferris-wasm` type it matches on |
-| SSR | `cargo check -p ferris-web --features ssr` | if you touched SSR/engine bridge paths |
+| Desk SPA | `cd ferris-desk-web && npm run typecheck && npm test && npm run build` | if you touched the product UI |
+| Desk parity | `node ferris-desk-web/scripts/parity-audit.mjs` | if classes, tokens, routes or the reference catalogue changed |
+| Hydrate (reference) | `cargo check -p ferris-web --features hydrate --target wasm32-unknown-unknown` | only if you touched the reference Leptos Desk |
+| SSR (reference) | `cargo check -p ferris-web --features ssr` / `--bin ferris-web-ssr --features ssr,wasm-runtime` | only if you touched the reference Leptos Desk |
 | Tests | `cargo test --workspace -j 2 -- --test-threads=1` (add `--lib` for a fast loop) | always |
 | Version guard | `cargo test -p ferris-wasm --test wit_version` | always, and on every release |
 | Module contract | `cargo test -p ferris-api --test architecture` (Core) and `cargo test -p ferris-server --lib router::tests::modules` | if you touched the module seam |
 | Vertical HTTP | `cargo test -p ferris-print --features http` and `-p ferris-report --features http` | if you touched a vertical adapter |
-| Style | `cd ferris-web && node_modules/.bin/tailwindcss -i style/tailwind.css -o style/desk.css --minify` | if classes or `tailwind.css` changed |
+| Style (reference) | `cd ferris-web && node_modules/.bin/tailwindcss -i style/tailwind.css -o style/desk.css --minify` | if the reference Leptos CSS changed |
 | Diff review | `git diff` | always |
 
 Notes:

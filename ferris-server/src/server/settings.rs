@@ -43,10 +43,6 @@ pub struct ServerSettings {
     /// Shared database pool to reuse across the API and dev plugins. When unset
     /// the server opens its own pool from `database`.
     pub pool: Option<Db>,
-    /// Dev mode: serve `/static/desk.css` live from this generated file instead
-    /// of the stylesheet compiled into the binary. Lets theme/CSS edits apply
-    /// on refresh without a server restart.
-    pub desk_css_dev: Option<std::path::PathBuf>,
     /// Dev mode: enables affordances that are only correct while the desk is
     /// rebuilt in place. Set by `ferris dev`, never by `ferris serve`.
     ///
@@ -99,7 +95,6 @@ impl ServerSettings {
             #[cfg(feature = "wasm")]
             plugins: None,
             pool: None,
-            desk_css_dev: None,
             dev: false,
             policy_path: None,
             revocation: None,

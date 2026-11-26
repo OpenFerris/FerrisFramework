@@ -23,6 +23,11 @@ function clamp(value: number, low: number, high: number): number {
   return Math.min(Math.max(Math.trunc(value), low), high);
 }
 
+/** Lexicographic comparison by code point, matching Rust's `String` order. */
+function compareText(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 /** The fallback footprint for a widget kind: stat 3, table 12, else 6. */
 export function gridSizeForKind(kind: string): GridSize {
   const span = kind === "stat" ? 3 : kind === "table" ? COLUMN : COLUMN / 2;
@@ -63,13 +68,20 @@ export function resolveRefIn(
   return def === undefined ? null : { owner, def };
 }
 
-function sizingOf(apps: AppUi[], owner: string, reference: string): Sizing {
+/**
+ * The effective sizing of one reference against the catalog: the definition's
+ * declared `size`/`min`, else the kind default, clamped exactly like
+ * `contract::layout::GridSize::resolve`.
+ */
+export function sizingFor(apps: AppUi[], owner: string, reference: string): Sizing {
   const resolved = resolveRefIn(apps, owner, reference);
   if (resolved === null) {
     return resolveSizing("");
   }
   return resolveSizing(resolved.def.type, resolved.def.size, resolved.def.min);
 }
+
+const sizingOf = sizingFor;
 
 export function sizingMap(
   apps: AppUi[],
@@ -275,11 +287,9 @@ export function catalogByCategory(apps: AppUi[]): CatalogGroup[] {
     }
   }
   const byOwnerAndName = (a: CatalogEntry, b: CatalogEntry): number =>
-    a.owner === b.owner
-      ? a.def.name.localeCompare(b.def.name)
-      : a.owner.localeCompare(b.owner);
+    compareText(a.owner, b.owner) || compareText(a.def.name, b.def.name);
   const groups = [...named.entries()]
-    .sort(([a], [b]) => a.localeCompare(b))
+    .sort(([a], [b]) => compareText(a, b))
     .map(([key, entries]) => ({ key, entries: entries.sort(byOwnerAndName) }));
   if (untagged.length > 0) {
     groups.push({ key: UNGROUPED, entries: untagged.sort(byOwnerAndName) });

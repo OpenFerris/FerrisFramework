@@ -18,9 +18,7 @@ pub(crate) mod db_map;
 pub mod deploy;
 #[cfg(feature = "wasm")]
 pub mod dev;
-pub mod dev_css;
 #[cfg(feature = "wasm")]
-pub mod dev_frontend;
 pub mod doctor;
 pub mod generate;
 pub mod info;
@@ -50,7 +48,7 @@ pub enum Commands {
     /// Create a new Ferris app (or a standalone project with `--standalone`)
     New(NewArgs),
 
-    /// Start the development server (API + web + realtime)
+    /// Start the development server (API + Desk SPA + realtime)
     #[cfg(feature = "wasm")]
     Dev(DevArgs),
 
@@ -100,6 +98,7 @@ pub enum Commands {
     Info,
 
     /// Check project health
+    #[cfg(feature = "wasm")]
     Doctor,
 
     /// Manage configuration
@@ -157,33 +156,10 @@ pub struct DevArgs {
     #[arg(long)]
     pub open: bool,
 
-    /// Hot-reload scope
-    #[arg(long, value_enum, default_value = "app", value_name = "MODE")]
-    pub hot_reload: HotReloadMode,
-
     /// Serve a site from `sites/<name>/`: its database, files root, Redis,
     /// enabled apps and plugin instances. One process per site.
     #[arg(long, value_name = "NAME")]
     pub site: Option<String>,
-}
-
-/// How much of the stack `ferris dev` watches and reloads.
-#[derive(clap::ValueEnum, Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum HotReloadMode {
-    /// Rebuild + swap the app WASM plugin when its sources change (default).
-    #[default]
-    App,
-    /// Hot-reload the desk frontend (`ferris-web`): Tailwind CSS is rebuilt
-    /// and served live, the hydrate WASM bundle is regenerated and, because
-    /// SSR runs inside the server process, the dev server itself is
-    /// recompiled and restarted — like `cargo leptos watch` with SSR. The app
-    /// plugin is still loaded once so the Desk shows its modules.
-    #[value(name = "front", alias = "frontend")]
-    Front,
-    /// Hot-reload the desk frontend AND the app at the same time: the app
-    /// WASM plugin is rebuilt and swapped into the running dev server when
-    /// its sources change, in addition to the full frontend pipeline.
-    Both,
 }
 
 #[derive(Parser)]
@@ -200,7 +176,7 @@ pub struct ServeArgs {
     #[arg(long)]
     pub api: bool,
 
-    /// Serve the desk web UI
+    /// Serve the Solid Desk SPA (static; no server-side render)
     #[arg(long)]
     pub web: bool,
 

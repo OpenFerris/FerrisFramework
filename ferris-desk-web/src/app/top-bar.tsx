@@ -12,7 +12,8 @@
 import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { A, useLocation } from "@solidjs/router";
 
-import { useFormBar } from "@/components/form/form-bar";
+import { useFormBar, type FormBarMenuItem } from "@/components/form/form-bar";
+import { ListIcon } from "@/components/list/icons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -69,6 +70,34 @@ export function TopBar(props: TopBarProps) {
     }
     return crumbs[crumbs.length - 1]?.label ?? "";
   };
+  const currentIndex = (): number => {
+    for (let index = props.crumbs.length - 1; index >= 0; index -= 1) {
+      if (props.crumbs[index]?.current === true) {
+        return index;
+      }
+    }
+    return props.crumbs.length - 1;
+  };
+  // The phone trail: the nearest ancestor with a real page is the way back, and
+  // the immediate parent (the DocType list of a form) names the document's
+  // home above its own id — `desk/top_bar` in the Leptos `TopBar`.
+  const backCrumb = (): Crumb | null => {
+    for (let index = currentIndex() - 1; index >= 0; index -= 1) {
+      const crumb = props.crumbs[index];
+      if (crumb?.href !== undefined) {
+        return crumb;
+      }
+    }
+    return null;
+  };
+  const parentCrumb = (): Crumb | null => {
+    const index = currentIndex();
+    if (index < 2) {
+      return null;
+    }
+    const previous = props.crumbs[index - 1];
+    return previous?.href !== undefined ? previous : null;
+  };
 
   return (
     <header class="ferris-topbar sticky top-0 z-30 border-b border-topbar-border bg-topbar text-topbar-foreground">
@@ -95,9 +124,31 @@ export function TopBar(props: TopBarProps) {
             </A>
           </Show>
           <Show when={!isDeskHome() && props.crumbs.length > 0}>
-            <span class="min-w-0 truncate pl-1 text-sm font-medium md:hidden">
-              {currentCrumb()}
-            </span>
+            <div class="flex min-w-0 flex-1 items-center gap-1.5 md:hidden">
+              <Show when={backCrumb()}>
+                {(crumb) => (
+                  <A
+                    href={crumb().href ?? "/"}
+                    class="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    aria-label={st("common.back")}
+                  >
+                    <Icon name="chevron-left" class="size-4" />
+                  </A>
+                )}
+              </Show>
+              <span class="flex min-w-0 flex-1 flex-col justify-center leading-tight">
+                <Show when={parentCrumb()}>
+                  {(parent) => (
+                    <span class="truncate text-xs text-muted-foreground">
+                      {parent().label}
+                    </span>
+                  )}
+                </Show>
+                <span class="truncate text-sm font-medium text-foreground">
+                  {currentCrumb()}
+                </span>
+              </span>
+            </div>
           </Show>
           <Show when={!isDeskHome() && props.crumbs.length > 0}>
             <nav
@@ -138,14 +189,17 @@ export function TopBar(props: TopBarProps) {
           </Show>
           <Show when={form()}>
             {(state) => (
-              <span class="flex shrink-0 items-center gap-2 pl-1" aria-live="polite">
+              <span
+                class="hidden shrink-0 items-center gap-2 pl-1 md:flex"
+                aria-live="polite"
+              >
                 <Show when={state().status}>
                   {(status) => (
                     <Badge variant={status().variant}>{status().label}</Badge>
                   )}
                 </Show>
                 <Show when={state().saving}>
-                  <Badge variant="secondary">Saving…</Badge>
+                  <Badge variant="secondary">{st("desk.topbar.saving")}</Badge>
                 </Show>
               </span>
             )}
@@ -198,12 +252,12 @@ export function TopBar(props: TopBarProps) {
               >
                 <Icon name="bell" class="size-5" />
                 <Show when={props.unread > 0}>
+                  {/* The dot the rail and the bottom bar draw; the count stays in
+                      the button's aria-label for anyone who cannot see it. */}
                   <span
-                    class="absolute right-1.5 top-1.5 min-w-4 rounded-full bg-primary px-1 text-center text-[10px] font-semibold leading-4 text-primary-foreground"
+                    class="absolute right-2 top-2 size-2 rounded-full bg-primary"
                     aria-hidden="true"
-                  >
-                    {props.unread > 99 ? "99+" : props.unread}
-                  </span>
+                  />
                 </Show>
               </button>
 
@@ -219,50 +273,102 @@ export function TopBar(props: TopBarProps) {
         >
           {(state) => (
             <div class="flex min-w-0 items-center gap-1.5">
+              {/* The route's own icon actions (a list's reload/export), in the
+                  place the Desk paints them: between the breadcrumbs and the
+                  primary action, never a second toolbar inside the page. */}
+              <For each={state().actions ?? []}>
+                {(action) => (
+                  <Button
+                    variant="outline"
+                    size="icon-sm"
+                    aria-label={action.label}
+                    title={action.label}
+                    onClick={() => action.run()}
+                  >
+                    <ListIcon name={action.icon} class="size-4" />
+                  </Button>
+                )}
+              </For>
+
               <Show when={state().primary}>
                 {(primary) => (
-                  <Button
-                    variant="default"
-                    size="sm"
-                    disabled={primary().disabled}
-                    onClick={() => primary().run()}
+                  <Show
+                    when={primary().menu}
+                    fallback={
+                      <Button
+                        variant="default"
+                        size="sm"
+                        disabled={primary().disabled}
+                        onClick={() => primary().run?.()}
+                      >
+                        <Show when={primary().icon}>
+                          {(icon) => <ListIcon name={icon()} class="size-4" />}
+                        </Show>
+                        {primary().label}
+                      </Button>
+                    }
                   >
-                    {primary().label}
-                  </Button>
+                    {(menu) => (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger
+                          disabled={primary().disabled}
+                          class="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 max-md:h-10"
+                        >
+                          {primary().label}
+                          <Icon name="chevron-down" class="size-3.5" />
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                          <For each={menu()}>
+                            {(item: FormBarMenuItem) => (
+                              <DropdownMenuItem
+                                disabled={item.disabled}
+                                class={item.destructive ? "text-destructive" : undefined}
+                                onSelect={() => item.run()}
+                              >
+                                {item.label}
+                              </DropdownMenuItem>
+                            )}
+                          </For>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    )}
+                  </Show>
                 )}
               </Show>
 
-              <DropdownMenu>
-                <DropdownMenuTrigger
-                  class="h-8 w-8 shrink-0 px-0"
-                  aria-label="More actions"
-                  title="More actions"
-                >
-                  <span aria-hidden="true">⋯</span>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  <For each={state().groups}>
-                    {(group, groupIndex) => (
-                      <>
-                        <Show when={groupIndex() > 0}>
-                          <DropdownMenuSeparator />
-                        </Show>
-                        <For each={group.items}>
-                          {(item) => (
-                            <DropdownMenuItem
-                              disabled={item.disabled}
-                              class={item.destructive ? "text-destructive" : undefined}
-                              onSelect={() => item.run()}
-                            >
-                              {item.label}
-                            </DropdownMenuItem>
-                          )}
-                        </For>
-                      </>
-                    )}
-                  </For>
-                </DropdownMenuContent>
-              </DropdownMenu>
+              <Show when={state().groups.length > 0}>
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    class="h-8 w-8 shrink-0 px-0"
+                    aria-label={st("desk.topbar.more_actions")}
+                    title={st("desk.topbar.more_actions")}
+                  >
+                    <span aria-hidden="true">⋯</span>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <For each={state().groups}>
+                      {(group, groupIndex) => (
+                        <>
+                          <Show when={groupIndex() > 0}>
+                            <DropdownMenuSeparator />
+                          </Show>
+                          <For each={group.items}>
+                            {(item) => (
+                              <DropdownMenuItem
+                                disabled={item.disabled}
+                                class={item.destructive ? "text-destructive" : undefined}
+                                onSelect={() => item.run()}
+                              >
+                                {item.label}
+                              </DropdownMenuItem>
+                            )}
+                          </For>
+                        </>
+                      )}
+                    </For>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </Show>
             </div>
           )}
         </Show>
@@ -274,11 +380,15 @@ export function TopBar(props: TopBarProps) {
 export interface UserMenuProps {
   user: WebUser;
   workspaces: Workspace[];
-  onOpenTheme: () => void;
+  /** Only the desk-home menu offers the theme dialog; the rail reaches it
+   * through the workspace dropdown, like the Leptos `UserMenu`. */
+  onOpenTheme?: () => void;
   /** Where the menu opens; the sidebar footer opens upward/rightward. */
   placement?: "down" | "up" | "right";
   /** Draw the name and email beside the avatar (the expanded sidebar card). */
   identity?: boolean;
+  /** The collapsed rail's square tile instead of the top bar's round avatar. */
+  rail?: boolean;
 }
 
 export function UserMenu(props: UserMenuProps) {
@@ -337,7 +447,9 @@ export function UserMenu(props: UserMenuProps) {
         type="button"
         class="flex items-center rounded-lg transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
         classList={{
-          "size-9 justify-center rounded-full": props.identity !== true,
+          "size-9 justify-center rounded-full":
+            props.identity !== true && props.rail !== true,
+          "mx-auto h-10 w-10 justify-center": props.rail === true,
           "w-full gap-3 p-2 text-left": props.identity === true,
         }}
         title={props.user.full_name}
@@ -383,18 +495,20 @@ export function UserMenu(props: UserMenuProps) {
           >
             {st("nav.settings")}
           </A>
-          <button
-            type="button"
-            role="menuitem"
-            class="flex w-full items-center gap-2 px-4 py-2 text-left text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-            onClick={() => {
-              close();
-              props.onOpenTheme();
-            }}
-          >
-            <Icon name="palette" class="size-4" />
-            {st("desk.theme.change")}
-          </button>
+          <Show when={props.onOpenTheme !== undefined}>
+            <button
+              type="button"
+              role="menuitem"
+              class="flex w-full items-center gap-2 px-4 py-2 text-left text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              onClick={() => {
+                close();
+                props.onOpenTheme?.();
+              }}
+            >
+              <Icon name="palette" class="size-4" />
+              {st("desk.theme.change")}
+            </button>
+          </Show>
           <LanguagePicker />
           <div class="my-1 border-t border-border" />
           <button

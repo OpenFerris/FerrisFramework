@@ -36,7 +36,7 @@ pub mod rules;
 pub mod wire;
 
 pub use effect::{Effect, Intent, Level, MessageKey, WriteVerb};
-pub use form::{FormCommand, FormMode, FormState, FormView};
+pub use form::{FormCommand, FormMode, FormNeighbours, FormState, FormView};
 pub use list::{ListCommand, ListState, ListView};
 pub use model::{FieldError, FieldState, FieldValue};
 pub use wire::{ApiRequest, ApiResponse};

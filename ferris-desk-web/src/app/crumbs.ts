@@ -55,7 +55,7 @@ function settingsSection(segment: string): string {
     case "permissions":
       return st("desk.breadcrumb.permissions");
     case "doctypes":
-      return tOrFallback("desk.breadcrumb.doctypes", "DocTypes");
+      return st("desk.breadcrumb.doctypes");
     case "security":
       return st("desk.breadcrumb.security");
     case "about":
@@ -65,11 +65,6 @@ function settingsSection(segment: string): string {
     default:
       return segment;
   }
-}
-
-function tOrFallback(key: string, fallback: string): string {
-  const value = st(key);
-  return value === key ? fallback : value;
 }
 
 /** The trail for `pathname`, in reading order. Empty when the page has none. */

@@ -2,6 +2,7 @@
 import type { FieldState } from "./FieldState";
 import type { FormActions } from "./FormActions";
 import type { FormMode } from "./FormMode";
+import type { FormNeighbours } from "./FormNeighbours";
 import type { FormSection } from "./FormSection";
 import type { MessageKey } from "./MessageKey";
 
@@ -17,8 +18,24 @@ export type FormView = { mode: FormMode, doctype: string,
 /**
  * The stored document's name, or the doctype's name while it has none.
  */
-title: string, name: string, docstatus: number, is_new: boolean, is_single: boolean, fields: Array<FieldState>, 
+title: string, name: string, docstatus: number, is_new: boolean, is_single: boolean, 
+/**
+ * The list neighbours of the open document; `None` until they are loaded.
+ */
+neighbors: FormNeighbours | null, 
+/**
+ * The current user liked the open document.
+ */
+liked: boolean, 
+/**
+ * How many users liked it.
+ */
+like_count: number, fields: Array<FieldState>, 
 /**
  * `(tab value, human label)`, empty tab value = "General".
  */
-tabs: Array<[string, string]>, default_tab: string, sections: Array<FormSection>, dirty: boolean, loading: boolean, saving: boolean, error: MessageKey | null, error_detail: string | null, notice: MessageKey | null, actions: FormActions, };
+tabs: Array<[string, string]>, default_tab: string, sections: Array<FormSection>, dirty: boolean, loading: boolean, saving: boolean, error: MessageKey | null, error_detail: string | null, notice: MessageKey | null, 
+/**
+ * The metadata allows printing this doctype.
+ */
+allow_print: boolean, actions: FormActions, };

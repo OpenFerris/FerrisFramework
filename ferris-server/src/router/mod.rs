@@ -6,11 +6,10 @@
 //! hook is `realtime`. `auth_layers`, `cors`, `fallback`, `modules`, `notifier`,
 //! `oauth`, `security` and `state` are part of the API base and always compile.
 
-#[cfg(feature = "web")]
-mod assets;
 mod auth_layers;
 mod build;
 mod cors;
+mod desk;
 mod fallback;
 mod i18n;
 #[cfg(feature = "wasm")]
@@ -37,8 +36,6 @@ mod state;
 #[cfg(feature = "api")]
 mod system;
 #[cfg(feature = "web")]
-mod web_auth;
-
 #[cfg(test)]
 mod tests;
 
@@ -46,5 +43,3 @@ pub use build::build_router;
 #[cfg(feature = "wasm")]
 pub use plugin_routes::{DeclaredRouteState, RouteMode, declared_route_router};
 pub use state::AppState;
-#[cfg(feature = "web")]
-pub use state::{LeptosConfig, LeptosState};

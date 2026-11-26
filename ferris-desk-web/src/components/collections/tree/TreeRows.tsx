@@ -9,7 +9,8 @@
  * The toggle is a real `<button>` with `aria-expanded` and a label that names
  * the document. The row's document is a link to its form, the document name is
  * shown next to its label, and "add child" points at the new-document form with
- * the parent field in the query. No new CSS: the chrome reuses the catalog
+ * the parent field in the query. `FormPage` owns whether it seeds that field
+ * (today it only reads `?restore`). No new CSS: the chrome reuses the catalog
  * primitives and semantic tokens.
  */
 

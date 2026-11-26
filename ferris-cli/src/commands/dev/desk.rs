@@ -1,0 +1,103 @@
+//! The Solid Desk bundle `ferris dev` serves.
+//!
+//! The Desk is a static Vite build (`ferris-desk-web/dist`). In development the
+//! binary built from this checkout finds that directory through the same
+//! compile-time fallback the server uses, so the only work here is to make sure
+//! it exists: build it once with npm when it is missing. A frontend developer
+//! who wants hot reload runs `npm run dev` in `ferris-desk-web` (Vite proxies
+//! `/api` to this server, `FERRIS_API` overrides the target) and opens its URL;
+//! this command stays a single server process.
+
+use anyhow::{Context, Result, bail};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use tracing::{info, warn};
+
+/// Environment override for the bundle directory (same variable the server
+/// reads at boot).
+const DESK_DIR_ENV: &str = "FERRIS_DESK_DIR";
+
+/// Resolve the bundle, building it with npm when this checkout has no `dist`.
+///
+/// A production deployment does not run this (only `ferris dev` does): it ships
+/// `desk/index.html` beside the binary or sets `FERRIS_DESK_DIR`.
+pub(super) fn ensure_desk_bundle() -> Result<PathBuf> {
+    if let Some(dir) = std::env::var_os(DESK_DIR_ENV) {
+        let dir = PathBuf::from(dir);
+        if dir.join("index.html").is_file() {
+            return Ok(dir);
+        }
+        bail!(
+            "{} points at {}, which has no index.html; build the Desk \
+             (`npm ci && npm run build` in ferris-desk-web) or unset it",
+            DESK_DIR_ENV,
+            dir.display()
+        );
+    }
+
+    let web = framework_desk();
+    for candidate in [PathBuf::from("desk"), web.join("dist")] {
+        if candidate.join("index.html").is_file() {
+            info!(dir = %candidate.display(), "Desk bundle");
+            return Ok(candidate);
+        }
+    }
+
+    let Some(web) = web.is_dir().then_some(web) else {
+        bail!(
+            "no Desk bundle found (looked for ./desk and the workspace \
+             ferris-desk-web/dist); set FERRIS_DESK_DIR to a built bundle"
+        );
+    };
+    build_with_npm(&web)?;
+    let dist = web.join("dist");
+    if !dist.join("index.html").is_file() {
+        bail!(
+            "the Desk build finished but {}/index.html is missing",
+            dist.display()
+        );
+    }
+    info!(dir = %dist.display(), "Desk bundle built");
+    Ok(dist)
+}
+
+/// The workspace's Solid Desk package, from this binary's compile-time root.
+fn framework_desk() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).parent().map_or_else(
+        || PathBuf::from("ferris-desk-web"),
+        |root| root.join("ferris-desk-web"),
+    )
+}
+
+/// `npm ci` once, then `npm run build`.
+fn build_with_npm(web: &Path) -> Result<()> {
+    if Command::new("npm").arg("--version").output().is_err() {
+        bail!(
+            "the Desk bundle is missing and npm is not installed; build \
+             {}/dist elsewhere or set FERRIS_DESK_DIR",
+            web.display()
+        );
+    }
+    if !web.join("node_modules").is_dir() {
+        info!(dir = %web.display(), "installing the Desk dependencies (npm ci)");
+        let status = Command::new("npm")
+            .args(["ci", "--no-audit", "--no-fund"])
+            .current_dir(web)
+            .status()
+            .with_context(|| format!("running npm ci in {}", web.display()))?;
+        if !status.success() {
+            bail!("npm ci failed in {}", web.display());
+        }
+    }
+    info!(dir = %web.display(), "building the Desk (npm run build)");
+    let status = Command::new("npm")
+        .args(["run", "build"])
+        .current_dir(web)
+        .status()
+        .with_context(|| format!("running npm run build in {}", web.display()))?;
+    if !status.success() {
+        warn!(dir = %web.display(), "npm run build failed");
+        bail!("the Desk build failed");
+    }
+    Ok(())
+}

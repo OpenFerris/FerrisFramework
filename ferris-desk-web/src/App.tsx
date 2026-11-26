@@ -25,7 +25,15 @@
  */
 
 import { Route, Router, useLocation, useParams } from "@solidjs/router";
-import { createMemo, For, Match, Switch, type JSX } from "solid-js";
+import {
+  createMemo,
+  For,
+  lazy,
+  Match,
+  Suspense,
+  Switch,
+  type JSX,
+} from "solid-js";
 
 import DocumentRoute from "@/app/document-route";
 import { SessionProvider } from "@/app/session";
@@ -33,18 +41,24 @@ import { AppFrame } from "@/app/shell";
 import { ThemeProvider } from "@/app/theme";
 import { resolveDocSegment } from "@/app/routing";
 import { dismissToast, toasts } from "@/lib/effects";
-import CalendarPage from "@/pages/CalendarPage";
-import DashboardPage from "@/pages/DashboardPage";
-import DesktopPage from "@/pages/DesktopPage";
-import FormPage from "@/pages/FormPage";
-import GanttPage from "@/pages/GanttPage";
-import KanbanPage from "@/pages/KanbanPage";
-import ListPage from "@/pages/ListPage";
+import { st } from "@/app/text";
+
+// One chunk per screen: the first paint only downloads the shell and the
+// route the user opened. `LoginPage` stays eager — it is the anonymous entry
+// point, and a second round trip before the form would only delay sign-in.
 import LoginPage from "@/pages/LoginPage";
-import Placeholder from "@/pages/Placeholder";
-import ReportPage from "@/pages/ReportPage";
-import SettingsPage from "@/pages/SettingsPage";
-import TreePage from "@/pages/TreePage";
+
+const CalendarPage = lazy(() => import("@/pages/CalendarPage"));
+const DashboardPage = lazy(() => import("@/pages/DashboardPage"));
+const DesktopPage = lazy(() => import("@/pages/DesktopPage"));
+const FormPage = lazy(() => import("@/pages/FormPage"));
+const GanttPage = lazy(() => import("@/pages/GanttPage"));
+const KanbanPage = lazy(() => import("@/pages/KanbanPage"));
+const ListPage = lazy(() => import("@/pages/ListPage"));
+const Placeholder = lazy(() => import("@/pages/Placeholder"));
+const ReportPage = lazy(() => import("@/pages/ReportPage"));
+const SettingsPage = lazy(() => import("@/pages/SettingsPage"));
+const TreePage = lazy(() => import("@/pages/TreePage"));
 
 function Toaster() {
   return (
@@ -61,7 +75,7 @@ function Toaster() {
             <button
               type="button"
               class="ferris-toast__close"
-              aria-label="Dismiss notification"
+              aria-label={st("common.close")}
               onClick={() => dismissToast(toast.id)}
             >
               ×
@@ -77,7 +91,19 @@ function Root(props: { children?: JSX.Element }) {
   return (
     <SessionProvider>
       <ThemeProvider>
-        <AppFrame>{props.children}</AppFrame>
+        <AppFrame>
+          <Suspense
+            fallback={
+              <div class="flex w-full flex-col gap-3 p-4" role="status" aria-live="polite">
+                <span class="sr-only">{st("common.loading")}</span>
+                <div class="h-8 w-48 animate-pulse rounded-md bg-muted" />
+                <div class="h-32 w-full animate-pulse rounded-xl bg-muted" />
+              </div>
+            }
+          >
+            {props.children}
+          </Suspense>
+        </AppFrame>
         <Toaster />
       </ThemeProvider>
     </SessionProvider>

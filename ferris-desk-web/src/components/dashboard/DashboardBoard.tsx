@@ -19,8 +19,9 @@ import { createMemo, createSignal, For, Show, type Accessor } from "solid-js";
 
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/app/icons";
-import { st, t } from "@/app/text";
+import { st, t, tOr } from "@/app/text";
 import {
+  boardHeight,
   CELL_HEIGHT_PX,
   COLUMN,
   MAX_ROWS,
@@ -28,6 +29,7 @@ import {
   ownsSurface,
   placementOf,
   resolveSizing,
+  sizingFor,
   tileStyle,
   tileVars,
   widgetStyle,
@@ -71,10 +73,7 @@ export function DashboardBoard(props: DashboardBoardProps) {
 
   const endRows = createMemo(() => {
     const boxes = props.instances().map((widget) => {
-      const sizing = resolveSizing(
-        "",
-        widget.span === undefined ? undefined : { span: widget.span, rows: widget.rows ?? 3 },
-      );
+      const sizing = sizingFor(props.apps, props.owner, widget.widget);
       const box = placementOf(widget, sizing);
       return box.row + box.rows;
     });
@@ -84,17 +83,11 @@ export function DashboardBoard(props: DashboardBoardProps) {
     return Math.max(0, ...boxes, previewEnd);
   });
 
-  const frameStyle = createMemo(
-    () =>
-      `height: calc(${Math.max(endRows(), 1)} * ${CELL_HEIGHT_PX + props.gap()}px - ${props.gap()}px);`,
-  );
+  const frameStyle = createMemo(() => boardHeight(endRows(), props.gap()));
 
   // Commit a keyboard nudge through the same normalize path as a pointer drop.
   const nudge = (widget: WidgetInstance, dx: number, dy: number): void => {
-    const sizing = resolveSizing(
-      "",
-      widget.span === undefined ? undefined : { span: widget.span, rows: widget.rows ?? 3 },
-    );
+    const sizing = sizingFor(props.apps, props.owner, widget.widget);
     const placed = placementOf(widget, sizing);
     const col = Math.min(Math.max(placed.col + dx, 0), Math.max(COLUMN - placed.span, 0));
     const row = Math.max(placed.row + dy, 0);
@@ -156,12 +149,9 @@ function DashboardTile(props: TileProps) {
   const widget = createMemo(() => props.instances().find((entry) => entry.id === props.id));
   const sizing = createMemo(() => {
     const current = widget();
-    return resolveSizing(
-      "",
-      current?.span === undefined
-        ? undefined
-        : { span: current.span, rows: current.rows ?? 3 },
-    );
+    return current === undefined
+      ? resolveSizing("")
+      : sizingFor(props.apps, props.owner, current.widget);
   });
   const placed = createMemo(() => {
     const current = widget();
@@ -259,6 +249,66 @@ function DashboardTile(props: TileProps) {
     }
   };
 
+  /**
+   * Arrow keys move the tile; Shift+arrows resize it. Only the tile itself
+   * receives them, so the chrome's own controls keep their native keyboard
+   * behaviour. This is the keyboard twin of the drag/resize gesture: the same
+   * clamps and the same `onPlace` path, never a second geometry rule.
+   */
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (!props.editing() || event.target !== event.currentTarget) {
+      return;
+    }
+    const current = widget();
+    if (current === undefined) {
+      return;
+    }
+    const currentPlacement = placed();
+    const min = sizing().min;
+    let next: Placement | null = null;
+    switch (event.key) {
+      case "ArrowLeft":
+        next = event.shiftKey
+          ? {
+              ...currentPlacement,
+              span: Math.max(currentPlacement.span - 1, min.span),
+            }
+          : {
+              ...currentPlacement,
+              col: Math.max(currentPlacement.col - 1, 0),
+            };
+        break;
+      case "ArrowRight":
+        next = event.shiftKey
+          ? {
+              ...currentPlacement,
+              span: Math.min(currentPlacement.span + 1, Math.max(maxSpanFrom(currentPlacement.col), min.span)),
+            }
+          : {
+              ...currentPlacement,
+              col: Math.min(currentPlacement.col + 1, Math.max(COLUMN - currentPlacement.span, 0)),
+            };
+        break;
+      case "ArrowUp":
+        next = event.shiftKey
+          ? { ...currentPlacement, rows: Math.max(currentPlacement.rows - 1, min.rows) }
+          : { ...currentPlacement, row: Math.max(currentPlacement.row - 1, 0) };
+        break;
+      case "ArrowDown":
+        next = event.shiftKey
+          ? { ...currentPlacement, rows: Math.min(currentPlacement.rows + 1, MAX_ROWS) }
+          : { ...currentPlacement, row: currentPlacement.row + 1 };
+        break;
+      default:
+        return;
+    }
+    if (next === null) {
+      return;
+    }
+    event.preventDefault();
+    props.onPlace(props.id, next);
+  };
+
   const title = createMemo(() => {
     const current = widget();
     if (current === undefined) {
@@ -276,7 +326,11 @@ function DashboardTile(props: TileProps) {
       role="group"
       aria-label={title()}
       aria-current={props.selectedId() === props.id && props.editing() ? "true" : undefined}
-      class="ferris-dashboard-tile group/tile absolute flex min-w-0 flex-col overflow-hidden"
+      aria-keyshortcuts={
+        props.editing() ? "ArrowLeft ArrowRight ArrowUp ArrowDown" : undefined
+      }
+      tabIndex={props.editing() ? 0 : undefined}
+      class="ferris-dashboard-tile group/tile absolute flex min-w-0 flex-col overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       classList={{
         "ferris-dashboard-tile--editing": props.editing(),
         "ring-2 ring-ring": props.selectedId() === props.id && props.editing(),
@@ -284,6 +338,7 @@ function DashboardTile(props: TileProps) {
       style={boxStyle()}
       data-dragging={props.dragging()?.id === props.id ? "true" : undefined}
       data-surface={ownsSurface(appearance()) ? "true" : undefined}
+      onKeyDown={onKeyDown}
       onPointerMove={onMove}
       onPointerUp={onUp}
       onLostPointerCapture={() => {
@@ -303,15 +358,14 @@ function DashboardTile(props: TileProps) {
           class="ferris-dashboard-tile__chrome flex shrink-0 items-center gap-0.5 border-b px-1 py-0.5"
           onClick={(event) => event.stopPropagation()}
         >
-          <button
-            type="button"
-            class="flex cursor-grab touch-none items-center rounded px-0.5 text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:cursor-grabbing"
-            aria-label={t("views.dashboard.resize_widget")}
-            title={t("views.dashboard.resize_widget")}
+          <span
+            class="flex cursor-grab touch-none items-center rounded px-0.5 text-muted-foreground active:cursor-grabbing"
+            aria-hidden="true"
+            title={tOr("views.dashboard.drag_widget", "Drag widget")}
             onPointerDown={(event) => begin("move", event)}
           >
-            <span aria-hidden="true">⠿</span>
-          </button>
+            <span>⠿</span>
+          </span>
           <span class="min-w-0 flex-1 truncate px-1 text-[0.7rem] text-muted-foreground">
             <code>{widget()?.widget ?? ""}</code>
           </span>
@@ -319,8 +373,8 @@ function DashboardTile(props: TileProps) {
             <Button
               variant="ghost"
               size="icon-xs"
-              aria-label="Move widget left"
-              title="Move left"
+              aria-label={tOr("views.dashboard.move_left", "Move widget left")}
+              title={tOr("views.dashboard.move_left", "Move widget left")}
               onClick={() => moveBy(-1, 0)}
             >
               <span aria-hidden="true">←</span>
@@ -328,8 +382,8 @@ function DashboardTile(props: TileProps) {
             <Button
               variant="ghost"
               size="icon-xs"
-              aria-label="Move widget up"
-              title="Move up"
+              aria-label={tOr("views.dashboard.move_up", "Move widget up")}
+              title={tOr("views.dashboard.move_up", "Move widget up")}
               onClick={() => moveBy(0, -1)}
             >
               <span aria-hidden="true">↑</span>
@@ -337,8 +391,8 @@ function DashboardTile(props: TileProps) {
             <Button
               variant="ghost"
               size="icon-xs"
-              aria-label="Move widget down"
-              title="Move down"
+              aria-label={tOr("views.dashboard.move_down", "Move widget down")}
+              title={tOr("views.dashboard.move_down", "Move widget down")}
               onClick={() => moveBy(0, 1)}
             >
               <span aria-hidden="true">↓</span>
@@ -346,8 +400,8 @@ function DashboardTile(props: TileProps) {
             <Button
               variant="ghost"
               size="icon-xs"
-              aria-label="Move widget right"
-              title="Move right"
+              aria-label={tOr("views.dashboard.move_right", "Move widget right")}
+              title={tOr("views.dashboard.move_right", "Move widget right")}
               onClick={() => moveBy(1, 0)}
             >
               <span aria-hidden="true">→</span>
@@ -384,6 +438,7 @@ function DashboardTile(props: TileProps) {
               apps={props.apps}
               defaultOwner={props.owner}
               reference={current().widget}
+              instanceId={current().id}
               label={current().label}
               showTitle={current().show_title}
               subtitle={current().subtitle}

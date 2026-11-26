@@ -107,15 +107,17 @@ export function TableHeaderCell(props: TableHeaderCellProps) {
       aria-sort={local.sort ?? "none"}
       class={clsx("ferris-table__cell", local.class)}
     >
-      <Show
-        when={local.onSort !== undefined}
-        fallback={<span>{local.children}</span>}
-      >
+      <Show when={local.onSort !== undefined} fallback={local.children}>
         <button type="button" class="ferris-table__sort" onClick={() => local.onSort?.()}>
           <span>{local.children}</span>
-          <span class="ferris-table__sort-indicator" aria-hidden="true">
-            {local.sort === "ascending" ? "▲" : local.sort === "descending" ? "▼" : "↕"}
-          </span>
+          {/* Only the active column carries an arrow, exactly like the Desk:
+              an indicator on every sortable header said "sorted" about six
+              columns at once. */}
+          <Show when={local.sort === "ascending" || local.sort === "descending"}>
+            <span class="ferris-table__sort-indicator" aria-hidden="true">
+              {local.sort === "ascending" ? "↑" : "↓"}
+            </span>
+          </Show>
         </button>
       </Show>
     </div>

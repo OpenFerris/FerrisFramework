@@ -1,6 +1,8 @@
 use super::cargo_files::render_cargo_toml;
 use super::command::validate_project_name;
-use super::config_files::{render_bench_toml, render_standalone_toml};
+use super::config_files::{
+    render_app_catalogue, render_bench_toml, render_standalone_toml, write_locales,
+};
 use super::lib_rs::render_lib_rs;
 use super::project_docs::render_readme;
 use super::toolchain::render_toolchain_toml;
@@ -212,4 +214,37 @@ fn the_scaffold_route_is_mountable_and_namespaced() {
     assert!(src.contains("workspaces: vec!["));
     assert!(src.contains("descriptor::WorkspaceItem"));
     assert!(src.contains("plugin_version: Some(\"0.1.0\".to_string())"));
+}
+
+/// The descriptor must declare exactly the catalogues the package ships.
+/// `ferris app install` refuses a mismatch, so the scaffold cannot declare a
+/// locale it does not create (or create one it does not declare).
+#[test]
+fn the_scaffold_declares_and_ships_the_english_locale() {
+    let src = render_lib_rs("my-app");
+    assert!(
+        src.contains("locales: Some(vec![\"en\".to_string()])"),
+        "the descriptor must declare the scaffold's catalogue"
+    );
+
+    let catalogue = render_app_catalogue("my-app");
+    assert!(catalogue.contains("\"doctype.Task.label\""), "{catalogue}");
+    assert!(
+        catalogue.contains("\"field.Task.subject.label\""),
+        "{catalogue}"
+    );
+    assert!(
+        catalogue.contains("\"workspace.my-app.label\""),
+        "{catalogue}"
+    );
+
+    let dir = std::env::temp_dir().join(format!("ferris-new-locales-{}", uuid::Uuid::new_v4()));
+    write_locales(&dir, "my-app").expect("the scaffold writes its catalogue");
+    let path = dir.join("locales/en.toml");
+    let text = std::fs::read_to_string(&path).expect("locales/en.toml exists");
+    let locale = ferris_core::i18n::Locale::parse("en").expect("en is a locale tag");
+    let catalog = ferris_core::i18n::Catalog::from_toml(locale, &text)
+        .expect("the scaffold catalogue parses");
+    assert!(!catalog.is_empty(), "the catalogue cannot be empty");
+    std::fs::remove_dir_all(&dir).ok();
 }

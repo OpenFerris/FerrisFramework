@@ -32,6 +32,7 @@ import {
   type DocComment,
 } from "./api-types";
 import { FormIcon } from "./FormIcon";
+import { UserAvatar, UserName } from "./UserName";
 
 export interface FormEngagementProps {
   view: FormView;
@@ -388,7 +389,12 @@ function ActivityRow(props: { entry: ActivityEntry }) {
       </span>
       <div class="flex min-w-0 flex-1 flex-col gap-1 pb-1">
         <p class="flex flex-wrap items-baseline gap-x-1.5 text-sm leading-5">
-          <span class="font-medium text-foreground">{props.entry.actor || "Someone"}</span>
+          <Show
+            when={props.entry.actor.trim() !== ""}
+            fallback={<span class="font-medium text-foreground">Someone</span>}
+          >
+            <UserName id={props.entry.actor} />
+          </Show>
           <span class="text-muted-foreground">{KIND_LABELS[props.entry.kind]}</span>
           <span
             class="ms-auto text-xs whitespace-nowrap text-muted-foreground"
@@ -426,17 +432,15 @@ function CommentRow(props: { comment: DocComment; compact?: boolean }) {
       : "rounded-lg bg-muted/40 px-3 py-2";
   return (
     <div class="flex gap-2.5" data-name="CommentRow">
-      <span
-        class="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full bg-muted text-[11px] font-medium text-muted-foreground select-none"
-        aria-hidden="true"
-      >
-        {initials(props.comment.commented_by)}
-      </span>
+      <UserAvatar id={props.comment.commented_by} />
       <div class="flex min-w-0 flex-1 flex-col gap-1">
         <div class="flex flex-wrap items-baseline gap-x-2">
-          <span class="text-sm font-medium text-foreground">
-            {props.comment.commented_by || "Someone"}
-          </span>
+          <Show
+            when={props.comment.commented_by.trim() !== ""}
+            fallback={<span class="text-sm font-medium text-foreground">Someone</span>}
+          >
+            <UserName id={props.comment.commented_by} class="text-sm font-medium text-foreground" />
+          </Show>
           <span class="text-xs text-muted-foreground" title={props.comment.created_at}>
             {ageText(props.comment.created_at, now)}
           </span>
@@ -447,20 +451,4 @@ function CommentRow(props: { comment: DocComment; compact?: boolean }) {
       </div>
     </div>
   );
-}
-
-/** The Desk's initials rule (`users::initials`): at most two parts, uppercased. */
-function initials(label: string): string {
-  const stem = label.split("@")[0] ?? label;
-  let out = "";
-  for (const part of stem.split(/[._\- ]/)) {
-    const first = part.charAt(0);
-    if (first !== "") {
-      out += first.toUpperCase();
-    }
-    if (out.length >= 2) {
-      break;
-    }
-  }
-  return out === "" ? "?" : out;
 }

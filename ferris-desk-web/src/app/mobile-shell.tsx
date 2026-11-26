@@ -16,7 +16,7 @@ import { Icon } from "./icons";
 import { Sidebar } from "./sidebar";
 import { st } from "./text";
 import type { MobilePrefs } from "./mobile";
-import type { WebUser } from "./types";
+import type { DeskIcon, SiteSettings, WebUser } from "./types";
 import type { Workspace } from "@/lib/modules";
 
 export interface MobileNavProps {
@@ -28,6 +28,8 @@ export interface MobileNavProps {
   onOpenSearch: () => void;
   onOpenNotifications: () => void;
   onOpenMenu: () => void;
+  notificationsOpen?: boolean;
+  menuOpen?: boolean;
 }
 
 export function MobileNav(props: MobileNavProps) {
@@ -51,6 +53,7 @@ export function MobileNav(props: MobileNavProps) {
             icon="bell"
             onClick={props.onOpenNotifications}
             dot={props.unread > 0}
+            expanded={props.notificationsOpen}
           />
           <Show
             when={props.prefs.sidebar_drawer}
@@ -62,7 +65,12 @@ export function MobileNav(props: MobileNavProps) {
               />
             }
           >
-            <NavButton label={st("desk.nav.menu")} icon="menu" onClick={props.onOpenMenu} />
+            <NavButton
+              label={st("desk.nav.menu")}
+              icon="menu"
+              onClick={props.onOpenMenu}
+              expanded={props.menuOpen}
+            />
           </Show>
         </div>
       </nav>
@@ -75,6 +83,7 @@ function NavButton(props: {
   icon: string;
   current?: boolean;
   dot?: boolean;
+  expanded?: boolean;
   onClick: () => void;
 }) {
   return (
@@ -84,11 +93,17 @@ function NavButton(props: {
       classList={{ "text-foreground": props.current === true }}
       aria-label={props.label}
       aria-current={props.current === true ? "page" : undefined}
+      aria-expanded={
+        props.expanded === undefined ? undefined : props.expanded ? "true" : "false"
+      }
       onClick={props.onClick}
     >
       <Icon name={props.icon} class="size-5" />
       <Show when={props.dot === true}>
-        <span class="absolute right-1/4 top-1.5 size-1.5 rounded-full bg-primary" aria-hidden="true" />
+        <span
+          class="absolute right-1/4 top-1.5 size-1.5 rounded-full bg-primary"
+          aria-hidden="true"
+        />
       </Show>
       <span>{props.label}</span>
     </button>
@@ -99,9 +114,12 @@ export interface MobileDrawerProps {
   open: boolean;
   onClose: () => void;
   workspaces: Workspace[];
+  icons?: DeskIcon[];
+  site?: SiteSettings;
   activeIndex: number;
   pathname: string;
   onSelectWorkspace: (name: string) => void;
+  onPinWorkspace?: (name: string) => void;
   onOpenSearch: () => void;
   onOpenNotifications: () => void;
   onOpenTheme: () => void;
@@ -132,7 +150,7 @@ export function MobileDrawer(props: MobileDrawerProps) {
         data-name="MobileSidebarDrawer"
       >
         <div
-          class="flex h-full w-64 flex-col bg-sidebar text-sidebar-foreground"
+          class="flex h-full w-[var(--sidebar-width)] flex-col bg-sidebar text-sidebar-foreground"
           onClick={(event) => {
             const target = event.target;
             if (target instanceof Element && target.closest("a") !== null) {
@@ -155,11 +173,14 @@ export function MobileDrawer(props: MobileDrawerProps) {
           <div class="min-h-0 flex-1 overflow-hidden">
             <Sidebar
               workspaces={props.workspaces}
+              icons={props.icons}
+              site={props.site}
               activeIndex={props.activeIndex}
               pathname={props.pathname}
               expanded
               onToggleExpanded={props.onClose}
               onSelectWorkspace={props.onSelectWorkspace}
+              onPinWorkspace={props.onPinWorkspace}
               onOpenSearch={props.onOpenSearch}
               onOpenNotifications={props.onOpenNotifications}
               onOpenTheme={props.onOpenTheme}

@@ -2,10 +2,13 @@ import { describe, expect, it } from "vitest";
 
 import {
   EMPTY_COLUMN,
+  columnLabel,
   kanbanColumns,
   moveBody,
   moveTargets,
+  neighbour,
   readKanbanMeta,
+  staleKanbanGroupField,
 } from "./collection-kanban";
 import type { Row } from "./rows";
 
@@ -61,6 +64,15 @@ describe("readKanbanMeta", () => {
       group: { field: "docstatus", options: ["0", "1", "2"], movable: false },
       titleField: "name",
     });
+  });
+
+  it("reports a declared grouping field the metadata dropped", () => {
+    expect(staleKanbanGroupField(readKanbanMeta(taskMeta))).toBeNull();
+    const stale = { ...taskMeta, kanban_group_field: "gone" };
+    const meta = readKanbanMeta(stale);
+    expect(meta.group.field).toBe("status");
+    expect(staleKanbanGroupField(meta)).toBe("gone");
+    expect(staleKanbanGroupField(readKanbanMeta({ name: "Note", fields: [] }))).toBeNull();
   });
 
   it("fills the cards from the list columns when none are declared", () => {
@@ -156,5 +168,21 @@ describe("moveTargets and moveBody", () => {
   it("writes the empty value for the empty column", () => {
     expect(moveBody("status", "Done")).toEqual({ status: "Done" });
     expect(moveBody("status", EMPTY_COLUMN)).toEqual({ status: "" });
+  });
+
+  it("labels the empty column with the Desk's own mark", () => {
+    expect(columnLabel(EMPTY_COLUMN)).toBe("—");
+    expect(columnLabel("Done")).toBe("Done");
+  });
+
+  it("walks the declared order one column at a time", () => {
+    const labels = ["Nuevo", "En curso", "Hecho"];
+    expect(neighbour("En curso", labels, false)).toBe("Nuevo");
+    expect(neighbour("En curso", labels, true)).toBe("Hecho");
+    expect(neighbour("Nuevo", labels, false)).toBeNull();
+    expect(neighbour("Hecho", labels, true)).toBeNull();
+    // A value outside the declared options has no arrow: guessing a neighbour
+    // would move the card to an arbitrary column.
+    expect(neighbour("Otro", labels, true)).toBeNull();
   });
 });

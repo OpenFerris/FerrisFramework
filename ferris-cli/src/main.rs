@@ -60,22 +60,7 @@ fn main() -> Result<()> {
         .with_env_filter(format!("ferris={},{}", log_level, "warn"))
         .finish();
 
-    // `--hot-reload front`/`both` hands the process over to cargo-leptos, which
-    // installs its own global `log` logger (flexi_logger). Skip the tracing→log
-    // bridge on that path, otherwise flexi_logger panics with SetLoggerError.
-    #[cfg(feature = "wasm")]
-    let frontend_handoff = matches!(
-        &cli.command,
-        Commands::Dev(args)
-            if matches!(args.hot_reload, HotReloadMode::Front | HotReloadMode::Both)
-    );
-    #[cfg(not(feature = "wasm"))]
-    let frontend_handoff = false;
-    if frontend_handoff {
-        tracing::subscriber::set_global_default(subscriber)?;
-    } else {
-        subscriber.try_init()?;
-    }
+    subscriber.try_init()?;
 
     // Load configuration
     let mut config = CliConfig::load(cli.config.as_deref(), cli.dir.as_deref())?;
@@ -126,6 +111,7 @@ fn main() -> Result<()> {
         Commands::Shell(args) => commands::shell::run(args, &config),
         Commands::Benchmark(args) => commands::benchmark::run(args, &config),
         Commands::Info => commands::info::run(&config),
+        #[cfg(feature = "wasm")]
         Commands::Doctor => commands::doctor::run(&config),
         Commands::Config(args) => commands::config::run(args, &config),
         Commands::RolePermissions(args) => commands::role_permissions::run(args, &config),

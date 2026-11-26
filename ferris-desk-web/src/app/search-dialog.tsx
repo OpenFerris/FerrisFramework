@@ -3,12 +3,14 @@
  *
  * Results come from `/api/search`; the query is debounced and a sequence number
  * drops an older answer that lands after a newer one. Opening a row remembers
- * it under `ferris.search.recents` (the same key the Leptos palette uses) so
- * the empty state is the history the user actually built, never fake data.
+ * it under `ferris.search.recents` and the star stores it under
+ * `ferris.search.favorites` (the same two keys the Leptos palette uses), so the
+ * empty state is the history the user actually built, never fake data.
  *
  * The palette is one list with one keyboard cursor: Arrow keys move, Enter
- * opens, Escape closes. A failed request renders `desk.search.unavailable`
- * instead of an empty result list.
+ * opens, Escape closes. Rows are grouped (favourites, recents, results) but the
+ * cursor stays a single index, exactly like `desk/global_search.rs`. A failed
+ * request renders `desk.search.unavailable` instead of an empty result list.
  */
 
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
@@ -21,6 +23,7 @@ import { Icon } from "./icons";
 import { st } from "./text";
 
 const RECENTS_KEY = "ferris.search.recents";
+const FAVORITES_KEY = "ferris.search.favorites";
 const RESULT_LIMIT = 20;
 
 interface SavedEntry {
@@ -34,14 +37,28 @@ interface Row {
   subtitle: string;
   route: string;
   saved: SavedEntry;
+  favorite: boolean;
+  group: string;
 }
 
-function readRecents(): SavedEntry[] {
+function storage(): Storage | null {
   if (typeof window === "undefined") {
+    return null;
+  }
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+function readList(key: string): SavedEntry[] {
+  const store = storage();
+  if (store === null) {
     return [];
   }
   try {
-    const raw = window.localStorage.getItem(RECENTS_KEY);
+    const raw = store.getItem(key);
     if (raw === null) {
       return [];
     }
@@ -62,16 +79,33 @@ function readRecents(): SavedEntry[] {
   }
 }
 
-function remember(entry: SavedEntry): SavedEntry[] {
-  const next = readRecents().filter((saved) => saved.route !== entry.route);
-  next.unshift(entry);
-  const limited = next.slice(0, 8);
+function writeList(key: string, entries: SavedEntry[]): void {
   try {
-    window.localStorage.setItem(RECENTS_KEY, JSON.stringify(limited));
+    storage()?.setItem(key, JSON.stringify(entries));
   } catch {
-    // Storage disabled: recents are a convenience, not a reason to fail.
+    // Storage disabled: history is a convenience, not a reason to fail.
   }
+}
+
+function remember(key: string, entry: SavedEntry, limit: number): SavedEntry[] {
+  const next = readList(key).filter((saved) => saved.route !== entry.route);
+  next.unshift(entry);
+  const limited = next.slice(0, limit);
+  writeList(key, limited);
   return limited;
+}
+
+function toggleFavorite(entry: SavedEntry): SavedEntry[] {
+  const current = readList(FAVORITES_KEY);
+  const without = current.filter((saved) => saved.route !== entry.route);
+  const next =
+    without.length === current.length ? [...current, entry] : without;
+  writeList(FAVORITES_KEY, next);
+  return next;
+}
+
+function subtitleOf(entry: SavedEntry): string {
+  return entry.doctype !== "" ? entry.doctype : entry.route;
 }
 
 export interface SearchDialogProps {
@@ -85,6 +119,7 @@ export function SearchDialog(props: SearchDialogProps) {
   const [query, setQuery] = createSignal("");
   const [hits, setHits] = createSignal<DeskSearchHit[]>([]);
   const [recents, setRecents] = createSignal<SavedEntry[]>([]);
+  const [favorites, setFavorites] = createSignal<SavedEntry[]>([]);
   const [loading, setLoading] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
   const [active, setActive] = createSignal(0);
@@ -92,15 +127,33 @@ export function SearchDialog(props: SearchDialogProps) {
   let seq = 0;
 
   const labels = createMemo(() => navLabels(props.workspaces));
+  const favoriteRoutes = createMemo(() => new Set(favorites().map((entry) => entry.route)));
 
   const rows = createMemo<Row[]>(() => {
+    const favs = favoriteRoutes();
     if (query().trim() === "") {
-      return recents().map((entry) => ({
-        label: entry.label,
-        subtitle: entry.doctype !== "" ? entry.doctype : entry.route,
-        route: entry.route,
-        saved: entry,
-      }));
+      const rows: Row[] = [];
+      for (const entry of favorites()) {
+        rows.push({
+          label: entry.label,
+          subtitle: subtitleOf(entry),
+          route: entry.route,
+          saved: entry,
+          favorite: true,
+          group: "desk.search.group.favorites",
+        });
+      }
+      for (const entry of recents()) {
+        rows.push({
+          label: entry.label,
+          subtitle: subtitleOf(entry),
+          route: entry.route,
+          saved: entry,
+          favorite: favs.has(entry.route),
+          group: "desk.search.group.recents",
+        });
+      }
+      return rows;
     }
     return hits()
       .slice(0, RESULT_LIMIT)
@@ -111,12 +164,15 @@ export function SearchDialog(props: SearchDialogProps) {
           subtitle: `${labels().module(hit.module)} · ${labels().doctype(hit.doctype)}`,
           route: hit.route,
           saved: { label, route: hit.route, doctype: hit.doctype },
+          favorite: favs.has(hit.route),
+          group: "desk.search.group.results",
         };
       });
   });
 
   onMount(() => {
-    setRecents(readRecents());
+    setRecents(readList(RECENTS_KEY));
+    setFavorites(readList(FAVORITES_KEY));
     const onKey = (event: KeyboardEvent): void => {
       if (props.open && event.key === "Escape") {
         props.onClose();
@@ -158,11 +214,14 @@ export function SearchDialog(props: SearchDialogProps) {
     onCleanup(() => window.clearTimeout(timer));
   });
 
-  // Reopening starts at the top and focuses the input.
+  // Reopening starts at the top and focuses/selects the input.
   createEffect(() => {
     if (props.open) {
       setActive(0);
-      queueMicrotask(() => input?.focus());
+      queueMicrotask(() => {
+        input?.focus();
+        input?.select();
+      });
     }
   });
 
@@ -175,9 +234,13 @@ export function SearchDialog(props: SearchDialogProps) {
     if (row.route.trim() === "") {
       return;
     }
-    setRecents(remember(row.saved));
+    setRecents(remember(RECENTS_KEY, row.saved, 8));
     close();
     navigate(row.route);
+  };
+
+  const toggleRowFavorite = (row: Row): void => {
+    setFavorites(toggleFavorite(row.saved));
   };
 
   const move = (delta: number): void => {
@@ -190,7 +253,8 @@ export function SearchDialog(props: SearchDialogProps) {
   };
 
   const openActive = (): void => {
-    const row = rows()[active()];
+    const list = rows();
+    const row = list[Math.min(active(), list.length - 1)];
     if (row !== undefined) {
       openRow(row);
     }
@@ -230,12 +294,17 @@ export function SearchDialog(props: SearchDialogProps) {
   return (
     <Show when={props.open}>
       <div class="fixed inset-0 z-[100] flex items-start justify-center p-3 pt-[6vh] sm:pt-24">
-        <div class="absolute inset-0 bg-overlay backdrop-blur-sm" aria-hidden="true" onClick={close} />
+        <div
+          class="ferris-overlay absolute inset-0 backdrop-blur-sm"
+          aria-hidden="true"
+          onClick={close}
+        />
         <div
           role="dialog"
           aria-modal="true"
           aria-label={st("desk.search.dialog")}
           class="relative flex max-h-[85dvh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-2xl"
+          onClick={(event) => event.stopPropagation()}
         >
           <div class="flex shrink-0 items-center gap-3 border-b border-border px-4 py-3">
             <Icon name="search" class="size-5 shrink-0 text-muted-foreground" />
@@ -266,7 +335,9 @@ export function SearchDialog(props: SearchDialogProps) {
             class="min-h-0 flex-1 overflow-y-auto overscroll-contain"
           >
             <Show when={loading()}>
-              <p class="px-4 py-6 text-sm text-muted-foreground">{st("desk.search.searching")}</p>
+              <p class="px-4 py-6 text-sm text-muted-foreground">
+                {st("desk.search.searching")}
+              </p>
             </Show>
 
             <Show when={!loading() && error() !== null}>
@@ -286,25 +357,66 @@ export function SearchDialog(props: SearchDialogProps) {
                   </p>
                 }
               >
-                <p class="px-4 pb-1 pt-3 text-xs font-medium text-muted-foreground">
-                  {query().trim() === ""
-                    ? st("desk.search.group.recents")
-                    : st("desk.search.group.results")}
-                </p>
                 <For each={rows()}>
-                  {(row, index) => (
-                    <button
-                      type="button"
-                      class="flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-                      classList={{ "bg-muted": index() === active() }}
-                      onClick={() => openRow(row)}
-                    >
-                      <span class="min-w-0 flex-1 truncate text-sm">{row.label}</span>
-                      <span class="max-w-[45%] shrink-0 truncate text-xs text-muted-foreground">
-                        {row.subtitle}
-                      </span>
-                    </button>
-                  )}
+                  {(row, index) => {
+                    const previous = (): Row | undefined => rows()[index() - 1];
+                    const heading = (): string | null =>
+                      previous()?.group === row.group ? null : row.group;
+                    return (
+                      <>
+                        <Show when={heading()}>
+                          {(group) => (
+                            <p class="px-4 pb-1 pt-3 text-xs font-medium text-muted-foreground">
+                              {st(group())}
+                            </p>
+                          )}
+                        </Show>
+                        <div
+                          class="flex items-stretch"
+                          classList={{ "bg-muted": index() === active() }}
+                          data-name="GlobalSearchRow"
+                        >
+                          <button
+                            type="button"
+                            class="flex min-w-0 flex-1 items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                            onClick={() => openRow(row)}
+                          >
+                            <span class="min-w-0 flex-1 truncate text-sm text-foreground">
+                              {row.label}
+                            </span>
+                            <span class="max-w-[45%] shrink-0 truncate text-xs text-muted-foreground">
+                              {row.subtitle}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            class="shrink-0 px-3 text-muted-foreground transition-colors hover:text-warning focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                            aria-pressed={row.favorite ? "true" : "false"}
+                            aria-label={
+                              row.favorite
+                                ? st("desk.search.favorite_remove")
+                                : st("desk.search.favorite_add")
+                            }
+                            title={
+                              row.favorite
+                                ? st("desk.search.favorite_remove")
+                                : st("desk.search.favorite_add")
+                            }
+                            onClick={() => toggleRowFavorite(row)}
+                          >
+                            <Icon
+                              name="star"
+                              class={
+                                row.favorite
+                                  ? "size-4 fill-current text-warning"
+                                  : "size-4"
+                              }
+                            />
+                          </button>
+                        </div>
+                      </>
+                    );
+                  }}
                 </For>
               </Show>
             </Show>

@@ -10,7 +10,7 @@
  * Routes used (see `ferris-server/src/router/`, `ferris-api/src/router/routes.rs`
  * and `ferris-api/src/mfa.rs`):
  *
- *   GET    /api/modules                                the Desk catalogue
+ *   GET    /api/desk-layout                            the signed-in Desk catalogue
  *   GET    /api/resource/DocType/{name}                custom flag + meta_json
  *   POST   /api/doctype                                create a custom DocType
  *   PUT    /api/doctype/{name}                         edit a custom DocType
@@ -89,7 +89,7 @@ async function mutate(
 /* Catalogue and diagnostics                                                   */
 /* -------------------------------------------------------------------------- */
 
-/** `/api/modules` summarised for the pickers and the General diagnostics. */
+/** `/api/desk-layout` summarised for the pickers and the General diagnostics. */
 export interface DeskCatalogue {
   doctypes: string[];
   workspaces: number;
@@ -112,14 +112,15 @@ function collectDoctypes(value: unknown, into: Set<string>): void {
 }
 
 /**
- * The DocTypes the Desk actually exposes, from the navigation feed.
+ * The DocTypes the Desk actually exposes, from the signed-in user's layout.
  *
- * This is the same catalogue the Leptos pickers build (`use_desk_doctypes`):
- * a custom `DocType` that no workspace links to is not listed, which is why the
- * builder also accepts a typed name.
+ * This is the same read the Leptos pickers and diagnostics make
+ * (`session::desk_layout()` -> `GET /api/desk-layout`, not the unarranged
+ * `/api/modules` seed): a custom `DocType` that no workspace links to is not
+ * listed, which is why the builder also accepts a typed name.
  */
 export async function fetchDeskCatalogue(): Promise<Outcome<DeskCatalogue>> {
-  const result = await getJson("/api/modules", "Could not load the Desk catalogue");
+  const result = await getJson("/api/desk-layout", "Could not load the Desk catalogue");
   if (!result.ok) {
     return result;
   }

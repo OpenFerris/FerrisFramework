@@ -226,3 +226,128 @@ Pendiente conocido:
   implemented on this platform”. Se corrigió `api/users.rs` (reloj portable);
   la cadena de pánico restante está en el Desk que se retira y no bloquea la
   comparación (la tabla se pinta).
+
+## 9. Segunda verificación medida (2026-11-26)
+
+Repetida contra `dcaa0b7` con Chromium (CDP), `ferris serve --site parity`
+sobre SQLite y el Desk Leptos reconstruido desde el mismo árbol. El listado y
+el formulario se miden en la misma sesión y a 1440×900.
+
+| Comprobación | Solid | Leptos |
+|---|---|---|
+| Login, crear (201), CSRF sin token (403), guardar, borrar (204) | OK | OK |
+| Top bar / main / rail | 240 px, 1200, 1200×49 | idéntico |
+| Tabla (ancho) | 1166 | 1166 |
+| Fila / cabecera | 39 / 41 px | 39 / 40 px |
+| Formulario: primer campo | `x=260, y=113, w=838, h=68` | idéntico |
+| Tarjeta de la lista (alto) | 721 | 713 |
+| Errores de consola | 0 | 0 (el reloj del `api/users.rs` ya no rompe la hidratación) |
+
+Corregido en esta ronda:
+
+- **El juego de iconos de la cáscara**: `iconFor` normalizaba `chevron-right` a
+  `chevronright` y no lo encontraba, así que **todo icono con guion** (chevrones
+  del rail, del workspace y del menú de usuario) se pintaba como el punto de
+  «desconocido». La búsqueda conserva el nombre con guion y prueba además la
+  forma compacta de los alias.
+- **Barra de la lista**: acciones de recarga y exportación (iconos) y `+ New`
+  con glifo; la selección convierte el primario en el menú de selección. El
+  `⋯` ya no se pinta cuando el grupo está vacío (el Desk no lo tiene en lista).
+- **Cuerpo de la lista**: se quedó con filtros, orden y columnas. El corazón de
+  «sólo mis favoritos» pasó a la cabecera del resultado, donde el Desk lo pinta,
+  y la exportación/recarga ya no aparecen duplicadas.
+- **Cabecera de tabla**: la flecha de orden sólo en la columna activa (`↑`/`↓`);
+  antes todas las columnas ordenables decían «ordenada».
+- **Superficie y geometría**: la tarjeta de la lista es la del Desk (radio,
+  borde, `bg-card`, `flex-1`) y la tabla la llena (`ferris-table--fill`); la
+  fila mide 39 px en ambos. Las columnas usan `minmax(max-content, 1fr)`, así
+  que un UUID se ve entero como en la tabla nativa del Desk.
+- **Filtros rápidos**: el operador es el botón del Desk (`= eq`, `Aa like`, con
+  su icono y menú) y el valor muestra `Value of <campo>`.
+- **Orden**: el control es el grupo del Desk (flecha + desplegable con el campo
+  activo). El `<select>` nativo enseñaba la primera opción (`Role`) aunque el
+  orden fuera `Created`.
+- **Formulario**: `Last edited by`/`Created by` resuelven el id a la persona
+  (`lib/users.ts`, caché acotada con TTL, limpiada al cerrar sesión); un `Check`
+  vuelve al chrome común (etiqueta arriba, casilla debajo).
+
+Pendiente medido, por orden de valor:
+
+1. **Vecinos y «me gusta» del documento**: `FormView` no los expone; exige
+   efecto + campo en el core y regenerar el wasm. La barra sigue sin `<`/`>` y
+   la cabecera de la sidebar sin el corazón.
+2. **Campo `Tags`**: el Desk usa un combobox `Search or type a tag…`; el Solid
+   conserva una lista + caja «Add». Es la mayor diferencia de estructura que
+   queda en el formulario.
+3. **Cabecera de la sidebar**: el Desk pinta un avatar de 32 px del workspace;
+   el Solid, su glifo pequeño. El resto del chrome ya coincide.
+4. **8 px de la tarjeta de la lista**: el contenido empieza en y=162 y no en
+   y=170; el borde inferior coincide (883). El origen está en la altura de la
+   barra de herramientas, no en la tabla.
+
+## 10. El Desk servido es el Solid (2026-11-26)
+
+El corte de servidor de ADR 0002 ya está hecho: `ferris serve --web` sirve
+`ferris-desk-web/dist` y el Desk Leptos no se renderiza ni se enlaza. La
+auditoría de paridad (`parity-audit.mjs`) y la comparación medida con Chromium
+siguen usándose contra `ferris-web` como **referencia congelada**; las capturas
+de `scripts/e2e-cdp.mjs` se pueden tomar contra el bundle servido
+(`--solid http://127.0.0.1:<puerto>`) para verificar el flujo real de
+producción (login, CSRF, guardado y borrado).
+
+
+## 9. Tanda de pulido y verificación final (2026-11-26)
+
+El servidor ya sirve la SPA: `ferris serve --site e2e --api --web` resolvió
+`dist/`, `/`, `/desk`, `/login` y `/settings` a `index.html`, un asset
+inexistente a **404** y `/api` a JSON. El E2E de Chromium corrió contra ese
+binario, sin Vite y sin el Desk Leptos:
+
+| Paso | Resultado |
+|---|---|
+| Login real | OK |
+| `POST /api/resource/Role` con CSRF | **201** |
+| Sin token | **403** |
+| Editar y guardar desde el formulario | OK |
+| Borrar | **204** |
+| Errores de consola | **0** |
+
+Medidas finales (1440×900), contra las del Desk Leptos:
+
+| Región | Solid | Leptos |
+|---|---|---|
+| Sidebar | 240×900 | 240×900 |
+| Top bar | 240,0 1200×49 | 240,0 1200×49 |
+| Tabla | **257,170 1166×713** | **257,170 1166×713** |
+| Cabecera | 40 | 40 |
+| Primera fila | 210, 39 | 210, 39 |
+| Primer campo | **260,113 838×68** | **260,113 838×68** |
+
+Lo que añadió la tanda:
+
+- **Core** proyecta `ListView.{page_size,selected,only_liked,bulk_failure}` y
+  `FormView.{neighbors,liked,like_count,allow_print}` + dos comandos; los
+  espejos de selección/fallos desaparecen.
+- **Chrome**: barra por ruta con acciones secundarias, sidebar partido,
+  notificaciones/SSE, buscador, tema/idioma, móvil, login/relogin; **119 claves
+  i18n** añadidas a FerrisCore (en/es alineados, 2502 claves).
+- **Formulario**: Quill, marked, Leaflet y JsBarcode (lazy por campo), tablas
+  hijas con meta real, prev/next, like, print, editor de layout ampliado.
+- **Lista**: geometría exacta, filtros/tuplas del contrato, vistas guardadas,
+  export CSV del Desk, engagement, estados; sin espejos.
+- **Colecciones, dashboard y ajustes**: barridos contra sus fuentes, previews
+  del host servidas desde `public/previews`, documents, permisos, MFA.
+- **Rendimiento**: una ruta = un chunk (`lazy` + `Suspense`), vendor en chunks
+  nombrados. El JS inicial bajó de **585 kB a 113 kB** (30 kB gzip); Quill
+  (200 kB), Leaflet (149 kB), marked (38 kB) y JsBarcode (59 kB) solo se
+  descargan al abrir ese campo.
+- **Corrección deliberada**: el Desk Leptos hardcodea `Sí`/`No` en
+  `display_value`; el Solid usa `components.list.filter.yes/no`, así que en
+  inglés muestra `Yes/No` y en español `Sí/No`. Es la única divergencia visual
+  intencionada y está cubierta por el catálogo.
+
+Límites declarados que siguen abiertos: pestaña de eventos “What's new”, picker
+de `Link`/usuario/etiqueta (hoy texto), acciones/Connections del DocType,
+arrastrar en el editor de layout, `leaflet-draw`, detalle de progreso de borrado
+masivo (`done/total` no está en la proyección) y la clave de test
+`theme.forest.label`.

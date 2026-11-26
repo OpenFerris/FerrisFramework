@@ -20,6 +20,7 @@
  */
 
 import { apiRequest, type FetchOutcome } from "./effects";
+import { clearUserCache } from "./users";
 import {
   parseOauthProviders,
   parseSiteSettings,
@@ -152,6 +153,8 @@ export async function verifyMfa(
  */
 export async function logout(): Promise<void> {
   await apiRequest({ method: "POST", path: "/api/auth/logout", body: {} });
+  // Names resolved for this session must not answer the next one.
+  clearUserCache();
 }
 
 /**

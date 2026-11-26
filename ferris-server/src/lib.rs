@@ -1,7 +1,7 @@
 //! Ferris unified server.
 //!
 //! Binds a single address and serves the subsystems selected by the
-//! [`ServerRoles`]: REST API, the desk web UI, realtime socket.io, plus the
+//! [`ServerRoles`]: REST API, the Solid Desk SPA, realtime socket.io, plus the
 //! worker/scheduler roles (background handlers run in [`background`]).
 //!
 //! # Compile-time features
@@ -9,16 +9,16 @@
 //! Every vertical is a Cargo feature (see `ferris-server/Cargo.toml`): a build
 //! without it does not link the crate, mount its routes or start its role.
 //! `--no-default-features --features api` is a REST-only server;
-//! `--no-default-features --features api,cms` serves the public website without
-//! Leptos (`web` is the Desk and implies `cms`);
-//! `default` is every vertical the framework has shipped.
+//! `--no-default-features --features api,cms` serves the public website alone;
+//! `web` adds the Desk SPA (and implies `cms`); `default` is every vertical the
+//! framework has shipped.
 //!
 //! Two gates decide what a process actually serves, and they are deliberately
 //! different layers:
 //!
 //! * **compile time** — the feature does not exist in the binary. Modules and
 //!   their dependencies are behind `#[cfg(feature = …)]`, so the API-only build
-//!   links no Leptos, no wasmtime and no broker client.
+//!   links no wasmtime and no broker client.
 //! * **run time** — `[features]` in the config (`ferris_core::FeatureFlags`).
 //!   `false` removes a subsystem that *was* compiled in; [`server::gate_roles`]
 //!   turns that into "the role does not start".

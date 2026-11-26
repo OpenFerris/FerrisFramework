@@ -423,9 +423,10 @@ async function answerFormRequest(
     return;
   }
 
-  // `neighbours`, `engagement` and `method` have no form command yet. They are
-  // not emitted by the form reducer today; logging keeps the gap visible
-  // instead of silently swallowing the request.
+  // `neighbours` and `engagement` are loaded and dispatched by the form page
+  // itself (`NeighboursLoaded`/`EngagementLoaded`); the reducer does not emit a
+  // request for them yet. `method` likewise has no form command. Logging keeps
+  // the gap visible instead of silently swallowing the request.
   report("warning", `Unhandled form request intent: ${intent.kind}`);
 }
 

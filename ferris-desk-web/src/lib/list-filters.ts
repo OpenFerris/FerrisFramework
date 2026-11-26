@@ -141,22 +141,19 @@ export function filterText(op: ListFilterOp, value: string): string {
 /**
  * The applied filters, dropping the incomplete rows.
  *
- * An empty row's `or` is inherited by the next kept row: if the user drew a
- * group boundary in the row they then blanked out, the boundary has to survive
- * or applying would silently merge two groups into one.
+ * This is `FilterRow::to_filter` in `filter_group.rs` plus the contract's
+ * "the first kept row never starts a group" rule. A dropped row's own `or`
+ * flag is dropped with it: the Desk does not move a boundary onto the next row,
+ * and doing so here would send tuples the reference builder never produces.
  */
 export function toFilters(drafts: readonly FilterDraft[]): ListFilter[] {
   const filters: ListFilter[] = [];
-  let pendingOr: boolean = false;
   for (const draft of drafts) {
-    const startsGroup: boolean = pendingOr || draft.or;
-    const filter = toFilter({ ...draft, or: startsGroup });
+    const filter = toFilter(draft);
     if (filter === null) {
-      pendingOr = startsGroup;
       continue;
     }
-    filters.push({ ...filter, or: filters.length === 0 ? false : startsGroup });
-    pendingOr = false;
+    filters.push({ ...filter, or: filters.length === 0 ? false : filter.or });
   }
   return filters;
 }

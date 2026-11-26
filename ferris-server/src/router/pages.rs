@@ -1,5 +1,9 @@
-//! Plugin-declared desk/website pages and the public CMS/forms stored in the
-//! database: the live catch-all guard that serves them on a direct load.
+//! Public CMS pages/forms stored in the database and the Solid Desk terminal.
+//!
+//! A direct load of a stored `Web Page`/`Web Form` is rendered here with
+//! `ferris-website`; every other browser path is answered with the built SPA's
+//! `index.html`, which is what lets the client router resolve the route. API
+//! paths never reach this catch-all and keep their JSON 404.
 //!
 //! There are two route sources with very different lifetimes:
 //!
@@ -44,82 +48,16 @@ const FORM_WINDOW_SECONDS: u64 = 120;
 static FORM_LIMITER: std::sync::LazyLock<RateLimiter> =
     std::sync::LazyLock::new(|| RateLimiter::new(FORM_SUBMISSIONS, FORM_WINDOW_SECONDS));
 
-/// Fase 2: the axum paths for the dashboards and website pages the loaded
-/// plugins declare. The registry (`ferris_core::ui_extensions`) is populated
-/// when each plugin's `describe()` registers — in the dev flow that happens
-/// before this router is built, so the routes are known at boot.
-#[cfg(feature = "web")]
-pub(super) fn plugin_page_paths() -> Vec<String> {
-    let mut paths = Vec::new();
-    for app in ferris_core::ui_extensions::registered_ui() {
-        for dashboard in &app.dashboards {
-            paths.push(axum_page_path(&dashboard.route));
-        }
-        if let Some(website) = &app.website {
-            for route in &website.routes {
-                paths.push(axum_page_path(&route.path));
-            }
-        }
-    }
-    paths
-}
-
-/// A declared plugin path (`/blog/:slug`) in axum's pattern syntax
-/// (`/blog/{slug}`); empty segments collapse and a bare `"/"` stays `"/"`.
-/// Already-converted segments (`{slug}`) pass through untouched.
-#[cfg(feature = "web")]
-pub(super) fn axum_page_path(declared: &str) -> String {
-    let segments: Vec<String> = declared
-        .split('/')
-        .filter(|part| !part.is_empty())
-        .map(|segment| {
-            if let Some(name) = segment.strip_prefix(':') {
-                format!("{{{name}}}")
-            } else if let Some(name) = segment.strip_prefix('*') {
-                format!("{{*{name}}}")
-            } else {
-                segment.to_string()
-            }
-        })
-        .collect();
-    if segments.is_empty() {
-        "/".to_string()
-    } else {
-        format!("/{}", segments.join("/"))
-    }
-}
-
-/// Fase 3: the guarded `/{*rest}` handler. A path the live registry declares
-/// right now — a plugin's dashboard or website page, including one
-/// registered after boot — runs the Leptos handler and SSRs the shell (the
-/// client finishes resolution with its own catch-all). Everything else gets
-/// the exact `not_found_fallback` it would have hit without this route:
-/// JSON for API-shaped callers, the small HTML page for browsers — and the
-/// outermost socket.io layer still sees `/socket.io` before any routing
-/// runs (riesgo R2: the guard sits inside every global layer, and is the
-/// only thing the splat route added).
-pub(super) async fn live_page_guard(request: Request, next: Next) -> Response {
-    if is_declared_page(request.uri().path()) {
-        next.run(request).await
-    } else {
-        not_found_fallback(request).await
-    }
-}
-
-/// The guard the web router mounts: stored routes first, then the registry-only
-/// guard above.
-///
-/// Kept apart from [`live_page_guard`] so the public-site lookup needs
-/// `AppState` (the database) while the registry rule stays testable on its own
-/// and unchanged. A route that is neither stored nor declared still ends in
-/// `live_page_guard`, which is what preserves the fallback contract.
+/// The guard the CMS surface mounts: a stored public page or form first, then
+/// the SPA terminal (`cms_page`). A path nothing claims still ends in the same
+/// terminal, so an API 404 stays JSON and a browser gets the Desk shell.
 pub(super) async fn public_page_guard(
     State(state): State<AppState>,
     request: Request,
     next: Next,
 ) -> Response {
     let path = request.uri().path().to_owned();
-    if !is_declared_page(&path) && could_be_stored_route(&path) {
+    if could_be_stored_route(&path) {
         match resolve_public_route(&state.api.pool, &path).await {
             Ok(PublicRoute::Page(page)) => {
                 return match *request.method() {
@@ -130,8 +68,7 @@ pub(super) async fn public_page_guard(
             Ok(PublicRoute::Form(form)) => {
                 return form_response(&state, request, &form, next).await;
             }
-            // A Desk dashboard document: the SSR shell is the answer, exactly
-            // as for a plugin-declared one.
+            // A Desk dashboard document: the SPA resolves it client-side.
             Ok(PublicRoute::Dashboard) => return next.run(request).await,
             // A storage failure is a 404 for this request, never a 200 with an
             // empty page.
@@ -141,54 +78,7 @@ pub(super) async fn public_page_guard(
             Ok(PublicRoute::NotFound) => {}
         }
     }
-    live_page_guard(request, next).await
-}
-
-/// Whether the live registry (`ferris_core::ui_extensions`, read per
-/// request) declares a page at `path`. The registry is populated when each
-/// plugin's `describe()` registers, so a dev hot-reload that adds a route
-/// serves without a restart — the whole point of the guard over the
-/// boot-time `plugin_page_paths()` snapshot. Dashboard routes cannot sit
-/// on a reserved prefix (rejected at registration), so a match here never
-/// shadows an API, static or desk path.
-fn is_declared_page(path: &str) -> bool {
-    ferris_core::ui_extensions::registered_ui()
-        .iter()
-        .any(|app| {
-            app.dashboards
-                .iter()
-                .any(|dashboard| page_path_matches(&dashboard.route, path))
-                || app.website.as_ref().is_some_and(|website| {
-                    website
-                        .routes
-                        .iter()
-                        .any(|route| page_path_matches(&route.path, path))
-                })
-        })
-}
-
-/// A declared pattern (`/blog/:slug`, `/docs/*rest`) against a request
-/// path, segment by segment: `:name` consumes one segment, `*rest` the
-/// remainder (it is always the last declared segment, axum's rule too), a
-/// literal only itself. Empty segments collapse on both sides — the same
-/// normalization `axum_page_path` does on the way in.
-pub(super) fn page_path_matches(declared: &str, path: &str) -> bool {
-    let declared: Vec<&str> = declared
-        .split('/')
-        .filter(|part| !part.is_empty())
-        .collect();
-    let actual: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
-    let mut taken = 0;
-    for (index, segment) in declared.iter().enumerate() {
-        if segment.starts_with('*') {
-            return index == declared.len() - 1;
-        }
-        match actual.get(taken) {
-            Some(&value) if segment.starts_with(':') || *segment == value => taken += 1,
-            _ => return false,
-        }
-    }
-    taken == actual.len()
+    next.run(request).await
 }
 
 /// Whether a path could name a stored public route at all.
@@ -245,16 +135,21 @@ async fn form_response(
     }
 }
 
-/// The GET handler behind a CMS-only `/{*rest}`.
+/// The terminal of the browser catch-all.
 ///
-/// [`public_page_guard`] answers every stored `Web Page` / `Web Form` before the
-/// request reaches this function, so the handler chain renders the same HTML a
-/// Desk build SSRs. What is left is a route the live registry declares, whose
-/// SSR is the Leptos desk shell — not compiled into a `cms`-without-`web`
-/// build. The honest answer is the ordinary 404, through
+/// [`public_page_guard`] already answered every stored `Web Page`/`Web Form`.
+/// What is left is a Desk route (or an unknown path): with the `web` role and a
+/// bundle on disk, the SPA's `index.html` is the answer and its client router
+/// resolves the route. Without a bundle — a `cms`-only build, or a deployment
+/// that did not build the Desk — the ordinary 404 stands, through
 /// [`not_found_fallback`] so an API-shaped caller still gets JSON.
-#[cfg(all(feature = "cms", not(feature = "web")))]
-pub(super) async fn cms_page(request: Request) -> Response {
+#[cfg(feature = "cms")]
+pub(super) async fn cms_page(State(state): State<AppState>, request: Request) -> Response {
+    #[cfg(feature = "web")]
+    if let Some(desk) = &state.desk {
+        return desk.serve(request).await;
+    }
+    let _ = &state;
     not_found_fallback(request).await
 }
 

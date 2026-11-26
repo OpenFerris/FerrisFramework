@@ -8,11 +8,15 @@
  *
  * M3 adds the parity pieces around that core:
  *
- * - every `fieldtype` has a widget (`components/form/fields/*`);
+ * - every `fieldtype` has a widget (`components/form/fields/*`); `Text Editor`,
+ *   `Markdown Editor`, `Geolocation` and `Barcode` use the same vendored
+ *   libraries as the reference (Quill, marked, Leaflet, JsBarcode), loaded on
+ *   demand;
  * - `Table` fields are editable grids driven by `SetChildField` and friends;
- * - the top bar carries the document actions, print and export;
- * - the right sidebar carries comments, activity, assignments, attachments,
- *   shares and tags;
+ * - the top bar carries the document actions, record navigation, print and
+ *   export;
+ * - the right sidebar carries assignments, attachments, shares and tags, while
+ *   comments and activity sit below the fields;
  * - `/layout` opens the property-setter editor;
  * - `fetch_from` reads the linked document and writes the target field (the
  *   core emits no intent for it, so the read is here and the write still goes
@@ -20,10 +24,11 @@
  * - an unsaved-changes guard, keyboard shortcuts and the mobile single column.
  *
  * Known gaps are reported in the M3 handoff: the child DocType metadata is not
- * part of `FormView` (the page fetches it alongside), the link picker is an
- * identifier input, Leaflet/JsBarcode/Quill/uploaded binaries wait for the
- * extension host, and the `layout` route needs `App.tsx` to stop drawing its
- * placeholder.
+ * part of `FormView` (the page fetches it alongside), and the core projects
+ * `neighbors`/`liked`/`like_count`/`allow_print` but does not request the two
+ * reads itself, so this page loads them and dispatches
+ * `NeighboursLoaded`/`EngagementLoaded`. Optional reads go through
+ * `lib/form-projection.ts`.
  */
 
 import { useBeforeLeave, useNavigate, useParams, useSearchParams } from "@solidjs/router";
@@ -73,6 +78,13 @@ import {
   projectSections,
   type ProjectedSection,
 } from "@/lib/form-layout";
+import {
+  parseNeighbors,
+  readAllowPrint,
+  readEngagementPage,
+  readFormProjection,
+  type FormNeighbors,
+} from "@/lib/form-projection";
 import { isSingle } from "@/lib/meta";
 import { translate } from "@/lib/translate";
 import { loadDesk, openForm, type FormArtifact, type WasmFailure } from "@/lib/wasm";
@@ -116,6 +128,9 @@ export default function FormPage() {
   // read live from `FormView.fields`, so the card follows an edit.
   const [titleField, setTitleField] = createSignal<string | null>(null);
   const [childMeta, setChildMeta] = createSignal<Record<string, unknown | null>>({});
+  // The like write's one in-flight gate; the values themselves live in the
+  // core (`FormView.liked`/`like_count`), fed by `EngagementLoaded`.
+  const [likePending, setLikePending] = createSignal(false);
   const [deleteOpen, setDeleteOpen] = createSignal(false);
   const [renameOpen, setRenameOpen] = createSignal(false);
   const [shortcutsOpen, setShortcutsOpen] = createSignal(false);
@@ -277,6 +292,7 @@ export default function FormPage() {
     setActiveTab(null);
     setChildMeta({});
     setTitleField(null);
+    setLikePending(false);
     childMetaPending.clear();
     metaValue = null;
     setDoc(null);
@@ -563,6 +579,135 @@ export default function FormPage() {
     }
   });
 
+  /* ---------------------------------------------------------- projection */
+
+  const projection = createMemo(() => readFormProjection(view()));
+
+  /** `FormView.neighbors`, the core projection (null until the adapter answers). */
+  const neighbors = (): FormNeighbors | null => projection().neighbors;
+
+  /** Print: the core's `allow_print`, else the DocType's own metadata. */
+  const canPrint = (): boolean =>
+    projection().allowPrint ?? readAllowPrint(metaValue) ?? true;
+
+  const storedName = (): string => {
+    const current = view();
+    return current === null ? "" : current.name;
+  };
+
+  /** A stored document: never a `new` form (a Single does have a name). */
+  const hasStoredDocument = (): boolean => {
+    const current = view();
+    return current !== null && !current.is_new && current.name !== "";
+  };
+
+  /** Neighbours exist only for a non-Single stored document. */
+  const hasNeighbours = (): boolean => {
+    const current = view();
+    return hasStoredDocument() && current !== null && !current.is_single;
+  };
+
+  // One read per document. A `new` form has no name to ask about; a `Single`
+  // has engagement (likes, comments) but no list neighbours. Both answers go
+  // back through the core (`NeighboursLoaded`/`EngagementLoaded`), so
+  // `FormView` stays the only source of truth and the top bar re-derives.
+  createEffect(
+    on(
+      () => [doctype(), storedName(), hasStoredDocument(), hasNeighbours()] as const,
+      () => {
+        const current = view();
+        if (current === null || !hasStoredDocument()) {
+          return;
+        }
+        const type = current.doctype;
+        const name = current.name;
+        const wantsNeighbours = hasNeighbours();
+        const token = loadToken;
+        void (async () => {
+          const [nextTo, page] = await Promise.all([
+            // Skipped when the core already projected the pair.
+            wantsNeighbours && projection().neighbors === null
+              ? apiGet(
+                  `/api/resource/${encodeURIComponent(type)}/${encodeURIComponent(name)}/neighbors`,
+                )
+              : Promise.resolve(null),
+            apiRequest({
+              method: "POST",
+              path: `/api/engagement/${encodeURIComponent(type)}`,
+              body: { names: [name] },
+            }),
+          ]);
+          if (disposed) {
+            return;
+          }
+          const latest = view();
+          if (
+            token !== loadToken ||
+            latest === null ||
+            latest.doctype !== type ||
+            latest.name !== name
+          ) {
+            return;
+          }
+          if (nextTo !== null && isOk(nextTo) && nextTo.ok) {
+            const pair = parseNeighbors(nextTo.body);
+            send({ NeighboursLoaded: { prev: pair.prev, next: pair.next } });
+          }
+          if (page.ok && page.status >= 200 && page.status < 300) {
+            const state = readEngagementPage(page.body, name);
+            send({
+              EngagementLoaded: {
+                liked: state.liked,
+                like_count: state.likeCount,
+              },
+            });
+          }
+        })();
+      },
+      { defer: true },
+    ),
+  );
+
+  const goToNeighbor = (target: string | null) => {
+    if (target === null || target === "") {
+      return;
+    }
+    void navigate(
+      `/desk/${encodeURIComponent(moduleName())}/${encodeURIComponent(doctype())}/${encodeURIComponent(target)}`,
+    );
+  };
+
+  const toggleLike = async () => {
+    const current = view();
+    if (current === null || !hasStoredDocument() || likePending()) {
+      return;
+    }
+    setLikePending(true);
+    const outcome = await apiRequest({
+      method: "POST",
+      path: `/api/engagement/${encodeURIComponent(current.doctype)}/${encodeURIComponent(current.name)}/like`,
+      body: {},
+    });
+    setLikePending(false);
+    if (!isOk(outcome) || !outcome.ok) {
+      pushToast("error", errorText(outcome, "Could not update the like"));
+      return;
+    }
+    const body =
+      isRecord(outcome.body)
+        ? (outcome.body as { liked?: unknown; count?: unknown })
+        : {};
+    send({
+      EngagementLoaded: {
+        liked: body.liked === true,
+        like_count:
+          typeof body.count === "number" && Number.isFinite(body.count)
+            ? body.count
+            : projection().likeCount ?? 0,
+      },
+    });
+  };
+
   /* ------------------------------------------------------------- shortcuts */
 
   onMount(() => {
@@ -678,7 +823,7 @@ export default function FormPage() {
 
   const doPrint = async () => {
     const current = view();
-    if (current === null || current.name === "" || current.is_new) {
+    if (current === null || current.name === "" || current.is_new || !canPrint()) {
       return;
     }
     try {
@@ -798,8 +943,11 @@ export default function FormPage() {
               module={moduleName()}
               sidebarOpen={sidebarOpen()}
               restoreToken={restoreToken()}
-              canPrint={true}
+              canPrint={canPrint()}
+              neighbors={neighbors()}
               onCommand={(command) => send(command)}
+              onPrev={() => goToNeighbor(neighbors()?.prev ?? null)}
+              onNext={() => goToNeighbor(neighbors()?.next ?? null)}
               onRename={() => setRenameOpen(true)}
               onDelete={() => setDeleteOpen(true)}
               onRestore={() => {
@@ -988,7 +1136,11 @@ export default function FormPage() {
                       titleField={titleField()}
                       tagsValue={tagsValue()}
                       tagsReadOnly={tagsReadOnly()}
-                      canPrint={true}
+                      canPrint={canPrint()}
+                      liked={current().liked}
+                      likeCount={current().like_count}
+                      likePending={likePending()}
+                      onToggleLike={() => void toggleLike()}
                       onClose={() => setSidebarOpen(false)}
                       onPrint={() => void doPrint()}
                       onSetField={(fieldname, text) => sendText(fieldname, text)}

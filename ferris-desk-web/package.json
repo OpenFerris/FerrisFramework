@@ -16,6 +16,10 @@
     "@tanstack/solid-virtual": "^3.13.55",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "jsbarcode": "^3.11.6",
+    "leaflet": "^1.9.4",
+    "marked": "^15.0.12",
+    "quill": "^2.0.3",
     "solid-js": "^1.9.20"
   },
   "devDependencies": {

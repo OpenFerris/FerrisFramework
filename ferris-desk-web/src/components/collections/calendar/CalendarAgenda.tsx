@@ -60,9 +60,8 @@ export function CalendarAgenda(props: CalendarAgendaProps) {
                 <A
                   class="shrink-0 rounded-md border border-border px-2 py-1 text-xs font-medium text-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:outline-none"
                   href={props.createHref(group.day)}
-                  aria-label={tOr("views.calendar.create_on", "Create a document on {date}", [
-                    ["date", longDay(group.day, monthName)],
-                  ])}
+                  aria-label={tOr("views.common.create_document", "Create document")}
+                  title={tOr("views.common.create_document", "Create document")}
                 >
                   +
                 </A>

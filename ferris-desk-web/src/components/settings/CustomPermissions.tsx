@@ -48,9 +48,15 @@ export function CustomPermissionsCard(props: { catalogue: string[] }) {
     setMatrix(result.value);
   };
 
-  const toggle = async (role: string, permType: string, granted: boolean): Promise<void> => {
+  const toggle = async (
+    role: string,
+    permType: string,
+    granted: boolean,
+    revert: () => void,
+  ): Promise<void> => {
     const target = doctype().trim();
     if (target === "" || busy() !== null) {
+      revert();
       return;
     }
     setBusy(cellKey(role, permType));
@@ -58,10 +64,10 @@ export function CustomPermissionsCard(props: { catalogue: string[] }) {
     const result = await setCustomPermission(target, role, permType, granted);
     setBusy(null);
     if (!result.ok) {
+      // The native checkbox moved before the write; Solid's `checked` setter
+      // would not rewrite an unchanged value, so restore the DOM explicitly.
+      revert();
       setError(result.message);
-      // The native checkbox already moved; re-publish the matrix so Solid
-      // writes the stored value back instead of leaving the screen lying.
-      setMatrix((current) => (current === null ? current : { ...current }));
       return;
     }
     setMatrix((current) =>
@@ -196,9 +202,13 @@ export function CustomPermissionsCard(props: { catalogue: string[] }) {
                                   )}
                                   checked={granted(role, permType)}
                                   disabled={!current().editable || busy() !== null}
-                                  onChange={(event) =>
-                                    void toggle(role, permType, event.currentTarget.checked)
-                                  }
+                                  onChange={(event) => {
+                                    const input = event.currentTarget;
+                                    const next = input.checked;
+                                    void toggle(role, permType, next, () => {
+                                      input.checked = !next;
+                                    });
+                                  }}
                                 />
                               </td>
                             )}
