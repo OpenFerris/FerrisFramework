@@ -16,7 +16,7 @@ import { createContext, createTrackedEffect, createSignal, For, Show, useContext
 import type { JSX } from "@solidjs/web";
 
 import { Button } from "@/components/ui/button";
-import { Dialog } from "@/components/ui/dialog";
+import { AppDialog as Dialog } from "@/components/ui/dialog";
 import { Icon } from "./icons";
 import { parseThemes, type ThemeSpec } from "@/app/types";
 import { st, tOr } from "@/app/text";

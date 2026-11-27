@@ -16,7 +16,7 @@ import { ariaBool } from "@/lib/aria";
 import { useNavigate } from "@solidjs/router";
 import { createMemo, createSignal, For, onCleanup, onSettled, Show } from "solid-js";
 
-import { Dialog } from "@/components/ui/dialog";
+import { AppDialog as Dialog } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
 import { Empty, EmptyDescription, EmptyTitle } from "@/components/ui/empty";

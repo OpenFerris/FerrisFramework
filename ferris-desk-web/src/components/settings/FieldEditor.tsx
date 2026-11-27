@@ -124,7 +124,7 @@ export function FieldEditor(props: FieldEditorProps) {
               id={`${id()}-in-list-view`}
               checked={props.field.in_list_view}
               disabled={props.disabled}
-              onChange={(event) => set({ in_list_view: event.currentTarget.checked })}
+              onCheckedChange={(checked) => set({ in_list_view: checked })}
             />
             <label for={`${id()}-in-list-view`} class="text-sm text-foreground">
               {tOr("views.doctype_builder.field_in_list_view", "List column")}
@@ -369,7 +369,7 @@ export function FieldEditor(props: FieldEditorProps) {
             id={`${id()}-reqd`}
             checked={props.field.reqd}
             disabled={props.disabled}
-            onChange={(event) => set({ reqd: event.currentTarget.checked })}
+            onCheckedChange={(checked) => set({ reqd: checked })}
           />
           <label for={`${id()}-reqd`} class="text-sm text-foreground">
             {tOr("views.doctype_builder.field_reqd", "Required")}
@@ -380,7 +380,7 @@ export function FieldEditor(props: FieldEditorProps) {
             id={`${id()}-read-only`}
             checked={props.field.read_only}
             disabled={props.disabled}
-            onChange={(event) => set({ read_only: event.currentTarget.checked })}
+            onCheckedChange={(checked) => set({ read_only: checked })}
           />
           <label for={`${id()}-read-only`} class="text-sm text-foreground">
             {tOr("views.doctype_builder.field_read_only", "Read only")}
@@ -391,7 +391,7 @@ export function FieldEditor(props: FieldEditorProps) {
             id={`${id()}-unique`}
             checked={props.field.unique}
             disabled={props.disabled}
-            onChange={(event) => set({ unique: event.currentTarget.checked })}
+            onCheckedChange={(checked) => set({ unique: checked })}
           />
           <label for={`${id()}-unique`} class="text-sm text-foreground">
             {tOr("views.doctype_builder.field_unique", "Unique")}
@@ -402,7 +402,7 @@ export function FieldEditor(props: FieldEditorProps) {
             id={`${id()}-hidden`}
             checked={props.field.hidden}
             disabled={props.disabled}
-            onChange={(event) => set({ hidden: event.currentTarget.checked })}
+            onCheckedChange={(checked) => set({ hidden: checked })}
           />
           <label for={`${id()}-hidden`} class="text-sm text-foreground">
             {tOr("views.doctype_builder.field_hidden", "Hidden")}
@@ -413,7 +413,7 @@ export function FieldEditor(props: FieldEditorProps) {
             id={`${id()}-in-standard-filter`}
             checked={props.field.in_standard_filter}
             disabled={props.disabled}
-            onChange={(event) => set({ in_standard_filter: event.currentTarget.checked })}
+            onCheckedChange={(checked) => set({ in_standard_filter: checked })}
           />
           <label for={`${id()}-in-standard-filter`} class="text-sm text-foreground">
             {tOr("views.doctype_builder.field_in_standard_filter", "Standard filter")}

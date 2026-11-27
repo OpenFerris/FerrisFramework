@@ -13,7 +13,7 @@ import { createTrackedEffect, createSignal, For, Show, createEffect } from "soli
 
 import { Button } from "@/components/ui/button";
 import { t } from "@/app/text";
-import { Dialog } from "@/components/ui/dialog";
+import { AppDialog as Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import type { FieldState } from "@/types/bridge";
 

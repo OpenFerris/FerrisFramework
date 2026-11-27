@@ -264,7 +264,7 @@ export function ListTable(props: ListTableProps) {
                   }
                   checked={props.view.all_page_checked}
                   disabled={props.view.rows.length === 0}
-                  onChange={(event) => props.onSelectAll(event.currentTarget.checked)}
+                  onCheckedChange={(checked) => props.onSelectAll(checked)}
                 />
               </div>
 

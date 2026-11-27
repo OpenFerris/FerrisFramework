@@ -21,7 +21,7 @@
 import { ariaBool } from "@/lib/aria";
 import { splitProps } from "@/lib/solid-compat";
 
-import clsx from "clsx";
+import { cn } from "@/lib/utils";
 import { Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 
@@ -32,7 +32,12 @@ export interface TableProps extends JSX.HTMLAttributes<HTMLDivElement> {}
 export function Table(props: TableProps) {
   const [local, rest] = splitProps(props, ["class", "children", "role"]);
   return (
-    <div {...rest} role={local.role ?? "table"} class={clsx("ferris-table", local.class)}>
+    <div
+      {...rest}
+      role={local.role ?? "table"}
+      data-slot="table"
+      class={cn("ferris-table", local.class)}
+    >
       {local.children}
     </div>
   );
@@ -46,7 +51,12 @@ export interface TableViewportProps extends JSX.HTMLAttributes<HTMLDivElement> {
 export function TableViewport(props: TableViewportProps) {
   const [local, rest] = splitProps(props, ["class", "children", "elementRef"]);
   return (
-    <div {...rest} ref={local.elementRef} class={clsx("ferris-table__viewport", local.class)}>
+    <div
+      {...rest}
+      ref={local.elementRef}
+      data-slot="table-viewport"
+      class={cn("ferris-table__viewport", local.class)}
+    >
       {local.children}
     </div>
   );
@@ -83,7 +93,7 @@ export function TableRow(props: TableRowProps) {
       {...rest}
       role="row"
       aria-selected={ariaBool(local.selected)}
-      class={clsx(
+      class={cn(
         "ferris-table__row",
         local.head && "ferris-table__row--head",
         local.virtual && "ferris-table__row--virtual",
@@ -109,7 +119,7 @@ export function TableHeaderCell(props: TableHeaderCellProps) {
       {...rest}
       role="columnheader"
       aria-sort={local.sort ?? "none"}
-      class={clsx("ferris-table__cell", local.class)}
+      class={cn("ferris-table__cell", local.class)}
     >
       <Show when={local.onSort !== undefined} fallback={local.children}>
         <button type="button" class="ferris-table__sort" onClick={() => local.onSort?.()}>
@@ -133,7 +143,7 @@ export interface TableCellProps extends JSX.HTMLAttributes<HTMLDivElement> {}
 export function TableCell(props: TableCellProps) {
   const [local, rest] = splitProps(props, ["class", "children"]);
   return (
-    <div {...rest} role="cell" class={clsx("ferris-table__cell", local.class)}>
+    <div {...rest} role="cell" class={cn("ferris-table__cell", local.class)}>
       {local.children}
     </div>
   );
@@ -157,7 +167,7 @@ export function TableBody(props: TableBodyProps) {
     <div
       {...rest}
       role="rowgroup"
-      class={clsx("ferris-table__body", local.class)}
+      class={cn("ferris-table__body", local.class)}
       style={style()}
     >
       {local.children}
@@ -170,7 +180,7 @@ export interface TableFooterProps extends JSX.HTMLAttributes<HTMLDivElement> {}
 export function TableFooter(props: TableFooterProps) {
   const [local, rest] = splitProps(props, ["class", "children"]);
   return (
-    <div {...rest} class={clsx("ferris-table__footer", local.class)}>
+    <div {...rest} class={cn("ferris-table__footer", local.class)}>
       {local.children}
     </div>
   );

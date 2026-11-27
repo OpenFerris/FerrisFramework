@@ -16,6 +16,14 @@ import { ariaBool } from "@/lib/aria";
 
 import { Match, Show, Switch } from "solid-js";
 
+import {
+  Field,
+  FieldContent,
+  FieldDescription,
+  FieldError,
+  FieldLabel,
+} from "@/components/ui/field";
+
 import { isNumericType } from "@/lib/form-layout";
 import { translate } from "@/lib/translate";
 import type { FieldState, FormCommand } from "@/types/bridge";
@@ -219,46 +227,35 @@ export function FormField(props: FormFieldProps) {
           </div>
         }
       >
-        <div
-          class={`ferris-field flex min-w-0 flex-col gap-1.5${props.wide ? " [grid-column:1/-1]" : ""}`}
-          role="group"
+        <Field
+          data-name="FormField"
+          class={`min-w-0${props.wide ? " [grid-column:1/-1]" : ""}`}
           data-invalid={props.field.error !== null}
           aria-invalid={ariaBool(props.field.error !== null)}
           aria-required={ariaBool(props.required)}
           aria-describedby={describedBy()}
         >
           <Show when={caption()}>
-            <label
-              class={`ferris-label flex min-w-0 flex-wrap items-center gap-1.5 text-sm${props.field.bold ? " font-semibold" : ""}`}
+            <FieldLabel
+              class={props.field.bold ? "font-semibold" : undefined}
               for={labelable() ? id() : undefined}
             >
               <span class="min-w-0 break-words">{label()}</span>
               {requiredMark()}
-            </label>
+            </FieldLabel>
           </Show>
-          <FieldControl {...control()} type={type()} />
-          <div class="flex min-w-0 flex-col gap-0.5">
-            <Show when={props.field.error}>
-              {(error) => (
-                <p
-                  class="text-xs break-words text-destructive"
-                  id={errorId()}
-                  role="alert"
-                >
-                  {translate(error())}
-                </p>
-              )}
-            </Show>
-            <Show when={description() !== ""}>
-              <p
-                class="text-xs break-words text-muted-foreground"
-                id={hintId()}
-              >
-                {description()}
-              </p>
-            </Show>
-          </div>
-        </div>
+          <FieldContent>
+            <FieldControl {...control()} type={type()} />
+          </FieldContent>
+          <Show when={props.field.error}>
+            {(error) => (
+              <FieldError id={errorId()}>{translate(error())}</FieldError>
+            )}
+          </Show>
+          <Show when={description() !== ""}>
+            <FieldDescription id={hintId()}>{description()}</FieldDescription>
+          </Show>
+        </Field>
       </Show>
     </Show>
   );

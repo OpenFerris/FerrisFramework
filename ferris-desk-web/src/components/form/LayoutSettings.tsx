@@ -18,7 +18,7 @@ import { ariaBool } from "@/lib/aria";
 import { createTrackedEffect, createMemo, createSignal, For, Show, createEffect } from "solid-js";
 
 import { Button } from "@/components/ui/button";
-import { Dialog } from "@/components/ui/dialog";
+import { AppDialog as Dialog } from "@/components/ui/dialog";
 import { Input, Select, Textarea } from "@/components/ui/input";
 import { t } from "@/app/text";
 import {

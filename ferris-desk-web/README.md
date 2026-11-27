@@ -111,6 +111,20 @@ silently.
   There is no scaffold-local stylesheet left: pages use the catalogue or the
   same Tailwind utilities the Leptos views use.
 
+## Component layer
+
+The primitives are [Solid UI](https://www.solid-ui.com) components (shadcn-style,
+copy-and-own) for Solid 2, generated with `solidui-cli` and the **Vega** preset.
+The theme lives in `src/styles/solid-ui.css` and is imported after
+`tokens.css`, so Vega decides the values of the shared token names. The
+`.ferris-*` catalogue remains for layout and the virtual table's geometry.
+
+App-specific extensions live beside the generated components: `AppDialog` /
+`AppSheet` keep the Desk's `open`/`title`/`footer` API on top of the Solid UI
+parts; `Table` keeps `virtual`/`selected`/`columns` for the virtualized list;
+`Checkbox`, `Textarea`, `Button` and `Badge` add the small API gaps the Desk
+needs. See ADR 0005.
+
 ## Visual parity audit
 
 `node scripts/parity-audit.mjs` measures the claim instead of asserting it:
@@ -123,7 +137,10 @@ silently.
 - every `ferris-*` class used must be defined in the catalogue or be a
   documented hook, and every Leptos route must be present in `App.tsx`.
 
-It exits non-zero on any failure, so CI can gate visual drift.
+It exits non-zero on any failure, so CI can gate structural drift. Since ADR
+0005 the rendered theme is Solid UI's Vega, so this is not a pixel diff: the
+catalogue, tokens, class usage and routes are the invariant, while Vega owns
+the colours, radii and type.
 
 `node scripts/i18n-audit.mjs` covers the other half: it reads the FerrisCore
 catalogues, asserts that `en` and `es` carry the same key set, and fails when a

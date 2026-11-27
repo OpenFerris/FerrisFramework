@@ -18,7 +18,7 @@
 
 import { createTrackedEffect, createSignal, For, Show, createEffect } from "solid-js";
 
-import { Sheet } from "@/components/ui/sheet";
+import { AppSheet as Sheet } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/input";
 import { t } from "@/app/text";

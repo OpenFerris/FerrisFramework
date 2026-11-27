@@ -1,74 +1,32 @@
-/**
- * Switch — the Solid twin of `ferris_web_ui::components::ui::switch`.
- *
- * A `<button role="switch" aria-checked>` with the catalog's
- * `.ferris-switch` / `.ferris-switch__thumb`; the track keeps its 44×24 shape
- * and the thumb travels through `data-state`, exactly like the Rust widget.
- * Works controlled (`checked` + `onCheckedChange`) or uncontrolled
- * (`defaultChecked`), so a form and a local toggle share one component.
- */
+import type { ComponentProps } from "@solidjs/web"
+import {
+  Switch as SdkSwitch,
+  SwitchThumb as SdkSwitchThumb
+} from "@ui-sdk/solid/switch"
+import { omit } from "solid-js"
 
-import { ariaBool } from "@/lib/aria";
-import { splitProps } from "@/lib/solid-compat";
-
-import clsx from "clsx";
-import { createSignal } from "solid-js";
-import type { JSX } from "@solidjs/web";
-
-import { callHandler } from "./handler";
-
-export interface SwitchProps
-  extends Omit<JSX.ButtonHTMLAttributes<HTMLButtonElement>, "onChange"> {
-  checked?: boolean;
-  defaultChecked?: boolean;
-  onCheckedChange?: (checked: boolean) => void;
+import { cn } from "@/lib/utils"
+type SwitchProps = Omit<ComponentProps<typeof SdkSwitch>, "class"> & {
+  class?: string
+  size?: "sm" | "default"
 }
-
-export function Switch(props: SwitchProps) {
-  const [local, rest] = splitProps(props, [
-    "class",
-    "checked",
-    "defaultChecked",
-    "onCheckedChange",
-    "onClick",
-    "disabled",
-    "type",
-  ]);
-  const [internal, setInternal] = createSignal(local.defaultChecked ?? false);
-  const isChecked = () => local.checked ?? internal();
-  const state = () => (isChecked() ? "checked" : "unchecked");
-
-  const toggle = () => {
-    const next = !isChecked();
-    if (local.checked === undefined) {
-      setInternal(next);
-    }
-    local.onCheckedChange?.(next);
-  };
-
+const Switch = (props: SwitchProps) => {
+  const rest = omit(props, "class", "children", "size")
   return (
-    <button
+    <SdkSwitch
       {...rest}
-      type={local.type ?? "button"}
-      role="switch"
-      aria-checked={ariaBool(isChecked())}
-      disabled={local.disabled}
-      data-state={state()}
-      class={clsx(
-        "ferris-switch relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent outline-none transition-colors",
-        "disabled:cursor-not-allowed disabled:opacity-50",
-        "max-md:after:absolute max-md:after:-inset-y-2.5 max-md:after:inset-x-0 max-md:after:content-['']",
-        local.class,
+      data-size={props.size ?? "default"}
+      class={cn(
+        "shrink-0 rounded-full border border-transparent shadow-xs group-has-[:focus-visible]/field-label:border-transparent group-has-[:focus-visible]/field-label:ring-0 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 data-[size=default]:h-[18.4px] data-[size=default]:w-[32px] data-[size=sm]:h-[14px] data-[size=sm]:w-[24px] dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 data-checked:bg-primary data-unchecked:bg-input dark:data-unchecked:bg-input/80 peer group/switch relative inline-flex items-center justify-start p-0 transition-all outline-none after:absolute after:-inset-x-3 after:-inset-y-2 data-disabled:cursor-not-allowed data-disabled:opacity-50",
+        props.class
       )}
-      onClick={(event) => {
-        toggle();
-        callHandler(local.onClick, event);
-      }}
     >
-      <span
-        data-state={state()}
-        class="ferris-switch__thumb block size-5 rounded-full ring-0 shadow-lg transition-transform pointer-events-none data-[state=checked]:translate-x-5 data-[state=unchecked]:translate-x-0"
+      <SdkSwitchThumb
+        class={cn(
+          "rounded-full bg-background group-data-[size=default]/switch:size-4 group-data-[size=sm]/switch:size-3 group-data-[size=default]/switch:data-checked:ltr:translate-x-[calc(100%-2px)] group-data-[size=sm]/switch:data-checked:ltr:translate-x-[calc(100%-2px)] group-data-[size=default]/switch:data-checked:rtl:-translate-x-[calc(100%-2px)] group-data-[size=sm]/switch:data-checked:rtl:-translate-x-[calc(100%-2px)] dark:data-checked:bg-primary-foreground group-data-[size=default]/switch:data-unchecked:ltr:translate-x-0 group-data-[size=sm]/switch:data-unchecked:ltr:translate-x-0 group-data-[size=default]/switch:data-unchecked:rtl:-translate-x-0 group-data-[size=sm]/switch:data-unchecked:rtl:-translate-x-0 dark:data-unchecked:bg-foreground pointer-events-none block rounded-[inherit] ring-0 transition-transform"
+        )}
       />
-    </button>
-  );
+    </SdkSwitch>
+  )
 }
+export { Switch, type SwitchProps }

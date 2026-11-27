@@ -11,7 +11,7 @@
 
 import { tOr } from "@/app/text";
 import { Button } from "@/components/ui/button";
-import { Dialog } from "@/components/ui/dialog";
+import { AppDialog as Dialog } from "@/components/ui/dialog";
 
 export interface BulkDeleteDialogProps {
   open: boolean;

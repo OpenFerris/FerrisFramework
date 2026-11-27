@@ -190,7 +190,7 @@ const REGIONS = `(() => {
     card: parentOf(".ferris-table"),
     row: rect(document.querySelector(".ferris-table tbody tr, .ferris-table__row--virtual")),
     head: box(".ferris-table thead, .ferris-table__head"),
-    field: box(".ferris-field"),
+    field: box('[data-name=FormField], .ferris-field'),
     title: box("h1"),
     stack: (() => {
       const out = [];
@@ -280,12 +280,38 @@ try {
   // 5. Form: Solid, edit and save.
   const formPath = `${listPath}/${encodeURIComponent(name)}`;
   await navigate(page, `${SOLID}${formPath}`);
-  await waitFor(page, "!!document.querySelector('.ferris-field')", "solid form");
+  await waitFor(page, "!!document.querySelector('[data-name=FormField], .ferris-field')", "solid form");
   // The provenance names resolve after the document (they are a second fetch);
   // a screenshot taken on the first paint would show the blank placeholder.
   await sleep(1200);
   report.screenshots.solidForm = await screenshot(page, "solid-form");
   report.formSolid = await evaluate(page, REGIONS);
+
+  // 5b. The form menu and a Solid UI dialog: a menu row opens the shortcuts
+  //     dialog, and its close button returns to the form.
+  const menuOpened = await evaluate(page, `(() => {
+    const trigger = [...document.querySelectorAll('button')]
+      .find((node) => (node.getAttribute('aria-label') ?? '').toLowerCase().includes('more actions'));
+    if (!trigger) return false;
+    trigger.click();
+    return true;
+  })()`);
+  if (menuOpened) {
+    await waitFor(page, "!!document.querySelector('[role=menu], [data-slot=menu-content]')", "form menu");
+    const itemClicked = await evaluate(page, `(() => {
+      const item = [...document.querySelectorAll('[role=menuitem]')]
+        .find((node) => (node.textContent ?? '').includes('Keyboard shortcuts'));
+      if (!item) return false;
+      item.click();
+      return true;
+    })()`);
+    if (itemClicked) {
+      await waitFor(page, "!!document.querySelector('[data-slot=dialog-content]')", "shortcuts dialog");
+      await evaluate(page, `document.querySelector('[data-slot=dialog-content] button')?.click()`);
+      await waitFor(page, "!document.querySelector('[data-slot=dialog-content]')", "dialog closed");
+      report.steps.push({ step: "dialog", open: true, closed: true });
+    }
+  }
 
   const edited = `edited by e2e ${Date.now()}`;
   await setInput(page, `#field-${EDIT_FIELD}`, edited);
@@ -316,7 +342,7 @@ try {
   // 6. The same form in the Leptos Desk.
   if (HAS_REFERENCE) {
     await navigate(page, `${REFERENCE}${formPath}`);
-    await waitFor(page, "!!document.querySelector('.ferris-field, form')", "reference form");
+    await waitFor(page, "!!document.querySelector('[data-name=FormField], .ferris-field, form')", "reference form");
     report.screenshots.leptosForm = await screenshot(page, "leptos-form");
     report.formLeptos = await evaluate(page, REGIONS);
   }

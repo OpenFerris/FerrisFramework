@@ -135,7 +135,7 @@ export function ListRow(props: ListRowProps) {
           aria-label={tOr("components.list.row.select", "Select {name}", [["name", name()]])}
           checked={props.selected}
           disabled={name() === ""}
-          onChange={(event) => props.onSelect(name(), event.currentTarget.checked)}
+          onCheckedChange={(checked) => props.onSelect(name(), checked)}
         />
       </div>
 

@@ -26,7 +26,7 @@
  */
 
 import { createRouter, useLocation, useParams } from "@solidjs/router";
-import { createMemo, For, lazy, Loading, Match, Switch } from "solid-js";
+import { createMemo, lazy, Loading, Match, Switch } from "solid-js";
 import type { JSX } from "@solidjs/web";
 
 import DocumentRoute from "@/app/document-route";
@@ -34,8 +34,8 @@ import { SessionProvider } from "@/app/session";
 import { AppFrame } from "@/app/shell";
 import { ThemeProvider } from "@/app/theme";
 import { resolveDocSegment } from "@/app/routing";
-import { dismissToast, toasts } from "@/lib/effects";
 import { st } from "@/app/text";
+import { Toaster } from "@/components/ui/toast";
 
 // One chunk per screen: the first paint only downloads the shell and the
 // route the user opened. `LoginPage` stays eager — it is the anonymous entry
@@ -53,33 +53,6 @@ const Placeholder = lazy(() => import("@/pages/Placeholder"));
 const ReportPage = lazy(() => import("@/pages/ReportPage"));
 const SettingsPage = lazy(() => import("@/pages/SettingsPage"));
 const TreePage = lazy(() => import("@/pages/TreePage"));
-
-function Toaster() {
-  return (
-    <div class="ferris-toaster" aria-live="polite" aria-relevant="additions">
-      <For each={toasts()}>
-        {(toast) => (
-          <div
-            class="ferris-toast"
-            data-level={toast.level}
-            data-lifetime={toast.level === "error" ? undefined : "6000"}
-            role={toast.level === "error" ? "alert" : "status"}
-          >
-            <span class="ferris-toast__text">{toast.text}</span>
-            <button
-              type="button"
-              class="ferris-toast__close"
-              aria-label={st("common.close")}
-              onClick={() => dismissToast(toast.id)}
-            >
-              ×
-            </button>
-          </div>
-        )}
-      </For>
-    </div>
-  );
-}
 
 function Root(props: { children?: JSX.Element }) {
   return (

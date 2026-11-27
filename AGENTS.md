@@ -294,6 +294,14 @@ Rules for the product UI (`ferris-desk-web`), on **SolidJS 2** (`solid-js`
   tracked effect or `onSettled`; read it in the compute phase or during render.
 - **Writes during render are forbidden.** Publish route bar state from an
   effect, never directly in the component body.
+- **Primitives are Solid UI** (`solidui-cli@1.0`, Vega preset): `Button`,
+  `Input`, `NativeSelect`, `Checkbox`, `Switch`, `Field`, `Dialog`, `Sheet`,
+  `DropdownMenu`, `Popover`, `Tabs`, `Table`, `Toast`, … live in
+  `src/components/ui`. Extend a generated component in place when the Desk
+  needs an API it lacks (`AppDialog`, `AppSheet`, the virtualized `Table`); do
+  not reintroduce the retired hand-written primitives. ADR 0005 owns the
+  theme and the parity consequence: the UI is structurally, not pixel-for-pixel,
+  identical to the Leptos reference.
 - **One `fetch`**: `ferris-desk-web/src/lib/effects.ts` (plus the shell's
   session/catalogue bootstrap). A component dispatches a command/effect; it
   never calls the network directly.

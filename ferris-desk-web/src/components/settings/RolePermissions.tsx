@@ -366,8 +366,7 @@ export function RolePermissionsCard(props: { catalogue: string[] }) {
                                     aria-label={aria}
                                     checked={getRight(draftRow(current(), role), right)}
                                     disabled={saving()}
-                                    onChange={(event) =>
-                                      toggleRight(role, right, event.currentTarget.checked)
+                                    onCheckedChange={(checked) => toggleRight(role, right, checked)
                                     }
                                   />
                                 </td>
@@ -387,7 +386,7 @@ export function RolePermissionsCard(props: { catalogue: string[] }) {
                               )}
                               checked={draftRow(current(), role).if_owner}
                               disabled={saving()}
-                              onChange={(event) => toggleOwner(role, event.currentTarget.checked)}
+                              onCheckedChange={(checked) => toggleOwner(role, checked)}
                             />
                           </td>
                         </tr>

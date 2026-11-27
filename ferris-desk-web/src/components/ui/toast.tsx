@@ -1,94 +1,158 @@
-/**
- * Toast — the presentational half of the notification surface.
- *
- * The store is *not* duplicated here: `src/lib/effects.ts` owns the queue,
- * `App.tsx` owns the toaster, and `pushToast`/`dismissToast` are the API a view
- * calls. This file exposes the class contract (`.ferris-toast`,
- * `.ferris-toast__text`, `.ferris-toast__close`, `.ferris-toaster`) and the
- * markup, so the shell can render a toast without inventing a second look and
- * a test can mount one without a store.
- *
- * `level` is the core's `Level` (`info|success|warning|error`), the same value
- * the WASM effects emit; an error announces itself (`role="alert"`), the rest
- * are polite status messages.
- */
+// Inline SVG icons from Lucide (https://lucide.dev), ISC License, Copyright (c) Lucide Icons and Contributors.
+import type { ComponentProps } from "@solidjs/web"
+import {
+  Toast as SdkToast,
+  ToastRegion as SdkToastRegion,
+  ToastTitle as SdkToastTitle,
+  ToastDescription as SdkToastDescription,
+  ToastAction as SdkToastAction,
+  ToastClose as SdkToastClose,
+  type ToastType
+} from "@ui-sdk/solid/toast"
+import { Match, Switch } from "solid-js"
 
-import { splitProps } from "@/lib/solid-compat";
+import { cn } from "@/lib/utils"
+import { Button } from "@/components/ui/button"
 
-import type { Level } from "@bindings/Level";
-import clsx from "clsx";
-import { Show } from "solid-js";
-import type { JSX } from "@solidjs/web";
+export { toast, createToaster } from "@ui-sdk/solid/toast"
 
-const LEVEL_BORDER: Record<Level, string> = {
-  info: "border-s-primary",
-  success: "border-s-success",
-  warning: "border-s-warning",
-  error: "border-s-destructive",
-};
-
-export interface ToastProps {
-  level?: Level;
-  children?: JSX.Element;
-  /** When provided, renders the dismiss button. */
-  onDismiss?: () => void;
-  dismissLabel?: string;
-  class?: string;
-}
-
-export function Toast(props: ToastProps) {
-  const [local, rest] = splitProps(props, [
-    "level",
-    "children",
-    "onDismiss",
-    "dismissLabel",
-    "class",
-  ]);
-  const level = () => local.level ?? "info";
-
+function ToastIcon(props: { type: ToastType }) {
   return (
-    <div
-      {...rest}
-      class={clsx(
-        "ferris-toast flex items-start gap-2 rounded-md border border-s-4 bg-popover px-3 py-2.5",
-        "text-sm text-popover-foreground shadow-lg",
-        LEVEL_BORDER[level()],
-        local.class,
-      )}
-      data-level={level()}
-      role={level() === "error" ? "alert" : "status"}
-    >
-      <span class="ferris-toast__text flex-1">{local.children}</span>
-      <Show when={local.onDismiss !== undefined}>
-        <button
-          type="button"
-          class="ferris-toast__close px-1 text-muted-foreground hover:text-foreground"
-          aria-label={local.dismissLabel ?? "Dismiss notification"}
-          onClick={() => local.onDismiss?.()}
+    <Switch>
+      <Match when={props.type === "success"}>
+        <svg
+          width="24"
+          height="24"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          data-slot="toast-icon"
+          aria-hidden="true"
+          class="size-4 shrink-0"
         >
-          <span aria-hidden="true">×</span>
-        </button>
-      </Show>
-    </div>
-  );
+          <circle cx="12" cy="12" r="10" />
+          <path d="m16 9-5.5 5.5L8 12" />
+        </svg>
+      </Match>
+      <Match when={props.type === "info"}>
+        <svg
+          width="24"
+          height="24"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          data-slot="toast-icon"
+          aria-hidden="true"
+          class="size-4 shrink-0"
+        >
+          <circle cx="12" cy="12" r="10" />
+          <path d="M12 16v-4" />
+          <path d="M12 8h.01" />
+        </svg>
+      </Match>
+      <Match when={props.type === "warning"}>
+        <svg
+          width="24"
+          height="24"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          data-slot="toast-icon"
+          aria-hidden="true"
+          class="size-4 shrink-0"
+        >
+          <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" />
+          <path d="M12 9v4" />
+          <path d="M12 17h.01" />
+        </svg>
+      </Match>
+      <Match when={props.type === "error"}>
+        <svg
+          width="24"
+          height="24"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          data-slot="toast-icon"
+          aria-hidden="true"
+          class="size-4 shrink-0"
+        >
+          <path d="m15 9-6 6" />
+          <path d="M2.586 16.726A2 2 0 0 1 2 15.312V8.688a2 2 0 0 1 .586-1.414l4.688-4.688A2 2 0 0 1 8.688 2h6.624a2 2 0 0 1 1.414.586l4.688 4.688A2 2 0 0 1 22 8.688v6.624a2 2 0 0 1-.586 1.414l-4.688 4.688a2 2 0 0 1-1.414.586H8.688a2 2 0 0 1-1.414-.586z" />
+          <path d="m9 9 6 6" />
+        </svg>
+      </Match>
+      <Match when={props.type === "loading"}>
+        <svg
+          width="24"
+          height="24"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          data-slot="toast-icon"
+          aria-hidden="true"
+          class="size-4 shrink-0 motion-safe:animate-spin"
+        >
+          <path d="M21 12a9 9 0 1 1-6.219-8.56" />
+        </svg>
+      </Match>
+    </Switch>
+  )
 }
 
-export interface ToasterProps extends JSX.HTMLAttributes<HTMLDivElement> {}
-
-/** The fixed stack that hosts toasts; the caller maps its store into it. */
-export function Toaster(props: ToasterProps) {
-  const [local, rest] = splitProps(props, ["class", "children"]);
+export function Toaster(
+  props: Omit<ComponentProps<typeof SdkToastRegion>, "class"> & {
+    class?: string
+  }
+) {
   return (
-    <div
-      {...rest}
-      class={clsx(
-        "ferris-toaster fixed end-4 bottom-4 z-60 grid w-[min(24rem,calc(100vw-2rem))] gap-2",
-        local.class,
+    <SdkToastRegion
+      expanded
+      side="top"
+      align="center"
+      {...props}
+      class={cn(
+        "group/toaster fixed z-100 m-4 h-[calc(var(--toast-stack-height)+(var(--toast-count)-1)*0.75rem)] w-[min(24rem,calc(100vw-2rem))] outline-none data-[align=center]:left-1/2 data-[align=center]:mx-0 data-[align=center]:-translate-x-1/2 data-[align=end]:end-0 data-[align=start]:start-0 data-[side=bottom]:bottom-0 data-[side=top]:top-0",
+        props.class
       )}
-      aria-live="polite"
-      aria-relevant="additions"
     >
-      {local.children}
-    </div>
-  );
+      {(item) => (
+        <SdkToast class="rounded-2xl absolute inset-x-0 flex h-(--toast-height) [translate:var(--toast-swipe-x,0px)_calc(-1*var(--offset)+var(--toast-swipe-y,0px))] items-center gap-3 border bg-popover p-4 text-popover-foreground shadow-lg transition-[translate,opacity] duration-200 outline-none select-none [--offset:calc(var(--toast-offset)+var(--toast-index)*0.75rem)] group-data-[side=bottom]/toaster:bottom-0 group-data-[side=top]/toaster:top-0 group-data-[side=top]/toaster:[translate:var(--toast-swipe-x,0px)_calc(var(--offset)+var(--toast-swipe-y,0px))] data-ending-style:opacity-0 data-starting-style:opacity-0 data-swiping:transition-none">
+          <ToastIcon type={item.type} />
+          <div class="min-w-0 flex-1">
+            <SdkToastTitle class="text-sm font-medium" />
+            <SdkToastDescription class="text-sm text-muted-foreground" />
+          </div>
+          <SdkToastAction
+            render={(part) => <Button {...part} variant="outline" size="sm" />}
+          />
+          {item.cancel && (
+            <SdkToastClose
+              action={(event, details) =>
+                item.cancel?.onCancel?.(event, details)
+              }
+              render={(part) => <Button {...part} variant="ghost" size="sm" />}
+            >
+              {item.cancel.label}
+            </SdkToastClose>
+          )}
+        </SdkToast>
+      )}
+    </SdkToastRegion>
+  )
 }

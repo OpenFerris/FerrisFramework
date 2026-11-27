@@ -1,134 +1,210 @@
-/**
- * Sheet — a modal panel that slides in from an edge, the Solid twin of
- * `ferris_web_ui::components::ui::sheet`.
- *
- * Built on the same native `<dialog>` + `showModal()` path as `Dialog`, so the
- * focus trap, the inert background, Escape and focus restore are the browser's
- * and not a re-implementation. The panel is `.ferris-sheet__content` (the
- * catalog's card surface) plus the Rust block's edge/direction utilities.
- *
- * The Leptos sheet runs a small inline script to animate `data-state`; a closed
- * `<dialog>` is `display: none`, so here the open/close transition is the
- * browser's and the slide only applies while the panel is painted. That is the
- * one deliberate divergence, noted in the M1 report.
- */
+// Inline SVG icons from Lucide (https://lucide.dev), ISC License, Copyright (c) Lucide Icons and Contributors.
+import { type ComponentProps, type JSX } from "@solidjs/web"
+import {
+  Dialog as SdkDialog,
+  DialogTrigger as SdkDialogTrigger,
+  DialogClose as SdkDialogClose,
+  DialogBackdrop as SdkDialogBackdrop,
+  DialogContent as SdkDialogContent,
+  DialogTitle as SdkDialogTitle,
+  DialogDescription as SdkDialogDescription
+} from "@ui-sdk/solid/dialog"
+import { merge, omit, Show, type Component } from "solid-js"
 
-import { splitProps } from "@/lib/solid-compat";
-
-import clsx from "clsx";
-import { createEffect, createUniqueId, Show } from "solid-js";
-import type { JSX } from "@solidjs/web";
-
-import { Button } from "./button";
-
-export type SheetSide = "right" | "left" | "bottom";
-
-export interface SheetProps {
-  open: boolean;
-  title: string;
-  onClose: () => void;
-  children?: JSX.Element;
-  footer?: JSX.Element;
-  description?: string;
-  side?: SheetSide;
-  class?: string;
-  showCloseButton?: boolean;
-  closeLabel?: string;
+import { cn } from "@/lib/utils"
+import { t } from "@/app/text"
+import { Button } from "@/components/ui/button"
+type SheetProps = ComponentProps<typeof SdkDialog>
+const Sheet: Component<SheetProps> = (props) => <SdkDialog {...props} />
+type SheetTriggerProps = Omit<
+  ComponentProps<typeof SdkDialogTrigger>,
+  "class"
+> & {
+  class?: string
 }
-
-const SIDE_CLASSES: Record<SheetSide, string> = {
-  right: "inset-y-0 end-0 h-dvh w-[min(26rem,100vw)] max-h-none",
-  left: "inset-y-0 start-0 h-dvh w-[min(26rem,100vw)] max-h-none",
-  bottom: "inset-x-0 bottom-0 h-auto max-h-[90dvh] w-full max-w-none rounded-t-xl",
-};
-
-export function Sheet(props: SheetProps) {
-  const [local, rest] = splitProps(props, [
-    "open",
-    "title",
-    "onClose",
+const SheetTrigger = (props: SheetTriggerProps) => (
+  <SdkDialogTrigger {...props} />
+)
+type SheetCloseProps = Omit<ComponentProps<typeof SdkDialogClose>, "class"> & {
+  class?: string
+}
+const SheetClose = (props: SheetCloseProps) => <SdkDialogClose {...props} />
+type SheetOverlayProps = Omit<
+  ComponentProps<typeof SdkDialogBackdrop>,
+  "class"
+> & {
+  class?: string
+}
+const SheetOverlay = (props: SheetOverlayProps) => (
+  <SdkDialogBackdrop
+    {...props}
+    class={cn("bg-black/10 supports-backdrop-filter:backdrop-blur-xs fixed inset-0 isolate z-50", props.class)}
+  />
+)
+type SheetContentProps = (Omit<
+  ComponentProps<typeof SdkDialogContent>,
+  "class"
+> & {
+  class?: string
+  "data-slot"?: string
+}) & {
+  side?: "top" | "right" | "bottom" | "left"
+  showCloseButton?: boolean
+  /** Accessible name of the corner close button. */
+  closeLabel?: string
+}
+const SheetContent = (props: SheetContentProps) => {
+  const others = omit(
+    props,
     "children",
-    "footer",
-    "description",
     "side",
-    "class",
     "showCloseButton",
     "closeLabel",
-  ]);
-  const titleId = createUniqueId();
-  const descriptionId = createUniqueId();
-  const side = () => local.side ?? "right";
-  let element: HTMLDialogElement | undefined;
-  let restoreFocus: HTMLElement | null = null;
-
-  createEffect(
-    () => local.open,
-    (open) => {
-      const dialog = element;
-      if (dialog === undefined) {
-        return;
-      }
-      if (open && !dialog.open) {
-        restoreFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-        dialog.showModal();
-      } else if (!open && dialog.open) {
-        dialog.close();
-        restoreFocus?.focus();
-        restoreFocus = null;
-      }
-    },
-  );
-
+    "render",
+    "data-slot"
+  )
+  const renderContent: SheetContentProps["render"] = (part, state) => {
+    const attributes = merge(part, () => ({
+      "data-slot": props["data-slot"] ?? "sheet-content"
+    }))
+    return props.render ? (
+      props.render(attributes, state)
+    ) : (
+      <div {...attributes} />
+    )
+  }
   return (
-    <dialog
-      {...rest}
-      ref={(node) => (element = node)}
-      class={clsx(
-        "ferris-sheet__content m-0 max-w-[calc(100vw-1rem)]",
-        "overflow-y-auto overscroll-y-contain p-6 shadow-lg",
-        SIDE_CLASSES[side()],
-        local.class,
-      )}
-      aria-labelledby={titleId}
-      aria-describedby={local.description === undefined ? undefined : descriptionId}
-      onCancel={(event) => {
-        event.preventDefault();
-        local.onClose();
-      }}
-      onClick={(event) => {
-        if (event.target === element) {
-          local.onClose();
-        }
+    <>
+      <SheetOverlay />
+      <SdkDialogContent
+        data-side={props.side ?? "right"}
+        {...others}
+        class={cn("fixed z-50 flex flex-col gap-4 bg-popover bg-clip-padding text-sm text-popover-foreground shadow-lg transition duration-200 ease-in-out data-[side=bottom]:inset-x-0 data-[side=bottom]:bottom-0 data-[side=bottom]:h-auto data-[side=bottom]:border-t data-[side=left]:inset-y-0 data-[side=left]:left-0 data-[side=left]:h-full data-[side=left]:w-3/4 data-[side=left]:border-r data-[side=right]:inset-y-0 data-[side=right]:right-0 data-[side=right]:h-full data-[side=right]:w-3/4 data-[side=right]:border-l data-[side=top]:inset-x-0 data-[side=top]:top-0 data-[side=top]:h-auto data-[side=top]:border-b data-[side=left]:sm:max-w-sm data-[side=right]:sm:max-w-sm", props.class)}
+        render={renderContent}
+      >
+        {props.children}
+        <Show when={props.showCloseButton !== false}>
+          <SdkDialogClose
+            render={(partProps) => (
+              <Button {...partProps} variant="ghost" size="icon-sm" />
+            )}
+
+            class="absolute top-4 right-4"
+          >
+            <svg
+              width="24"
+              height="24"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M18 6 6 18" />
+              <path d="m6 6 12 12" />
+            </svg>
+            <span class="sr-only">{props.closeLabel ?? t("common.close")}</span>
+          </SdkDialogClose>
+        </Show>
+      </SdkDialogContent>
+    </>
+  )
+}
+type SheetHeaderProps = ComponentProps<"div">
+const SheetHeader = (props: SheetHeaderProps) => (
+  <div
+    data-slot="sheet-header"
+    {...props}
+    class={cn("gap-1.5 p-4 flex flex-col", props.class)}
+  />
+)
+type SheetFooterProps = ComponentProps<"div">
+const SheetFooter = (props: SheetFooterProps) => (
+  <div
+    data-slot="sheet-footer"
+    {...props}
+    class={cn("gap-2 p-4 mt-auto flex flex-col", props.class)}
+  />
+)
+type SheetTitleProps = Omit<ComponentProps<typeof SdkDialogTitle>, "class"> & {
+  class?: string
+}
+const SheetTitle = (props: SheetTitleProps) => (
+  <SdkDialogTitle {...props} class={cn("font-medium text-foreground", props.class)} />
+)
+type SheetDescriptionProps = Omit<
+  ComponentProps<typeof SdkDialogDescription>,
+  "class"
+> & {
+  class?: string
+}
+const SheetDescription = (props: SheetDescriptionProps) => (
+  <SdkDialogDescription
+    {...props}
+    class={cn("text-sm text-muted-foreground", props.class)}
+  />
+)
+/**
+ * The Desk's sheet convenience layer on top of the Solid UI primitives.
+ *
+ * A sheet is the SDK dialog anchored to an edge; the Desk's screens describe it
+ * with `open`/`title`/`footer`/`onClose`. Focus, Escape, the backdrop and the
+ * slide transition stay in Solid UI.
+ */
+export type AppSheetSide = "right" | "left" | "bottom"
+
+export interface AppSheetProps {
+  open: boolean
+  title: string
+  onClose: () => void
+  children?: JSX.Element
+  footer?: JSX.Element
+  description?: string
+  side?: AppSheetSide
+  class?: string
+  showCloseButton?: boolean
+  closeLabel?: string
+}
+
+function AppSheet(props: AppSheetProps) {
+  return (
+    <Sheet
+      open={props.open}
+      onOpenChange={(open: boolean) => {
+        if (!open) props.onClose()
       }}
     >
-      <header class="flex flex-col gap-0.5 p-4">
-        <h2 class="text-2xl font-bold" id={titleId}>
-          {local.title}
-        </h2>
-        <Show when={local.description !== undefined}>
-          <p class="ferris-sheet__description" id={descriptionId}>
-            {local.description}
-          </p>
+      <SheetContent
+        side={props.side ?? "right"}
+        class={props.class}
+        showCloseButton={props.showCloseButton}
+        closeLabel={props.closeLabel ?? t("common.close")}
+      >
+        <SheetHeader>
+          <SheetTitle>{props.title}</SheetTitle>
+          <Show when={props.description}>
+            <SheetDescription>{props.description}</SheetDescription>
+          </Show>
+        </SheetHeader>
+        <div class="flex-1 overflow-y-auto px-4">{props.children}</div>
+        <Show when={props.footer}>
+          <SheetFooter>{props.footer}</SheetFooter>
         </Show>
-      </header>
+      </SheetContent>
+    </Sheet>
+  )
+}
 
-      <Show when={local.showCloseButton ?? true}>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          class="ferris-sheet__close absolute end-4 top-4 rounded-sm"
-          aria-label={local.closeLabel ?? "Close"}
-          onClick={() => local.onClose()}
-        >
-          <span aria-hidden="true">×</span>
-        </Button>
-      </Show>
-
-      <div class="flex flex-col gap-4">{local.children}</div>
-
-      <Show when={local.footer !== undefined}>
-        <footer class="mt-auto flex flex-col gap-2 p-4">{local.footer}</footer>
-      </Show>
-    </dialog>
-  );
+export {
+  Sheet,
+  AppSheet,
+  SheetClose,
+  SheetContent,
+  SheetDescription,
+  SheetFooter,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger
 }

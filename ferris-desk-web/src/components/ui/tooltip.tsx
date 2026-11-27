@@ -1,53 +1,45 @@
-/**
- * Tooltip — the Solid twin of `ferris_web_ui::components::ui::tooltip`.
- *
- * CSS-only, like the Desk: visibility follows `:hover` (and `:focus-within`,
- * which the Rust widget lacks) via `app.css`, so there is no portal, no
- * positioning library and no JS state. `role="tooltip"` plus
- * `aria-describedby` on the trigger carries the hint to assistive technology;
- * the Desk's `TooltipContent` positions top by default with the same four
- * `data-position` values.
- *
- * Pass the trigger as a child, or as a function receiving the id to put on its
- * own `aria-describedby` when the trigger is not a single wrapper element.
- */
+type TooltipProps = ComponentProps<typeof SdkTooltip>
+import { type ComponentProps } from "@solidjs/web"
+import {
+  Tooltip as SdkTooltip,
+  TooltipTrigger as SdkTooltipTrigger,
+  TooltipContent as SdkTooltipContent,
+  TooltipArrow as SdkTooltipArrow
+} from "@ui-sdk/solid/tooltip"
+import { omit } from "solid-js"
 
-import { splitProps } from "@/lib/solid-compat";
-
-import clsx from "clsx";
-import { createUniqueId } from "solid-js";
-import type { JSX } from "@solidjs/web";
-
-export type TooltipPosition = "top" | "right" | "bottom" | "left";
-
-export interface TooltipProps {
-  /** The hint itself; a plain string or rich inline markup. */
-  label: JSX.Element;
-  position?: TooltipPosition;
-  children: JSX.Element | ((describedBy: string) => JSX.Element);
-  class?: string;
+import { cn } from "@/lib/utils"
+const Tooltip = (props: TooltipProps) => <SdkTooltip {...props} />
+type TooltipTriggerProps = Omit<
+  ComponentProps<typeof SdkTooltipTrigger>,
+  "class"
+> & {
+  class?: string
 }
-
-export function Tooltip(props: TooltipProps) {
-  const [local, rest] = splitProps(props, ["label", "position", "children", "class"]);
-  const id = `tooltip-${createUniqueId()}`;
-  const position = () => local.position ?? "top";
-
+const TooltipTrigger = (props: TooltipTriggerProps) => (
+  <SdkTooltipTrigger {...props} />
+)
+type TooltipContentProps = Omit<
+  ComponentProps<typeof SdkTooltipContent>,
+  "class"
+> & {
+  class?: string
+}
+const TooltipContent = (props: TooltipContentProps) => {
+  const others = omit(props, "class", "children")
   return (
-    <span {...rest} class={clsx("ferris-tooltip", local.class)}>
-      {typeof local.children === "function" ? (
-        local.children(id)
-      ) : (
-        <span aria-describedby={id}>{local.children}</span>
-      )}
-      <span
-        role="tooltip"
-        id={id}
-        data-position={position()}
-        class="ferris-tooltip__content"
+    <>
+      <SdkTooltipContent
+        class={cn(
+          "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs has-data-[slot=kbd]:pr-1.5 data-ending-style:animate-out data-ending-style:fade-out-0 data-ending-style:zoom-out-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 **:data-[slot=kbd]:relative **:data-[slot=kbd]:isolate **:data-[slot=kbd]:z-50 **:data-[slot=kbd]:rounded-sm data-[state=delayed-open]:animate-in data-[state=delayed-open]:fade-in-0 data-[state=delayed-open]:zoom-in-95 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 z-50 w-fit max-w-xs origin-(--transform-origin) bg-foreground text-background",
+          props.class
+        )}
+        {...others}
       >
-        {local.label}
-      </span>
-    </span>
-  );
+        {props.children}
+        <SdkTooltipArrow class="size-2.5 translate-y-[calc(-50%-2px)] rotate-45 rounded-[2px] z-50 bg-foreground fill-foreground" />
+      </SdkTooltipContent>
+    </>
+  )
 }
+export { Tooltip, TooltipContent, TooltipTrigger }

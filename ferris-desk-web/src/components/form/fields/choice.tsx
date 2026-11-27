@@ -48,7 +48,7 @@ export function CheckControl(props: ControlProps) {
       aria-required={ariaBool(props.required)}
       aria-describedby={props.describedBy}
       onBlur={() => props.onBlur()}
-      onChange={(event) => props.onCheck(event.currentTarget.checked)}
+      onCheckedChange={(checked) => props.onCheck(checked)}
     />
   );
 }

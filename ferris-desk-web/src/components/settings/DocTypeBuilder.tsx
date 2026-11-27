@@ -357,10 +357,9 @@ export default function DocTypeBuilder() {
                   class="mt-0.5"
                   checked={draft().is_child_table}
                   disabled={editing() !== null}
-                  onChange={(event) =>
-                    setDraft((current) => ({
+                  onCheckedChange={(checked) => setDraft((current) => ({
                       ...current,
-                      is_child_table: event.currentTarget.checked,
+                      is_child_table: checked,
                     }))
                   }
                 />

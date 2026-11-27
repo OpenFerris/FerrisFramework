@@ -20,6 +20,7 @@
  * `FormContext` is a no-op stub and every control writes through `onText`.
  */
 
+import { Field, FieldContent, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import {
   CheckControl,
   RatingControl,
@@ -160,27 +161,23 @@ export function ParamField(props: ParamFieldProps) {
   });
 
   return (
-    <div class="flex flex-col gap-1">
-      <div class="flex flex-col gap-1.5">
-        <label class="flex items-center gap-1 text-xs font-medium" for={id()}>
-          {label()}
-          {props.param.required ? (
-            <span class="text-destructive" aria-hidden="true">
-              *
-            </span>
-          ) : null}
-        </label>
+    <Field>
+      <FieldLabel for={id()}>
+        {label()}
+        {props.param.required ? (
+          <span class="text-destructive" aria-hidden="true">
+            *
+          </span>
+        ) : null}
+      </FieldLabel>
+      <FieldContent>
         <Control props={controlProps()} />
-      </div>
+      </FieldContent>
       {props.param.description !== undefined ? (
-        <p class="text-[0.65rem] text-muted-foreground">{props.param.description}</p>
+        <FieldDescription>{props.param.description}</FieldDescription>
       ) : null}
-      {props.error !== undefined ? (
-        <p class="text-xs text-destructive" role="alert">
-          {props.error}
-        </p>
-      ) : null}
-    </div>
+      {props.error !== undefined ? <FieldError>{props.error}</FieldError> : null}
+    </Field>
   );
 }
 

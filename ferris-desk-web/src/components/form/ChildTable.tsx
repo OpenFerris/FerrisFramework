@@ -347,7 +347,7 @@ function SwitchCell(props: SwitchCellProps) {
         checked={props.checked}
         aria-label={props.label}
         aria-required={ariaBool(props.required)}
-        onChange={(event) => props.onCheck(event.currentTarget.checked)}
+        onCheckedChange={(checked) => props.onCheck(checked)}
       />
     );
   }

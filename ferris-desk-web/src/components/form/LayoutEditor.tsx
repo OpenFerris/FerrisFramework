@@ -1106,7 +1106,7 @@ export function LayoutEditor(props: LayoutEditorProps) {
                     <label class="flex items-center gap-2 self-end text-xs font-medium">
                       <Checkbox
                         checked={spec().reqd}
-                        onChange={(event) => patchCreate({ reqd: event.currentTarget.checked })}
+                        onCheckedChange={(checked) => patchCreate({ reqd: checked })}
                       />
                       {t("components.form.edit_mode.required")}
                     </label>
@@ -1263,42 +1263,42 @@ export function LayoutEditor(props: LayoutEditorProps) {
                   <label class="flex items-center gap-2 text-xs font-medium">
                     <Checkbox
                       checked={draft().reqd}
-                      onChange={(event) => patch("reqd", event.currentTarget.checked)}
+                      onCheckedChange={(checked) => patch("reqd", checked)}
                     />
                     {t("components.form.edit_mode.required")}
                   </label>
                   <label class="flex items-center gap-2 text-xs font-medium">
                     <Checkbox
                       checked={draft().readOnly}
-                      onChange={(event) => patch("readOnly", event.currentTarget.checked)}
+                      onCheckedChange={(checked) => patch("readOnly", checked)}
                     />
                     {t("components.form.edit_mode.read_only")}
                   </label>
                   <label class="flex items-center gap-2 text-xs font-medium">
                     <Checkbox
                       checked={draft().hidden}
-                      onChange={(event) => patch("hidden", event.currentTarget.checked)}
+                      onCheckedChange={(checked) => patch("hidden", checked)}
                     />
                     {t("components.form.edit_mode.hidden")}
                   </label>
                   <label class="flex items-center gap-2 text-xs font-medium">
                     <Checkbox
                       checked={draft().bold}
-                      onChange={(event) => patch("bold", event.currentTarget.checked)}
+                      onCheckedChange={(checked) => patch("bold", checked)}
                     />
                     {t("components.form.edit_mode.prop.bold")}
                   </label>
                   <label class="flex items-center gap-2 text-xs font-medium">
                     <Checkbox
                       checked={draft().allowOnSubmit}
-                      onChange={(event) => patch("allowOnSubmit", event.currentTarget.checked)}
+                      onCheckedChange={(checked) => patch("allowOnSubmit", checked)}
                     />
                     {t("components.form.edit_mode.prop.allow_on_submit")}
                   </label>
                   <label class="flex items-center gap-2 text-xs font-medium">
                     <Checkbox
                       checked={draft().fetchIfEmpty}
-                      onChange={(event) => patch("fetchIfEmpty", event.currentTarget.checked)}
+                      onCheckedChange={(checked) => patch("fetchIfEmpty", checked)}
                     />
                     {t("components.form.edit_mode.prop.fetch_if_empty")}
                   </label>
@@ -1309,15 +1309,14 @@ export function LayoutEditor(props: LayoutEditorProps) {
                     <label class="flex items-center gap-2 text-xs font-medium">
                       <Checkbox
                         checked={draft().inListView}
-                        onChange={(event) => patch("inListView", event.currentTarget.checked)}
+                        onCheckedChange={(checked) => patch("inListView", checked)}
                       />
                       {t("components.form.edit_mode.in_list_view")}
                     </label>
                     <label class="flex items-center gap-2 text-xs font-medium">
                       <Checkbox
                         checked={draft().inStandardFilter}
-                        onChange={(event) =>
-                          patch("inStandardFilter", event.currentTarget.checked)
+                        onCheckedChange={(checked) => patch("inStandardFilter", checked)
                         }
                       />
                       {t("components.form.edit_mode.in_filters")}
@@ -1325,7 +1324,7 @@ export function LayoutEditor(props: LayoutEditorProps) {
                     <label class="flex items-center gap-2 text-xs font-medium">
                       <Checkbox
                         checked={draft().unique}
-                        onChange={(event) => patch("unique", event.currentTarget.checked)}
+                        onCheckedChange={(checked) => patch("unique", checked)}
                       />
                       {t("components.form.edit_mode.unique")}
                     </label>
@@ -1337,8 +1336,7 @@ export function LayoutEditor(props: LayoutEditorProps) {
                     <label class="flex items-center gap-2 text-xs font-medium">
                       <Checkbox
                         checked={draft().inGlobalSearch}
-                        onChange={(event) =>
-                          patch("inGlobalSearch", event.currentTarget.checked)
+                        onCheckedChange={(checked) => patch("inGlobalSearch", checked)
                         }
                       />
                       {t("components.form.edit_mode.prop.in_global_search")}
@@ -1346,8 +1344,7 @@ export function LayoutEditor(props: LayoutEditorProps) {
                     <label class="flex items-center gap-2 text-xs font-medium">
                       <Checkbox
                         checked={draft().ignoreUserPermissions}
-                        onChange={(event) =>
-                          patch("ignoreUserPermissions", event.currentTarget.checked)
+                        onCheckedChange={(checked) => patch("ignoreUserPermissions", checked)
                         }
                       />
                       {t("components.form.edit_mode.prop.ignore_user_permissions")}
@@ -1355,7 +1352,7 @@ export function LayoutEditor(props: LayoutEditorProps) {
                     <label class="flex items-center gap-2 text-xs font-medium">
                       <Checkbox
                         checked={draft().mask}
-                        onChange={(event) => patch("mask", event.currentTarget.checked)}
+                        onCheckedChange={(checked) => patch("mask", checked)}
                       />
                       {t("components.form.edit_mode.prop.mask")}
                     </label>

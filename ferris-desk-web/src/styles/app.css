@@ -1,5 +1,11 @@
+@layer ui-sdk;
+
 @import "tailwindcss";
+/* The Desk's token names come first; the Solid UI (Vega) theme then decides
+   their values. Keeping this order is what makes the product adopt Vega while
+   the `.ferris-*` catalogue keeps reading the same variable names. */
 @import "./tokens.css";
+@import "./solid-ui.css";
 /* The `.ferris-*` catalog, ported verbatim from `ferris-web/style/components.css`.
    Every colour, radius and shadow decision for a component lives there. */
 @import "./components.css";

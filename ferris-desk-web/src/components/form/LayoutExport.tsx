@@ -18,7 +18,7 @@ import { on } from "@/lib/solid-compat";
 import { createTrackedEffect, createMemo, createSignal, For, Show } from "solid-js";
 
 import { Button } from "@/components/ui/button";
-import { Dialog } from "@/components/ui/dialog";
+import { AppDialog as Dialog } from "@/components/ui/dialog";
 import { Checkbox, Input } from "@/components/ui/input";
 import { t } from "@/app/text";
 import { apiGet, apiRequest, errorText } from "@/lib/effects";
@@ -255,8 +255,7 @@ export function LayoutExport(props: LayoutExportProps) {
                       <label class="flex items-start gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-accent">
                         <Checkbox
                           checked={pickedFields().includes(field.fieldname)}
-                          onChange={(event) =>
-                            toggle(field.fieldname, event.currentTarget.checked, "field")
+                          onCheckedChange={(checked) => toggle(field.fieldname, checked, "field")
                           }
                         />
                         <span class="min-w-0">
@@ -284,8 +283,7 @@ export function LayoutExport(props: LayoutExportProps) {
                         <label class="flex items-start gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-accent">
                           <Checkbox
                             checked={pickedProperties().includes(key)}
-                            onChange={(event) =>
-                              toggle(key, event.currentTarget.checked, "property")
+                            onCheckedChange={(checked) => toggle(key, checked, "property")
                             }
                           />
                           <span class="min-w-0">

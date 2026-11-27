@@ -1,171 +1,217 @@
+// Inline SVG icons from Lucide (https://lucide.dev), ISC License, Copyright (c) Lucide Icons and Contributors.
+import { type ComponentProps, type JSX } from "@solidjs/web"
+import {
+  Dialog as SdkDialog,
+  DialogTrigger as SdkDialogTrigger,
+  DialogClose as SdkDialogClose,
+  DialogBackdrop as SdkDialogBackdrop,
+  DialogContent as SdkDialogContent,
+  DialogTitle as SdkDialogTitle,
+  DialogDescription as SdkDialogDescription
+} from "@ui-sdk/solid/dialog"
+import { omit, Show, type Component } from "solid-js"
+
+import { cn } from "@/lib/utils"
+import { t } from "@/app/text"
+import { Button } from "@/components/ui/button"
+type DialogProps = ComponentProps<typeof SdkDialog>
+const Dialog: Component<DialogProps> = (props) => <SdkDialog {...props} />
+type DialogTriggerProps = Omit<
+  ComponentProps<typeof SdkDialogTrigger>,
+  "class"
+> & {
+  class?: string
+}
+const DialogTrigger = (props: DialogTriggerProps) => (
+  <SdkDialogTrigger {...props} />
+)
+type DialogCloseProps = Omit<ComponentProps<typeof SdkDialogClose>, "class"> & {
+  class?: string
+}
+const DialogClose = (props: DialogCloseProps) => <SdkDialogClose {...props} />
+type DialogOverlayProps = Omit<
+  ComponentProps<typeof SdkDialogBackdrop>,
+  "class"
+> & {
+  class?: string
+}
+const DialogOverlay = (props: DialogOverlayProps) => (
+  <SdkDialogBackdrop
+    {...props}
+    class={cn("bg-black/10 duration-100 data-ending-style:animate-out data-ending-style:fade-out-0 supports-backdrop-filter:backdrop-blur-xs data-open:animate-in data-open:fade-in-0 fixed inset-0 isolate z-50", props.class)}
+  />
+)
+type DialogContentProps = (Omit<
+  ComponentProps<typeof SdkDialogContent>,
+  "class"
+> & {
+  class?: string
+}) & {
+  showCloseButton?: boolean
+  /** Accessible name of the corner close button. */
+  closeLabel?: string
+}
+const DialogContent = (props: DialogContentProps) => {
+  const others = omit(props, "children", "showCloseButton")
+  return (
+    <>
+      <DialogOverlay />
+      <SdkDialogContent
+        {...others}
+        class={cn(
+          "grid max-w-[calc(100%-2rem)] gap-6 rounded-xl bg-popover p-6 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 data-ending-style:animate-out data-ending-style:fade-out-0 data-ending-style:zoom-out-95 sm:max-w-md data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 fixed top-1/2 left-1/2 z-50 w-full -translate-x-1/2 -translate-y-1/2 outline-none",
+          props.class
+        )}
+      >
+        {props.children}
+        <Show when={props.showCloseButton !== false}>
+          <SdkDialogClose
+            render={(partProps) => (
+              <Button {...partProps} variant="ghost" size="icon-sm" />
+            )}
+
+            class="absolute top-4 right-4"
+          >
+            <svg
+              width="24"
+              height="24"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M18 6 6 18" />
+              <path d="m6 6 12 12" />
+            </svg>
+            <span class="sr-only">{props.closeLabel ?? t("common.close")}</span>
+          </SdkDialogClose>
+        </Show>
+      </SdkDialogContent>
+    </>
+  )
+}
+type DialogHeaderProps = ComponentProps<"div">
+const DialogHeader = (props: DialogHeaderProps) => (
+  <div
+    data-slot="dialog-header"
+    {...props}
+    class={cn("gap-2 flex flex-col", props.class)}
+  />
+)
+type DialogFooterProps = (Omit<ComponentProps<"div">, "class"> & {
+  class?: string
+}) & {
+  showCloseButton?: boolean
+}
+const DialogFooter = (props: DialogFooterProps) => {
+  const others = omit(props, "children", "showCloseButton")
+  return (
+    <div
+      data-slot="dialog-footer"
+      {...others}
+      class={cn(
+        "gap-2 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end",
+        props.class
+      )}
+    >
+      {props.children}
+      <Show when={props.showCloseButton}>
+        <SdkDialogClose
+          render={(partProps) => <Button {...partProps} variant="outline" />}
+        >
+          Close
+        </SdkDialogClose>
+      </Show>
+    </div>
+  )
+}
+type DialogTitleProps = Omit<ComponentProps<typeof SdkDialogTitle>, "class"> & {
+  class?: string
+}
+const DialogTitle = (props: DialogTitleProps) => (
+  <SdkDialogTitle {...props} class={cn("leading-none font-medium", props.class)} />
+)
+type DialogDescriptionProps = Omit<
+  ComponentProps<typeof SdkDialogDescription>,
+  "class"
+> & {
+  class?: string
+}
+const DialogDescription = (props: DialogDescriptionProps) => (
+  <SdkDialogDescription
+    {...props}
+    class={cn("text-sm text-muted-foreground *:[a]:underline *:[a]:underline-offset-3 *:[a]:hover:text-foreground", props.class)}
+  />
+)
 /**
- * Modal dialog on the native `<dialog>` element — the Solid twin of
- * `ferris_web_ui::components::ui::dialog`.
+ * The Desk's dialog convenience layer on top of the Solid UI primitives.
  *
- * `showModal()` gives us the focus trap, the inert background, Escape handling
- * and the top layer for free. The component only reflects an `open` prop into
- * `showModal()`/`close()` and routes `cancel`/backdrop clicks back to
- * `onClose`, so the page's state stays the single owner of "is it open"; the
- * element that had focus before opening is restored when the dialog closes.
- *
- * The title is a real `<h3>` referenced by `aria-labelledby`; the body is the
- * caller's markup. Destructive dialogs pass `variant="destructive"` on the
- * confirm button, not here.
+ * The SDK models a dialog as a root plus parts; the Desk's call sites describe
+ * one with `open`/`title`/`footer`/`onClose`, which is the API every screen
+ * already uses. This is a reusable extension, not a second dialog engine:
+ * focus trapping, Escape, the backdrop and the animation are Solid UI's.
  */
-
-import { splitProps } from "@/lib/solid-compat";
-
-import clsx from "clsx";
-import { createEffect, createUniqueId, Show } from "solid-js";
-import type { JSX } from "@solidjs/web";
-
-import { Button } from "./button";
-
-export interface DialogProps {
-  open: boolean;
-  title: string;
-  onClose: () => void;
-  children?: JSX.Element;
-  footer?: JSX.Element;
-  /** Extra description read after the title, if the caller has one. */
-  description?: string;
-  /** Extra classes for the panel; layout only. */
-  class?: string;
-  /** The × in the corner; the Desk shows it by default. */
-  showCloseButton?: boolean;
-  /** Accessible name of the close button. */
-  closeLabel?: string;
+export interface AppDialogProps {
+  open: boolean
+  title: string
+  onClose: () => void
+  children?: JSX.Element
+  footer?: JSX.Element
+  description?: string
+  class?: string
+  showCloseButton?: boolean
+  closeLabel?: string
 }
 
-export function Dialog(props: DialogProps) {
-  const [local, rest] = splitProps(props, [
-    "open",
-    "title",
-    "onClose",
-    "children",
-    "footer",
-    "description",
-    "class",
-    "showCloseButton",
-    "closeLabel",
-  ]);
-  const titleId = createUniqueId();
-  const descriptionId = createUniqueId();
-  let element: HTMLDialogElement | undefined;
-  let restoreFocus: HTMLElement | null = null;
-
-  createEffect(
-    () => local.open,
-    (open) => {
-      const dialog = element;
-      if (dialog === undefined) {
-        return;
-      }
-      if (open && !dialog.open) {
-        restoreFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-        dialog.showModal();
-      } else if (!open && dialog.open) {
-        dialog.close();
-        restoreFocus?.focus();
-        restoreFocus = null;
-      }
-    },
-  );
-
+function AppDialog(props: AppDialogProps) {
   return (
-    <dialog
-      {...rest}
-      ref={(node) => (element = node)}
-      class={clsx(
-        "ferris-dialog__content relative m-auto border rounded-xl shadow-lg p-4 sm:p-6",
-        "w-[calc(100vw-1rem)] max-w-md max-h-[90dvh] overflow-y-auto overscroll-contain md:max-h-[85vh]",
-        local.class,
-      )}
-      aria-labelledby={titleId}
-      aria-describedby={local.description === undefined ? undefined : descriptionId}
-      onCancel={(event) => {
-        // Escape closes the dialog in the DOM; the page still owns the state.
-        event.preventDefault();
-        local.onClose();
-      }}
-      onClick={(event) => {
-        // A click whose target is the dialog itself is a backdrop click.
-        if (event.target === element) {
-          local.onClose();
-        }
+    <Dialog
+      open={props.open}
+      onOpenChange={(open: boolean) => {
+        if (!open) props.onClose()
       }}
     >
-      <header class="flex flex-col gap-2 pe-12 text-center sm:text-left">
-        <h3 class="text-lg leading-none font-semibold" id={titleId}>
-          {local.title}
-        </h3>
-        <Show when={local.description !== undefined}>
-          <p class="ferris-dialog__description text-sm" id={descriptionId}>
-            {local.description}
-          </p>
+      <DialogContent
+        class={props.class}
+        showCloseButton={props.showCloseButton}
+        closeLabel={props.closeLabel ?? t("common.close")}
+      >
+        <DialogHeader>
+          <DialogTitle>{props.title}</DialogTitle>
+          <Show when={props.description}>
+            <DialogDescription>{props.description}</DialogDescription>
+          </Show>
+        </DialogHeader>
+        {props.children}
+        <Show when={props.footer}>
+          <DialogFooter>{props.footer}</DialogFooter>
         </Show>
-      </header>
-
-      <Show when={local.showCloseButton ?? true}>
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          class="ferris-dialog__close absolute end-4 top-4 rounded-sm"
-          aria-label={local.closeLabel ?? "Close"}
-          onClick={() => local.onClose()}
-        >
-          <span aria-hidden="true">×</span>
-        </Button>
-      </Show>
-
-      <div class="flex flex-col gap-4 pt-4">{local.children}</div>
-
-      <Show when={local.footer !== undefined}>
-        <footer class="flex flex-col-reverse gap-2 pt-4 max-sm:[&>*]:w-full! sm:flex-row sm:justify-end">
-          {local.footer}
-        </footer>
-      </Show>
-    </dialog>
-  );
+      </DialogContent>
+    </Dialog>
+  )
 }
 
-/** Header/title/description parts for a custom dialog body. */
-export function DialogHeader(props: JSX.HTMLAttributes<HTMLElement>) {
-  const [local, rest] = splitProps(props, ["class"]);
-  return (
-    <header
-      {...rest}
-      class={clsx("flex flex-col gap-2 pe-12 text-center sm:text-left", local.class)}
-    />
-  );
-}
-
-export function DialogTitle(props: JSX.HTMLAttributes<HTMLHeadingElement>) {
-  const [local, rest] = splitProps(props, ["class"]);
-  return <h3 {...rest} class={clsx("text-lg leading-none font-semibold", local.class)} />;
-}
-
-export function DialogDescription(props: JSX.HTMLAttributes<HTMLParagraphElement>) {
-  const [local, rest] = splitProps(props, ["class"]);
-  return (
-    <p {...rest} class={clsx("ferris-dialog__description text-sm", local.class)} />
-  );
-}
-
-export function DialogBody(props: JSX.HTMLAttributes<HTMLDivElement>) {
-  const [local, rest] = splitProps(props, ["class"]);
-  return <div {...rest} class={clsx("flex flex-col gap-4", local.class)} />;
-}
-
-export function DialogFooter(props: JSX.HTMLAttributes<HTMLElement>) {
-  const [local, rest] = splitProps(props, ["class"]);
-  return (
-    <footer
-      {...rest}
-      class={clsx(
-        "flex flex-col-reverse gap-2 max-sm:[&>*]:w-full! sm:flex-row sm:justify-end",
-        local.class,
-      )}
-    />
-  );
+export {
+  Dialog,
+  AppDialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogOverlay,
+  DialogTitle,
+  DialogTrigger,
+  type DialogCloseProps,
+  type DialogContentProps,
+  type DialogDescriptionProps,
+  type DialogFooterProps,
+  type DialogHeaderProps,
+  type DialogOverlayProps,
+  type DialogProps,
+  type DialogTitleProps,
+  type DialogTriggerProps
 }

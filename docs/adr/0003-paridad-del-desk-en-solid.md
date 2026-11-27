@@ -3,6 +3,11 @@
 Estado: **en ejecución** (rama `feature/desk-core-extraction`).
 Ámbito: `ferris-desk-web/` frente a `ferris-web/` (Leptos).
 
+> **Nota (ADR 0005).** El Desk adoptó Solid UI con el tema Vega. La paridad
+> **estructural y de comportamiento** con el Desk Leptos se mantiene y se
+> verifica; la paridad **pixel a pixel** de colores, radios y tipografía queda
+> sustituida por el tema Vega. La geometría de la lista conserva sus medidas.
+
 ## 1. Qué significa «migrado igual»
 
 La migración no es «una app que hace lo mismo». Es el mismo producto:

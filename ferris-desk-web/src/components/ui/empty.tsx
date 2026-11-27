@@ -1,90 +1,114 @@
-/**
- * Empty state — the Solid twin of `ferris_web_ui::components::ui::empty`.
- *
- * The same parts and metrics as the Rust block (dashed border, centred column,
- * a media slot, title/description and an action row). A view uses it for both
- * "no documents" and "nothing matched"; the caller owns the wording (i18n
- * keys), this file owns only the surface.
- */
+import { type ComponentProps } from "@solidjs/web"
+import { cva, type VariantProps } from "class-variance-authority"
+import { merge, omit } from "solid-js"
 
-import { splitProps } from "@/lib/solid-compat";
+import { cn } from "@/lib/utils"
 
-import clsx from "clsx";
+type EmptyProps = ComponentProps<"div">
 
-import type { JSX } from "@solidjs/web";
+const Empty = (props: EmptyProps) => (
+  <div
+    data-slot="empty"
+    {...props}
+    class={cn(
+      "gap-4 rounded-lg border-dashed p-12 flex w-full min-w-0 flex-1 flex-col items-center justify-center text-center text-balance",
+      props.class
+    )}
+  />
+)
 
-export interface EmptyProps extends JSX.HTMLAttributes<HTMLDivElement> {}
+type EmptyHeaderProps = ComponentProps<"div">
 
-export function Empty(props: EmptyProps) {
-  const [local, rest] = splitProps(props, ["class"]);
+const EmptyHeader = (props: EmptyHeaderProps) => (
+  <div
+    data-slot="empty-header"
+    {...props}
+    class={cn(
+      "gap-2 flex max-w-sm flex-col items-center",
+      props.class
+    )}
+  />
+)
+
+const emptyMediaVariants = cva(
+  "mb-2 flex shrink-0 items-center justify-center [&_svg]:pointer-events-none [&_svg]:shrink-0",
+  {
+    variants: {
+      variant: {
+        default: "bg-transparent",
+        icon: "flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted text-foreground [&_svg:not([class*='size-'])]:size-6"
+      }
+    },
+    defaultVariants: {
+      variant: "default"
+    }
+  }
+)
+
+type EmptyMediaProps = ComponentProps<"div"> &
+  VariantProps<typeof emptyMediaVariants>
+
+const EmptyMedia = (rawProps: EmptyMediaProps) => {
+  const local = merge({ variant: "default" } as const, rawProps)
+  const others = omit(rawProps, "class", "variant")
   return (
     <div
-      {...rest}
-      class={clsx(
-        "ferris-empty flex flex-col items-center justify-center gap-4 rounded-xl border border-dashed p-8 text-center",
-        local.class,
-      )}
+      class={cn(emptyMediaVariants({ variant: local.variant }), local.class)}
+      data-slot="empty-media"
+      data-variant={local.variant}
+      {...others}
     />
-  );
+  )
 }
 
-export interface EmptyHeaderProps extends JSX.HTMLAttributes<HTMLDivElement> {}
+type EmptyTitleProps = ComponentProps<"div">
 
-export function EmptyHeader(props: EmptyHeaderProps) {
-  const [local, rest] = splitProps(props, ["class"]);
-  return <div {...rest} class={clsx("flex flex-col items-center gap-2", local.class)} />;
-}
+const EmptyTitle = (props: EmptyTitleProps) => (
+  <div
+    data-slot="empty-title"
+    {...props}
+    class={cn("text-lg font-medium tracking-tight", props.class)}
+  />
+)
 
-export interface EmptyMediaProps extends JSX.HTMLAttributes<HTMLDivElement> {
-  variant?: "default" | "icon";
-}
+type EmptyDescriptionProps = ComponentProps<"p">
 
-export function EmptyMedia(props: EmptyMediaProps) {
-  const [local, rest] = splitProps(props, ["class", "variant", "children"]);
-  const icon = () => local.variant === "icon";
-  return (
-    <div
-      {...rest}
-      data-variant={icon() ? "Icon" : "Default"}
-      class={clsx(
-        "ferris-empty__media mb-2 flex shrink-0 items-center justify-center",
-        "[&_svg]:pointer-events-none [&_svg]:shrink-0",
-        icon() &&
-          "size-10 rounded-lg bg-muted text-foreground [&_svg:not([class*='size-'])]:size-6",
-        local.class,
-      )}
-    >
-      {local.children}
-    </div>
-  );
-}
+const EmptyDescription = (props: EmptyDescriptionProps) => (
+  <p
+    data-slot="empty-description"
+    {...props}
+    class={cn(
+      "text-sm/relaxed text-muted-foreground [&>a]:underline [&>a]:underline-offset-4 [&>a:hover]:text-primary",
+      props.class
+    )}
+  />
+)
 
-export interface EmptyTitleProps extends JSX.HTMLAttributes<HTMLHeadingElement> {}
+type EmptyContentProps = ComponentProps<"div">
 
-export function EmptyTitle(props: EmptyTitleProps) {
-  const [local, rest] = splitProps(props, ["class"]);
-  return (
-    <h3
-      {...rest}
-      class={clsx("ferris-empty__title text-lg leading-none font-semibold", local.class)}
-    />
-  );
-}
+const EmptyContent = (props: EmptyContentProps) => (
+  <div
+    data-slot="empty-content"
+    {...props}
+    class={cn(
+      "gap-4 text-sm flex w-full max-w-sm min-w-0 flex-col items-center text-balance",
+      props.class
+    )}
+  />
+)
 
-export interface EmptyDescriptionProps extends JSX.HTMLAttributes<HTMLParagraphElement> {}
-
-export function EmptyDescription(props: EmptyDescriptionProps) {
-  const [local, rest] = splitProps(props, ["class"]);
-  return (
-    <p {...rest} class={clsx("ferris-empty__description text-sm text-muted-foreground", local.class)} />
-  );
-}
-
-export interface EmptyContentProps extends JSX.HTMLAttributes<HTMLDivElement> {}
-
-export function EmptyContent(props: EmptyContentProps) {
-  const [local, rest] = splitProps(props, ["class"]);
-  return (
-    <div {...rest} class={clsx("flex items-center justify-center gap-2", local.class)} />
-  );
+export {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  emptyMediaVariants,
+  EmptyTitle,
+  type EmptyContentProps,
+  type EmptyDescriptionProps,
+  type EmptyHeaderProps,
+  type EmptyMediaProps,
+  type EmptyProps,
+  type EmptyTitleProps
 }

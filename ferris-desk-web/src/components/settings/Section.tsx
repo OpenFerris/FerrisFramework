@@ -12,12 +12,21 @@ import { For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 
 import { tOr } from "@/app/text";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 import {
   Empty,
   EmptyDescription,
   EmptyHeader,
   EmptyTitle,
 } from "@/components/ui/empty";
+import { Field, FieldContent, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Select } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 
@@ -31,37 +40,39 @@ export interface SettingsPanelProps {
 /** One section of a settings tab: a card with its own heading. */
 export function SettingsPanel(props: SettingsPanelProps) {
   return (
-    <section class={`ferris-card flex flex-col gap-4 rounded-xl border p-4 ${props.class ?? ""}`}>
-      <header class="flex flex-col gap-1">
-        <h2 class="text-base font-semibold text-foreground">{props.title}</h2>
+    <Card class={props.class}>
+      <CardHeader>
+        <CardTitle>{props.title}</CardTitle>
         <Show when={props.description !== undefined && props.description !== ""}>
-          <p class="text-sm text-muted-foreground">{props.description}</p>
+          <CardDescription>{props.description}</CardDescription>
         </Show>
-      </header>
-      {props.children}
-    </section>
+      </CardHeader>
+      <CardContent class="flex flex-col gap-4">{props.children}</CardContent>
+    </Card>
   );
 }
 
 export type FeedbackKind = "error" | "success" | "warning" | "info";
 
-const FEEDBACK_TONE: Record<FeedbackKind, string> = {
-  error: "border-destructive/50 bg-destructive/10",
-  success: "border-success/50 bg-success/10",
-  warning: "border-warning/50 bg-warning/10",
-  info: "border-info/50 bg-info/10",
-};
-
 /** One inline message. Errors keep the response text verbatim. */
 export function Feedback(props: { kind: FeedbackKind; message?: string | null }) {
   return (
     <Show when={props.message !== undefined && props.message !== null && props.message !== ""}>
-      <p
+      <Alert
+        variant={props.kind === "error" ? "destructive" : "default"}
         role={props.kind === "error" ? "alert" : "status"}
-        class={`rounded-md border px-3 py-2 text-sm text-foreground ${FEEDBACK_TONE[props.kind]}`}
+        class={
+          props.kind === "success"
+            ? "border-success/40 bg-success/10"
+            : props.kind === "warning"
+              ? "border-warning/40 bg-warning/10"
+              : props.kind === "info"
+                ? "border-info/40 bg-info/10"
+                : undefined
+        }
       >
-        {props.message}
-      </p>
+        <AlertDescription class="text-foreground">{props.message}</AlertDescription>
+      </Alert>
     </Show>
   );
 }
@@ -113,17 +124,13 @@ export function SettingsField(props: {
   children: JSX.Element;
 }) {
   return (
-    <div class={`flex min-w-0 flex-col gap-1 ${props.class ?? ""}`}>
-      <label for={props.id} class="text-xs font-medium text-foreground">
-        {props.label}
-      </label>
-      {props.children}
+    <Field class={props.class}>
+      <FieldLabel for={props.id}>{props.label}</FieldLabel>
+      <FieldContent>{props.children}</FieldContent>
       <Show when={props.hint !== undefined && props.hint !== ""}>
-        <p id={`${props.id}-hint`} class="text-xs text-muted-foreground">
-          {props.hint}
-        </p>
+        <FieldDescription id={`${props.id}-hint`}>{props.hint}</FieldDescription>
       </Show>
-    </div>
+    </Field>
   );
 }
 

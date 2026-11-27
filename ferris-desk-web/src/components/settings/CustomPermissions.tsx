@@ -203,12 +203,10 @@ export function CustomPermissionsCard(props: { catalogue: string[] }) {
                                   )}
                                   checked={granted(role, permType)}
                                   disabled={!current().editable || busy() !== null}
-                                  onChange={(event) => {
-                                    const input = event.currentTarget;
-                                    const next = input.checked;
-                                    void toggle(role, permType, next, () => {
-                                      input.checked = !next;
-                                    });
+                                  onCheckedChange={(checked) => {
+                                    // The matrix is the single source of truth; a failed
+                                    // write leaves it unchanged, so the checkbox reverts.
+                                    void toggle(role, permType, checked, () => undefined);
                                   }}
                                 />
                               </td>

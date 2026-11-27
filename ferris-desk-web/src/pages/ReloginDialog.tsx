@@ -14,7 +14,7 @@
 
 import { createTrackedEffect, createSignal, Show, createEffect } from "solid-js";
 
-import { Dialog } from "@/components/ui/dialog";
+import { AppDialog as Dialog } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useSession } from "@/app/session";

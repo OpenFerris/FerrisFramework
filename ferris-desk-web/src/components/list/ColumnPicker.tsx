@@ -49,7 +49,7 @@ export function ColumnPicker(props: ColumnPickerProps) {
         <ListIcon name="columns" class="size-4" />
       </PopoverTrigger>
 
-      <PopoverContent geometry="menu" class="max-h-[70dvh] w-64 overflow-y-auto">
+      <PopoverContent class="max-h-[70dvh] w-64 overflow-y-auto">
         <PopoverTitle class="mb-2 px-1 text-xs font-medium text-muted-foreground">
           {tOr("components.list.column_picker.visible", "Visible columns")}
         </PopoverTitle>
@@ -68,8 +68,7 @@ export function ColumnPicker(props: ColumnPickerProps) {
                   <label class="flex min-h-8 cursor-pointer items-center gap-2 rounded-sm px-1 py-1 text-sm hover:bg-accent hover:text-accent-foreground">
                     <Checkbox
                       checked={isVisible(column.fieldname)}
-                      onChange={(event) =>
-                        props.onToggle(column.fieldname, event.currentTarget.checked)
+                      onCheckedChange={(checked) => props.onToggle(column.fieldname, checked)
                       }
                     />
                     <span class="min-w-0 flex-1 truncate">{column.label}</span>
