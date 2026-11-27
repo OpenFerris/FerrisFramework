@@ -292,6 +292,51 @@ try {
   report.screenshots.solidList = await screenshot(page, "solid-list");
   report.listSolid = await evaluate(page, REGIONS);
 
+  // 4a. Lucide health and one real hover state. `data-lucide` is emitted only
+  // by the app's resolver; an empty or Circle glyph is a real regression.
+  report.icons = await evaluate(page, `(() => {
+    const svgs = [...document.querySelectorAll('svg[data-lucide]')];
+    const names = svgs.map((svg) => svg.getAttribute('data-lucide') ?? "");
+    return {
+      total: svgs.length,
+      empty: svgs.filter((svg) => svg.childElementCount === 0).length,
+      circles: names.filter((name) => name === "circle").length,
+      names: [...new Set(names)].sort(),
+    };
+  })()`);
+  const rowRect = await evaluate(page, `(() => {
+    const row = document.querySelector('.ferris-table__row');
+    if (!row) return null;
+    const rect = row.getBoundingClientRect();
+    return { x: Math.round(rect.x + rect.width / 2), y: Math.round(rect.y + rect.height / 2) };
+  })()`);
+  report.motionNormal = await evaluate(page, `(() => {
+    const page = document.querySelector('.ferris-route-page');
+    const gap = document.querySelector('[data-slot=sidebar-gap]');
+    const row = document.querySelector('.ferris-table__row');
+    return {
+      route: page ? getComputedStyle(page).transitionDuration : null,
+      sidebarGap: gap ? getComputedStyle(gap).transitionDuration : null,
+      row: row ? getComputedStyle(row).transitionDuration : null,
+    };
+  })()`);
+  if (rowRect) {
+    await send("Input.dispatchMouseEvent", {
+      type: "mouseMoved", x: rowRect.x, y: rowRect.y, button: "none", buttons: 0, pointerType: "mouse",
+    }, page);
+    await sleep(300);
+    report.hover = await evaluate(page, `(() => {
+      const row = document.querySelector('.ferris-table__row');
+      if (!row) return null;
+      return {
+        matches: row.matches(':hover'),
+        background: getComputedStyle(row).backgroundColor,
+        point: { x: ${rowRect.x}, y: ${rowRect.y} },
+      };
+    })()`);
+    report.screenshots.solidRowHover = await screenshot(page, "solid-row-hover");
+  }
+
   // 4b. The Solid UI rail collapses to icons and comes back.
   const collapse = await evaluate(page, `(() => {
     const trigger = document.querySelector('[data-slot=sidebar-trigger]');
@@ -450,6 +495,23 @@ try {
     if (label === "desk") {
       await sleep(2600);
       report.screenshots.solidDesktop = await screenshot(page, "solid-desktop");
+      // The caption belongs to the tile button: a click on it selects the
+      // workspace, while a double click or Enter opens it.
+      report.desktopTile = await evaluate(page, `(async () => {
+        const button = document.querySelector('button[data-workspace]');
+        const caption = button?.querySelector(':scope > span:last-of-type');
+        if (!button || !caption) return { caption: false };
+        const path = location.pathname;
+        caption.click();
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        const tile = button.closest('[data-icon]');
+        return {
+          caption: true,
+          selected: tile?.getAttribute('aria-current') ?? null,
+          path: location.pathname,
+          stayed: location.pathname === path,
+        };
+      })()`);
     }
     if (label === "dashboard") {
       // The shell and the feed arrive after the first paint; capture the
@@ -644,6 +706,30 @@ try {
     await sleep(1200);
     report.screenshots.solidFormLayout = await screenshot(page, "solid-form-layout");
 
+    // Reduced motion: entrance/shimmer/lift must be off, the layout intact.
+    await send("Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-reduced-motion", value: "reduce" }],
+    }, page);
+    await navigate(page, `${SOLID}/desk/${MODULE}/${DOCTYPE}`);
+    await waitFor(page, "!!document.querySelector('.ferris-table')", "reduced-motion list", 40_000);
+    await sleep(900);
+    report.reducedMotion = await evaluate(page, `(() => {
+      const page = document.querySelector('.ferris-route-page');
+      const skeleton = document.querySelector('[data-slot=skeleton]');
+      const gap = document.querySelector('[data-slot=sidebar-gap]');
+      const style = (node) => node ? getComputedStyle(node) : null;
+      return {
+        routeTransition: style(page)?.transitionDuration ?? null,
+        skeletonAnimation: style(skeleton)?.animationName ?? null,
+        sidebarTransition: style(gap)?.transitionDuration ?? null,
+        animations: document.getAnimations().length,
+      };
+    })()`);
+    report.screenshots.solidReducedMotion = await screenshot(page, "solid-reduced-motion");
+    await send("Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-reduced-motion", value: "no-preference" }],
+    }, page);
+
     report.uiErrors = await evaluate(page, "window.__uiErrors ?? []");
 
   // A phone viewport: the bottom bar and the Sidebar sheet.
@@ -675,6 +761,14 @@ try {
   try {
     await navigate(page, `${SOLID}/desk/${MODULE}/${DOCTYPE}`);
     await waitFor(page, "!!document.querySelector('main')", "link start", 20_000);
+    await waitFor(
+      page,
+      `!![...document.querySelectorAll('a')].find((node) =>
+        (node.getAttribute('href') ?? '').includes('User%20Group') ||
+        (node.getAttribute('href') ?? '').includes('User Group'))`,
+      "nav link",
+      30_000,
+    );
     const beforeOrigin = await evaluate(page, "performance.timeOrigin");
     const clicked = await evaluate(page, `(() => {
       const link = [...document.querySelectorAll('a')].find((node) =>
@@ -686,8 +780,21 @@ try {
     })()`);
     if (clicked) {
       await waitFor(page, "location.pathname.includes('User%20Group') || location.pathname.includes('User Group')", "router link", 15_000);
+      await waitFor(
+        page,
+        `!![...document.querySelectorAll('section[aria-label]')]
+          .find((node) => node.getAttribute('aria-label') === "User Group")`,
+        "router content",
+        20_000,
+      );
       const afterOrigin = await evaluate(page, "performance.timeOrigin");
-      report.steps.push({ step: "router-link", sameDocument: beforeOrigin === afterOrigin });
+      report.routerLink = await evaluate(page, `(() => ({
+        path: location.pathname,
+        crumb: document.body.innerText.includes("User Group"),
+        section: [...document.querySelectorAll('section[aria-label]')]
+          .map((node) => node.getAttribute('aria-label')).filter(Boolean).slice(0, 4),
+      }))()`);
+      report.steps.push({ step: "router-link", sameDocument: beforeOrigin === afterOrigin, ...report.routerLink });
     }
   } catch {
     // The route test is an extra check after the functional flow; a SQLite

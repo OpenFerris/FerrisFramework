@@ -36,7 +36,20 @@ export interface CollectionViewMode {
   id: CollectionView | "single";
   label: string;
   href: string;
+  /** Lucide name the bar paints beside the label. */
+  icon: string;
 }
+
+/** The glyph each mode uses, matching Core's `collection_icon`. */
+const MODE_ICONS: Record<CollectionView | "single", string> = {
+  list: "list",
+  kanban: "kanban",
+  calendar: "calendar",
+  tree: "folder-tree",
+  gantt: "chart-gantt",
+  report: "file-chart-column",
+  single: "file-text",
+};
 
 /** The catalogue key of a mode's label (`desk.breadcrumb.*` in Core). */
 const LABEL_KEYS: Record<CollectionView, string> = {
@@ -117,6 +130,7 @@ export function viewModes(
         id: "single",
         label: "Formulario",
         href: collectionRoute("list", module, doctype),
+        icon: MODE_ICONS.single,
       },
     ];
   }
@@ -129,6 +143,7 @@ export function viewModes(
       id: "list",
       label: collectionLabel("list"),
       href: collectionRoute("list", module, doctype),
+      icon: MODE_ICONS.list,
     });
   }
   for (const view of COLLECTION_VIEWS) {
@@ -139,6 +154,7 @@ export function viewModes(
       id: view,
       label: collectionLabel(view),
       href: collectionRoute(view, module, doctype),
+      icon: MODE_ICONS[view],
     });
   }
   return out;

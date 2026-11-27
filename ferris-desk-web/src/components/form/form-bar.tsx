@@ -82,6 +82,8 @@ export interface FormBarMenuGroup {
 export interface FormBarSwitcherOption {
   label: string;
   href: string;
+  /** Lucide name shown beside the label (Core's collection icon). */
+  icon?: string;
 }
 
 /** One labelled action a route draws in the bar (a dashboard's edit buttons). */

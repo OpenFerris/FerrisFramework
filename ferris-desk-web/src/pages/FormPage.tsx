@@ -1127,7 +1127,14 @@ export default function FormPage() {
                     implicit `auto` row the columns grow past the frame instead
                     of scrolling. The left wrapper is `display: contents` below
                     `lg`, so a phone reads fields → sidebar → comments. */}
-                <div class="flex min-h-0 flex-1 flex-col gap-6 lg:grid lg:grid-cols-[minmax(0,1fr)_18rem] lg:grid-rows-1 lg:items-stretch">
+                <div
+                  class={[
+                    "flex min-h-0 flex-1 flex-col gap-6 lg:grid lg:grid-rows-1 lg:items-stretch",
+                    sidebarOpen()
+                      ? "lg:grid-cols-[minmax(0,1fr)_18rem]"
+                      : "lg:grid-cols-1",
+                  ]}
+                >
                   <div class="flex min-w-0 flex-col gap-6 max-lg:contents lg:col-start-1 lg:row-start-1 lg:h-full lg:min-h-0 lg:overflow-y-auto">
                     <div class="order-1 flex min-w-0 flex-col gap-6 lg:order-none">
                       <Tabs

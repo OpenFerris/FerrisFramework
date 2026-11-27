@@ -163,6 +163,7 @@ export function NotificationsPanel(props: NotificationsPanelProps) {
           onClick={close}
         />
         <aside
+          data-slot="notifications-panel"
           role="dialog"
           aria-modal="false"
           aria-label={st("desk.notifications.title")}

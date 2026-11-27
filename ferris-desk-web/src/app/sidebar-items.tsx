@@ -76,11 +76,12 @@ function Leaf(props: { item: WorkspaceItem; pathname: string; depth: number }) {
         target={external() ? "_blank" : undefined}
         rel={external() ? "noopener noreferrer" : undefined}
         isActive={active()}
+        aria-current={active() ? "page" : undefined}
         tooltip={props.item.label}
         size={props.depth === 0 ? "default" : "sm"}
         class={props.depth > 0 ? "pl-2" : undefined}
       >
-        <Icon name={props.item.icon ?? "file"} class="size-4 shrink-0" />
+        <Icon name={props.item.icon || "file"} class="size-4 shrink-0" />
         <span class="truncate">{props.item.label}</span>
       </SidebarMenuButton>
     </SidebarMenuItem>
@@ -107,11 +108,11 @@ function Group(props: {
         aria-expanded={props.open ? "true" : "false"}
         onClick={() => props.onToggleGroup(props.groupKey)}
       >
-        <Icon name={props.item.icon ?? "folder"} class="size-4 shrink-0" />
+        <Icon name={props.item.icon || "folder"} class="size-4 shrink-0" />
         <span class="truncate">{props.item.label}</span>
         <Icon
           name="chevron-right"
-          class={`ml-auto size-3.5 shrink-0 text-muted-foreground transition-transform ${
+          class={`ml-auto size-3.5 shrink-0 text-muted-foreground motion-safe:transition-transform ${
             props.open ? "rotate-90" : ""
           }`}
         />
@@ -140,8 +141,11 @@ function Group(props: {
                             : undefined
                         }
                         isActive={routeIsActive(props.pathname, child.route ?? "")}
+                        aria-current={
+                          routeIsActive(props.pathname, child.route ?? "") ? "page" : undefined
+                        }
                       >
-                        <Icon name={child.icon ?? "file"} class="size-4 shrink-0" />
+                        <Icon name={child.icon || "file"} class="size-4 shrink-0" />
                         <span class="truncate">{child.label}</span>
                       </SidebarMenuSubButton>
                     </SidebarMenuSubItem>

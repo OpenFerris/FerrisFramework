@@ -401,9 +401,9 @@ export default function DesktopPage() {
               <Spinner class="size-4" />
               {t("common.loading")}
             </span>
-            <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
-              <For each={[0, 1, 2, 3, 4, 5]}>
-                {() => <Skeleton class="h-24 w-full rounded-xl" />}
+            <div class="grid grid-cols-3 gap-x-2 gap-y-3 sm:grid-cols-4 sm:gap-x-3 sm:gap-y-4 lg:grid-cols-6">
+              <For each={[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]}>
+                {() => <Skeleton class="mx-auto aspect-square w-full max-w-14 rounded-2xl sm:max-w-16" />}
               </For>
             </div>
           </div>
@@ -498,6 +498,7 @@ export default function DesktopPage() {
               over={over}
               selectedId={selectedId}
               folders={folders()}
+              compact
               onOpen={openWorkspace}
               onFile={(id, folder) =>
                 save(moveToFolder(icons(), id, folder === "" ? null : folder))

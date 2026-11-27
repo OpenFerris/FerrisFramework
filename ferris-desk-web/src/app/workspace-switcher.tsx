@@ -72,7 +72,7 @@ export function WorkspaceSwitcher(props: WorkspaceSwitcherProps) {
         title={active()?.label ?? st("desk.header.workspace_fallback")}
       >
         <span class="flex size-8 shrink-0 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground">
-          <Icon name={active()?.icon ?? "grid"} class="size-4" />
+          <Icon name={active()?.icon || "grid"} class="size-4" />
         </span>
         <Show when={props.expanded}>
           <span class="min-w-0 flex-1">
@@ -126,7 +126,7 @@ export function WorkspaceSwitcher(props: WorkspaceSwitcherProps) {
                   {(folder) => (
                     <DropdownMenuSub>
                       <DropdownMenuSubTrigger>
-                        <Icon name={folder().icon ?? "folder"} class="size-4" />
+                        <Icon name={folder().icon || "folder"} class="size-4" />
                         {folder().label ?? folder().id}
                       </DropdownMenuSubTrigger>
                       <DropdownMenuSubContent class="w-64">
@@ -216,14 +216,14 @@ function WorkspaceRow(props: {
       when={props.workspace.items.length > 0}
       fallback={
         <DropdownMenuItem onSelect={() => props.onPin(props.workspace.name)}>
-          <Icon name={props.workspace.icon ?? "grid"} class="size-4" />
+          <Icon name={props.workspace.icon || "grid"} class="size-4" />
           {props.workspace.label}
         </DropdownMenuItem>
       }
     >
       <DropdownMenuSub>
         <DropdownMenuSubTrigger aria-current={props.active ? "true" : undefined}>
-          <Icon name={props.workspace.icon ?? "grid"} class="size-4" />
+          <Icon name={props.workspace.icon || "grid"} class="size-4" />
           <span class="min-w-0 flex-1 truncate">{props.workspace.label}</span>
           <Show when={props.active}>
             <span class="text-xs text-muted-foreground" aria-hidden="true">
@@ -260,14 +260,14 @@ function WorkspaceLinks(props: {
           when={item.kind === "group"}
           fallback={
             <DropdownMenuItem onSelect={() => props.onSelect(item)}>
-              <Icon name={item.icon ?? "file"} class="size-4" />
+              <Icon name={item.icon || "file"} class="size-4" />
               <span class="min-w-0 flex-1 truncate">{item.label}</span>
             </DropdownMenuItem>
           }
         >
           <DropdownMenuSub>
             <DropdownMenuSubTrigger>
-              <Icon name={item.icon ?? "folder"} class="size-4" />
+              <Icon name={item.icon || "folder"} class="size-4" />
               {item.label}
             </DropdownMenuSubTrigger>
             <DropdownMenuSubContent class="w-64">

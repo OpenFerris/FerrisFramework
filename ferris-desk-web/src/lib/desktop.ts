@@ -24,13 +24,13 @@ const DEFAULT_WORKSPACE_ICON = "grid";
 /** The short folder icon list the picker offers, as (stored value, glyph name). */
 export const FOLDER_ICONS: ReadonlyArray<readonly [string, string]> = [
   ["Folder", "folder"],
-  ["Boxes", "folder"],
-  ["Briefcase", "folder"],
-  ["Building2", "folder"],
-  ["Truck", "folder"],
-  ["Receipt", "file"],
+  ["Boxes", "boxes"],
+  ["Briefcase", "briefcase"],
+  ["Building2", "building-2"],
+  ["Truck", "truck"],
+  ["Receipt", "receipt"],
   ["Users", "users"],
-  ["Wrench", "settings"],
+  ["Wrench", "wrench"],
 ];
 
 /** Folder accents, as (stored value, token utility classes from `tokens.css`). */

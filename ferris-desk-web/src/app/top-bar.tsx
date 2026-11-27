@@ -203,7 +203,7 @@ export function TopBar(props: TopBarProps) {
                   {(crumb, index) => (
                     <BreadcrumbItem>
                       <Show when={index() > 0}>
-                        <BreadcrumbSeparator>/</BreadcrumbSeparator>
+                        <BreadcrumbSeparator />
                       </Show>
                       <Show
                         when={crumb.href !== undefined && !crumb.current}
@@ -456,7 +456,7 @@ export function TopBar(props: TopBarProps) {
                     aria-label={st("desk.topbar.more_actions")}
                     title={st("desk.topbar.more_actions")}
                   >
-                    <span aria-hidden="true">⋯</span>
+                    <ListIcon name="more" class="size-4" />
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
                     <For each={state().groups}>
@@ -511,6 +511,9 @@ function SwitcherMenu(props: {
         aria-label={props.switcher.label}
         title={props.switcher.label}
       >
+        <Show when={props.switcher.current.icon}>
+          {(icon) => <Icon name={icon()} class="size-4 shrink-0" />}
+        </Show>
         {props.switcher.current.label}
         <Icon name="chevron-down" class="size-3.5" />
       </DropdownMenuTrigger>
@@ -518,6 +521,11 @@ function SwitcherMenu(props: {
         <For each={others()}>
           {(option) => (
             <DropdownMenuItem onSelect={() => props.onNavigate(option.href)}>
+              <Show when={option.icon}>
+                {(icon) => (
+                  <Icon name={icon()} class="size-4 shrink-0 text-muted-foreground" />
+                )}
+              </Show>
               {option.label}
             </DropdownMenuItem>
           )}

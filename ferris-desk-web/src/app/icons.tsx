@@ -1,151 +1,393 @@
-
-import { ariaBool } from "@/lib/aria";
 /**
- * The shell's small icon set.
+ * The Desk's icon resolver.
  *
- * The Desk names its icons in metadata (`DeskModule.icon`, `DeskSidebarEntry.icon`)
- * and the Leptos build resolves those names against a Lucide catalogue. The
- * Solid shell only needs the chrome's own glyphs in M1, so this module keeps a
- * handful of hand-drawn paths and maps the metadata names onto them; an
- * unknown name degrades to a dot instead of an empty square.
+ * Metadata names its icons the Lucide way (`House`, `FileText`, `bar-chart-3`,
+ * `panel-left`) and the shell, list and form surfaces all draw those names
+ * through this one module. Names are resolved against a curated Lucide map:
+ * importing the whole `icons` record would pull the complete catalogue into
+ * the bundle, while the set below covers every name this repository uses plus
+ * the common Frappe/Lucide spellings. An unknown name degrades to a visible
+ * `Circle`, never to an empty SVG.
  *
  * Every glyph is `currentColor`: colour comes from the surrounding token class,
  * never from the icon.
  */
 
 import { For } from "solid-js";
+import { Dynamic } from "@solidjs/web";
 import type { JSX } from "@solidjs/web";
+import {
+  ArrowDown,
+  ArrowUp,
+  Bell,
+  BookOpen,
+  Boxes,
+  Briefcase,
+  Building2,
+  Calendar,
+  CaseSensitive,
+  ChartColumn,
+  ChartGantt,
+  ChartPie,
+  Check,
+  CheckCheck,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  ChevronsDown,
+  ChevronsUp,
+  Circle,
+  CircleCheck,
+  CircleX,
+  ClipboardList,
+  Clock,
+  Columns3,
+  Copy,
+  CornerDownRight,
+  Database,
+  Download,
+  Ellipsis,
+  EllipsisVertical,
+  Equal,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  FileChartColumn,
+  FileText,
+  Filter,
+  Folder,
+  FolderOpen,
+  FolderTree,
+  FunnelX,
+  Globe,
+  Hammer,
+  Heart,
+  History,
+  House,
+  Inbox,
+  Info,
+  Kanban,
+  Layers,
+  LayoutDashboard,
+  LayoutGrid,
+  LayoutPanelLeft,
+  Link,
+  List,
+  ListTree,
+  Lock,
+  LogOut,
+  Mail,
+  Maximize,
+  Menu,
+  MessageSquare,
+  Minimize,
+  Minus,
+  Monitor,
+  Moon,
+  Network,
+  Package,
+  Palette,
+  PanelLeft,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelRight,
+  Paperclip,
+  Pencil,
+  Plug,
+  Plus,
+  Printer,
+  Receipt,
+  RefreshCw,
+  RotateCw,
+  Save,
+  Search,
+  Server,
+  Settings,
+  Share2,
+  Sheet,
+  Shield,
+  SquareCheck,
+  Star,
+  Sun,
+  Table,
+  Tag,
+  Trash2,
+  TrendingUp,
+  TriangleAlert,
+  Truck,
+  Unlock,
+  User,
+  UserPlus,
+  UserRound,
+  Users,
+  Wrench,
+  X,
+  Zap,
+  type IconNode,
+} from "lucide";
 
-const SHAPES: Record<string, string[]> = {
-  home: ["M3 10.5 12 3l9 7.5V21H3z", "M9 21v-6h6v6"],
-  grid: ["M4 4h6v6H4z", "M14 4h6v6h-6z", "M4 14h6v6H4z", "M14 14h6v6h-6z"],
-  search: ["M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14z", "m20 20-4-4"],
-  bell: ["M6 9a6 6 0 0 1 12 0c0 7 3 7 3 9H3c0-2 3-2 3-9", "M10 21h4"],
-  menu: ["M4 7h16", "M4 12h16", "M4 17h16"],
-  x: ["m6 6 12 12", "m18 6-12 12"],
-  "chevron-down": ["m6 9 6 6 6-6"],
-  "chevron-right": ["m9 6 6 6-6 6"],
-  "chevron-left": ["m15 6-6 6 6 6"],
-  panel: ["M3 5h18v14H3z", "M9 5v14", "M13 10l-2 2 2 2"],
-  user: ["M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8z", "M4 21a8 8 0 0 1 16 0"],
-  users: [
-    "M9 4a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z",
-    "M2 21a7 7 0 0 1 14 0",
-    "M16 5.5a3 3 0 0 1 0 6",
-    "M17 14.5a6 6 0 0 1 5 6.5",
-  ],
-  logout: ["M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4", "m16 17 5-5-5-5", "M21 12H9"],
-  palette: ["M12 3a9 9 0 0 0 0 18h1.5a2 2 0 0 0 0-4H12", "M7 9h.01", "M9 6h.01", "M15 6h.01", "M17 9h.01"],
-  check: ["m5 12 4 4L19 6"],
-  book: ["M4 4h6a2 2 0 0 1 2 2v14a2 2 0 0 0-2-2H4z", "M20 4h-6a2 2 0 0 0-2 2v14a2 2 0 0 1 2-2h6z"],
-  settings: [
-    "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z",
-    "M12 2v3",
-    "M12 19v3",
-    "M2 12h3",
-    "M19 12h3",
-    "m4.9 4.9 2.1 2.1",
-    "m17 17 2.1 2.1",
-    "m19.1 4.9-2.1 2.1",
-    "m7 17-2.1 2.1",
-  ],
-  external: ["M14 3h7v7", "M21 3 10 14", "M21 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5"],
-  folder: ["M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"],
-  calendar: ["M4 6h16v15H4z", "M8 3v4", "M16 3v4", "M4 10h16"],
-  kanban: ["M4 4h4v16H4z", "M10 4h4v10h-4z", "M16 4h4v13h-4z"],
-  tree: ["M5 4h6v4H5z", "M5 16h6v4H5z", "M13 16h6v4h-6z", "M8 8v8", "M8 14h8"],
-  gantt: ["M4 6h9", "M4 11h14", "M4 16h7", "M2 20h20"],
-  report: ["M4 20V10", "M10 20V4", "M16 20v-7", "M2 20h20"],
-  file: ["M6 2h8l4 4v16H6z", "M14 2v4h4"],
-  globe: ["M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z", "M3 12h18", "M12 3a14 14 0 0 1 0 18", "M12 3a14 14 0 0 0 0 18"],
-  sun: ["M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10z", "M12 2v2", "M12 20v2", "M2 12h2", "M20 12h2"],
-  moon: ["M20 14.5A8.5 8.5 0 0 1 9.5 4a7.5 7.5 0 1 0 10.5 10.5z"],
-  layers: ["m12 3 9 5-9 5-9-5z", "m3 13 9 5 9-5", "m3 17 9 5 9-5"],
-  refresh: ["M20 12a8 8 0 1 1-2.34-5.66", "M20 4v5h-5"],
-  "refresh-cw": ["M20 12a8 8 0 1 1-2.34-5.66", "M20 4v5h-5"],
-  maximize: ["M8 3H3v5", "M16 3h5v5", "M21 16v5h-5", "M3 16v5h5"],
-  minimize: ["M8 3v5H3", "M16 3v5h5", "M21 16h-5v5", "M3 16h5v5"],
-  info: ["M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z", "M12 11v6", "M12 7h.01"],
-  inbox: ["M4 4h16v16H4z", "M4 14h5l2 3h2l2-3h5"],
-  star: [
-    "M12 3.5l2.6 5.3 5.9.9-4.3 4.2 1 5.9-5.2-2.8-5.2 2.8 1-5.9L3.5 9.7l5.9-.9z",
-  ],
-  "check-check": ["m3 12 4 4L15 8", "m11 12 4 4 6-8"],
-  dot: ["M5 12h.01", "M12 12h.01", "M19 12h.01"],
-};
+/**
+ * Curated name → glyph map.
+ *
+ * Keys are normalised (lowercase, hyphen-separated) Lucide names; the extra
+ * keys are the app's semantic aliases and the spellings the Frappe metadata
+ * and the Leptos reference use. `iconFor` returns one of these keys.
+ */
+const ICONS: Record<string, IconNode> = {
+  // Chrome and navigation.
+  home: House,
+  house: House,
+  grid: LayoutGrid,
+  "layout-grid": LayoutGrid,
+  "layout-dashboard": LayoutDashboard,
+  layout: LayoutGrid,
+  dashboard: LayoutDashboard,
+  search: Search,
+  bell: Bell,
+  menu: Menu,
+  x: X,
+  "chevron-down": ChevronDown,
+  "chevron-up": ChevronUp,
+  "chevron-left": ChevronLeft,
+  "chevron-right": ChevronRight,
+  "chevrons-up": ChevronsUp,
+  "chevrons-down": ChevronsDown,
+  panel: PanelLeft,
+  "panel-left": PanelLeft,
+  "panel-left-close": PanelLeftClose,
+  "panel-left-open": PanelLeftOpen,
+  "panel-right": PanelRight,
+  "layout-panel-left": LayoutPanelLeft,
+  "sidebar-close": PanelLeftClose,
+  "sidebar-open": PanelLeftOpen,
+  user: User,
+  "user-round": UserRound,
+  "user-plus": UserPlus,
+  users: Users,
+  logout: LogOut,
+  "log-out": LogOut,
+  log: LogOut,
+  "sign-out": LogOut,
+  external: ExternalLink,
+  "external-link": ExternalLink,
+  open: ExternalLink,
+  refresh: RefreshCw,
+  "refresh-cw": RefreshCw,
+  help: Info,
+  info: Info,
+  "circle-help": Info,
+  "help-circle": Info,
+  palette: Palette,
+  settings: Settings,
+  "settings-2": Settings,
+  gear: Settings,
+  sliders: Settings,
+  sun: Sun,
+  moon: Moon,
+  layers: Layers,
+  submenu: Layers,
+  book: BookOpen,
+  "book-open": BookOpen,
+  globe: Globe,
+  language: Globe,
+  maximize: Maximize,
+  "maximize-2": Maximize,
+  minimize: Minimize,
+  "minimize-2": Minimize,
+  check: Check,
+  "check-check": CheckCheck,
+  "circle-check": CircleCheck,
+  "check-circle": CircleCheck,
+  file: FileText,
+  "file-text": FileText,
+  "file-chart-column": FileChartColumn,
+  "file-bar-chart": FileChartColumn,
+  folder: Folder,
+  "folder-open": FolderOpen,
+  "folder-tree": FolderTree,
+  calendar: Calendar,
+  kanban: Kanban,
+  "square-kanban": Kanban,
+  tree: Network,
+  "list-tree": ListTree,
+  network: Network,
+  gantt: ChartGantt,
+  "chart-gantt": ChartGantt,
+  "gantt-chart": ChartGantt,
+  report: FileChartColumn,
+  chart: ChartColumn,
+  "chart-column": ChartColumn,
+  "bar-chart": ChartColumn,
+  "bar-chart-2": ChartColumn,
+  "bar-chart-3": ChartColumn,
+  "bar-chart-4": ChartColumn,
+  "chart-pie": ChartPie,
+  "pie-chart": ChartPie,
+  inbox: Inbox,
+  star: Star,
+  dot: Circle,
+  circle: Circle,
+  "x-circle": CircleX,
+  "circle-x": CircleX,
+  "alert-triangle": TriangleAlert,
+  "triangle-alert": TriangleAlert,
+  clock: Clock,
+  eye: Eye,
+  "eye-off": EyeOff,
+  lock: Lock,
+  unlock: Unlock,
+  minus: Minus,
+  plus: Plus,
+  more: Ellipsis,
+  "more-horizontal": Ellipsis,
+  "more-vertical": EllipsisVertical,
+  ellipsis: Ellipsis,
+  "ellipsis-vertical": EllipsisVertical,
 
-const ALIASES: Record<string, string> = {
-  house: "home",
-  layoutgrid: "grid",
-  panelsleft: "panel",
-  panelleft: "panel",
-  panelleftclose: "panel",
-  panelleftopen: "panel",
-  log: "logout",
-  signout: "logout",
-  logout: "logout",
-  bookopen: "book",
-  book: "book",
-  gear: "settings",
-  sliders: "settings",
-  open: "external",
-  externallink: "external",
-  folderopen: "folder",
-  boxes: "folder",
-  briefcase: "folder",
-  receipt: "file",
-  filetext: "file",
-  filechartcolumn: "report",
-  chart: "report",
-  chartcolumn: "report",
-  calendar: "calendar",
-  kanban: "kanban",
-  tree: "tree",
-  gantt: "gantt",
-  globe: "globe",
-  language: "globe",
-  layers: "layers",
-  submenu: "layers",
-  "refresh-cw": "refresh",
-  refreshcw: "refresh",
-  maximize2: "maximize",
-  minimize2: "minimize",
-  "circle-help": "info",
-  circlehelp: "info",
-  "help-circle": "info",
-  helpcircle: "info",
-  inbox: "inbox",
-  star: "star",
-  "check-check": "check-check",
-  checkcheck: "check-check",
-  "user-round": "user",
-  userround: "user",
+  // List and form surfaces.
+  filter: Filter,
+  "filter-x": FunnelX,
+  columns: Columns3,
+  "arrow-up": ArrowUp,
+  "arrow-down": ArrowDown,
+  heart: Heart,
+  message: MessageSquare,
+  "message-square": MessageSquare,
+  trash: Trash2,
+  "trash-2": Trash2,
+  download: Download,
+  printer: Printer,
+  equal: Equal,
+  "case-sensitive": CaseSensitive,
+  list: List,
+  "clipboard-list": ClipboardList,
+  link: Link,
+  package: Package,
+  plug: Plug,
+  shield: Shield,
+  "trending-up": TrendingUp,
+  zap: Zap,
+  sheet: Sheet,
+  table: Table,
+  save: Save,
+  copy: Copy,
+  pencil: Pencil,
+  rotate: RotateCw,
+  paperclip: Paperclip,
+  tag: Tag,
+  "share-2": Share2,
+  history: History,
+  "corner-down-right": CornerDownRight,
+
+  // App and workspace glyphs declared in metadata.
+  boxes: Boxes,
+  briefcase: Briefcase,
+  "building-2": Building2,
+  truck: Truck,
+  receipt: Receipt,
+  "square-check": SquareCheck,
+  database: Database,
+  server: Server,
+  monitor: Monitor,
+  mail: Mail,
+  hammer: Hammer,
+  wrench: Wrench,
 };
 
 export type IconName = string | null | undefined;
 
+/** Metadata spellings that do not survive a plain kebab-case conversion. */
+const ALIASES: Record<string, string> = {
+  panelsleft: "panel-left",
+  panelleft: "panel-left",
+  panelleftclose: "panel-left-close",
+  panelleftopen: "panel-left-open",
+  panelright: "panel-right",
+  layoutpanelleft: "layout-panel-left",
+  sidebar: "panel-left",
+  layoutgrid: "grid",
+  layoutdashboard: "layout-dashboard",
+  "externallink": "external-link",
+  "refreshcw": "refresh-cw",
+  "checkcheck": "check-check",
+  "circlecheck": "circle-check",
+  "checkcircle": "circle-check",
+  "circlex": "circle-x",
+  "xcircle": "circle-x",
+  "trianglealert": "triangle-alert",
+  "alerttriangle": "alert-triangle",
+  "filetext": "file-text",
+  "chartcolumn": "chart-column",
+  "chartpie": "chart-pie",
+  "piechart": "chart-pie",
+  "clipboardlist": "clipboard-list",
+  "trendingup": "trending-up",
+  "barchart": "bar-chart",
+  "barchart2": "bar-chart-2",
+  "barchart3": "bar-chart-3",
+  "barchart4": "bar-chart-4",
+  "filechartcolumn": "file-chart-column",
+  "chartgantt": "chart-gantt",
+  "ganttchart": "gantt-chart",
+  "squarekanban": "square-kanban",
+  "listtree": "list-tree",
+  "building2": "building-2",
+  "trash2": "trash-2",
+  "settings2": "settings-2",
+  "maximize2": "maximize-2",
+  "minimize2": "minimize-2",
+  "bar-chart2": "bar-chart-2",
+  "bar-chart3": "bar-chart-3",
+  "bar-chart4": "bar-chart-4",
+  messagecircle: "message",
+  messagesquare: "message-square",
+  circlehelp: "circle-help",
+  helpcircle: "circle-help",
+  userround: "user-round",
+  userplus: "user-plus",
+};
+
+/**
+ * `"FileText"` → `"file-text"`, `"file_text"` → `"file-text"`,
+ * `"barChart3"` → `"bar-chart3"`. Separators collapse and the rest lowercases;
+ * the alias table repairs compact spellings that the split cannot see.
+ */
 function normalize(name: IconName): string {
-  return (name ?? "").toLowerCase().trim();
+  const raw = (name ?? "").trim();
+  if (raw === "") {
+    return "";
+  }
+  return raw
+    .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
+    .replace(/[\s_]+/g, "-")
+    .replace(/-+/g, "-")
+    .toLowerCase();
 }
 
+/**
+ * Resolve a metadata name to the key of the glyph it names.
+ *
+ * Exact (normalised) names win, then the semantic aliases, then a compact
+ * spelling (`filetext`). Anything else falls back to `circle`, so a wrong name
+ * leaves a visible marker instead of a blank row.
+ */
 export function iconFor(name: IconName): string {
-  const raw = normalize(name);
-  if (raw === "") {
-    return "dot";
+  const key = normalize(name);
+  if (key === "") {
+    return "circle";
   }
-  // Metadata spells icons the Lucide way (`chevron-right`, `panel-left`);
-  // the alias table uses the compact form. Try both, and keep the hyphenated
-  // shape names intact — stripping `-` before the lookup turned every
-  // `chevron-*` into the "unknown" dot.
-  const compact = raw.replace(/[\s_-]/g, "");
-  const alias = ALIASES[raw] ?? ALIASES[compact];
-  if (alias !== undefined) {
+  if (key in ICONS) {
+    return key;
+  }
+  const alias = ALIASES[key] ?? ALIASES[key.replace(/-/g, "")];
+  if (alias !== undefined && alias in ICONS) {
     return alias;
   }
-  if (raw in SHAPES) {
-    return raw;
+  if (key.replace(/-/g, "") in ICONS) {
+    return key.replace(/-/g, "");
   }
-  return compact in SHAPES ? compact : "dot";
+  return "circle";
 }
 
 export interface IconProps {
@@ -157,6 +399,7 @@ export interface IconProps {
 
 export function Icon(props: IconProps): JSX.Element {
   const key = () => iconFor(props.name);
+  const node = () => ICONS[key()] ?? ICONS.circle;
   return (
     <svg
       class={props.class ?? "size-4"}
@@ -166,12 +409,16 @@ export function Icon(props: IconProps): JSX.Element {
       stroke-width="1.75"
       stroke-linecap="round"
       stroke-linejoin="round"
+      // The desk tiles already use `data-icon` for the drag/drop id, so the
+      // glyph exposes its Lucide name under a namespaced attributes instead.
+      data-lucide={key()}
+      data-icon-name={key()}
       aria-hidden={props.label === undefined ? "true" : undefined}
       role={props.label === undefined ? undefined : "img"}
       aria-label={props.label}
     >
-      <For each={SHAPES[key()] ?? SHAPES.dot}>
-        {(path) => <path d={path} />}
+      <For each={node()}>
+        {([tag, attrs]) => <Dynamic component={tag} {...attrs} />}
       </For>
     </svg>
   );

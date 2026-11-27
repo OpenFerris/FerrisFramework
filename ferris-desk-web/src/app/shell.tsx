@@ -378,6 +378,23 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
 
   const helpLink = (): string | null => safeHref(session.site().help_link);
 
+  // A route change starts at the top of the page, not at the previous page's
+  // scroll offset. The keyed route wrapper already remounts the content; this
+  // keeps the shared scroll box in sync without a smooth scroll (reduced
+  // motion users get the same destination exactly).
+  let scrollBox: HTMLDivElement | undefined;
+  createTrackedEffect(
+    on(
+      () => location.pathname,
+      () => {
+        if (scrollBox !== undefined) {
+          scrollBox.scrollTop = 0;
+        }
+      },
+      { defer: true },
+    ),
+  );
+
   const shell = () => (
     <>
       <a
@@ -464,7 +481,24 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
               </div>
             </Show>
 
-            <div class="min-h-0 flex-1 overflow-auto">{props.children}</div>
+            {/* Keyed on the pathname so a route change inserts a fresh page
+                wrapper and `@starting-style` replays the entry fade/rise. The
+                key deliberately ignores `search`, so a query-string change
+                keeps the mounted page (form state, scroll and overlays) and
+                does not animate. The wrapper is full-height so a page's own
+                `h-full`/`lg:h-full` still resolves against the scroll box. */}
+            <div
+              ref={(node) => (scrollBox = node)}
+              class="min-h-0 flex-1 overflow-auto"
+            >
+              <Show when={location.pathname} keyed>
+                {(pathname) => (
+                  <div class="ferris-route-page h-full min-h-0" data-route={pathname}>
+                    {props.children}
+                  </div>
+                )}
+              </Show>
+            </div>
           </SidebarInset>
 
         <Show when={!fullscreen()}>

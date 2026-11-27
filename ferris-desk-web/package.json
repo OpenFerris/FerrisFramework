@@ -22,6 +22,7 @@
     "jsbarcode": "^3.11.6",
     "leaflet": "^1.9.4",
     "leaflet-draw": "file:vendor/leaflet-draw",
+    "lucide": "^1.82.0",
     "marked": "^15.0.12",
     "quill": "^2.0.3",
     "solid-js": "^2.0.4",

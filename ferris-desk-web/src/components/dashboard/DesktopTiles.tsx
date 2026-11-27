@@ -1,15 +1,19 @@
 /**
  * The desk grid's tiles: a workspace, a folder and their arrange controls.
  *
- * Kept next to the dashboard components because both are pure presentational
- * grids over the desk's contracts; the page owns the data and the save path.
+ * A tile is Frappe's, not a card: a square icon block with the name written in
+ * the flow underneath, so the next row starts below the caption instead of over
+ * it. Nothing is bordered at rest — the tile paints a quiet `bg-accent` surface
+ * only while hovered or focused — and the drop seam is a bar beside the square,
+ * not a frame around it.
  *
- * Each tile is a Solid UI `Card` with the same seam as before: the `<li>`
- * carries `data-icon` (the drag/drop seam), the activation button carries
- * `data-workspace`/`data-folder` (the click target) and the seam bar is drawn
- * beside the card. Arrange mode adds a compact row of controls — move earlier,
- * move later and a menu with hide/unhide and filing — so a keyboard user never
- * needs a drag to arrange the desk.
+ * Every seam the page drives stays where it was: the `<li>` carries `data-icon`
+ * (the drag/drop key) and `draggable` while arranging, the activation button
+ * carries `data-workspace` / `data-folder` (the click target) and `aria-current`
+ * marks the selected tile. Arrange mode overlays the move/menu/hide controls
+ * (and rename/delete for folders) in the tile's top-right corner, so the tile
+ * body stays an icon and a caption. They exist only in arrange mode because
+ * each one saves an arrangement: outside it there is nothing to save.
  */
 
 import { For, Show } from "solid-js";
@@ -22,7 +26,6 @@ import { FOLDER_ICONS, folderColorClass } from "@/lib/desktop";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -53,6 +56,37 @@ const FOLDER_COLOR_LABELS: Record<string, string> = {
   rose: "desk.folder.color.rose",
   violet: "desk.folder.color.violet",
 };
+
+/**
+ * The dense six-column grid Frappe's desk uses, falling back to four columns on
+ * tablets and three on phones. The horizontal gap is tighter than the vertical
+ * one because the caption already owns the row below each square.
+ */
+const GRID =
+  "grid grid-cols-3 gap-x-2 gap-y-3 sm:grid-cols-4 sm:gap-x-3 sm:gap-y-4 lg:grid-cols-6";
+
+/**
+ * The same grid for a modal's narrower box (the folder contents): two columns on
+ * a phone and four above it. Six columns would leave a tile narrower than its
+ * own arrange-mode controls.
+ */
+const GRID_COMPACT = "grid grid-cols-2 gap-x-2 gap-y-3 sm:grid-cols-4 sm:gap-x-3 sm:gap-y-4";
+
+/**
+ * The icon square: 56 px on a phone, 64 px when there is room, and never wider
+ * than its column (`w-full` + `max-w`) so the same grid survives the narrower
+ * folder dialog without overflowing it.
+ */
+const SQUARE =
+  "flex aspect-square w-full max-w-14 items-center justify-center rounded-2xl ring-1 ring-border/50 outline-none transition-[transform,box-shadow] duration-150 hover:scale-[1.03] hover:ring-border focus-visible:ring-3 focus-visible:ring-ring/50 sm:max-w-16";
+
+/** The caption: always visible, two lines at most, and two lines tall even when short. */
+const CAPTION =
+  "mt-2 line-clamp-2 min-h-8 w-full text-center text-xs leading-4 break-words text-foreground";
+
+/** The arrange-mode controls, a small pill in the tile's top-right corner. */
+const OVERLAY =
+  "absolute top-0 right-0 z-10 flex items-center gap-0.5 rounded-full border border-border bg-background/95 p-0.5 shadow-xs";
 
 /** The translated name of a folder icon key (the persisted value stays ASCII). */
 export function folderIconLabel(value: string): string {
@@ -92,6 +126,8 @@ interface GridProps {
   over: () => Seam | null;
   selectedId: () => string | null;
   folders: DeskIcon[];
+  /** Fewer columns: the grid is inside a modal (folder contents). */
+  compact?: boolean;
   onOpen: (name: string) => void;
   onFile: (id: string, folder: string) => void;
   /** `move-left`, `move-right`, `hide`, `unhide`, `edit-folder`, `delete-folder`. */
@@ -100,15 +136,19 @@ interface GridProps {
 
 export function DesktopIconGrid(props: GridProps) {
   return (
-    <ul
-      class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4"
-      data-name="DesktopIcons"
-    >
+    <ul class={props.compact === true ? GRID_COMPACT : GRID} data-name="DesktopIcons">
       <For each={props.icons}>
         {(icon) => (
           <li
             data-icon={icon.id}
-            class={cn("group/tile relative min-w-0", { "opacity-60": icon.hidden === true })}
+            class={cn(
+              "group/tile relative flex w-full max-w-28 flex-col items-center justify-self-center rounded-xl p-1 transition-colors hover:bg-accent/50 focus-within:bg-accent/50 aria-[current=true]:bg-accent/60",
+              {
+                "opacity-60": icon.hidden === true,
+                "cursor-grab": props.editing() && icon.hidden !== true,
+              },
+            )}
+            draggable={boolAttr(props.editing() && icon.hidden !== true)}
             aria-current={props.selectedId() === icon.id ? "true" : undefined}
           >
             <Show
@@ -136,8 +176,8 @@ export function DesktopIconGrid(props: GridProps) {
               <span
                 aria-hidden="true"
                 class={cn(
-                  "pointer-events-none absolute top-3 bottom-3 w-0.5 rounded-full bg-ring",
-                  props.over()?.after ? "-right-1.5" : "-left-1.5",
+                  "pointer-events-none absolute top-1 h-14 w-0.5 rounded-full bg-ring sm:h-16",
+                  props.over()?.after ? "-right-0.5" : "-left-0.5",
                 )}
               />
             </Show>
@@ -171,131 +211,117 @@ function WorkspaceTile(props: {
   };
 
   return (
-    <Card
-      size="sm"
-      draggable={boolAttr(props.editing() && !hidden())}
-      data-workspace={props.icon.id}
-      class={cn(
-        "h-full justify-between gap-2 py-3 transition-shadow",
-        props.editing() && !hidden() ? "cursor-grab" : undefined,
-        highlighted() ? "ring-2 ring-ring" : undefined,
-      )}
-    >
-      <CardHeader class="px-3">
-        <CardTitle class="min-w-0 text-sm font-normal">
-          <button
-            type="button"
-            data-name="WorkspaceIcon"
-            title={hidden() ? accessible() : label()}
-            aria-label={hidden() ? accessible() : label()}
-            class="flex w-full items-center gap-3 rounded-lg text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-            onDblClick={() => {
-              if (!props.editing()) {
-                props.onOpen(props.icon.id);
-              }
-            }}
-            onKeyDown={(event) => {
-              if ((event.key === "Enter" || event.key === " ") && !props.editing()) {
-                event.preventDefault();
-                props.onOpen(props.icon.id);
-              }
-            }}
-          >
-            <span class="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-              <Icon name={workspaceGlyph(props.icon.icon)} class="size-5" />
-            </span>
-            <span class="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span class="truncate font-medium text-foreground">{label()}</span>
-              <Show when={hidden()}>
-                <Badge variant="muted" size="sm" aria-hidden="true" class="mt-0.5">
-                  {t("desk.desktop.hidden")}
-                </Badge>
-              </Show>
-            </span>
-          </button>
-        </CardTitle>
-      </CardHeader>
+    <>
+      <button
+        type="button"
+        data-name="WorkspaceIcon"
+        data-workspace={props.icon.id}
+        title={hidden() ? accessible() : label()}
+        aria-label={hidden() ? accessible() : label()}
+        class="group flex w-full min-w-0 flex-col items-center rounded-xl outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+        onDblClick={() => {
+          if (!props.editing()) {
+            props.onOpen(props.icon.id);
+          }
+        }}
+        onKeyDown={(event) => {
+          if ((event.key === "Enter" || event.key === " ") && !props.editing()) {
+            event.preventDefault();
+            props.onOpen(props.icon.id);
+          }
+        }}
+      >
+        <span
+          class={cn(
+            SQUARE,
+            "bg-primary/10 text-primary",
+            highlighted() ? "ring-2 ring-ring" : undefined,
+          )}
+        >
+          <Icon name={workspaceGlyph(props.icon.icon)} class="size-7 sm:size-8" />
+        </span>
+        <span class={CAPTION}>{label()}</span>
+        <Show when={hidden()}>
+          <Badge variant="muted" size="sm" aria-hidden="true" class="mt-0.5">
+            {t("desk.desktop.hidden")}
+          </Badge>
+        </Show>
+      </button>
 
       <Show when={props.editing()}>
-        <CardContent class="px-3">
-          <div class="flex items-center justify-between gap-2">
-            <div class="flex items-center gap-1">
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label={t("desk.desktop.move_earlier")}
-                title={t("desk.desktop.move_earlier")}
-                onClick={() => props.onAction("move-left", props.icon.id, "")}
-              >
-                <span aria-hidden="true">←</span>
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label={t("desk.desktop.move_later")}
-                title={t("desk.desktop.move_later")}
-                onClick={() => props.onAction("move-right", props.icon.id, "")}
-              >
-                <span aria-hidden="true">→</span>
-              </Button>
-            </div>
+        <div class={OVERLAY}>
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            class="rounded-full text-muted-foreground hover:text-foreground"
+            aria-label={t("desk.desktop.move_earlier")}
+            title={t("desk.desktop.move_earlier")}
+            onClick={() => props.onAction("move-left", props.icon.id, "")}
+          >
+            <Icon name="chevron-left" class="size-3.5" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            class="rounded-full text-muted-foreground hover:text-foreground"
+            aria-label={t("desk.desktop.move_later")}
+            title={t("desk.desktop.move_later")}
+            onClick={() => props.onAction("move-right", props.icon.id, "")}
+          >
+            <Icon name="chevron-right" class="size-3.5" />
+          </Button>
 
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                class="size-6 shrink-0 px-0"
-                aria-label={t("desk.desktop.arrange_actions")}
-                title={t("desk.desktop.arrange_actions")}
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              class="size-6 shrink-0 rounded-full border-0 bg-transparent px-0 py-0 text-muted-foreground shadow-none hover:bg-muted hover:text-foreground"
+              aria-label={t("desk.desktop.arrange_actions")}
+              title={t("desk.desktop.arrange_actions")}
+            >
+              <Icon name="menu" class="size-3.5" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem
+                onSelect={() => props.onAction(hidden() ? "unhide" : "hide", props.icon.id, "")}
               >
-                <Icon name="menu" class="size-3.5" />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem
-                  onSelect={() =>
-                    props.onAction(hidden() ? "unhide" : "hide", props.icon.id, "")
-                  }
-                >
-                  {hidden()
-                    ? t("desk.desktop.show_workspace")
-                    : t("desk.desktop.hide_workspace")}
-                </DropdownMenuItem>
-                <Show when={!hidden()}>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuSub>
-                    <DropdownMenuSubTrigger>
-                      {t("desk.desktop.move_to_folder")}
-                    </DropdownMenuSubTrigger>
-                    <DropdownMenuSubContent>
-                      <DropdownMenuItem onSelect={() => props.onFile(props.icon.id, "")}>
-                        <span class="flex flex-1 items-center justify-between gap-2">
-                          <span class="truncate">{t("nav.desk")}</span>
-                          <Show when={selectedFolder() === ""}>
-                            <Icon name="check" class="size-3.5 text-primary" />
-                          </Show>
-                        </span>
-                      </DropdownMenuItem>
-                      <For each={props.folders}>
-                        {(folder) => (
-                          <DropdownMenuItem
-                            onSelect={() => props.onFile(props.icon.id, folder.id)}
-                          >
-                            <span class="flex flex-1 items-center justify-between gap-2">
-                              <span class="truncate">{folder.label || folder.id}</span>
-                              <Show when={selectedFolder() === folder.id}>
-                                <Icon name="check" class="size-3.5 text-primary" />
-                              </Show>
-                            </span>
-                          </DropdownMenuItem>
-                        )}
-                      </For>
-                    </DropdownMenuSubContent>
-                  </DropdownMenuSub>
-                </Show>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-        </CardContent>
+                {hidden()
+                  ? t("desk.desktop.show_workspace")
+                  : t("desk.desktop.hide_workspace")}
+              </DropdownMenuItem>
+              <Show when={!hidden()}>
+                <DropdownMenuSeparator />
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger>
+                    {t("desk.desktop.move_to_folder")}
+                  </DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent>
+                    <DropdownMenuItem onSelect={() => props.onFile(props.icon.id, "")}>
+                      <span class="flex flex-1 items-center justify-between gap-2">
+                        <span class="truncate">{t("nav.desk")}</span>
+                        <Show when={selectedFolder() === ""}>
+                          <Icon name="check" class="size-3.5 text-primary" />
+                        </Show>
+                      </span>
+                    </DropdownMenuItem>
+                    <For each={props.folders}>
+                      {(folder) => (
+                        <DropdownMenuItem onSelect={() => props.onFile(props.icon.id, folder.id)}>
+                          <span class="flex flex-1 items-center justify-between gap-2">
+                            <span class="truncate">{folder.label || folder.id}</span>
+                            <Show when={selectedFolder() === folder.id}>
+                              <Icon name="check" class="size-3.5 text-primary" />
+                            </Show>
+                          </span>
+                        </DropdownMenuItem>
+                      )}
+                    </For>
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+              </Show>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
       </Show>
-    </Card>
+    </>
   );
 }
 
@@ -314,62 +340,51 @@ function FolderTile(props: {
   const highlighted = () => props.over()?.id === props.icon.id;
 
   return (
-    <Card
-      size="sm"
-      draggable={boolAttr(props.editing())}
-      class={cn(
-        "h-full justify-between gap-2 py-3 transition-shadow",
-        props.editing() ? "cursor-grab" : undefined,
-        highlighted() ? "ring-2 ring-ring" : undefined,
-      )}
-    >
-      <CardHeader class="px-3">
-        <CardTitle class="min-w-0 text-sm font-normal">
-          <button
-            type="button"
-            data-name="FolderIcon"
-            data-folder={props.icon.id}
-            title={label()}
-            aria-label={label()}
-            class="flex w-full items-center gap-3 rounded-lg text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-          >
-            <span
-              class={cn(
-                "flex size-10 shrink-0 items-center justify-center rounded-lg",
-                folderColorClass(props.icon.color),
-              )}
-            >
-              <Icon name={folderGlyph(props.icon.icon)} class="size-5" />
-            </span>
-            <span class="min-w-0 flex-1 truncate font-medium text-foreground">{caption()}</span>
-          </button>
-        </CardTitle>
-      </CardHeader>
+    <>
+      <button
+        type="button"
+        data-name="FolderIcon"
+        data-folder={props.icon.id}
+        title={label()}
+        aria-label={label()}
+        class="group flex w-full min-w-0 flex-col items-center rounded-xl outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+      >
+        <span
+          class={cn(
+            SQUARE,
+            folderColorClass(props.icon.color),
+            highlighted() ? "ring-2 ring-ring" : undefined,
+          )}
+        >
+          <Icon name={folderGlyph(props.icon.icon)} class="size-7 sm:size-8" />
+        </span>
+        <span class={CAPTION}>{caption()}</span>
+      </button>
 
       <Show when={props.editing()}>
-        <CardContent class="px-3">
-          <div class="flex items-center justify-end gap-1">
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              aria-label={t("desk.folder.rename")}
-              title={t("desk.folder.rename")}
-              onClick={() => props.onAction("edit-folder", props.icon.id, "")}
-            >
-              <span aria-hidden="true">✎</span>
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              aria-label={t("desk.folder.delete_title")}
-              title={t("desk.folder.delete_title")}
-              onClick={() => props.onAction("delete-folder", props.icon.id, "")}
-            >
-              <Icon name="x" class="size-3.5" />
-            </Button>
-          </div>
-        </CardContent>
+        <div class={OVERLAY}>
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            class="rounded-full text-muted-foreground hover:text-foreground"
+            aria-label={t("desk.folder.rename")}
+            title={t("desk.folder.rename")}
+            onClick={() => props.onAction("edit-folder", props.icon.id, "")}
+          >
+            <Icon name="pencil" class="size-3.5" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            class="rounded-full text-destructive hover:bg-destructive/10 hover:text-destructive"
+            aria-label={t("desk.folder.delete_title")}
+            title={t("desk.folder.delete_title")}
+            onClick={() => props.onAction("delete-folder", props.icon.id, "")}
+          >
+            <Icon name="trash-2" class="size-3.5" />
+          </Button>
+        </div>
       </Show>
-    </Card>
+    </>
   );
 }

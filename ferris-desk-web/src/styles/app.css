@@ -26,6 +26,16 @@
 */
 
 @layer base {
+  /* Motion scale; Solid UI overlays keep their own `duration-100` (fast). */
+  :root {
+    --motion-fast: 120ms;
+    --motion-base: 160ms;
+    --motion-slow: 220ms;
+    --motion-shimmer: 1.8s;
+    --motion-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+    --motion-ease-gentle: cubic-bezier(0.33, 1, 0.68, 1);
+  }
+
   /* Borders and focus outlines default to tokens, so a control that forgets a
      colour still follows the theme instead of the browser's palette. */
   * {
@@ -264,7 +274,7 @@
     box-shadow: 0 10px 15px -3px color-mix(in oklab, var(--foreground) 10%, transparent);
     pointer-events: none;
     opacity: 0;
-    transition: opacity 150ms ease-in-out;
+    transition: opacity var(--motion-fast) var(--motion-ease-gentle);
   }
   .ferris-tooltip:hover .ferris-tooltip__content,
   .ferris-tooltip:focus-within .ferris-tooltip__content {
@@ -465,5 +475,192 @@
     font-family: inherit;
     /* Leaflet paints its controls and attribution with its own palette. */
     color: var(--foreground);
+  }
+}
+
+/* Motion layer. Additions only: Solid UI owns overlay enter/exit timing
+   (`duration-100`), which we do not re-time. `utilities` lets these rules
+   override generated `transition-*` classes without `!important`. */
+@layer components {
+  /* Keyed page wrapper (shell.tsx): 4px rise + fade, 160ms. */
+  .ferris-route-page {
+    opacity: 1;
+    transform: none;
+    transition: opacity var(--motion-base) var(--motion-ease-out),
+      transform var(--motion-base) var(--motion-ease-out);
+  }
+  @starting-style {
+    .ferris-route-page {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+  }
+
+  /* Global search palette (search-dialog.tsx): backdrop fades while the panel
+     fades and settles 4px up. Entry-only; the palette unmounts through
+     `<Show>`, so there is no exit to time and focus still moves on the same
+     microtask. */
+  [data-slot="search-overlay"] {
+    opacity: 1;
+    transition: opacity var(--motion-base) var(--motion-ease-out);
+  }
+  @starting-style {
+    [data-slot="search-overlay"] {
+      opacity: 0;
+    }
+  }
+  [data-slot="search-dialog"] {
+    opacity: 1;
+    transform: none;
+    transition:
+      opacity var(--motion-base) var(--motion-ease-out),
+      transform var(--motion-base) var(--motion-ease-out);
+  }
+  @starting-style {
+    [data-slot="search-dialog"] {
+      opacity: 0;
+      transform: translateY(4px) scale(0.99);
+    }
+  }
+
+  /* Notifications panel (notifications-panel.tsx): slides in from the edge it
+     is anchored to. Only transform/opacity animate; `left` follows the rail
+     variables and must never be transitioned. */
+  [data-slot="notifications-panel"] {
+    opacity: 1;
+    transform: none;
+    transition:
+      opacity var(--motion-base) var(--motion-ease-out),
+      transform var(--motion-base) var(--motion-ease-out);
+  }
+  @starting-style {
+    [data-slot="notifications-panel"] {
+      opacity: 0;
+      transform: translateX(8px);
+    }
+  }
+  @media (width < 48rem) {
+    @starting-style {
+      [data-slot="notifications-panel"] {
+        transform: translateY(8px);
+      }
+    }
+  }
+}
+
+@layer utilities {
+  /* Rail: gap/container share the 160ms curve; labels fade faster. */
+  [data-slot="sidebar"] > [data-slot="sidebar-gap"],
+  [data-slot="sidebar"] > [data-slot="sidebar-container"] {
+    transition-duration: var(--motion-base);
+    transition-timing-function: var(--motion-ease-out);
+  }
+  [data-sidebar="sidebar"] [data-sidebar="menu-button"],
+  [data-sidebar="sidebar"] [data-sidebar="menu-sub-button"] {
+    transition-property: width, height, padding, background-color, color;
+    transition-duration: var(--motion-base);
+    transition-timing-function: var(--motion-ease-gentle);
+  }
+  [data-sidebar="sidebar"] [data-sidebar="menu-button"] > span:last-child,
+  [data-sidebar="sidebar"] [data-sidebar="group-label"] {
+    transition-property: opacity, margin;
+    transition-duration: var(--motion-fast);
+    transition-timing-function: var(--motion-ease-gentle);
+  }
+  [data-slot="sidebar"][data-state="collapsed"] [data-sidebar="menu-button"] > span:last-child,
+  [data-slot="sidebar"][data-state="collapsed"] [data-sidebar="group-label"] {
+    opacity: 0;
+  }
+
+  /* Micro-feedback: colour/opacity; one 1px lift on desk-tile cards. Focus
+     rings stay instant so a keyboard user sees them immediately. */
+  [data-slot="button"],
+  .ferris-button,
+  [role="tab"],
+  [data-slot="breadcrumb-link"] {
+    transition-duration: var(--motion-fast);
+    transition-timing-function: var(--motion-ease-gentle);
+  }
+  .ferris-table__row,
+  .ferris-table__sort,
+  .ferris-table__link,
+  [role="menuitem"],
+  [role="menuitemcheckbox"],
+  [role="menuitemradio"] {
+    transition:
+      background-color var(--motion-fast) var(--motion-ease-gentle),
+      color var(--motion-fast) var(--motion-ease-gentle);
+  }
+  [data-slot="card"]:has(> [data-slot="card-header"] button) {
+    transition: transform var(--motion-base) var(--motion-ease-gentle);
+  }
+  [data-slot="card"]:has(> [data-slot="card-header"] button):hover {
+    transform: translateY(-1px);
+  }
+
+  /* Skeleton: one slow token-coloured sweep instead of `animate-pulse`. */
+  [data-slot="skeleton"],
+  .animate-pulse {
+    background-color: color-mix(in oklab, var(--foreground) 8%, transparent);
+    background-image: linear-gradient(
+      100deg, transparent 20%,
+      color-mix(in oklab, var(--foreground) 7%, transparent) 45%,
+      transparent 70%
+    );
+    background-repeat: no-repeat;
+    background-size: 220% 100%;
+    animation: ferris-skeleton-shimmer var(--motion-shimmer) linear infinite;
+  }
+  @keyframes ferris-skeleton-shimmer {
+    from { background-position: 130% 0; }
+    to { background-position: -130% 0; }
+  }
+}
+
+/* Reduced motion: targeted, never a blanket `*`. Dialogs/menus keep their
+   state machine, finish without travel, and colours change instantly. */
+@media (prefers-reduced-motion: reduce) {
+  .ferris-route-page {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+  @starting-style { .ferris-route-page { opacity: 1; transform: none; } }
+  [data-slot="search-overlay"],
+  [data-slot="search-dialog"],
+  [data-slot="notifications-panel"] {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+  @starting-style {
+    [data-slot="search-overlay"],
+    [data-slot="search-dialog"],
+    [data-slot="notifications-panel"] {
+      opacity: 1;
+      transform: none;
+    }
+  }
+  [data-slot="sidebar"] *, [data-slot="sidebar"],
+  [data-slot="button"],
+  .ferris-button,
+  .ferris-table__row,
+  .ferris-table__sort,
+  .ferris-table__link,
+  [role="menuitem"],
+  [role="menuitemcheckbox"],
+  [role="menuitemradio"],
+  [role="tab"],
+  [data-slot="breadcrumb-link"],
+  [data-slot="card"]:has(> [data-slot="card-header"] button) {
+    transition: none;
+  }
+  [data-slot="card"]:has(> [data-slot="card-header"] button):hover {
+    transform: none;
+  }
+  [data-slot="skeleton"],
+  .animate-pulse {
+    background-image: none;
+    animation: none;
   }
 }

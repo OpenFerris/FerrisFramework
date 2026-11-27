@@ -304,11 +304,13 @@ export function SearchDialog(props: SearchDialogProps) {
     <Show when={props.open}>
       <div class="fixed inset-0 z-[100] flex items-start justify-center p-3 pt-[6vh] sm:pt-24">
         <div
+          data-slot="search-overlay"
           class="absolute inset-0 bg-foreground/20 backdrop-blur-sm"
           aria-hidden="true"
           onClick={close}
         />
         <div
+          data-slot="search-dialog"
           role="dialog"
           aria-modal="true"
           aria-label={st("desk.search.dialog")}
