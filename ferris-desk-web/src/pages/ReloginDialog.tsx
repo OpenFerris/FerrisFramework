@@ -137,7 +137,7 @@ export default function ReloginDialog(props: ReloginDialogProps) {
           <p
             role="alert"
             aria-live="assertive"
-            class="ferris-login__error rounded-md border px-3 py-2 text-sm"
+            class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
           >
             {error()}
           </p>

@@ -304,7 +304,7 @@ export function SearchDialog(props: SearchDialogProps) {
     <Show when={props.open}>
       <div class="fixed inset-0 z-[100] flex items-start justify-center p-3 pt-[6vh] sm:pt-24">
         <div
-          class="ferris-overlay absolute inset-0 backdrop-blur-sm"
+          class="absolute inset-0 bg-foreground/20 backdrop-blur-sm"
           aria-hidden="true"
           onClick={close}
         />

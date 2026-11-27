@@ -308,11 +308,11 @@ export default function ReportPage() {
         loading={loading()}
       />
 
-      <div class="ferris-card flex flex-col gap-1 rounded-xl border p-4">
+      <div class="flex flex-col gap-1 rounded-xl border bg-card p-4 text-card-foreground">
         <h2 class="text-base font-semibold tracking-tight text-foreground">
           {tOr("views.report.summary_title", "Summary")}
         </h2>
-        <p class="ferris-card__description text-sm">
+        <p class="text-sm text-muted-foreground">
           {tOr("views.report.summary_description", "Rows of the filtered set and their status flow.")}
         </p>
         <div class="mt-1 flex flex-wrap items-center gap-2">

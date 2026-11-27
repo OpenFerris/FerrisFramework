@@ -222,7 +222,7 @@ export default function DocTypeBuilder() {
         "Create a runtime DocType or edit a custom one. Requires System Manager or Administrator.",
       )}
     >
-      <div class="flex flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-end">
+      <div class="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,14rem)_minmax(0,18rem)_auto] lg:items-start">
         <SettingsField
           id="doctype-catalogue"
           class="w-full lg:w-56"
@@ -256,7 +256,7 @@ export default function DocTypeBuilder() {
           />
         </SettingsField>
 
-        <div class="flex flex-wrap items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2 lg:pt-6">
           <Button variant="default" size="sm" disabled={busy()} onClick={() => void load()}>
             {tOr("views.doctype_builder.load", "Load")}
           </Button>
@@ -382,19 +382,19 @@ export default function DocTypeBuilder() {
           </div>
 
           <div class="grid grid-cols-1 gap-2">
-            <p class="ferris-callout ferris-callout--warning rounded-md border p-3 text-sm text-foreground">
+            <p class="rounded-md border border-warning/40 bg-warning/10 p-3 text-sm text-foreground">
               {tOr(
                 "views.doctype_builder.warning_column",
                 "Adding a field adds a nullable column. Existing documents start empty; fill the field before making it required.",
               )}
             </p>
-            <p class="ferris-callout ferris-callout--warning rounded-md border p-3 text-sm text-foreground">
+            <p class="rounded-md border border-warning/40 bg-warning/10 p-3 text-sm text-foreground">
               {tOr(
                 "views.doctype_builder.warning_removal",
                 "Removing a field stops serving it, but its column and data stay in the database.",
               )}
             </p>
-            <p class="ferris-callout ferris-callout--warning rounded-md border p-3 text-sm text-foreground">
+            <p class="rounded-md border border-warning/40 bg-warning/10 p-3 text-sm text-foreground">
               {tOr(
                 "views.doctype_builder.warning_table",
                 "A Table field needs its child DocType created first; enter that DocType in Options.",

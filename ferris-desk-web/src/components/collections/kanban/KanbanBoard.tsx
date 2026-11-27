@@ -100,10 +100,13 @@ export function KanbanBoard(props: KanbanBoardProps) {
 /** The first paint of a board: four column shells, no invented cards. */
 export function KanbanSkeleton() {
   return (
-    <div class="flex items-start gap-3 overflow-hidden pb-2" aria-hidden="true">
+    <div
+      class="grid grid-cols-1 items-start gap-3 pb-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
+      aria-hidden="true"
+    >
       <For each={[0, 1, 2, 3]}>
         {() => (
-          <div class="flex w-72 shrink-0 flex-col gap-2 rounded-lg border border-border bg-muted/40 p-2">
+          <div class="flex w-full min-w-0 flex-col gap-2 rounded-lg border border-border bg-muted/40 p-2">
             <Skeleton class="h-4 w-24" />
             <Skeleton class="h-16 w-full" />
             <Skeleton class="h-16 w-full" />

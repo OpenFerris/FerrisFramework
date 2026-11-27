@@ -8,7 +8,7 @@
  * mode and the tooltips come from `SidebarMenuButton`.
  */
 
-import { createSignal, Show } from "solid-js";
+import { createSignal, For, Show } from "solid-js";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -27,6 +27,7 @@ import {
   SidebarSeparator,
   useSidebar,
 } from "@/components/ui/sidebar";
+import { Skeleton } from "@/components/ui/skeleton";
 import { firstRoute, type Workspace } from "@/lib/modules";
 
 import { Icon } from "./icons";
@@ -77,18 +78,31 @@ export function Sidebar(props: SidebarProps) {
 
   return (
     <UISidebar collapsible="icon" side="left">
-      <SidebarHeader class="p-2">
-        <WorkspaceSwitcher
-          workspaces={props.workspaces}
-          icons={props.icons ?? []}
-          site={props.site}
-          activeIndex={props.activeIndex}
-          expanded={expanded()}
-          onSelect={props.onSelectWorkspace}
-          onPin={(name) => props.onPinWorkspace?.(name)}
-          onToggleExpanded={() => sidebar.toggleSidebar()}
-          onOpenTheme={props.onOpenTheme}
-        />
+      <SidebarHeader class="flex-row items-center gap-1 p-2">
+        <div class="min-w-0 flex-1">
+          <WorkspaceSwitcher
+            workspaces={props.workspaces}
+            icons={props.icons ?? []}
+            site={props.site}
+            activeIndex={props.activeIndex}
+            expanded={expanded()}
+            onSelect={props.onSelectWorkspace}
+            onPin={(name) => props.onPinWorkspace?.(name)}
+            onToggleExpanded={() => sidebar.toggleSidebar()}
+            onOpenTheme={props.onOpenTheme}
+          />
+        </div>
+        <Show when={sidebar.isMobile()}>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={st("common.close")}
+            title={st("common.close")}
+            onClick={() => sidebar.setOpenMobile(false)}
+          >
+            <Icon name="x" class="size-4" />
+          </Button>
+        </Show>
       </SidebarHeader>
 
       <SidebarContent class="overflow-x-hidden">
@@ -124,7 +138,11 @@ export function Sidebar(props: SidebarProps) {
           <SidebarGroupLabel>{active()?.label ?? st("nav.workspaces")}</SidebarGroupLabel>
           <SidebarGroupContent class="min-w-0 overflow-x-hidden overflow-y-auto">
             <Show when={props.loading}>
-              <p class="px-2 py-2 text-xs text-muted-foreground">{st("common.loading")}</p>
+              <div class="flex flex-col gap-1.5 px-1.5 py-1.5" aria-hidden="true">
+                <For each={[0, 1, 2, 3, 4]}>
+                  {() => <Skeleton class="h-6 w-full" />}
+                </For>
+              </div>
             </Show>
             <Show when={!props.loading && props.error !== null}>
               <div class="px-2 py-2" role="alert">
@@ -169,6 +187,7 @@ export function Sidebar(props: SidebarProps) {
           <UserMenu
             user={props.user as WebUser}
             workspaces={props.workspaces}
+            onOpenTheme={props.onOpenTheme}
             placement={expanded() ? "up" : "right"}
             identity={expanded()}
             rail={!expanded()}

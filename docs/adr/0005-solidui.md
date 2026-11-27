@@ -81,3 +81,16 @@ tema y el helper `cn`, y añade componentes con sus dependencias.
 `i18n-audit` y el E2E de Chromium contra el binario que sirve `dist/`:
 login, alta 201, CSRF 403, guardado, borrado 204, nueve pantallas sin alertas
 y cero errores de consola.
+
+La pasada profunda del 2026-11-27 amplió ese E2E a 33 capturas por pantalla e
+interacción: los seis overlays del Desk (filtros, columnas, paleta, panel de
+notificaciones, selector de espacio y menú de cuenta), el diálogo de tema en
+claro y oscuro, el rail colapsado, el DocPicker y Assign del formulario, el
+editor de layouts, la vista móvil de 390 px con el rail abierto y el login. Se corrigieron el
+arranque del catálogo antes de pintar `/login` (ya no se ven claves crudas), el
+contraste de los esqueletos sobre `bg-muted`, la etiqueta del menú de cuenta,
+el desbordamiento del documento al abrir menús junto al borde inferior y la
+alineación de los controles del informe. Estado final: 265 pruebas, cero
+errores de consola y cero excepciones de página. La contención de SQLite del
+banco de pruebas sigue provocando `500 database is locked` esporádicos ajenos
+al Desk; las pantallas de datos se verificaron con la API en reposo.

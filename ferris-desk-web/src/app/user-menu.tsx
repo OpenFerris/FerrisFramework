@@ -15,7 +15,6 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -82,14 +81,14 @@ export function UserMenu(props: UserMenuProps) {
       </DropdownMenuTrigger>
 
       <DropdownMenuContent side={side()} align={align()} class="w-64">
-        <DropdownMenuLabel class="px-2 py-1.5">
+        <div class="flex flex-col gap-0.5 px-2 py-1.5">
           <span class="block truncate text-sm font-medium text-foreground">
             {props.user.full_name}
           </span>
           <span class="block truncate text-xs font-normal text-muted-foreground">
             {props.user.email}
           </span>
-        </DropdownMenuLabel>
+        </div>
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => navigate(profile())}>
           {st("desk.user_menu.profile")}

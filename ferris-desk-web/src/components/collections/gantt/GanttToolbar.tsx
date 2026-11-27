@@ -59,12 +59,9 @@ export function GanttToolbar(props: GanttToolbarProps) {
       <Button variant="outline" size="sm" disabled={props.busy} onClick={() => props.onReload()}>
         {tOr("views.common.reload", "Reload")}
       </Button>
-      <a
-        class="ferris-button ferris-button--outline inline-flex h-8 items-center justify-center gap-2 rounded-md border px-3 text-sm font-medium"
-        href={props.newHref}
-      >
+      <Button as="a" variant="outline" size="sm" href={props.newHref}>
         {tOr("views.common.new", "New")}
-      </a>
+      </Button>
     </div>
   );
 }

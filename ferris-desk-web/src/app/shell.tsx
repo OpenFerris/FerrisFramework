@@ -387,7 +387,7 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
         {st("common.skip_to_content")}
       </a>
 
-      <div class="flex h-dvh min-h-0 flex-1 bg-muted">
+      <div class="flex h-dvh min-h-0 flex-1 overflow-hidden bg-muted">
           <Show when={!bare() && !fullscreen()}>
             <Sidebar
               workspaces={workspaces()}
@@ -515,14 +515,16 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
 
   return (
     <Switch>
-      <Match when={loginRoute()}>{props.children}</Match>
-      <Match when={session.status() === "anonymous"}>
-        <Redirect href={loginRedirect(currentTarget(location.pathname, location.search))} />
-      </Match>
+      {/* Boot owns the first paint: the catalogue is part of the session probe,
+          so neither the shell nor `/login` can paint raw keys. */}
       <Match when={session.status() === "loading"}>
         <div class="flex min-h-dvh items-center justify-center bg-muted" role="status">
           <p class="text-sm text-muted-foreground">{tOr("common.loading", "Loading…")}</p>
         </div>
+      </Match>
+      <Match when={loginRoute()}>{props.children}</Match>
+      <Match when={session.status() === "anonymous"}>
+        <Redirect href={loginRedirect(currentTarget(location.pathname, location.search))} />
       </Match>
       <Match when={true}>{shell()}</Match>
     </Switch>

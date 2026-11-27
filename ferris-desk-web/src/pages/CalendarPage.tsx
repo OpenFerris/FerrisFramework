@@ -39,6 +39,7 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty";
 import { Select } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   calendarEntries,
   dayParts,
@@ -54,6 +55,8 @@ import {
   shortDay,
   staleCalendarFields,
   todayDay,
+  WEEKDAY_NAMES,
+  weekdayKey,
   windowKey,
   type CalendarEntry,
   type CalendarMeta,
@@ -406,20 +409,12 @@ export default function CalendarPage() {
         </div>
         <div class="flex min-w-0 flex-wrap items-center gap-2">
           <Show when={doctype() !== "" && meta() !== null}>
-            <a
-              class="ferris-button ferris-button--outline inline-flex h-9 items-center rounded-md px-4 text-sm"
-              data-variant="outline"
-              href={listHref()}
-            >
+            <Button as="a" variant="outline" href={listHref()}>
               {tOr("desk.breadcrumb.list", "List")}
-            </a>
-            <a
-              class="ferris-button ferris-button--outline inline-flex h-9 items-center rounded-md px-4 text-sm"
-              data-variant="outline"
-              href={newHref()}
-            >
+            </Button>
+            <Button as="a" variant="outline" href={newHref()}>
               {tOr("views.common.new", "New")}
-            </a>
+            </Button>
           </Show>
           <Button variant="outline" onClick={() => void load()}>
             {tOr("views.common.reload", "Reload")}
@@ -551,44 +546,38 @@ export default function CalendarPage() {
                 </div>
               </Show>
 
-              <Show
-                when={(view()?.rows.length ?? 0) > 0}
-                fallback={
-                  <Empty>
-                    <EmptyHeader>
-                      <EmptyTitle>{tOr("views.common.no_documents", "No documents")}</EmptyTitle>
-                      <EmptyDescription>
-                        {tOr("views.calendar.empty_description", "This DocType has no documents yet.")}
-                      </EmptyDescription>
-                    </EmptyHeader>
-                  </Empty>
-                }
-              >
-                <div
-                  aria-busy={ariaBool(view()?.loading) ?? "false"}
-                  data-view="calendar"
-                  data-doctype={doctype()}
-                  data-scale={scale()}
-                  data-date-field={current().dateField}
-                >
-                  <CalendarGrid
-                    heading={heading()}
-                    days={cells()}
-                    anchor={anchor()}
-                    today={today()}
-                    scale={scale()}
-                    byDay={byDay()}
-                    eventHref={eventHref}
-                    createHref={createHref}
-                  />
-                  <CalendarAgenda
-                    byDay={byDay()}
-                    today={today()}
-                    eventHref={eventHref}
-                    createHref={createHref}
-                  />
-                </div>
+              {/* The grid stays on an empty month: every day is the create
+                  affordance, which an empty state would remove. */}
+              <Show when={(view()?.rows.length ?? 0) === 0}>
+                <p class="text-sm text-muted-foreground" role="status">
+                  {tOr("views.calendar.empty_description", "This DocType has no documents yet.")}
+                </p>
               </Show>
+
+              <div
+                aria-busy={ariaBool(view()?.loading) ?? "false"}
+                data-view="calendar"
+                data-doctype={doctype()}
+                data-scale={scale()}
+                data-date-field={current().dateField}
+              >
+                <CalendarGrid
+                  heading={heading()}
+                  days={cells()}
+                  anchor={anchor()}
+                  today={today()}
+                  scale={scale()}
+                  byDay={byDay()}
+                  eventHref={eventHref}
+                  createHref={createHref}
+                />
+                <CalendarAgenda
+                  byDay={byDay()}
+                  today={today()}
+                  eventHref={eventHref}
+                  createHref={createHref}
+                />
+              </div>
             </Show>
           </Show>
         )}
@@ -604,8 +593,22 @@ function CalendarSkeleton() {
       class="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-border bg-border sm:grid-cols-7"
       aria-hidden="true"
     >
+      <For each={WEEKDAY_NAMES}>
+        {(name, index) => (
+          <div class="bg-muted px-2 py-1.5 text-xs font-medium text-muted-foreground">
+            {tOr(weekdayKey(index()), name.slice(0, 1))}
+          </div>
+        )}
+      </For>
       <For each={Array.from({ length: 42 }, (_, index) => index)}>
-        {() => <div class="min-h-16 bg-card p-2 sm:min-h-20" />}
+        {(index) => (
+          <div class="min-h-16 bg-card p-2 sm:min-h-20">
+            <Skeleton class="mb-2 h-3 w-6" />
+            <Show when={index % 4 === 1}>
+              <Skeleton class="h-4 w-full" />
+            </Show>
+          </div>
+        )}
       </For>
     </div>
   );

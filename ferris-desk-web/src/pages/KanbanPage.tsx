@@ -371,20 +371,12 @@ export default function KanbanPage() {
             </div>
           </Show>
           <Show when={meta() !== null || routeModule() !== ""}>
-            <a
-              class="ferris-button ferris-button--outline inline-flex h-9 items-center rounded-md px-4 text-sm"
-              data-variant="outline"
-              href={listHref()}
-            >
+            <Button as="a" variant="outline" href={listHref()}>
               {tOr("desk.breadcrumb.list", "List")}
-            </a>
-            <a
-              class="ferris-button ferris-button--outline inline-flex h-9 items-center rounded-md px-4 text-sm"
-              data-variant="outline"
-              href={newHref()}
-            >
+            </Button>
+            <Button as="a" variant="outline" href={newHref()}>
               {tOr("views.common.new", "New")}
-            </a>
+            </Button>
           </Show>
           <Button variant="outline" onClick={() => void load()}>
             {tOr("views.common.reload", "Reload")}

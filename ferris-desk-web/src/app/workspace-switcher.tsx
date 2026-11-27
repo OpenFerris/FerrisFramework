@@ -79,9 +79,16 @@ export function WorkspaceSwitcher(props: WorkspaceSwitcherProps) {
             <span class="block truncate text-sm font-medium">
               {active()?.label ?? st("desk.header.workspace_fallback")}
             </span>
-            <span class="block truncate text-xs text-muted-foreground">
-              {active()?.module ?? ""}
-            </span>
+            <Show
+              when={
+                (active()?.module ?? "").trim() !== "" &&
+                active()?.module !== active()?.label
+              }
+            >
+              <span class="block truncate text-xs text-muted-foreground">
+                {active()?.module}
+              </span>
+            </Show>
           </span>
           <Icon name="chevron-down" class="size-4 shrink-0 text-muted-foreground" />
         </Show>

@@ -164,9 +164,8 @@ export function FilterBuilder(props: FilterBuilderProps) {
         </PopoverTrigger>
 
       <PopoverContent
-        // `menu` drops the generic popover's fixed 250px width and its p-4, so
-        // the panel size below is the only width in play.
-       
+        side="bottom"
+        align="start"
         class="w-[min(38rem,calc(100vw-1rem))]"
         aria-label={tOr("components.list.filter.title", "Filters")}
       >

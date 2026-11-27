@@ -41,7 +41,7 @@ export function ReportFilters(props: ReportFiltersProps) {
 
   return (
     <form
-      class="ferris-card flex flex-col gap-3 rounded-xl border p-4"
+      class="flex flex-col gap-3 rounded-xl border bg-card p-4 text-card-foreground"
       onSubmit={(event) => {
         event.preventDefault();
         props.onRun();
@@ -57,7 +57,7 @@ export function ReportFilters(props: ReportFiltersProps) {
         </p>
       </div>
 
-      <div class="flex flex-wrap items-end gap-2">
+      <div class="flex flex-wrap items-start gap-2">
         <div class="flex w-full min-w-0 flex-col gap-1 sm:w-auto">
           <label for="report_period" class="text-xs font-medium text-muted-foreground">
             {tOr("views.report.period", "Period")}
@@ -117,13 +117,13 @@ export function ReportFilters(props: ReportFiltersProps) {
           />
         </div>
 
-        <Button type="submit" size="sm" disabled={props.busy}>
+        <Button type="submit" size="sm" class="sm:mt-5" disabled={props.busy}>
           {props.busy ? tOr("views.common.loading", "Loading…") : tOr("views.report.run", "Run")}
         </Button>
-        <Button type="button" size="sm" variant="outline" onClick={() => props.onExport()}>
+        <Button type="button" size="sm" variant="outline" class="sm:mt-5" onClick={() => props.onExport()}>
           {tOr("views.report.export", "Export")}
         </Button>
-        <Button type="button" size="sm" variant="outline" onClick={() => props.onPrint()}>
+        <Button type="button" size="sm" variant="outline" class="sm:mt-5" onClick={() => props.onPrint()}>
           {tOr("views.report.print", "Print")}
         </Button>
       </div>

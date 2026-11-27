@@ -84,7 +84,7 @@ export function KanbanColumn(props: KanbanColumnProps) {
 
   return (
     <section
-      class="w-72 shrink-0 snap-start sm:w-auto"
+      class="w-72 min-w-0 shrink-0 snap-start sm:w-full"
       aria-labelledby={headingId}
       aria-dropeffect={props.spec.movable ? "move" : "none"}
       data-column={props.column.key}

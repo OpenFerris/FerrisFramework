@@ -282,7 +282,7 @@ function AppearanceCard() {
                   <input
                     type="radio"
                     name="ferris-settings-theme"
-                    class="ferris-checkbox size-4 accent-primary"
+                    class="size-4 accent-primary"
                     checked={active()}
                     onChange={() => theme.select(spec.id)}
                   />

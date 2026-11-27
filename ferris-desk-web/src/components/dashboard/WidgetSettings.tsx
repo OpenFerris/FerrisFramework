@@ -21,6 +21,7 @@ import { createTrackedEffect, createSignal, For, Show, createEffect } from "soli
 import { AppSheet as Sheet } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/input";
+import { Checkbox } from "@/components/ui/checkbox";
 import { t } from "@/app/text";
 import {
   applyParams,
@@ -213,11 +214,9 @@ export function WidgetSettings(props: WidgetSettingsProps) {
             </label>
 
             <label class="flex items-center gap-2 text-xs">
-              <input
-                type="checkbox"
-                class="ferris-checkbox size-4 accent-primary"
+              <Checkbox
                 checked={showTitle()}
-                onChange={(event) => setShowTitle(event.currentTarget.checked)}
+                onCheckedChange={(checked) => setShowTitle(checked)}
               />
               <span>{t("views.dashboard.show_title")}</span>
             </label>
@@ -242,11 +241,9 @@ export function WidgetSettings(props: WidgetSettingsProps) {
             </label>
 
             <label class="flex items-center gap-2 text-xs">
-              <input
-                type="checkbox"
-                class="ferris-checkbox size-4 accent-primary"
+              <Checkbox
                 checked={showSubtitle()}
-                onChange={(event) => setShowSubtitle(event.currentTarget.checked)}
+                onCheckedChange={(checked) => setShowSubtitle(checked)}
               />
               <span>{t("views.dashboard.show_subtitle")}</span>
             </label>

@@ -225,7 +225,7 @@ export function NotificationsPanel(props: NotificationsPanelProps) {
               value="notifications"
               class="mt-0! min-h-0 flex-1 overflow-y-auto p-3 max-md:pb-16"
             >
-              <Show when={props.loading}>
+              <Show when={props.loading && props.feed.items.length === 0}>
                 <p class="px-3 py-6 text-sm text-muted-foreground">{st("common.loading")}</p>
               </Show>
 

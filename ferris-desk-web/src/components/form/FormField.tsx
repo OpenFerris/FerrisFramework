@@ -213,7 +213,7 @@ export function FormField(props: FormFieldProps) {
         when={type() !== "Table"}
         fallback={
           <div
-            class="ferris-field flex min-w-0 flex-col gap-1.5 [grid-column:1/-1]"
+            class="flex min-w-0 flex-col gap-1.5 [grid-column:1/-1]"
             role="group"
           >
             <ChildTable

@@ -306,12 +306,9 @@ export default function TreePage() {
           <Button variant="outline" size="sm" disabled={loading()} onClick={() => void load()}>
             {tOr("views.common.reload", "Reload")}
           </Button>
-          <a
-            href={newHref()}
-            class="ferris-button ferris-button--default inline-flex h-8 items-center justify-center gap-2 rounded-md px-3 text-sm font-medium"
-          >
+          <Button as="a" href={newHref()} size="sm">
             {tOr("views.common.new", "New")}
-          </a>
+          </Button>
         </div>
       </header>
 
@@ -371,12 +368,9 @@ export default function TreePage() {
               )}
             </EmptyDescription>
           </EmptyHeader>
-          <a
-            href={settingsHref()}
-            class="ferris-button ferris-button--default inline-flex h-9 w-fit items-center justify-center gap-2 rounded-md px-4 text-sm font-medium"
-          >
+          <Button as="a" href={settingsHref()}>
             {tOr("views.common.open_doctype_settings", "Open DocType settings")}
-          </a>
+          </Button>
         </Empty>
       </Show>
 

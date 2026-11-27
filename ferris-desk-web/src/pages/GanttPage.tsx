@@ -298,12 +298,9 @@ export default function GanttPage() {
             </EmptyDescription>
           </EmptyHeader>
           <EmptyContent>
-            <a
-              href={settingsHref()}
-              class="ferris-button ferris-button--default inline-flex h-9 items-center justify-center gap-2 rounded-md px-4 text-sm font-medium"
-            >
+            <Button as="a" href={settingsHref()}>
               {tOr("views.common.open_doctype_settings", "Open DocType settings")}
-            </a>
+            </Button>
           </EmptyContent>
         </Empty>
       </Show>

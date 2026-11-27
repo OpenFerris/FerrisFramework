@@ -739,67 +739,71 @@ export function LayoutEditor(props: LayoutEditorProps) {
 
   return (
     <section class="flex min-w-0 flex-col gap-3" aria-labelledby="layout-title">
-      <header class="flex flex-wrap items-center gap-2 rounded-xl border bg-card px-3 py-2">
-        <a class="ferris-button ferris-button--ghost inline-flex h-8 items-center rounded-md px-2" href={exitHref()}>
-          <span aria-hidden="true">←</span> {t("components.form.menu.back_to_list")}
-        </a>
-        <div class="min-w-0 flex-1">
-          <h1 id="layout-title" class="truncate text-base font-semibold">
-            {t("components.form.layout.title", [["doctype", props.view.doctype]])}
-          </h1>
-          <p class="text-xs text-muted-foreground">
-            {t("components.form.layout.subtitle")}
-          </p>
+      <header class="flex flex-col gap-2 rounded-xl border bg-card px-3 py-2">
+        <div class="flex min-w-0 flex-wrap items-center gap-2">
+          <Button as="a" variant="ghost" size="sm" href={exitHref()}>
+            <span aria-hidden="true">←</span> {t("components.form.menu.back_to_list")}
+          </Button>
+          <div class="min-w-0 flex-1">
+            <h1 id="layout-title" class="truncate text-base font-semibold">
+              {t("components.form.layout.title", [["doctype", props.view.doctype]])}
+            </h1>
+            <p class="truncate text-xs text-muted-foreground">
+              {t("components.form.layout.subtitle")}
+            </p>
+          </div>
         </div>
-        <Button
-          variant="ghost"
-          size="sm"
-          aria-label={t("components.form.layout.undo")}
-          disabled={saving() || undoStack().length === 0}
-          onClick={() => void step(false)}
-        >
-          <span aria-hidden="true">↶</span> {t("components.form.layout.undo_short")}
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          aria-label={t("components.form.layout.redo")}
-          disabled={saving() || redoStack().length === 0}
-          onClick={() => void step(true)}
-        >
-          <span aria-hidden="true">↷</span> {t("components.form.layout.redo_short")}
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={saving()}
-          onClick={() => {
-            void props.onRefresh();
-            void loadCustom();
-            void loadMeta();
-          }}
-        >
-          {t("components.form.menu.reload")}
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={saving() || meta() === null}
-          onClick={() => setSettingsOpen(true)}
-        >
-          {t("components.form.menu.doctype_settings")}
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={saving()}
-          onClick={() => setExportOpen(true)}
-        >
-          {t("components.form.menu.export_fixtures")}
-        </Button>
-        <a class="ferris-button ferris-button--outline inline-flex h-8 items-center rounded-md border px-3 text-sm" href={exitHref()}>
-          {t("components.form.menu.exit_layout")}
-        </a>
+        <div class="flex flex-wrap items-center gap-2 sm:justify-end">
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label={t("components.form.layout.undo")}
+            disabled={saving() || undoStack().length === 0}
+            onClick={() => void step(false)}
+          >
+            <span aria-hidden="true">↶</span> {t("components.form.layout.undo_short")}
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label={t("components.form.layout.redo")}
+            disabled={saving() || redoStack().length === 0}
+            onClick={() => void step(true)}
+          >
+            <span aria-hidden="true">↷</span> {t("components.form.layout.redo_short")}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={saving()}
+            onClick={() => {
+              void props.onRefresh();
+              void loadCustom();
+              void loadMeta();
+            }}
+          >
+            {t("components.form.menu.reload")}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={saving() || meta() === null}
+            onClick={() => setSettingsOpen(true)}
+          >
+            {t("components.form.menu.doctype_settings")}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={saving()}
+            onClick={() => setExportOpen(true)}
+          >
+            {t("components.form.menu.export_fixtures")}
+          </Button>
+          <Button as="a" variant="outline" size="sm" href={exitHref()}>
+            {t("components.form.menu.exit_layout")}
+          </Button>
+        </div>
       </header>
 
       <Show when={error()}>

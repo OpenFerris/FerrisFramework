@@ -49,7 +49,7 @@ export function ColumnPicker(props: ColumnPickerProps) {
         <ListIcon name="columns" class="size-4" />
       </PopoverTrigger>
 
-      <PopoverContent class="max-h-[70dvh] w-64 overflow-y-auto">
+      <PopoverContent side="bottom" align="start" class="max-h-[70dvh] w-64 overflow-y-auto">
         <PopoverTitle class="mb-2 px-1 text-xs font-medium text-muted-foreground">
           {tOr("components.list.column_picker.visible", "Visible columns")}
         </PopoverTitle>

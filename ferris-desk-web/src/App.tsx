@@ -63,8 +63,8 @@ function Root(props: { children?: JSX.Element }) {
             fallback={
               <div class="flex w-full flex-col gap-3 p-4" role="status" aria-live="polite">
                 <span class="sr-only">{st("common.loading")}</span>
-                <div class="h-8 w-48 animate-pulse rounded-md bg-muted" />
-                <div class="h-32 w-full animate-pulse rounded-xl bg-muted" />
+                <div class="h-8 w-48 animate-pulse rounded-md bg-foreground/10" />
+                <div class="h-32 w-full animate-pulse rounded-xl bg-foreground/10" />
               </div>
             }
           >

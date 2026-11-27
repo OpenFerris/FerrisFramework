@@ -222,7 +222,9 @@ export function ThemeDialog(props: { open: boolean; onClose: () => void }): JSX.
                   <ThemePreview spec={spec} />
                   <span class="flex min-w-0 flex-1 flex-col items-start">
                     <span class="truncate text-sm font-medium">{themeLabel(spec)}</span>
-                    <span class="truncate text-xs text-muted-foreground">{spec.id}</span>
+                    <Show when={themeLabel(spec).toLowerCase() !== spec.id.toLowerCase()}>
+                      <span class="truncate text-xs text-muted-foreground">{spec.id}</span>
+                    </Show>
                   </span>
                   <Show when={active()}>
                     <Icon name="check" class="size-4 shrink-0" />

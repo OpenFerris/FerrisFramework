@@ -121,7 +121,7 @@ export default function LoginPage() {
   };
 
   return (
-    <main class="flex min-h-dvh items-center justify-center bg-muted">
+    <main class="flex min-h-dvh w-full items-center justify-center bg-muted">
       <div class="mx-4 w-full max-w-sm">
         <div class="rounded-xl border border-border bg-card p-6 text-card-foreground shadow-sm">
           <div class="mb-6 flex items-center gap-3">
@@ -186,7 +186,7 @@ export default function LoginPage() {
                   id="login-username"
                   type="text"
                   autocomplete="username"
-                  placeholder="admin@local"
+                  placeholder="you@example.com"
                   autofocus
                   value={username()}
                   onInput={(event) => setUsername(event.currentTarget.value)}
@@ -200,7 +200,6 @@ export default function LoginPage() {
                   id="login-password"
                   type="password"
                   autocomplete="current-password"
-                  placeholder="••••••••"
                   value={password()}
                   onInput={(event) => setPassword(event.currentTarget.value)}
                 />
@@ -211,7 +210,7 @@ export default function LoginPage() {
               <p
                 role="alert"
                 aria-live="assertive"
-                class="ferris-login__error rounded-md border px-3 py-2 text-sm"
+                class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
               >
                 {error()}
               </p>
@@ -234,13 +233,14 @@ export default function LoginPage() {
                 </div>
                 <For each={providers()}>
                   {(provider) => (
-                    <a
-                      class="ferris-button ferris-button--outline inline-flex h-9 w-full items-center justify-center rounded-md px-4 text-sm"
-                      data-variant="outline"
+                    <Button
+                      as="a"
+                      variant="outline"
+                      class="w-full"
                       href={oauthLoginUrl(provider, postLoginTarget(nextParam()))}
                     >
                       {providerLabel(provider)}
-                    </a>
+                    </Button>
                   )}
                 </For>
               </div>

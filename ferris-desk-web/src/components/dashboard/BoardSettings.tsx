@@ -17,6 +17,7 @@ import { For, Show } from "solid-js";
 import { AppSheet as Sheet } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/input";
+import { Checkbox } from "@/components/ui/checkbox";
 import { t } from "@/app/text";
 import {
   MAX_GAP,
@@ -170,13 +171,9 @@ export function BoardSettings(props: BoardSettingsProps) {
           {t("views.dashboard.section_fullscreen")}
         </h3>
         <label class="flex items-center gap-2 text-xs">
-          <input
-            type="checkbox"
-            class="ferris-checkbox size-4 accent-primary"
+          <Checkbox
             checked={style().title_full_screen ?? true}
-            onChange={(event) =>
-              change({ title_full_screen: event.currentTarget.checked })
-            }
+            onCheckedChange={(checked) => change({ title_full_screen: checked })}
           />
           <span>{t("views.dashboard.show_title_fullscreen")}</span>
         </label>

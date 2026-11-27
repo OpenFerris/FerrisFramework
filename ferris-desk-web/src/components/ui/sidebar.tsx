@@ -23,6 +23,7 @@ import {
 } from "solid-js"
 
 import { cn } from "@/lib/utils"
+import { t } from "@/app/text"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { Button, type ButtonProps } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -218,8 +219,8 @@ const Sidebar: Component<SidebarProps> = (props) => {
             {...mobileContentProps}
           >
             <SheetHeader class="sr-only">
-              <SheetTitle>Sidebar</SheetTitle>
-              <SheetDescription>Displays the mobile sidebar.</SheetDescription>
+              <SheetTitle>{t("desk.drawer.title")}</SheetTitle>
+              <SheetDescription>{t("desk.drawer.label")}</SheetDescription>
             </SheetHeader>
             <div class="flex size-full flex-col">{local.children}</div>
           </SheetContent>
@@ -308,7 +309,7 @@ const SidebarTrigger = (props: SidebarTriggerProps) => {
         <rect width="18" height="18" x="3" y="3" rx="2" />
         <path d="M9 3v18" />
       </svg>
-      <span class="sr-only">Toggle Sidebar</span>
+      <span class="sr-only">{t("desk.sidebar.toggle")}</span>
     </Button>
   )
 }

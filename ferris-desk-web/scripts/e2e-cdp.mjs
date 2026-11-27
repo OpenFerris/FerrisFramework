@@ -221,10 +221,34 @@ try {
 
   await connect();
   const page = await newPage();
+  await evaluate(page, `(() => {
+    window.__uiErrors = [];
+    window.addEventListener("error", (event) => {
+      window.__uiErrors.push(String(event.error?.stack ?? event.message ?? "error"));
+    });
+    window.addEventListener("unhandledrejection", (event) => {
+      window.__uiErrors.push(String(event.reason?.stack ?? event.reason ?? "rejection"));
+    });
+  })()`);
 
   // 1. Login through the Solid app.
   await navigate(page, `${SOLID}/login`);
   await waitFor(page, "!!document.querySelector('#login-username, input[autocomplete=username]')", "login form");
+  report.screenshots.solidLogin = await screenshot(page, "solid-login");
+  report.loginLayout = await evaluate(page, `(() => {
+    const main = document.querySelector('main');
+    const card = main?.firstElementChild;
+    const box = (node) => node ? { x: Math.round(node.getBoundingClientRect().x), y: Math.round(node.getBoundingClientRect().y), w: Math.round(node.getBoundingClientRect().width), h: Math.round(node.getBoundingClientRect().height) } : null;
+    const cs = main ? getComputedStyle(main) : null;
+    const chain = [];
+    let node = main;
+    for (let i = 0; i < 4 && node; i += 1) {
+      const style = getComputedStyle(node);
+      chain.push({ tag: node.tagName.toLowerCase(), id: node.id, cls: (node.className ?? "").toString().slice(0, 80), display: style.display, w: Math.round(node.getBoundingClientRect().width) });
+      node = node.parentElement;
+    }
+    return { main: box(main), card: box(card), display: cs?.display, justify: cs?.justifyContent, align: cs?.alignItems, cls: main?.className ?? null, chain };
+  })()`);
   await setInput(page, "#login-username, input[autocomplete=username]", USER);
   await setInput(page, "input[type=password]", PASSWORD);
   await evaluate(page, "document.querySelector('form')?.requestSubmit()");
@@ -281,6 +305,7 @@ try {
       const gap = document.querySelector('[data-slot=sidebar-gap]');
       return gap ? Math.round(gap.getBoundingClientRect().width) : null;
     })()`);
+    report.screenshots.solidSidebarCollapsed = await screenshot(page, "solid-sidebar-collapsed");
     await evaluate(page, `document.querySelector('[data-slot=sidebar-trigger]')?.click()`);
     await sleep(450);
     const expanded = await evaluate(page, `(() => {
@@ -392,17 +417,36 @@ try {
     ["/", "dashboard"],
     ["/desk", "desk"],
     ["/settings", "settings"],
+    ["/settings/doctypes", "settings-doctypes"],
+    ["/settings/permissions", "settings-permissions"],
+    ["/settings/security", "settings-security"],
+    ["/settings/about", "settings-about"],
     [`/desk/${MODULE}/${DOCTYPE}/calendar`, "calendar"],
     [`/desk/${MODULE}/${DOCTYPE}/kanban`, "kanban"],
     [`/desk/${MODULE}/${DOCTYPE}/tree`, "tree"],
     [`/desk/${MODULE}/${DOCTYPE}/gantt`, "gantt"],
     [`/desk/${MODULE}/${DOCTYPE}/report`, "report"],
+    [`/desk/${MODULE}/${DOCTYPE}/layout`, "form-layout"],
     ["/some-plugin-page", "plugin"],
   ];
   for (const [path, label] of screens) {
     await navigate(page, `${SOLID}${path}`);
     await waitFor(page, "!!document.querySelector('main')", `smoke ${label}`, 40_000);
-    await sleep(500);
+    await sleep(["calendar", "gantt", "tree", "report", "kanban", "settings-doctypes", "form-layout"].includes(label) ? 9000 : 1400);
+    report.screenshots[`solid-${label}`] = await screenshot(page, `solid-${label}`);
+    if (label === "kanban") {
+      report.kanban = await evaluate(page, `(() => {
+        const board = document.querySelector('[data-column]')?.parentElement;
+        return {
+          board: board ? { w: Math.round(board.getBoundingClientRect().width), scroll: board.scrollWidth, cls: board.className } : null,
+          columns: [...document.querySelectorAll('[data-column]')].map((node) => {
+            const r = node.getBoundingClientRect();
+            const cs = getComputedStyle(node);
+            return { w: Math.round(r.width), cls: node.className, width: cs.width, minWidth: cs.minWidth };
+          }),
+        };
+      })()`);
+    }
     if (label === "desk") {
       await sleep(2600);
       report.screenshots.solidDesktop = await screenshot(page, "solid-desktop");
@@ -438,7 +482,192 @@ try {
     }
     const alerts = await evaluate(page, `[...document.querySelectorAll('[role="alert"]')]
       .map((node) => (node.textContent ?? '').trim()).filter((text) => text !== '')`);
-    report.smoke.push({ screen: label, path, alerts });
+    const body = await evaluate(page, "document.body.innerText.replace(/\s+/g, ' ').trim().slice(0, 260)");
+    const errors = events.filter(
+      (event) => event.method === "Runtime.consoleAPICalled" && event.params.type === "error",
+    ).length;
+    report.smoke.push({ screen: label, path, alerts, body, errors });
+  }
+
+  if ((args.get("ui") ?? "on") !== "none") {
+    // Interaction shots: popovers, palette, panels and menus. Each is best-effort
+    // so a selector change in one overlay does not hide the functional result.
+    report.ui = [];
+    const pressEscape = async () => {
+      await evaluate(page, `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+      await sleep(300);
+    };
+    const clickAria = async (label) =>
+      evaluate(page, `(() => {
+        const button = [...document.querySelectorAll('button')]
+          .find((node) => (node.getAttribute('aria-label') ?? '') === ${JSON.stringify(label)});
+        if (!button) return false;
+        button.click();
+        return true;
+      })()`);
+  
+    await navigate(page, `${SOLID}/desk/${MODULE}/${DOCTYPE}`);
+    await waitFor(page, "!!document.querySelector('main')", "ui list", 30_000);
+    await waitFor(page, "!!document.querySelector('[aria-label=Filters]')", "ui toolbar", 20_000);
+    const openSearch = () =>
+      evaluate(page, `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }))`);
+    for (const [label, wait, name] of [
+      ["Filters", "[data-slot=popover-content]", "list-filters"],
+      ["Columns", "[data-slot=popover-content]", "list-columns"],
+      ["Search the desk", "[role=dialog], [data-slot=command], [data-slot=dialog-content]", "search-palette"],
+      ["Notifications", "[role=dialog], [data-slot=sheet-content], [data-slot=popover-content]", "notifications"],
+      ["Workspaces", "[role=menu]", "workspace-menu"],
+      ["Open user menu", "[role=menu]", "user-menu"],
+    ]) {
+      const opened = label === "Search the desk" ? (await openSearch(), true) : await clickAria(label);
+      if (!opened) {
+        report.ui.push({ name, opened: false });
+        continue;
+      }
+      const seen = await waitFor(page, `!!document.querySelector(${JSON.stringify(wait)})`, name, 8_000)
+        .then(() => true)
+        .catch(() => false);
+      if (seen) {
+        await sleep(350);
+        report.screenshots[`solid-${name}`] = await screenshot(page, `solid-${name}`);
+        report.overlayState ??= {};
+        report.overlayState[name] = await evaluate(page, `(() => {
+          const bar = document.querySelector('header');
+          return {
+            scrollY: Math.round(window.scrollY),
+            bodyScroll: document.scrollingElement?.scrollTop ?? 0,
+            barTop: bar ? Math.round(bar.getBoundingClientRect().top) : null,
+          };
+        })()`);
+      }
+      const errors = events.filter(
+        (event) => event.method === "Runtime.consoleAPICalled" && event.params.type === "error",
+      ).length;
+      report.ui.push({ name, opened: true, seen, errors });
+      await pressEscape();
+    }
+  
+    // The theme dialog is reachable from the account menu.
+    const userMenuOpened = await clickAria("Open user menu");
+    if (userMenuOpened) {
+      await sleep(300);
+      const themeClicked = await evaluate(page, `(() => {
+        const item = [...document.querySelectorAll('[role=menuitem]')]
+          .find((node) => (node.textContent ?? "").includes("Change theme"));
+        if (!item) return false;
+        item.click();
+        return true;
+      })()`);
+      const themeSeen = themeClicked
+        ? await waitFor(page, "!!document.querySelector('[role=dialog]')", "theme", 6_000).then(() => true).catch(() => false)
+        : false;
+      if (themeSeen) {
+        await sleep(350);
+        report.screenshots.solidTheme = await screenshot(page, "solid-theme");
+        const darkClicked = await evaluate(page, `(() => {
+          const option = document.querySelector('[data-theme-id=dark]');
+          if (!option) return false;
+          option.click();
+          return true;
+        })()`);
+        if (darkClicked) {
+          await sleep(700);
+          report.screenshots.solidThemeDark = await screenshot(page, "solid-theme-dark");
+          report.darkTheme = await evaluate(page, `(() => ({
+            attr: document.documentElement.getAttribute("data-theme"),
+            background: getComputedStyle(document.body).backgroundColor,
+          }))()`);
+          // Restore the light theme for the rest of the run.
+          await clickAria("Open user menu");
+          await sleep(250);
+          await evaluate(page, `(() => {
+            const item = [...document.querySelectorAll('[role=menuitem]')]
+              .find((node) => (node.textContent ?? "").includes("Change theme"));
+            item?.click();
+          })()`);
+          await sleep(250);
+          await evaluate(page, `document.querySelector('[data-theme-id=light]')?.click()`);
+          await sleep(400);
+        }
+      }
+      report.ui.push({ name: "theme", opened: themeClicked, seen: themeSeen });
+      await pressEscape();
+    }
+
+    // The form's DocPicker: the tags control opens a real combobox list.
+    await navigate(page, `${SOLID}/desk/${MODULE}/${DOCTYPE}/new`);
+    await waitFor(page, "!!document.querySelector('[data-name=DocPicker]')", "form picker", 30_000);
+    const pickerOpened = await evaluate(page, `(() => {
+      const trigger = document.querySelector('[data-name=DocPicker] button[aria-label]');
+      if (!trigger) return false;
+      trigger.click();
+      return true;
+    })()`);
+    const pickerSeen = pickerOpened
+      ? await waitFor(page, "!!document.querySelector('[role=listbox], [data-slot=combobox-content]')", "form picker list", 8_000)
+          .then(() => true).catch(() => false)
+      : false;
+    if (pickerSeen) {
+      await sleep(1800);
+      report.screenshots.solidFormPicker = await screenshot(page, "solid-form-picker");
+      report.pickerState = await evaluate(page, `(() => {
+        const content = document.querySelector('[data-slot=combobox-content], [role=listbox]');
+        const rect = content?.getBoundingClientRect();
+        return {
+          options: document.querySelectorAll('[role=option]').length,
+          text: (content?.textContent ?? "").replace(/\\s+/g, " ").trim().slice(0, 120),
+          rect: rect ? { x: Math.round(rect.x), y: Math.round(rect.y), w: Math.round(rect.width), h: Math.round(rect.height) } : null,
+          loading: !!document.querySelector('[data-name=DocPicker] [role=status], [data-name=DocPicker] .animate-spin'),
+        };
+      })()`);
+    }
+    report.ui.push({ name: "form-picker", opened: pickerOpened, seen: pickerSeen });
+    await pressEscape();
+
+    // The form's collaboration sidebar: Assign expands its inline picker.
+    const assignOpened = await evaluate(page, `(() => {
+      const button = document.querySelector('[aria-label="Assign user"]');
+      if (!button) return false;
+      button.click();
+      return true;
+    })()`);
+    if (assignOpened) {
+      await sleep(600);
+      report.screenshots.solidFormAssign = await screenshot(page, "solid-form-assign");
+    }
+    report.ui.push({ name: "form-assign", opened: assignOpened });
+
+    // The layout editor is the heaviest screen: give it its own budget.
+    await navigate(page, `${SOLID}/desk/${MODULE}/${DOCTYPE}/layout`);
+    await waitFor(page, "!!document.querySelector('#layout-title')", "layout editor", 30_000)
+      .then(() => true).catch(() => false);
+    await sleep(1200);
+    report.screenshots.solidFormLayout = await screenshot(page, "solid-form-layout");
+
+    report.uiErrors = await evaluate(page, "window.__uiErrors ?? []");
+
+  // A phone viewport: the bottom bar and the Sidebar sheet.
+    await send("Emulation.setDeviceMetricsOverride", {
+      width: 390,
+      height: 844,
+      deviceScaleFactor: 1,
+      mobile: true,
+    }, page);
+    await navigate(page, `${SOLID}/desk/${MODULE}/${DOCTYPE}`);
+    await waitFor(page, "!!document.querySelector('main')", "mobile list", 30_000);
+    await sleep(10000);
+    report.screenshots.solidMobileList = await screenshot(page, "solid-mobile-list");
+    const mobileTrigger = await evaluate(page, `(() => {
+      const trigger = document.querySelector('[data-slot=sidebar-trigger]');
+      if (!trigger) return false;
+      trigger.click();
+      return true;
+    })()`);
+    if (mobileTrigger) {
+      await sleep(500);
+      report.screenshots.solidMobileRail = await screenshot(page, "solid-mobile-rail");
+    }
+    await send("Emulation.clearDeviceMetricsOverride", {}, page);
   }
 
   // Router 2 renders plain anchors; a click must be intercepted (same document)
@@ -473,6 +702,18 @@ try {
   for (const event of events) {
     if (event.method === "Runtime.consoleAPICalled" && event.params.type === "error") {
       report.consoleErrors.push(event.params.args.map((a) => a.value ?? a.description).join(" "));
+      report.consoleRaw ??= [];
+      report.consoleRaw.push({
+        args: event.params.args.map((arg) => ({
+          type: arg.type,
+          value: arg.value,
+          description: arg.description,
+          preview: arg.preview,
+        })),
+        stack: (event.params.stackTrace?.callFrames ?? []).map(
+          (frame) => `${frame.functionName || "<anonymous>"} ${frame.url}:${frame.lineNumber + 1}:${frame.columnNumber + 1}`,
+        ),
+      });
     }
     if (event.method === "Runtime.exceptionThrown") {
       const details = event.params.exceptionDetails;
