@@ -7,7 +7,7 @@
  * pickers cannot disagree and the page opens with a single catalogue request.
  */
 
-import { createSignal, onMount, Show } from "solid-js";
+import { createSignal, onSettled, Show } from "solid-js";
 
 import { fetchDeskCatalogue } from "./api";
 import { CustomPermissionsCard } from "./CustomPermissions";
@@ -18,7 +18,7 @@ export default function PermissionsSection() {
   const [catalogue, setCatalogue] = createSignal<string[]>([]);
   const [error, setError] = createSignal<string | null>(null);
 
-  onMount(() => {
+  onSettled(() => {
     void (async () => {
       const result = await fetchDeskCatalogue();
       if (result.ok) {

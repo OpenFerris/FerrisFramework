@@ -1,3 +1,5 @@
+
+import { ariaBool } from "@/lib/aria";
 /**
  * The calendar's navigation: heading, previous/next period, today and the
  * month/week scale.
@@ -54,7 +56,7 @@ export function CalendarToolbar(props: CalendarToolbarProps) {
           <Button
             variant={props.scale === "month" ? "secondary" : "ghost"}
             size="sm"
-            aria-pressed={props.scale === "month"}
+            aria-pressed={ariaBool(props.scale === "month")}
             onClick={() => props.onScale("month")}
           >
             {tOr("views.calendar.month", "Month")}
@@ -62,7 +64,7 @@ export function CalendarToolbar(props: CalendarToolbarProps) {
           <Button
             variant={props.scale === "week" ? "secondary" : "ghost"}
             size="sm"
-            aria-pressed={props.scale === "week"}
+            aria-pressed={ariaBool(props.scale === "week")}
             onClick={() => props.onScale("week")}
           >
             {tOr("views.calendar.week", "Week")}

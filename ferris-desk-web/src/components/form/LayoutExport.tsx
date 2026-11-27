@@ -13,7 +13,9 @@
  * both is reported instead of silently dropping half the selection.
  */
 
-import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js";
+import { on } from "@/lib/solid-compat";
+
+import { createTrackedEffect, createMemo, createSignal, For, Show } from "solid-js";
 
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -60,7 +62,7 @@ export function LayoutExport(props: LayoutExportProps) {
     })),
   );
 
-  createEffect(
+  createTrackedEffect(
     on(
       () => props.open,
       (open) => {

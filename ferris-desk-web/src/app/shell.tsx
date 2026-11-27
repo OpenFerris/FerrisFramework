@@ -17,19 +17,11 @@
  * forever or showing invented data.
  */
 
-import {
-  createEffect,
-  createMemo,
-  createSignal,
-  Match,
-  on,
-  onCleanup,
-  onMount,
-  Show,
-  Switch,
-  type JSX,
-} from "solid-js";
-import { Navigate, useLocation, useNavigate } from "@solidjs/router";
+import { on } from "@/lib/solid-compat";
+
+import { createEffect, createTrackedEffect, createMemo, createSignal, Match, onCleanup, onSettled, Show, Switch } from "solid-js";
+import type { JSX } from "@solidjs/web";
+import { useLocation, useNavigate } from "@solidjs/router";
 
 import { useSession } from "./session";
 import { ThemeDialog } from "./theme";
@@ -84,6 +76,22 @@ import {
 import { pushToast } from "@/lib/effects";
 import ReloginDialog from "@/pages/ReloginDialog";
 
+/**
+ * Declarative redirect for router v2, which has no `<Navigate>`.
+ *
+ * The navigation runs after render (never during it) and replaces the history
+ * entry, exactly like the 1.x component did.
+ */
+function Redirect(props: { href: string }): JSX.Element {
+  const navigate = useNavigate();
+  onSettled(() => navigate(props.href, { replace: true }));
+  return (
+    <div class="flex min-h-dvh items-center justify-center bg-muted" role="status">
+      <p class="text-sm text-muted-foreground">{st("common.loading")}</p>
+    </div>
+  );
+}
+
 export function AppFrame(props: { children?: JSX.Element }): JSX.Element {
   // The provider wraps the whole shell, not only the bar: a route in
   // full-screen mode must be able to hide the rail and the bottom bar, and
@@ -126,12 +134,14 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
   const [prefs, setPrefs] = createSignal<MobilePrefs>(readMobilePrefs());
   // The settings screen writes the same localStorage key; this event keeps the
   // live shell (rail, bottom nav, drawer) in step without a reload.
-  onMount(() => {
+  onSettled(() => {
     const refresh = (): void => {
       setPrefs(readMobilePrefs());
     };
     window.addEventListener(MOBILE_PREFS_EVENT, refresh);
-    onCleanup(() => window.removeEventListener(MOBILE_PREFS_EVENT, refresh));
+
+
+    return () => window.removeEventListener(MOBILE_PREFS_EVENT, refresh);
   });
 
   const loginRoute = (): boolean => isLoginPath(location.pathname);
@@ -195,7 +205,7 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
   // Boot the desk feeds once the probe knows there is a session. An offline
   // probe still asks for the navigation so the rail can show the real error
   // with a retry instead of an endless "loading".
-  createEffect(
+  createTrackedEffect(
     on(
       () => session.status(),
       (status) => {
@@ -213,40 +223,38 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
   // One SSE stream per signed-in user. The stream only prepends (deduped by
   // id); the unread badge and the panel read the same feed.
   createEffect(
-    on(
-      () => session.user(),
-      (user) => {
-        if (user === null) {
-          return;
-        }
-        const stream = connectNotificationStream({
-          onNotification: (item: Notification) => {
-            let fresh = false;
-            setFeed((current) => {
-              const result = applyNotification(current, item);
-              fresh = result.fresh;
-              return result.feed;
-            });
-            if (fresh && !notificationsOpen()) {
-              pushToast("info", item.title);
-            }
-          },
-          onStatus: (status) => {
-            if (status === "error") {
-              setNotificationsError(st("components.form.field.server_unavailable"));
-            } else {
-              setNotificationsError(null);
-            }
-          },
-        });
-        onCleanup(() => stream.close());
-      },
-    ),
+    () => session.user(),
+    (user) => {
+      if (user === null) {
+        return;
+      }
+      const stream = connectNotificationStream({
+        onNotification: (item: Notification) => {
+          let fresh = false;
+          setFeed((current) => {
+            const result = applyNotification(current, item);
+            fresh = result.fresh;
+            return result.feed;
+          });
+          if (fresh && !notificationsOpen()) {
+            pushToast("info", item.title);
+          }
+        },
+        onStatus: (status) => {
+          if (status === "error") {
+            setNotificationsError(st("components.form.field.server_unavailable"));
+          } else {
+            setNotificationsError(null);
+          }
+        },
+      });
+      return () => stream.close();
+    },
   );
 
   // Tab title: the unread count, honouring the same desktop preference as the
   // bell. The site name comes from `Website Settings.title_prefix`.
-  createEffect(() => {
+  createTrackedEffect(() => {
     if (typeof document === "undefined") {
       return;
     }
@@ -257,19 +265,19 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
 
   // Per-device preferences are read at signal creation (CSR only) and written
   // back whenever they change; the write skips an equal value.
-  createEffect(() => {
+  createTrackedEffect(() => {
     writeMobilePrefs(prefs());
   });
 
   // Turning the drawer preference off while it is open must close it now, not
   // leave a hidden flag that reappears the next time the bar is pressed.
-  createEffect(() => {
+  createTrackedEffect(() => {
     if (!prefs().sidebar_drawer) {
       setMobileMenuOpen(false);
     }
   });
 
-  onMount(() => {
+  onSettled(() => {
     const onKey = (event: KeyboardEvent): void => {
       if (loginRoute()) {
         return;
@@ -284,11 +292,13 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
       }
     };
     window.addEventListener("keydown", onKey);
-    onCleanup(() => window.removeEventListener("keydown", onKey));
+
+
+    return () => window.removeEventListener("keydown", onKey);
   });
 
   // A route change closes the drawer; the panel belongs to the page and stays.
-  createEffect(
+  createTrackedEffect(
     on(fullscreen, (active) => {
       if (active) {
         setMobileMenuOpen(false);
@@ -297,7 +307,7 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
     }),
   );
 
-  createEffect(
+  createTrackedEffect(
     on(
       () => location.pathname,
       () => setMobileMenuOpen(false),
@@ -401,8 +411,7 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
           <main
             id="desk-main"
             tabindex="-1"
-            class="flex min-h-0 flex-1 flex-col overflow-hidden md:pb-0"
-            classList={{ "pb-16": prefs().bottom_nav && !fullscreen() }}
+            class={["flex min-h-0 flex-1 flex-col overflow-hidden md:pb-0", { "pb-16": prefs().bottom_nav && !fullscreen() }]}
           >
             {/* The route content publishes the form's status/actions and the
                 bar above reads them: both must live under one provider. */}
@@ -538,7 +547,7 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
     <Switch>
       <Match when={loginRoute()}>{props.children}</Match>
       <Match when={session.status() === "anonymous"}>
-        <Navigate href={loginRedirect(currentTarget(location.pathname, location.search))} />
+        <Redirect href={loginRedirect(currentTarget(location.pathname, location.search))} />
       </Match>
       <Match when={session.status() === "loading"}>
         <div class="flex min-h-dvh items-center justify-center bg-muted" role="status">

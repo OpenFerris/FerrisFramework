@@ -1,3 +1,5 @@
+
+import { ariaBool } from "@/lib/aria";
 /**
  * The shell's small icon set.
  *
@@ -11,7 +13,8 @@
  * never from the icon.
  */
 
-import { For, type JSX } from "solid-js";
+import { For } from "solid-js";
+import type { JSX } from "@solidjs/web";
 
 const SHAPES: Record<string, string[]> = {
   home: ["M3 10.5 12 3l9 7.5V21H3z", "M9 21v-6h6v6"],

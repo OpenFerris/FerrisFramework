@@ -11,9 +11,12 @@
  * `variants!` block; only the colour lives in `components.css`.
  */
 
+import { splitProps } from "@/lib/solid-compat";
+
 import { cva, type VariantProps } from "class-variance-authority";
 import clsx from "clsx";
-import { splitProps, type JSX } from "solid-js";
+
+import type { JSX } from "@solidjs/web";
 
 const button = cva(
   [

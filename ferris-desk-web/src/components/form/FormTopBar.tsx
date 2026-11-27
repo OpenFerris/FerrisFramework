@@ -1,3 +1,4 @@
+
 /**
  * The document's contribution to the Desk's single top bar.
  *
@@ -19,7 +20,7 @@
  * the sidebar header, exactly when a stored document exists.
  */
 
-import { createEffect, onCleanup } from "solid-js";
+import { createTrackedEffect, onCleanup } from "solid-js";
 import { useNavigate, type Navigator } from "@solidjs/router";
 
 import { useFormBar, type FormBarMenuGroup, type FormBarState } from "./form-bar";
@@ -66,12 +67,9 @@ export function FormTopBar(props: FormTopBarProps) {
   const registry = useFormBar();
   const navigate = useNavigate();
 
-  // Publish once during the mount pass so the shell bar never paints the
-  // global search for a frame on the way into a form; the effect below keeps
-  // it in step with the document afterwards.
-  registry?.publish(formBarState(props, navigate));
-
-  createEffect(() => {
+  // The effect publishes the bar after render; a write during the render
+  // itself is forbidden by Solid 2 (`REACTIVE_WRITE_IN_OWNED_SCOPE`).
+  createTrackedEffect(() => {
     registry?.publish(formBarState(props, navigate));
   });
 

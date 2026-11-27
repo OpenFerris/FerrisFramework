@@ -13,8 +13,10 @@
  * are drawn in a stable order rather than in an order the client invented.
  */
 
-import { A, useParams } from "@solidjs/router";
-import { createEffect, createMemo, createSignal, on, onCleanup, Show } from "solid-js";
+import { on } from "@/lib/solid-compat";
+
+import { useParams } from "@solidjs/router";
+import { createTrackedEffect, createMemo, createSignal, onCleanup, Show } from "solid-js";
 
 import { GanttBoard } from "@/components/collections/gantt/GanttBoard";
 import { GanttToolbar } from "@/components/collections/gantt/GanttToolbar";
@@ -145,7 +147,7 @@ export default function GanttPage() {
     }
   };
 
-  createEffect(
+  createTrackedEffect(
     on(
       () => [routeModule(), doctype()] as const,
       () => {
@@ -296,12 +298,12 @@ export default function GanttPage() {
             </EmptyDescription>
           </EmptyHeader>
           <EmptyContent>
-            <A
+            <a
               href={settingsHref()}
               class="ferris-button ferris-button--default inline-flex h-9 items-center justify-center gap-2 rounded-md px-4 text-sm font-medium"
             >
               {tOr("views.common.open_doctype_settings", "Open DocType settings")}
-            </A>
+            </a>
           </EmptyContent>
         </Empty>
       </Show>

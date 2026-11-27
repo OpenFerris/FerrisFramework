@@ -13,8 +13,11 @@
  * confirm button, not here.
  */
 
+import { splitProps } from "@/lib/solid-compat";
+
 import clsx from "clsx";
-import { createEffect, createUniqueId, Show, splitProps, type JSX } from "solid-js";
+import { createEffect, createUniqueId, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 
 import { Button } from "./button";
 
@@ -51,20 +54,23 @@ export function Dialog(props: DialogProps) {
   let element: HTMLDialogElement | undefined;
   let restoreFocus: HTMLElement | null = null;
 
-  createEffect(() => {
-    const dialog = element;
-    if (dialog === undefined) {
-      return;
-    }
-    if (local.open && !dialog.open) {
-      restoreFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      dialog.showModal();
-    } else if (!local.open && dialog.open) {
-      dialog.close();
-      restoreFocus?.focus();
-      restoreFocus = null;
-    }
-  });
+  createEffect(
+    () => local.open,
+    (open) => {
+      const dialog = element;
+      if (dialog === undefined) {
+        return;
+      }
+      if (open && !dialog.open) {
+        restoreFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        dialog.showModal();
+      } else if (!open && dialog.open) {
+        dialog.close();
+        restoreFocus?.focus();
+        restoreFocus = null;
+      }
+    },
+  );
 
   return (
     <dialog

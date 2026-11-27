@@ -1,3 +1,5 @@
+
+import { ariaBool } from "@/lib/aria";
 /**
  * One field of a `FormView`, with the shared label/required/error chrome.
  *
@@ -116,7 +118,7 @@ export function FormField(props: FormFieldProps) {
     return ids.length === 0 ? undefined : ids.join(" ");
   };
 
-  // Getters, not a snapshot: Solid's `mergeProps` defines live getters over the
+  // Getters, not a snapshot: Solid's prop helpers define live getters over the
   // spread source, so a view update reaches the widget without remounting it.
   // A plain object here froze `field` at the first render, which left errors
   // and `fetch_from` values invisible until the next navigation.
@@ -221,8 +223,8 @@ export function FormField(props: FormFieldProps) {
           class={`ferris-field flex min-w-0 flex-col gap-1.5${props.wide ? " [grid-column:1/-1]" : ""}`}
           role="group"
           data-invalid={props.field.error !== null}
-          aria-invalid={props.field.error !== null}
-          aria-required={props.required}
+          aria-invalid={ariaBool(props.field.error !== null)}
+          aria-required={ariaBool(props.required)}
           aria-describedby={describedBy()}
         >
           <Show when={caption()}>

@@ -1,3 +1,4 @@
+
 /**
  * A user id drawn as the person's name, with the id kept as the tooltip.
  *
@@ -8,7 +9,7 @@
  * instead of leaving the row blank.
  */
 
-import { createEffect, createSignal, onCleanup, Show } from "solid-js";
+import { createTrackedEffect, createSignal, onCleanup, Show, createEffect } from "solid-js";
 
 import { cachedUserLabel, loadUser } from "@/lib/users";
 
@@ -20,8 +21,10 @@ export interface UserNameProps {
 export function UserName(props: UserNameProps) {
   const [label, setLabel] = createSignal<string | null>(null);
 
-  createEffect(() => {
-    const id = props.id.trim();
+  createEffect(
+    () => props.id,
+    (rawId) => {
+      const id = rawId.trim();
     setLabel(null);
     if (id === "") {
       return;
@@ -32,9 +35,6 @@ export function UserName(props: UserNameProps) {
       return;
     }
     let live = true;
-    onCleanup(() => {
-      live = false;
-    });
     void loadUser(id).then((profile) => {
       if (live) {
         // The reference's `users::display` falls back to the id: a deleted
@@ -42,7 +42,11 @@ export function UserName(props: UserNameProps) {
         setLabel(profile !== null ? profile.label : id);
       }
     });
-  });
+      return () => {
+        live = false;
+      };
+    },
+  );
 
   return (
     <Show when={label()}>
@@ -69,8 +73,10 @@ export interface UserAvatarProps {
 export function UserAvatar(props: UserAvatarProps) {
   const [label, setLabel] = createSignal<string | null>(null);
 
-  createEffect(() => {
-    const id = props.id.trim();
+  createEffect(
+    () => props.id,
+    (rawId) => {
+      const id = rawId.trim();
     setLabel(null);
     if (id === "") {
       return;
@@ -81,15 +87,16 @@ export function UserAvatar(props: UserAvatarProps) {
       return;
     }
     let live = true;
-    onCleanup(() => {
-      live = false;
-    });
     void loadUser(id).then((profile) => {
       if (live) {
         setLabel(profile !== null ? profile.label : id);
       }
     });
-  });
+      return () => {
+        live = false;
+      };
+    },
+  );
 
   return (
     <span

@@ -1,3 +1,5 @@
+
+import { ariaBool } from "@/lib/aria";
 /**
  * Discrete-choice controls: `Select`, `Check` and `Rating`.
  *
@@ -21,8 +23,8 @@ export function SelectControl(props: ControlProps) {
       name={props.field.fieldname}
       disabled={props.readOnly}
       value={props.field.value.text}
-      aria-invalid={props.field.error !== null}
-      aria-required={props.required}
+      aria-invalid={ariaBool(props.field.error !== null)}
+      aria-required={ariaBool(props.required)}
       aria-describedby={props.describedBy}
       onBlur={() => props.onBlur()}
       onChange={(event) => props.onText(event.currentTarget.value)}
@@ -42,8 +44,8 @@ export function CheckControl(props: ControlProps) {
       name={props.field.fieldname}
       checked={props.field.value.checked}
       disabled={props.readOnly}
-      aria-invalid={props.field.error !== null}
-      aria-required={props.required}
+      aria-invalid={ariaBool(props.field.error !== null)}
+      aria-required={ariaBool(props.required)}
       aria-describedby={props.describedBy}
       onBlur={() => props.onBlur()}
       onChange={(event) => props.onCheck(event.currentTarget.checked)}
@@ -65,7 +67,7 @@ export function RatingControl(props: ControlProps) {
       class="flex items-center gap-0.5"
       role="radiogroup"
       aria-label={label()}
-      aria-required={props.required}
+      aria-required={ariaBool(props.required)}
       aria-describedby={props.describedBy}
     >
       <For each={STARS}>
@@ -75,7 +77,7 @@ export function RatingControl(props: ControlProps) {
             <button
               type="button"
               role="radio"
-              aria-checked={current() === star}
+              aria-checked={ariaBool(current() === star)}
               aria-label={t("components.form.field.rating_star", [["star", String(star)]])}
               disabled={props.readOnly}
               class="rounded-sm p-0.5 transition-colors hover:bg-accent disabled:cursor-not-allowed max-md:flex max-md:min-h-10 max-md:min-w-10 max-md:items-center max-md:justify-center"

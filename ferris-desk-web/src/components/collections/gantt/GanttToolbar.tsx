@@ -1,3 +1,5 @@
+
+import { ariaBool } from "@/lib/aria";
 /**
  * Zoom and page actions for the Gantt view.
  *
@@ -6,7 +8,7 @@
  * are labelled controls with a visible word, so the state is not colour-only.
  */
 
-import { A } from "@solidjs/router";
+
 import { For } from "solid-js";
 
 import { Button } from "@/components/ui/button";
@@ -46,7 +48,7 @@ export function GanttToolbar(props: GanttToolbarProps) {
             <Button
               size="sm"
               variant={props.zoom === zoom ? "secondary" : "ghost"}
-              aria-pressed={props.zoom === zoom}
+              aria-pressed={ariaBool(props.zoom === zoom)}
               onClick={() => props.onZoom(zoom)}
             >
               {tOr(ZOOM_LABELS[zoom], ZOOM_FALLBACKS[zoom])}
@@ -57,12 +59,12 @@ export function GanttToolbar(props: GanttToolbarProps) {
       <Button variant="outline" size="sm" disabled={props.busy} onClick={() => props.onReload()}>
         {tOr("views.common.reload", "Reload")}
       </Button>
-      <A
+      <a
         class="ferris-button ferris-button--outline inline-flex h-8 items-center justify-center gap-2 rounded-md border px-3 text-sm font-medium"
         href={props.newHref}
       >
         {tOr("views.common.new", "New")}
-      </A>
+      </a>
     </div>
   );
 }

@@ -14,7 +14,10 @@
  * project `child_meta` next to the table field; it is listed in the M3 report.
  */
 
-import { createEffect, createMemo, For, Index, on, Show } from "solid-js";
+import { ariaBool } from "@/lib/aria";
+import { on } from "@/lib/solid-compat";
+
+import { createTrackedEffect, createMemo, For, Show } from "solid-js";
 
 import { Button } from "@/components/ui/button";
 import { t } from "@/app/text";
@@ -52,7 +55,6 @@ export function ChildTable(props: ChildTableProps) {
   const rows = () => parsed().rows;
   const columns = createMemo<ChildColumn[]>(
     () => childColumns(props.childMeta, rows()),
-    [],
     { equals: childColumnsEqual },
   );
 
@@ -60,7 +62,7 @@ export function ChildTable(props: ChildTableProps) {
 
   // Only the target DocType matters; following the whole field would ask for
   // the metadata on every keystroke in an unrelated input.
-  createEffect(
+  createTrackedEffect(
     on(childDoctype, (doctype) => {
       if (doctype !== "" && props.childMeta === null) {
         props.onNeedMeta(props.field.fieldname, doctype);
@@ -168,7 +170,7 @@ export function ChildTable(props: ChildTableProps) {
             </thead>
             <tbody>
               <Show when={rows().length > 0} fallback={<EmptyRows colSpan={colSpan()} required={props.required} />}>
-                <Index each={rows()}>
+                <For each={rows()} keyed={false}>
                   {(row, index) => (
                     <tr class="border-t border-border">
                       <For each={columns()}>
@@ -224,7 +226,7 @@ export function ChildTable(props: ChildTableProps) {
                       </Show>
                     </tr>
                   )}
-                </Index>
+                </For>
               </Show>
             </tbody>
           </table>
@@ -344,7 +346,7 @@ function SwitchCell(props: SwitchCellProps) {
         id={props.id}
         checked={props.checked}
         aria-label={props.label}
-        aria-required={props.required}
+        aria-required={ariaBool(props.required)}
         onChange={(event) => props.onCheck(event.currentTarget.checked)}
       />
     );
@@ -360,7 +362,7 @@ function SwitchCell(props: SwitchCellProps) {
         class="h-8 min-w-28 text-sm"
         value={props.value}
         aria-label={props.label}
-        aria-required={props.required}
+        aria-required={ariaBool(props.required)}
         onChange={(event) => props.onText(event.currentTarget.value)}
       >
         <option value="">—</option>
@@ -376,7 +378,7 @@ function SwitchCell(props: SwitchCellProps) {
         class="h-8 min-w-32 text-sm"
         value={props.value}
         aria-label={props.label}
-        aria-required={props.required}
+        aria-required={ariaBool(props.required)}
         // The cell writes on `change` (blur), not on every keystroke: the core
         // stores a typed JSON value, and rewriting it while the user types
         // would turn `2.` into `2` before the decimal digit arrives.
@@ -392,7 +394,7 @@ function SwitchCell(props: SwitchCellProps) {
         class="h-8 min-w-40 text-sm"
         value={toDatetimeLocal(props.value)}
         aria-label={props.label}
-        aria-required={props.required}
+        aria-required={ariaBool(props.required)}
         onChange={(event) => props.onText(fromDatetimeLocal(event.currentTarget.value))}
       />
     );
@@ -410,7 +412,7 @@ function SwitchCell(props: SwitchCellProps) {
       class="h-8 min-w-32 text-sm"
       value={props.value}
       aria-label={props.label}
-      aria-required={props.required}
+      aria-required={ariaBool(props.required)}
       onChange={(event) => props.onText(event.currentTarget.value)}
     />
   );

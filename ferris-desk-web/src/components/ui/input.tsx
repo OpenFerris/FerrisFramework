@@ -12,9 +12,12 @@
  * keyboard model, the label association and the form semantics.
  */
 
+import { splitProps } from "@/lib/solid-compat";
+
 import { cva } from "class-variance-authority";
 import clsx from "clsx";
-import { splitProps, type JSX } from "solid-js";
+
+import type { JSX } from "@solidjs/web";
 
 const control = cva(
   [

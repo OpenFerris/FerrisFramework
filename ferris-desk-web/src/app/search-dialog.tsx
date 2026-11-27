@@ -1,3 +1,4 @@
+
 /**
  * The global search palette (Ctrl+K).
  *
@@ -13,7 +14,7 @@
  * request renders `desk.search.unavailable` instead of an empty result list.
  */
 
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show } from "solid-js";
 import { useNavigate } from "@solidjs/router";
 
 import { navLabels, type Workspace } from "@/lib/modules";
@@ -170,7 +171,7 @@ export function SearchDialog(props: SearchDialogProps) {
       });
   });
 
-  onMount(() => {
+  onSettled(() => {
     setRecents(readList(RECENTS_KEY));
     setFavorites(readList(FAVORITES_KEY));
     const onKey = (event: KeyboardEvent): void => {
@@ -179,51 +180,59 @@ export function SearchDialog(props: SearchDialogProps) {
       }
     };
     window.addEventListener("keydown", onKey);
-    onCleanup(() => window.removeEventListener("keydown", onKey));
+
+
+    return () => window.removeEventListener("keydown", onKey);
   });
 
   // Debounced request; the sequence guards against a slow answer overwriting a
   // newer one.
-  createEffect(() => {
-    const text = query().trim();
-    seq += 1;
-    const mine = seq;
-    if (text === "") {
-      setHits([]);
-      setError(null);
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    setError(null);
-    const timer = window.setTimeout(() => {
-      void (async () => {
-        const result = await searchDesk(text);
-        if (mine !== seq) {
-          return;
-        }
-        if (result.kind === "unavailable") {
-          setHits([]);
-          setError(st("desk.search.unavailable"));
-        } else {
-          setHits(result.hits);
-        }
+  createEffect(
+    () => query().trim(),
+    (text) => {
+      seq += 1;
+      const mine = seq;
+      if (text === "") {
+        setHits([]);
+        setError(null);
         setLoading(false);
-      })();
-    }, 200);
-    onCleanup(() => window.clearTimeout(timer));
-  });
+        return;
+      }
+      setLoading(true);
+      setError(null);
+      const timer = window.setTimeout(() => {
+        void (async () => {
+          const result = await searchDesk(text);
+          if (mine !== seq) {
+            return;
+          }
+          if (result.kind === "unavailable") {
+            setHits([]);
+            setError(st("desk.search.unavailable"));
+          } else {
+            setHits(result.hits);
+          }
+          setLoading(false);
+        })();
+      }, 200);
+      return () => window.clearTimeout(timer);
+    },
+  );
 
   // Reopening starts at the top and focuses/selects the input.
-  createEffect(() => {
-    if (props.open) {
+  createEffect(
+    () => props.open,
+    (open) => {
+      if (!open) {
+        return;
+      }
       setActive(0);
       queueMicrotask(() => {
         input?.focus();
         input?.select();
       });
-    }
-  });
+    },
+  );
 
   const close = (): void => {
     props.onClose();
@@ -372,8 +381,7 @@ export function SearchDialog(props: SearchDialogProps) {
                           )}
                         </Show>
                         <div
-                          class="flex items-stretch"
-                          classList={{ "bg-muted": index() === active() }}
+                          class={["flex items-stretch", { "bg-muted": index() === active() }]}
                           data-name="GlobalSearchRow"
                         >
                           <button

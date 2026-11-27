@@ -1,3 +1,4 @@
+
 /**
  * The 15rem workspace rail.
  *
@@ -16,7 +17,7 @@
  */
 
 import { createSignal, Show } from "solid-js";
-import { A } from "@solidjs/router";
+
 
 import { Icon } from "./icons";
 import { st } from "./text";
@@ -67,15 +68,14 @@ export function Sidebar(props: SidebarProps) {
 
   return (
     <aside
-      class="desk-sidebar relative flex h-full flex-shrink-0 flex-col transition-[width] duration-300 select-none"
-      classList={{
+      class={["desk-sidebar relative flex h-full flex-shrink-0 flex-col transition-[width] duration-300 select-none", {
         "w-[var(--sidebar-width)]": props.expanded,
         "w-[var(--sidebar-width-icon)]": !props.expanded,
-      }}
+      }]}
       aria-label={st("nav.workspaces")}
     >
       <div class="ferris-desk-sidebar__panel flex h-full min-h-0 flex-col border-r">
-        <div classList={{ "p-4": props.expanded, "p-3": !props.expanded }}>
+        <div class={{ "p-4": props.expanded, "p-3": !props.expanded }}>
           <WorkspaceSwitcher
             workspaces={props.workspaces}
             icons={props.icons ?? []}
@@ -114,8 +114,7 @@ export function Sidebar(props: SidebarProps) {
         <div class="mx-3 my-2 shrink-0 border-b border-sidebar-border" />
 
         <div
-          class="flex-1 min-h-0 overflow-y-auto space-y-0.5"
-          classList={{ "px-3": props.expanded, "px-1": !props.expanded }}
+          class={["flex-1 min-h-0 overflow-y-auto space-y-0.5", { "px-3": props.expanded, "px-1": !props.expanded }]}
         >
           <Show when={props.loading}>
             <p class="px-2.5 py-2 text-xs text-muted-foreground">{st("common.loading")}</p>
@@ -178,13 +177,13 @@ export function Sidebar(props: SidebarProps) {
             }
           >
             <div class="space-y-1">
-              <A
+              <a
                 href="/settings/about"
                 class="ferris-desk-sidebar__item flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors max-md:py-3 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
               >
                 <Icon name="book" class="size-4 shrink-0" />
                 <span>{st("desk.sidebar.getting_started")}</span>
-              </A>
+              </a>
               <div class="pt-1">
                 <Show when={props.user !== null}>
                   <UserMenu
@@ -228,11 +227,10 @@ function RailButton(props: {
   return (
     <button
       type="button"
-      class="relative ferris-desk-sidebar__item flex items-center gap-2.5 rounded-lg text-xs font-medium transition-colors max-md:py-3 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-      classList={{
+      class={["relative ferris-desk-sidebar__item flex items-center gap-2.5 rounded-lg text-xs font-medium transition-colors max-md:py-3 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50", {
         "w-full px-2.5 py-1.5": props.expanded,
         "mx-auto h-9 w-9 justify-center": !props.expanded,
-      }}
+      }]}
       onClick={props.onClick}
       title={props.title}
       aria-label={props.title}

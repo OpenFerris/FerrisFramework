@@ -11,8 +11,10 @@
  * and hide/unhide — so a keyboard user never needs a drag to arrange the desk.
  */
 
+import { ariaBool } from "@/lib/aria";
+
 import { useNavigate } from "@solidjs/router";
-import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { createMemo, createSignal, For, onCleanup, onSettled, Show } from "solid-js";
 
 import { Dialog } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -101,7 +103,7 @@ export default function DesktopPage() {
     setState("ready");
   };
 
-  onMount(() => {
+  onSettled(() => {
     void load();
   });
   onCleanup(() => {
@@ -355,10 +357,9 @@ export default function DesktopPage() {
             <button
               type="button"
               data-name="DesktopEditToggle"
-              aria-pressed={editing()}
+              aria-pressed={ariaBool(editing())}
               disabled={!canArrange()}
-              class="inline-flex h-9 items-center gap-2 rounded-md border px-3 text-sm transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50"
-              classList={{ "ring-2 ring-ring": editing() }}
+              class={["inline-flex h-9 items-center gap-2 rounded-md border px-3 text-sm transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50", { "ring-2 ring-ring": editing() }]}
               onClick={() => {
                 if (!editing()) {
                   setOver(null);
@@ -531,9 +532,8 @@ export default function DesktopPage() {
                   <button
                     type="button"
                     aria-label={folderIconLabel(value)}
-                    aria-pressed={formIcon() === value}
-                    class="flex size-9 items-center justify-center rounded-md border transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    classList={{ "border-primary": formIcon() === value }}
+                    aria-pressed={ariaBool(formIcon() === value)}
+                    class={["flex size-9 items-center justify-center rounded-md border transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", { "border-primary": formIcon() === value }]}
                     onClick={() => setFormIcon(value)}
                   >
                     <Icon name={glyph} class="size-4" />
@@ -550,9 +550,8 @@ export default function DesktopPage() {
                   <button
                     type="button"
                     aria-label={folderColorLabel(value)}
-                    aria-pressed={formColor() === value}
-                    class={`flex size-9 items-center justify-center rounded-md border-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${classes}`}
-                    classList={{ "ring-2 ring-ring": formColor() === value }}
+                    aria-pressed={ariaBool(formColor() === value)}
+                    class={[`flex size-9 items-center justify-center rounded-md border-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${classes}`, { "ring-2 ring-ring": formColor() === value }]}
                     onClick={() => setFormColor(value)}
                   >
                     <Show when={formColor() === value}>

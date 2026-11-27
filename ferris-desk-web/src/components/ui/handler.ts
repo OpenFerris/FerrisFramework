@@ -7,7 +7,7 @@
  * caller's handler needs this one cast-free bridge.
  */
 
-import type { JSX } from "solid-js";
+import type { JSX } from "@solidjs/web";
 
 export function callHandler<T extends Element, E extends Event>(
   handler: JSX.EventHandlerUnion<T, E> | undefined,

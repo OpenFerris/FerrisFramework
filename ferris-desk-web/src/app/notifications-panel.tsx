@@ -16,7 +16,9 @@
  * rendered as "you're all caught up" is a lie the user cannot act on.
  */
 
-import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
+import { on } from "@/lib/solid-compat";
+
+import { createEffect, createSignal, For, onSettled, Show } from "solid-js";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -78,36 +80,39 @@ export function NotificationsPanel(props: NotificationsPanelProps) {
   // Fetched when the panel opens, like the feed: a notification raised (or an
   // event created) elsewhere shows up without a page reload.
   createEffect(
-    on(
-      () => props.open,
-      (open) => {
-        if (open) {
-          void loadEvents();
-        }
-      },
-    ),
+    () => props.open,
+    (open) => {
+      if (open) {
+        void loadEvents();
+      }
+    },
   );
 
   // The panel's open flag is the shell's; closing it from the bell or the
   // bottom bar must take the settings dialog with it instead of leaving it
   // stranded over a closed panel.
-  createEffect(() => {
-    if (!props.open) {
-      setSettingsOpen(false);
-    }
-  });
+  createEffect(
+    () => props.open,
+    (open) => {
+      if (!open) {
+        setSettingsOpen(false);
+      }
+    },
+  );
 
   // Escape closes the panel like every other Desk overlay. The settings dialog
   // is a native `<dialog>` and handles its own Escape; the panel must stay open
   // underneath it, so this listener is inert while the dialog is up.
-  onMount(() => {
+  onSettled(() => {
     const onKey = (event: KeyboardEvent): void => {
       if (props.open && !settingsOpen() && event.key === "Escape") {
         props.onClose();
       }
     };
     window.addEventListener("keydown", onKey);
-    onCleanup(() => window.removeEventListener("keydown", onKey));
+
+
+    return () => window.removeEventListener("keydown", onKey);
   });
 
   const close = (): void => {
@@ -379,7 +384,7 @@ function Events(props: {
   loading: boolean;
   error: string | null;
   onRetry: () => void;
-}): import("solid-js").JSX.Element {
+}): import("@solidjs/web").JSX.Element {
   return (
     <Show
       when={!props.loading && props.error === null}
@@ -451,7 +456,7 @@ function Events(props: {
  *
  * Catalogue keys, not text, so the same list renders in the negotiated locale.
  */
-function WhatsNew(): import("solid-js").JSX.Element {
+function WhatsNew(): import("@solidjs/web").JSX.Element {
   const notes: Array<[string, string]> = [
     ["desk.notifications.whats_new.panel_title", "desk.notifications.whats_new.panel_body"],
     ["desk.notifications.whats_new.doctypes_title", "desk.notifications.whats_new.doctypes_body"],
@@ -484,7 +489,7 @@ function SettingsToggle(props: {
   help: string;
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
-}): import("solid-js").JSX.Element {
+}): import("@solidjs/web").JSX.Element {
   return (
     <div class="flex items-center justify-between gap-4 rounded-lg border border-border/60 p-3">
       <div class="flex min-w-0 flex-col gap-0.5">

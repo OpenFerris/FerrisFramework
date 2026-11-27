@@ -208,7 +208,7 @@ const REGIONS = `(() => {
   };
 })()`;
 
-const report = { steps: [], screenshots: {}, consoleErrors: [], failedRequests: [] };
+const report = { steps: [], screenshots: {}, consoleErrors: [], pageErrors: [], failedRequests: [] };
 let chromium;
 
 try {
@@ -349,6 +349,7 @@ try {
     [`/desk/${MODULE}/${DOCTYPE}/tree`, "tree"],
     [`/desk/${MODULE}/${DOCTYPE}/gantt`, "gantt"],
     [`/desk/${MODULE}/${DOCTYPE}/report`, "report"],
+    ["/some-plugin-page", "plugin"],
   ];
   for (const [path, label] of screens) {
     await navigate(page, `${SOLID}${path}`);
@@ -388,12 +389,37 @@ try {
     report.smoke.push({ screen: label, path, alerts });
   }
 
+  // Router 2 renders plain anchors; a click must be intercepted (same document)
+  // and update the location, not force a full reload.
+  await navigate(page, `${SOLID}/desk/${MODULE}/${DOCTYPE}`);
+  await waitFor(page, "!!document.querySelector('main')", "link start");
+  const beforeOrigin = await evaluate(page, "performance.timeOrigin");
+  const clicked = await evaluate(page, `(() => {
+    const link = [...document.querySelectorAll('a')].find((node) =>
+      (node.getAttribute('href') ?? '').includes('User%20Group') ||
+      (node.getAttribute('href') ?? '').includes('User Group'));
+    if (!link) return false;
+    link.click();
+    return true;
+  })()`);
+  if (clicked) {
+    await waitFor(page, "location.pathname.includes('User%20Group') || location.pathname.includes('User Group')", "router link", 15_000);
+    const afterOrigin = await evaluate(page, "performance.timeOrigin");
+    report.steps.push({ step: "router-link", sameDocument: beforeOrigin === afterOrigin });
+  }
+
 } catch (error) {
   report.error = error instanceof Error ? error.message : String(error);
 } finally {
   for (const event of events) {
     if (event.method === "Runtime.consoleAPICalled" && event.params.type === "error") {
       report.consoleErrors.push(event.params.args.map((a) => a.value ?? a.description).join(" "));
+    }
+    if (event.method === "Runtime.exceptionThrown") {
+      const details = event.params.exceptionDetails;
+      report.pageErrors.push(
+        details.exception?.description ?? details.text ?? "unknown exception",
+      );
     }
     if (event.method === "Network.responseReceived" && event.params.response.status >= 400
         && !event.params.response.url.includes("/api/auth/session")) {

@@ -11,16 +11,12 @@
  * the Line indicator live in the same utility vocabulary as the Rust block.
  */
 
+import { ariaBool } from "@/lib/aria";
+import { splitProps } from "@/lib/solid-compat";
+
 import clsx from "clsx";
-import {
-  createContext,
-  createSignal,
-  createUniqueId,
-  splitProps,
-  useContext,
-  type Accessor,
-  type JSX,
-} from "solid-js";
+import { createContext, createSignal, createUniqueId, useContext, type Accessor } from "solid-js";
+import type { JSX } from "@solidjs/web";
 
 import { callHandler } from "./handler";
 
@@ -93,7 +89,7 @@ export function Tabs(props: TabsProps) {
   };
 
   return (
-    <TabsContext.Provider value={{ selected, select, base: local.id ?? `tabs-${generated}` }}>
+    <TabsContext value={{ selected, select, base: local.id ?? `tabs-${generated}` }}>
       <div
         {...rest}
         class={clsx(
@@ -105,7 +101,7 @@ export function Tabs(props: TabsProps) {
       >
         {local.children}
       </div>
-    </TabsContext.Provider>
+    </TabsContext>
   );
 }
 
@@ -157,7 +153,7 @@ export function TabsList(props: TabsListProps) {
   };
 
   return (
-    <TabsListContext.Provider value={{ variant }}>
+    <TabsListContext value={{ variant }}>
       <div
         {...rest}
         role="tablist"
@@ -174,7 +170,7 @@ export function TabsList(props: TabsListProps) {
       >
         {local.children}
       </div>
-    </TabsListContext.Provider>
+    </TabsListContext>
   );
 }
 
@@ -197,8 +193,8 @@ export function TabsTrigger(props: TabsTriggerProps) {
       role="tab"
       id={`${tabs.base}-tab-${slug()}`}
       aria-controls={`${tabs.base}-panel-${slug()}`}
-      aria-selected={isActive()}
-      tabIndex={isActive() ? 0 : -1}
+      aria-selected={ariaBool(isActive())}
+      tabindex={isActive() ? 0 : -1}
       data-value={local.value}
       data-state={isActive() ? "Active" : "Inactive"}
       class={clsx(
@@ -240,7 +236,7 @@ export function TabsContent(props: TabsContentProps) {
       role="tabpanel"
       id={`${tabs.base}-panel-${slug()}`}
       aria-labelledby={`${tabs.base}-tab-${slug()}`}
-      tabIndex={0}
+      tabindex={0}
       class={clsx(
         "flex-1 text-sm outline-none",
         "group-data-[orientation=Horizontal]/tabs:mt-2 group-data-[orientation=Vertical]/tabs:ml-4",

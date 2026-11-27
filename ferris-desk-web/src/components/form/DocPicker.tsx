@@ -16,15 +16,10 @@
  * real picks/removals (`onSelect`).
  */
 
-import {
-  createEffect,
-  createSignal,
-  For,
-  on,
-  onCleanup,
-  onMount,
-  Show,
-} from "solid-js";
+import { ariaBool } from "@/lib/aria";
+import { on } from "@/lib/solid-compat";
+
+import { createTrackedEffect, createSignal, For, onCleanup, onSettled, Show, createEffect } from "solid-js";
 
 import { Input } from "@/components/ui/input";
 import { t } from "@/app/text";
@@ -55,9 +50,14 @@ export interface DocPickerProps {
   onChange: (next: string[]) => void;
   /** Only real picks and chip removals. */
   onSelect?: (next: string[]) => void;
-  "aria-invalid"?: boolean;
-  "aria-required"?: boolean;
+  "aria-invalid"?: boolean | "true" | "false";
+  "aria-required"?: boolean | "true" | "false";
   "aria-describedby"?: string;
+}
+
+/** The 1.x boolean or the 2.0 string spelling of an ARIA boolean. */
+function ariaValue(value: boolean | "true" | "false" | undefined) {
+  return typeof value === "boolean" ? ariaBool(value) : value;
 }
 
 export function DocPicker(props: DocPickerProps) {
@@ -96,18 +96,21 @@ export function DocPicker(props: DocPickerProps) {
   };
 
   /* External changes (document load, fetch_from, another widget) flow in. */
-  createEffect(() => {
-    if (multiple()) {
-      return;
-    }
-    const current = props.values[0] ?? "";
-    if (query() !== current) {
-      setQuery(current);
-    }
-  });
+  createEffect(
+    () => [multiple(), props.values, query()] as const,
+    ([isMultiple]) => {
+      if (isMultiple) {
+        return;
+      }
+      const current = props.values[0] ?? "";
+      if (query() !== current) {
+        setQuery(current);
+      }
+    },
+  );
 
   /* Debounced search. An empty query lists the first page on purpose. */
-  createEffect(
+  createTrackedEffect(
     on(
       () => [props.target, query(), open()] as const,
       ([target, text, isOpen]) => {
@@ -134,7 +137,7 @@ export function DocPicker(props: DocPickerProps) {
   );
 
   /* Resolve the label of a selected name no search has seen yet. */
-  createEffect(
+  createTrackedEffect(
     on(
       () => props.values.join("\u0000"),
       () => {
@@ -241,7 +244,7 @@ export function DocPicker(props: DocPickerProps) {
     }
   };
 
-  onMount(() => {
+  onSettled(() => {
     if (props.autofocus && !focusedOnce) {
       focusedOnce = true;
       input?.focus();
@@ -252,7 +255,9 @@ export function DocPicker(props: DocPickerProps) {
       }
     };
     document.addEventListener("pointerdown", onPointerDown);
-    onCleanup(() => document.removeEventListener("pointerdown", onPointerDown));
+
+
+    return () => document.removeEventListener("pointerdown", onPointerDown);
   });
 
   onCleanup(() => {
@@ -301,17 +306,17 @@ export function DocPicker(props: DocPickerProps) {
             type="text"
             role="combobox"
             aria-autocomplete="list"
-            aria-expanded={open()}
+            aria-expanded={ariaBool(open())}
             aria-controls={listboxId()}
             aria-activedescendant={
               open() ? `${props.id}-opt-${active()}` : undefined
             }
-            aria-invalid={props["aria-invalid"] ?? false}
-            aria-required={props["aria-required"]}
+            aria-invalid={ariaValue(props["aria-invalid"])}
+            aria-required={ariaValue(props["aria-required"])}
             aria-describedby={props["aria-describedby"]}
             autocomplete="off"
             spellcheck={false}
-            readOnly={props.readOnly}
+            readonly={props.readOnly}
             value={query()}
             placeholder={placeholder()}
             onFocus={() => {
@@ -366,7 +371,7 @@ export function DocPicker(props: DocPickerProps) {
                 type="button"
                 id={`${props.id}-opt-${index()}`}
                 role="option"
-                aria-selected={active() === index()}
+                aria-selected={ariaBool(active() === index())}
                 class={`block w-full truncate px-3 py-1.5 text-start text-sm ${
                   active() === index()
                     ? "bg-accent text-accent-foreground"

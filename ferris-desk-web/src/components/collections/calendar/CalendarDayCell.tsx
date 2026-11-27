@@ -1,3 +1,4 @@
+
 /**
  * One day of the calendar grid.
  *
@@ -8,7 +9,7 @@
  * reader hears "Monday 3 November 2026", not a bare "3".
  */
 
-import { A } from "@solidjs/router";
+
 import { For, Show } from "solid-js";
 
 import { tOr } from "@/app/text";
@@ -46,16 +47,15 @@ export function CalendarDayCell(props: CalendarDayCellProps) {
 
   return (
     <td
-      class="group relative h-24 min-w-0 border-b border-e border-border/60 p-1 align-top text-xs transition-colors duration-150 hover:bg-muted/30 motion-reduce:transition-none"
-      classList={{
+      class={["group relative h-24 min-w-0 border-b border-e border-border/60 p-1 align-top text-xs transition-colors duration-150 hover:bg-muted/30 motion-reduce:transition-none", {
         "opacity-50": faded(),
         "ring-2 ring-inset ring-ring/60": isToday(),
-      }}
+      }]}
       data-date={props.day}
       data-today={isToday() ? "true" : undefined}
     >
       <div class="flex items-center justify-between gap-1">
-        <A
+        <a
           href={props.createHref(props.day)}
           class={
             isToday()
@@ -67,7 +67,7 @@ export function CalendarDayCell(props: CalendarDayCellProps) {
           title={longLabel()}
         >
           <span aria-hidden="true">{dayNumber()}</span>
-        </A>
+        </a>
         <Show when={props.entries.length > 0}>
           <span class="text-[10px] text-muted-foreground tabular-nums" aria-hidden="true">
             {props.entries.length}
@@ -79,7 +79,7 @@ export function CalendarDayCell(props: CalendarDayCellProps) {
         <For each={props.entries.slice(0, VISIBLE_EVENTS)}>
           {(entry) => (
             <li class="min-w-0">
-              <A
+              <a
                 href={props.eventHref(entry.name)}
                 class="flex min-w-0 items-baseline gap-1 rounded-sm px-1 py-0.5 text-[11px] text-foreground hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:outline-none"
                 title={`${entry.label}${entry.when === "" ? "" : ` · ${entry.when}`}`}
@@ -93,7 +93,7 @@ export function CalendarDayCell(props: CalendarDayCellProps) {
                     ↔
                   </span>
                 </Show>
-              </A>
+              </a>
             </li>
           )}
         </For>

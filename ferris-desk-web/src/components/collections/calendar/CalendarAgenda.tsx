@@ -1,3 +1,4 @@
+
 /**
  * The calendar on a phone: an agenda instead of a seven-column grid.
  *
@@ -6,7 +7,7 @@
  * with that day pre-filled.
  */
 
-import { A } from "@solidjs/router";
+
 import { For, Show } from "solid-js";
 
 import { tOr } from "@/app/text";
@@ -57,20 +58,20 @@ export function CalendarAgenda(props: CalendarAgendaProps) {
                     </span>
                   </Show>
                 </h3>
-                <A
+                <a
                   class="shrink-0 rounded-md border border-border px-2 py-1 text-xs font-medium text-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:outline-none"
                   href={props.createHref(group.day)}
                   aria-label={tOr("views.common.create_document", "Create document")}
                   title={tOr("views.common.create_document", "Create document")}
                 >
                   +
-                </A>
+                </a>
               </header>
               <ul class="divide-y divide-border">
                 <For each={group.entries}>
                   {(entry) => (
                     <li>
-                      <A
+                      <a
                         class="flex min-w-0 items-baseline gap-2 px-3 py-2 text-sm text-foreground hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:outline-none"
                         href={props.eventHref(entry.name)}
                       >
@@ -85,7 +86,7 @@ export function CalendarAgenda(props: CalendarAgendaProps) {
                             ↔
                           </span>
                         </Show>
-                      </A>
+                      </a>
                     </li>
                   )}
                 </For>

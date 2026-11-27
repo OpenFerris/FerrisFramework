@@ -15,7 +15,7 @@
  */
 
 import { useParams } from "@solidjs/router";
-import { createResource, lazy, Show } from "solid-js";
+import { createMemo, lazy, Loading, Show } from "solid-js";
 
 import { Skeleton } from "@/components/ui/skeleton";
 import { isDashboardMeta } from "@/lib/dashboard";
@@ -38,11 +38,12 @@ async function loadMeta(doctype: string | undefined): Promise<unknown> {
 
 export default function DocumentRoute() {
   const params = useParams();
-  const [meta] = createResource(() => params.doctype, loadMeta);
+  // Solid 2 replaces `createResource` with an async memo: the read suspends
+  // inside the `Loading` boundary and resolves to the metadata object.
+  const meta = createMemo(() => loadMeta(params.doctype));
 
   return (
-    <Show
-      when={meta() !== undefined}
+    <Loading
       fallback={
         <div class="mx-auto flex w-full max-w-3xl flex-col gap-3 p-4">
           <Skeleton class="h-8 w-56" />
@@ -54,6 +55,6 @@ export default function DocumentRoute() {
       <Show when={isDashboardMeta(meta())} fallback={<FormPage />}>
         <DashboardDocPage />
       </Show>
-    </Show>
+    </Loading>
   );
 }

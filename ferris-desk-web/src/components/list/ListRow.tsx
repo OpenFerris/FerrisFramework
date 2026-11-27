@@ -1,3 +1,5 @@
+
+import { ariaBool } from "@/lib/aria";
 /**
  * One row of the list.
  *
@@ -8,8 +10,8 @@
  * The row carries no extra "⋯" menu: the reference row has none.
  */
 
-import { A } from "@solidjs/router";
-import { Index, Show } from "solid-js";
+
+import { For, Show } from "solid-js";
 
 import { tOr } from "@/app/text";
 import { Badge } from "@/components/ui/badge";
@@ -137,11 +139,11 @@ export function ListRow(props: ListRowProps) {
         />
       </div>
 
-      {/* `Index`, not `For`: hiding a column dispatches `ToggleColumn` without
+      {/* `For` with `keyed={false}` (the old `Index`): hiding a column dispatches `ToggleColumn` without
           reloading, so the cells must follow `props.columns` — but the column
           objects are rebuilt on every envelope, and a keyed `For` would throw
           the cells (and any focus inside them) away each time. */}
-      <Index each={props.columns}>
+      <For each={props.columns} keyed={false}>
         {(column) => {
           return (
             <TableCell>
@@ -161,13 +163,13 @@ export function ListRow(props: ListRowProps) {
                         }
                       >
                         <Show when={name() !== ""} fallback={<span>—</span>}>
-                          <A
+                          <a
                             class="ferris-table__link"
                             href={href()}
                             title={cellTitle(column())}
                           >
                             {cellTextFor(column())}
-                          </A>
+                          </a>
                         </Show>
                       </Show>
                     }
@@ -181,7 +183,7 @@ export function ListRow(props: ListRowProps) {
             </TableCell>
           );
         }}
-      </Index>
+      </For>
 
       <TableCell>
         <Badge
@@ -229,7 +231,7 @@ export function ListRow(props: ListRowProps) {
                 ? "text-destructive"
                 : "text-muted-foreground hover:text-destructive"
             }`}
-            aria-pressed={props.engagement.liked}
+            aria-pressed={ariaBool(props.engagement.liked)}
             aria-label={
               props.engagement.liked
                 ? tOr("components.list.row.unfavorite", "Remove {name} from favourites", [

@@ -24,7 +24,10 @@
  * of becoming a dead box, and the console names the failure.
  */
 
-import { createEffect, createSignal, onCleanup, onMount, Show } from "solid-js";
+import { ariaBool } from "@/lib/aria";
+import { on } from "@/lib/solid-compat";
+
+import { createTrackedEffect, createSignal, onCleanup, onSettled, Show, createEffect } from "solid-js";
 
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/input";
@@ -72,7 +75,7 @@ export function RichTextControl(props: ControlProps) {
     }
   };
 
-  onMount(() => {
+  onSettled(() => {
     void (async () => {
       const Quill = await loadQuill();
       if (disposed || container === undefined) {
@@ -126,18 +129,23 @@ export function RichTextControl(props: ControlProps) {
   // External changes (a load, a `fetch_from`, another widget) flow in. A
   // text-change caused by our own `setContents` settles because Quill's
   // normalized HTML is then written back to the core once.
-  createEffect(() => {
-    const value = props.field.value.text;
-    if (ready() && value !== lastEmitted) {
-      applyExternal(value);
-    }
-  });
+  createEffect(
+    () => [props.field.value.text, ready()] as const,
+    ([value]) => {
+      if (ready() && value !== lastEmitted) {
+        applyExternal(value);
+      }
+    },
+  );
 
-  createEffect(() => {
-    if (editor !== null) {
-      editor.enable(!props.readOnly);
-    }
-  });
+  createEffect(
+    () => props.readOnly,
+    (readOnly) => {
+      if (editor !== null) {
+        editor.enable(!readOnly);
+      }
+    },
+  );
 
   onCleanup(() => {
     disposed = true;
@@ -174,8 +182,8 @@ export function RichTextControl(props: ControlProps) {
           aria-multiline="true"
           aria-label={ariaLabel()}
           aria-describedby={props.describedBy}
-          aria-invalid={props.field.error !== null}
-          aria-readonly={props.readOnly}
+          aria-invalid={ariaBool(props.field.error !== null)}
+          aria-readonly={ariaBool(props.readOnly)}
         />
       </Show>
     </div>
@@ -218,12 +226,15 @@ export function MarkdownControl(props: ControlProps) {
     setLoading(false);
   };
 
-  createEffect(() => {
-    if (!preview()) {
-      return;
-    }
-    void render(props.field.value.text);
-  });
+  createEffect(
+    () => [preview(), props.field.value.text] as const,
+    ([show]) => {
+      if (!show) {
+        return;
+      }
+      void render(props.field.value.text);
+    },
+  );
 
   onCleanup(() => {
     disposed = true;
@@ -249,8 +260,8 @@ export function MarkdownControl(props: ControlProps) {
             }
             maxlength={props.field.max_length ?? undefined}
             class="font-mono text-sm max-md:text-base"
-            aria-invalid={props.field.error !== null}
-            aria-required={props.required}
+            aria-invalid={ariaBool(props.field.error !== null)}
+            aria-required={ariaBool(props.required)}
             aria-describedby={props.describedBy}
             onInput={(event) => props.onText(event.currentTarget.value)}
             onBlur={() => props.onBlur()}

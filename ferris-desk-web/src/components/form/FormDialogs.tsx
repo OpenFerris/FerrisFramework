@@ -1,3 +1,4 @@
+
 /**
  * The form's small modal dialogs: rename, delete, leave-with-unsaved-changes
  * and the shortcut reference.
@@ -8,7 +9,7 @@
  * confirmation.
  */
 
-import { createEffect, createSignal, For, Show } from "solid-js";
+import { createTrackedEffect, createSignal, For, Show, createEffect } from "solid-js";
 
 import { Button } from "@/components/ui/button";
 import { t } from "@/app/text";
@@ -28,11 +29,14 @@ export interface RenameDialogProps {
 export function RenameDialog(props: RenameDialogProps) {
   const [value, setValue] = createSignal("");
 
-  createEffect(() => {
-    if (props.open) {
-      setValue(props.current);
-    }
-  });
+  createEffect(
+    () => [props.open, props.current] as const,
+    ([open, current]) => {
+      if (open) {
+        setValue(current);
+      }
+    },
+  );
 
   const submit = () => {
     const next = value().trim();

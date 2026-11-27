@@ -1,8 +1,14 @@
 # ferris-desk-web
 
-The SolidJS CSR shell for the new Desk. It is **not** a Cargo workspace member:
+The SolidJS 2 CSR shell for the new Desk. It is **not** a Cargo workspace member:
 it consumes the core through two wasm artifacts and the TypeScript DTOs the core
 generates, and it talks to the REST API for data.
+
+Runtime: `solid-js` 2.0 / `@solidjs/web`, `@solidjs/router` 2 (routes are config
+objects and links are plain `<a>`), and `@solidjs/vite-plugin`. See
+`docs/adr/0004-solid-2.md` for the migration and the remaining
+`createTrackedEffect` bridge. The list virtualizer is local
+(`src/lib/virtual.ts`): TanStack's Solid adapter still targets 1.x.
 
 ```
 ferris-desk-web/

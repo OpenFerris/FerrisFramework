@@ -14,17 +14,12 @@
  * flavour, which reuses the same state and only swaps the content classes.
  */
 
+import { ariaBool } from "@/lib/aria";
+import { splitProps } from "@/lib/solid-compat";
+
 import clsx from "clsx";
-import {
-  createContext,
-  createEffect,
-  createSignal,
-  createUniqueId,
-  splitProps,
-  useContext,
-  type Accessor,
-  type JSX,
-} from "solid-js";
+import { createContext, createTrackedEffect, createSignal, createUniqueId, useContext, type Accessor } from "solid-js";
+import type { JSX } from "@solidjs/web";
 
 import { callHandler } from "./handler";
 
@@ -79,7 +74,7 @@ export function Popover(props: PopoverProps) {
     props.onOpenChange?.(next);
   };
 
-  createEffect(() => {
+  createTrackedEffect(() => {
     const element = content.current;
     if (element === undefined || typeof element.showPopover !== "function") {
       return;
@@ -93,9 +88,9 @@ export function Popover(props: PopoverProps) {
   });
 
   return (
-    <PopoverContext.Provider value={{ id, open, setOpen, content }}>
+    <PopoverContext value={{ id, open, setOpen, content }}>
       {props.children}
-    </PopoverContext.Provider>
+    </PopoverContext>
   );
 }
 
@@ -127,7 +122,7 @@ export function PopoverTrigger(props: PopoverTriggerProps) {
       {...rest}
       type="button"
       aria-haspopup={local.haspopup ?? "true"}
-      aria-expanded={popover.open()}
+      aria-expanded={ariaBool(popover.open())}
       aria-controls={popover.id}
       popovertarget={popover.id}
       style={

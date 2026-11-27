@@ -1,3 +1,4 @@
+
 /**
  * `/`: the default declared dashboard, or the index of every dashboard the
  * loaded apps publish.
@@ -8,8 +9,8 @@
  * says so instead of drawing an empty board.
  */
 
-import { A } from "@solidjs/router";
-import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+
+import { createMemo, createSignal, For, onCleanup, onSettled, Show } from "solid-js";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -52,7 +53,7 @@ export default function DashboardPage() {
     );
   };
 
-  onMount(() => {
+  onSettled(() => {
     void load();
   });
 
@@ -136,7 +137,7 @@ function DashboardIndex(props: { boards: Array<{ owner: string; dashboard: Dashb
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <For each={routable()}>
             {(entry) => (
-              <A
+              <a
                 href={entry.dashboard.route}
                 class="group flex flex-col gap-3 rounded-xl border border-border bg-card p-4 shadow-sm transition-colors hover:border-ring/60 hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:p-6"
               >
@@ -160,7 +161,7 @@ function DashboardIndex(props: { boards: Array<{ owner: string; dashboard: Dashb
                     <code>{entry.dashboard.route}</code> · {entry.owner}
                   </span>
                 </span>
-              </A>
+              </a>
             )}
           </For>
         </div>

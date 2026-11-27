@@ -1,9 +1,10 @@
+
 /**
  * One row of the repeatable field editor in Settings -> DocTypes.
  *
  * Fully controlled: every input reads `props.field` and publishes a new whole
  * row. The parent keeps the draft immutable and renders the rows with
- * `<Index>`, so a keystroke updates the row without replacing its DOM (focus
+ * `For keyed={false}` (the old `Index`), so a keystroke updates the row without replacing its DOM (focus
  * stays in the input) while reordering moves values, not components.
  */
 
@@ -264,7 +265,7 @@ export function FieldEditor(props: FieldEditorProps) {
               min="0"
               max="255"
               step="1"
-              inputMode="numeric"
+              inputmode="numeric"
               value={props.field.precision}
               disabled={props.disabled}
               onInput={(event) => set({ precision: event.currentTarget.value })}
@@ -281,7 +282,7 @@ export function FieldEditor(props: FieldEditorProps) {
               type="number"
               min="0"
               step="1"
-              inputMode="numeric"
+              inputmode="numeric"
               value={props.field.max_length}
               disabled={props.disabled}
               onInput={(event) => set({ max_length: event.currentTarget.value })}
@@ -303,7 +304,7 @@ export function FieldEditor(props: FieldEditorProps) {
               min="0"
               max="255"
               step="1"
-              inputMode="numeric"
+              inputmode="numeric"
               value={props.field.columns}
               disabled={props.disabled}
               aria-describedby={`${id()}-columns-hint`}
@@ -352,7 +353,7 @@ export function FieldEditor(props: FieldEditorProps) {
               min="0"
               max="255"
               step="1"
-              inputMode="numeric"
+              inputmode="numeric"
               value={props.field.permlevel}
               disabled={props.disabled}
               aria-describedby={`${id()}-permlevel-hint`}

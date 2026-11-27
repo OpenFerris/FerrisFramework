@@ -1,3 +1,4 @@
+
 /**
  * The settings surface's small shared pieces: a card, inline feedback, a
  * loading block, the "not migrated yet" panel and the labelled-control helpers.
@@ -7,7 +8,8 @@
  * server sent is announced instead of silently painted red.
  */
 
-import { For, Show, type JSX } from "solid-js";
+import { For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 
 import { tOr } from "@/app/text";
 import {

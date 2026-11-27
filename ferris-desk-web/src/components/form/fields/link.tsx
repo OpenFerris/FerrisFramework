@@ -1,3 +1,5 @@
+
+import { ariaBool } from "@/lib/aria";
 /**
  * `Link`, `Dynamic Link`, `Table MultiSelect` and the standard `tags` field.
  *
@@ -44,8 +46,8 @@ export function LinkControl(props: ControlProps) {
         placeholder={props.field.placeholder ?? t("components.form.field.document_placeholder")}
         readOnly={props.readOnly}
         allowFreeText
-        aria-invalid={props.field.error !== null}
-        aria-required={props.required}
+        aria-invalid={ariaBool(props.field.error !== null)}
+        aria-required={ariaBool(props.required)}
         aria-describedby={props.describedBy}
         onChange={(next) => props.onText(next[0] ?? "")}
         onSelect={() => props.onBlur()}
@@ -68,8 +70,8 @@ export function MultiLinkControl(props: ControlProps) {
       mode="multiple"
       placeholder={props.field.placeholder ?? t("components.form.field.search_document")}
       readOnly={props.readOnly}
-      aria-invalid={props.field.error !== null}
-      aria-required={props.required}
+      aria-invalid={ariaBool(props.field.error !== null)}
+      aria-required={ariaBool(props.required)}
       aria-describedby={props.describedBy}
       onChange={(next) => props.onText(encodeNameList(next))}
       onSelect={() => props.onBlur()}
@@ -87,8 +89,8 @@ export function TagsControl(props: ControlProps) {
       placeholder={props.field.placeholder ?? t("components.form.field.tags_placeholder")}
       readOnly={props.readOnly}
       allowFreeText
-      aria-invalid={props.field.error !== null}
-      aria-required={props.required}
+      aria-invalid={ariaBool(props.field.error !== null)}
+      aria-required={ariaBool(props.required)}
       aria-describedby={props.describedBy}
       onChange={(next) => props.onText(joinTags(next))}
       onSelect={() => props.onBlur()}

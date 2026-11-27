@@ -1,3 +1,5 @@
+
+import { ariaBool } from "@/lib/aria";
 /**
  * Date and time controls (`Date`, `Datetime`, `Time`, `Week`).
  *
@@ -9,7 +11,7 @@
  * never a time-zone-shifted one.
  */
 
-import { createEffect, createSignal } from "solid-js";
+import { createTrackedEffect, createSignal, createEffect } from "solid-js";
 
 import { Input } from "@/components/ui/input";
 import { fromDatetimeLocal, toDatetimeLocal } from "@/lib/form-layout";
@@ -21,8 +23,8 @@ function attrs(props: ControlProps) {
     id: props.id,
     name: props.field.fieldname,
     readonly: props.readOnly,
-    "aria-invalid": props.field.error !== null,
-    "aria-required": props.required,
+    "aria-invalid": ariaBool(props.field.error !== null),
+    "aria-required": ariaBool(props.required),
     "aria-describedby": props.describedBy,
     onBlur: () => props.onBlur(),
   };
@@ -44,12 +46,15 @@ export function DatetimeControl(props: ControlProps) {
   // wire's naive form. A local mirror keeps the browser's own segment editing
   // intact while every committed keystroke reaches the field.
   const [local, setLocal] = createSignal(toDatetimeLocal(props.field.value.text));
-  createEffect(() => {
-    const shown = toDatetimeLocal(props.field.value.text);
-    if (local() !== shown) {
-      setLocal(shown);
-    }
-  });
+  createEffect(
+    () => props.field.value.text,
+    (text) => {
+      const shown = toDatetimeLocal(text);
+      if (local() !== shown) {
+        setLocal(shown);
+      }
+    },
+  );
   return (
     <Input
       {...attrs(props)}

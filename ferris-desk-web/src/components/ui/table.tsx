@@ -3,7 +3,7 @@
  * parts in `ferris_web_ui::components::ui::table`.
  *
  * The list uses ARIA roles on native `<div>`s instead of a real `<table>`
- * because `@tanstack/solid-virtual` positions rows absolutely; absolutely
+ * because `lib/virtual` positions rows absolutely; absolutely
  * positioned `<tr>` elements break column alignment in every engine. The roles
  * (`table`, `rowgroup`, `row`, `columnheader`, `cell`) keep the semantics and
  * the keyboard/screen-reader behaviour of a table without pretending the DOM is
@@ -18,8 +18,12 @@
  * with `aria-sort` on the header itself.
  */
 
+import { ariaBool } from "@/lib/aria";
+import { splitProps } from "@/lib/solid-compat";
+
 import clsx from "clsx";
-import { Show, splitProps, type JSX } from "solid-js";
+import { Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 
 export type AriaSort = "ascending" | "descending" | "none";
 
@@ -35,7 +39,7 @@ export function Table(props: TableProps) {
 }
 
 export interface TableViewportProps extends JSX.HTMLAttributes<HTMLDivElement> {
-  /** The scroll container, for `@tanstack/solid-virtual`. */
+  /** The scroll container, for `lib/virtual`. */
   elementRef?: (element: HTMLDivElement) => void;
 }
 
@@ -78,7 +82,7 @@ export function TableRow(props: TableRowProps) {
     <div
       {...rest}
       role="row"
-      aria-selected={local.selected}
+      aria-selected={ariaBool(local.selected)}
       class={clsx(
         "ferris-table__row",
         local.head && "ferris-table__row--head",
@@ -136,7 +140,7 @@ export function TableCell(props: TableCellProps) {
 }
 
 export interface TableBodyProps extends JSX.HTMLAttributes<HTMLDivElement> {
-  /** Total virtual height, set by `@tanstack/solid-virtual`. */
+  /** Total virtual height, set by `lib/virtual`. */
   height?: number;
 }
 

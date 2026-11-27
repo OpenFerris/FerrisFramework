@@ -17,8 +17,10 @@
  * The hierarchy itself (cycles, unknown parents, pruning) is in `@/lib/tree`.
  */
 
-import { A, useParams } from "@solidjs/router";
-import { createEffect, createMemo, createSignal, on, onCleanup, Show } from "solid-js";
+import { on } from "@/lib/solid-compat";
+
+import { useParams } from "@solidjs/router";
+import { createTrackedEffect, createMemo, createSignal, onCleanup, Show } from "solid-js";
 
 import { TreeRows } from "@/components/collections/tree/TreeRows";
 import { Badge } from "@/components/ui/badge";
@@ -209,7 +211,7 @@ export default function TreePage() {
     }
   };
 
-  createEffect(
+  createTrackedEffect(
     on(
       () => [routeModule(), doctype()] as const,
       () => {
@@ -304,12 +306,12 @@ export default function TreePage() {
           <Button variant="outline" size="sm" disabled={loading()} onClick={() => void load()}>
             {tOr("views.common.reload", "Reload")}
           </Button>
-          <A
+          <a
             href={newHref()}
             class="ferris-button ferris-button--default inline-flex h-8 items-center justify-center gap-2 rounded-md px-3 text-sm font-medium"
           >
             {tOr("views.common.new", "New")}
-          </A>
+          </a>
         </div>
       </header>
 
@@ -369,12 +371,12 @@ export default function TreePage() {
               )}
             </EmptyDescription>
           </EmptyHeader>
-          <A
+          <a
             href={settingsHref()}
             class="ferris-button ferris-button--default inline-flex h-9 w-fit items-center justify-center gap-2 rounded-md px-4 text-sm font-medium"
           >
             {tOr("views.common.open_doctype_settings", "Open DocType settings")}
-          </A>
+          </a>
         </Empty>
       </Show>
 

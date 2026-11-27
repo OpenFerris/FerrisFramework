@@ -1,3 +1,5 @@
+
+import { ariaBool } from "@/lib/aria";
 /**
  * Numeric controls: `Int`, `Float`, `Duration`, `Currency` and `Percent`.
  *
@@ -27,8 +29,8 @@ function NumberInput(props: ControlProps) {
       readonly={props.readOnly}
       placeholder={props.field.placeholder ?? ""}
       value={props.field.value.text}
-      aria-invalid={props.field.error !== null}
-      aria-required={props.required}
+      aria-invalid={ariaBool(props.field.error !== null)}
+      aria-required={ariaBool(props.required)}
       aria-describedby={props.describedBy}
       onBlur={() => props.onBlur()}
       onInput={(event) => onInput(event.currentTarget.value)}

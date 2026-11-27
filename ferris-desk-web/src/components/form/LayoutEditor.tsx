@@ -18,8 +18,11 @@
  * the gaps named at the bottom of the inspector.
  */
 
-import { A } from "@solidjs/router";
-import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
+import { ariaBool, boolAttr } from "@/lib/aria";
+import { on } from "@/lib/solid-compat";
+
+
+import { createTrackedEffect, createSignal, For, onCleanup, onSettled, Show, createEffect } from "solid-js";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -199,11 +202,13 @@ export function LayoutEditor(props: LayoutEditorProps) {
     }
   };
 
-  createEffect(() => {
-    void props.view.doctype;
-    void loadCustom();
-    void loadMeta();
-  });
+  createEffect(
+    () => props.view.doctype,
+    () => {
+      void loadCustom();
+      void loadMeta();
+    },
+  );
 
   /** One raw field of the effective metadata, when it is there. */
   const metaField = (fieldname: string): Record<string, unknown> | null => {
@@ -266,7 +271,7 @@ export function LayoutEditor(props: LayoutEditorProps) {
       ? undefined
       : flatFields().find((field) => field.fieldname === selected());
 
-  createEffect(
+  createTrackedEffect(
     on(
       () => [selected(), custom(), meta()] as const,
       () => {
@@ -502,7 +507,7 @@ export function LayoutEditor(props: LayoutEditorProps) {
   // `topbar/shortcuts.rs`. An editable target keeps the browser's own text
   // undo: hijacking it inside a property input would make the editor feel
   // broken.
-  onMount(() => {
+  onSettled(() => {
     const handler = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "z") {
         return;
@@ -519,7 +524,9 @@ export function LayoutEditor(props: LayoutEditorProps) {
       void step(event.shiftKey);
     };
     window.addEventListener("keydown", handler);
-    onCleanup(() => window.removeEventListener("keydown", handler));
+
+
+    return () => window.removeEventListener("keydown", handler);
   });
 
 
@@ -733,9 +740,9 @@ export function LayoutEditor(props: LayoutEditorProps) {
   return (
     <section class="flex min-w-0 flex-col gap-3" aria-labelledby="layout-title">
       <header class="flex flex-wrap items-center gap-2 rounded-xl border bg-card px-3 py-2">
-        <A class="ferris-button ferris-button--ghost inline-flex h-8 items-center rounded-md px-2" href={exitHref()}>
+        <a class="ferris-button ferris-button--ghost inline-flex h-8 items-center rounded-md px-2" href={exitHref()}>
           <span aria-hidden="true">←</span> {t("components.form.menu.back_to_list")}
-        </A>
+        </a>
         <div class="min-w-0 flex-1">
           <h1 id="layout-title" class="truncate text-base font-semibold">
             {t("components.form.layout.title", [["doctype", props.view.doctype]])}
@@ -790,9 +797,9 @@ export function LayoutEditor(props: LayoutEditorProps) {
         >
           {t("components.form.menu.export_fixtures")}
         </Button>
-        <A class="ferris-button ferris-button--outline inline-flex h-8 items-center rounded-md border px-3 text-sm" href={exitHref()}>
+        <a class="ferris-button ferris-button--outline inline-flex h-8 items-center rounded-md border px-3 text-sm" href={exitHref()}>
           {t("components.form.menu.exit_layout")}
-        </A>
+        </a>
       </header>
 
       <Show when={error()}>
@@ -892,7 +899,7 @@ export function LayoutEditor(props: LayoutEditorProps) {
                                             ? "opacity-60"
                                             : ""
                                         }`}
-                                        draggable={!saving()}
+                                        draggable={boolAttr(!saving())}
                                         onDragStart={(event) => {
                                           setDragging(current().fieldname);
                                           if (event.dataTransfer !== null) {
@@ -939,7 +946,7 @@ export function LayoutEditor(props: LayoutEditorProps) {
                                               ? "bg-accent text-accent-foreground"
                                               : ""
                                           }`}
-                                          aria-pressed={selected() === current().fieldname}
+                                          aria-pressed={ariaBool(selected() === current().fieldname)}
                                           onClick={() => setSelected(current().fieldname)}
                                         >
                                           <span class="min-w-0 truncate font-medium">

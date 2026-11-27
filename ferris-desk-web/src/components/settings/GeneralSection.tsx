@@ -1,3 +1,4 @@
+
 /**
  * Settings -> General: the site's presentation, the theme list, the account
  * language and the notification flags.
@@ -10,7 +11,7 @@
  * verbatim.
  */
 
-import { createMemo, createSignal, For, onMount, Show } from "solid-js";
+import { createMemo, createSignal, For, onSettled, Show } from "solid-js";
 
 import { tOr } from "@/app/text";
 import { useSession } from "@/app/session";
@@ -346,7 +347,7 @@ function NotificationsCard() {
     }
   };
 
-  onMount(() => {
+  onSettled(() => {
     void load();
   });
 

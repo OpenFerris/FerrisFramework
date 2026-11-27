@@ -14,15 +14,9 @@
  * therefore what the next load reproduces.
  */
 
-import {
-  createEffect,
-  createMemo,
-  createSignal,
-  on,
-  onCleanup,
-  onMount,
-  Show,
-} from "solid-js";
+import { on } from "@/lib/solid-compat";
+
+import { createTrackedEffect, createMemo, createSignal, onCleanup, onSettled, Show } from "solid-js";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -156,7 +150,7 @@ export function DashboardGrid(props: DashboardGridProps) {
     return id === null ? undefined : instances().find((widget) => widget.id === id);
   });
 
-  createEffect(() => {
+  createTrackedEffect(() => {
     const id = selected();
     if (id !== null && !instances().some((widget) => widget.id === id)) {
       setSelected(null);
@@ -194,7 +188,7 @@ export function DashboardGrid(props: DashboardGridProps) {
     setLoading(false);
   };
 
-  createEffect(
+  createTrackedEffect(
     on(
       () => [props.owner, props.dashboardId, props.document?.doctype, props.document?.name] as const,
       () => {
@@ -205,7 +199,7 @@ export function DashboardGrid(props: DashboardGridProps) {
 
   // Native widgets follow a slow heartbeat outside edit mode, like the Leptos
   // board: editing does not repaint data under the user's hands.
-  onMount(() => {
+  onSettled(() => {
     if (typeof window === "undefined") {
       return;
     }
@@ -214,7 +208,9 @@ export function DashboardGrid(props: DashboardGridProps) {
         setRefresh((current) => current + 1);
       }
     }, 15_000);
-    onCleanup(() => window.clearInterval(handle));
+
+
+    return () => window.clearInterval(handle);
   });
 
   onCleanup(() => {
@@ -408,7 +404,7 @@ export function DashboardGrid(props: DashboardGridProps) {
   // (`views/dashboard/view.rs:419-509`): one bar for the route, no in-page
   // toolbar. Save/Cancel/Add/Configuration/Edit keep the reference order; the
   // full-screen toggle is the only action that survives full screen.
-  createEffect(() => {
+  createTrackedEffect(() => {
     if (bar === null) {
       return;
     }

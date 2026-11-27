@@ -12,8 +12,11 @@
  * own `aria-describedby` when the trigger is not a single wrapper element.
  */
 
+import { splitProps } from "@/lib/solid-compat";
+
 import clsx from "clsx";
-import { createUniqueId, splitProps, type JSX } from "solid-js";
+import { createUniqueId } from "solid-js";
+import type { JSX } from "@solidjs/web";
 
 export type TooltipPosition = "top" | "right" | "bottom" | "left";
 

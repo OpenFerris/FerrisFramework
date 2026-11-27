@@ -1,3 +1,4 @@
+
 /**
  * One kanban column: a drop target, its cards and its count.
  *
@@ -117,8 +118,7 @@ export function KanbanColumn(props: KanbanColumnProps) {
       }}
     >
       <div
-        class="flex flex-col gap-2 rounded-lg border border-border bg-muted/40"
-        classList={{ "ring-2 ring-ring/50 ring-inset": props.over }}
+        class={["flex flex-col gap-2 rounded-lg border border-border bg-muted/40", { "ring-2 ring-ring/50 ring-inset": props.over }]}
       >
         <div class="flex min-w-0 items-center justify-between gap-2 border-b border-border px-3 py-2">
           <h2 class="truncate text-sm font-medium text-foreground" id={headingId}>

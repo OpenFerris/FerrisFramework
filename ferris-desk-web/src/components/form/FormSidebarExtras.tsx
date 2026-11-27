@@ -1,3 +1,5 @@
+
+import { ariaBool } from "@/lib/aria";
 /**
  * DocType-driven extras of the form sidebar: Actions and Connections.
  *
@@ -96,7 +98,7 @@ export function DocTypeActionsPanel(props: DocTypeActionsProps) {
                 <Button
                   variant="outline"
                   size="sm"
-                  aria-busy={busy()}
+                  aria-busy={ariaBool(busy())}
                   disabled={busy() || !canRun() || methodFor(action) === null}
                   onClick={() => {
                     const method = methodFor(action);

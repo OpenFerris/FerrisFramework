@@ -1,3 +1,4 @@
+
 /**
  * The session context: one owner for "who is signed in", the site settings and
  * the auth guard's decisions.
@@ -15,15 +16,13 @@
  * an anonymous one falls through to the route guard's `/login?next=`.
  */
 
-import {
-  createContext,
+import { createContext,
   createSignal,
   onCleanup,
-  onMount,
+  onSettled,
   useContext,
-  type Accessor,
-  type JSX,
-} from "solid-js";
+  type Accessor } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { useLocation, useNavigate } from "@solidjs/router";
 
 import {
@@ -152,7 +151,7 @@ export function SessionProvider(props: { children?: JSX.Element }): JSX.Element 
     })();
   };
 
-  onMount(() => {
+  onSettled(() => {
     bootstrap();
     // The transport reports a 401; the shell decides. While a user is signed
     // in we keep the page mounted and raise the relogin dialog; a guest is sent
@@ -231,7 +230,7 @@ export function SessionProvider(props: { children?: JSX.Element }): JSX.Element 
     retry: bootstrap,
   };
 
-  return <SessionContext.Provider value={value}>{props.children}</SessionContext.Provider>;
+  return <SessionContext value={value}>{props.children}</SessionContext>;
 }
 
 export function useSession(): SessionContextValue {

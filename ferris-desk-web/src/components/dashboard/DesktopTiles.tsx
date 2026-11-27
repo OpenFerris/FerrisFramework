@@ -1,3 +1,5 @@
+
+import { boolAttr } from "@/lib/aria";
 /**
  * The desk grid's tiles: a workspace, a folder and their arrange controls.
  *
@@ -81,8 +83,7 @@ export function DesktopIconGrid(props: GridProps) {
         {(icon) => (
           <li
             data-icon={icon.id}
-            class="group/tile relative flex w-20 flex-col items-center pb-1"
-            classList={{ "opacity-40": icon.hidden === true }}
+            class={["group/tile relative flex w-20 flex-col items-center pb-1", { "opacity-40": icon.hidden === true }]}
             aria-current={props.selectedId() === icon.id ? "true" : undefined}
           >
             <Show
@@ -103,8 +104,7 @@ export function DesktopIconGrid(props: GridProps) {
             <Show when={props.over()?.id === icon.id}>
               <span
                 aria-hidden="true"
-                class="pointer-events-none absolute top-2 h-16 w-0.5 rounded-full bg-ring"
-                classList={{ "left-1": !props.over()?.after, "right-1": props.over()?.after }}
+                class={["pointer-events-none absolute top-2 h-16 w-0.5 rounded-full bg-ring", { "left-1": !props.over()?.after, "right-1": props.over()?.after }]}
               />
             </Show>
           </li>
@@ -139,14 +139,13 @@ function WorkspaceTile(props: {
       <button
         type="button"
         data-workspace={props.icon.id}
-        draggable={props.editing() && !hidden()}
+        draggable={boolAttr(props.editing() && !hidden())}
         title={hidden() ? accessible() : label()}
         aria-label={hidden() ? accessible() : label()}
-        class="flex size-16 touch-manipulation items-center justify-center rounded-2xl bg-primary/10 text-primary transition-transform hover:scale-105 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-        classList={{
+        class={["flex size-16 touch-manipulation items-center justify-center rounded-2xl bg-primary/10 text-primary transition-transform hover:scale-105 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50", {
           "cursor-grab": props.editing() && !hidden(),
           "ring-2 ring-ring": props.over()?.id === props.icon.id,
-        }}
+        }]}
         onDblClick={() => {
           if (!props.editing()) {
             props.onOpen(props.icon.id);
@@ -210,14 +209,13 @@ function FolderTile(props: {
       <button
         type="button"
         data-folder={props.icon.id}
-        draggable={props.editing()}
+        draggable={boolAttr(props.editing())}
         title={label()}
         aria-label={label()}
-        class={`flex size-16 touch-manipulation items-center justify-center rounded-2xl transition-transform hover:scale-105 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 ${folderColorClass(props.icon.color)}`}
-        classList={{
+        class={[`flex size-16 touch-manipulation items-center justify-center rounded-2xl transition-transform hover:scale-105 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 ${folderColorClass(props.icon.color)}`, {
           "cursor-grab": props.editing(),
           "ring-2 ring-ring": props.over()?.id === props.icon.id,
-        }}
+        }]}
       >
         <Icon name={folderGlyph(props.icon.icon)} class="size-9" />
       </button>

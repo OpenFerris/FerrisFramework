@@ -1,3 +1,4 @@
+
 /**
  * The widget catalogue drawer: `/api/ui-extensions` widgets grouped by their
  * declared category, with "All widgets" first and the untagged shelf last.
@@ -8,7 +9,7 @@
  * the backdrop are the browser's.
  */
 
-import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
+import { createTrackedEffect, createMemo, createSignal, For, Show, createEffect } from "solid-js";
 
 import { Sheet } from "@/components/ui/sheet";
 import { Badge } from "@/components/ui/badge";
@@ -35,11 +36,14 @@ const ALL = "views.dashboard.all_widgets";
 export function WidgetPalette(props: WidgetPaletteProps) {
   const [shelf, setShelf] = createSignal<string | null>(null);
 
-  createEffect(() => {
-    if (!props.open) {
-      setShelf(null);
-    }
-  });
+  createEffect(
+    () => props.open,
+    (open) => {
+      if (!open) {
+        setShelf(null);
+      }
+    },
+  );
 
   const total = createMemo(() => props.groups.reduce((sum, group) => sum + group.entries.length, 0));
   const allEntries = createMemo(() => props.groups.flatMap((group) => group.entries));
@@ -167,8 +171,7 @@ function ShelfCard(props: {
       </span>
       <Show when={mosaic().length > 0}>
         <span
-          class="grid gap-1 bg-background p-2"
-          classList={{ "grid-cols-1": mosaic().length <= 1, "grid-cols-2": mosaic().length > 1 }}
+          class={["grid gap-1 bg-background p-2", { "grid-cols-1": mosaic().length <= 1, "grid-cols-2": mosaic().length > 1 }]}
         >
           <For each={mosaic()}>
             {(entry) => <WidgetPreview def={entry.def} owner={entry.owner} />}

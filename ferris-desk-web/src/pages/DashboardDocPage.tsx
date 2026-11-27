@@ -17,7 +17,7 @@
  */
 
 import { useParams } from "@solidjs/router";
-import { createMemo, createSignal, onCleanup, onMount, Show } from "solid-js";
+import { createMemo, createSignal, onCleanup, onSettled, Show } from "solid-js";
 
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyTitle } from "@/components/ui/empty";
@@ -235,7 +235,7 @@ export default function DashboardDocPage() {
     });
   };
 
-  onMount(() => {
+  onSettled(() => {
     void load();
   });
   onCleanup(() => {

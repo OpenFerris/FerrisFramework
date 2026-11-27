@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vitest/config";
-import solid from "vite-plugin-solid";
+import solid from "@solidjs/vite-plugin";
 import type { Plugin, ViteDevServer } from "vite";
 
 const projectRoot = fileURLToPath(new URL(".", import.meta.url));

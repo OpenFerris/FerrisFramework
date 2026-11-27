@@ -173,7 +173,9 @@ if (undefinedClasses.length === 0) {
 const leptosRoutes = [...read(resolve(leptos, "src/app/routes.rs")).matchAll(/path=path!\("([^"]+)"\)/g)]
   .map((match) => match[1])
   .sort();
-const solidRoutes = [...read(resolve(project, "src/App.tsx")).matchAll(/<Route\s+path="([^"]+)"/g)]
+// Solid Router 2 defines routes as config objects (`{ path: "/…" }`); the
+// audit reads the same table the router does, not JSX that no longer exists.
+const solidRoutes = [...read(resolve(project, "src/App.tsx")).matchAll(/\{\s*path:\s*"([^"]+)"/g)]
   .map((match) => (match[1] === "*" ? "/*rest" : match[1]))
   .sort();
 const missingRoutes = leptosRoutes.filter((route) => !solidRoutes.includes(route));

@@ -1,3 +1,5 @@
+
+import { ariaBool } from "@/lib/aria";
 /**
  * The board appearance drawer: gap, padding, radius, background token and the
  * full-screen title flag — for this board, and (when the server allows it) for
@@ -190,12 +192,11 @@ function ScopeButton(props: { active: boolean; label: string; onClick: () => voi
   return (
     <button
       type="button"
-      aria-pressed={props.active}
-      class="h-8 rounded-sm px-3 text-xs font-medium focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-      classList={{
+      aria-pressed={ariaBool(props.active)}
+      class={["h-8 rounded-sm px-3 text-xs font-medium focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none", {
         "bg-card text-foreground shadow-xs": props.active,
         "text-muted-foreground": !props.active,
-      }}
+      }]}
       onClick={props.onClick}
     >
       {props.label}

@@ -1,3 +1,4 @@
+
 /**
  * The links of the active workspace in the rail.
  *
@@ -10,7 +11,7 @@
  */
 
 import { For, Show } from "solid-js";
-import { A } from "@solidjs/router";
+
 
 import { Icon } from "./icons";
 import { routeIsActive, safeHref, type WorkspaceItem } from "@/lib/modules";
@@ -25,9 +26,9 @@ export interface ItemListProps {
   depth: number;
 }
 
-export function ItemList(props: ItemListProps): import("solid-js").JSX.Element {
+export function ItemList(props: ItemListProps): import("@solidjs/web").JSX.Element {
   return (
-    <div class="mt-0.5 space-y-0.5" classList={{ "space-y-1": props.collapsed }}>
+    <div class={["mt-0.5 space-y-0.5", { "space-y-1": props.collapsed }]}>
       <For each={props.items}>
         {(item, index) => {
           const key = `${props.prefix}::${props.depth}::${index()}`;
@@ -101,16 +102,14 @@ function Group(props: {
         <Show when={!props.collapsed}>
           <span class="min-w-0 flex-1 truncate text-left">{props.item.label}</span>
           <span
-            class="inline-flex shrink-0 text-muted-foreground/70 transition-transform duration-200"
-            classList={{ "rotate-90": props.open }}
+            class={["inline-flex shrink-0 text-muted-foreground/70 transition-transform duration-200", { "rotate-90": props.open }]}
           >
             <Icon name="chevron-right" class="size-3.5" />
           </span>
         </Show>
         <Show when={props.collapsed}>
           <span
-            class="pointer-events-none absolute bottom-0 right-0.5 inline-block text-muted-foreground/70 transition-transform duration-200"
-            classList={{ "rotate-90": props.open }}
+            class={["pointer-events-none absolute bottom-0 right-0.5 inline-block text-muted-foreground/70 transition-transform duration-200", { "rotate-90": props.open }]}
           >
             <Icon name="chevron-right" class="size-2.5" />
           </span>
@@ -118,7 +117,7 @@ function Group(props: {
       </button>
       <Show when={props.open}>
         <div
-          classList={{
+          class={{
             "ml-4 border-l border-sidebar-border pl-2":
               !props.collapsed && props.depth === 0,
             "ml-3 border-l border-sidebar-border pl-2":
@@ -208,12 +207,11 @@ function Leaf(props: {
   }
 
   return (
-    <A
+    <a
       href={props.item.route}
-      class={tile()}
-      classList={{
+      class={[tile(), {
         "ferris-desk-sidebar__item--active": active(),
-      }}
+      }]}
       title={props.item.label}
       aria-current={active() ? "page" : undefined}
       aria-label={props.item.label}
@@ -222,7 +220,7 @@ function Leaf(props: {
       <Show when={!props.collapsed}>
         <span class="min-w-0 flex-1 truncate">{props.item.label}</span>
       </Show>
-    </A>
+    </a>
   );
 }
 

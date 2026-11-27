@@ -1,3 +1,5 @@
+
+import { ariaBool } from "@/lib/aria";
 /**
  * The report table: a real `<table>` with a caption, column headers and a
  * scroll container.
@@ -47,7 +49,7 @@ export function ReportTable(props: ReportTableProps) {
   return (
     <div
       class="ferris-card overflow-x-auto rounded-xl border focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-      tabIndex={0}
+      tabindex={0}
       role="region"
       aria-label={tOr("views.report.table_region", "{doctype}: scrollable table", [
         ["doctype", props.title],
@@ -73,7 +75,7 @@ export function ReportTable(props: ReportTableProps) {
             </For>
           </tr>
         </thead>
-        <tbody aria-busy={props.loading}>
+        <tbody aria-busy={ariaBool(props.loading)}>
           <Show
             when={props.rows.length > 0}
             fallback={

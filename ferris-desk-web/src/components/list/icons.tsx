@@ -1,3 +1,5 @@
+
+import { ariaBool } from "@/lib/aria";
 /**
  * The list's own glyphs.
  *
@@ -7,7 +9,8 @@
  * token class, never from the path.
  */
 
-import { For, type JSX } from "solid-js";
+import { For } from "solid-js";
+import type { JSX } from "@solidjs/web";
 
 const SHAPES = {
   filter: ["M3 5h18", "M6 12h12", "M10 19h4"],

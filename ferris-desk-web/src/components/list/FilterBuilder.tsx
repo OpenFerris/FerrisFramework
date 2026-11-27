@@ -1,3 +1,5 @@
+
+import { ariaBool } from "@/lib/aria";
 /**
  * The advanced filter builder.
  *
@@ -12,7 +14,7 @@
  * `SetFilters` is the only way they change.
  */
 
-import { createEffect, createSignal, For, Index, Show } from "solid-js";
+import { createTrackedEffect, createSignal, For, Show, createEffect } from "solid-js";
 
 import { tOr } from "@/app/text";
 import { Button } from "@/components/ui/button";
@@ -79,13 +81,15 @@ export function FilterBuilder(props: FilterBuilderProps) {
   const fieldFor = (fieldname: string): ListMetaField | undefined =>
     fields().find((field) => field.fieldname === fieldname);
 
-  createEffect(() => {
-    const key = JSON.stringify(props.filters);
-    if (key === synced) {
-      return;
-    }
-    synced = key;
-    const seeded = props.filters.map((filter) => ({
+  createEffect(
+    () => props.filters,
+    (filters) => {
+      const key = JSON.stringify(filters);
+      if (key === synced) {
+        return;
+      }
+      synced = key;
+      const seeded = filters.map((filter) => ({
       id: nextRowId++,
       field: filter.field,
       op: filter.op,
@@ -180,7 +184,7 @@ export function FilterBuilder(props: FilterBuilderProps) {
             }
           >
             <div class="flex max-h-[55dvh] flex-col gap-2 overflow-y-auto sm:max-h-80">
-              <Index each={rows()}>
+              <For each={rows()} keyed={false}>
                 {(row, index) => {
                   const selectedField = () => fieldFor(row().field) ?? firstField();
                   const label = () => {
@@ -194,7 +198,7 @@ export function FilterBuilder(props: FilterBuilderProps) {
                           variant={row().or ? "secondary" : "ghost"}
                           size="sm"
                           class="w-12 shrink-0 px-1 text-[10px] font-semibold tracking-wide"
-                          aria-pressed={row().or}
+                          aria-pressed={ariaBool(row().or)}
                           aria-label={tOr(
                             "components.list.filter.group",
                             "Starts a new OR group",
@@ -272,7 +276,7 @@ export function FilterBuilder(props: FilterBuilderProps) {
                     </div>
                   );
                 }}
-              </Index>
+              </For>
             </div>
 
             <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">

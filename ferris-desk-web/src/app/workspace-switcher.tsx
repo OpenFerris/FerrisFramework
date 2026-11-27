@@ -1,3 +1,4 @@
+
 /**
  * The rail's workspace switcher: the header dropdown of
  * `ferris-web/src/desk/sidebar/header_dropdown.rs`.
@@ -22,7 +23,8 @@
  * returns focus, and Escape closes. Up/down/Home/End move inside a level.
  */
 
-import { createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createMemo, createSignal, For, onCleanup, onSettled, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { useNavigate } from "@solidjs/router";
 
 import { Icon } from "./icons";
@@ -67,7 +69,7 @@ export function WorkspaceSwitcher(props: WorkspaceSwitcherProps) {
   const homePage = () => safeHref(props.site?.home_page);
   const helpLink = () => safeHref(props.site?.help_link);
 
-  onMount(() => {
+  onSettled(() => {
     const onPointer = (event: PointerEvent): void => {
       if (!open()) {
         return;
@@ -84,10 +86,12 @@ export function WorkspaceSwitcher(props: WorkspaceSwitcherProps) {
     };
     document.addEventListener("pointerdown", onPointer);
     document.addEventListener("keydown", onKey);
-    onCleanup(() => {
+
+
+    return () => {
       document.removeEventListener("pointerdown", onPointer);
       document.removeEventListener("keydown", onKey);
-    });
+    };
   });
 
   const close = (): void => {
@@ -162,11 +166,10 @@ export function WorkspaceSwitcher(props: WorkspaceSwitcherProps) {
     <div class="relative" ref={(element) => (wrapper = element)} data-name="HeaderDropdown">
       <button
         type="button"
-        class="flex items-center rounded-lg transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-        classList={{
+        class={["flex items-center rounded-lg transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50", {
           "w-full gap-2.5 p-2": props.expanded,
           "mx-auto h-10 w-10 justify-center": !props.expanded,
-        }}
+        }]}
         aria-haspopup="menu"
         aria-expanded={open() ? "true" : "false"}
         title={current()?.label ?? st("desk.header.workspace_fallback")}
@@ -186,8 +189,7 @@ export function WorkspaceSwitcher(props: WorkspaceSwitcherProps) {
             </span>
           </span>
           <span
-            class="inline-flex shrink-0 text-muted-foreground transition-transform duration-200"
-            classList={{ "rotate-180": open() }}
+            class={["inline-flex shrink-0 text-muted-foreground transition-transform duration-200", { "rotate-180": open() }]}
           >
             <Icon name="chevron-down" class="size-4" />
           </span>
@@ -201,11 +203,10 @@ export function WorkspaceSwitcher(props: WorkspaceSwitcherProps) {
           data-menu-level=""
           // The panel scrolls only on a phone: a desktop submenu opens beside
           // its row with `left-full`, and `overflow-y-auto` here would clip it.
-          class="absolute z-50 w-64 max-w-[calc(100vw-1rem)] rounded-xl border border-border bg-card p-1 text-popover-foreground shadow-lg max-md:max-h-[70dvh] max-md:overflow-y-auto max-md:overscroll-contain"
-          classList={{
+          class={["absolute z-50 w-64 max-w-[calc(100vw-1rem)] rounded-xl border border-border bg-card p-1 text-popover-foreground shadow-lg max-md:max-h-[70dvh] max-md:overflow-y-auto max-md:overscroll-contain", {
             "left-0 top-full mt-1": props.expanded,
             "left-full top-0 ml-2": !props.expanded,
-          }}
+          }]}
           onKeyDown={onMenuKeyDown}
         >
           <MenuRow
@@ -326,11 +327,10 @@ function MenuRow(props: {
     <button
       type="button"
       role="menuitem"
-      class="flex w-full min-w-0 items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring max-md:min-h-10"
-      classList={{
+      class={["flex w-full min-w-0 items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring max-md:min-h-10", {
         "text-popover-foreground": props.muted !== true,
         "text-muted-foreground": props.muted === true,
-      }}
+      }]}
       onClick={props.onClick}
     >
       <Icon name={props.icon} class="size-4 shrink-0" />

@@ -1,3 +1,4 @@
+
 /**
  * The two controls the advanced builder and the quick rows share: the operator
  * menu and the value editor.

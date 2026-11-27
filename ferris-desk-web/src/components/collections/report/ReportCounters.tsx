@@ -1,3 +1,5 @@
+
+import { ariaBool } from "@/lib/aria";
 /**
  * The report's counters, drawn from the server's own `total`s.
  *
@@ -26,7 +28,7 @@ function Stat(props: { label: string; value: string; busy: boolean }) {
       <dt class="text-xs font-medium text-muted-foreground">{props.label}</dt>
       <dd
         class="text-2xl font-semibold tabular-nums text-foreground"
-        aria-busy={props.busy}
+        aria-busy={ariaBool(props.busy)}
       >
         {props.busy ? "…" : props.value}
       </dd>

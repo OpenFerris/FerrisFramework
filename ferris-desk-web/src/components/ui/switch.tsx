@@ -8,8 +8,12 @@
  * (`defaultChecked`), so a form and a local toggle share one component.
  */
 
+import { ariaBool } from "@/lib/aria";
+import { splitProps } from "@/lib/solid-compat";
+
 import clsx from "clsx";
-import { createSignal, splitProps, type JSX } from "solid-js";
+import { createSignal } from "solid-js";
+import type { JSX } from "@solidjs/web";
 
 import { callHandler } from "./handler";
 
@@ -47,7 +51,7 @@ export function Switch(props: SwitchProps) {
       {...rest}
       type={local.type ?? "button"}
       role="switch"
-      aria-checked={isChecked()}
+      aria-checked={ariaBool(isChecked())}
       disabled={local.disabled}
       data-state={state()}
       class={clsx(

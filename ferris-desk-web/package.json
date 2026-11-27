@@ -12,8 +12,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@solidjs/router": "^0.15.4",
-    "@tanstack/solid-virtual": "^3.13.55",
+    "@solidjs/router": "^2.0.1",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "jsbarcode": "^3.11.6",
@@ -21,16 +20,17 @@
     "leaflet-draw": "file:vendor/leaflet-draw",
     "marked": "^15.0.12",
     "quill": "^2.0.3",
-    "solid-js": "^1.9.20"
+    "solid-js": "^2.0.4",
+    "@solidjs/web": "^2.0.4"
   },
   "devDependencies": {
-    "@solidjs/testing-library": "^0.8.10",
+    "@solidjs/testing-library": "1.0.0-rc.2",
     "@tailwindcss/vite": "^4.3.5",
     "tailwindcss": "^4.3.5",
     "typescript": "^5.9.3",
     "vite": "^8.3.8",
-    "vite-plugin-solid": "^2.11.17",
-    "vitest": "^4.1.12"
+    "vitest": "^4.1.12",
+    "@solidjs/vite-plugin": "^3.0.1"
   },
   "engines": {
     "node": ">=24"

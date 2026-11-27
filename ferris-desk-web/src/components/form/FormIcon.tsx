@@ -1,3 +1,4 @@
+
 /**
  * The handful of glyphs the form surfaces need that the shell's icon set does
  * not carry (`src/app/icons.tsx` only covers the chrome).
@@ -9,7 +10,8 @@
  * implementations read the same.
  */
 
-import { For, type JSX } from "solid-js";
+import { For } from "solid-js";
+import type { JSX } from "@solidjs/web";
 
 const SHAPES: Record<string, string[]> = {
   plus: ["M5 12h14", "M12 5v14"],

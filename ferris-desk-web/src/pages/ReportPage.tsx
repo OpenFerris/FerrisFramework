@@ -19,8 +19,10 @@
  * works when it is mounted there.
  */
 
+import { on } from "@/lib/solid-compat";
+
 import { useParams } from "@solidjs/router";
-import { createEffect, createMemo, createSignal, on, onCleanup, Show } from "solid-js";
+import { createTrackedEffect, createMemo, createSignal, onCleanup, Show } from "solid-js";
 
 import { ReportCounters } from "@/components/collections/report/ReportCounters";
 import { ReportFilters } from "@/components/collections/report/ReportFilters";
@@ -227,7 +229,7 @@ export default function ReportPage() {
     }
   };
 
-  createEffect(
+  createTrackedEffect(
     on(
       () => doctype(),
       () => {

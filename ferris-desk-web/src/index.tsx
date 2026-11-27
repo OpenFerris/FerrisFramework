@@ -3,7 +3,7 @@
  * server's REST API owns the data. Nothing here renders on the server.
  */
 
-import { render } from "solid-js/web";
+import { render } from "@solidjs/web";
 
 import App from "./App";
 import "./styles/app.css";

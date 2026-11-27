@@ -10,16 +10,10 @@
  * shell in the right colours.
  */
 
-import {
-  createContext,
-  createEffect,
-  createSignal,
-  For,
-  on,
-  Show,
-  useContext,
-  type JSX,
-} from "solid-js";
+import { on } from "@/lib/solid-compat";
+
+import { createContext, createTrackedEffect, createSignal, For, Show, useContext } from "solid-js";
+import type { JSX } from "@solidjs/web";
 
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -41,7 +35,11 @@ export interface ThemeContextValue {
   select: (id: string) => void;
 }
 
-const ThemeContext = createContext<ThemeContextValue>();
+const ThemeContext = createContext<ThemeContextValue>({
+  themes: () => [],
+  current: () => "light",
+  select: () => {},
+});
 
 function storage(): Storage | null {
   if (typeof window === "undefined") {
@@ -111,7 +109,7 @@ export function ThemeProvider(props: { children?: JSX.Element }): JSX.Element {
 
   // Paint before the first paint (index.tsx already set the attribute; this
   // also applies the saved palette once its spec is known).
-  createEffect(() => {
+  createTrackedEffect(() => {
     const id = current();
     const spec = themes().find((theme) => theme.id === id) ?? fallbackTheme(themes(), id);
     applyTheme(spec);
@@ -125,7 +123,7 @@ export function ThemeProvider(props: { children?: JSX.Element }): JSX.Element {
   // `/api/themes` is session-guarded (the login page boots from the local
   // built-ins), so ask for the catalogue only once the probe is authenticated.
   let fetched = false;
-  createEffect(
+  createTrackedEffect(
     on(
       () => session.status(),
       (status) => {
@@ -170,7 +168,7 @@ export function ThemeProvider(props: { children?: JSX.Element }): JSX.Element {
     },
   };
 
-  return <ThemeContext.Provider value={value}>{props.children}</ThemeContext.Provider>;
+  return <ThemeContext value={value}>{props.children}</ThemeContext>;
 }
 
 function fallbackTheme(themes: ThemeSpec[], id: string): ThemeSpec {

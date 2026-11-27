@@ -7,9 +7,12 @@
  * `variants!` block verbatim.
  */
 
+import { splitProps } from "@/lib/solid-compat";
+
 import { cva, type VariantProps } from "class-variance-authority";
 import clsx from "clsx";
-import { splitProps, type JSX } from "solid-js";
+
+import type { JSX } from "@solidjs/web";
 
 const badge = cva("ferris-badge inline-flex items-center font-semibold rounded-md border w-fit", {
   variants: {

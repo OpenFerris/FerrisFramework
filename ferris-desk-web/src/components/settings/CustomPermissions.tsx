@@ -1,3 +1,4 @@
+
 /**
  * Settings -> Permissions: the custom permission types.
  *
@@ -157,7 +158,7 @@ export function CustomPermissionsCard(props: { catalogue: string[] }) {
                   "views.permissions.table_aria",
                   "Custom permission type matrix",
                 )}
-                tabIndex={0}
+                tabindex={0}
               >
                 <table class="w-full min-w-[480px] border-collapse text-sm">
                   <thead class="bg-muted/40">

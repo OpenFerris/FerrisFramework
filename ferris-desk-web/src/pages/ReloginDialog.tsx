@@ -1,3 +1,4 @@
+
 /**
  * Re-authentication without leaving the page.
  *
@@ -11,7 +12,7 @@
  * concurrent-session cap, not a wrong password, and is reported as such.
  */
 
-import { createEffect, createSignal, Show } from "solid-js";
+import { createTrackedEffect, createSignal, Show, createEffect } from "solid-js";
 
 import { Dialog } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -35,15 +36,17 @@ export default function ReloginDialog(props: ReloginDialogProps) {
 
   // Prefill the address of the user who is actually signed in now; never
   // overwrite what was typed after a failed attempt.
-  createEffect(() => {
-    if (!props.open) {
-      return;
-    }
-    const me = session.user();
-    if (me !== null && username().trim() === "" && me.email !== "") {
-      setUsername(me.email);
-    }
-  });
+  createEffect(
+    () => [props.open, session.user()] as const,
+    ([open, me]) => {
+      if (!open) {
+        return;
+      }
+      if (me !== null && username().trim() === "" && me.email !== "") {
+        setUsername(me.email);
+      }
+    },
+  );
 
   const submit = async (): Promise<void> => {
     if (busy()) {

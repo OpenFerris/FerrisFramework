@@ -1,3 +1,5 @@
+
+import { ariaBool } from "@/lib/aria";
 /**
  * Text-family controls.
  *
@@ -19,8 +21,8 @@ function common(props: ControlProps) {
     id: props.id,
     name: props.field.fieldname,
     readonly: props.readOnly,
-    "aria-invalid": props.field.error !== null,
-    "aria-required": props.required,
+    "aria-invalid": ariaBool(props.field.error !== null),
+    "aria-required": ariaBool(props.required),
     "aria-describedby": props.describedBy,
     onBlur: () => props.onBlur(),
   };
@@ -90,7 +92,7 @@ export function JsonControl(props: ControlProps) {
       spellcheck={false}
       value={props.field.value.text}
       placeholder={props.field.placeholder ?? '{"key": "value"}'}
-      aria-invalid={props.field.error !== null || invalid()}
+      aria-invalid={ariaBool(props.field.error !== null || invalid())}
       onInput={(event) => props.onText(event.currentTarget.value)}
     />
   );

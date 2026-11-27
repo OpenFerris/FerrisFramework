@@ -1,3 +1,4 @@
+
 /**
  * The shell's top bar: breadcrumbs, global search, notifications and the user
  * menu.
@@ -16,7 +17,7 @@
  */
 
 import { For, Show } from "solid-js";
-import { A, useLocation, useNavigate } from "@solidjs/router";
+import { useLocation, useNavigate } from "@solidjs/router";
 
 import {
   useFormBar,
@@ -150,26 +151,26 @@ export function TopBar(props: TopBarProps) {
             </button>
           </Show>
           <Show when={form() === null}>
-            <A
+            <a
               href="/desk"
               class="flex size-9 items-center justify-center rounded-lg bg-primary text-sm font-bold text-primary-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
               title="Ferris Desk"
               aria-label={st("desk.topbar.home")}
             >
               F
-            </A>
+            </a>
           </Show>
           <Show when={!isDeskHome() && props.crumbs.length > 0}>
             <div class="flex min-w-0 flex-1 items-center gap-1.5 md:hidden">
               <Show when={backCrumb()}>
                 {(crumb) => (
-                  <A
+                  <a
                     href={crumb().href ?? "/"}
                     class="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     aria-label={st("common.back")}
                   >
                     <Icon name="chevron-left" class="size-4" />
-                  </A>
+                  </a>
                 )}
               </Show>
               <span class="flex min-w-0 flex-1 flex-col justify-center leading-tight">
@@ -203,20 +204,19 @@ export function TopBar(props: TopBarProps) {
                       when={crumb.href !== undefined}
                       fallback={
                         <span
-                          class="min-w-0 truncate"
-                          classList={{ "font-medium text-foreground": crumb.current }}
+                          class={["min-w-0 truncate", { "font-medium text-foreground": crumb.current }]}
                           aria-current={crumb.current ? "page" : undefined}
                         >
                           {crumb.label}
                         </span>
                       }
                     >
-                      <A
+                      <a
                         class="min-w-0 truncate text-muted-foreground transition-colors hover:text-foreground"
                         href={crumb.href ?? "/"}
                       >
                         {crumb.label}
-                      </A>
+                      </a>
                     </Show>
                   </>
                 )}

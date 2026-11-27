@@ -19,7 +19,10 @@
  * instead of offering a write that would 404.
  */
 
-import { createEffect, createSignal, For, on, Show } from "solid-js";
+import { ariaBool } from "@/lib/aria";
+import { on } from "@/lib/solid-compat";
+
+import { createTrackedEffect, createSignal, For, Show } from "solid-js";
 
 import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/input";
@@ -254,7 +257,7 @@ export function FormSidebar(props: FormSidebarProps) {
     setLoading(false);
   };
 
-  createEffect(
+  createTrackedEffect(
     on(
       () => [props.view.doctype, props.view.name, props.view.is_new] as const,
       () => {
@@ -392,7 +395,7 @@ export function FormSidebar(props: FormSidebarProps) {
     <aside
       class={`${props.open ? "flex" : "hidden"} w-full min-w-0 shrink-0 flex-col gap-4`}
       aria-label={t("components.form.sidebar.aria")}
-      aria-busy={loading()}
+      aria-busy={ariaBool(loading())}
       data-name="FormSidebar"
     >
       <div class="flex flex-col gap-3">
@@ -436,7 +439,7 @@ export function FormSidebar(props: FormSidebarProps) {
               title={t("components.form.sidebar.like_with_count", [
                 ["count", String(props.likeCount)],
               ])}
-              aria-pressed={props.liked}
+              aria-pressed={ariaBool(props.liked)}
               disabled={props.view.is_new || props.view.name === "" || props.likePending}
               onClick={() => props.onToggleLike()}
             >

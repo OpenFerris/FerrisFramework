@@ -1,3 +1,4 @@
+
 /**
  * The board: columns in a single row.
  *

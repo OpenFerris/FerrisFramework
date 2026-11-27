@@ -1,3 +1,4 @@
+
 /**
  * The list's destructive confirmation.
  *

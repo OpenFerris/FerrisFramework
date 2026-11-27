@@ -1,3 +1,5 @@
+
+import { ariaBool } from "@/lib/aria";
 /**
  * The virtualized result table.
  *
@@ -13,8 +15,8 @@
  * error banner belongs to the page (it also covers metadata failures).
  */
 
-import { createEffect, createMemo, For, Index, onCleanup, onMount, Show, createSignal } from "solid-js";
-import { createVirtualizer } from "@tanstack/solid-virtual";
+import { createTrackedEffect, createMemo, For, onCleanup, onSettled, Show, createSignal, createEffect } from "solid-js";
+import { createVirtualizer } from "@/lib/virtual";
 
 import { tOr } from "@/app/text";
 import { Button } from "@/components/ui/button";
@@ -165,35 +167,46 @@ export function ListTable(props: ListTableProps) {
   // The Desk grows a row to 48px below `md` so a finger gets a real target.
   // The virtualizer positions absolutely, so the estimate has to move with the
   // viewport and the cached measurements have to be dropped.
-  onMount(() => {
+  onSettled(() => {
     const query = window.matchMedia("(max-width: 767px)");
     const sync = () => setCompactRows(query.matches);
     sync();
     query.addEventListener("change", sync);
-    onCleanup(() => query.removeEventListener("change", sync));
+
+
+    return () => query.removeEventListener("change", sync);
   });
-  createEffect(() => {
+  createTrackedEffect(() => {
     compactRows();
     virtualizer.measure();
   });
 
   // One trigger for the next page: the window's end, not a scroll listener.
-  createEffect(() => {
-    const items = virtualizer.getVirtualItems();
-    const last = items[items.length - 1];
-    if (last === undefined) {
-      return;
-    }
-    const loaded = props.view.rows.length;
-    if (
-      !props.view.loading &&
-      !props.view.loading_more &&
-      props.view.has_more &&
-      last.index + LOAD_MORE_THRESHOLD >= loaded
-    ) {
-      props.onNearEnd();
-    }
-  });
+  createEffect(
+    () =>
+      [
+        virtualizer.getVirtualItems(),
+        props.view.rows.length,
+        props.view.loading,
+        props.view.loading_more,
+        props.view.has_more,
+      ] as const,
+    ([items]) => {
+      const last = items[items.length - 1];
+      if (last === undefined) {
+        return;
+      }
+      const loaded = props.view.rows.length;
+      if (
+        !props.view.loading &&
+        !props.view.loading_more &&
+        props.view.has_more &&
+        last.index + LOAD_MORE_THRESHOLD >= loaded
+      ) {
+        props.onNearEnd();
+      }
+    },
+  );
 
   const likeFor = (name: string): RowEngagement =>
     props.engagement[name] ?? { liked: false, likeCount: 0, commentCount: 0 };
@@ -230,7 +243,7 @@ export function ListTable(props: ListTableProps) {
         aria-label={tOr("components.list.table.label", "{doctype} documents", [
           ["doctype", props.doctype],
         ])}
-        aria-busy={props.view.loading || props.view.loading_more}
+        aria-busy={ariaBool(props.view.loading || props.view.loading_more)}
         aria-rowcount={props.view.total + 1}
         aria-colcount={columns().length + 3}
       >
@@ -255,10 +268,10 @@ export function ListTable(props: ListTableProps) {
                 />
               </div>
 
-              {/* `Index`, not `For`: column objects are rebuilt on every
+              {/* `For` with `keyed={false}` (the old `Index`): column objects are rebuilt on every
                   envelope, and a keyed list would replace the sort button under
                   the keyboard focus of the user who just pressed it. */}
-              <Index each={columns()}>
+              <For each={columns()} keyed={false}>
                 {(column) => (
                   <TableHeaderCell
                     sort={sortDirection(props.view, column().fieldname)}
@@ -271,7 +284,7 @@ export function ListTable(props: ListTableProps) {
                     {column().label}
                   </TableHeaderCell>
                 )}
-              </Index>
+              </For>
 
               <TableHeaderCell>
                 {tOr("components.list.table.status", "Status")}

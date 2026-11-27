@@ -5,7 +5,7 @@
  * nothing that pretends to know the app's catalogue.
  */
 
-import { A, useLocation } from "@solidjs/router";
+import { useLocation } from "@solidjs/router";
 
 import { Empty, EmptyContent, EmptyDescription, EmptyTitle } from "@/components/ui/empty";
 import { st } from "@/app/text";
@@ -22,12 +22,12 @@ export default function NotFound() {
           {st("views.common.not_found_route_hint")}
         </EmptyDescription>
         <EmptyContent>
-          <A
+          <a
             class="inline-flex h-9 max-md:h-10 items-center gap-2 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
             href="/"
           >
             {st("views.common.open_doctype")}
-          </A>
+          </a>
         </EmptyContent>
       </Empty>
     </div>

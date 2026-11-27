@@ -1,3 +1,4 @@
+
 /**
  * The report's filter card: period, status, name and the three actions.
  *

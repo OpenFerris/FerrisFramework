@@ -7,8 +7,11 @@
  * `aria-busy`/status message. The colour is the `--muted` token, as in Rust.
  */
 
+import { splitProps } from "@/lib/solid-compat";
+
 import clsx from "clsx";
-import { splitProps, type JSX } from "solid-js";
+
+import type { JSX } from "@solidjs/web";
 
 export interface SkeletonProps extends JSX.HTMLAttributes<HTMLDivElement> {}
 

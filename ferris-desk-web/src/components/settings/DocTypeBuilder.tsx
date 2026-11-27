@@ -16,7 +16,7 @@
  * has to remember to clear.
  */
 
-import { createMemo, createSignal, Index, onMount, Show } from "solid-js";
+import { createMemo, createSignal, For, onSettled, Show } from "solid-js";
 
 import { tOr } from "@/app/text";
 import { Button } from "@/components/ui/button";
@@ -110,7 +110,7 @@ export default function DocTypeBuilder() {
     }
   };
 
-  onMount(() => {
+  onSettled(() => {
     void loadCatalogue();
   });
 
@@ -322,7 +322,7 @@ export default function DocTypeBuilder() {
                 id="doctype-name"
                 class="h-8"
                 value={draft().name}
-                readOnly={editing() !== null}
+                readonly={editing() !== null}
                 aria-describedby="doctype-name-hint"
                 placeholder="Invoice"
                 autocomplete="off"
@@ -446,7 +446,7 @@ export default function DocTypeBuilder() {
               }
             >
               <div class="flex flex-col gap-3">
-                <Index each={draft().fields}>
+                <For each={draft().fields} keyed={false}>
                   {(field, index) => (
                     <FieldEditor
                       field={field()}
@@ -461,7 +461,7 @@ export default function DocTypeBuilder() {
                       onMove={(id, delta) => setDraft((current) => moveField(current, id, delta))}
                     />
                   )}
-                </Index>
+                </For>
               </div>
             </Show>
           </div>

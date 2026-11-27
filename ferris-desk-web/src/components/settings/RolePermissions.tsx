@@ -1,3 +1,4 @@
+
 /**
  * Settings -> Permissions: the role matrix.
  *
@@ -304,7 +305,7 @@ export function RolePermissionsCard(props: { catalogue: string[] }) {
                 class="w-full overflow-x-auto"
                 role="region"
                 aria-label={tOr("views.docperm.table_aria", "Role permission matrix")}
-                tabIndex={0}
+                tabindex={0}
               >
                 <table class="w-full min-w-[980px] border-collapse text-sm">
                   <thead class="bg-muted/40">

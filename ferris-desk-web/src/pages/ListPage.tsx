@@ -15,8 +15,10 @@
  * not carry them: they seed the panels and write "save view".
  */
 
+import { on } from "@/lib/solid-compat";
+
 import { useNavigate, useParams } from "@solidjs/router";
-import { createEffect, createMemo, createSignal, onCleanup, on, Show } from "solid-js";
+import { createTrackedEffect, createMemo, createSignal, onCleanup, Show } from "solid-js";
 
 import { useSession } from "@/app/session";
 import { t, tOr } from "@/app/text";
@@ -239,7 +241,7 @@ export default function ListPage() {
     );
   };
 
-  createEffect(
+  createTrackedEffect(
     on(
       () => [moduleName(), doctype()] as const,
       () => {
@@ -379,7 +381,7 @@ export default function ListPage() {
     return { label: current.label, options: modes, current };
   });
 
-  createEffect(() => {
+  createTrackedEffect(() => {
     if (bar === null) {
       return;
     }

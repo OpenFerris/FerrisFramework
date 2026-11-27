@@ -111,7 +111,7 @@ MIT.
 
 ### The Desk is the Solid SPA
 
-The product Desk is `ferris-desk-web/` (SolidJS + Vite, CSR) over
+The product Desk is `ferris-desk-web/` (SolidJS 2 + Vite, CSR) over
 `ferris-desk-core` (pure Rust, compiled to wasm by feature). The server does
 **not** server-render it: the `web` role serves the built bundle and one
 `index.html`, and the browser resolves the route and calls `/api`.
@@ -277,8 +277,23 @@ the API routes inside the shared layers.
 > no puede depender de Leptos, `web-sys`, `tokio` ni `reqwest` (lo prueba
 > `ferris-desk-core/tests/architecture.rs`).
 
-Rules for the product UI (`ferris-desk-web`):
+Rules for the product UI (`ferris-desk-web`), on **SolidJS 2** (`solid-js`
+2.0, `@solidjs/web`, `@solidjs/router` 2, `@solidjs/vite-plugin`):
 
+- **New effects use the split form** `createEffect(compute, apply)`. The
+  `createTrackedEffect` calls left by the 1.x migration are a documented bridge
+  (ADR 0004); do not add new ones.
+- **JSX types come from `@solidjs/web`**; `render` too. Use lowercase HTML
+  attributes (`tabindex`, `readonly`, `colspan`), `ariaBool`/`boolAttr` for
+  ARIA/boolean attributes, and `class` with string/object/array — never
+  `classList` or `class:`.
+- **Routes are config objects** in `App.tsx` (`createRouter({ routes })`); links
+  are plain `<a href>`, never `<A>`. Redirects call `useNavigate` in
+  `onSettled`, not `<Navigate>`.
+- **Props are lazy memos.** Do not read a prop for the first time inside a
+  tracked effect or `onSettled`; read it in the compute phase or during render.
+- **Writes during render are forbidden.** Publish route bar state from an
+  effect, never directly in the component body.
 - **One `fetch`**: `ferris-desk-web/src/lib/effects.ts` (plus the shell's
   session/catalogue bootstrap). A component dispatches a command/effect; it
   never calls the network directly.

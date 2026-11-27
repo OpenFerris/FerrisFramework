@@ -19,8 +19,11 @@
  * `FormPage`'s contract, which today only reads `?restore`.
  */
 
-import { A, useLocation, useNavigate, useParams } from "@solidjs/router";
-import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack } from "solid-js";
+import { ariaBool } from "@/lib/aria";
+import { on } from "@/lib/solid-compat";
+
+import { useLocation, useNavigate, useParams } from "@solidjs/router";
+import { createTrackedEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from "solid-js";
 
 import { t, tOr } from "@/app/text";
 import { CalendarAgenda } from "@/components/collections/calendar/CalendarAgenda";
@@ -294,7 +297,7 @@ export default function CalendarPage() {
     setApplied(windowKey(range.from, range.to, read.dateField, read.endField));
   };
 
-  createEffect(
+  createTrackedEffect(
     on(
       () => [routeModule(), doctype(), dateFieldOverride()] as const,
       () => {
@@ -308,7 +311,7 @@ export default function CalendarPage() {
    * the previous page. The list reducer keeps the loaded rows on screen until
    * the answer lands, which is what keeps paging from flashing an empty grid.
    */
-  createEffect(() => {
+  createTrackedEffect(() => {
     const range = gridWindow();
     const current = meta();
     if (range === null || current === null) {
@@ -330,7 +333,7 @@ export default function CalendarPage() {
     );
   });
 
-  createEffect(() => {
+  createTrackedEffect(() => {
     if (doctype() !== "" || doctypes().length > 0) {
       return;
     }
@@ -403,20 +406,20 @@ export default function CalendarPage() {
         </div>
         <div class="flex min-w-0 flex-wrap items-center gap-2">
           <Show when={doctype() !== "" && meta() !== null}>
-            <A
+            <a
               class="ferris-button ferris-button--outline inline-flex h-9 items-center rounded-md px-4 text-sm"
               data-variant="outline"
               href={listHref()}
             >
               {tOr("desk.breadcrumb.list", "List")}
-            </A>
-            <A
+            </a>
+            <a
               class="ferris-button ferris-button--outline inline-flex h-9 items-center rounded-md px-4 text-sm"
               data-variant="outline"
               href={newHref()}
             >
               {tOr("views.common.new", "New")}
-            </A>
+            </a>
           </Show>
           <Button variant="outline" onClick={() => void load()}>
             {tOr("views.common.reload", "Reload")}
@@ -562,7 +565,7 @@ export default function CalendarPage() {
                 }
               >
                 <div
-                  aria-busy={view()?.loading ?? false}
+                  aria-busy={ariaBool(view()?.loading) ?? "false"}
                   data-view="calendar"
                   data-doctype={doctype()}
                   data-scale={scale()}

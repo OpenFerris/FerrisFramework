@@ -10,7 +10,10 @@
  * `lib/files.ts`.
  */
 
-import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
+import { ariaBool } from "@/lib/aria";
+import { on } from "@/lib/solid-compat";
+
+import { createTrackedEffect, createMemo, createSignal, For, onCleanup, onSettled, Show, createEffect } from "solid-js";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -58,8 +61,8 @@ export function ColorControl(props: ControlProps) {
         aria-label={t("components.form.field.value_aria", [
           ["label", props.field.label || props.field.fieldname],
         ])}
-        aria-invalid={props.field.error !== null}
-        aria-required={props.required}
+        aria-invalid={ariaBool(props.field.error !== null)}
+        aria-required={ariaBool(props.required)}
         onInput={(event) => props.onText(event.currentTarget.value)}
         onBlur={() => props.onBlur()}
       />
@@ -114,7 +117,7 @@ export function GeolocationControl(props: ControlProps) {
     }
   };
 
-  onMount(() => {
+  onSettled(() => {
     void (async () => {
       // `leaflet-draw` is loaded with Leaflet: the toolbar and the base map
       // are one feature of this field.
@@ -175,16 +178,14 @@ export function GeolocationControl(props: ControlProps) {
     })();
   });
 
-  createEffect(() => {
-    // `readOnly` is read here because `paint` uses it: a
-    // `read_only_depends_on` rule that flips must repaint, not leave the old
-    // toolbar state on a protected field.
-    props.readOnly;
-    const raw = props.field.value.text;
-    if (ready()) {
-      paint(raw);
-    }
-  });
+  createEffect(
+    () => [props.readOnly, props.field.value.text, ready()] as const,
+    ([, raw]) => {
+      if (ready()) {
+        paint(raw);
+      }
+    },
+  );
 
   onCleanup(() => {
     disposed = true;
@@ -205,7 +206,7 @@ export function GeolocationControl(props: ControlProps) {
         class="ferris-geo-map h-64 w-full overflow-hidden rounded-md border bg-card"
         role="region"
         aria-label={t("components.form.field.map_aria", [["label", label()]])}
-        aria-busy={!ready() && !unavailable()}
+        aria-busy={ariaBool(!ready() && !unavailable())}
       >
         <Show when={unavailable()}>
           <p class="flex h-full items-center justify-center px-4 text-center text-xs text-muted-foreground">
@@ -221,8 +222,8 @@ export function GeolocationControl(props: ControlProps) {
           readonly={props.readOnly}
           placeholder={props.field.placeholder ?? "40.4168, -3.7038 or GeoJSON"}
           aria-label={label()}
-          aria-invalid={props.field.error !== null}
-          aria-required={props.required}
+          aria-invalid={ariaBool(props.field.error !== null)}
+          aria-required={ariaBool(props.required)}
           aria-describedby={props.describedBy}
           onInput={(event) => props.onText(event.currentTarget.value)}
           onBlur={() => props.onBlur()}
@@ -277,12 +278,14 @@ export function SignatureControl(props: ControlProps) {
     painted = data;
   };
 
-  createEffect(() => {
-    const value = props.field.value.text;
-    if (!drawing && value !== painted) {
-      paint(value);
-    }
-  });
+  createEffect(
+    () => props.field.value.text,
+    (value) => {
+      if (!drawing && value !== painted) {
+        paint(value);
+      }
+    },
+  );
 
   const point = (event: PointerEvent) => {
     const node = canvas;
@@ -344,8 +347,10 @@ export function SignatureControl(props: ControlProps) {
         id={props.id}
         width={CANVAS_WIDTH}
         height={CANVAS_HEIGHT}
-        class="h-40 w-full touch-none rounded-md border bg-background"
-        class:pointer-events-none={props.readOnly}
+        class={[
+          "h-40 w-full touch-none rounded-md border bg-background",
+          { "pointer-events-none": props.readOnly },
+        ]}
         role="img"
         aria-label={t("components.form.field.signature_aria", [
           ["label", props.field.label || props.field.fieldname],
@@ -391,10 +396,11 @@ export function BarcodeControl(props: ControlProps) {
   let renderToken = 0;
   const [failed, setFailed] = createSignal(false);
 
-  createEffect(() => {
-    const token = ++renderToken;
-    const value = props.field.value.text;
-    const symbology = format();
+  createEffect(
+    () => [props.field.value.text, format()] as const,
+    ([value]) => {
+      const token = ++renderToken;
+      const symbology = format();
     const node = svg;
     if (node === undefined) {
       return;
@@ -430,7 +436,8 @@ export function BarcodeControl(props: ControlProps) {
         console.error("ferris: the barcode value does not fit the chosen format", error);
       }
     })();
-  });
+    },
+  );
 
   onCleanup(() => {
     disposed = true;
@@ -446,16 +453,15 @@ export function BarcodeControl(props: ControlProps) {
         readonly={props.readOnly}
         value={props.field.value.text}
         placeholder={props.field.placeholder ?? ""}
-        aria-invalid={props.field.error !== null}
-        aria-required={props.required}
+        aria-invalid={ariaBool(props.field.error !== null)}
+        aria-required={ariaBool(props.required)}
         onInput={(event) => props.onText(event.currentTarget.value)}
         onBlur={() => props.onBlur()}
       />
       {/* Always in the DOM (hidden while empty) so the effect finds the SVG
           the moment a value appears, exactly like the reference. */}
       <div
-        class="flex justify-center rounded-md border bg-card p-3"
-        classList={{ hidden: props.field.value.text.trim() === "" }}
+        class={["flex justify-center rounded-md border bg-card p-3", { hidden: props.field.value.text.trim() === "" }]}
       >
         <svg
           ref={(node) => (svg = node)}
@@ -650,7 +656,7 @@ export function AttachmentGalleryControl(props: ControlProps) {
   const identity = createMemo(
     () => `${props.ctx.doctype}\u0000${props.ctx.name}\u0000${props.ctx.isNew}`,
   );
-  createEffect(
+  createTrackedEffect(
     on(identity, () => {
       void load();
     }),

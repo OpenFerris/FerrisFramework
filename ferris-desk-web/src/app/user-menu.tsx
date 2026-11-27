@@ -1,3 +1,4 @@
+
 /**
  * The account menu shared by the top bar and the rail.
  *
@@ -7,8 +8,8 @@
  * importing the same module it always did.
  */
 
-import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
-import { A } from "@solidjs/router";
+import { createMemo, createSignal, For, onCleanup, onSettled, Show } from "solid-js";
+
 
 import { Select } from "@/components/ui/input";
 import { userFormRoute, type Workspace } from "@/lib/modules";
@@ -52,7 +53,7 @@ export function UserMenu(props: UserMenuProps) {
     }
   };
 
-  onMount(() => {
+  onSettled(() => {
     const onPointer = (event: PointerEvent): void => {
       if (!open()) {
         return;
@@ -69,10 +70,12 @@ export function UserMenu(props: UserMenuProps) {
     };
     document.addEventListener("pointerdown", onPointer);
     document.addEventListener("keydown", onKey);
-    onCleanup(() => {
+
+
+    return () => {
       document.removeEventListener("pointerdown", onPointer);
       document.removeEventListener("keydown", onKey);
-    });
+    };
   });
 
   const initial = (): string => {
@@ -86,13 +89,12 @@ export function UserMenu(props: UserMenuProps) {
     <div class="relative" ref={(element) => (wrapper = element)}>
       <button
         type="button"
-        class="flex items-center rounded-lg transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-        classList={{
+        class={["flex items-center rounded-lg transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50", {
           "size-9 justify-center rounded-full":
             props.identity !== true && props.rail !== true,
           "mx-auto h-10 w-10 justify-center": props.rail === true,
           "w-full gap-3 p-2 text-left": props.identity === true,
-        }}
+        }]}
         title={props.user.full_name}
         aria-label={st("desk.topbar.user_menu")}
         aria-haspopup="menu"
@@ -119,22 +121,22 @@ export function UserMenu(props: UserMenuProps) {
             <p class="truncate text-sm font-medium">{props.user.full_name}</p>
             <p class="truncate text-xs text-muted-foreground">{props.user.email}</p>
           </div>
-          <A
+          <a
             href={profile()}
             role="menuitem"
             class="block px-4 py-2 text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
             onClick={close}
           >
             {st("desk.user_menu.profile")}
-          </A>
-          <A
+          </a>
+          <a
             href="/settings"
             role="menuitem"
             class="block px-4 py-2 text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
             onClick={close}
           >
             {st("nav.settings")}
-          </A>
+          </a>
           <Show when={props.onOpenTheme !== undefined}>
             <button
               type="button"

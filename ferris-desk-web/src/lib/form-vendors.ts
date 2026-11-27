@@ -19,6 +19,8 @@
  * JsBarcode ship no CSS.
  */
 
+import { on } from "@/lib/solid-compat";
+
 /** The subset of the Quill instance this form drives. */
 export interface QuillInstance {
   root: HTMLElement;

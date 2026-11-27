@@ -12,7 +12,7 @@
  * reports the resulting count, so the heart never guesses.
  */
 
-import { createEffect, createSignal, type Accessor } from "solid-js";
+import { createTrackedEffect, createSignal, type Accessor } from "solid-js";
 
 import { t } from "@/app/text";
 import { pathSegment } from "@/app/routing";
@@ -109,7 +109,7 @@ export function createListEngagement(
   let requested: string[] = [];
   let lastDoctype = "";
 
-  createEffect(() => {
+  createTrackedEffect(() => {
     const type = doctype();
     const names = namesOf(rows());
     if (type === "" || type !== lastDoctype) {

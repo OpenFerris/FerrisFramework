@@ -1,3 +1,4 @@
+
 /**
  * Quick filters: one compact row per standard-filter field.
  *
@@ -11,7 +12,7 @@
  * never replaces a quick row and vice versa.
  */
 
-import { createEffect, createSignal, For, Show, untrack } from "solid-js";
+import { createTrackedEffect, createSignal, For, Show, untrack, createEffect } from "solid-js";
 
 import { tOr } from "@/app/text";
 import { OperatorSelect, FilterValueInput } from "@/components/list/filter-controls";
@@ -67,10 +68,12 @@ function QuickFilterRow(props: QuickFilterRowProps) {
   // Restored rows seed this before it mounts, and the advanced panel can add or
   // remove a filter on the same field; mirror both. A focused input is left
   // alone: the local text is the user's edit until `change` commits it.
-  createEffect(() => {
-    const current = props.filters.find((filter) => filter.field === props.field.fieldname);
-    const nextOp = current?.op ?? defaultOp();
-    const nextValue = current === undefined ? "" : filterText(current.op, current.value);
+  createEffect(
+    () => [props.filters, props.field.fieldname, operator(), value(), focused()] as const,
+    () => {
+      const current = props.filters.find((filter) => filter.field === props.field.fieldname);
+      const nextOp = current?.op ?? defaultOp();
+      const nextValue = current === undefined ? "" : filterText(current.op, current.value);
     const [currentOp, currentValue, isFocused] = untrack(() => [
       operator(),
       value(),
@@ -79,10 +82,11 @@ function QuickFilterRow(props: QuickFilterRowProps) {
     if (currentOp !== nextOp) {
       setOperator(nextOp);
     }
-    if (!isFocused && currentValue !== nextValue) {
-      setValue(nextValue);
-    }
-  });
+      if (!isFocused && currentValue !== nextValue) {
+        setValue(nextValue);
+      }
+    },
+  );
 
   /**
    * Commit this row and only this row: a quick row is one filter per field, so

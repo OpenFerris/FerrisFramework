@@ -10,8 +10,12 @@
  * Rust `DropdownMenuContent` does.
  */
 
+import { ariaBool } from "@/lib/aria";
+import { splitProps } from "@/lib/solid-compat";
+
 import clsx from "clsx";
-import { Show, splitProps, type JSX } from "solid-js";
+import { Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 
 import { callHandler } from "./handler";
 
@@ -151,7 +155,7 @@ export function DropdownMenuItem(props: DropdownMenuItemProps) {
         href={local.href}
         role="menuitem"
         data-dropdown-close="true"
-        aria-disabled={local.disabled}
+        aria-disabled={ariaBool(local.disabled)}
         class={classes()}
         onClick={(event) => {
           if (local.disabled) {

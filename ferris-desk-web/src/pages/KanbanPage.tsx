@@ -17,8 +17,11 @@
  * `/kanban/:doctype`, whose module comes from the metadata.
  */
 
-import { A, useLocation, useNavigate, useParams } from "@solidjs/router";
-import { createEffect, createMemo, createSignal, on, onCleanup, Show } from "solid-js";
+import { ariaBool } from "@/lib/aria";
+import { on } from "@/lib/solid-compat";
+
+import { useLocation, useNavigate, useParams } from "@solidjs/router";
+import { createTrackedEffect, createMemo, createSignal, onCleanup, Show } from "solid-js";
 
 import { t, tOr } from "@/app/text";
 import { KanbanBoard, KanbanSkeleton } from "@/components/collections/kanban/KanbanBoard";
@@ -252,7 +255,7 @@ export default function KanbanPage() {
     handle = opened.handle;
   };
 
-  createEffect(
+  createTrackedEffect(
     on(
       () => [routeModule(), doctype(), groupBy()] as const,
       () => {
@@ -368,20 +371,20 @@ export default function KanbanPage() {
             </div>
           </Show>
           <Show when={meta() !== null || routeModule() !== ""}>
-            <A
+            <a
               class="ferris-button ferris-button--outline inline-flex h-9 items-center rounded-md px-4 text-sm"
               data-variant="outline"
               href={listHref()}
             >
               {tOr("desk.breadcrumb.list", "List")}
-            </A>
-            <A
+            </a>
+            <a
               class="ferris-button ferris-button--outline inline-flex h-9 items-center rounded-md px-4 text-sm"
               data-variant="outline"
               href={newHref()}
             >
               {tOr("views.common.new", "New")}
-            </A>
+            </a>
           </Show>
           <Button variant="outline" onClick={() => void load()}>
             {tOr("views.common.reload", "Reload")}
@@ -451,7 +454,7 @@ export default function KanbanPage() {
                 }
               >
                 <div
-                  aria-busy={view()?.loading ?? false}
+                  aria-busy={ariaBool(view()?.loading) ?? "false"}
                   data-view="kanban"
                   data-doctype={doctype()}
                   data-group-by={current().group.field}

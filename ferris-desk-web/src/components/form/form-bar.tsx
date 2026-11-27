@@ -1,3 +1,4 @@
+
 /**
  * The form's contribution to the shell's top bar.
  *
@@ -15,13 +16,11 @@
  * reactive run that a later state change disposes.
  */
 
-import {
-  createContext,
+import { createContext,
   createSignal,
   useContext,
-  type Accessor,
-  type JSX,
-} from "solid-js";
+  type Accessor } from "solid-js";
+import type { JSX } from "@solidjs/web";
 
 import type { ListIconName } from "@/components/list/icons";
 
@@ -164,13 +163,13 @@ export interface FormBarRegistry {
   publish: (next: FormBarState | null) => void;
 }
 
-const FormBarContext = createContext<FormBarRegistry>();
+const FormBarContext = createContext<FormBarRegistry | null>(null);
 
 export function FormBarProvider(props: { children?: JSX.Element }): JSX.Element {
   const [state, setState] = createSignal<FormBarState | null>(null);
   const registry: FormBarRegistry = { state, publish: setState };
   return (
-    <FormBarContext.Provider value={registry}>{props.children}</FormBarContext.Provider>
+    <FormBarContext value={registry}>{props.children}</FormBarContext>
   );
 }
 

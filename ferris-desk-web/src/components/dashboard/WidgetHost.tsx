@@ -1,3 +1,5 @@
+
+import { ariaBool } from "@/lib/aria";
 /**
  * One dashboard instance → its body.
  *
@@ -9,7 +11,7 @@
  * app would have mounted — never a silent hole.
  */
 
-import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
+import { createTrackedEffect, createMemo, createSignal, For, Show, createEffect } from "solid-js";
 
 import { Badge } from "@/components/ui/badge";
 import { Icon } from "@/app/icons";
@@ -221,10 +223,11 @@ function HostStat(props: { doctype: string; docstatus: string; refresh: number }
   const [state, setState] = createSignal<Async<number>>({ kind: "loading" });
   let token = 0;
 
-  createEffect(() => {
-    const doctype = props.doctype;
-    const filters = docstatusFilter(props.docstatus);
-    props.refresh;
+  createEffect(
+    () => [props.doctype, props.docstatus, props.refresh] as const,
+    () => {
+      const doctype = props.doctype;
+      const filters = docstatusFilter(props.docstatus);
     const current = ++token;
     setState({ kind: "loading" });
     void listDocuments(doctype, { limit: 1, filters }).then((result) => {
@@ -236,13 +239,14 @@ function HostStat(props: { doctype: string; docstatus: string; refresh: number }
           ? { kind: "ready", value: result.value.total }
           : { kind: "error", message: result.message },
       );
-    });
-  });
+      });
+    },
+  );
 
   return (
     <div
       class="flex h-full items-center justify-between gap-3"
-      aria-busy={state().kind === "loading"}
+      aria-busy={ariaBool(state().kind === "loading")}
     >
       <Show when={state().kind === "error"}>
         <span class="text-xs text-destructive" role="alert">
@@ -265,10 +269,11 @@ function HostTrend(props: { doctype: string; days: number; refresh: number }) {
   const [state, setState] = createSignal<Async<Array<[string, number]>>>({ kind: "loading" });
   let token = 0;
 
-  createEffect(() => {
-    const doctype = props.doctype;
-    const days = Math.max(props.days, 0);
-    props.refresh;
+  createEffect(
+    () => [props.doctype, props.days, props.refresh] as const,
+    () => {
+      const doctype = props.doctype;
+      const days = Math.max(props.days, 0);
     const current = ++token;
     setState({ kind: "loading" });
     void listDocuments(doctype, {
@@ -310,7 +315,7 @@ function HostTrend(props: { doctype: string; days: number; refresh: number }) {
   });
 
   return (
-    <div class="flex h-full min-h-24 flex-col gap-1" aria-busy={state().kind === "loading"}>
+    <div class="flex h-full min-h-24 flex-col gap-1" aria-busy={ariaBool(state().kind === "loading")}>
       <Show when={state().kind === "loading"}>
         <div class="flex flex-1 items-end gap-1" aria-hidden="true">
           <For each={[40, 70, 55, 85, 60, 30]}>
@@ -450,9 +455,11 @@ function HostTable(props: { doctype: string; limit: number; order: string; refre
   const [state, setState] = createSignal<Async<ListResult>>({ kind: "loading" });
   let token = 0;
 
-  createEffect(() => {
-    const doctype = props.doctype;
-    const limit = Math.max(props.limit, 1);
+  createEffect(
+    () => [props.doctype, props.limit, props.order, props.refresh] as const,
+    () => {
+      const doctype = props.doctype;
+      const limit = Math.max(props.limit, 1);
     const order = props.order === "asc" ? "asc" : "desc";
     props.refresh;
     const current = ++token;
@@ -466,11 +473,12 @@ function HostTable(props: { doctype: string; limit: number; order: string; refre
           ? { kind: "ready", value: result.value }
           : { kind: "error", message: result.message },
       );
-    });
-  });
+      });
+    },
+  );
 
   return (
-    <div class="h-full overflow-auto" aria-busy={state().kind === "loading"}>
+    <div class="h-full overflow-auto" aria-busy={ariaBool(state().kind === "loading")}>
       <Show when={state().kind === "error"}>
         <p class="text-xs text-destructive" role="alert">
           {(state() as { message: string }).message}
@@ -496,7 +504,7 @@ function HostTable(props: { doctype: string; limit: number; order: string; refre
               when={state().kind === "ready" && (state() as { value: ListResult }).value.rows.length > 0}
               fallback={
                 <tr>
-                  <td colSpan={3} class="py-2 text-muted-foreground">
+                  <td colspan={3} class="py-2 text-muted-foreground">
                     {state().kind === "loading"
                       ? st("common.loading")
                       : t("views.widget.no_documents")}

@@ -15,7 +15,7 @@
  *     open redirect.
  */
 
-import { createEffect, createSignal, For, onMount, Show } from "solid-js";
+import { createTrackedEffect, createSignal, For, onSettled, Show } from "solid-js";
 import { useNavigate, useSearchParams } from "@solidjs/router";
 
 import { Button } from "@/components/ui/button";
@@ -45,7 +45,7 @@ export default function LoginPage() {
   };
   const next = (): string => postLoginTarget(nextParam());
 
-  onMount(() => {
+  onSettled(() => {
     void (async () => {
       const list = await fetchOauthProviders();
       setProviders(list);
@@ -54,7 +54,7 @@ export default function LoginPage() {
 
   // An already signed-in visitor never needs the form: land on the page they
   // asked for (or the desk).
-  createEffect(() => {
+  createTrackedEffect(() => {
     if (session.status() === "authenticated") {
       navigate(next(), { replace: true });
     }

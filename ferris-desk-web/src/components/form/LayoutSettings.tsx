@@ -1,3 +1,5 @@
+
+import { ariaBool } from "@/lib/aria";
 /**
  * The `DocType`'s own settings, as a dialog of the layout editor.
  *
@@ -13,7 +15,7 @@
  * never "an empty override".
  */
 
-import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
+import { createTrackedEffect, createMemo, createSignal, For, Show, createEffect } from "solid-js";
 
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -202,17 +204,20 @@ export function LayoutSettings(props: LayoutSettingsProps) {
   const [error, setError] = createSignal<string | null>(null);
   const [tab, setTab] = createSignal<"general" | ViewKind>("general");
 
-  createEffect(() => {
-    if (!props.open) {
-      return;
-    }
-    const seeded = readDocSettings(props.meta);
+  createEffect(
+    () => [props.open, props.meta] as const,
+    ([open, meta]) => {
+      if (!open) {
+        return;
+      }
+      const seeded = readDocSettings(meta);
     setDraft(seeded);
     setBaseline(seeded);
-    setError(null);
-    setSaving(false);
-    setTab("general");
-  });
+      setError(null);
+      setSaving(false);
+      setTab("general");
+    },
+  );
 
   const patch = (key: DocSettingKey, value: string) => {
     setDraft((current) => ({ ...current, [key]: value }));
@@ -375,7 +380,7 @@ export function LayoutSettings(props: LayoutSettingsProps) {
               <button
                 type="button"
                 role="tab"
-                aria-selected={tab() === value}
+                aria-selected={ariaBool(tab() === value)}
                 class={`rounded-md px-3 py-1.5 text-sm ${
                   tab() === value
                     ? "bg-accent text-accent-foreground"

@@ -1,3 +1,4 @@
+
 /**
  * One instance's settings: title, subtitle, grid footprint and the parameters
  * its definition declares.
@@ -15,7 +16,7 @@
  * one in the dashboard is exactly what ADR 0003 §4 forbids.
  */
 
-import { createEffect, createSignal, For, Show } from "solid-js";
+import { createTrackedEffect, createSignal, For, Show, createEffect } from "solid-js";
 
 import { Sheet } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
@@ -76,11 +77,12 @@ export function WidgetSettings(props: WidgetSettingsProps) {
     buildParamRows(visibleParams(), t("views.dashboard.settings"));
 
   // Reset the draft whenever the panel opens on another instance.
-  createEffect(() => {
-    const instance = props.instance;
-    if (!props.open || instance === undefined) {
-      return;
-    }
+  createEffect(
+    () => [props.open, props.instance, props.apps, props.owner] as const,
+    ([open, instance]) => {
+      if (!open || instance === undefined) {
+        return;
+      }
     setLabel(instance.label ?? "");
     setShowTitle(instance.show_title ?? true);
     setSubtitle(instance.subtitle ?? "");
@@ -93,9 +95,10 @@ export function WidgetSettings(props: WidgetSettingsProps) {
     for (const param of visibleParams()) {
       next[param.name] = paramValue(instance, param);
     }
-    setValues(next);
-    setErrors({});
-  });
+      setValues(next);
+      setErrors({});
+    },
+  );
 
   const updateStyle = (patch: Partial<StyleSpec>): void => {
     setStyle((current) => {

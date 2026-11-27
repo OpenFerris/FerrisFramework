@@ -1,3 +1,4 @@
+
 /**
  * The Gantt board: the axis and one row per placed document.
  *
@@ -132,7 +133,7 @@ export function GanttBoard(props: GanttBoardProps) {
         class="overflow-x-auto rounded-xl border border-border focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
         role="region"
         aria-label={`${props.title}: ${tOr("views.gantt.description", "Documents as bars between their dates.")}`}
-        tabIndex={0}
+        tabindex={0}
         onFocus={() => setHint(true)}
         onKeyDown={(event) => {
           if (event.key === "ArrowRight") {

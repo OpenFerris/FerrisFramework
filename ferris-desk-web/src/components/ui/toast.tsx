@@ -13,9 +13,12 @@
  * are polite status messages.
  */
 
+import { splitProps } from "@/lib/solid-compat";
+
 import type { Level } from "@bindings/Level";
 import clsx from "clsx";
-import { Show, splitProps, type JSX } from "solid-js";
+import { Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 
 const LEVEL_BORDER: Record<Level, string> = {
   info: "border-s-primary",

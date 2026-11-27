@@ -29,17 +29,10 @@
  * no longer reads either itself.
  */
 
+import { on } from "@/lib/solid-compat";
+
 import { useBeforeLeave, useNavigate, useParams, useSearchParams } from "@solidjs/router";
-import {
-  createEffect,
-  createMemo,
-  createSignal,
-  Index,
-  on,
-  onCleanup,
-  onMount,
-  Show,
-} from "solid-js";
+import { createTrackedEffect, createMemo, createSignal, For, onCleanup, onSettled, Show } from "solid-js";
 
 import { MissingArtifact } from "@/components/MissingArtifact";
 import {
@@ -412,7 +405,7 @@ export default function FormPage() {
     }
   };
 
-  createEffect(
+  createTrackedEffect(
     on(
       () => [moduleName(), doctype(), documentName()] as const,
       () => {
@@ -616,7 +609,7 @@ export default function FormPage() {
 
   /* --------------------------------------------------------------- refresh */
 
-  createEffect(
+  createTrackedEffect(
     on(
       () => view()?.saving,
       (saving, previous) => {
@@ -628,7 +621,7 @@ export default function FormPage() {
     ),
   );
 
-  createEffect(
+  createTrackedEffect(
     on(
       () => view()?.name,
       (name, previous) => {
@@ -640,7 +633,7 @@ export default function FormPage() {
     ),
   );
 
-  createEffect(() => {
+  createTrackedEffect(() => {
     const current = view();
     if (current === null) {
       return;
@@ -740,7 +733,7 @@ export default function FormPage() {
 
   /* ------------------------------------------------------------- shortcuts */
 
-  onMount(() => {
+  onSettled(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey) || event.defaultPrevented) {
         return;
@@ -793,10 +786,11 @@ export default function FormPage() {
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("beforeunload", onUnload);
 
-    onCleanup(() => {
+
+    return () => {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("beforeunload", onUnload);
-    });
+    };
   });
 
   /* ----------------------------------------------------------- leave guard */
@@ -1144,18 +1138,18 @@ export default function FormPage() {
                       >
                         <Show when={current().tabs.length > 1}>
                           <TabsList variant="line" class="w-full justify-start overflow-x-auto">
-                            <Index each={current().tabs}>
+                            <For each={current().tabs} keyed={false}>
                               {(tab) => (
                                 <TabsTrigger value={tab()[0]}>
                                   {tab()[1] === "" ? t("components.form.general") : tab()[1]}
                                 </TabsTrigger>
                               )}
-                            </Index>
+                            </For>
                           </TabsList>
                         </Show>
 
                         <TabsContent value={active()}>
-                        <Index each={projected()}>
+                        <For each={projected()} keyed={false}>
                           {(entry) => {
                             const section = () => entry().section;
                             return (
@@ -1173,7 +1167,7 @@ export default function FormPage() {
                                   </h3>
                                 </Show>
                                 <div class={sectionGridClass(section().cols)}>
-                                  <Index each={entry().entries}>
+                                  <For each={entry().entries} keyed={false}>
                                     {(item) => {
                                       const field = () => item().field;
                                       const wide = () => isWideField(field(), item().kind);
@@ -1200,12 +1194,12 @@ export default function FormPage() {
                                         </div>
                                       );
                                     }}
-                                  </Index>
+                                  </For>
                                 </div>
                               </section>
                             );
                           }}
-                        </Index>
+                        </For>
 
                         <Show when={projected().length === 0}>
                           <Empty role="status">

@@ -16,7 +16,7 @@
  * "sign out everywhere" is the real global action the API exposes.
  */
 
-import { createSignal, For, onMount, Show } from "solid-js";
+import { createSignal, For, onSettled, Show } from "solid-js";
 
 import { tOr } from "@/app/text";
 import { useSession } from "@/app/session";
@@ -60,7 +60,7 @@ export default function SecuritySection() {
     }
   };
 
-  onMount(() => {
+  onSettled(() => {
     void load();
   });
 

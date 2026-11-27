@@ -1,3 +1,5 @@
+
+import { ariaBool } from "@/lib/aria";
 /**
  * The rendered tree: a flat ARIA tree of the visible rows.
  *
@@ -14,7 +16,7 @@
  * primitives and semantic tokens.
  */
 
-import { A } from "@solidjs/router";
+
 import { For, Show } from "solid-js";
 
 import { Badge } from "@/components/ui/badge";
@@ -66,7 +68,7 @@ export function TreeRows(props: TreeRowsProps) {
               aria-level={entry.level}
               aria-posinset={entry.posinset}
               aria-setsize={entry.setsize}
-              aria-expanded={entry.hasChildren ? entry.expanded : undefined}
+              aria-expanded={ariaBool(entry.hasChildren ? entry.expanded : undefined)}
               data-document={entry.node.name}
               class="flex min-w-0 items-center gap-1 rounded-md border border-transparent py-1 pe-1 transition-colors hover:border-border hover:bg-muted/40 focus-within:border-border focus-within:bg-muted/40 max-md:min-h-10"
               style={{ "padding-inline-start": `calc(${entry.level - 1} * ${INDENT_REM}rem)` }}
@@ -79,7 +81,7 @@ export function TreeRows(props: TreeRowsProps) {
                   variant="ghost"
                   size="icon"
                   aria-label={toggleLabel()}
-                  aria-expanded={entry.expanded}
+                  aria-expanded={ariaBool(entry.expanded)}
                   onClick={() => props.onToggle(entry.node.name)}
                 >
                   <span aria-hidden="true" class="text-xs">
@@ -88,12 +90,12 @@ export function TreeRows(props: TreeRowsProps) {
                 </Button>
               </Show>
 
-              <A
+              <a
                 href={formPath(entry.node.name)}
                 class="min-w-0 flex-1 truncate rounded-sm text-sm font-medium text-foreground hover:underline focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
               >
                 {label()}
-              </A>
+              </a>
 
               <Show when={entry.hasChildren}>
                 <Badge variant="secondary" size="sm">
@@ -106,7 +108,7 @@ export function TreeRows(props: TreeRowsProps) {
               </span>
 
               <Show when={props.parentField !== null}>
-                <A
+                <a
                   href={addChildPath(entry.node)}
                   aria-label={tOr("views.tree.add_child_aria", "Add a child of “{label}”", [
                     ["label", label()],
@@ -115,7 +117,7 @@ export function TreeRows(props: TreeRowsProps) {
                   class="shrink-0 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
                 >
                   {tOr("views.tree.add_child", "Add child")}
-                </A>
+                </a>
               </Show>
             </div>
           );

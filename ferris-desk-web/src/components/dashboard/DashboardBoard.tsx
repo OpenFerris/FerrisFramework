@@ -1,3 +1,4 @@
+
 /**
  * The 12-column dashboard surface: one absolutely positioned tile per widget,
  * the pointer gestures that move and resize it, and the board height.
@@ -329,12 +330,11 @@ function DashboardTile(props: TileProps) {
       aria-keyshortcuts={
         props.editing() ? "ArrowLeft ArrowRight ArrowUp ArrowDown" : undefined
       }
-      tabIndex={props.editing() ? 0 : undefined}
-      class="ferris-dashboard-tile group/tile absolute flex min-w-0 flex-col overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      classList={{
+      tabindex={props.editing() ? 0 : undefined}
+      class={["ferris-dashboard-tile group/tile absolute flex min-w-0 flex-col overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", {
         "ferris-dashboard-tile--editing": props.editing(),
         "ring-2 ring-ring": props.selectedId() === props.id && props.editing(),
-      }}
+      }]}
       style={boxStyle()}
       data-dragging={props.dragging()?.id === props.id ? "true" : undefined}
       data-surface={ownsSurface(appearance()) ? "true" : undefined}

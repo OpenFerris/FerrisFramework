@@ -58,11 +58,10 @@ export default function SettingsPage() {
               <a
                 href={definition.path}
                 aria-current={active() ? "page" : "false"}
-                class="inline-flex h-8 items-center rounded-md px-3 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 max-md:h-10"
-                classList={{
+                class={["inline-flex h-8 items-center rounded-md px-3 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 max-md:h-10", {
                   "bg-background text-foreground shadow-xs": active(),
                   "text-muted-foreground hover:bg-accent hover:text-accent-foreground": !active(),
-                }}
+                }]}
                 onClick={(event) => {
                   // Keep the browser's own behaviour for a new tab/window or a
                   // modified click; only an ordinary left click is a route.

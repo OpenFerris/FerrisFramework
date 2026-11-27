@@ -1,3 +1,4 @@
+
 /**
  * The Desk's route table, in the Leptos Desk's order
  * (`ferris-web/src/app/routes.rs`).
@@ -24,16 +25,9 @@
  * form treats a blank name as an unsaved document.
  */
 
-import { Route, Router, useLocation, useParams } from "@solidjs/router";
-import {
-  createMemo,
-  For,
-  lazy,
-  Match,
-  Suspense,
-  Switch,
-  type JSX,
-} from "solid-js";
+import { createRouter, useLocation, useParams } from "@solidjs/router";
+import { createMemo, For, lazy, Loading, Match, Switch } from "solid-js";
+import type { JSX } from "@solidjs/web";
 
 import DocumentRoute from "@/app/document-route";
 import { SessionProvider } from "@/app/session";
@@ -92,7 +86,7 @@ function Root(props: { children?: JSX.Element }) {
     <SessionProvider>
       <ThemeProvider>
         <AppFrame>
-          <Suspense
+          <Loading
             fallback={
               <div class="flex w-full flex-col gap-3 p-4" role="status" aria-live="polite">
                 <span class="sr-only">{st("common.loading")}</span>
@@ -102,7 +96,7 @@ function Root(props: { children?: JSX.Element }) {
             }
           >
             {props.children}
-          </Suspense>
+          </Loading>
         </AppFrame>
         <Toaster />
       </ThemeProvider>
@@ -155,24 +149,26 @@ function PluginPage() {
   return <Placeholder view="Plugin page" path={location.pathname} />;
 }
 
+const Router = createRouter({
+  routes: [
+    { path: "/login", component: LoginPage },
+    { path: "/", component: DashboardPage },
+    { path: "/desk", component: DesktopPage },
+    { path: "/desk/:module/:doctype", component: ListPage },
+    { path: "/desk/:module/:doctype/new", component: FormPage },
+    { path: "/desk/:module/:doctype/:name", component: DocRoute },
+    { path: "/report/:name", component: ReportPage },
+    { path: "/kanban/:doctype", component: KanbanPage },
+    { path: "/calendar", component: CalendarPage },
+    { path: "/calendar/:doctype", component: CalendarPage },
+    { path: "/tree/:doctype", component: TreePage },
+    { path: "/gantt/:doctype", component: GanttPage },
+    { path: "/settings", component: SettingsPage },
+    { path: "/settings/*rest", component: SettingsPage },
+    { path: "*", component: PluginPage },
+  ],
+});
+
 export default function App() {
-  return (
-    <Router root={Root}>
-      <Route path="/login" component={LoginPage} />
-      <Route path="/" component={DashboardPage} />
-      <Route path="/desk" component={DesktopPage} />
-      <Route path="/desk/:module/:doctype" component={ListPage} />
-      <Route path="/desk/:module/:doctype/new" component={FormPage} />
-      <Route path="/desk/:module/:doctype/:name" component={DocRoute} />
-      <Route path="/report/:name" component={ReportPage} />
-      <Route path="/kanban/:doctype" component={KanbanPage} />
-      <Route path="/calendar" component={CalendarPage} />
-      <Route path="/calendar/:doctype" component={CalendarPage} />
-      <Route path="/tree/:doctype" component={TreePage} />
-      <Route path="/gantt/:doctype" component={GanttPage} />
-      <Route path="/settings" component={SettingsPage} />
-      <Route path="/settings/*rest" component={SettingsPage} />
-      <Route path="*" component={PluginPage} />
-    </Router>
-  );
+  return <Router>{props => <Root>{props.children}</Root>}</Router>;
 }

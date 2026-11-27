@@ -1,29 +1,26 @@
-import { createEffect, createRoot, createSignal, mergeProps } from "solid-js";
+import { splitProps } from "@/lib/solid-compat";
 import { describe, expect, it } from "vitest";
 
-describe("mergeProps getters", () => {
-  it("keeps a spread getter live", async () => {
-    const [field, setField] = createSignal({ value: { text: "a" } });
-    const seen: string[] = [];
-    let dispose = () => {};
-    createRoot((root) => {
-      dispose = root;
-      const source = {
-        get field() {
-          return field();
-        },
-      };
-      const props = mergeProps(source, { id: "x" });
-      createEffect(() => {
-        seen.push(props.field.value.text);
-      });
-    });
-    await Promise.resolve();
-    await Promise.resolve();
-    setField({ value: { text: "b" } });
-    await Promise.resolve();
-    await Promise.resolve();
-    dispose();
-    expect(seen).toEqual(["a", "b"]);
+describe("splitProps compatibility", () => {
+  it("keeps a source getter live instead of snapshotting it", () => {
+    let value = "a";
+    const props = {
+      get field() {
+        return { value: { text: value } };
+      },
+      id: "x",
+    };
+    const [local, rest] = splitProps(props, ["field", "id"]);
+    expect(local.field.value.text).toBe("a");
+    expect(rest).toEqual({});
+    value = "b";
+    expect(local.field.value.text).toBe("b");
+    expect(local.id).toBe("x");
+  });
+
+  it("returns the untouched rest bag", () => {
+    const [local, rest] = splitProps({ a: 1, b: 2, c: 3 }, ["b"]);
+    expect(local.b).toBe(2);
+    expect(rest).toEqual({ a: 1, c: 3 });
   });
 });
