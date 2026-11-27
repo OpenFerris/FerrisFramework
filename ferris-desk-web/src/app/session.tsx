@@ -131,7 +131,16 @@ export function SessionProvider(props: { children?: JSX.Element }): JSX.Element 
       // entry point says `en`, and a signed-in Spanish user must not be given
       // English just because `index.html` was written that way.
       applyDocumentLanguage(probe.kind === "authenticated" ? probe.user.language : null);
-      loadPublicData();
+      // The catalogue is part of boot, not a background improvement: every
+      // chrome label reads it, so the shell must not paint before it lands.
+      const catalogue = ensureCatalogue();
+      void (async () => {
+        const policy = await fetchLocalePolicy();
+        if (policy !== null) {
+          setLocales(policy);
+        }
+      })();
+      await catalogue;
       if (probe.kind === "authenticated") {
         setUser(probe.user);
         setStatus("authenticated");

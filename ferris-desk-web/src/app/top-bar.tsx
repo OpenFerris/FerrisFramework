@@ -34,6 +34,16 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown";
+import {
+  Breadcrumb,
+  BreadcrumbItem,
+  BreadcrumbLink,
+  BreadcrumbList,
+  BreadcrumbPage,
+  BreadcrumbSeparator,
+} from "@/components/ui/breadcrumb";
+import { SidebarTrigger } from "@/components/ui/sidebar";
+import { Kbd } from "@/components/ui/kbd";
 
 import type { Crumb } from "./crumbs";
 import { Icon } from "./icons";
@@ -56,8 +66,10 @@ export interface TopBarProps {
   onOpenSearch: () => void;
   onOpenNotifications: () => void;
   onOpenTheme: () => void;
-  onOpenDrawer: () => void;
-  drawerAvailable: boolean;
+  /** The route has a sidebar to toggle. */
+  sidebar: boolean;
+  /** The device allows the mobile sidebar sheet. */
+  sidebarTrigger: boolean;
   notificationsOpen: boolean;
 }
 
@@ -127,7 +139,7 @@ export function TopBar(props: TopBarProps) {
   };
 
   return (
-    <header class="ferris-topbar sticky top-0 z-30 border-b border-topbar-border bg-topbar text-topbar-foreground">
+    <header class="sticky top-0 z-30 border-b bg-background text-foreground">
       <div class="grid h-12 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 px-3">
         <div class="flex min-w-0 max-w-[45vw] items-center gap-1 md:max-w-none">
           <Show
@@ -140,15 +152,12 @@ export function TopBar(props: TopBarProps) {
               </Show>
             }
           >
-          <Show when={props.drawerAvailable}>
-            <button
-              type="button"
-              aria-label={st("desk.topbar.open_menu")}
-              class="inline-flex size-9 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 md:hidden"
-              onClick={props.onOpenDrawer}
-            >
-              <Icon name="menu" class="size-5" />
-            </button>
+          <Show when={props.sidebar}>
+            <SidebarTrigger
+              aria-label={st("desk.sidebar.toggle")}
+              title={st("desk.sidebar.toggle")}
+              class={props.sidebarTrigger ? undefined : "max-md:hidden"}
+            />
           </Show>
           <Show when={form() === null}>
             <a
@@ -188,40 +197,34 @@ export function TopBar(props: TopBarProps) {
             </div>
           </Show>
           <Show when={!isDeskHome() && props.crumbs.length > 0}>
-            <nav
-              aria-label={st("nav.desk")}
-              class="hidden min-w-0 items-center gap-1.5 pl-1 text-sm md:flex"
-            >
-              <For each={props.crumbs}>
-                {(crumb, index) => (
-                  <>
-                    <Show when={index() > 0}>
-                      <span class="text-muted-foreground/70" aria-hidden="true">
-                        /
-                      </span>
-                    </Show>
-                    <Show
-                      when={crumb.href !== undefined}
-                      fallback={
-                        <span
-                          class={["min-w-0 truncate", { "font-medium text-foreground": crumb.current }]}
-                          aria-current={crumb.current ? "page" : undefined}
+            <Breadcrumb class="hidden min-w-0 pl-1 md:block" aria-label={st("nav.desk")}>
+              <BreadcrumbList>
+                <For each={props.crumbs}>
+                  {(crumb, index) => (
+                    <BreadcrumbItem>
+                      <Show when={index() > 0}>
+                        <BreadcrumbSeparator>/</BreadcrumbSeparator>
+                      </Show>
+                      <Show
+                        when={crumb.href !== undefined && !crumb.current}
+                        fallback={
+                          <BreadcrumbPage class="max-w-[18rem] truncate">
+                            {crumb.label}
+                          </BreadcrumbPage>
+                        }
+                      >
+                        <BreadcrumbLink
+                          href={crumb.href ?? "/"}
+                          class="max-w-[14rem] truncate"
                         >
                           {crumb.label}
-                        </span>
-                      }
-                    >
-                      <a
-                        class="min-w-0 truncate text-muted-foreground transition-colors hover:text-foreground"
-                        href={crumb.href ?? "/"}
-                      >
-                        {crumb.label}
-                      </a>
-                    </Show>
-                  </>
-                )}
-              </For>
-            </nav>
+                        </BreadcrumbLink>
+                      </Show>
+                    </BreadcrumbItem>
+                  )}
+                </For>
+              </BreadcrumbList>
+            </Breadcrumb>
           </Show>
           <Show when={form()?.title ?? null}>
             {(title) => (
@@ -252,9 +255,9 @@ export function TopBar(props: TopBarProps) {
 
         <div class="flex min-w-0 justify-center px-1">
           <Show when={form() === null && !fullscreen()}>
-            <button
-              type="button"
-              class="flex h-9 w-full max-w-md items-center gap-2 rounded-md border border-input bg-background px-3 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 max-md:h-10"
+            <Button
+              variant="outline"
+              class="h-9 w-full max-w-md justify-start gap-2 px-3 text-muted-foreground max-md:h-10"
               aria-label={st("desk.topbar.search")}
               onClick={props.onOpenSearch}
             >
@@ -262,10 +265,8 @@ export function TopBar(props: TopBarProps) {
               <span class="min-w-0 flex-1 truncate text-left">
                 {st("desk.topbar.search_placeholder")}
               </span>
-              <kbd class="hidden shrink-0 rounded border border-border px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground sm:inline">
-                Ctrl K
-              </kbd>
-            </button>
+              <Kbd class="hidden sm:inline-flex">Ctrl K</Kbd>
+            </Button>
           </Show>
         </div>
 
@@ -275,36 +276,37 @@ export function TopBar(props: TopBarProps) {
             <div class="flex items-center gap-1">
               <Show when={!fullscreen()}>
               <Show when={helpLink() !== null}>
-                <a
-                  class="inline-flex size-9 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                <Button
+                  as="a"
+                  variant="ghost"
+                  size="icon-sm"
                   href={helpLink() ?? "#"}
                   target="_blank"
                   rel="noopener noreferrer"
                   title={st("desk.header.help")}
                   aria-label={st("desk.header.help")}
                 >
-                  <Icon name="book" class="size-5" />
-                </a>
+                  <Icon name="book" class="size-4" />
+                </Button>
               </Show>
 
-              <button
-                type="button"
-                class="relative inline-flex size-9 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                class="relative"
                 title={notificationLabel()}
                 aria-label={notificationLabel()}
                 aria-expanded={props.notificationsOpen ? "true" : "false"}
                 onClick={props.onOpenNotifications}
               >
-                <Icon name="bell" class="size-5" />
+                <Icon name="bell" class="size-4" />
                 <Show when={props.unread > 0}>
-                  {/* The dot the rail and the bottom bar draw; the count stays in
-                      the button's aria-label for anyone who cannot see it. */}
                   <span
-                    class="absolute right-2 top-2 size-2 rounded-full bg-primary"
+                    class="absolute right-1.5 top-1.5 size-2 rounded-full bg-primary"
                     aria-hidden="true"
                   />
                 </Show>
-              </button>
+              </Button>
 
               <Show when={props.user !== null}>
                 <UserMenu

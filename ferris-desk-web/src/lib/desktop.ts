@@ -33,14 +33,14 @@ export const FOLDER_ICONS: ReadonlyArray<readonly [string, string]> = [
   ["Wrench", "settings"],
 ];
 
-/** Folder accents, as (stored value, class from `components.css`). */
+/** Folder accents, as (stored value, token utility classes from `tokens.css`). */
 export const FOLDER_COLORS: ReadonlyArray<readonly [string, string]> = [
-  ["slate", "ferris-desk-folder--slate"],
-  ["blue", "ferris-desk-folder--blue"],
-  ["emerald", "ferris-desk-folder--emerald"],
-  ["amber", "ferris-desk-folder--amber"],
-  ["rose", "ferris-desk-folder--rose"],
-  ["violet", "ferris-desk-folder--violet"],
+  ["slate", "bg-folder-slate/15 text-folder-slate"],
+  ["blue", "bg-folder-blue/15 text-folder-blue"],
+  ["emerald", "bg-folder-emerald/15 text-folder-emerald"],
+  ["amber", "bg-folder-amber/15 text-folder-amber"],
+  ["rose", "bg-folder-rose/15 text-folder-rose"],
+  ["violet", "bg-folder-violet/15 text-folder-violet"],
 ];
 
 /** One entry of the user's saved arrangement (`DeskIconPlacement`). */
@@ -436,8 +436,8 @@ export async function saveDeskIcons(icons: DeskIcon[]): Promise<LoadResult<DeskI
   return { ok: true, value: parseDeskIcons(outcome.body) };
 }
 
-/** The CSS class of a folder accent; unknown or empty falls to the muted default. */
+/** The token classes of a folder accent; unknown or empty falls to the muted default. */
 export function folderColorClass(color: string | null | undefined): string {
   const found = FOLDER_COLORS.find(([value]) => value === color);
-  return found?.[1] ?? "ferris-desk-folder--default";
+  return found?.[1] ?? "bg-muted text-muted-foreground";
 }

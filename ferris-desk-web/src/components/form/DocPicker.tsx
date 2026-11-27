@@ -11,21 +11,35 @@
  * - `Enter` picks it, or accepts typed free text when `allowFreeText`;
  * - `Escape` closes; `Backspace` in an empty multi box removes the last chip.
  *
- * The caller keeps owning the selection: the picker reports every change
+ * The markup is Solid UI's Combobox (ADR 0005): the SDK owns the ARIA
+ * combobox/listbox wiring, the highlight and the chips, while this file keeps
+ * the server search, its 200 ms debounce and the stale-answer guard. The
+ * caller keeps owning the selection: the picker reports every change
  * (`onChange`, including free typing in single mode) and, separately, only the
  * real picks/removals (`onSelect`).
  */
 
+import { createEffect, createSignal, For, onCleanup, onSettled, Show } from "solid-js";
+
 import { ariaBool } from "@/lib/aria";
-import { on } from "@/lib/solid-compat";
-
-import { createTrackedEffect, createSignal, For, onCleanup, onSettled, Show, createEffect } from "solid-js";
-
-import { Input } from "@/components/ui/input";
+import {
+  Combobox,
+  ComboboxChip,
+  ComboboxChipInput,
+  ComboboxChipRemove,
+  ComboboxChips,
+  ComboboxClear,
+  ComboboxContent,
+  ComboboxEmpty,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxList,
+  ComboboxTrigger,
+} from "@/components/ui/combobox";
+import { InputGroupAddon } from "@/components/ui/input-group";
+import { Spinner } from "@/components/ui/spinner";
 import { t } from "@/app/text";
 import { loadDocumentLabel, searchDocuments, type PickerHit } from "@/lib/form-picker";
-
-import { FormIcon } from "./FormIcon";
 
 export type PickerMode = "single" | "multiple";
 
@@ -55,26 +69,38 @@ export interface DocPickerProps {
   "aria-describedby"?: string;
 }
 
+/** The value shape a combobox reports: one name, a list, or nothing. */
+type PickerValue = string | string[] | null;
+
+/** The part of the SDK's change details this control reads. */
+interface PickerChange {
+  reason: string;
+  event?: Event;
+}
+
+/** Whether a free-text commit came from Enter rather than a closing popup. */
+function committedByEnter(details: PickerChange): boolean {
+  const event = details.event;
+  return typeof KeyboardEvent !== "undefined" && event instanceof KeyboardEvent && event.key === "Enter";
+}
+
 /** The 1.x boolean or the 2.0 string spelling of an ARIA boolean. */
 function ariaValue(value: boolean | "true" | "false" | undefined) {
-  return typeof value === "boolean" ? ariaBool(value) : value;
+  return typeof value === "string" ? value : ariaBool(value);
 }
 
 export function DocPicker(props: DocPickerProps) {
   const multiple = () => (props.mode ?? "single") === "multiple";
   const limit = () => Math.max(1, props.limit ?? 5);
   const hasTarget = () => props.target.trim() !== "";
-  const listboxId = () => `${props.id}-listbox`;
 
   const [query, setQuery] = createSignal(multiple() ? "" : (props.values[0] ?? ""));
   const [rows, setRows] = createSignal<PickerHit[]>([]);
   const [labels, setLabels] = createSignal<Record<string, string>>({});
   const [open, setOpen] = createSignal(false);
-  const [active, setActive] = createSignal(0);
   const [loading, setLoading] = createSignal(false);
 
   let container: HTMLDivElement | undefined;
-  let input: HTMLInputElement | undefined;
   let disposed = false;
   let sequence = 0;
   let timer: number | undefined;
@@ -97,66 +123,61 @@ export function DocPicker(props: DocPickerProps) {
 
   /* External changes (document load, fetch_from, another widget) flow in. */
   createEffect(
-    () => [multiple(), props.values, query()] as const,
-    ([isMultiple]) => {
+    () => [multiple(), [...props.values], query()] as const,
+    ([isMultiple, values, currentQuery]) => {
       if (isMultiple) {
         return;
       }
-      const current = props.values[0] ?? "";
-      if (query() !== current) {
+      const current = values[0] ?? "";
+      if (currentQuery !== current) {
         setQuery(current);
       }
     },
   );
 
   /* Debounced search. An empty query lists the first page on purpose. */
-  createTrackedEffect(
-    on(
-      () => [props.target, query(), open()] as const,
-      ([target, text, isOpen]) => {
-        if (!isOpen || target.trim() === "") {
+  createEffect(
+    () => [props.target, query(), open()] as const,
+    ([target, text, isOpen]) => {
+      if (!isOpen || target.trim() === "") {
+        return;
+      }
+      const generation = ++sequence;
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+      }
+      setLoading(true);
+      timer = window.setTimeout(async () => {
+        const hits = await searchDocuments(target, text, limit(), props.displayField);
+        if (disposed || generation !== sequence) {
           return;
         }
-        const generation = ++sequence;
-        if (timer !== undefined) {
-          window.clearTimeout(timer);
-        }
-        setLoading(true);
-        timer = window.setTimeout(async () => {
-          const hits = await searchDocuments(target, text, limit(), props.displayField);
-          if (disposed || generation !== sequence) {
-            return;
-          }
-          remember(hits);
-          setRows(hits);
-          setActive(0);
-          setLoading(false);
-        }, 200);
-      },
-    ),
+        remember(hits);
+        setRows(hits);
+        setLoading(false);
+      }, 200);
+    },
   );
 
   /* Resolve the label of a selected name no search has seen yet. */
-  createTrackedEffect(
-    on(
-      () => props.values.join("\u0000"),
-      () => {
-        if (!multiple() || !hasTarget()) {
-          return;
+  createEffect(
+    () => [multiple(), props.target, props.values.join("\u0000")] as const,
+    ([isMultiple, target]) => {
+      if (!isMultiple || target.trim() === "") {
+        return;
+      }
+      for (const name of props.values) {
+        const trimmed = name.trim();
+        if (trimmed === "" || labels()[trimmed] !== undefined) {
+          continue;
         }
-        for (const name of props.values) {
-          const trimmed = name.trim();
-          if (trimmed === "" || labels()[trimmed] !== undefined) {
-            continue;
+        void loadDocumentLabel(target, trimmed, props.displayField).then((label) => {
+          if (label !== null && !disposed) {
+            setLabels((current) => ({ ...current, [trimmed]: label }));
           }
-          void loadDocumentLabel(props.target, trimmed, props.displayField).then((label) => {
-            if (label !== null && !disposed) {
-              setLabels((current) => ({ ...current, [trimmed]: label }));
-            }
-          });
-        }
-      },
-    ),
+        });
+      }
+    },
   );
 
   const report = (next: string[]) => props.onChange(next);
@@ -165,99 +186,82 @@ export function DocPicker(props: DocPickerProps) {
     props.onChange(next);
   };
 
-  const pick = (hit: PickerHit) => {
-    const next = multiple()
-      ? props.values.includes(hit.name)
-        ? [...props.values]
-        : [...props.values, hit.name]
-      : [hit.name];
-    setLabels((current) => ({ ...current, [hit.name]: hit.label }));
-    if (multiple()) {
-      setQuery("");
-      input?.focus();
-    } else {
-      setQuery(hit.name);
-      setOpen(false);
+  /** The wire names a combobox value carries, without empty entries. */
+  const namesOf = (value: PickerValue): string[] => {
+    if (value === null || value === "") {
+      return [];
     }
-    select(next);
+    return Array.isArray(value) ? [...value] : [value];
   };
 
-  const remove = (name: string) => {
-    const next = props.values.filter((value) => value !== name);
+  const onQueryChange = (next: string, details: PickerChange) => {
+    /* The clear part empties the text even when there was nothing selected. */
+    if (details.reason === "clear-press") {
+      setQuery(next);
+      return;
+    }
+    /* Choosing an item or closing the popup also proposes text: keep ours. */
+    if (details.reason !== "input-change") {
+      return;
+    }
+    setQuery(next);
     if (!multiple()) {
-      setQuery("");
-    }
-    select(next);
-  };
-
-  const acceptFreeText = () => {
-    const text = query().trim();
-    if (text === "") {
-      return;
-    }
-    pick({ name: text, label: text, suffix: false });
-  };
-
-  const onInput = (text: string) => {
-    setQuery(text);
-    setOpen(true);
-    if (!multiple()) {
-      report(text.trim() === "" ? [] : [text]);
+      report(next.trim() === "" ? [] : [next]);
     }
   };
 
-  const onKeyDown = (event: KeyboardEvent) => {
-    const list = rows();
-    if (event.key === "ArrowDown" && list.length > 0) {
-      event.preventDefault();
-      setActive((index) => Math.min(index + 1, list.length - 1));
-      return;
-    }
-    if (event.key === "ArrowUp" && list.length > 0) {
-      event.preventDefault();
-      setActive((index) => Math.max(0, index - 1));
-      return;
-    }
-    if (event.key === "Enter" && open() && list.length > 0) {
-      event.preventDefault();
-      const hit = list[Math.min(active(), list.length - 1)];
-      if (hit !== undefined) {
-        pick(hit);
+  const onValueChange = (next: PickerValue, details: PickerChange) => {
+    const values = namesOf(next);
+    if (details.reason === "item-press") {
+      /*
+       * Pressing an already selected row must not remove it: the reference
+       * (and the previous picker) only ever appended. Chips are the way to
+       * remove a value.
+       */
+      if (multiple() && values.length < props.values.length) {
+        report([...props.values]);
+        return;
       }
-      return;
-    }
-    if (event.key === "Enter" && props.allowFreeText && query().trim() !== "") {
-      event.preventDefault();
-      acceptFreeText();
-      return;
-    }
-    if (event.key === "Escape") {
-      event.preventDefault();
-      setOpen(false);
-      return;
-    }
-    if (event.key === "Backspace" && multiple() && query() === "") {
-      const last = props.values[props.values.length - 1];
-      if (last !== undefined) {
-        remove(last);
+      /* The rows already carry the label the search decoded. */
+      remember(rows());
+      if (multiple()) {
+        setQuery("");
+      } else {
+        setQuery(values[0] ?? "");
       }
+      select(values);
+      return;
+    }
+    if (details.reason === "remove-press" || details.reason === "clear-press") {
+      /* Clear empties the text too; removing a chip keeps what is typed. */
+      if (details.reason === "clear-press" || !multiple()) {
+        setQuery("");
+      }
+      select(values);
+      return;
+    }
+    /*
+     * `allowCustomValue` commits typed text on Enter, and (single mode) when
+     * the popup closes. Typing already reported through `onQueryChange`; only
+     * Enter is a real pick, so closing never fires `onSelect`.
+     */
+    if (details.reason === "input-change" && props.allowFreeText) {
+      if (!multiple() && !committedByEnter(details)) {
+        return;
+      }
+      remember(values.map((name) => ({ name, label: name, suffix: false })));
+      if (!multiple()) {
+        setQuery(values[0] ?? "");
+      }
+      select(values);
     }
   };
 
   onSettled(() => {
     if (props.autofocus && !focusedOnce) {
       focusedOnce = true;
-      input?.focus();
+      container?.querySelector("input")?.focus();
     }
-    const onPointerDown = (event: PointerEvent) => {
-      if (container !== undefined && !container.contains(event.target as Node)) {
-        setOpen(false);
-      }
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-
-
-    return () => document.removeEventListener("pointerdown", onPointerDown);
   });
 
   onCleanup(() => {
@@ -274,120 +278,118 @@ export function DocPicker(props: DocPickerProps) {
         ? t("components.doc_picker.search_in", [["doctype", props.target]])
         : t("components.doc_picker.type");
 
+  const pickerValue = () => (multiple() ? [...props.values] : (props.values[0] ?? null));
+
+  const inputProps = () => ({
+    id: props.id,
+    placeholder: placeholder(),
+    "aria-invalid": ariaValue(props["aria-invalid"]),
+    "aria-required": ariaValue(props["aria-required"]),
+    "aria-describedby": props["aria-describedby"],
+    autocomplete: "off" as const,
+    spellcheck: false,
+    onFocus: () => {
+      if (!props.readOnly && hasTarget()) {
+        setOpen(true);
+      }
+    },
+  });
+
+  const searchControl = () => (
+    <Show when={loading() && open()}>
+      <Spinner class="size-3.5 text-muted-foreground" aria-label={t("ui.spinner.loading")} />
+    </Show>
+  );
+
   return (
-    <div class="relative min-w-0" ref={(node) => (container = node)}>
-      <div class="flex flex-wrap items-center gap-1">
-        <Show when={multiple() && (props.showChips ?? true)}>
-          <For each={props.values}>
-            {(name) => (
-              <span
-                class="flex max-w-full min-w-0 items-center gap-1 rounded-md border bg-secondary px-2 py-0.5 text-sm text-secondary-foreground"
-                title={name}
+    <div class="relative min-w-0" data-name="DocPicker" ref={(node) => (container = node)}>
+      <Combobox<string, boolean>
+        multiple={multiple()}
+        value={pickerValue()}
+        query={query()}
+        open={open()}
+        onOpenChange={(next) => {
+          setOpen(next);
+        }}
+        onQueryChange={(next, details) => onQueryChange(next, details)}
+        onValueChange={(next, details) => onValueChange(next, details)}
+        filter={false}
+        allowCustomValue={props.allowFreeText ?? false}
+        autoHighlight="always"
+        loop={false}
+        readOnly={props.readOnly ?? false}
+        status={loading() ? "loading" : "idle"}
+        itemToLabel={labelFor}
+      >
+        <Show
+          when={multiple()}
+          fallback={
+            <div class="relative min-w-0">
+              <ComboboxInput
+                {...inputProps()}
+                showClear={false}
+                triggerLabel={t("components.doc_picker.show_options")}
               >
-                <span class="min-w-0 truncate">{labelFor(name)}</span>
-                <Show when={!props.readOnly}>
-                  <button
-                    type="button"
-                    class="shrink-0 rounded-sm text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                    aria-label={t("components.doc_picker.remove", [["name", name]])}
-                    onClick={() => remove(name)}
-                  >
-                    <FormIcon name="x" class="size-3" />
-                  </button>
+                <Show when={!props.readOnly && props.values.length > 0}>
+                  <ComboboxClear aria-label={t("components.doc_picker.clear")} />
                 </Show>
-              </span>
-            )}
-          </For>
+                {searchControl()}
+              </ComboboxInput>
+            </div>
+          }
+        >
+          <ComboboxChips class="min-w-0">
+            <Show when={props.showChips ?? true}>
+              <For each={props.values}>
+                {(name) => (
+                  <ComboboxChip value={name} title={name} class="max-w-full min-w-0">
+                    <span class="min-w-0 truncate">{labelFor(name)}</span>
+                    <Show when={!props.readOnly}>
+                      <ComboboxChipRemove
+                        aria-label={t("components.doc_picker.remove", [["name", name]])}
+                      />
+                    </Show>
+                  </ComboboxChip>
+                )}
+              </For>
+            </Show>
+            <ComboboxChipInput {...inputProps()} />
+            {searchControl()}
+            <InputGroupAddon align="inline-end">
+              <Show when={!props.readOnly && props.values.length > 0}>
+                <ComboboxClear aria-label={t("components.doc_picker.clear")} />
+              </Show>
+              <ComboboxTrigger
+                disabled={props.readOnly}
+                aria-label={placeholder()}
+                class="group-has-data-[slot=combobox-clear]/input-group:hidden"
+              />
+            </InputGroupAddon>
+          </ComboboxChips>
         </Show>
 
-        <div class="relative min-w-0 flex-1">
-          <Input
-            id={props.id}
-            type="text"
-            role="combobox"
-            aria-autocomplete="list"
-            aria-expanded={ariaBool(open())}
-            aria-controls={listboxId()}
-            aria-activedescendant={
-              open() ? `${props.id}-opt-${active()}` : undefined
-            }
-            aria-invalid={ariaValue(props["aria-invalid"])}
-            aria-required={ariaValue(props["aria-required"])}
-            aria-describedby={props["aria-describedby"]}
-            autocomplete="off"
-            spellcheck={false}
-            readonly={props.readOnly}
-            value={query()}
-            placeholder={placeholder()}
-            onFocus={() => {
-              if (!props.readOnly && hasTarget()) {
-                setOpen(true);
-              }
-            }}
-            onInput={(event) => onInput(event.currentTarget.value)}
-            onKeyDown={onKeyDown}
-            ref={(node) => (input = node)}
-          />
-          <div class="pointer-events-none absolute inset-y-0 end-2 flex items-center gap-1">
-            <Show when={loading() && open()}>
-              <span class="size-3.5 animate-spin rounded-full border-2 border-muted-foreground border-t-transparent" />
-            </Show>
-            <Show when={!props.readOnly && props.values.length > 0}>
-              <button
-                type="button"
-                class="pointer-events-auto rounded-sm text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                aria-label={t("components.form.field.clear")}
-                onClick={() => {
-                  setQuery("");
-                  select([]);
-                }}
-              >
-                <FormIcon name="x" class="size-3.5" />
-              </button>
-            </Show>
-            <Show when={hasTarget() && !loading() && props.values.length === 0}>
-              <FormIcon name="search" class="size-4 text-muted-foreground" />
-            </Show>
-          </div>
-        </div>
-      </div>
-
-      <Show when={open()}>
-        <div
-          id={listboxId()}
-          role="listbox"
-          class="absolute z-30 mt-1 max-h-56 w-full overflow-auto rounded-md border bg-popover py-1 text-popover-foreground shadow-lg"
-        >
-          <Show when={rows().length === 0 && !loading()}>
-            <p class="px-3 py-2 text-sm text-muted-foreground">
+        <ComboboxContent>
+          <Show when={!loading()}>
+            <ComboboxEmpty>
               {props.allowFreeText
                 ? t("components.doc_picker.empty_free_text")
                 : t("components.doc_picker.empty")}
-            </p>
+            </ComboboxEmpty>
           </Show>
-          <For each={rows()}>
-            {(hit, index) => (
-              <button
-                type="button"
-                id={`${props.id}-opt-${index()}`}
-                role="option"
-                aria-selected={ariaBool(active() === index())}
-                class={`block w-full truncate px-3 py-1.5 text-start text-sm ${
-                  active() === index()
-                    ? "bg-accent text-accent-foreground"
-                    : "hover:bg-accent"
-                }`}
-                onClick={() => pick(hit)}
-              >
-                {hit.label}
-                <Show when={hit.suffix}>
-                  <span class="ms-1 text-xs text-muted-foreground">{hit.name}</span>
-                </Show>
-              </button>
-            )}
-          </For>
-        </div>
-      </Show>
+          <ComboboxList>
+            <For each={rows()}>
+              {(hit) => (
+                <ComboboxItem value={hit.name} label={hit.label} data-name="DocPickerOption">
+                  <span class="min-w-0 truncate">{hit.label}</span>
+                  <Show when={hit.suffix}>
+                    <span class="ms-1 text-xs text-muted-foreground">{hit.name}</span>
+                  </Show>
+                </ComboboxItem>
+              )}
+            </For>
+          </ComboboxList>
+        </ComboboxContent>
+      </Combobox>
     </div>
   );
 }

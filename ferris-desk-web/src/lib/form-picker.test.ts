@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { encodeNameList, parseNameList } from "./form-layout";
 import { isOpaqueName, pickerLabel, readPickerHits } from "./form-picker";
 
 describe("document picker decoding", () => {
@@ -43,5 +44,17 @@ describe("document picker decoding", () => {
     expect(
       readPickerHits({ data: [{ name: "T-1", title: "Fix it" }] }, "full_name"),
     ).toEqual([{ name: "T-1", label: "Fix it", suffix: true }]);
+  });
+
+  it("round-trips the wire names of a multi selection", () => {
+    const hits = readPickerHits({
+      data: [
+        { name: "T-1", title: "Fix it" },
+        { name: "T-2", title: "Ship it" },
+      ],
+    });
+    const stored = encodeNameList(hits.map((hit) => hit.name));
+    expect(stored).toBe('["T-1","T-2"]');
+    expect(parseNameList(stored)).toEqual(["T-1", "T-2"]);
   });
 });

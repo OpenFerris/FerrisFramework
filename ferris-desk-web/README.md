@@ -98,7 +98,9 @@ silently.
 
 - `src/app/session.tsx` — `GET /api/auth/session`, login/MFA/logout, language,
   `anonymous → /login?next=`, `offline` keeps the shell with a retry banner.
-- `src/app/shell.tsx` — 16 rem rail from `GET /api/modules`, top bar, user menu,
+- `src/app/shell.tsx` — Solid UI `SidebarProvider`: 15 rem rail / 4 rem icon
+  rail from `GET /api/modules`, top bar with `SidebarTrigger` and `Breadcrumb`,
+  user menu,
   notification panel fed by `EventSource('/api/notifications/stream')`, global
   search (`/api/search`), theme dialog, language picker, mobile drawer and
   bottom nav.

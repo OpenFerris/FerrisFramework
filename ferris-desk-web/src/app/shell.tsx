@@ -27,12 +27,13 @@ import { useSession } from "./session";
 import { ThemeDialog } from "./theme";
 import { TopBar } from "./top-bar";
 import { Sidebar, workspaceTarget } from "./sidebar";
-import { MobileDrawer, MobileNav } from "./mobile-shell";
+import { MobileNav } from "./mobile-shell";
 import { FormBarProvider, useFormBar } from "@/components/form/form-bar";
+import { SidebarInset, SidebarProvider, useSidebar } from "@/components/ui/sidebar";
 import { SearchDialog } from "./search-dialog";
 import { NotificationsPanel } from "./notifications-panel";
 import { trail } from "./crumbs";
-import { st } from "./text";
+import { st, tOr } from "./text";
 import {
   currentTarget,
   isBareChrome,
@@ -87,7 +88,7 @@ function Redirect(props: { href: string }): JSX.Element {
   onSettled(() => navigate(props.href, { replace: true }));
   return (
     <div class="flex min-h-dvh items-center justify-center bg-muted" role="status">
-      <p class="text-sm text-muted-foreground">{st("common.loading")}</p>
+      <p class="text-sm text-muted-foreground">{tOr("common.loading", "Loading…")}</p>
     </div>
   );
 }
@@ -98,7 +99,12 @@ export function AppFrame(props: { children?: JSX.Element }): JSX.Element {
   // those live outside `<main>`.
   return (
     <FormBarProvider>
-      <AppFrameBody>{props.children}</AppFrameBody>
+      <SidebarProvider
+        class="h-dvh min-h-0 bg-muted"
+        style={{ "--sidebar-width": "15rem", "--sidebar-width-icon": "4rem" }}
+      >
+        <AppFrameBody>{props.children}</AppFrameBody>
+      </SidebarProvider>
     </FormBarProvider>
   );
 }
@@ -112,8 +118,7 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
   // the navigation and the bar keeps only the exit action (`app/mod.rs:438`).
   const fullscreen = () => bar?.state()?.chrome?.fullscreen === true;
 
-  const [sidebarOpen, setSidebarOpen] = createSignal(true);
-  const [mobileMenuOpen, setMobileMenuOpen] = createSignal(false);
+  const sidebar = useSidebar();
   const [searchOpen, setSearchOpen] = createSignal(false);
   const [notificationsOpen, setNotificationsOpen] = createSignal(false);
   const [themeOpen, setThemeOpen] = createSignal(false);
@@ -273,7 +278,7 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
   // leave a hidden flag that reappears the next time the bar is pressed.
   createTrackedEffect(() => {
     if (!prefs().sidebar_drawer) {
-      setMobileMenuOpen(false);
+      sidebar.setOpenMobile(false);
     }
   });
 
@@ -288,7 +293,7 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
         return;
       }
       if (event.key === "Escape") {
-        setMobileMenuOpen(false);
+        sidebar.setOpenMobile(false);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -301,7 +306,7 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
   createTrackedEffect(
     on(fullscreen, (active) => {
       if (active) {
-        setMobileMenuOpen(false);
+        sidebar.setOpenMobile(false);
         setNotificationsOpen(false);
       }
     }),
@@ -310,14 +315,14 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
   createTrackedEffect(
     on(
       () => location.pathname,
-      () => setMobileMenuOpen(false),
+      () => sidebar.setOpenMobile(false),
       { defer: true },
     ),
   );
 
   const selectWorkspace = (name: string): void => {
     setPicked(name);
-    setMobileMenuOpen(false);
+    sidebar.setOpenMobile(false);
     const target = workspaceTarget(workspaces(), name);
     if (target !== null) {
       navigate(target);
@@ -382,36 +387,31 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
         {st("common.skip_to_content")}
       </a>
 
-      <div class="flex h-dvh flex-col bg-muted">
-        <div class="flex min-h-0 flex-1">
+      <div class="flex h-dvh min-h-0 flex-1 bg-muted">
           <Show when={!bare() && !fullscreen()}>
-            <div class="hidden h-full md:flex">
-              <Sidebar
-                workspaces={workspaces()}
-                icons={icons()}
-                site={session.site()}
-                activeIndex={activeIndex()}
-                pathname={location.pathname}
-                expanded={sidebarOpen()}
-                onToggleExpanded={() => setSidebarOpen((open) => !open)}
-                onSelectWorkspace={selectWorkspace}
-                onPinWorkspace={(name) => setPicked(name)}
-                onOpenSearch={() => setSearchOpen(true)}
-                onOpenNotifications={toggleNotifications}
-                onOpenTheme={() => setThemeOpen(true)}
-                unread={unread()}
-                loading={modulesLoading()}
-                error={modulesError()}
-                onRetry={() => void loadNavigation()}
-                user={session.user()}
-              />
-            </div>
+            <Sidebar
+              workspaces={workspaces()}
+              icons={icons()}
+              site={session.site()}
+              activeIndex={activeIndex()}
+              pathname={location.pathname}
+              onSelectWorkspace={selectWorkspace}
+              onPinWorkspace={(name) => setPicked(name)}
+              onOpenSearch={() => setSearchOpen(true)}
+              onOpenNotifications={toggleNotifications}
+              onOpenTheme={() => setThemeOpen(true)}
+              unread={unread()}
+              loading={modulesLoading()}
+              error={modulesError()}
+              onRetry={() => void loadNavigation()}
+              user={session.user()}
+            />
           </Show>
 
-          <main
+          <SidebarInset
             id="desk-main"
             tabindex="-1"
-            class={["flex min-h-0 flex-1 flex-col overflow-hidden md:pb-0", { "pb-16": prefs().bottom_nav && !fullscreen() }]}
+            class={["min-h-0 overflow-hidden bg-transparent md:pb-0", { "pb-16": prefs().bottom_nav && !fullscreen() }]}
           >
             {/* The route content publishes the form's status/actions and the
                 bar above reads them: both must live under one provider. */}
@@ -424,8 +424,8 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
               onOpenSearch={() => setSearchOpen(true)}
               onOpenNotifications={toggleNotifications}
               onOpenTheme={() => setThemeOpen(true)}
-              onOpenDrawer={() => setMobileMenuOpen(true)}
-              drawerAvailable={prefs().sidebar_drawer}
+              sidebar={!bare()}
+              sidebarTrigger={prefs().sidebar_drawer}
               notificationsOpen={notificationsOpen()}
             />
 
@@ -465,8 +465,7 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
             </Show>
 
             <div class="min-h-0 flex-1 overflow-auto">{props.children}</div>
-          </main>
-        </div>
+          </SidebarInset>
 
         <Show when={!fullscreen()}>
         <MobileNav
@@ -477,43 +476,13 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
           onGoSettings={() => navigate("/settings")}
           onOpenSearch={() => setSearchOpen(true)}
           onOpenNotifications={toggleNotifications}
-          onOpenMenu={() => setMobileMenuOpen(true)}
+          onOpenMenu={() => sidebar.toggleSidebar()}
           notificationsOpen={notificationsOpen()}
-          menuOpen={mobileMenuOpen()}
+          menuOpen={sidebar.openMobile()}
         />
         </Show>
 
         <Show when={!fullscreen()}>
-        <MobileDrawer
-          open={mobileMenuOpen()}
-          onClose={() => setMobileMenuOpen(false)}
-          workspaces={workspaces()}
-          icons={icons()}
-          site={session.site()}
-          activeIndex={activeIndex()}
-          pathname={location.pathname}
-          onSelectWorkspace={selectWorkspace}
-          onPinWorkspace={(name) => setPicked(name)}
-          onOpenSearch={() => {
-            setMobileMenuOpen(false);
-            setSearchOpen(true);
-          }}
-          onOpenNotifications={() => {
-            setMobileMenuOpen(false);
-            toggleNotifications();
-          }}
-          onOpenTheme={() => {
-            setMobileMenuOpen(false);
-            setThemeOpen(true);
-          }}
-          unread={unread()}
-          loading={modulesLoading()}
-          error={modulesError()}
-          onRetry={() => void loadNavigation()}
-          user={session.user()}
-        />
-        </Show>
-
         <SearchDialog
           open={searchOpen() && !fullscreen()}
           onClose={() => setSearchOpen(false)}
@@ -533,12 +502,13 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
           onOpen={openNotification}
           onSaveSettings={saveNotifications}
           rail={!bare()}
-          sidebarExpanded={sidebarOpen()}
+          sidebarExpanded={sidebar.state() === "expanded"}
         />
 
         <ThemeDialog open={themeOpen()} onClose={() => setThemeOpen(false)} />
 
         <ReloginDialog open={session.expired()} onClose={leaveToLogin} />
+        </Show>
       </div>
     </>
   );
@@ -551,7 +521,7 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
       </Match>
       <Match when={session.status() === "loading"}>
         <div class="flex min-h-dvh items-center justify-center bg-muted" role="status">
-          <p class="text-sm text-muted-foreground">{st("common.loading")}</p>
+          <p class="text-sm text-muted-foreground">{tOr("common.loading", "Loading…")}</p>
         </div>
       </Match>
       <Match when={true}>{shell()}</Match>

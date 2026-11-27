@@ -46,6 +46,17 @@ tema y el helper `cn`, y añade componentes con sus dependencias.
      tamaños.
    - `FormField` y los campos de ajustes/dashboard usan `Field`,
      `FieldLabel`, `FieldDescription` y `FieldError` de Solid UI.
+   - El rail usa `SidebarProvider`/`Sidebar` (15rem expandido, 4rem en iconos),
+     `SidebarMenu`/`SidebarMenuButton` para el árbol y `SidebarRail`/`SidebarTrigger`
+     para plegar; en modo icono los grupos se aplanan a sus hojas para que
+     ningún enlace quede sin botón. El conmutador de workspace y el menú de
+     cuenta usan `DropdownMenu` con submenús.
+   - El chrome usa `Breadcrumb` para la ruta, `SidebarTrigger` para el rail,
+     `Kbd` para el atajo y `Button`/`DropdownMenu` para búsqueda, campana y
+     acciones. El escritorio usa `Card` para tiles y carpetas, `DropdownMenu`
+     para organizar y `AppDialog`/`Field` para sus formularios.
+   - `DocPicker` se reconstruyó sobre `Combobox` (single/multi, chips, búsqueda
+     remota con debounce y guarda de respuestas antiguas).
 4. **Tema.** Se adopta Vega (tipografía Inter, radios y superficies del preset).
    Esto sustituye el objetivo de paridad **pixel a pixel** con el Desk Leptos;
    la paridad estructural y de comportamiento se mantiene y se mide con
@@ -66,7 +77,7 @@ tema y el helper `cn`, y añade componentes con sus dependencias.
 
 ## Verificación
 
-`npm run typecheck`, `npm test` (264), `npm run build`, `parity-audit`,
+`npm run typecheck`, `npm test` (265), `npm run build`, `parity-audit`,
 `i18n-audit` y el E2E de Chromium contra el binario que sirve `dist/`:
 login, alta 201, CSRF 403, guardado, borrado 204, nueve pantallas sin alertas
 y cero errores de consola.

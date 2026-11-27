@@ -1,5 +1,5 @@
 /**
- * `/desk`: the signed-in user's icon grid.
+ * `/desk`: the signed-in user's workspace grid.
  *
  * Workspaces come from `/api/modules`; the arrangement comes from
  * `/api/desk-layout` (order, folders, hidden icons) and every edit is saved
@@ -7,8 +7,9 @@
  *
  * Arrange mode is a real mode, not a hover state: a workspace opens on
  * double-click (or Enter) while resting, and only in arrange mode does dragging
- * pick it up. The same moves are available as buttons — ← / →, a folder picker
- * and hide/unhide — so a keyboard user never needs a drag to arrange the desk.
+ * pick it up. The same moves are available as buttons — ← / →, a menu with
+ * hide/unhide and filing, and rename/delete for folders — so a keyboard user
+ * never needs a drag to arrange the desk.
  */
 
 import { ariaBool } from "@/lib/aria";
@@ -17,19 +18,19 @@ import { useNavigate } from "@solidjs/router";
 import { createMemo, createSignal, For, onCleanup, onSettled, Show } from "solid-js";
 
 import { AppDialog as Dialog } from "@/components/ui/dialog";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Input, Label } from "@/components/ui/input";
-import { Empty, EmptyDescription, EmptyTitle } from "@/components/ui/empty";
+import { Empty, EmptyContent, EmptyDescription, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
 import { Icon } from "@/app/icons";
 import { st, t, tOr } from "@/app/text";
 import type { DeskIcon } from "@/app/types";
 import { firstRoute, fetchNavigation, type Workspace } from "@/lib/modules";
 import { pushToast } from "@/lib/effects";
-import { DesktopIconGrid, folderColorLabel, folderIconLabel, type Seam } from "@/components/dashboard/DesktopTiles";
+import { DesktopIconGrid, type Seam } from "@/components/dashboard/DesktopTiles";
+import { DeleteFolderDialog, FolderFormDialog } from "@/components/desktop/FolderDialogs";
 import {
-  FOLDER_COLORS,
-  FOLDER_ICONS,
   addFolder,
   closestAttr,
   deleteFolder,
@@ -186,11 +187,8 @@ export default function DesktopPage() {
     setFormOpen(false);
   };
 
-  const runAction = (action: string, id: string, value: string): void => {
+  const runAction = (action: string, id: string): void => {
     switch (action) {
-      case "new-folder":
-        startNewFolder();
-        return;
       case "edit-folder":
         startEditFolder(id);
         return;
@@ -210,9 +208,6 @@ export default function DesktopPage() {
       case "move-right":
         save(moveRelative(icons(), id, 1));
         return;
-      case "file":
-        save(moveToFolder(icons(), id, value === "" ? null : value));
-        return;
       default:
         return;
     }
@@ -224,15 +219,6 @@ export default function DesktopPage() {
       return;
     }
     if (target.closest("[data-folder-form]") !== null) {
-      return;
-    }
-    const actionElement = target.closest("[data-action]");
-    if (actionElement !== null) {
-      runAction(
-        actionElement.getAttribute("data-action") ?? "",
-        actionElement.getAttribute("data-icon") ?? "",
-        actionElement.getAttribute("data-value") ?? "",
-      );
       return;
     }
     const folderButton = target.closest("[data-folder]");
@@ -345,7 +331,7 @@ export default function DesktopPage() {
       onDragEnd={onDragEnd}
     >
       <div class="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-4 p-4">
-        <header class="flex items-center justify-between gap-2">
+        <header class="flex flex-wrap items-center justify-between gap-2">
           <h1 class="text-2xl font-semibold tracking-tight text-foreground">{st("nav.desk")}</h1>
           <div class="flex items-center gap-2">
             <Show when={editing()}>
@@ -354,12 +340,13 @@ export default function DesktopPage() {
                 {t("desk.desktop.new_folder")}
               </Button>
             </Show>
-            <button
-              type="button"
+            <Button
               data-name="DesktopEditToggle"
+              variant={editing() ? "secondary" : "outline"}
+              size="sm"
               aria-pressed={ariaBool(editing())}
               disabled={!canArrange()}
-              class={["inline-flex h-9 items-center gap-2 rounded-md border px-3 text-sm transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50", { "ring-2 ring-ring": editing() }]}
+              class={editing() ? "ring-2 ring-ring" : undefined}
               onClick={() => {
                 if (!editing()) {
                   setOver(null);
@@ -372,21 +359,26 @@ export default function DesktopPage() {
             >
               <span aria-hidden="true">{editing() ? "✓" : "✎"}</span>
               {editing() ? t("desk.desktop.done") : t("desk.desktop.edit")}
-            </button>
+            </Button>
           </div>
         </header>
 
         <Show when={failure()}>
           {(message) => (
-            <div
-              class="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+            <Empty
               role="alert"
+              class="border border-destructive/40 bg-destructive/5 p-6"
             >
-              <span class="min-w-0 break-words">{message()}</span>
-              <Button variant="outline" size="sm" onClick={() => void load()}>
-                {t("views.common.reload")}
-              </Button>
-            </div>
+              <EmptyMedia variant="icon" class="bg-destructive/10 text-destructive">
+                <Icon name="info" class="size-5" />
+              </EmptyMedia>
+              <EmptyTitle class="text-base text-destructive">{message()}</EmptyTitle>
+              <EmptyContent>
+                <Button variant="outline" size="sm" onClick={() => void load()}>
+                  {t("views.common.reload")}
+                </Button>
+              </EmptyContent>
+            </Empty>
           )}
         </Show>
         <Show when={notice()}>
@@ -404,10 +396,16 @@ export default function DesktopPage() {
         </Show>
 
         <Show when={state() === "loading"}>
-          <div class="flex flex-col gap-3" role="status" aria-live="polite">
-            <span class="sr-only">{t("common.loading")}</span>
-            <Skeleton class="h-20 w-64" />
-            <Skeleton class="h-20 w-64" />
+          <div class="flex flex-col gap-4" role="status" aria-live="polite">
+            <span class="flex items-center gap-2 text-sm text-muted-foreground">
+              <Spinner class="size-4" />
+              {t("common.loading")}
+            </span>
+            <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+              <For each={[0, 1, 2, 3, 4, 5]}>
+                {() => <Skeleton class="h-24 w-full rounded-xl" />}
+              </For>
+            </div>
           </div>
         </Show>
 
@@ -416,6 +414,9 @@ export default function DesktopPage() {
             when={shown().length > 0 || hidden().length > 0}
             fallback={
               <Empty>
+                <EmptyMedia variant="icon">
+                  <Icon name="grid" class="size-5" />
+                </EmptyMedia>
                 <EmptyTitle>{t("desk.desktop.empty")}</EmptyTitle>
                 <EmptyDescription>
                   {tOr(
@@ -437,12 +438,18 @@ export default function DesktopPage() {
                 onFile={(id, folder) =>
                   save(moveToFolder(icons(), id, folder === "" ? null : folder))
                 }
+                onAction={runAction}
               />
               <Show when={editing() && hidden().length > 0}>
-                <div class="flex flex-col gap-3">
-                  <p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-                    {t("desk.desktop.hidden")}
-                  </p>
+                <section class="flex flex-col gap-3">
+                  <div class="flex items-center gap-2">
+                    <h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+                      {t("desk.desktop.hidden")}
+                    </h2>
+                    <Badge variant="muted" size="sm">
+                      {hidden().length}
+                    </Badge>
+                  </div>
                   <DesktopIconGrid
                     icons={hidden()}
                     editing={editing}
@@ -453,8 +460,9 @@ export default function DesktopPage() {
                     onFile={(id, folder) =>
                       save(moveToFolder(icons(), id, folder === "" ? null : folder))
                     }
+                    onAction={runAction}
                   />
-                </div>
+                </section>
               </Show>
             </div>
           </Show>
@@ -474,9 +482,14 @@ export default function DesktopPage() {
           <Show
             when={folderMembers().length > 0}
             fallback={
-              <p class="text-sm text-muted-foreground">{t("desk.folder.empty_caption", [
-                ["label", folderLabel()],
-              ])}</p>
+              <Empty class="border-0 p-6">
+                <EmptyMedia variant="icon">
+                  <Icon name="folder" class="size-5" />
+                </EmptyMedia>
+                <EmptyTitle class="text-base">
+                  {t("desk.folder.empty_caption", [["label", folderLabel()]])}
+                </EmptyTitle>
+              </Empty>
             }
           >
             <DesktopIconGrid
@@ -489,110 +502,36 @@ export default function DesktopPage() {
               onFile={(id, folder) =>
                 save(moveToFolder(icons(), id, folder === "" ? null : folder))
               }
+              onAction={runAction}
             />
           </Show>
         </div>
       </Dialog>
 
-      <Dialog
+      <FolderFormDialog
         open={formOpen()}
-        title={t("desk.folder.title")}
+        label={formLabel()}
+        icon={formIcon()}
+        color={formColor()}
+        onLabel={setFormLabel}
+        onIcon={setFormIcon}
+        onColor={setFormColor}
         onClose={() => setFormOpen(false)}
-        footer={
-          <div class="flex justify-end gap-2">
-            <Button variant="outline" size="sm" onClick={() => setFormOpen(false)}>
-              {t("common.cancel")}
-            </Button>
-            <Button
-              variant="default"
-              size="sm"
-              disabled={formLabel().trim() === ""}
-              onClick={commitFolder}
-            >
-              {t("common.save")}
-            </Button>
-          </div>
-        }
-      >
-        <div data-folder-form class="flex flex-col gap-4">
-          <div class="flex flex-col gap-1.5">
-            <Label for="desk-folder-label">{t("desk.folder.name")}</Label>
-            <Input
-              id="desk-folder-label"
-              value={formLabel()}
-              placeholder={t("desk.folder.name_placeholder")}
-              onInput={(event) => setFormLabel(event.currentTarget.value)}
-            />
-          </div>
-          <div class="flex flex-col gap-1.5">
-            <span class="text-sm font-medium">{t("desk.folder.icon")}</span>
-            <div class="flex flex-wrap gap-1">
-              <For each={FOLDER_ICONS}>
-                {([value, glyph]) => (
-                  <button
-                    type="button"
-                    aria-label={folderIconLabel(value)}
-                    aria-pressed={ariaBool(formIcon() === value)}
-                    class={["flex size-9 items-center justify-center rounded-md border transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", { "border-primary": formIcon() === value }]}
-                    onClick={() => setFormIcon(value)}
-                  >
-                    <Icon name={glyph} class="size-4" />
-                  </button>
-                )}
-              </For>
-            </div>
-          </div>
-          <div class="flex flex-col gap-1.5">
-            <span class="text-sm font-medium">{t("desk.folder.color")}</span>
-            <div class="flex flex-wrap gap-1">
-              <For each={FOLDER_COLORS}>
-                {([value, classes]) => (
-                  <button
-                    type="button"
-                    aria-label={folderColorLabel(value)}
-                    aria-pressed={ariaBool(formColor() === value)}
-                    class={[`flex size-9 items-center justify-center rounded-md border-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${classes}`, { "ring-2 ring-ring": formColor() === value }]}
-                    onClick={() => setFormColor(value)}
-                  >
-                    <Show when={formColor() === value}>
-                      <Icon name="check" class="size-4 text-foreground" />
-                    </Show>
-                  </button>
-                )}
-              </For>
-            </div>
-          </div>
-        </div>
-      </Dialog>
+        onSave={commitFolder}
+      />
 
-      <Dialog
+      <DeleteFolderDialog
         open={deleteOpen()}
-        title={t("desk.folder.delete_title")}
-        description={t("desk.folder.delete_body")}
         onClose={() => setDeleteOpen(false)}
-        footer={
-          <div class="flex justify-end gap-2">
-            <Button variant="outline" size="sm" onClick={() => setDeleteOpen(false)}>
-              {t("common.cancel")}
-            </Button>
-            <Button
-              variant="destructive"
-              size="sm"
-              onClick={() => {
-                const id = deleteId();
-                if (id !== null) {
-                  save(deleteFolder(icons(), id));
-                }
-                setDeleteOpen(false);
-              }}
-            >
-              {t("desk.folder.delete")}
-            </Button>
-          </div>
-        }
-      >
-        <p class="text-sm text-muted-foreground">{t("desk.folder.delete_body")}</p>
-      </Dialog>
+        onConfirm={() => {
+          const id = deleteId();
+          if (id !== null) {
+            save(deleteFolder(icons(), id));
+          }
+          setDeleteOpen(false);
+        }}
+      />
     </div>
   );
 }
+

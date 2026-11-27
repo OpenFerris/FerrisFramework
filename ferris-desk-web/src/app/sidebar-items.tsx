@@ -1,20 +1,24 @@
-
 /**
- * The links of the active workspace in the rail.
+ * The active workspace's links, drawn with Solid UI's sidebar menu.
  *
- * The expanded tree draws a label + chevron per group and indents its children;
- * collapsed to the 4rem rail it draws one centred tile per entry and unfolds a
- * group's children downward in place. Both read the same open set, so folding
- * a group survives a sidebar toggle. The markup is `desk/sidebar/item_list.rs`
- * class for class: `ferris-desk-sidebar__item`, `--active`, the 9/8/7 tile
- * sizes and the hairline that follows the nesting.
+ * `SidebarMenuButton` owns the active/tooltip/collapsed behaviour; groups use
+ * `SidebarMenuSub` and keep their open set here so folding survives a rail
+ * toggle. The tree is the same one the workspace switcher shows.
  */
 
 import { For, Show } from "solid-js";
 
+import {
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarMenuSub,
+  SidebarMenuSubButton,
+  SidebarMenuSubItem,
+} from "@/components/ui/sidebar";
+import { routeIsActive, safeHref, type WorkspaceItem } from "@/lib/modules";
 
 import { Icon } from "./icons";
-import { routeIsActive, safeHref, type WorkspaceItem } from "@/lib/modules";
 
 export interface ItemListProps {
   items: WorkspaceItem[];
@@ -28,28 +32,20 @@ export interface ItemListProps {
 
 export function ItemList(props: ItemListProps): import("@solidjs/web").JSX.Element {
   return (
-    <div class={["mt-0.5 space-y-0.5", { "space-y-1": props.collapsed }]}>
-      <For each={props.items}>
+    <SidebarMenu class="min-w-0 gap-0.5">
+      <For each={props.collapsed ? flatten(props.items) : props.items}>
         {(item, index) => {
           const key = `${props.prefix}::${props.depth}::${index()}`;
           return (
             <Show
               when={item.kind === "group"}
-              fallback={
-                <Leaf
-                  item={item}
-                  pathname={props.pathname}
-                  collapsed={props.collapsed}
-                  depth={props.depth}
-                />
-              }
+              fallback={<Leaf item={item} pathname={props.pathname} depth={props.depth} />}
             >
               <Group
                 item={item}
                 groupKey={key}
                 open={props.groups.has(key)}
                 pathname={props.pathname}
-                collapsed={props.collapsed}
                 groups={props.groups}
                 onToggleGroup={props.onToggleGroup}
                 depth={props.depth}
@@ -58,7 +54,36 @@ export function ItemList(props: ItemListProps): import("@solidjs/web").JSX.Eleme
           );
         }}
       </For>
-    </div>
+    </SidebarMenu>
+  );
+}
+
+function Leaf(props: { item: WorkspaceItem; pathname: string; depth: number }) {
+  const href = (): string | null => {
+    if (props.item.kind === "url") {
+      return safeHref(props.item.href ?? "");
+    }
+    return props.item.route;
+  };
+  const active = (): boolean => routeIsActive(props.pathname, props.item.route ?? "");
+  const external = (): boolean => props.item.kind === "url" || props.item.open_in_new_tab;
+
+  return (
+    <SidebarMenuItem>
+      <SidebarMenuButton
+        as="a"
+        href={href() ?? "#"}
+        target={external() ? "_blank" : undefined}
+        rel={external() ? "noopener noreferrer" : undefined}
+        isActive={active()}
+        tooltip={props.item.label}
+        size={props.depth === 0 ? "default" : "sm"}
+        class={props.depth > 0 ? "pl-2" : undefined}
+      >
+        <Icon name={props.item.icon ?? "file"} class="size-4 shrink-0" />
+        <span class="truncate">{props.item.label}</span>
+      </SidebarMenuButton>
+    </SidebarMenuItem>
   );
 }
 
@@ -67,168 +92,101 @@ function Group(props: {
   groupKey: string;
   open: boolean;
   pathname: string;
-  collapsed: boolean;
   groups: Set<string>;
   onToggleGroup: (key: string) => void;
   depth: number;
 }) {
   const hasActive = (): boolean => itemsHaveActive(props.item.children, props.pathname);
-  const tile = (): string => {
-    if (!props.collapsed) {
-      return "w-full flex items-center gap-2.5 px-2.5 py-1.5 text-xs font-medium ferris-desk-sidebar__item rounded-lg transition-colors max-md:py-3 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50";
-    }
-    const size =
-      props.depth === 0 ? "h-9 w-9" : props.depth === 1 ? "h-8 w-8" : "h-7 w-7";
-    return `relative ${size} mx-auto flex items-center justify-center rounded-lg transition-colors ${
-      props.open || hasActive()
-        ? "ferris-desk-sidebar__item--active"
-        : "ferris-desk-sidebar__item"
-    }`;
-  };
 
   return (
-    <div>
-      <button
-        type="button"
-        class={tile()}
-        title={props.item.label}
-        aria-label={props.item.label}
+    <SidebarMenuItem>
+      <SidebarMenuButton
+        isActive={hasActive()}
+        tooltip={props.item.label}
+        size={props.depth === 0 ? "default" : "sm"}
         aria-expanded={props.open ? "true" : "false"}
         onClick={() => props.onToggleGroup(props.groupKey)}
       >
-        <Show when={props.item.icon}>
-          {(name) => <Icon name={name()} class="size-4 shrink-0" />}
-        </Show>
-        <Show when={!props.collapsed}>
-          <span class="min-w-0 flex-1 truncate text-left">{props.item.label}</span>
-          <span
-            class={["inline-flex shrink-0 text-muted-foreground/70 transition-transform duration-200", { "rotate-90": props.open }]}
-          >
-            <Icon name="chevron-right" class="size-3.5" />
-          </span>
-        </Show>
-        <Show when={props.collapsed}>
-          <span
-            class={["pointer-events-none absolute bottom-0 right-0.5 inline-block text-muted-foreground/70 transition-transform duration-200", { "rotate-90": props.open }]}
-          >
-            <Icon name="chevron-right" class="size-2.5" />
-          </span>
-        </Show>
-      </button>
+        <Icon name={props.item.icon ?? "folder"} class="size-4 shrink-0" />
+        <span class="truncate">{props.item.label}</span>
+        <Icon
+          name="chevron-right"
+          class={`ml-auto size-3.5 shrink-0 text-muted-foreground transition-transform ${
+            props.open ? "rotate-90" : ""
+          }`}
+        />
+      </SidebarMenuButton>
       <Show when={props.open}>
-        <div
-          class={{
-            "ml-4 border-l border-sidebar-border pl-2":
-              !props.collapsed && props.depth === 0,
-            "ml-3 border-l border-sidebar-border pl-2":
-              !props.collapsed && props.depth > 0,
-            "ml-2 border-l border-sidebar-border pl-1":
-              props.collapsed && props.depth === 0,
-            "ml-1.5 border-l border-sidebar-border pl-1":
-              props.collapsed && props.depth > 0,
-          }}
-        >
-          <ItemList
-            items={props.item.children}
-            pathname={props.pathname}
-            collapsed={props.collapsed}
-            groups={props.groups}
-            onToggleGroup={props.onToggleGroup}
-            prefix={props.groupKey}
-            depth={props.depth + 1}
-          />
-        </div>
+        <SidebarMenuSub class="min-w-0">
+          <For each={props.item.children}>
+            {(child, index) => {
+              const key = `${props.groupKey}::${index()}`;
+              return (
+                <Show
+                  when={child.kind === "group"}
+                  fallback={
+                    <SidebarMenuSubItem>
+                      <SidebarMenuSubButton
+                        as="a"
+                        href={
+                          child.kind === "url"
+                            ? safeHref(child.href ?? "") ?? "#"
+                            : child.route ?? "#"
+                        }
+                        target={child.kind === "url" || child.open_in_new_tab ? "_blank" : undefined}
+                        rel={
+                          child.kind === "url" || child.open_in_new_tab
+                            ? "noopener noreferrer"
+                            : undefined
+                        }
+                        isActive={routeIsActive(props.pathname, child.route ?? "")}
+                      >
+                        <Icon name={child.icon ?? "file"} class="size-4 shrink-0" />
+                        <span class="truncate">{child.label}</span>
+                      </SidebarMenuSubButton>
+                    </SidebarMenuSubItem>
+                  }
+                >
+                  <Group
+                    item={child}
+                    groupKey={key}
+                    open={props.groups.has(key)}
+                    pathname={props.pathname}
+                    groups={props.groups}
+                    onToggleGroup={props.onToggleGroup}
+                    depth={props.depth + 1}
+                  />
+                </Show>
+              );
+            }}
+          </For>
+        </SidebarMenuSub>
       </Show>
-    </div>
+    </SidebarMenuItem>
   );
 }
 
-function Leaf(props: {
-  item: WorkspaceItem;
-  pathname: string;
-  collapsed: boolean;
-  depth: number;
-}) {
-  const icon = (): string | null =>
-    props.item.icon ?? (props.item.kind === "url" ? "external" : null);
-  const active = (): boolean =>
-    props.item.route !== null && routeIsActive(props.pathname, props.item.route);
-
-  const tile = (): string => {
-    if (!props.collapsed) {
-      return "flex items-center gap-2.5 px-2.5 py-1.5 text-xs ferris-desk-sidebar__item rounded-lg transition-colors max-md:py-3 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50";
+/**
+ * The icon rail has no room for a submenu; flatten the group tree into its
+ * leaves so every link keeps an icon button. The workspace switcher still
+ * offers the grouped tree with labels.
+ */
+function flatten(items: WorkspaceItem[]): WorkspaceItem[] {
+  const out: WorkspaceItem[] = [];
+  for (const item of items) {
+    if (item.kind === "group") {
+      out.push(...flatten(item.children));
+    } else {
+      out.push(item);
     }
-    const size =
-      props.depth === 0 ? "h-9 w-9" : props.depth === 1 ? "h-8 w-8" : "h-7 w-7";
-    return `mx-auto flex ${size} items-center justify-center ferris-desk-sidebar__item rounded-lg transition-colors`;
-  };
-
-  if (props.item.kind === "url") {
-    const href = safeHref(props.item.href);
-    if (href === null) {
-      return (
-        <span class={tile()} title={props.item.label}>
-          <Show when={icon()}>{(name) => <Icon name={name()} class="size-4 shrink-0" />}</Show>
-          <Show when={!props.collapsed}>
-            <span class="min-w-0 flex-1 truncate">{props.item.label}</span>
-          </Show>
-        </span>
-      );
-    }
-    return (
-      <a
-        href={href}
-        target={props.item.open_in_new_tab ? "_blank" : undefined}
-        rel="noopener noreferrer"
-        class={tile()}
-        title={props.item.label}
-        aria-label={props.item.label}
-      >
-        <Show when={icon()}>{(name) => <Icon name={name()} class="size-4 shrink-0" />}</Show>
-        <Show when={!props.collapsed}>
-          <span class="min-w-0 flex-1 truncate">{props.item.label}</span>
-          <Show when={props.item.open_in_new_tab}>
-            <Icon name="external" class="size-4 shrink-0" />
-          </Show>
-        </Show>
-      </a>
-    );
   }
-
-  if (props.item.route === null || safeHref(props.item.route) === null) {
-    return (
-      <span class={tile()} title={props.item.label}>
-        <Icon name={icon()} class="size-4 shrink-0" />
-        <Show when={!props.collapsed}>
-          <span class="min-w-0 flex-1 truncate">{props.item.label}</span>
-        </Show>
-      </span>
-    );
-  }
-
-  return (
-    <a
-      href={props.item.route}
-      class={[tile(), {
-        "ferris-desk-sidebar__item--active": active(),
-      }]}
-      title={props.item.label}
-      aria-current={active() ? "page" : undefined}
-      aria-label={props.item.label}
-    >
-      <Show when={icon()}>{(name) => <Icon name={name()} class="size-4 shrink-0" />}</Show>
-      <Show when={!props.collapsed}>
-        <span class="min-w-0 flex-1 truncate">{props.item.label}</span>
-      </Show>
-    </a>
-  );
+  return out;
 }
 
 function itemsHaveActive(items: WorkspaceItem[], pathname: string): boolean {
-  return items.some((item) => {
-    if (item.kind === "group") {
-      return itemsHaveActive(item.children, pathname);
-    }
-    return item.route !== null && routeIsActive(pathname, item.route);
-  });
+  return items.some((item) =>
+    item.kind === "group"
+      ? itemsHaveActive(item.children, pathname)
+      : routeIsActive(pathname, item.route ?? ""),
+  );
 }

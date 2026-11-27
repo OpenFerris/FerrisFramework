@@ -37,6 +37,8 @@ type ComboboxInputProps = Omit<
   children?: JSX.Element
   showTrigger?: boolean
   showClear?: boolean
+  /** Accessible name of the chevron trigger. */
+  triggerLabel?: string
 }
 const ComboboxInput = (props: ComboboxInputProps) => {
   const rest = omit(props, "class", "children", "showTrigger", "showClear")
@@ -53,6 +55,7 @@ const ComboboxInput = (props: ComboboxInputProps) => {
         <Show when={props.showTrigger !== false}>
           <ComboboxTrigger
             disabled={props.disabled}
+            aria-label={props.triggerLabel ?? "Show options"}
             class="group-has-data-[slot=combobox-clear]/input-group:hidden"
           />
         </Show>
