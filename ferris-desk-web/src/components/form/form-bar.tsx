@@ -27,6 +27,7 @@ import type { ListIconName } from "@/components/list/icons";
 
 export type FormBarStatusVariant =
   | "secondary"
+  | "muted"
   | "warning"
   | "success"
   | "destructive";
@@ -51,8 +52,20 @@ export interface FormBarPrimary {
 /** One icon-only action beside the primary (`Reload`, `Export`). */
 export interface FormBarIcon {
   icon: ListIconName;
+  /** Accessible name; also the tooltip and the dropdown's trigger name. */
   label: string;
-  run: () => void;
+  /** The plain button's action. Omitted when the icon opens a menu. */
+  run?: () => void;
+  /** When present the icon opens a dropdown instead of running `run`. */
+  menu?: FormBarMenuItem[];
+  /**
+   * Keep this action while the route is in full-screen mode.
+   *
+   * The Desk filters the action slot down to the full-screen toggle
+   * (`top_bar/render.rs:305-322`): the board owns the screen, so its edit
+   * controls must not remain reachable. Every other action defaults to hidden.
+   */
+  keepInFullscreen?: boolean;
 }
 
 export interface FormBarMenuItem {
@@ -66,8 +79,53 @@ export interface FormBarMenuGroup {
   items: FormBarMenuItem[];
 }
 
+/** One collection mode a DocType offers (`ViewSpec` in Core). */
+export interface FormBarSwitcherOption {
+  label: string;
+  href: string;
+}
+
+/** One labelled action a route draws in the bar (a dashboard's edit buttons). */
+export interface FormBarButton {
+  label: string;
+  /** Leading glyph, e.g. the `+` on "Add widget". */
+  icon?: ListIconName;
+  variant?: "default" | "outline" | "ghost";
+  disabled?: boolean;
+  /** Accessible name when the label alone is not enough. */
+  title?: string;
+  /** Draw the icon alone; `label` becomes its accessible name and tooltip. */
+  iconOnly?: boolean;
+  /** Keep this action while the route is in full-screen mode. */
+  keepInFullscreen?: boolean;
+  run: () => void;
+}
+
+/**
+ * The view switcher: the collection modes a DocType offers.
+ *
+ * Mirrors `TopBarAction::view_switcher` in
+ * `FerrisCore/ferris-web-ui/src/components/desk/top_bar/specs.rs:172-211`: the
+ * trigger shows the current mode, the menu offers the others. The list is
+ * published whole — including the current option — so the bar can name the
+ * active view without a second lookup.
+ */
+export interface FormBarSwitcher {
+  /**
+   * The control's label: the current mode's name, which is both the trigger's
+   * text and its accessible name (`DropdownSpec.label` in the Desk).
+   */
+  label: string;
+  /** Every mode the DocType offers, in UI order, current one included. */
+  options: FormBarSwitcherOption[];
+  /** The option the current route is on; drives the trigger's label. */
+  current: FormBarSwitcherOption;
+}
+
 export interface FormBarState {
   status: FormBarStatus | null;
+  /** Page title drawn beside the breadcrumbs (`TopBarTitle` in Core). */
+  title?: string | null;
   /** The transient "Saving…" companion of the status pill, if any. */
   saving: boolean;
   primary: FormBarPrimary | null;
@@ -75,6 +133,30 @@ export interface FormBarState {
   groups: FormBarMenuGroup[];
   /** Icon buttons between the breadcrumbs and the primary action. */
   actions?: FormBarIcon[];
+  /**
+   * Labelled buttons a route draws as its action slot (the dashboard's
+   * Edit/Save/Cancel/Add/Configuration). They are painted before the primary
+   * and, like every action, disappear in full screen unless marked.
+   */
+  buttons?: FormBarButton[];
+  /** The collection-mode switcher, published only when there is a choice. */
+  switcher?: FormBarSwitcher | null;
+  /**
+   * The bar's layout overrides (`TopBarChromeSpec` in Core).
+   *
+   * A dashboard uses it to take the screen: full screen hides the sidebar,
+   * breadcrumbs, status, search and personal shortcuts, and keeps only the
+   * `keepInFullscreen` actions plus the optional title.
+   */
+  chrome?: FormBarChrome | null;
+}
+
+/** `TopBarChromeSpec`: the two flags that describe one bar layout. */
+export interface FormBarChrome {
+  /** The route is in full-screen mode. */
+  fullscreen: boolean;
+  /** Title to draw in full screen; `null` keeps the bar to the exit action. */
+  title: string | null;
 }
 
 export interface FormBarRegistry {

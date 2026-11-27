@@ -21,6 +21,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiGet, apiRequest, errorText } from "@/lib/effects";
+import { t } from "@/app/text";
 import { relativeAge } from "@/lib/form-layout";
 import type { FormView } from "@/types/bridge";
 
@@ -49,9 +50,9 @@ function ageText(at: string, now: number): string {
     return "";
   }
   if (now - stamp < 60_000) {
-    return "now";
+    return t("components.time.now");
   }
-  return `${relativeAge(at, now)} ago`;
+  return t("components.time.relative_ago", [["age", relativeAge(at, now)]]);
 }
 
 function dayLabel(at: string): string {
@@ -64,10 +65,10 @@ function dayLabel(at: string): string {
     new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime();
   const difference = (day(today) - day(stamp)) / 86_400_000;
   if (difference === 0) {
-    return "Today";
+    return t("components.time.today");
   }
   if (difference === 1) {
-    return "Yesterday";
+    return t("components.time.yesterday");
   }
   return stamp.toLocaleDateString(undefined, {
     day: "numeric",
@@ -77,15 +78,15 @@ function dayLabel(at: string): string {
 }
 
 const KIND_LABELS: Record<ActivityKind, string> = {
-  create: "created the document",
-  update: "updated",
-  submit: "submitted the document",
-  cancel: "cancelled the document",
-  amend: "amended the document",
-  delete: "deleted the document",
-  comment: "commented",
-  reply: "replied",
-  like: "liked the document",
+  create: "components.form.activity.create",
+  update: "components.form.activity.update",
+  submit: "components.form.activity.submit",
+  cancel: "components.form.activity.cancel",
+  amend: "components.form.activity.amend",
+  delete: "components.form.activity.delete",
+  comment: "components.form.activity.comment",
+  reply: "components.form.activity.reply",
+  like: "components.form.activity.like",
 };
 
 const KIND_ICONS: Record<ActivityKind, string> = {
@@ -130,12 +131,12 @@ export function FormEngagement(props: FormEngagementProps) {
     ]);
     let message: string | null = null;
     if (!okOutcome(thread)) {
-      message = errorText(thread, "Could not load the comments");
+      message = errorText(thread, t("components.form.comments.load_failed"));
     } else {
       setComments(parseComments(thread.ok ? thread.body : null));
     }
     if (!okOutcome(history)) {
-      message ??= errorText(history, "Could not load the activity");
+      message ??= errorText(history, t("components.form.activity.load_failed"));
     } else {
       setActivity(parseActivity(history.ok ? history.body : null));
     }
@@ -163,7 +164,7 @@ export function FormEngagement(props: FormEngagementProps) {
       body: { body: text, parent },
     });
     if (!okOutcome(outcome)) {
-      setError(errorText(outcome, "Could not post the comment"));
+      setError(errorText(outcome, t("components.form.comments.post_failed")));
       return;
     }
     if (parent === null) {
@@ -223,7 +224,7 @@ export function FormEngagement(props: FormEngagementProps) {
         <div class="flex items-baseline justify-between gap-2">
           <h3 class="flex items-center gap-2 text-sm font-semibold">
             <FormIcon name="message-square" class="size-4 text-muted-foreground" />
-            Comments
+            {t("components.form.comments.title")}
           </h3>
           <Show when={thread().roots.length > 0}>
             <span class="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
@@ -234,7 +235,7 @@ export function FormEngagement(props: FormEngagementProps) {
 
         <Show when={!loading() && thread().roots.length === 0}>
           <p class="rounded-lg border border-dashed px-3 py-4 text-center text-xs text-muted-foreground">
-            No comments yet.
+            {t("components.form.comments.empty")}
           </p>
         </Show>
 
@@ -267,7 +268,7 @@ export function FormEngagement(props: FormEngagementProps) {
                       onClick={() => setReplyTo(comment.id)}
                     >
                       <FormIcon name="corner-down-right" class="size-3.5" />
-                      Reply
+                      {t("components.form.comments.reply")}
                     </Button>
                   }
                 >
@@ -275,8 +276,8 @@ export function FormEngagement(props: FormEngagementProps) {
                     <Textarea
                       rows={2}
                       value={replyDraft()}
-                      placeholder="Write a reply…"
-                      aria-label="Reply"
+                      placeholder={t("components.form.comments.reply_placeholder")}
+                      aria-label={t("components.form.comments.reply")}
                       onInput={(event) => setReplyDraft(event.currentTarget.value)}
                     />
                     <div class="flex justify-end gap-2">
@@ -288,7 +289,7 @@ export function FormEngagement(props: FormEngagementProps) {
                           setReplyDraft("");
                         }}
                       >
-                        Cancel
+                        {t("common.cancel")}
                       </Button>
                       <Button
                         variant="default"
@@ -296,7 +297,7 @@ export function FormEngagement(props: FormEngagementProps) {
                         disabled={replyDraft().trim() === ""}
                         onClick={() => void postComment(replyDraft(), comment.id)}
                       >
-                        Reply
+                        {t("components.form.comments.reply")}
                       </Button>
                     </div>
                   </div>
@@ -311,20 +312,24 @@ export function FormEngagement(props: FormEngagementProps) {
           <Textarea
             rows={2}
             value={draft()}
-            placeholder={canWrite() ? "Write a comment…" : "Save the document to comment"}
-            aria-label="New comment"
+            placeholder={
+              canWrite()
+                ? t("components.form.comments.placeholder")
+                : t("components.form.comments.save_first")
+            }
+            aria-label={t("components.form.comments.new")}
             disabled={!canWrite()}
             onInput={(event) => setDraft(event.currentTarget.value)}
           />
           <div class="flex items-center justify-between gap-2">
-            <p class="text-xs text-muted-foreground">Published in the document's history.</p>
+            <p class="text-xs text-muted-foreground">{t("components.form.comments.publish_hint")}</p>
             <Button
               variant="default"
               size="sm"
               disabled={!canWrite() || draft().trim() === ""}
               onClick={() => void postComment(draft(), null)}
             >
-              Comment
+              {t("components.form.comments.comment")}
             </Button>
           </div>
         </div>
@@ -337,18 +342,18 @@ export function FormEngagement(props: FormEngagementProps) {
         <div class="flex items-baseline justify-between gap-2">
           <h3 class="flex items-center gap-2 text-sm font-semibold">
             <FormIcon name="history" class="size-4 text-muted-foreground" />
-            Activity
+            {t("components.form.activity.title")}
           </h3>
           <Show when={activity().length > 0}>
             <span class="text-xs text-muted-foreground">
-              {activity().length} {activity().length === 1 ? "event" : "events"}
+              {t("components.form.history.events", [["count", String(activity().length)]])}
             </span>
           </Show>
         </div>
 
         <Show when={!loading() && history().length === 0}>
           <p class="rounded-lg border border-dashed px-3 py-4 text-center text-xs text-muted-foreground">
-            No activity yet.
+            {t("components.form.history.empty")}
           </p>
         </Show>
 
@@ -391,11 +396,11 @@ function ActivityRow(props: { entry: ActivityEntry }) {
         <p class="flex flex-wrap items-baseline gap-x-1.5 text-sm leading-5">
           <Show
             when={props.entry.actor.trim() !== ""}
-            fallback={<span class="font-medium text-foreground">Someone</span>}
+            fallback={<span class="font-medium text-foreground">{t("components.form.activity.someone")}</span>}
           >
             <UserName id={props.entry.actor} />
           </Show>
-          <span class="text-muted-foreground">{KIND_LABELS[props.entry.kind]}</span>
+          <span class="text-muted-foreground">{t(KIND_LABELS[props.entry.kind])}</span>
           <span
             class="ms-auto text-xs whitespace-nowrap text-muted-foreground"
             title={props.entry.at}
@@ -437,7 +442,7 @@ function CommentRow(props: { comment: DocComment; compact?: boolean }) {
         <div class="flex flex-wrap items-baseline gap-x-2">
           <Show
             when={props.comment.commented_by.trim() !== ""}
-            fallback={<span class="text-sm font-medium text-foreground">Someone</span>}
+            fallback={<span class="text-sm font-medium text-foreground">{t("components.form.activity.someone")}</span>}
           >
             <UserName id={props.comment.commented_by} class="text-sm font-medium text-foreground" />
           </Show>

@@ -6,7 +6,7 @@
  *
  *   - `desk.rs`   -> DeskModule, DeskSidebarEntry, DeskLayout, DeskIcon,
  *                    Notification, NotificationFeed, NotificationSettings,
- *                    DeskSearchHit
+ *                    DeskEvent, EventFeed, DeskSearchHit
  *   - `identity.rs` -> WebUser
  *   - `site.rs`   -> SiteSettings
  *   - `theme.rs`  -> ThemeSpec
@@ -99,6 +99,24 @@ export interface NotificationFeed {
 export interface NotificationSettings {
   desktop: boolean;
   notify_on_login: boolean;
+}
+
+/**
+ * One upcoming event (`DeskEvent` in `contract/desk.rs`), served by
+ * `GET /api/events`. There is no `kind` or `route` on the wire: an event is a
+ * calendar row, not a notification with a destination.
+ */
+export interface DeskEvent {
+  id: string;
+  title: string;
+  starts_on: string;
+  ends_on: string;
+  location: string;
+  description: string;
+}
+
+export interface EventFeed {
+  items: DeskEvent[];
 }
 
 export interface DeskSearchHit {
@@ -288,6 +306,36 @@ export function parseNotificationSettings(value: unknown): NotificationSettings 
   return {
     desktop: bool(value.desktop, true),
     notify_on_login: bool(value.notify_on_login, true),
+  };
+}
+
+function parseEvent(value: unknown): DeskEvent | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const id = text(value.id);
+  if (id === "") {
+    return null;
+  }
+  return {
+    id,
+    title: text(value.title),
+    starts_on: text(value.starts_on),
+    ends_on: text(value.ends_on),
+    location: text(value.location),
+    description: text(value.description),
+  };
+}
+
+/** `GET /api/events`: the `items` array, or none when the body is not a feed. */
+export function parseEventFeed(value: unknown): EventFeed {
+  if (!isRecord(value) || !Array.isArray(value.items)) {
+    return { items: [] };
+  }
+  return {
+    items: value.items
+      .map(parseEvent)
+      .filter((item): item is DeskEvent => item !== null),
   };
 }
 

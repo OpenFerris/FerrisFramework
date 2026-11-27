@@ -17,6 +17,7 @@
  * `fetch`.
  */
 
+import { tOr } from "@/app/text";
 import type { JsonValue } from "@/types/bridge";
 
 /* -------------------------------------------------------------------------- */
@@ -381,30 +382,30 @@ export function moveField(draft: DoctypeDraft, id: number, delta: number): Docty
 export function validateDoctypeDraft(draft: DoctypeDraft): string | null {
   const name = draft.name.trim();
   if (name === "") {
-    return "Give the DocType a name.";
+    return tOr("views.doctype_builder.validation.name_required", "Give the DocType a name.");
   }
   const table = name.replace(/\s+/g, "");
   if (!/^[A-Za-z0-9_]*$/.test(table)) {
-    return "A DocType name may contain letters, digits, spaces and underscores only.";
+    return tOr("views.doctype_builder.validation.name_charset", "A DocType name may contain letters, digits, spaces and underscores only.");
   }
   if (draft.module.trim() === "") {
-    return "Give the DocType a module.";
+    return tOr("views.doctype_builder.validation.module_required", "Give the DocType a module.");
   }
   if (draft.fields.length === 0) {
-    return "A DocType needs at least one field.";
+    return tOr("views.doctype_builder.validation.field_required", "A DocType needs at least one field.");
   }
 
   const seen = new Set<string>();
   for (const field of draft.fields) {
     const fieldname = field.fieldname.trim();
     if (fieldname === "") {
-      return "Every field needs a fieldname.";
+      return tOr("views.doctype_builder.validation.fieldname_required", "Every field needs a fieldname.");
     }
     if (!/^[A-Za-z0-9_]+$/.test(fieldname)) {
-      return `Field \`${fieldname}\` may contain letters, digits and underscores only.`;
+      return tOr("views.doctype_builder.validation.fieldname_charset", "Field `{field}` may contain letters, digits and underscores only.", [["field", fieldname]]);
     }
     if (fieldname === "data") {
-      return "`data` is the document blob and cannot be a field name.";
+      return tOr("views.doctype_builder.validation.reserved_data", "`data` is the document blob and cannot be a field name.");
     }
     if (
       draft.is_child_table &&
@@ -413,17 +414,17 @@ export function validateDoctypeDraft(draft: DoctypeDraft): string | null {
         fieldname === "parentfield" ||
         fieldname === "idx")
     ) {
-      return `A child DocType cannot declare the link column \`${fieldname}\`.`;
+      return tOr("views.doctype_builder.validation.child_link", "A child DocType cannot declare the link column `{field}`.", [["field", fieldname]]);
     }
     if (seen.has(fieldname)) {
-      return `Field \`${fieldname}\` is declared twice.`;
+      return tOr("views.doctype_builder.validation.duplicate", "Field `{field}` is declared twice.", [["field", fieldname]]);
     }
     seen.add(fieldname);
     if (!FIELD_TYPE_SET.has(field.fieldtype)) {
-      return `Field \`${fieldname}\` has an unsupported type \`${field.fieldtype}\`.`;
+      return tOr("views.doctype_builder.validation.unsupported_type", "Field `{field}` has an unsupported type `{type}`.", [["field", fieldname], ["type", field.fieldtype]]);
     }
     if (needsOptions(field.fieldtype) && field.options.trim() === "") {
-      return `Field \`${fieldname}\` is a ${field.fieldtype} and needs options.`;
+      return tOr("views.doctype_builder.validation.options_required", "Field `{field}` is a {type} and needs options.", [["field", fieldname], ["type", field.fieldtype]]);
     }
   }
   return null;

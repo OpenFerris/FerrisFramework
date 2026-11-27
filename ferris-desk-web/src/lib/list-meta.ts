@@ -39,6 +39,8 @@ interface ListMetaPermission {
 export interface ListMeta {
   /** `DynMeta.name`, empty when the payload was not an object. */
   name: string;
+  /** `DynMeta.module`, empty when the payload carries none. */
+  module: string;
   /** `title_field`, else the first search field, else `name`. */
   titleField: string;
   fields: ListMetaField[];
@@ -52,6 +54,17 @@ export interface ListMeta {
   /** `allow_export`, the server's own export affordance. */
   allowExport: boolean;
   permissions: ListMetaPermission[];
+  /** `hidden`: the doctype is addressed by URL but not offered in navigation. */
+  hidden: boolean;
+  /** `in_list_view`: the doctype declares the list among its collection views. */
+  inListView: boolean;
+  /** The collection-view capabilities the view switcher reads. */
+  inKanban: boolean;
+  inCalendar: boolean;
+  inTreeView: boolean;
+  isTree: boolean;
+  inGantt: boolean;
+  inReportView: boolean;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -115,6 +128,7 @@ export function readListMeta(value: unknown): ListMeta {
   if (record === null) {
     return {
       name: "",
+      module: "",
       titleField: "name",
       fields: [],
       indexedFields: [],
@@ -124,6 +138,14 @@ export function readListMeta(value: unknown): ListMeta {
       allowPrint: false,
       allowExport: false,
       permissions: [],
+      hidden: false,
+      inListView: false,
+      inKanban: false,
+      inCalendar: false,
+      inTreeView: false,
+      isTree: false,
+      inGantt: false,
+      inReportView: false,
     };
   }
 
@@ -164,6 +186,7 @@ export function readListMeta(value: unknown): ListMeta {
   const titleField = asString(record.title_field);
   return {
     name: asString(record.name),
+    module: asString(record.module),
     titleField:
       titleField !== "" ? titleField : (searchFields[0] ?? "name"),
     fields,
@@ -174,6 +197,14 @@ export function readListMeta(value: unknown): ListMeta {
     allowPrint: record.allow_print === true,
     allowExport: record.allow_export === true,
     permissions,
+    hidden: record.hidden === true,
+    inListView: record.in_list_view === true,
+    inKanban: record.in_kanban === true,
+    inCalendar: record.in_calendar === true,
+    inTreeView: record.in_tree_view === true,
+    isTree: record.is_tree === true,
+    inGantt: record.in_gantt === true,
+    inReportView: record.in_report_view === true,
   };
 }
 

@@ -19,6 +19,11 @@ import type { NotificationSettings } from "@/app/types";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
+import {
+  publishMobilePrefs,
+  readMobilePrefs,
+  type MobilePrefs,
+} from "@/app/mobile";
 
 import {
   fetchDeskCatalogue,
@@ -41,7 +46,77 @@ export default function GeneralSection() {
         <DiagnosticsCard />
       </div>
       <AppearanceCard />
+      <MobileCard />
       <NotificationsCard />
+    </div>
+  );
+}
+
+/**
+ * Per-device presentation prefs (`settings_view.rs`'s `MobileCard`): they live
+ * in the browser, apply immediately and are never sent to the server.
+ */
+function MobileCard() {
+  const [prefs, setPrefs] = createSignal<MobilePrefs>(readMobilePrefs());
+  const update = (next: MobilePrefs): void => {
+    setPrefs(next);
+    publishMobilePrefs(next);
+  };
+  return (
+    <SettingsPanel
+      title={tOr("views.settings.mobile_title", "Mobile")}
+      description={tOr(
+        "views.settings.mobile_description",
+        "Preferences for this device. They are stored in the browser and applied instantly.",
+      )}
+    >
+      <div class="flex flex-col gap-4">
+        <PrefRow
+          id="mobile-bottom-nav"
+          label={tOr("views.settings.mobile_bottom_nav", "Bottom navigation")}
+          description={tOr("views.settings.mobile_bottom_nav_desc", "Shows the bottom bar on small screens.")}
+          checked={prefs().bottom_nav}
+          onChange={(value) => update({ ...prefs(), bottom_nav: value })}
+        />
+        <PrefRow
+          id="mobile-sidebar"
+          label={tOr("views.settings.mobile_sidebar", "Slide-out sidebar")}
+          description={tOr("views.settings.mobile_sidebar_desc", "Lets the sidebar open as a panel on mobile.")}
+          checked={prefs().sidebar_drawer}
+          onChange={(value) => update({ ...prefs(), sidebar_drawer: value })}
+        />
+        <PrefRow
+          id="mobile-form-sidebar"
+          label={tOr("views.settings.mobile_form_sidebar", "Form sidebar")}
+          description={tOr("views.settings.mobile_form_sidebar_desc", "Shows the form information panel on mobile.")}
+          checked={prefs().form_sidebar}
+          onChange={(value) => update({ ...prefs(), form_sidebar: value })}
+        />
+      </div>
+    </SettingsPanel>
+  );
+}
+
+function PrefRow(props: {
+  id: string;
+  label: string;
+  description: string;
+  checked: boolean;
+  onChange: (value: boolean) => void;
+}) {
+  return (
+    <div class="flex items-start justify-between gap-4">
+      <div class="min-w-0">
+        <p id={`${props.id}-label`} class="text-sm font-medium text-foreground">
+          {props.label}
+        </p>
+        <p class="text-xs text-muted-foreground">{props.description}</p>
+      </div>
+      <Switch
+        aria-labelledby={`${props.id}-label`}
+        checked={props.checked}
+        onCheckedChange={props.onChange}
+      />
     </div>
   );
 }

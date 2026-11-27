@@ -94,6 +94,31 @@ export function loadLeaflet(): Promise<LeafletNamespace | null> {
   });
 }
 
+/**
+ * `leaflet-draw`, the drawing toolbar of the `Geolocation` field.
+ *
+ * The plugin is UMD and looks for a global `L`; a bundler does not provide one,
+ * so Leaflet is installed on `window` first. The base library is a dependency
+ * of this loader, not a separate bundle: a map without the toolbar still works
+ * when the plugin fails to load.
+ */
+export function loadLeafletDraw(): Promise<LeafletNamespace | null> {
+  return cached("LeafletDraw", async () => {
+    const leaflet = await loadLeaflet();
+    if (leaflet === null) {
+      return null;
+    }
+    if (typeof window !== "undefined") {
+      (window as unknown as { L?: LeafletNamespace }).L = leaflet;
+    }
+    await Promise.all([
+      import("leaflet-draw"),
+      import("leaflet-draw/dist/leaflet.draw.css"),
+    ]);
+    return leaflet;
+  });
+}
+
 /** `jsbarcode`, the SVG barcode renderer. */
 export function loadJsBarcode(): Promise<JsBarcodeRenderer | null> {
   return cached("JsBarcode", async () => {

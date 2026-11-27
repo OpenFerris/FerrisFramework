@@ -31,6 +31,7 @@ import { Textarea } from "@/components/ui/input";
 import { sanitizeHtml } from "@/lib/form-html";
 import { renderMarkdown } from "@/lib/form-markdown";
 import { translate } from "@/lib/translate";
+import { t } from "@/app/text";
 import {
   loadMarked,
   loadQuill,
@@ -259,7 +260,7 @@ export function MarkdownControl(props: ControlProps) {
         <div class="min-h-24 rounded-md border bg-card p-3 text-sm leading-relaxed text-card-foreground">
           <Show
             when={!loading()}
-            fallback={<p class="text-sm text-muted-foreground">Rendering the preview…</p>}
+            fallback={<p class="text-sm text-muted-foreground">{t("components.form.field.preview_loading")}</p>}
           >
             <div innerHTML={html()} />
           </Show>
@@ -271,7 +272,7 @@ export function MarkdownControl(props: ControlProps) {
           size="sm"
           onClick={() => setPreview(!preview())}
         >
-          {preview() ? "Edit" : "Preview"}
+          {preview() ? t("components.form.field.edit") : t("components.form.field.preview")}
         </Button>
       </div>
     </div>

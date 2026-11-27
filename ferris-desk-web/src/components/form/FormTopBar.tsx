@@ -23,6 +23,9 @@ import { createEffect, onCleanup } from "solid-js";
 import { useNavigate, type Navigator } from "@solidjs/router";
 
 import { useFormBar, type FormBarMenuGroup, type FormBarState } from "./form-bar";
+import { t } from "@/app/text";
+import type { DocTypeAction } from "@/lib/form-doctype";
+import { actionLabel } from "@/lib/form-doctype";
 import type { FormNeighbors } from "@/lib/form-projection";
 import type { FormCommand, FormView } from "@/types/bridge";
 
@@ -35,6 +38,8 @@ export interface FormTopBarProps {
   canPrint: boolean;
   /** `FormView.neighbors`, null until the adapter has loaded the pair. */
   neighbors: FormNeighbors | null;
+  /** The DocType's declared actions, hidden rows already excluded. */
+  docActions: readonly DocTypeAction[];
   onCommand: (command: FormCommand) => void;
   onPrev: () => void;
   onNext: () => void;
@@ -48,6 +53,9 @@ export interface FormTopBarProps {
   onToggleSidebar: () => void;
   onShortcuts: () => void;
   onLayout: () => void;
+  onJump: () => void;
+  onLinks: () => void;
+  onDeclaredAction: (action: DocTypeAction) => void;
 }
 
 /**
@@ -84,19 +92,19 @@ function canSubmit(view: FormView): boolean {
 
 function primaryAction(view: FormView, props: FormTopBarProps) {
   if (canSubmit(view) && !view.is_new && view.docstatus === 0) {
-    return { label: "Submit", run: () => props.onCommand("Submit") };
+    return { label: t("components.form.action.submit"), run: () => props.onCommand("Submit") };
   }
   if (view.docstatus === 0) {
-    return canSave(view) ? { label: "Save", run: () => props.onCommand("Save") } : null;
+    return canSave(view) ? { label: t("common.save"), run: () => props.onCommand("Save") } : null;
   }
   if (view.docstatus === 1 && view.dirty && canSave(view)) {
-    return { label: "Update", run: () => props.onCommand("Save") };
+    return { label: t("components.form.action.update"), run: () => props.onCommand("Save") };
   }
   if (view.docstatus === 1 && view.actions.can_cancel) {
-    return { label: "Cancel document", run: () => props.onCommand("Cancel") };
+    return { label: t("components.form.action.cancel"), run: () => props.onCommand("Cancel") };
   }
   if (view.docstatus === 2 && view.actions.can_amend) {
-    return { label: "Amend", run: () => props.onCommand("Amend") };
+    return { label: t("components.form.action.amend"), run: () => props.onCommand("Amend") };
   }
   return null;
 }
@@ -107,15 +115,15 @@ function statusOf(view: FormView): FormBarState["status"] {
     return null;
   }
   if (view.dirty || (view.is_new && view.docstatus === 0)) {
-    return { label: "Not saved", variant: "warning" };
+    return { label: t("components.form.status.unsaved"), variant: "warning" };
   }
   if (view.docstatus === 1) {
-    return { label: "Submitted", variant: "success" };
+    return { label: t("components.list.status.submitted"), variant: "success" };
   }
   if (view.docstatus === 2) {
-    return { label: "Cancelled", variant: "destructive" };
+    return { label: t("components.list.status.cancelled"), variant: "destructive" };
   }
-  return { label: "Draft", variant: "secondary" };
+  return { label: t("components.list.status.draft"), variant: "secondary" };
 }
 
 function menuGroups(
@@ -129,43 +137,50 @@ function menuGroups(
   const lifecycle: FormBarMenuGroup = {
     items: [
       {
-        label: "Save",
+        label: t("common.save"),
         disabled: !canSave(view) || busy,
         run: () => props.onCommand("Save"),
       },
       {
-        label: "Submit",
+        label: t("components.form.action.submit"),
         disabled: !canSubmit(view) || busy,
         run: () => props.onCommand("Submit"),
       },
       {
-        label: "Cancel document",
+        label: t("components.form.action.cancel"),
         disabled: !view.actions.can_cancel || busy,
         run: () => props.onCommand("Cancel"),
       },
       {
-        label: "Amend",
+        label: t("components.form.action.amend"),
         disabled: !view.actions.can_amend || busy,
         run: () => props.onCommand("Amend"),
       },
       {
-        label: "Duplicate",
+        label: t("components.form.menu.duplicate"),
         disabled:
           !view.actions.can_duplicate || view.docstatus !== 0 || busy,
         run: () => props.onCommand("Duplicate"),
       },
       {
-        label: "Rename…",
+        label: t("components.form.menu.rename"),
         disabled: !view.actions.can_rename || busy,
         run: () => props.onRename(),
       },
+      // The reference shows these rows inert and named: a click that does
+      // nothing would be worse than an entry that says it is unavailable.
+      {
+        label: t("components.form.menu.email_unavailable"),
+        disabled: true,
+        run: () => undefined,
+      },
       ...(props.restoreToken === null
         ? []
-        : [{ label: "Restore", disabled: busy, run: () => props.onRestore() }]),
+        : [{ label: t("components.form.menu.restore"), disabled: busy, run: () => props.onRestore() }]),
       ...(view.actions.can_delete && view.docstatus === 0
         ? [
             {
-              label: "Delete…",
+              label: t("components.form.menu.delete"),
               disabled: busy,
               destructive: true,
               run: () => props.onDelete(),
@@ -178,23 +193,30 @@ function menuGroups(
   const tools: FormBarMenuGroup = {
     items: [
       {
-        label: "Print",
+        label: t("components.form.sidebar.print"),
         disabled: view.is_new || view.name === "" || !props.canPrint,
         run: () => props.onPrint(),
       },
-      { label: "Export JSON", run: () => props.onExport() },
-      { label: "Copy document JSON", run: () => props.onCopyJson() },
-      { label: "Reload", run: () => props.onReload() },
+      { label: t("components.form.menu.export_json"), run: () => props.onExport() },
+      { label: t("components.form.menu.copy_json"), run: () => props.onCopyJson() },
+      { label: t("components.form.menu.reload"), run: () => props.onReload() },
+      { label: t("components.form.menu.jump_to_field"), run: () => props.onJump() },
+      { label: t("components.form.menu.linked_documents"), run: () => props.onLinks() },
+      {
+        label: t("components.form.menu.remember_unavailable"),
+        disabled: true,
+        run: () => undefined,
+      },
       ...(view.is_single
         ? []
         : [
             {
-              label: `New ${view.doctype}`,
+              label: t("components.form.menu.new_doctype", [["doctype", view.doctype]]),
               run: () => void navigate(`${listHref}/new`),
             },
           ]),
       {
-        label: "Layout editor",
+        label: t("components.form.menu.layout"),
         disabled: view.is_new,
         run: () => props.onLayout(),
       },
@@ -204,15 +226,36 @@ function menuGroups(
   const chrome: FormBarMenuGroup = {
     items: [
       {
-        label: props.sidebarOpen ? "Hide sidebar" : "Show sidebar",
+        label: t("components.form.menu.sidebar"),
         run: () => props.onToggleSidebar(),
       },
-      { label: "Keyboard shortcuts", run: () => props.onShortcuts() },
-      { label: "Back to list", run: () => void navigate(listHref) },
+      { label: t("components.form.menu.shortcuts"), run: () => props.onShortcuts() },
+      { label: t("components.form.menu.back_to_list"), run: () => void navigate(listHref) },
+      {
+        label: t("components.form.menu.docs_unavailable"),
+        disabled: true,
+        run: () => undefined,
+      },
     ],
   };
 
-  return [lifecycle, tools, chrome];
+  // The DocType's own actions come last: they are the most specific group and
+  // their number and labels arrive with the metadata. A `Route` navigates, a
+  // method runs through the page's one write path.
+  const declared: FormBarMenuGroup[] =
+    props.docActions.length === 0
+      ? []
+      : [
+          {
+            items: props.docActions.map((action) => ({
+              label: actionLabel(action),
+              disabled: busy,
+              run: () => props.onDeclaredAction(action),
+            })),
+          },
+        ];
+
+  return [lifecycle, tools, ...declared, chrome];
 }
 
 function navActions(view: FormView, props: FormTopBarProps) {
@@ -231,14 +274,14 @@ function navActions(view: FormView, props: FormTopBarProps) {
   if (neighbors.prev !== null) {
     out.push({
       icon: "chevron-left" as const,
-      label: "Previous document",
+      label: t("components.form.nav.previous"),
       run: () => props.onPrev(),
     });
   }
   if (neighbors.next !== null) {
     out.push({
       icon: "chevron-right" as const,
-      label: "Next document",
+      label: t("components.form.nav.next"),
       run: () => props.onNext(),
     });
   }
@@ -263,10 +306,10 @@ function formBarState(props: FormTopBarProps, navigate: Navigator): FormBarState
 
 /** The tab strip's own labels are core-derived; this is only the "more" list. */
 export const FORM_SHORTCUTS: ReadonlyArray<[string, string]> = [
-  ["Ctrl / ⌘ + S", "Save the document"],
-  ["Ctrl / ⌘ + Enter", "Submit (or save while it has unsaved changes)"],
-  ["Ctrl / ⌘ + Z", "Undo a layout change (layout editor)"],
-  ["Ctrl / ⌘ + Shift + Z", "Redo a layout change (layout editor)"],
-  ["Tab / Shift + Tab", "Move through the fields in order"],
-  ["Arrow keys", "Move between form tabs"],
+  ["Ctrl / ⌘ + S", "components.form.shortcuts.save"],
+  ["Ctrl / ⌘ + Enter", "components.form.shortcuts.submit"],
+  ["Ctrl / ⌘ + Z", "components.form.shortcuts.undo"],
+  ["Ctrl / ⌘ + Shift + Z", "components.form.shortcuts.redo"],
+  ["Tab / Shift + Tab", "components.form.shortcuts.tab"],
+  ["Arrow keys", "components.form.shortcuts.arrows"],
 ];

@@ -59,6 +59,12 @@ npm test
 The dev server proxies `/api` to `FERRIS_API` (`http://127.0.0.1:8000` by
 default). Start the backend separately (for example `ferris serve`).
 
+To build the whole product — the wasm handles above, this bundle and the
+`ferris` binary that serves it — run `sh ./build` from the repository root.
+`ferris dev` builds the same bundle on first use when `dist/` is missing and
+tries the wasm script too; it warns (instead of failing) when `wasm-bindgen`
+is not installed.
+
 ## Routes
 
 The table mirrors the Desk's own (`ferris-web/src/app/routes.rs`), including the
@@ -112,6 +118,11 @@ silently.
   documented hook, and every Leptos route must be present in `App.tsx`.
 
 It exits non-zero on any failure, so CI can gate visual drift.
+
+`node scripts/i18n-audit.mjs` covers the other half: it reads the FerrisCore
+catalogues, asserts that `en` and `es` carry the same key set, and fails when a
+literal key used by `t`/`st`/`tOr` is missing from either. Together with the
+parity audit it keeps the two UIs visually and textually in step.
 
 ## The wasm contract
 
@@ -234,7 +245,10 @@ node ferris-desk-web/scripts/e2e-cdp.mjs \
 
 The last measured run (1440×900) was against the SPA served by the binary
 itself (`ferris serve --api --web`, no Vite, no Leptos): login, create 201,
-CSRF 403, form save and delete 204, zero console errors. The form and the
-shell match exactly (`field 260,113,838×68`, sidebar 240 px, top bar 1200×49)
-and so does the list (`table 257,170,1166×713`, head 40, row 39). Screenshots
+CSRF 403, form save and delete 204, the eight screens (dashboard, desktop,
+settings, calendar, kanban, tree, gantt, report) with no alert, and zero
+console errors. The form and the shell match exactly (`field 260,113,838×68`,
+sidebar 240 px, top bar 1200×49) and so does the list (`table
+257,170,1166×713`, head 40, row 39). The dashboard full-screen mode is not
+measured here because the test bench declares no app dashboard. Screenshots
 and `report.json` are written to `--out` (default `/tmp/opencode/e2e`).

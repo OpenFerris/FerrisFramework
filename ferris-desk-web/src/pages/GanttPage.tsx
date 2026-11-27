@@ -21,7 +21,7 @@ import { GanttToolbar } from "@/components/collections/gantt/GanttToolbar";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
-import { tOr } from "@/app/text";
+import { t, tOr } from "@/app/text";
 import { apiGet, apiRequest, errorText } from "@/lib/effects";
 import {
   GANTT_PAGE,
@@ -33,14 +33,6 @@ import {
   type GanttZoom,
 } from "@/lib/gantt";
 import type { JsonValue } from "@/types/bridge";
-
-/** Offline labels for the settings a stale configuration can name. */
-const FIELD_LABELS: Record<string, string> = {
-  "views.gantt.start_field": "Start",
-  "views.gantt.end_field": "End",
-  "views.gantt.dependency_field": "Dependency",
-  "views.gantt.progress_field": "Progress",
-};
 
 interface ListBody {
   data: JsonValue[];
@@ -61,7 +53,7 @@ async function fetchMeta(doctype: string): Promise<unknown> {
     throw new Error(outcome.message);
   }
   if (outcome.status < 200 || outcome.status >= 300) {
-    throw new Error(errorText(outcome, `Could not load the metadata of ${doctype}`));
+    throw new Error(errorText(outcome, t("views.common.metadata_failed", [["doctype", doctype]])));
   }
   return outcome.body;
 }
@@ -84,10 +76,10 @@ async function fetchRows(doctype: string): Promise<ListBody> {
     throw new Error(outcome.message);
   }
   if (outcome.status < 200 || outcome.status >= 300) {
-    throw new Error(errorText(outcome, "Could not load the Gantt rows"));
+    throw new Error(errorText(outcome, t("views.gantt.load_failed")));
   }
   if (!isListBody(outcome.body)) {
-    throw new Error("The list response is not a list envelope.");
+    throw new Error(t("views.common.invalid_list_body"));
   }
   return outcome.body;
 }
@@ -113,7 +105,7 @@ export default function GanttPage() {
     const stale = () => disposed || token !== loadToken;
     const type = doctype();
     if (type === "") {
-      setFailure("The route does not name a DocType.");
+      setFailure(t("views.common.route_no_doctype"));
       setLoading(false);
       return;
     }
@@ -207,7 +199,7 @@ export default function GanttPage() {
     return staleGanttFields(current)
       .map((entry) =>
         tOr("views.common.unresolved_field", "{label}: the field “{field}” no longer exists.", [
-          ["label", tOr(entry.labelKey, FIELD_LABELS[entry.labelKey] ?? entry.field)],
+          ["label", t(entry.labelKey)],
           ["field", entry.field],
         ]),
       )

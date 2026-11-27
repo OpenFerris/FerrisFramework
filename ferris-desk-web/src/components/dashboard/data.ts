@@ -16,6 +16,7 @@
 
 import type { JsonValue } from "@bindings/serde_json/JsonValue";
 import { pathSegment } from "@/app/routing";
+import { t } from "@/app/text";
 import { apiGet, apiRequest, errorText, type FetchOutcome, type FetchSuccess } from "@/lib/effects";
 import {
   parseDashboardLayout,
@@ -55,11 +56,11 @@ function succeeded(outcome: FetchOutcome): outcome is FetchSuccess {
 export async function fetchLayout(target: LayoutTarget): Promise<LoadResult<DashboardLayout>> {
   const outcome = await apiGet(layoutPath(target));
   if (!succeeded(outcome)) {
-    return failure(outcome, "Could not load the dashboard layout");
+    return failure(outcome, t("views.dashboard.load_layout_failed"));
   }
   const layout = parseDashboardLayout(outcome.body);
   return layout === null
-    ? { ok: false, message: "The dashboard layout response is not a layout." }
+    ? { ok: false, message: t("views.dashboard.invalid_layout") }
     : { ok: true, value: layout };
 }
 
@@ -72,11 +73,11 @@ export async function saveLayout(
   const body = { widgets, config } as unknown as JsonValue;
   const outcome = await apiRequest({ method: "PUT", path: layoutPath(target), body });
   if (!succeeded(outcome)) {
-    return failure(outcome, "Could not save the dashboard layout");
+    return failure(outcome, t("views.dashboard.save_layout_failed"));
   }
   const layout = parseDashboardLayout(outcome.body);
   return layout === null
-    ? { ok: false, message: "The saved layout response is not a layout." }
+    ? { ok: false, message: t("views.dashboard.invalid_saved_layout") }
     : { ok: true, value: layout };
 }
 
@@ -84,11 +85,11 @@ export async function saveLayout(
 export async function restoreLayout(target: LayoutTarget): Promise<LoadResult<DashboardLayout>> {
   const outcome = await apiRequest({ method: "DELETE", path: layoutPath(target), body: null });
   if (!succeeded(outcome)) {
-    return failure(outcome, "Could not restore the dashboard");
+    return failure(outcome, t("views.dashboard.restore_failed"));
   }
   const layout = parseDashboardLayout(outcome.body);
   return layout === null
-    ? { ok: false, message: "The restored layout response is not a layout." }
+    ? { ok: false, message: t("views.dashboard.invalid_restored_layout") }
     : { ok: true, value: layout };
 }
 
@@ -96,7 +97,7 @@ export async function restoreLayout(target: LayoutTarget): Promise<LoadResult<Da
 export async function fetchSettings(): Promise<LoadResult<DashboardSettings>> {
   const outcome = await apiGet("/api/dashboard-settings");
   if (!succeeded(outcome)) {
-    return failure(outcome, "Could not load the dashboard settings");
+    return failure(outcome, t("views.dashboard.load_settings_failed"));
   }
   return { ok: true, value: parseDashboardSettings(outcome.body) };
 }
@@ -105,7 +106,7 @@ export async function saveSettings(style: DashboardStyle): Promise<LoadResult<Da
   const body = { style } as unknown as JsonValue;
   const outcome = await apiRequest({ method: "PUT", path: "/api/dashboard-settings", body });
   if (!succeeded(outcome)) {
-    return failure(outcome, "Could not save the dashboard settings");
+    return failure(outcome, t("views.dashboard.save_settings_failed"));
   }
   return { ok: true, value: parseDashboardSettings(outcome.body) };
 }
@@ -114,11 +115,11 @@ export async function saveSettings(style: DashboardStyle): Promise<LoadResult<Da
 export async function fetchFeed(): Promise<LoadResult<UiFeed>> {
   const outcome = await apiGet("/api/ui-extensions");
   if (!succeeded(outcome)) {
-    return failure(outcome, "Could not load the UI extensions");
+    return failure(outcome, t("views.dashboard.load_extensions_failed"));
   }
   const feed = parseUiFeed(outcome.body);
   return feed === null
-    ? { ok: false, message: "The UI extension response is not a feed." }
+    ? { ok: false, message: t("views.dashboard.invalid_feed") }
     : { ok: true, value: feed };
 }
 
@@ -154,7 +155,7 @@ export async function listDocuments(
 ): Promise<LoadResult<ListResult>> {
   const clean = doctype.trim();
   if (clean === "") {
-    return { ok: false, message: "The widget declares no DocType." };
+    return { ok: false, message: t("views.dashboard.no_doctype") };
   }
   const body = {
     limit_start: options.limitStart ?? 0,
@@ -170,11 +171,11 @@ export async function listDocuments(
     body,
   });
   if (!succeeded(outcome)) {
-    return failure(outcome, `Could not load ${clean}`);
+    return failure(outcome, t("views.common.load_failed", [["name", clean]]));
   }
   const value = outcome.body;
   if (value === null || typeof value !== "object" || !Array.isArray((value as { data?: unknown }).data)) {
-    return { ok: false, message: `${clean} returned an unexpected list body.` };
+    return { ok: false, message: t("views.dashboard.unexpected_list_body", [["doctype", clean]]) };
   }
   const candidate = value as { data: unknown[]; total?: unknown };
   return {

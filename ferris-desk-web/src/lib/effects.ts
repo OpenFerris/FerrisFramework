@@ -16,6 +16,8 @@
  *   notify                                -> toast, translated by the caller
  *   report                                -> the client log
  *   reload                                -> hooks.reload()
+ *   neighbours / engagement               -> GET /neighbors and POST /engagement
+ *                                           -> NeighboursLoaded / EngagementLoaded
  *
  * Two rules keep it honest:
  *
@@ -46,6 +48,7 @@ import type {
 } from "../types/bridge";
 import { dispatchForm, dispatchList } from "./wasm";
 import type { FormArtifact, ListArtifact } from "./wasm";
+import { parseNeighbors, readEngagementPage } from "./form-projection";
 
 /* -------------------------------------------------------------------------- */
 /* HTTP                                                                       */
@@ -367,8 +370,70 @@ export async function runFormEffects(
       case "reload":
         await hooks.reload();
         break;
+      case "neighbours":
+        await answerNeighbours(module, handle, effect.doctype, effect.name, hooks);
+        break;
+      case "engagement":
+        await answerEngagement(module, handle, effect.doctype, effect.name, hooks);
+        break;
     }
   }
+}
+
+/**
+ * `Effect::Neighbours`: one read for a stored, non-Single document, fed back as
+ * `NeighboursLoaded`. The core asks for both facets right after a load and
+ * again after a save that changed the document's name.
+ */
+async function answerNeighbours(
+  module: FormArtifact,
+  handle: number,
+  doctype: string,
+  name: string,
+  hooks: FormHooks,
+): Promise<void> {
+  const outcome = await apiGet(
+    `/api/resource/${encodeURIComponent(doctype)}/${encodeURIComponent(name)}/neighbors`,
+  );
+  if (!isSuccess(outcome)) {
+    // Navigation is a convenience: a failed read leaves the arrows out and
+    // must not turn a successful load into an error banner.
+    report("warning", `Could not load the neighbours: ${errorText(outcome)}`);
+    return;
+  }
+  const pair = parseNeighbors(outcome.body);
+  await formCommand(
+    module,
+    handle,
+    { NeighboursLoaded: { prev: pair.prev, next: pair.next } },
+    hooks,
+  );
+}
+
+/** `Effect::Engagement`: the open document's like state and count. */
+async function answerEngagement(
+  module: FormArtifact,
+  handle: number,
+  doctype: string,
+  name: string,
+  hooks: FormHooks,
+): Promise<void> {
+  const outcome = await apiRequest({
+    method: "POST",
+    path: `/api/engagement/${encodeURIComponent(doctype)}`,
+    body: { names: [name] },
+  });
+  if (!isSuccess(outcome)) {
+    report("warning", `Could not load the engagement: ${errorText(outcome)}`);
+    return;
+  }
+  const state = readEngagementPage(outcome.body, name);
+  await formCommand(
+    module,
+    handle,
+    { EngagementLoaded: { liked: state.liked, like_count: state.likeCount } },
+    hooks,
+  );
 }
 
 async function answerFormRequest(
@@ -423,10 +488,9 @@ async function answerFormRequest(
     return;
   }
 
-  // `neighbours` and `engagement` are loaded and dispatched by the form page
-  // itself (`NeighboursLoaded`/`EngagementLoaded`); the reducer does not emit a
-  // request for them yet. `method` likewise has no form command. Logging keeps
-  // the gap visible instead of silently swallowing the request.
+  // The two read-only facets are dedicated effects (`neighbours` and
+  // `engagement`), handled above, because their answers are not documents.
+  // `method` has no form command; logging keeps the gap visible.
   report("warning", `Unhandled form request intent: ${intent.kind}`);
 }
 

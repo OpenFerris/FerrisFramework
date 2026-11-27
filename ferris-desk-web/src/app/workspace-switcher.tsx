@@ -3,15 +3,26 @@
  * `ferris-web/src/desk/sidebar/header_dropdown.rs`.
  *
  * The trigger is the desk's own tile (a full-width row while the rail is open,
- * a 2.5rem square when it is collapsed). The menu mirrors the arranged desk —
- * folders with the workspaces they group, then any workspace the arrangement
- * does not mention — and unfolds one workspace's links at a time. Choosing a
- * link pins the workspace and navigates to the link itself; choosing a
- * workspace pins it and opens its first page. Website, appearance, reload and
- * help follow the same rows the Leptos menu offers.
+ * a 2.5rem square when it is collapsed). The menu mirrors the arranged desk as
+ * **cascading submenus**, exactly like the Leptos `DropdownBuilder`:
+ *
+ *   - `Workspaces` unfolds one row per arranged folder (or loose workspace);
+ *   - a folder unfolds the workspaces it groups;
+ *   - a workspace unfolds all of its links, groups included, as further
+ *     submenus — the same tree the sidebar draws;
+ *   - `Appearance` unfolds theme, fullscreen and the rail toggle.
+ *
+ * Choosing a link pins its workspace and navigates to the link itself; a
+ * workspace with no links is a plain row to `/desk`. Website, reload and help
+ * follow the rows the Leptos menu offers.
+ *
+ * The submenu rows are `role="menuitem"` with `aria-haspopup`/`aria-expanded`;
+ * hover opens a level (a pointer device), press opens it (touch), Enter/Space
+ * toggles, ArrowRight opens and focuses the first row, ArrowLeft closes and
+ * returns focus, and Escape closes. Up/down/Home/End move inside a level.
  */
 
-import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { useNavigate } from "@solidjs/router";
 
 import { Icon } from "./icons";
@@ -23,21 +34,6 @@ import {
   type Workspace,
   type WorkspaceItem,
 } from "@/lib/modules";
-
-/** The desk folder accent class, limited to the colours the catalog defines. */
-export function folderAccent(color: string | null | undefined): string {
-  switch ((color ?? "").trim().toLowerCase()) {
-    case "slate":
-    case "blue":
-    case "emerald":
-    case "amber":
-    case "rose":
-    case "violet":
-      return `ferris-desk-folder--${(color ?? "").trim().toLowerCase()}`;
-    default:
-      return "ferris-desk-folder--default";
-  }
-}
 
 export interface WorkspaceSwitcherProps {
   workspaces: Workspace[];
@@ -51,12 +47,20 @@ export interface WorkspaceSwitcherProps {
   onOpenTheme: () => void;
 }
 
+/**
+ * The rows a menu panel owns: `role="menuitem"` elements whose nearest
+ * `[data-menu-level]` ancestor is this panel. Without the filter, an open
+ * nested submenu would splice its rows into the parent's arrow-key order.
+ */
+function menuRows(panel: HTMLElement): HTMLElement[] {
+  return Array.from(panel.querySelectorAll<HTMLElement>('[role="menuitem"]')).filter(
+    (row) => row.closest("[data-menu-level]") === panel,
+  );
+}
+
 export function WorkspaceSwitcher(props: WorkspaceSwitcherProps) {
   const navigate = useNavigate();
   const [open, setOpen] = createSignal(false);
-  // Which workspace's links are unfolded in the dropdown. One at a time keeps
-  // the menu readable; the sidebar itself still draws the whole tree.
-  const [linksOpen, setLinksOpen] = createSignal<string | null>(null);
   let wrapper: HTMLDivElement | undefined;
   const current = (): Workspace | undefined => props.workspaces[props.activeIndex];
   const grouped = createMemo(() => workspaceGroups(props.icons, props.workspaces));
@@ -71,13 +75,11 @@ export function WorkspaceSwitcher(props: WorkspaceSwitcherProps) {
       const target = event.target;
       if (target instanceof Node && wrapper?.contains(target) !== true) {
         setOpen(false);
-        setLinksOpen(null);
       }
     };
     const onKey = (event: KeyboardEvent): void => {
       if (open() && event.key === "Escape") {
         setOpen(false);
-        setLinksOpen(null);
       }
     };
     document.addEventListener("pointerdown", onPointer);
@@ -90,9 +92,15 @@ export function WorkspaceSwitcher(props: WorkspaceSwitcherProps) {
 
   const close = (): void => {
     setOpen(false);
-    setLinksOpen(null);
   };
 
+  /**
+   * Pin a workspace and open its first page.
+   *
+   * Only a workspace with no links reaches this row: one that has links is a
+   * submenu of those links, and each link pins the workspace and navigates to
+   * itself, exactly like `header_dropdown.rs::workspace_entry`.
+   */
   const pick = (name: string): void => {
     close();
     props.onSelect(name);
@@ -116,6 +124,38 @@ export function WorkspaceSwitcher(props: WorkspaceSwitcherProps) {
     } else {
       void document.documentElement.requestFullscreen().catch(() => undefined);
     }
+  };
+
+  const onMenuKeyDown = (
+    event: KeyboardEvent & { currentTarget: HTMLDivElement },
+  ): void => {
+    const rows = menuRows(event.currentTarget);
+    if (rows.length === 0) {
+      return;
+    }
+    const index = rows.indexOf(document.activeElement as HTMLElement);
+    // Focus is in a nested panel (its handler runs first): this level must not
+    // steal the key and jump to its own first row.
+    if (index < 0) {
+      return;
+    }
+    const next =
+      event.key === "ArrowDown"
+        ? (index + 1) % rows.length
+        : event.key === "ArrowUp"
+          ? index <= 0
+            ? rows.length - 1
+            : index - 1
+          : event.key === "Home"
+            ? 0
+            : event.key === "End"
+              ? rows.length - 1
+              : -1;
+    if (next < 0) {
+      return;
+    }
+    event.preventDefault();
+    rows[next]?.focus();
   };
 
   return (
@@ -158,14 +198,18 @@ export function WorkspaceSwitcher(props: WorkspaceSwitcherProps) {
         <div
           role="menu"
           aria-label={st("nav.workspaces")}
-          class="absolute z-50 max-h-[70dvh] w-64 overflow-y-auto rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg"
+          data-menu-level=""
+          // The panel scrolls only on a phone: a desktop submenu opens beside
+          // its row with `left-full`, and `overflow-y-auto` here would clip it.
+          class="absolute z-50 w-64 max-w-[calc(100vw-1rem)] rounded-xl border border-border bg-card p-1 text-popover-foreground shadow-lg max-md:max-h-[70dvh] max-md:overflow-y-auto max-md:overscroll-contain"
           classList={{
             "left-0 top-full mt-1": props.expanded,
             "left-full top-0 ml-2": !props.expanded,
           }}
+          onKeyDown={onMenuKeyDown}
         >
           <MenuRow
-            icon="home"
+            icon="house"
             label={st("nav.desk")}
             onClick={() => {
               close();
@@ -173,81 +217,45 @@ export function WorkspaceSwitcher(props: WorkspaceSwitcherProps) {
             }}
           />
 
-          <div class="px-2 pb-1 pt-2 text-xs font-medium text-muted-foreground">
-            {st("nav.workspaces")}
-          </div>
-
-          <For each={grouped()}>
-            {(group) => (
-              <div role="group" aria-label={group.folder?.label ?? undefined}>
-                <Show when={group.folder}>
+          <SubMenu label={st("nav.workspaces")} icon="layers">
+            <For each={grouped()}>
+              {(group) => (
+                <Show
+                  when={group.folder}
+                  fallback={
+                    <For each={group.workspaces}>
+                      {(workspace) => (
+                        <WorkspaceEntry
+                          workspace={workspace}
+                          active={workspace === current()}
+                          onPick={() => pick(workspace.name)}
+                          onOpen={(route) => openLink(workspace.name, route)}
+                        />
+                      )}
+                    </For>
+                  }
+                >
                   {(folder) => (
-                    <div
-                      class={`${folderAccent(folder().color)} flex items-center gap-2 rounded-sm px-2 py-1.5 text-xs font-medium`}
+                    <SubMenu
+                      label={folder().label ?? ""}
+                      icon={folder().icon ?? "folder"}
                     >
-                      <Icon name={folder().icon ?? "folder"} class="size-4 shrink-0" />
-                      <span class="min-w-0 flex-1 truncate">{folder().label}</span>
-                    </div>
-                  )}
-                </Show>
-                <For each={group.workspaces}>
-                  {(workspace) => {
-                    const active = () => workspace === current();
-                    const hasLinks = () => workspace.items.length > 0;
-                    return (
-                      <div>
-                        <div class="flex items-center">
-                          <button
-                            type="button"
-                            role="menuitem"
-                            class="flex min-w-0 flex-1 items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm text-popover-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                            classList={{ "font-medium": active() }}
-                            onClick={() => pick(workspace.name)}
-                          >
-                            <Icon name={workspace.icon ?? "grid"} class="size-4 shrink-0" />
-                            <span class="min-w-0 flex-1 truncate">{workspace.label}</span>
-                            <Show when={active()}>
-                              <Icon name="check" class="size-4 shrink-0" />
-                            </Show>
-                          </button>
-                          <Show when={hasLinks()}>
-                            <button
-                              type="button"
-                              class="inline-flex size-8 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                              aria-label={workspace.label}
-                              aria-expanded={
-                                linksOpen() === workspace.name ? "true" : "false"
-                              }
-                              onClick={() =>
-                                setLinksOpen((value) =>
-                                  value === workspace.name ? null : workspace.name,
-                                )
-                              }
-                            >
-                              <span
-                                class="transition-transform duration-200"
-                                classList={{
-                                  "rotate-90": linksOpen() === workspace.name,
-                                }}
-                              >
-                                <Icon name="chevron-right" class="size-3.5" />
-                              </span>
-                            </button>
-                          </Show>
-                        </div>
-                        <Show when={linksOpen() === workspace.name}>
-                          <DropdownLinks
-                            items={workspace.items}
+                      <For each={group.workspaces}>
+                        {(workspace) => (
+                          <WorkspaceEntry
+                            workspace={workspace}
+                            active={workspace === current()}
+                            onPick={() => pick(workspace.name)}
                             onOpen={(route) => openLink(workspace.name, route)}
                           />
-                        </Show>
-                      </div>
-                    );
-                  }}
-                </For>
-              </div>
-            )}
-          </For>
+                        )}
+                      </For>
+                    </SubMenu>
+                  )}
+                </Show>
+              )}
+            </For>
+          </SubMenu>
 
           <Show when={homePage() !== null}>
             <MenuRow
@@ -267,36 +275,33 @@ export function WorkspaceSwitcher(props: WorkspaceSwitcherProps) {
 
           <div class="my-1 h-px bg-border" role="separator" />
 
-          <div class="px-2 pb-1 pt-1 text-xs font-medium text-muted-foreground">
-            {st("desk.header.appearance")}
-          </div>
-          <MenuRow
-            icon="palette"
-            label={st("desk.theme.change")}
-            onClick={() => {
-              close();
-              props.onOpenTheme();
-            }}
-          />
-          <MenuRow
-            icon="maximize"
-            label={st("desk.header.fullscreen")}
-            onClick={toggleFullscreen}
-          />
-          <MenuRow
-            icon="panel"
-            label={st("desk.sidebar.toggle")}
-            onClick={() => {
-              close();
-              props.onToggleExpanded();
-            }}
-          />
+          <SubMenu label={st("desk.header.appearance")} icon="layout-grid">
+            <MenuRow
+              icon="palette"
+              label={st("desk.theme.change")}
+              onClick={() => {
+                close();
+                props.onOpenTheme();
+              }}
+            />
+            <MenuRow icon="maximize" label={st("desk.header.fullscreen")} onClick={toggleFullscreen} />
+            <MenuRow
+              icon="panel"
+              label={st("desk.sidebar.toggle")}
+              onClick={() => {
+                close();
+                props.onToggleExpanded();
+              }}
+            />
+          </SubMenu>
+
           <MenuRow icon="refresh" label={st("desk.header.reload")} onClick={reload} />
 
           <Show when={helpLink() !== null}>
             <MenuRow
               icon="info"
               label={st("desk.header.help")}
+              muted
               onClick={() => {
                 close();
                 window.open(helpLink() ?? "", "_blank", "noopener,noreferrer");
@@ -309,93 +314,244 @@ export function WorkspaceSwitcher(props: WorkspaceSwitcherProps) {
   );
 }
 
-function MenuRow(props: { icon: string; label: string; onClick: () => void }) {
+/** A row that performs an action and closes the menu. */
+function MenuRow(props: {
+  icon: string;
+  label: string;
+  muted?: boolean;
+  active?: boolean;
+  onClick: () => void;
+}): JSX.Element {
   return (
     <button
       type="button"
       role="menuitem"
-      class="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm text-popover-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+      class="flex w-full min-w-0 items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring max-md:min-h-10"
+      classList={{
+        "text-popover-foreground": props.muted !== true,
+        "text-muted-foreground": props.muted === true,
+      }}
       onClick={props.onClick}
     >
       <Icon name={props.icon} class="size-4 shrink-0" />
       <span class="min-w-0 flex-1 truncate">{props.label}</span>
+      <Show when={props.active}>
+        <Icon name="check" class="size-4 shrink-0" />
+      </Show>
     </button>
   );
 }
 
-/** The workspace's links inside the switcher, one level of groups included. */
-function DropdownLinks(props: {
-  items: WorkspaceItem[];
-  onOpen: (route: string) => void;
-  depth?: number;
-}) {
-  const depth = (): number => props.depth ?? 0;
+/**
+ * One cascading level: a `menuitem` row that unfolds its own `menu` panel
+ * beside itself (stacked under the row below `md`, where a flyout would leave
+ * the viewport). The open state is local to the instance, so nested levels
+ * open one at a time and a menu that closes takes every panel with it.
+ */
+function SubMenu(props: {
+  label: string;
+  icon: string;
+  active?: boolean;
+  children: JSX.Element;
+}): JSX.Element {
+  const [open, setOpen] = createSignal(false);
+  let trigger: HTMLButtonElement | undefined;
+  let panel: HTMLDivElement | undefined;
+
+  const firstRow = (): HTMLElement | null =>
+    panel === undefined ? null : (menuRows(panel)[0] ?? null);
+
+  const onPanelKeyDown = (
+    event: KeyboardEvent & { currentTarget: HTMLDivElement },
+  ): void => {
+    if (event.key === "ArrowLeft" || event.key === "Escape") {
+      // Closing one level is that level's business: the outer menu (and the
+      // document-level Escape that closes it) stays put.
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+      trigger?.focus();
+      return;
+    }
+    const rows = menuRows(event.currentTarget);
+    if (rows.length === 0) {
+      return;
+    }
+    const index = rows.indexOf(document.activeElement as HTMLElement);
+    // Focus is in a deeper panel: let that level own the key.
+    if (index < 0) {
+      return;
+    }
+    const next =
+      event.key === "ArrowDown"
+        ? (index + 1) % rows.length
+        : event.key === "ArrowUp"
+          ? index <= 0
+            ? rows.length - 1
+            : index - 1
+          : event.key === "Home"
+            ? 0
+            : event.key === "End"
+              ? rows.length - 1
+              : -1;
+    if (next < 0) {
+      return;
+    }
+    event.preventDefault();
+    rows[next]?.focus();
+  };
+
   return (
     <div
-      class="ml-3 space-y-0.5 border-l border-border pl-2"
-      classList={{ "ml-2": depth() > 0 }}
+      class="relative"
+      onMouseEnter={() => setOpen(true)}
+      onMouseLeave={() => setOpen(false)}
     >
-      <For each={props.items}>
-        {(item) =>
-          item.kind === "group" ? (
-            <div>
-              <div class="flex items-center gap-2 px-2 py-1 text-xs font-medium text-muted-foreground">
-                <Show when={item.icon}>
-                  {(icon) => <Icon name={icon()} class="size-3.5 shrink-0" />}
-                </Show>
-                <span class="min-w-0 flex-1 truncate">{item.label}</span>
-              </div>
-              <DropdownLinks
-                items={item.children}
-                onOpen={props.onOpen}
-                depth={depth() + 1}
-              />
-            </div>
-          ) : item.kind === "url" ? (
-            <Show
-              when={safeHref(item.href)}
-              fallback={
-                <span class="block px-2 py-1 text-xs text-muted-foreground">
-                  {item.label}
-                </span>
-              }
-            >
-              {(href) => (
-                <a
-                  class="flex items-center gap-2 rounded-sm px-2 py-1 text-xs text-popover-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                  href={href()}
-                  target={item.open_in_new_tab ? "_blank" : undefined}
-                  rel="noopener noreferrer"
-                >
-                  <Icon name={item.icon ?? "external"} class="size-3.5 shrink-0" />
-                  <span class="min-w-0 flex-1 truncate">{item.label}</span>
-                </a>
-              )}
-            </Show>
-          ) : (
-            <Show
-              when={item.route !== null && safeHref(item.route) !== null}
-              fallback={
-                <span class="block px-2 py-1 text-xs text-muted-foreground">
-                  {item.label}
-                </span>
-              }
-            >
-              <button
-                type="button"
-                role="menuitem"
-                class="flex w-full items-center gap-2 rounded-sm px-2 py-1 text-left text-xs text-popover-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                onClick={() => props.onOpen(item.route ?? "")}
-              >
-                <Show when={item.icon}>
-                  {(icon) => <Icon name={icon()} class="size-3.5 shrink-0" />}
-                </Show>
-                <span class="min-w-0 flex-1 truncate">{item.label}</span>
-              </button>
-            </Show>
-          )
-        }
-      </For>
+      <button
+        ref={(element) => (trigger = element)}
+        type="button"
+        role="menuitem"
+        aria-haspopup="menu"
+        aria-expanded={open() ? "true" : "false"}
+        class="flex w-full min-w-0 items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm text-popover-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring max-md:min-h-10"
+        // A press only opens: a touch screen follows the tap with an emulated
+        // `mouseenter` and a `click`, so toggling here would open and close in
+        // the same gesture. Enter/Space (no hover on a keyboard) does toggle.
+        onClick={() => setOpen(true)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            setOpen((value) => !value);
+          } else if (event.key === "ArrowRight") {
+            event.preventDefault();
+            setOpen(true);
+            // The panel is rendered at the end of the event's batch, so the
+            // first row cannot be reached until the DOM has caught up.
+            queueMicrotask(() => firstRow()?.focus());
+          } else if (event.key === "Escape") {
+            event.stopPropagation();
+            setOpen(false);
+          }
+        }}
+      >
+        <Icon name={props.icon} class="size-4 shrink-0" />
+        <span class="min-w-0 flex-1 truncate">{props.label}</span>
+        <Show when={props.active}>
+          <Icon name="check" class="size-4 shrink-0" />
+        </Show>
+        <span class="inline-flex shrink-0 text-muted-foreground/70">
+          <Icon name="chevron-right" class="size-4" />
+        </span>
+      </button>
+
+      <Show when={open()}>
+        <div
+          ref={(element) => (panel = element)}
+          role="menu"
+          aria-label={props.label}
+          data-menu-level=""
+          class="absolute left-full top-0 z-[100] ml-1 min-w-40 max-w-[calc(100vw-1rem)] rounded-xl border border-border bg-card p-1 text-popover-foreground shadow-lg max-md:left-0 max-md:top-full max-md:ml-0 max-md:max-h-[60dvh] max-md:w-full max-md:min-w-0 max-md:overflow-y-auto max-md:overscroll-contain"
+          onKeyDown={onPanelKeyDown}
+        >
+          {props.children}
+        </div>
+      </Show>
     </div>
+  );
+}
+
+/**
+ * One workspace: a submenu of all of its links, or a plain row to the desk when
+ * it declares none. The tick marks the workspace the header currently names.
+ */
+function WorkspaceEntry(props: {
+  workspace: Workspace;
+  active: boolean;
+  onPick: () => void;
+  onOpen: (route: string) => void;
+}): JSX.Element {
+  return (
+    <Show
+      when={props.workspace.items.length > 0}
+      fallback={
+        <MenuRow
+          icon={props.workspace.icon ?? "grid"}
+          label={props.workspace.label}
+          active={props.active}
+          onClick={props.onPick}
+        />
+      }
+    >
+      <SubMenu
+        label={props.workspace.label}
+        icon={props.workspace.icon ?? "grid"}
+        active={props.active}
+      >
+        <For each={props.workspace.items}>
+          {(item) => <ItemNode item={item} onOpen={props.onOpen} />}
+        </For>
+      </SubMenu>
+    </Show>
+  );
+}
+
+/** A workspace link: groups are submenus, leaves are rows or anchors. */
+function ItemNode(props: {
+  item: WorkspaceItem;
+  onOpen: (route: string) => void;
+}): JSX.Element {
+  if (props.item.kind === "group") {
+    return (
+      <SubMenu label={props.item.label} icon={props.item.icon ?? "folder"}>
+        <For each={props.item.children}>
+          {(child) => <ItemNode item={child} onOpen={props.onOpen} />}
+        </For>
+      </SubMenu>
+    );
+  }
+
+  if (props.item.kind === "url") {
+    const href = safeHref(props.item.href);
+    if (href === null) {
+      return <UnavailableRow label={props.item.label} icon={props.item.icon} />;
+    }
+    return (
+      <a
+        role="menuitem"
+        class="flex min-w-0 items-center gap-2 rounded-sm px-2 py-1 text-xs text-popover-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring max-md:min-h-10"
+        href={href}
+        target={props.item.open_in_new_tab ? "_blank" : undefined}
+        rel="noopener noreferrer"
+      >
+        <Icon name={props.item.icon ?? "external"} class="size-3.5 shrink-0" />
+        <span class="min-w-0 flex-1 truncate">{props.item.label}</span>
+      </a>
+    );
+  }
+
+  const route = props.item.route === null ? null : safeHref(props.item.route);
+  if (route === null) {
+    return <UnavailableRow label={props.item.label} icon={props.item.icon} />;
+  }
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      class="flex w-full min-w-0 items-center gap-2 rounded-sm px-2 py-1 text-left text-xs text-popover-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring max-md:min-h-10"
+      onClick={() => props.onOpen(route)}
+    >
+      <Icon name={props.item.icon} class="size-3.5 shrink-0" />
+      <span class="min-w-0 flex-1 truncate">{props.item.label}</span>
+    </button>
+  );
+}
+
+/** A link whose destination failed the scheme allow-list: label only. */
+function UnavailableRow(props: { label: string; icon: string | null }): JSX.Element {
+  return (
+    <span class="flex min-w-0 items-center gap-2 px-2 py-1 text-xs text-muted-foreground">
+      <Icon name={props.icon} class="size-3.5 shrink-0" />
+      <span class="min-w-0 flex-1 truncate">{props.label}</span>
+    </span>
   );
 }

@@ -716,3 +716,144 @@ fn the_view_projects_the_print_permission_from_the_metadata() {
     reduce(&mut state, FormCommand::MetaLoaded { meta: printable });
     assert!(state.view().allow_print);
 }
+
+// ────────────────────────────────────────────────────────────────────────────
+// The reads the loaded document asks for
+// ────────────────────────────────────────────────────────────────────────────
+
+/// A stored document asks for its list context: neighbours first, engagement
+/// second, so the adapter can run them in a fixed order. The page no longer
+/// decides either read.
+#[test]
+fn a_stored_document_asks_for_its_neighbours_then_its_engagement() {
+    let mut state = FormState::new("Task", "desk");
+    let effects = reduce(
+        &mut state,
+        FormCommand::Loaded {
+            meta: meta(vec![data_field("subject")]),
+            doc: json!({ "name": "TASK-1", "docstatus": 0 }),
+            is_new: false,
+        },
+    );
+    assert_eq!(
+        effects,
+        vec![
+            Effect::Neighbours {
+                doctype: "Task".to_owned(),
+                name: "TASK-1".to_owned(),
+            },
+            Effect::Engagement {
+                doctype: "Task".to_owned(),
+                name: "TASK-1".to_owned(),
+            },
+        ],
+        "neighbours come first, then engagement, and nothing else"
+    );
+}
+
+#[test]
+fn a_new_document_asks_for_no_context_reads() {
+    let mut state = FormState::new("Task", "desk");
+    let effects = reduce(
+        &mut state,
+        FormCommand::Loaded {
+            meta: meta(vec![data_field("subject")]),
+            doc: Value::Null,
+            is_new: true,
+        },
+    );
+    assert!(
+        effects.is_empty(),
+        "a new document has no name to read against, got {effects:?}"
+    );
+
+    // The same holds when a draft arrives as an object without a name.
+    let mut draft = FormState::new("Task", "desk");
+    let effects = reduce(
+        &mut draft,
+        FormCommand::Loaded {
+            meta: meta(vec![data_field("subject")]),
+            doc: json!({ "subject": "Hola" }),
+            is_new: true,
+        },
+    );
+    assert!(effects.is_empty());
+}
+
+/// A `Single` is stored and has engagement, but no list to be a neighbour in.
+#[test]
+fn a_stored_single_asks_for_engagement_but_not_neighbours() {
+    let mut single_meta = meta(vec![data_field("subject")]);
+    single_meta.name = "Settings".to_owned();
+    single_meta.is_single = true;
+
+    let mut state = FormState::new("Settings", "desk");
+    let effects = reduce(
+        &mut state,
+        FormCommand::Loaded {
+            meta: single_meta,
+            doc: json!({ "name": "Settings", "subject": "x" }),
+            is_new: false,
+        },
+    );
+    assert_eq!(
+        effects,
+        vec![Effect::Engagement {
+            doctype: "Settings".to_owned(),
+            name: "Settings".to_owned(),
+        }]
+    );
+}
+
+#[test]
+fn child_metadata_is_kept_per_table_and_cleared_by_the_next_load() {
+    let mut state = loaded_state();
+    assert!(state.view().child_metas.is_empty());
+
+    let line = json!({ "name": "Line", "fields": [] });
+    let effects = reduce(
+        &mut state,
+        FormCommand::ChildMetaLoaded {
+            field: "lines".to_owned(),
+            meta: line.clone(),
+        },
+    );
+    assert!(effects.is_empty(), "child metadata is data, not a request");
+    assert_eq!(
+        state.view().child_metas.get("lines"),
+        Some(&line),
+        "the metadata travels keyed by the Table field name"
+    );
+
+    // Two tables keep their own metadata.
+    reduce(
+        &mut state,
+        FormCommand::ChildMetaLoaded {
+            field: "taxes".to_owned(),
+            meta: json!({ "name": "Tax" }),
+        },
+    );
+    assert_eq!(state.view().child_metas.len(), 2);
+
+    // A blank key is not a table field and is dropped.
+    reduce(
+        &mut state,
+        FormCommand::ChildMetaLoaded {
+            field: String::new(),
+            meta: json!({ "name": "Ghost" }),
+        },
+    );
+    assert_eq!(state.child_metas.len(), 2);
+
+    // A document load rebuilds the tables, so their metadata does not survive.
+    reduce(
+        &mut state,
+        FormCommand::Loaded {
+            meta: meta(vec![data_field("subject"), table_field("lines")]),
+            doc: json!({ "name": "TASK-2", "docstatus": 0, "lines": [] }),
+            is_new: false,
+        },
+    );
+    assert!(state.child_metas.is_empty());
+    assert!(state.view().child_metas.is_empty());
+}

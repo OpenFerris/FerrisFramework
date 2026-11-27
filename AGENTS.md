@@ -117,8 +117,8 @@ The product Desk is `ferris-desk-web/` (SolidJS + Vite, CSR) over
 `index.html`, and the browser resolves the route and calls `/api`.
 
 - Build: `cd ferris-desk-web && npm ci && npm run build` (or `sh ./build`, which
-  builds the SPA and the `ferris` binary). Output: `dist/` with `index.html`,
-  hashed `assets/` and `pkg/*.wasm`.
+  builds the wasm handles, the SPA and the `ferris` binary). Output: `dist/`
+  with `index.html`, hashed `assets/` and `pkg/*.wasm`.
 - Serve: the bundle is resolved from `FERRIS_DESK_DIR`, then `./desk`, then the
   workspace `ferris-desk-web/dist` (compile-time sibling). A deployment ships
   `desk/index.html` beside the binary or sets the variable.
@@ -344,6 +344,7 @@ All commands run inside the dev container via `dx '…'`.
 | Feature matrix | `cargo check -p ferris-cli --no-default-features --features api` and `--features full` | if you touched `features.rs` or a `[features]` table |
 | Desk SPA | `cd ferris-desk-web && npm run typecheck && npm test && npm run build` | if you touched the product UI |
 | Desk parity | `node ferris-desk-web/scripts/parity-audit.mjs` | if classes, tokens, routes or the reference catalogue changed |
+| Desk i18n | `node ferris-desk-web/scripts/i18n-audit.mjs` | always when a UI string or a Core catalogue changed |
 | Hydrate (reference) | `cargo check -p ferris-web --features hydrate --target wasm32-unknown-unknown` | only if you touched the reference Leptos Desk |
 | SSR (reference) | `cargo check -p ferris-web --features ssr` / `--bin ferris-web-ssr --features ssr,wasm-runtime` | only if you touched the reference Leptos Desk |
 | Tests | `cargo test --workspace -j 2 -- --test-threads=1` (add `--lib` for a fast loop) | always |
@@ -459,6 +460,8 @@ result, and anything left unverified or knowingly skipped.
       changed; `wit_version` green when the version moved.
 - [ ] Front end: reused global components; `Button`/`variants!`; only semantic
       tokens; `desk.css` rebuilt; no hardcoded doctypes; data via `DocStore`.
+- [ ] Desk i18n: `node ferris-desk-web/scripts/i18n-audit.mjs` clean (en/es key
+      parity and every literal key present).
 - [ ] No new `unwrap`/`expect`/panic on request paths; errors go through the
       `ferris-core` taxonomy.
 - [ ] No `unsafe`, no new dependency without justification.

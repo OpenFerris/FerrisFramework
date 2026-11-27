@@ -7,4 +7,4 @@ import type { MessageKey } from "./MessageKey";
 /**
  * One thing the adapter must do.
  */
-export type Effect = { "type": "request", request: ApiRequest, intent: Intent, } | { "type": "persist", key: string, value: string, } | { "type": "forget", key: string, } | { "type": "navigate", to: string, replace: boolean, } | { "type": "notify", level: Level, message: MessageKey, } | { "type": "report", level: Level, message: string, } | { "type": "reload" };
+export type Effect = { "type": "request", request: ApiRequest, intent: Intent, } | { "type": "persist", key: string, value: string, } | { "type": "forget", key: string, } | { "type": "navigate", to: string, replace: boolean, } | { "type": "notify", level: Level, message: MessageKey, } | { "type": "report", level: Level, message: string, } | { "type": "reload" } | { "type": "neighbours", doctype: string, name: string, } | { "type": "engagement", doctype: string, name: string, };

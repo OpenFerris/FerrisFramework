@@ -642,6 +642,7 @@ impl ListState {
             bulk_confirm: self.bulk_confirm,
             bulk_running: self.bulk.running,
             bulk_failure: self.bulk.failure_key(),
+            bulk_progress: self.bulk.clone(),
         }
     }
 
@@ -719,6 +720,10 @@ pub struct ListView {
     /// The bulk delete report, ready to paint, or `None` when there is nothing
     /// to say (still running, all succeeded, never started).
     pub bulk_failure: Option<MessageKey>,
+    /// The whole bulk progress of the last batch: `done`/`total` for the
+    /// "Deleting {done} of {total}…" banner, the failures with their reasons,
+    /// the fatal stop and whether the loop is still running.
+    pub bulk_progress: BulkProgress,
 }
 
 mod reduce;

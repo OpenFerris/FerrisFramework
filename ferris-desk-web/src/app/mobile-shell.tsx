@@ -36,11 +36,16 @@ export function MobileNav(props: MobileNavProps) {
   const isDesk = (): boolean => props.pathname.replace(/\/+$/, "") === "/desk";
   return (
     <Show when={props.prefs.bottom_nav}>
+      {/* The bar's surface and metrics are the Core `BottomNav`'s: the same
+          `bg-background`/`border-border` pair and `4rem` height the Leptos
+          build draws, with the safe-area padding a phone needs. Only the
+          breakpoint decision is CSS (`md:hidden`), never a media-query signal,
+          so a phone gets the bar on the first paint. */}
       <nav
-        class="fixed inset-x-0 bottom-0 z-40 border-t border-topbar-border bg-topbar pb-[env(safe-area-inset-bottom,0px)] md:hidden"
+        class="fixed inset-x-0 bottom-0 z-40 w-full border-t border-border bg-background pb-[env(safe-area-inset-bottom,0px)] md:hidden"
         aria-label={st("desk.nav.label")}
       >
-        <div class="grid grid-cols-4">
+        <div class="grid h-[var(--bottom__nav__height,4rem)] auto-cols-fr grid-flow-col font-medium">
           <NavButton
             label={st("nav.desk")}
             icon="grid"
@@ -89,8 +94,10 @@ function NavButton(props: {
   return (
     <button
       type="button"
-      class="relative flex flex-col items-center gap-1 px-1 py-2 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-      classList={{ "text-foreground": props.current === true }}
+      class="group relative inline-flex min-h-11 min-w-0 touch-manipulation flex-col items-center justify-center px-5 text-sm text-muted-foreground transition-colors select-none outline-none [-webkit-tap-highlight-color:transparent] [-webkit-touch-callout:none] hover:text-primary focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset max-md:px-2 [&_svg]:mb-2"
+      classList={{
+        "text-primary!": props.current === true,
+      }}
       aria-label={props.label}
       aria-current={props.current === true ? "page" : undefined}
       aria-expanded={
@@ -101,11 +108,11 @@ function NavButton(props: {
       <Icon name={props.icon} class="size-5" />
       <Show when={props.dot === true}>
         <span
-          class="absolute right-1/4 top-1.5 size-1.5 rounded-full bg-primary"
+          class="absolute right-1.5 top-1 h-1.5 w-1.5 rounded-full bg-primary"
           aria-hidden="true"
         />
       </Show>
-      <span>{props.label}</span>
+      <span class="max-w-full truncate">{props.label}</span>
     </button>
   );
 }
@@ -189,7 +196,6 @@ export function MobileDrawer(props: MobileDrawerProps) {
               error={props.error}
               onRetry={props.onRetry}
               user={props.user}
-              drawer
             />
           </div>
         </div>

@@ -24,7 +24,9 @@ import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from "s
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox, Input, Select, Textarea } from "@/components/ui/input";
+import { t } from "@/app/text";
 import { apiGet, apiRequest, errorText } from "@/lib/effects";
+import { metaText } from "@/lib/form-doctype";
 import { dropAnchor, fieldLabel, isRecord, itemIndex } from "@/lib/form-layout";
 import type { FieldState, FormView } from "@/types/bridge";
 
@@ -118,6 +120,11 @@ interface Draft {
   inListView: boolean;
   inStandardFilter: boolean;
   unique: boolean;
+  /** Advanced properties the engine applies but the first section omits. */
+  inGlobalSearch: boolean;
+  ignoreUserPermissions: boolean;
+  permlevel: string;
+  mask: boolean;
 }
 
 const EMPTY_DRAFT: Draft = {
@@ -142,6 +149,10 @@ const EMPTY_DRAFT: Draft = {
   inListView: false,
   inStandardFilter: false,
   unique: false,
+  inGlobalSearch: false,
+  ignoreUserPermissions: false,
+  permlevel: "",
+  mask: false,
 };
 
 export interface LayoutEditorProps {
@@ -164,6 +175,7 @@ export function LayoutEditor(props: LayoutEditorProps) {
   const [meta, setMeta] = createSignal<unknown>(null);
   const [settingsOpen, setSettingsOpen] = createSignal(false);
   const [exportOpen, setExportOpen] = createSignal(false);
+  const [dragging, setDragging] = createSignal<string | null>(null);
 
   const base = () => `/api/customization/${encodeURIComponent(props.view.doctype)}`;
   const flatFields = () => props.view.fields;
@@ -243,6 +255,10 @@ export function LayoutEditor(props: LayoutEditorProps) {
     inListView: metaFlag(field.fieldname, "in_list_view"),
     inStandardFilter: metaFlag(field.fieldname, "in_standard_filter"),
     unique: metaFlag(field.fieldname, "unique"),
+    inGlobalSearch: metaFlag(field.fieldname, "in_global_search"),
+    ignoreUserPermissions: metaFlag(field.fieldname, "ignore_user_permissions"),
+    permlevel: metaText(meta(), field.fieldname, "permlevel"),
+    mask: metaFlag(field.fieldname, "mask"),
   });
 
   const selectedField = () =>
@@ -298,7 +314,9 @@ export function LayoutEditor(props: LayoutEditorProps) {
           });
     const outcome = await request;
     if (!outcome.ok || outcome.status < 200 || outcome.status >= 300) {
-      setError(errorText(outcome, `Could not write ${property}`));
+      setError(
+        errorText(outcome, t("components.form.layout.write_failed", [["property", property]])),
+      );
       return false;
     }
     return true;
@@ -368,6 +386,14 @@ export function LayoutEditor(props: LayoutEditorProps) {
     flagPair("in_list_view", before.inListView, after.inListView);
     flagPair("in_standard_filter", before.inStandardFilter, after.inStandardFilter);
     flagPair("unique", before.unique, after.unique);
+    flagPair("in_global_search", before.inGlobalSearch, after.inGlobalSearch);
+    flagPair(
+      "ignore_user_permissions",
+      before.ignoreUserPermissions,
+      after.ignoreUserPermissions,
+    );
+    textPair("permlevel", before.permlevel, after.permlevel.trim());
+    flagPair("mask", before.mask, after.mask);
 
     if (changes.length === 0) {
       setError(null);
@@ -391,7 +417,15 @@ export function LayoutEditor(props: LayoutEditorProps) {
     }
     setSaving(false);
     if (written > 0) {
-      props.onNotify("success", `${written} field ${written === 1 ? "property" : "properties"} saved`);
+      props.onNotify(
+        "success",
+        t(
+          written === 1
+            ? "components.form.layout.property_saved"
+            : "components.form.layout.properties_saved",
+          [["count", String(written)]],
+        ),
+      );
       await props.onRefresh();
       await loadCustom();
     } else {
@@ -448,7 +482,7 @@ export function LayoutEditor(props: LayoutEditorProps) {
     }
     setSaving(true);
     if (!(await runOp(op, redo))) {
-      setError("The layout undo could not be written.");
+      setError(t("components.form.layout.undo_failed"));
       setSaving(false);
       return;
     }
@@ -514,7 +548,7 @@ export function LayoutEditor(props: LayoutEditorProps) {
       before: previous,
       after: anchor,
     });
-    props.onNotify("success", `Moved ${fieldname}`);
+    props.onNotify("success", t("components.form.write.done.move"));
     await props.onRefresh();
     await loadCustom();
   };
@@ -570,7 +604,7 @@ export function LayoutEditor(props: LayoutEditorProps) {
       return;
     }
     if (!/^[a-z][a-z0-9_]*$/.test(spec.fieldname)) {
-      setError("A fieldname starts with a lowercase letter and uses lowercase letters, digits or _.");
+      setError(t("components.form.layout.fieldname_invalid"));
       return;
     }
     setSaving(true);
@@ -581,19 +615,27 @@ export function LayoutEditor(props: LayoutEditorProps) {
     });
     setSaving(false);
     if (!outcome.ok || outcome.status < 200 || outcome.status >= 300) {
-      setError(errorText(outcome, "Could not create the field"));
+      setError(errorText(outcome, t("components.form.layout.create_failed")));
       return;
     }
     record({ kind: "field-create", spec });
     setCreating(null);
     setSelected(spec.fieldname);
-    props.onNotify("success", `Field ${spec.fieldname} created`);
+    props.onNotify(
+      "success",
+      t("components.form.layout.field_created", [["field", spec.fieldname]]),
+    );
     await props.onRefresh();
     await loadCustom();
   };
 
   const deleteCustomField = async (spec: CustomFieldSpec) => {
-    if (typeof window !== "undefined" && !window.confirm(`Delete the custom field ${spec.fieldname}?`)) {
+    if (
+      typeof window !== "undefined" &&
+      !window.confirm(
+        t("components.form.layout.delete_confirm", [["field", spec.fieldname]]),
+      )
+    ) {
       return;
     }
     setSaving(true);
@@ -604,14 +646,17 @@ export function LayoutEditor(props: LayoutEditorProps) {
     });
     setSaving(false);
     if (!outcome.ok || outcome.status < 200 || outcome.status >= 300) {
-      setError(errorText(outcome, "Could not delete the field"));
+      setError(errorText(outcome, t("components.form.layout.delete_failed")));
       return;
     }
     record({ kind: "field-delete", spec });
     if (selected() === spec.fieldname) {
       setSelected(null);
     }
-    props.onNotify("success", `Field ${spec.fieldname} deleted`);
+    props.onNotify(
+      "success",
+      t("components.form.layout.field_deleted", [["field", spec.fieldname]]),
+    );
     await props.onRefresh();
     await loadCustom();
   };
@@ -689,33 +734,33 @@ export function LayoutEditor(props: LayoutEditorProps) {
     <section class="flex min-w-0 flex-col gap-3" aria-labelledby="layout-title">
       <header class="flex flex-wrap items-center gap-2 rounded-xl border bg-card px-3 py-2">
         <A class="ferris-button ferris-button--ghost inline-flex h-8 items-center rounded-md px-2" href={exitHref()}>
-          ← List
+          <span aria-hidden="true">←</span> {t("components.form.menu.back_to_list")}
         </A>
         <div class="min-w-0 flex-1">
           <h1 id="layout-title" class="truncate text-base font-semibold">
-            Layout · {props.view.doctype}
+            {t("components.form.layout.title", [["doctype", props.view.doctype]])}
           </h1>
           <p class="text-xs text-muted-foreground">
-            Editing the DocType's shape. Document fields are not written here.
+            {t("components.form.layout.subtitle")}
           </p>
         </div>
         <Button
           variant="ghost"
           size="sm"
-          aria-label="Undo layout change"
+          aria-label={t("components.form.layout.undo")}
           disabled={saving() || undoStack().length === 0}
           onClick={() => void step(false)}
         >
-          ↶ Undo
+          <span aria-hidden="true">↶</span> {t("components.form.layout.undo_short")}
         </Button>
         <Button
           variant="ghost"
           size="sm"
-          aria-label="Redo layout change"
+          aria-label={t("components.form.layout.redo")}
           disabled={saving() || redoStack().length === 0}
           onClick={() => void step(true)}
         >
-          ↷ Redo
+          <span aria-hidden="true">↷</span> {t("components.form.layout.redo_short")}
         </Button>
         <Button
           variant="outline"
@@ -727,7 +772,7 @@ export function LayoutEditor(props: LayoutEditorProps) {
             void loadMeta();
           }}
         >
-          Reload
+          {t("components.form.menu.reload")}
         </Button>
         <Button
           variant="outline"
@@ -735,7 +780,7 @@ export function LayoutEditor(props: LayoutEditorProps) {
           disabled={saving() || meta() === null}
           onClick={() => setSettingsOpen(true)}
         >
-          DocType settings
+          {t("components.form.menu.doctype_settings")}
         </Button>
         <Button
           variant="outline"
@@ -743,10 +788,10 @@ export function LayoutEditor(props: LayoutEditorProps) {
           disabled={saving()}
           onClick={() => setExportOpen(true)}
         >
-          Export fixtures
+          {t("components.form.menu.export_fixtures")}
         </Button>
         <A class="ferris-button ferris-button--outline inline-flex h-8 items-center rounded-md border px-3 text-sm" href={exitHref()}>
-          Exit layout
+          {t("components.form.menu.exit_layout")}
         </A>
       </header>
 
@@ -769,7 +814,7 @@ export function LayoutEditor(props: LayoutEditorProps) {
                 <div class="flex min-w-0 flex-col gap-2">
                   <div class="flex flex-wrap items-center gap-2">
                     <h2 class="text-sm font-semibold text-foreground">
-                      {tabLabel() === "" ? "General" : tabLabel()}
+                      {tabLabel() === "" ? t("components.form.general") : tabLabel()}
                     </h2>
                     <Show when={tabBreak()}>
                       {(field) => (
@@ -779,7 +824,7 @@ export function LayoutEditor(props: LayoutEditorProps) {
                           class="h-6 px-2 text-xs text-muted-foreground"
                           onClick={() => setSelected(field().fieldname)}
                         >
-                          Tab properties
+                          {t("components.form.layout.tab_properties")}
                         </Button>
                       )}
                     </Show>
@@ -794,10 +839,17 @@ export function LayoutEditor(props: LayoutEditorProps) {
                         <section class="rounded-xl border bg-card p-3">
                           <div class="mb-2 flex flex-wrap items-center gap-2">
                             <h3 class="text-sm font-medium">
-                              {section.heading === "" ? "General section" : section.heading}
+                              {section.heading === ""
+                                ? t("components.form.layout.general_section")
+                                : section.heading}
                             </h3>
                             <Badge variant="secondary" size="sm">
-                              {section.cols} {section.cols === 1 ? "column" : "columns"}
+                              {t(
+                                section.cols === 1
+                                  ? "components.form.layout.column"
+                                  : "components.form.layout.columns",
+                                [["count", String(section.cols)]],
+                              )}
                             </Badge>
                             <Show when={breakField()}>
                               {(field) => (
@@ -807,7 +859,7 @@ export function LayoutEditor(props: LayoutEditorProps) {
                                   class="h-6 px-2 text-xs text-muted-foreground"
                                   onClick={() => setSelected(field().fieldname)}
                                 >
-                                  Section properties
+                                  {t("components.form.layout.section_properties")}
                                 </Button>
                               )}
                             </Show>
@@ -819,7 +871,9 @@ export function LayoutEditor(props: LayoutEditorProps) {
                                   class="h-6 px-2 text-xs text-muted-foreground"
                                   onClick={() => setSelected(field.fieldname)}
                                 >
-                                  Column {index() + 1} properties
+                                  {t("components.form.layout.column_properties", [
+                                    ["index", String(index() + 1)],
+                                  ])}
                                 </Button>
                               )}
                             </For>
@@ -832,7 +886,52 @@ export function LayoutEditor(props: LayoutEditorProps) {
                                 return (
                                   <Show when={field()}>
                                     {(current) => (
-                                      <li class="flex min-w-0 items-center gap-2 py-1.5">
+                                      <li
+                                        class={`flex min-w-0 items-center gap-2 py-1.5 ${
+                                          dragging() === current().fieldname
+                                            ? "opacity-60"
+                                            : ""
+                                        }`}
+                                        draggable={!saving()}
+                                        onDragStart={(event) => {
+                                          setDragging(current().fieldname);
+                                          if (event.dataTransfer !== null) {
+                                            event.dataTransfer.effectAllowed = "move";
+                                            event.dataTransfer.setData(
+                                              "text/plain",
+                                              current().fieldname,
+                                            );
+                                          }
+                                        }}
+                                        onDragEnd={() => setDragging(null)}
+                                        onDragOver={(event) => {
+                                          const from = dragging();
+                                          if (from !== null && from !== current().fieldname) {
+                                            event.preventDefault();
+                                            if (event.dataTransfer !== null) {
+                                              event.dataTransfer.dropEffect = "move";
+                                            }
+                                          }
+                                        }}
+                                        onDrop={(event) => {
+                                          event.preventDefault();
+                                          const from = dragging();
+                                          setDragging(null);
+                                          if (from !== null && from !== current().fieldname) {
+                                            void moveField(from, current().fieldname);
+                                          }
+                                        }}
+                                      >
+                                        <button
+                                          type="button"
+                                          class="shrink-0 cursor-grab text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none active:cursor-grabbing"
+                                          aria-label={t("components.form.layout.drag_field", [
+                                            ["field", current().fieldname],
+                                          ])}
+                                          title={t("components.form.edit_mode.drag_hint")}
+                                        >
+                                          <span aria-hidden="true">⠿</span>
+                                        </button>
                                         <button
                                           type="button"
                                           class={`flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1 text-left text-sm hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none ${
@@ -854,24 +953,26 @@ export function LayoutEditor(props: LayoutEditorProps) {
                                           </Badge>
                                           <Show when={current().reqd}>
                                             <Badge variant="warning" size="sm">
-                                              required
+                                              {t("components.form.edit_mode.required")}
                                             </Badge>
                                           </Show>
                                           <Show when={current().read_only}>
                                             <Badge variant="muted" size="sm">
-                                              read-only
+                                              {t("components.form.edit_mode.read_only")}
                                             </Badge>
                                           </Show>
                                           <Show when={isBreak(current())}>
                                             <Badge variant="secondary" size="sm">
-                                              layout marker
+                                              {t("components.form.layout.marker")}
                                             </Badge>
                                           </Show>
                                         </button>
                                         <Button
                                           variant="ghost"
                                           size="icon-xs"
-                                          aria-label={`Move ${current().fieldname} up`}
+                                          aria-label={t("components.form.layout.move_up", [
+                                            ["field", current().fieldname],
+                                          ])}
                                           disabled={saving()}
                                           onClick={() => moveUp(current().fieldname)}
                                         >
@@ -880,7 +981,9 @@ export function LayoutEditor(props: LayoutEditorProps) {
                                         <Button
                                           variant="ghost"
                                           size="icon-xs"
-                                          aria-label={`Move ${current().fieldname} down`}
+                                          aria-label={t("components.form.layout.move_down", [
+                                            ["field", current().fieldname],
+                                          ])}
                                           disabled={saving()}
                                           onClick={() => moveDown(current().fieldname)}
                                         >
@@ -904,12 +1007,21 @@ export function LayoutEditor(props: LayoutEditorProps) {
 
           <section class="rounded-xl border bg-card p-3">
             <div class="flex items-center justify-between gap-2">
-              <h2 class="text-sm font-semibold">Custom fields</h2>
+              <h2 class="text-sm font-semibold">
+                {t("components.form.export.custom_fields")}
+              </h2>
               <Button variant="outline" size="sm" disabled={saving()} onClick={beginCreate}>
-                New field
+                {t("components.form.edit_mode.new_field")}
               </Button>
             </div>
-            <Show when={(custom()?.fields.length ?? 0) > 0} fallback={<p class="mt-2 text-xs text-muted-foreground">No custom fields on this DocType.</p>}>
+            <Show
+              when={(custom()?.fields.length ?? 0) > 0}
+              fallback={
+                <p class="mt-2 text-xs text-muted-foreground">
+                  {t("components.form.layout.no_custom_fields")}
+                </p>
+              }
+            >
               <ul class="mt-2 flex flex-col divide-y divide-border">
                 <For each={custom()?.fields ?? []}>
                   {(spec) => (
@@ -925,7 +1037,7 @@ export function LayoutEditor(props: LayoutEditorProps) {
                         disabled={saving()}
                         onClick={() => void deleteCustomField(spec)}
                       >
-                        Delete
+                        {t("components.form.edit_mode.delete_field")}
                       </Button>
                     </li>
                   )}
@@ -938,15 +1050,15 @@ export function LayoutEditor(props: LayoutEditorProps) {
                 <div class="mt-3 flex flex-col gap-2 rounded-lg border border-dashed p-3">
                   <div class="grid gap-2 sm:grid-cols-2">
                     <label class="flex flex-col gap-1 text-xs font-medium">
-                      Fieldname
+                      {t("components.form.edit_mode.field_name")}
                       <Input
                         value={spec().fieldname}
-                        placeholder="priority"
+                        placeholder={t("components.form.layout.fieldname_placeholder")}
                         onInput={(event) => patchCreate({ fieldname: event.currentTarget.value })}
                       />
                     </label>
                     <label class="flex flex-col gap-1 text-xs font-medium">
-                      Type
+                      {t("components.form.edit_mode.type")}
                       <Select
                         value={spec().fieldtype}
                         onChange={(event) => patchCreate({ fieldtype: event.currentTarget.value })}
@@ -957,28 +1069,28 @@ export function LayoutEditor(props: LayoutEditorProps) {
                       </Select>
                     </label>
                     <label class="flex flex-col gap-1 text-xs font-medium">
-                      Label
+                      {t("components.form.edit_mode.label")}
                       <Input
                         value={spec().label ?? ""}
                         onInput={(event) => patchCreate({ label: event.currentTarget.value })}
                       />
                     </label>
                     <label class="flex flex-col gap-1 text-xs font-medium">
-                      Options
+                      {t("components.form.edit_mode.options")}
                       <Input
                         value={spec().options ?? ""}
                         onInput={(event) => patchCreate({ options: event.currentTarget.value })}
                       />
                     </label>
                     <label class="flex flex-col gap-1 text-xs font-medium">
-                      Insert after
+                      {t("components.form.edit_mode.insert_after")}
                       <Select
                         value={spec().insert_after ?? ""}
                         onChange={(event) =>
                           patchCreate({ insert_after: event.currentTarget.value || undefined })
                         }
                       >
-                        <option value="">— append —</option>
+                        <option value="">{t("components.form.layout.append")}</option>
                         <For each={flatNames()}>
                           {(name) => <option value={name}>{name}</option>}
                         </For>
@@ -989,15 +1101,15 @@ export function LayoutEditor(props: LayoutEditorProps) {
                         checked={spec().reqd}
                         onChange={(event) => patchCreate({ reqd: event.currentTarget.checked })}
                       />
-                      Required
+                      {t("components.form.edit_mode.required")}
                     </label>
                   </div>
                   <div class="flex justify-end gap-2">
                     <Button variant="ghost" size="sm" onClick={() => setCreating(null)}>
-                      Cancel
+                      {t("common.cancel")}
                     </Button>
                     <Button variant="default" size="sm" disabled={saving()} onClick={() => void commitCreate()}>
-                      Create field
+                      {t("components.form.layout.create_field")}
                     </Button>
                   </div>
                 </div>
@@ -1006,13 +1118,18 @@ export function LayoutEditor(props: LayoutEditorProps) {
           </section>
         </div>
 
-        <aside class="flex min-w-0 flex-col gap-2 rounded-xl border bg-card p-3" aria-label="Field properties">
-          <h2 class="text-sm font-semibold">Field properties</h2>
+        <aside
+          class="flex min-w-0 flex-col gap-2 rounded-xl border bg-card p-3"
+          aria-label={t("components.form.edit_mode.field_properties")}
+        >
+          <h2 class="text-sm font-semibold">
+            {t("components.form.edit_mode.field_properties")}
+          </h2>
           <Show
             when={selectedField()}
             fallback={
               <p class="text-xs text-muted-foreground">
-                Select a field or a section to edit its metadata.
+                {t("components.form.layout.select_hint")}
               </p>
             }
           >
@@ -1025,7 +1142,7 @@ export function LayoutEditor(props: LayoutEditorProps) {
                 </p>
 
                 <label class="flex flex-col gap-1 text-xs font-medium">
-                  Label
+                  {t("components.form.edit_mode.label")}
                   <Input
                     value={draft().label}
                     onInput={(event) => patch("label", event.currentTarget.value)}
@@ -1033,7 +1150,7 @@ export function LayoutEditor(props: LayoutEditorProps) {
                 </label>
 
                 <label class="flex flex-col gap-1 text-xs font-medium">
-                  Type
+                  {t("components.form.edit_mode.type")}
                   <Select
                     value={draft().fieldtype}
                     disabled={isBreak(field())}
@@ -1051,7 +1168,7 @@ export function LayoutEditor(props: LayoutEditorProps) {
                 </label>
 
                 <label class="flex flex-col gap-1 text-xs font-medium">
-                  Options (newline separated for Select)
+                  {t("components.form.layout.options_newline")}
                   <Textarea
                     rows={2}
                     value={draft().options}
@@ -1060,7 +1177,7 @@ export function LayoutEditor(props: LayoutEditorProps) {
                 </label>
 
                 <label class="flex flex-col gap-1 text-xs font-medium">
-                  Default
+                  {t("components.form.edit_mode.default_value")}
                   <Input
                     value={draft().defaultValue}
                     onInput={(event) => patch("defaultValue", event.currentTarget.value)}
@@ -1068,7 +1185,7 @@ export function LayoutEditor(props: LayoutEditorProps) {
                 </label>
 
                 <label class="flex flex-col gap-1 text-xs font-medium">
-                  Description
+                  {t("components.form.edit_mode.description")}
                   <Textarea
                     rows={2}
                     value={draft().description}
@@ -1077,7 +1194,7 @@ export function LayoutEditor(props: LayoutEditorProps) {
                 </label>
 
                 <label class="flex flex-col gap-1 text-xs font-medium">
-                  Placeholder
+                  {t("components.form.edit_mode.placeholder_field")}
                   <Input
                     value={draft().placeholder}
                     onInput={(event) => patch("placeholder", event.currentTarget.value)}
@@ -1085,26 +1202,26 @@ export function LayoutEditor(props: LayoutEditorProps) {
                 </label>
 
                 <label class="flex flex-col gap-1 text-xs font-medium">
-                  Show when (depends_on)
+                  {t("components.form.edit_mode.visibility_condition")}
                   <Input
                     value={draft().dependsOn}
-                    placeholder="eval:doc.status=='Open'"
+                    placeholder={t("components.form.edit_mode.depends_example")}
                     onInput={(event) => patch("dependsOn", event.currentTarget.value)}
                   />
                 </label>
 
                 <label class="flex flex-col gap-1 text-xs font-medium">
-                  Fetch from
+                  {t("components.form.edit_mode.prop.fetch_from")}
                   <Input
                     value={draft().fetchFrom}
-                    placeholder="customer.territory"
+                    placeholder={t("components.form.layout.fetch_from_placeholder")}
                     onInput={(event) => patch("fetchFrom", event.currentTarget.value)}
                   />
                 </label>
 
                 <div class="grid grid-cols-2 gap-2">
                   <label class="flex flex-col gap-1 text-xs font-medium">
-                    Precision
+                    {t("components.form.edit_mode.prop.precision")}
                     <Input
                       value={draft().precision}
                       inputmode="numeric"
@@ -1112,7 +1229,7 @@ export function LayoutEditor(props: LayoutEditorProps) {
                     />
                   </label>
                   <label class="flex flex-col gap-1 text-xs font-medium">
-                    Max length
+                    {t("components.form.edit_mode.prop.max_length")}
                     <Input
                       value={draft().maxLength}
                       inputmode="numeric"
@@ -1120,14 +1237,14 @@ export function LayoutEditor(props: LayoutEditorProps) {
                     />
                   </label>
                   <label class="flex flex-col gap-1 text-xs font-medium">
-                    Min
+                    {t("components.form.edit_mode.prop.min_value")}
                     <Input
                       value={draft().minValue}
                       onInput={(event) => patch("minValue", event.currentTarget.value)}
                     />
                   </label>
                   <label class="flex flex-col gap-1 text-xs font-medium">
-                    Max
+                    {t("components.form.edit_mode.prop.max_value")}
                     <Input
                       value={draft().maxValue}
                       onInput={(event) => patch("maxValue", event.currentTarget.value)}
@@ -1141,53 +1258,53 @@ export function LayoutEditor(props: LayoutEditorProps) {
                       checked={draft().reqd}
                       onChange={(event) => patch("reqd", event.currentTarget.checked)}
                     />
-                    Required
+                    {t("components.form.edit_mode.required")}
                   </label>
                   <label class="flex items-center gap-2 text-xs font-medium">
                     <Checkbox
                       checked={draft().readOnly}
                       onChange={(event) => patch("readOnly", event.currentTarget.checked)}
                     />
-                    Read-only
+                    {t("components.form.edit_mode.read_only")}
                   </label>
                   <label class="flex items-center gap-2 text-xs font-medium">
                     <Checkbox
                       checked={draft().hidden}
                       onChange={(event) => patch("hidden", event.currentTarget.checked)}
                     />
-                    Hidden
+                    {t("components.form.edit_mode.hidden")}
                   </label>
                   <label class="flex items-center gap-2 text-xs font-medium">
                     <Checkbox
                       checked={draft().bold}
                       onChange={(event) => patch("bold", event.currentTarget.checked)}
                     />
-                    Bold label
+                    {t("components.form.edit_mode.prop.bold")}
                   </label>
                   <label class="flex items-center gap-2 text-xs font-medium">
                     <Checkbox
                       checked={draft().allowOnSubmit}
                       onChange={(event) => patch("allowOnSubmit", event.currentTarget.checked)}
                     />
-                    Editable after submit
+                    {t("components.form.edit_mode.prop.allow_on_submit")}
                   </label>
                   <label class="flex items-center gap-2 text-xs font-medium">
                     <Checkbox
                       checked={draft().fetchIfEmpty}
                       onChange={(event) => patch("fetchIfEmpty", event.currentTarget.checked)}
                     />
-                    Fetch only while empty
+                    {t("components.form.edit_mode.prop.fetch_if_empty")}
                   </label>
                   <div class="mt-2 border-t pt-2">
                     <p class="mb-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-                      Listing
+                      {t("components.form.edit_mode.section_listing")}
                     </p>
                     <label class="flex items-center gap-2 text-xs font-medium">
                       <Checkbox
                         checked={draft().inListView}
                         onChange={(event) => patch("inListView", event.currentTarget.checked)}
                       />
-                      Show in list view
+                      {t("components.form.edit_mode.in_list_view")}
                     </label>
                     <label class="flex items-center gap-2 text-xs font-medium">
                       <Checkbox
@@ -1196,20 +1313,58 @@ export function LayoutEditor(props: LayoutEditorProps) {
                           patch("inStandardFilter", event.currentTarget.checked)
                         }
                       />
-                      Show in standard filters
+                      {t("components.form.edit_mode.in_filters")}
                     </label>
                     <label class="flex items-center gap-2 text-xs font-medium">
                       <Checkbox
                         checked={draft().unique}
                         onChange={(event) => patch("unique", event.currentTarget.checked)}
                       />
-                      Unique
+                      {t("components.form.edit_mode.unique")}
+                    </label>
+                  </div>
+                  <div class="mt-2 border-t pt-2">
+                    <p class="mb-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+                      {t("components.form.edit_mode.section_advanced")}
+                    </p>
+                    <label class="flex items-center gap-2 text-xs font-medium">
+                      <Checkbox
+                        checked={draft().inGlobalSearch}
+                        onChange={(event) =>
+                          patch("inGlobalSearch", event.currentTarget.checked)
+                        }
+                      />
+                      {t("components.form.edit_mode.prop.in_global_search")}
+                    </label>
+                    <label class="flex items-center gap-2 text-xs font-medium">
+                      <Checkbox
+                        checked={draft().ignoreUserPermissions}
+                        onChange={(event) =>
+                          patch("ignoreUserPermissions", event.currentTarget.checked)
+                        }
+                      />
+                      {t("components.form.edit_mode.prop.ignore_user_permissions")}
+                    </label>
+                    <label class="flex items-center gap-2 text-xs font-medium">
+                      <Checkbox
+                        checked={draft().mask}
+                        onChange={(event) => patch("mask", event.currentTarget.checked)}
+                      />
+                      {t("components.form.edit_mode.prop.mask")}
+                    </label>
+                    <label class="mt-1 flex flex-col gap-1 text-xs font-medium">
+                      {t("components.form.edit_mode.prop.permlevel")}
+                      <Input
+                        value={draft().permlevel}
+                        inputmode="numeric"
+                        onInput={(event) => patch("permlevel", event.currentTarget.value)}
+                      />
                     </label>
                   </div>
                 </div>
 
                 <label class="flex flex-col gap-1 text-xs font-medium">
-                  Move before
+                  {t("components.form.layout.move_before")}
                   <Select
                     value={moveBefore()}
                     onChange={(event) => {
@@ -1234,7 +1389,7 @@ export function LayoutEditor(props: LayoutEditorProps) {
                     disabled={saving()}
                     onClick={() => void moveToEnd(field().fieldname)}
                   >
-                    Move to end
+                    {t("components.form.layout.move_to_end")}
                   </Button>
                   <Button
                     variant="ghost"
@@ -1242,7 +1397,7 @@ export function LayoutEditor(props: LayoutEditorProps) {
                     disabled={saving() || !isDirty()}
                     onClick={() => setDraft(seed(field()))}
                   >
-                    Reset
+                    {t("components.form.edit_mode.reset")}
                   </Button>
                   <Button
                     variant="default"
@@ -1250,7 +1405,9 @@ export function LayoutEditor(props: LayoutEditorProps) {
                     disabled={saving() || !isDirty()}
                     onClick={() => void saveDraft()}
                   >
-                    {saving() ? "Saving…" : "Save properties"}
+                    {saving()
+                      ? t("components.form.layout.saving")
+                      : t("components.form.edit_mode.save_properties")}
                   </Button>
                 </div>
               </div>
@@ -1258,8 +1415,7 @@ export function LayoutEditor(props: LayoutEditorProps) {
           </Show>
 
           <p class="mt-2 border-t pt-2 text-xs text-muted-foreground">
-            Drag-and-drop reordering, the scoped (ticked) fixture export and the
-            remaining advanced field properties are still handled by the reference editor.
+            {t("components.form.layout.drag_help")}
           </p>
         </aside>
       </div>

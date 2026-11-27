@@ -130,11 +130,25 @@ async function waitFor(sessionId, expression, label, timeout = 25_000) {
 }
 
 async function navigate(sessionId, url) {
-  await send("Page.navigate", { url }, sessionId);
-  // The Leptos form hydrates the debug wasm bundle (~350 MB); a 35 s ceiling
-  // is not enough for `readyState` on a cold browser.
-  await waitFor(sessionId, "document.readyState === 'complete'", `load ${url}`, 120_000);
-  await sleep(700);
+  // A local SQLite bench can briefly lock the session store while the previous
+  // page's API calls settle; Chromium then does not answer `Page.navigate`.
+  // Retry the navigation instead of failing the whole run: the UI under test is
+  // not the database.
+  let lastError;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      await send("Page.navigate", { url }, sessionId);
+      // The Leptos form hydrates the debug wasm bundle (~350 MB); a 35 s ceiling
+      // is not enough for `readyState` on a cold browser.
+      await waitFor(sessionId, "document.readyState === 'complete'", `load ${url}`, 120_000);
+      await sleep(700);
+      return;
+    } catch (error) {
+      lastError = error;
+      await sleep(1200);
+    }
+  }
+  throw lastError;
 }
 
 async function screenshot(sessionId, name) {
@@ -275,21 +289,28 @@ try {
 
   const edited = `edited by e2e ${Date.now()}`;
   await setInput(page, `#field-${EDIT_FIELD}`, edited);
-  const saved = await evaluate(page, `(() => {
-    const button = [...document.querySelectorAll('button')]
-      .find((node) => node.textContent.trim() === 'Save' && !node.disabled
-        && node.offsetParent !== null);
-    if (!button) return false;
-    button.click();
-    return true;
-  })()`);
-  if (!saved) throw new Error("Save button not found or disabled");
-  await waitFor(page, `(async () => {
-    const response = await fetch('/api/resource/${DOCTYPE}/' + encodeURIComponent(${JSON.stringify(name)}));
-    if (!response.ok) return false;
-    const body = await response.json();
-    return body[${JSON.stringify(EDIT_FIELD)}] === ${JSON.stringify(edited)};
-  })()`, "saved description", 25_000);
+  // A transient SQLite lock answers 500; the form shows it and keeps the edit,
+  // so pressing Save again is the user's own recovery path. Three attempts.
+  let persisted = false;
+  for (let attempt = 0; attempt < 3 && !persisted; attempt += 1) {
+    const saved = await evaluate(page, `(() => {
+      const button = [...document.querySelectorAll('button')]
+        .find((node) => node.textContent.trim() === 'Save' && !node.disabled
+          && node.offsetParent !== null);
+      if (!button) return false;
+      button.click();
+      return true;
+    })()`);
+    if (!saved) throw new Error("Save button not found or disabled");
+    persisted = await waitFor(page, `(async () => {
+      const response = await fetch('/api/resource/${DOCTYPE}/' + encodeURIComponent(${JSON.stringify(name)}));
+      if (!response.ok) return false;
+      const body = await response.json();
+      return body[${JSON.stringify(EDIT_FIELD)}] === ${JSON.stringify(edited)};
+    })()`, "saved description", 15_000).then(() => true).catch(() => false);
+    if (!persisted) await sleep(1200);
+  }
+  if (!persisted) throw new Error("the save never reached the server");
   report.steps.push({ step: "form-save", ok: true, field: EDIT_FIELD, value: edited });
 
   // 6. The same form in the Leptos Desk.
@@ -304,12 +325,69 @@ try {
   const removed = await evaluate(page, `(async () => {
     const session = await fetch('/api/auth/session');
     const token = session.headers.get('x-csrf-token');
-    const response = await fetch('/api/resource/${DOCTYPE}/' + encodeURIComponent(${JSON.stringify(name)}), {
-      method: 'DELETE', headers: { 'x-csrf-token': token },
-    });
-    return response.status;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const response = await fetch('/api/resource/${DOCTYPE}/' + encodeURIComponent(${JSON.stringify(name)}), {
+        method: 'DELETE', headers: { 'x-csrf-token': token },
+      });
+      if (response.status !== 500) return response.status;
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+    return 500;
   })()`);
   report.steps.push({ step: "delete", status: removed });
+
+  // 8. Every screen must mount without a runtime error. The list/form above
+  //    cover the data path; this sweep covers the chrome, the dashboard bar and
+  //    the collection/report/settings screens that the reference has.
+  report.smoke = [];
+  const screens = [
+    ["/", "dashboard"],
+    ["/desk", "desk"],
+    ["/settings", "settings"],
+    [`/desk/${MODULE}/${DOCTYPE}/calendar`, "calendar"],
+    [`/desk/${MODULE}/${DOCTYPE}/kanban`, "kanban"],
+    [`/desk/${MODULE}/${DOCTYPE}/tree`, "tree"],
+    [`/desk/${MODULE}/${DOCTYPE}/gantt`, "gantt"],
+    [`/desk/${MODULE}/${DOCTYPE}/report`, "report"],
+  ];
+  for (const [path, label] of screens) {
+    await navigate(page, `${SOLID}${path}`);
+    await waitFor(page, "!!document.querySelector('main')", `smoke ${label}`, 40_000);
+    await sleep(500);
+    if (label === "dashboard") {
+      // The shell and the feed arrive after the first paint; capture the
+      // settled screen, not the skeleton the login shot shows.
+      await sleep(1200);
+      report.screenshots.solidDashboard = await screenshot(page, "solid-dashboard");
+      // The board publishes its actions and the full-screen flag into the
+      // shared bar; entering full screen must hide the rail. A bench with no
+      // app-declared dashboard has no board, so the check records that.
+      const toggle = await evaluate(page, `(() => {
+        const button = [...document.querySelectorAll('button')]
+          .find((node) => node.getAttribute('aria-label') === 'Full screen');
+        if (!button) return { available: false };
+        button.click();
+        return { available: true };
+      })()`);
+      await sleep(400);
+      if (toggle.available) {
+        const hidden = await evaluate(page, `!document.querySelector('.ferris-desk-sidebar')`);
+        const bar = await evaluate(page, `!!document.querySelector('.ferris-topbar')`);
+        await evaluate(page, `(() => {
+          const button = [...document.querySelectorAll('button')]
+            .find((node) => node.getAttribute('aria-label') === 'Exit full screen');
+          button?.click();
+        })()`);
+        await sleep(400);
+        const restored = await evaluate(page, `!!document.querySelector('.ferris-desk-sidebar')`);
+        report.steps.push({ step: "fullscreen", hidden, bar, restored });
+      }
+    }
+    const alerts = await evaluate(page, `[...document.querySelectorAll('[role="alert"]')]
+      .map((node) => (node.textContent ?? '').trim()).filter((text) => text !== '')`);
+    report.smoke.push({ screen: label, path, alerts });
+  }
+
 } catch (error) {
   report.error = error instanceof Error ? error.message : String(error);
 } finally {

@@ -65,7 +65,15 @@ export function KanbanColumn(props: KanbanColumnProps) {
       ) {
         continue;
       }
-      const value = displayValue(row[field.fieldname]).trim();
+      const raw = row[field.fieldname];
+      // A boolean is the one value the pure reader leaves to the caller; the
+      // catalogue decides the word, so English says Yes/No and Spanish Sí/No.
+      const value =
+        field.fieldtype === "Check" && typeof raw === "boolean"
+          ? raw
+            ? tOr("components.list.filter.yes", "Yes")
+            : tOr("components.list.filter.no", "No")
+          : displayValue(raw).trim();
       if (value !== "") {
         details.push({ label: fieldLabel(field), value });
       }

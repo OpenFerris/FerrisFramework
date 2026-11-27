@@ -5,6 +5,7 @@ import type { FormMode } from "./FormMode";
 import type { FormNeighbours } from "./FormNeighbours";
 import type { FormSection } from "./FormSection";
 import type { MessageKey } from "./MessageKey";
+import type { JsonValue } from "./serde_json/JsonValue";
 
 /**
  * The projection the UI renders.
@@ -30,7 +31,12 @@ liked: boolean,
 /**
  * How many users liked it.
  */
-like_count: number, fields: Array<FieldState>, 
+like_count: number, 
+/**
+ * Metadata of each child `DocType`, keyed by the `Table` field name that
+ * owns it. Empty until the adapter reports a child read.
+ */
+child_metas: { [key in string]: JsonValue }, fields: Array<FieldState>, 
 /**
  * `(tab value, human label)`, empty tab value = "General".
  */

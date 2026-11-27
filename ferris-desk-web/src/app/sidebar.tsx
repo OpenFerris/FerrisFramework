@@ -47,8 +47,6 @@ export interface SidebarProps {
   error: string | null;
   onRetry: () => void;
   user: WebUser | null;
-  /** Rendered inside the mobile drawer: no collapse handle. */
-  drawer?: boolean;
 }
 
 export function Sidebar(props: SidebarProps) {
@@ -202,21 +200,19 @@ export function Sidebar(props: SidebarProps) {
         </div>
       </div>
 
-      <Show when={!props.drawer}>
-        <button
-          type="button"
-          class="group/edge absolute inset-y-0 right-0 z-20 flex w-1 cursor-pointer items-center justify-center hover:bg-accent focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-          onClick={props.onToggleExpanded}
-          title={
-            props.expanded ? st("desk.sidebar.collapse") : st("desk.sidebar.expand")
-          }
-          aria-label={st("desk.sidebar.toggle")}
-        >
-          <span class="pointer-events-none absolute left-1/2 top-1/2 flex size-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border bg-background text-muted-foreground opacity-0 shadow-sm transition-opacity duration-200 group-hover/edge:opacity-100">
-            <Icon name="panel" class="size-3.5" />
-          </span>
-        </button>
-      </Show>
+      <button
+        type="button"
+        class="group/edge absolute inset-y-0 right-0 z-20 flex w-1 cursor-pointer items-center justify-center hover:bg-accent focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+        onClick={props.onToggleExpanded}
+        title={
+          props.expanded ? st("desk.sidebar.collapse") : st("desk.sidebar.expand")
+        }
+        aria-label={st("desk.sidebar.toggle")}
+      >
+        <span class="pointer-events-none absolute left-1/2 top-1/2 flex size-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border bg-background text-muted-foreground opacity-0 shadow-sm transition-opacity duration-200 group-hover/edge:opacity-100">
+          <Icon name="panel" class="size-3.5" />
+        </span>
+      </button>
     </aside>
   );
 }

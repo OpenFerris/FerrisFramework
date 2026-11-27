@@ -209,8 +209,7 @@ fn copy_artifacts(
     // binary" only if it did.
     let crate_name = package_name.replace('-', "_");
     let out_dir_name = if profile == "dev" { "debug" } else { profile };
-    let native = project_dir
-        .join("target")
+    let native = super::dev::target_dir(project_dir)
         .join(out_dir_name)
         .join(&crate_name);
     if native.is_file() {

@@ -26,6 +26,13 @@ if [ "$PROFILE" = "release" ]; then
     PROFILE_ARGS="--release"
 fi
 
+echo "==> Compilando el núcleo del Desk a wasm (una variante por feature)"
+# The SPA imports `/pkg/desk_{form,list}.js` + their `.wasm`; Vite copies the
+# repository `pkg/` into `dist/pkg/`. Building the SPA before the wasm would
+# ship an `index.html` that cannot boot, so this step comes first and fails
+# loudly when the target or wasm-bindgen is missing.
+sh "$desk/scripts/build-wasm.sh"
+
 echo "==> Construyendo el Desk (Solid + Vite, perfil de producción)"
 if [ ! -d "$desk/node_modules" ]; then
     (cd "$desk" && npm ci --no-audit --no-fund)

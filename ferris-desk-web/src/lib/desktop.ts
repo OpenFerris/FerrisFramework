@@ -14,6 +14,7 @@
 
 import type { DeskIcon } from "@/app/types";
 import type { JsonValue } from "@bindings/serde_json/JsonValue";
+import { t } from "@/app/text";
 import { apiGet, apiRequest, errorText } from "./effects";
 
 /** The icon a folder gets until the user picks another one. */
@@ -417,7 +418,7 @@ function failed(outcome: Awaited<ReturnType<typeof apiGet>>, fallback: string): 
 export async function fetchDeskIcons(): Promise<LoadResult<DeskIcon[]>> {
   const outcome = await apiGet("/api/desk-layout");
   if (!outcome.ok || outcome.status < 200 || outcome.status >= 300) {
-    return failed(outcome, "Could not load the desk layout");
+    return failed(outcome, t("desk.desktop.load_failed"));
   }
   return { ok: true, value: parseDeskIcons(outcome.body) };
 }
@@ -430,7 +431,7 @@ export async function saveDeskIcons(icons: DeskIcon[]): Promise<LoadResult<DeskI
     body: { icons: placementsOf(icons) } as unknown as JsonValue,
   });
   if (!outcome.ok || outcome.status < 200 || outcome.status >= 300) {
-    return failed(outcome, "Could not save the desk layout");
+    return failed(outcome, t("desk.desktop.save_failed"));
   }
   return { ok: true, value: parseDeskIcons(outcome.body) };
 }

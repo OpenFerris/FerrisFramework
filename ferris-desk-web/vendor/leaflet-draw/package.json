@@ -1,0 +1,8 @@
+{
+  "name": "leaflet-draw",
+  "version": "1.0.4",
+  "description": "Vector drawing plugin for Leaflet",
+  "main": "dist/leaflet.draw.js",
+  "style": "dist/leaflet.draw.css",
+  "license": "MIT"
+}

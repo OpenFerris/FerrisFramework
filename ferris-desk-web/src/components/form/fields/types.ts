@@ -16,6 +16,8 @@ export interface FormContext {
   name: string;
   isNew: boolean;
   doc: JsonValue;
+  /** Live text of another field (a `Dynamic Link`'s target). */
+  fieldText: (fieldname: string) => string;
   reload: () => void;
   notify: (level: Level, text: string) => void;
   invokeMethod: (method: string, label: string) => void;

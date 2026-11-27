@@ -14,6 +14,7 @@
 
 import { createEffect, createSignal, type Accessor } from "solid-js";
 
+import { t } from "@/app/text";
 import { pathSegment } from "@/app/routing";
 import { apiRequest, errorText, pushToast } from "@/lib/effects";
 import type { JsonValue } from "@/types/bridge";
@@ -174,7 +175,7 @@ export function createListEngagement(
     });
     setLikePending(false);
     if (!outcome.ok || outcome.status < 200 || outcome.status >= 300) {
-      pushToast("error", errorText(outcome, "Could not update the like"));
+      pushToast("error", errorText(outcome, t("views.list.like_failed")));
       return;
     }
     const body = (outcome.body ?? {}) as { liked?: unknown; count?: unknown };

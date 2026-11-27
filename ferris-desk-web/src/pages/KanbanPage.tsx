@@ -20,7 +20,7 @@
 import { A, useLocation, useNavigate, useParams } from "@solidjs/router";
 import { createEffect, createMemo, createSignal, on, onCleanup, Show } from "solid-js";
 
-import { tOr } from "@/app/text";
+import { t, tOr } from "@/app/text";
 import { KanbanBoard, KanbanSkeleton } from "@/components/collections/kanban/KanbanBoard";
 import { MissingArtifact } from "@/components/MissingArtifact";
 import { Button } from "@/components/ui/button";
@@ -202,7 +202,7 @@ export default function KanbanPage() {
     setMoving(null);
 
     if (type === "") {
-      setFailure("The route does not name a DocType.");
+      setFailure(t("views.common.route_no_doctype"));
       return;
     }
 

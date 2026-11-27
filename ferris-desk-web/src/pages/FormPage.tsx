@@ -23,12 +23,10 @@
  *   through `SetField`);
  * - an unsaved-changes guard, keyboard shortcuts and the mobile single column.
  *
- * Known gaps are reported in the M3 handoff: the child DocType metadata is not
- * part of `FormView` (the page fetches it alongside), and the core projects
- * `neighbors`/`liked`/`like_count`/`allow_print` but does not request the two
- * reads itself, so this page loads them and dispatches
- * `NeighboursLoaded`/`EngagementLoaded`. Optional reads go through
- * `lib/form-projection.ts`.
+ * Known gaps are reported in the M3 handoff: the child DocType metadata is now
+ * projected by `FormView.child_metas` and filled by `ChildMetaLoaded`, and the
+ * core requests `neighbours`/`engagement` through its own effects, so the page
+ * no longer reads either itself.
  */
 
 import { useBeforeLeave, useNavigate, useParams, useSearchParams } from "@solidjs/router";
@@ -46,9 +44,12 @@ import {
 import { MissingArtifact } from "@/components/MissingArtifact";
 import {
   DeleteDialog,
+  JumpToFieldDialog,
   LeaveDialog,
+  LinkedDocumentsDialog,
   RenameDialog,
   ShortcutsDialog,
+  type LinkedDocument,
 } from "@/components/form/FormDialogs";
 import { FormEngagement } from "@/components/form/FormEngagement";
 import { FormField } from "@/components/form/FormField";
@@ -71,6 +72,12 @@ import {
 } from "@/lib/effects";
 import { printDocument, downloadJson } from "@/lib/files";
 import {
+  actionKind,
+  actionLabel,
+  visibleActions,
+  type DocTypeAction,
+} from "@/lib/form-doctype";
+import {
   exportPayload,
   isRecord,
   isWideField,
@@ -79,14 +86,14 @@ import {
   type ProjectedSection,
 } from "@/lib/form-layout";
 import {
-  parseNeighbors,
   readAllowPrint,
-  readEngagementPage,
   readFormProjection,
   type FormNeighbors,
 } from "@/lib/form-projection";
+import { readPrefill, shouldPrefill } from "@/lib/form-query";
 import { isSingle } from "@/lib/meta";
 import { translate } from "@/lib/translate";
+import { t } from "@/app/text";
 import { loadDesk, openForm, type FormArtifact, type WasmFailure } from "@/lib/wasm";
 import type {
   FieldState,
@@ -116,6 +123,7 @@ export default function FormPage() {
   const [artifact, setArtifact] = createSignal<FormArtifact | null>(null);
   const [view, setView] = createSignal<FormView | null>(null);
   const [doc, setDoc] = createSignal<JsonValue>(null);
+  const [metaState, setMetaState] = createSignal<unknown>(null);
   const [failure, setFailure] = createSignal<string | null>(null);
   const [missing, setMissing] = createSignal<WasmFailure | null>(null);
   const [activeTab, setActiveTab] = createSignal<string | null>(null);
@@ -134,6 +142,8 @@ export default function FormPage() {
   const [deleteOpen, setDeleteOpen] = createSignal(false);
   const [renameOpen, setRenameOpen] = createSignal(false);
   const [shortcutsOpen, setShortcutsOpen] = createSignal(false);
+  const [jumpOpen, setJumpOpen] = createSignal(false);
+  const [linksOpen, setLinksOpen] = createSignal(false);
   const [leaveOpen, setLeaveOpen] = createSignal(false);
 
   let handle: number | null = null;
@@ -233,7 +243,7 @@ export default function FormPage() {
         return;
       }
       if (!isOk(outcome) || !outcome.ok) {
-        pushToast("error", errorText(outcome, "Could not reload the document"));
+        pushToast("error", errorText(outcome, t("components.form.write.error.reload")));
         return;
       }
       await formCommand(
@@ -260,10 +270,17 @@ export default function FormPage() {
     }
     const outcome = await apiGet(`/api/doctype/meta/${encodeURIComponent(doctype())}`);
     if (!isOk(outcome) || !outcome.ok) {
-      pushToast("error", errorText(outcome, `Could not reload the metadata of ${doctype()}`));
+      pushToast(
+        "error",
+        errorText(
+          outcome,
+          t("components.form.write.error.reload_meta", [["doctype", doctype()]]),
+        ),
+      );
       return;
     }
     metaValue = outcome.body;
+    setMetaState(outcome.body);
     setTitleField(readTitleField(outcome.body));
     await formCommand(
       module,
@@ -281,7 +298,7 @@ export default function FormPage() {
     const stale = () => disposed || token !== loadToken;
     const type = doctype();
     if (type === "") {
-      setFailure("The route does not name a DocType.");
+      setFailure(t("components.form.load.no_doctype"));
       return;
     }
 
@@ -295,6 +312,7 @@ export default function FormPage() {
     setLikePending(false);
     childMetaPending.clear();
     metaValue = null;
+    setMetaState(null);
     setDoc(null);
 
     const loaded = await loadDesk("form");
@@ -312,10 +330,13 @@ export default function FormPage() {
       return;
     }
     if (!isOk(meta) || !meta.ok) {
-      setFailure(errorText(meta, `Could not load the metadata of ${type}`));
+      setFailure(
+        errorText(meta, t("components.form.load.meta_failed", [["doctype", type]])),
+      );
       return;
     }
     metaValue = meta.body;
+    setMetaState(meta.body);
     setTitleField(readTitleField(meta.body));
 
     const document = await fetchDocument();
@@ -323,7 +344,15 @@ export default function FormPage() {
       return;
     }
     if (document !== null && (!isOk(document) || !document.ok)) {
-      setFailure(errorText(document, `Could not load ${type} ${documentName()}`.trim()));
+      setFailure(
+        errorText(
+          document,
+          t("components.form.load.document_failed", [
+            ["doctype", type],
+            ["name", documentName()],
+          ]),
+        ),
+      );
       return;
     }
 
@@ -339,7 +368,12 @@ export default function FormPage() {
       isNew() && !isSingle(metaValue),
     );
     if (!envelope.ok) {
-      setFailure(`Could not open the form (${envelope.error.code}): ${envelope.error.message}`);
+      setFailure(
+        t("components.form.load.form_failed", [
+          ["code", String(envelope.error.code)],
+          ["message", envelope.error.message],
+        ]),
+      );
       return;
     }
 
@@ -355,6 +389,27 @@ export default function FormPage() {
       },
     };
     await runFormEffects(loaded.module, envelope.value.handle, envelope.value.effects, scoped);
+
+    // `/<doctype>/new?<field>=<value>`: the calendar's date and the tree's
+    // parent links seed the declared field. Only a genuinely new, non-Single
+    // document is seeded; a stored document is never rewritten from a URL.
+    if (shouldPrefill(isNew(), isSingle(metaValue))) {
+      for (const seed of readPrefill(envelope.value.view.fields, search)) {
+        if (stale()) {
+          break;
+        }
+        const command: FormCommand =
+          seed.checked === null
+            ? {
+                SetField: {
+                  field: seed.field,
+                  value: { text: seed.text, checked: false },
+                },
+              }
+            : { SetCheck: { field: seed.field, checked: seed.checked } };
+        await formCommand(loaded.module, envelope.value.handle, command, scoped);
+      }
+    }
   };
 
   createEffect(
@@ -500,21 +555,38 @@ export default function FormPage() {
 
   /* ------------------------------------------------------------- child meta */
 
-  const ensureChildMeta = (childDoctype: string) => {
+  /**
+   * Ask the core to remember a child DocType's metadata.
+   *
+   * The read still happens here (the core never performs I/O), but the answer
+   * is dispatched as `ChildMetaLoaded` and `FormView.child_metas` becomes the
+   * only source the grid reads. The local cache is a fallback for the frame
+   * between the answer and the next view, not a second source of truth.
+   */
+  const ensureChildMeta = (fieldname: string, childDoctype: string) => {
     const type = childDoctype.trim();
-    if (type === "" || childMeta()[type] !== undefined || childMetaPending.has(type)) {
+    const field = fieldname.trim();
+    if (type === "" || field === "") {
       return;
     }
-    childMetaPending.add(type);
+    const current = view();
+    if (
+      (current !== null && current.child_metas[field] !== undefined) ||
+      childMetaPending.has(field)
+    ) {
+      return;
+    }
+    childMetaPending.add(field);
     void (async () => {
       const outcome = await apiGet(`/api/doctype/meta/${encodeURIComponent(type)}`);
-      childMetaPending.delete(type);
+      childMetaPending.delete(field);
       if (isOk(outcome) && outcome.ok) {
-        setChildMeta((current) => ({ ...current, [type]: outcome.body }));
+        setChildMeta((cached) => ({ ...cached, [type]: outcome.body }));
+        send({ ChildMetaLoaded: { field, meta: outcome.body as JsonValue } });
       } else {
-        // Cache the failure: a broken child Doctype must not be requested on
+        // Cache the failure so a broken child DocType is not requested on
         // every render.
-        setChildMeta((current) => ({ ...current, [type]: null }));
+        setChildMeta((cached) => ({ ...cached, [type]: null }));
       }
     })();
   };
@@ -590,10 +662,30 @@ export default function FormPage() {
   const canPrint = (): boolean =>
     projection().allowPrint ?? readAllowPrint(metaValue) ?? true;
 
-  const storedName = (): string => {
+  /** The DocType's declared actions, hidden rows excluded. */
+  const docActions = createMemo<DocTypeAction[]>(() => {
+    void view();
+    return visibleActions(metaState());
+  });
+
+  /** Every `Link` field with a value, for the "Linked documents" dialog. */
+  const linkedDocuments = createMemo<LinkedDocument[]>(() => {
     const current = view();
-    return current === null ? "" : current.name;
-  };
+    if (current === null) {
+      return [];
+    }
+    return current.fields.flatMap((field) => {
+      if (field.fieldtype !== "Link") {
+        return [];
+      }
+      const target = (field.options ?? "").trim();
+      const value = field.value.text.trim();
+      if (target === "" || value === "") {
+        return [];
+      }
+      return [{ label: field.label || field.fieldname, target, value }];
+    });
+  });
 
   /** A stored document: never a `new` form (a Single does have a name). */
   const hasStoredDocument = (): boolean => {
@@ -601,72 +693,10 @@ export default function FormPage() {
     return current !== null && !current.is_new && current.name !== "";
   };
 
-  /** Neighbours exist only for a non-Single stored document. */
-  const hasNeighbours = (): boolean => {
-    const current = view();
-    return hasStoredDocument() && current !== null && !current.is_single;
-  };
-
-  // One read per document. A `new` form has no name to ask about; a `Single`
-  // has engagement (likes, comments) but no list neighbours. Both answers go
-  // back through the core (`NeighboursLoaded`/`EngagementLoaded`), so
-  // `FormView` stays the only source of truth and the top bar re-derives.
-  createEffect(
-    on(
-      () => [doctype(), storedName(), hasStoredDocument(), hasNeighbours()] as const,
-      () => {
-        const current = view();
-        if (current === null || !hasStoredDocument()) {
-          return;
-        }
-        const type = current.doctype;
-        const name = current.name;
-        const wantsNeighbours = hasNeighbours();
-        const token = loadToken;
-        void (async () => {
-          const [nextTo, page] = await Promise.all([
-            // Skipped when the core already projected the pair.
-            wantsNeighbours && projection().neighbors === null
-              ? apiGet(
-                  `/api/resource/${encodeURIComponent(type)}/${encodeURIComponent(name)}/neighbors`,
-                )
-              : Promise.resolve(null),
-            apiRequest({
-              method: "POST",
-              path: `/api/engagement/${encodeURIComponent(type)}`,
-              body: { names: [name] },
-            }),
-          ]);
-          if (disposed) {
-            return;
-          }
-          const latest = view();
-          if (
-            token !== loadToken ||
-            latest === null ||
-            latest.doctype !== type ||
-            latest.name !== name
-          ) {
-            return;
-          }
-          if (nextTo !== null && isOk(nextTo) && nextTo.ok) {
-            const pair = parseNeighbors(nextTo.body);
-            send({ NeighboursLoaded: { prev: pair.prev, next: pair.next } });
-          }
-          if (page.ok && page.status >= 200 && page.status < 300) {
-            const state = readEngagementPage(page.body, name);
-            send({
-              EngagementLoaded: {
-                liked: state.liked,
-                like_count: state.likeCount,
-              },
-            });
-          }
-        })();
-      },
-      { defer: true },
-    ),
-  );
+  // Neighbours and engagement are requested by the core (`Effect::Neighbours`
+  // and `Effect::Engagement`) and performed by `runFormEffects`, so this page
+  // holds no direct read for either. `FormView` remains the only source of
+  // truth and the top bar re-derives from it.
 
   const goToNeighbor = (target: string | null) => {
     if (target === null || target === "") {
@@ -690,7 +720,7 @@ export default function FormPage() {
     });
     setLikePending(false);
     if (!isOk(outcome) || !outcome.ok) {
-      pushToast("error", errorText(outcome, "Could not update the like"));
+      pushToast("error", errorText(outcome, t("components.form.write.error.like")));
       return;
     }
     const body =
@@ -814,11 +844,67 @@ export default function FormPage() {
       },
     });
     if (!isOk(outcome) || !outcome.ok) {
-      pushToast("error", `${label} failed: ${errorText(outcome)}`);
+      pushToast(
+        "error",
+        t("components.form.action.failed", [
+          ["label", label],
+          ["message", errorText(outcome)],
+        ]),
+      );
       return;
     }
-    pushToast("success", `${label} ran`);
+    pushToast("success", t("components.form.action.ran", [["label", label]]));
     await hooks.reload();
+  };
+
+  /**
+   * Run one declared `DocType Action` from the "⋯" menu.
+   *
+   * Mirrors `topbar/form_top_bar.rs::run_declared_action`: a route navigates, a
+   * widget opens its app world, and a method posts to `/api/method/{name}` with
+   * `{}` (the top-bar action has no document in its kwargs, so it must not
+   * assume one). A method never reloads: it may only read, and reloading would
+   * throw away unsaved field edits.
+   */
+  const runDeclaredAction = async (action: DocTypeAction) => {
+    const kind = actionKind(action);
+    if (kind === null) {
+      return;
+    }
+    if (kind.kind === "route") {
+      if (/^https?:\/\//i.test(kind.href)) {
+        window.location.assign(kind.href);
+      } else {
+        void navigate(kind.href);
+      }
+      return;
+    }
+    if (kind.kind === "widget") {
+      const app = kind.app !== null && kind.app !== "" ? kind.app : moduleName();
+      void navigate(
+        `/plugins/${encodeURIComponent(app)}/widget/${encodeURIComponent(kind.widget)}`,
+      );
+      return;
+    }
+    const outcome = await apiRequest({
+      method: "POST",
+      path: `/api/method/${encodeURIComponent(kind.name)}`,
+      body: {},
+    });
+    if (!outcome.ok || outcome.status < 200 || outcome.status >= 300) {
+      pushToast(
+        "error",
+        t("components.form.action.failed", [
+          ["label", actionLabel(action)],
+          ["message", errorText(outcome)],
+        ]),
+      );
+      return;
+    }
+    pushToast(
+      "success",
+      t("components.form.action.ran", [["label", actionLabel(action)]]),
+    );
   };
 
   const doPrint = async () => {
@@ -844,16 +930,16 @@ export default function FormPage() {
     );
     const filename = `${stem}.json`;
     downloadJson(filename, exportPayload(current.fields));
-    pushToast("success", `Exported ${filename}`);
+    pushToast("success", t("components.form.menu.exported", [["file", filename]]));
   };
 
   const doCopy = async () => {
     const text = JSON.stringify(doc(), null, 2);
     try {
       await navigator.clipboard.writeText(text);
-      pushToast("success", "Document JSON copied");
+      pushToast("success", t("components.form.menu.json_copied"));
     } catch {
-      pushToast("error", "The clipboard is not available in this browser");
+      pushToast("error", t("components.form.menu.clipboard_unavailable"));
     }
   };
 
@@ -888,6 +974,10 @@ export default function FormPage() {
     name: view()?.name ?? "",
     isNew: view()?.is_new ?? isNew(),
     doc: doc(),
+    fieldText: (fieldname: string) => {
+      const field = view()?.fields.find((candidate) => candidate.fieldname === fieldname);
+      return field === undefined ? "" : field.value.text;
+    },
     reload: () => void hooks.reload(),
     notify: pushToast,
     invokeMethod: (method: string, label: string) => void invokeMethod(method, label),
@@ -897,13 +987,22 @@ export default function FormPage() {
     `/desk/${encodeURIComponent(moduleName())}/${encodeURIComponent(doctype())}`;
 
   const childMetaFor = (field: FieldState): unknown => {
+    const current = view();
+    const fromCore = current?.child_metas[field.fieldname];
+    if (fromCore !== undefined) {
+      return fromCore;
+    }
     const type = (field.options ?? "").trim();
     return type === "" ? null : (childMeta()[type] ?? null);
   };
 
   return (
     <section
-      aria-label={isLayout() ? "Layout editor" : "Document form"}
+      aria-label={
+        isLayout()
+          ? t("components.form.aria.layout_editor")
+          : t("components.form.aria.document_form")
+      }
       class="flex min-w-0 flex-col lg:h-full lg:min-h-0"
     >
       <Show when={missing()}>{(wasm) => <MissingArtifact failure={wasm()} />}</Show>
@@ -916,7 +1015,7 @@ export default function FormPage() {
           >
             <span class="min-w-0 break-words">{message()}</span>
             <Button variant="outline" size="sm" onClick={() => void load()}>
-              Retry
+              {t("views.common.retry")}
             </Button>
           </div>
         )}
@@ -962,6 +1061,10 @@ export default function FormPage() {
               onReload={() => void hooks.reload()}
               onToggleSidebar={() => setSidebarOpen(!sidebarOpen())}
               onShortcuts={() => setShortcutsOpen(true)}
+              onJump={() => setJumpOpen(true)}
+              onLinks={() => setLinksOpen(true)}
+              docActions={docActions()}
+              onDeclaredAction={(action) => void runDeclaredAction(action)}
               onLayout={() => {
                 // The leave guard owns the "you have unsaved edits" question;
                 // entering the layout editor must not discard them silently.
@@ -1007,8 +1110,8 @@ export default function FormPage() {
                   >
                     <span class="min-w-0 break-words">
                       {current().docstatus === 1
-                        ? "This document is submitted: its fields are read-only. Use Amend to create a draft."
-                        : "This document is cancelled: its fields are read-only. Use Amend to create a draft."}
+                        ? t("components.form.status.submitted_readonly")
+                        : t("components.form.status.cancelled_readonly")}
                     </span>
                   </div>
                 </Show>
@@ -1044,7 +1147,7 @@ export default function FormPage() {
                             <Index each={current().tabs}>
                               {(tab) => (
                                 <TabsTrigger value={tab()[0]}>
-                                  {tab()[1] === "" ? "General" : tab()[1]}
+                                  {tab()[1] === "" ? t("components.form.general") : tab()[1]}
                                 </TabsTrigger>
                               )}
                             </Index>
@@ -1058,7 +1161,11 @@ export default function FormPage() {
                             return (
                               <section
                                 class="min-w-0 border-b py-4 last:border-b-0"
-                                aria-label={section().heading === "" ? "General" : section().heading}
+                                aria-label={
+                                  section().heading === ""
+                                    ? t("components.form.general")
+                                    : section().heading
+                                }
                               >
                                 <Show when={section().heading !== ""}>
                                   <h3 class="mb-3 break-words text-sm font-semibold">
@@ -1102,9 +1209,9 @@ export default function FormPage() {
 
                         <Show when={projected().length === 0}>
                           <Empty role="status">
-                            <EmptyTitle>No fields on this tab</EmptyTitle>
+                            <EmptyTitle>{t("components.form.no_fields.title")}</EmptyTitle>
                             <EmptyDescription>
-                              The DocType's metadata declares no visible field for this tab.
+                              {t("components.form.no_fields.body")}
                             </EmptyDescription>
                           </Empty>
                         </Show>
@@ -1133,6 +1240,7 @@ export default function FormPage() {
                       view={current()}
                       open={sidebarOpen()}
                       doc={doc()}
+                      meta={metaState()}
                       titleField={titleField()}
                       tagsValue={tagsValue()}
                       tagsReadOnly={tagsReadOnly()}
@@ -1144,6 +1252,7 @@ export default function FormPage() {
                       onClose={() => setSidebarOpen(false)}
                       onPrint={() => void doPrint()}
                       onSetField={(fieldname, text) => sendText(fieldname, text)}
+                      onReload={() => void hooks.reload()}
                     />
                   </div>
                 </div>
@@ -1171,6 +1280,17 @@ export default function FormPage() {
       />
       <LeaveDialog open={leaveOpen()} onStay={stay} onLeave={confirmLeave} />
       <ShortcutsDialog open={shortcutsOpen()} onClose={() => setShortcutsOpen(false)} />
+      <JumpToFieldDialog
+        open={jumpOpen()}
+        fields={view()?.fields ?? []}
+        onClose={() => setJumpOpen(false)}
+      />
+      <LinkedDocumentsDialog
+        open={linksOpen()}
+        module={moduleName()}
+        linked={linkedDocuments()}
+        onClose={() => setLinksOpen(false)}
+      />
     </section>
   );
 }
@@ -1181,13 +1301,13 @@ function FormSkeleton(props: { failure: string | null; missing: WasmFailure | nu
   return (
     <Show
       when={props.failure === null && props.missing === null}
-      fallback={<span class="sr-only">The form could not be loaded.</span>}
+      fallback={<span class="sr-only">{t("views.form.load_error_title")}</span>}
     >
       <div class="flex flex-col gap-3" aria-busy="true" aria-live="polite">
         <h1 id="form-title" class="sr-only">
-          Loading the form…
+          {t("views.common.loading")}
         </h1>
-        <span class="sr-only">Loading the form…</span>
+        <span class="sr-only">{t("views.common.loading")}</span>
         <Skeleton class="h-14 w-full" />
         <Skeleton class="h-9 w-2/3" />
         <Skeleton class="h-40 w-full" />

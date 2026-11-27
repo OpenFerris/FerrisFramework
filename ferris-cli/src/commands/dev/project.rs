@@ -41,15 +41,56 @@ pub(crate) fn build_app_wasm(project_dir: &Path, package_name: &str, quiet: bool
 /// rather than the package, so `my-app` lands in `my_app.wasm`. Both spellings
 /// used to live in two identical functions here, one of which forgot the dash
 /// rule: that is how `ferris build` came to look for `my-app.wasm` and fail.
+///
+/// The target directory is **not** assumed to be `<project>/target`: Cargo
+/// honours `CARGO_TARGET_DIR`, which is how a bench shares one build cache
+/// across apps (and how CI points at a mounted volume). See [`target_dir`].
 pub(crate) fn app_core_wasm_path(project_dir: &Path, package_name: &str, profile: &str) -> PathBuf {
+    app_core_wasm_path_in(&target_dir(project_dir), package_name, profile)
+}
+
+/// The directory Cargo used for this project's build artifacts.
+///
+/// `CARGO_TARGET_DIR` wins, absolute as given and relative to the project (the
+/// directory Cargo is invoked from). Without it, Cargo's default is
+/// `<project>/target`.
+pub(crate) fn target_dir(project_dir: &Path) -> PathBuf {
+    target_dir_from(project_dir, std::env::var_os("CARGO_TARGET_DIR"))
+}
+
+/// [`target_dir`] with the environment value supplied, so tests never mutate
+/// the process-wide environment.
+pub(super) fn target_dir_from(
+    project_dir: &Path,
+    cargo_target_dir: Option<std::ffi::OsString>,
+) -> PathBuf {
+    let Some(raw) = cargo_target_dir.filter(|value| !value.is_empty()) else {
+        return project_dir.join("target");
+    };
+    let path = PathBuf::from(raw);
+    if path.is_absolute() {
+        path
+    } else {
+        // `cargo build` runs with `current_dir(project_dir)`, so a relative
+        // `CARGO_TARGET_DIR` is relative to the app, not to the shell that
+        // launched `ferris dev`.
+        project_dir.join(path)
+    }
+}
+
+/// [`app_core_wasm_path`] over an explicit target directory.
+pub(super) fn app_core_wasm_path_in(
+    target_dir: &Path,
+    package_name: &str,
+    profile: &str,
+) -> PathBuf {
     let crate_name = package_name.replace('-', "_");
     let out_dir = match profile {
         // `cargo build --profile dev` (and `--profile test`) write to `debug`.
         "dev" | "test" => "debug",
         other => other,
     };
-    project_dir
-        .join("target")
+    target_dir
         .join("wasm32-wasip2")
         .join(out_dir)
         .join(format!("{crate_name}.wasm"))

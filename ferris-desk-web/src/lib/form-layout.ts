@@ -386,7 +386,10 @@ export function encodeNameList(names: readonly string[]): string {
 
 export interface ParsedRows {
   rows: JsonValue[];
-  /** `null` when the value is a table (including empty); the message otherwise. */
+  /**
+   * `null` when the value is a table (including empty); otherwise the catalogue
+   * key of the diagnostic, translated by the renderer like a `MessageKey`.
+   */
   error: string | null;
 }
 
@@ -410,7 +413,7 @@ export function parseChildRows(raw: string): ParsedRows {
   } catch {
     // Fall through to the error below.
   }
-  return { rows: [], error: "This table's stored value is not a row array." };
+  return { rows: [], error: "components.form.child_table.parse_error" };
 }
 
 export interface ChildColumn {

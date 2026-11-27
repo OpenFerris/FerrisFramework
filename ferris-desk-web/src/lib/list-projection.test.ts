@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import type { ListView } from "@/types/bridge";
-import { DEFAULT_PAGE_SIZE, listProjection, readMessageKey } from "./list-projection";
+import type { BulkProgress, ListView } from "@/types/bridge";
+import {
+  DEFAULT_PAGE_SIZE,
+  listProjection,
+  readBulkProgress,
+  readMessageKey,
+} from "./list-projection";
 
 /** A view as the current generated binding declares it. */
 function view(over: Partial<ListView> = {}): ListView {
@@ -25,13 +30,23 @@ function view(over: Partial<ListView> = {}): ListView {
     bulk_running: false,
     bulk_failure: null,
     ...over,
-  };
+    // `bulk_progress` lands in the binding additively: casting through `unknown`
+    // keeps this fixture valid before and after ts-rs regenerates `ListView`.
+  } as unknown as ListView;
 }
 
 describe("listProjection", () => {
   it("reads the core projection", () => {
-    const projected = listProjection(
-      view({
+    const progress: BulkProgress = {
+      done: 2,
+      total: 5,
+      failed: [["a", "forbidden"]],
+      running: true,
+      fatal: null,
+      batch: ["a", "b", "c", "d", "e"],
+    };
+    const projected = listProjection({
+      ...view({
         selected: ["a", "b"],
         page_size: 50,
         only_liked: true,
@@ -43,10 +58,12 @@ describe("listProjection", () => {
           ],
         },
       }),
-    );
+      bulk_progress: progress,
+    } as unknown as ListView);
     expect(projected.pageSize).toBe(50);
     expect(projected.selected).toEqual(["a", "b"]);
     expect(projected.onlyLiked).toBe(true);
+    expect(projected.bulkProgress).toEqual(progress);
     expect(projected.bulkFailure?.key).toBe("views.list.bulk_partial");
     expect(projected.bulkFailure?.args).toEqual([
       ["failed", "1"],
@@ -60,11 +77,13 @@ describe("listProjection", () => {
     delete stale.selected;
     delete stale.only_liked;
     delete stale.bulk_failure;
+    delete stale.bulk_progress;
     const projected = listProjection(stale as unknown as ListView);
     expect(projected.pageSize).toBe(DEFAULT_PAGE_SIZE);
     expect(projected.selected).toEqual([]);
     expect(projected.onlyLiked).toBe(false);
     expect(projected.bulkFailure).toBeNull();
+    expect(projected.bulkProgress).toBeNull();
   });
 
   it("does not trust a non-numeric page size", () => {
@@ -83,6 +102,40 @@ describe("listProjection", () => {
   it("treats a malformed bulk failure as absent", () => {
     const stale = { ...view(), bulk_failure: { args: [] } } as unknown as ListView;
     expect(listProjection(stale).bulkFailure).toBeNull();
+  });
+});
+
+describe("readBulkProgress", () => {
+  it("reads the core's done/total and the failed names", () => {
+    expect(
+      readBulkProgress({
+        done: 3,
+        total: 7,
+        failed: [["TASK-1", "not permitted"]],
+        running: true,
+        fatal: null,
+        batch: ["TASK-1"],
+      }),
+    ).toEqual({
+      done: 3,
+      total: 7,
+      failed: [["TASK-1", "not permitted"]],
+      running: true,
+      fatal: null,
+      batch: ["TASK-1"],
+    });
+  });
+
+  it("does not trust a malformed progress object", () => {
+    expect(readBulkProgress({ done: "3", total: -1, failed: [["a", 2], ["b", "x"]] })).toEqual({
+      done: 0,
+      total: 0,
+      failed: [["b", "x"]],
+      running: false,
+      fatal: null,
+      batch: [],
+    });
+    expect(readBulkProgress(null)).toBeNull();
   });
 });
 

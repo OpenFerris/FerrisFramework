@@ -44,6 +44,21 @@ const SHAPES = {
   file: ["M6 3h8l4 4v14H6z", "M14 3v4h4", "M9 12h6", "M9 16h6"],
   external: ["M14 4h6v6", "M20 4 11 13", "M20 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h5"],
   copy: ["M9 9h11v11H9z", "M5 15H4V4h11v1"],
+  pencil: ["M12 20h9", "M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4z"],
+  settings: [
+    "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z",
+    "M12 2v3",
+    "M12 19v3",
+    "M2 12h3",
+    "M19 12h3",
+    "m4.9 4.9 2.1 2.1",
+    "m17 17 2.1 2.1",
+    "m19.1 4.9-2.1 2.1",
+    "m7 17-2.1 2.1",
+  ],
+  rotate: ["M3 12a9 9 0 1 0 3-6.7", "M3 4v5h5"],
+  maximize: ["M8 3H3v5", "M16 3h5v5", "M21 16v5h-5", "M3 16v5h5"],
+  minimize: ["M8 3v5H3", "M16 3v5h5", "M21 16h-5v5", "M3 16h5v5"],
 } as const;
 
 export type ListIconName = keyof typeof SHAPES;

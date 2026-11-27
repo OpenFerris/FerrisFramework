@@ -211,3 +211,65 @@ fn an_empty_page_has_nothing_to_bulk_delete() {
     assert!(effects.is_empty());
     assert!(!state.bulk.running);
 }
+
+/// The banner needs progress, not only the final report: `done`/`total` while
+/// the loop runs, the failures when it stops, and the fatal stop it must not
+/// confuse with a document that failed.
+#[test]
+fn the_view_projects_the_whole_bulk_progress() {
+    let mut state = initialised();
+    loaded(&mut state, &["TASK-1", "TASK-2"], 2);
+    let idle = state.view().bulk_progress;
+    assert!(!idle.running);
+    assert_eq!(idle.total, 0);
+    assert!(idle.failed.is_empty());
+    assert!(idle.fatal.is_none());
+
+    reduce(&mut state, ListCommand::SelectAllVisible(true));
+    reduce(&mut state, ListCommand::StartBulk);
+    reduce(&mut state, ListCommand::ConfirmBulk);
+    let running = state.view().bulk_progress;
+    assert!(running.running);
+    assert_eq!(running.total, 2);
+    assert_eq!(running.done, 0);
+    assert_eq!(
+        running.batch,
+        vec!["TASK-1".to_string(), "TASK-2".to_string()],
+        "the batch travels with the progress the adapter reads"
+    );
+
+    reduce(&mut state, ListCommand::BulkProgressed { done: 1 });
+    let halfway = state.view().bulk_progress;
+    assert!(halfway.running);
+    assert_eq!(halfway.done, 1, "the banner can say `Deleting 1 of 2…`");
+    assert_eq!(halfway.total, 2);
+
+    reduce(
+        &mut state,
+        ListCommand::BulkFinished {
+            failed: vec![("TASK-2".to_string(), "Locked".to_string())],
+        },
+    );
+    let finished = state.view().bulk_progress;
+    assert!(!finished.running);
+    assert_eq!(finished.done, finished.total);
+    assert_eq!(
+        finished.failed,
+        vec![("TASK-2".to_string(), "Locked".to_string())]
+    );
+
+    // A fatal stop is projected as itself, not as a failed document.
+    reduce(&mut state, ListCommand::StartBulk);
+    reduce(&mut state, ListCommand::ConfirmBulk);
+    reduce(
+        &mut state,
+        ListCommand::BulkFailed {
+            message: "no runtime".to_string(),
+        },
+    );
+    let fatal = state.view().bulk_progress;
+    assert!(!fatal.running);
+    assert_eq!(fatal.fatal.as_deref(), Some("no runtime"));
+    assert_eq!(fatal.done, 0);
+    assert!(fatal.failed.is_empty(), "no document was attempted");
+}

@@ -12,11 +12,17 @@
  * signal, so the shell owns one `NotificationFeed` and can dedupe an arrival
  * that the REST snapshot already carried. The merges themselves are pure and
  * are what `applyNotification`/`dismissFromFeed` expose.
+ *
+ * The panel's events tab is the third feed here (`GET /api/events`). It has no
+ * unread state and no stream: it is a read-only list fetch, refreshed whenever
+ * the panel opens.
  */
 
 import {
+  parseEventFeed,
   parseNotificationFeed,
   parseNotificationSettings,
+  type DeskEvent,
   type NotificationSettings,
   type Notification,
   type NotificationFeed,
@@ -49,6 +55,20 @@ export async function fetchNotificationSettings(): Promise<NotificationSettings 
     return null;
   }
   return parseNotificationSettings(outcome.body);
+}
+
+/**
+ * `GET /api/events`: the upcoming-events tab.
+ *
+ * `null` when the request failed, so the panel can say so instead of painting
+ * an empty calendar that reads as "nothing scheduled".
+ */
+export async function fetchEvents(): Promise<DeskEvent[] | null> {
+  const outcome = await apiRequest({ method: "GET", path: "/api/events", body: null });
+  if (!outcome.ok || !isSuccess(outcome.status)) {
+    return null;
+  }
+  return parseEventFeed(outcome.body).items;
 }
 
 /**
@@ -202,6 +222,23 @@ export function formatAge(rfc3339: string, nowLabel: string): string {
     return `${Math.floor(seconds / 3600)}h`;
   }
   return `${Math.floor(seconds / 86400)}d`;
+}
+
+/**
+ * An event's date and time, `dd/mm/yyyy · HH:MM` in UTC.
+ *
+ * Numeric and locale-neutral on purpose: `Intl` would render a month name in
+ * the browser's locale, and `desk/notifications_panel.rs::format_starts` uses
+ * the same fixed shape in UTC so both Desks print the same string.
+ */
+export function formatEventStart(rfc3339: string): string {
+  const parsed = Date.parse(rfc3339);
+  if (Number.isNaN(parsed)) {
+    return "";
+  }
+  const date = new Date(parsed);
+  const pad = (value: number): string => String(value).padStart(2, "0");
+  return `${pad(date.getUTCDate())}/${pad(date.getUTCMonth() + 1)}/${date.getUTCFullYear()} · ${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}`;
 }
 
 export interface NotificationStreamHandlers {

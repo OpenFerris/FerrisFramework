@@ -17,6 +17,7 @@
 import { createEffect, createMemo, For, Index, on, Show } from "solid-js";
 
 import { Button } from "@/components/ui/button";
+import { t } from "@/app/text";
 import { Checkbox, Input, Select } from "@/components/ui/input";
 import {
   childCellBool,
@@ -42,7 +43,7 @@ export interface ChildTableProps {
   /** The child DocType's `DynMeta`, once the page fetched it. */
   childMeta: unknown;
   /** Ask the page to load `/api/doctype/meta/<doctype>` (cached there). */
-  onNeedMeta: (doctype: string) => void;
+  onNeedMeta: (fieldname: string, doctype: string) => void;
   onCommand: (command: FormCommand) => void;
 }
 
@@ -62,7 +63,7 @@ export function ChildTable(props: ChildTableProps) {
   createEffect(
     on(childDoctype, (doctype) => {
       if (doctype !== "" && props.childMeta === null) {
-        props.onNeedMeta(doctype);
+        props.onNeedMeta(props.field.fieldname, doctype);
       }
     }),
   );
@@ -111,7 +112,7 @@ export function ChildTable(props: ChildTableProps) {
         </div>
         <Show when={!props.readOnly}>
           <Button variant="outline" size="sm" onClick={addRow}>
-            Add row
+            {t("components.form.child_table.add_row")}
           </Button>
         </Show>
       </div>
@@ -130,7 +131,7 @@ export function ChildTable(props: ChildTableProps) {
             class="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
             role="alert"
           >
-            {message()}
+            {t(message())}
           </p>
         )}
       </Show>
@@ -139,7 +140,7 @@ export function ChildTable(props: ChildTableProps) {
         <div class="overflow-x-auto rounded-lg border border-border">
           <table class="w-full text-sm">
             <caption class="sr-only">
-              {title()} rows
+              {t("components.form.child_table.caption", [["label", title()]])}
             </caption>
             <thead class="bg-muted/40">
               <tr>
@@ -160,7 +161,7 @@ export function ChildTable(props: ChildTableProps) {
                 </For>
                 <Show when={!props.readOnly}>
                   <th scope="col" class="w-24 px-2 py-2">
-                    <span class="sr-only">Row actions</span>
+                    <span class="sr-only">{t("components.form.child_table.actions")}</span>
                   </th>
                 </Show>
               </tr>
@@ -189,7 +190,9 @@ export function ChildTable(props: ChildTableProps) {
                             <Button
                               variant="ghost"
                               size="icon-xs"
-                              aria-label={`Move row ${index + 1} up`}
+                              aria-label={t("components.form.child_table.move_row_up", [
+                                ["row", String(index + 1)],
+                              ])}
                               disabled={index === 0}
                               onClick={() => moveRow(index, index - 1)}
                             >
@@ -198,7 +201,9 @@ export function ChildTable(props: ChildTableProps) {
                             <Button
                               variant="ghost"
                               size="icon-xs"
-                              aria-label={`Move row ${index + 1} down`}
+                              aria-label={t("components.form.child_table.move_row_down", [
+                                ["row", String(index + 1)],
+                              ])}
                               disabled={index === rows().length - 1}
                               onClick={() => moveRow(index, index + 1)}
                             >
@@ -207,7 +212,9 @@ export function ChildTable(props: ChildTableProps) {
                             <Button
                               variant="ghost"
                               size="icon-xs"
-                              aria-label={`Remove row ${index + 1}`}
+                              aria-label={t("components.form.child_table.remove_row_at", [
+                                ["row", String(index + 1)],
+                              ])}
                               onClick={() => removeRow(index)}
                             >
                               <span aria-hidden="true">×</span>
@@ -224,14 +231,12 @@ export function ChildTable(props: ChildTableProps) {
         </div>
         <Show when={props.childMeta === null && columns().length > 0}>
           <p class="text-xs text-muted-foreground">
-            Columns are derived from the stored rows: the child DocType metadata is not part of
-            the form contract yet.
+            {t("components.form.child_table.columns_derived")}
           </p>
         </Show>
         <Show when={props.childMeta === null && columns().length === 0}>
           <p class="text-xs text-muted-foreground">
-            The child DocType metadata has not arrived, so this empty table has no columns to
-            show yet.
+            {t("components.form.child_table.no_columns_yet")}
           </p>
         </Show>
       </Show>
@@ -248,10 +253,14 @@ function EmptyRows(props: { colSpan: number; required: boolean }) {
       >
         {props.required ? (
           <span class="text-destructive">
-            This table is required: add at least one row.
+            {t("components.form.validation.table_rows")}
           </span>
         ) : (
-          <>No rows. {props.colSpan > 0 ? "Add one with “Add row”." : ""}</>
+          <>
+            {props.colSpan > 0
+              ? t("components.form.child_table.empty_hint")
+              : t("components.form.child_table.empty")}
+          </>
         )}
       </td>
     </tr>

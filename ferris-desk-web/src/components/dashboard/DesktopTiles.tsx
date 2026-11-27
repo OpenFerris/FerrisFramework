@@ -167,8 +167,8 @@ function WorkspaceTile(props: {
       <Show when={props.editing()}>
         <div class="mt-1 flex w-full flex-col items-center gap-1">
           <div class="flex items-center gap-0.5">
-            <TileButton action="move-left" icon={props.icon.id} glyph="←" label="Move earlier" />
-            <TileButton action="move-right" icon={props.icon.id} glyph="→" label="Move later" />
+            <TileButton action="move-left" icon={props.icon.id} glyph="←" label={t("desk.desktop.move_earlier")} />
+            <TileButton action="move-right" icon={props.icon.id} glyph="→" label={t("desk.desktop.move_later")} />
             <TileButton
               action={hidden() ? "unhide" : "hide"}
               icon={props.icon.id}

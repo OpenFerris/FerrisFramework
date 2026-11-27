@@ -99,6 +99,7 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: node scripts/parity-audit.mjs
+      - run: node scripts/i18n-audit.mjs
 
   wasm:
     name: Wasm (reference Leptos Desk)

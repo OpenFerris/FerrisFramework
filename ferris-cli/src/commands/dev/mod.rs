@@ -10,7 +10,7 @@ mod watch;
 
 pub use run::run;
 
-pub(crate) use project::{app_core_wasm_path, build_app_wasm, check_ferris_project};
+pub(crate) use project::{app_core_wasm_path, build_app_wasm, check_ferris_project, target_dir};
 pub(crate) use watch::{start_watcher, watch_and_reload};
 
 use crate::config::CliConfig;

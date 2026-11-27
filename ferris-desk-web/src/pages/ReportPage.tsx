@@ -28,11 +28,11 @@ import { ReportTable } from "@/components/collections/report/ReportTable";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { tOr } from "@/app/text";
+import { t, tOr } from "@/app/text";
 import { apiGet, apiRequest, errorText, pushToast } from "@/lib/effects";
+import { buildCsv, csvFilename } from "@/lib/list-export";
 import {
   STATUS_RANKS,
-  exportPath,
   filtersJson,
   isSubmittable,
   mergeStatusCounts,
@@ -68,7 +68,7 @@ async function fetchMeta(doctype: string): Promise<unknown> {
     throw new Error(outcome.message);
   }
   if (outcome.status < 200 || outcome.status >= 300) {
-    throw new Error(errorText(outcome, `Could not load the metadata of ${doctype}`));
+    throw new Error(errorText(outcome, t("views.common.metadata_failed", [["doctype", doctype]])));
   }
   return outcome.body;
 }
@@ -95,10 +95,10 @@ async function fetchList(
     throw new Error(outcome.message);
   }
   if (outcome.status < 200 || outcome.status >= 300) {
-    throw new Error(errorText(outcome, "Could not load the report rows"));
+    throw new Error(errorText(outcome, t("views.report.load_failed")));
   }
   if (!isListBody(outcome.body)) {
-    throw new Error("The list response is not a list envelope.");
+    throw new Error(t("views.common.invalid_list_body"));
   }
   return outcome.body;
 }
@@ -162,7 +162,7 @@ export default function ReportPage() {
     const stale = () => disposed || token !== loadToken;
     const type = doctype();
     if (type === "") {
-      setFailure("The route does not name a DocType.");
+      setFailure(t("views.common.route_no_doctype"));
       setLoading(false);
       return;
     }
@@ -247,7 +247,7 @@ export default function ReportPage() {
 
   const columns = createMemo<ReportColumn[]>(() => reportColumns(meta()));
 
-  const exportCsv = async () => {
+  const exportCsv = () => {
     if (exporting) {
       return;
     }
@@ -257,20 +257,24 @@ export default function ReportPage() {
     }
     exporting = true;
     try {
-      const outcome = await apiRequest({ method: "GET", path: exportPath(type), body: null });
-      if (!outcome.ok) {
-        pushToast("error", outcome.message);
+      // The reference exports the loaded page (`report_view.rs:212`), not the
+      // whole DocType: the columns and the rows on screen are the CSV.
+      const cols = columns().map((column) => ({
+        ...column,
+        width: null,
+        sortable: false,
+        options: null,
+      }));
+      const records = rows().filter(
+        (row): row is Record<string, JsonValue> =>
+          row !== null && typeof row === "object" && !Array.isArray(row),
+      );
+      const csv = buildCsv(cols, records);
+      if (csv === "") {
+        pushToast("error", tOr("views.report.export_empty", "There is nothing to export."));
         return;
       }
-      if (outcome.status < 200 || outcome.status >= 300) {
-        pushToast("error", errorText(outcome, "Could not export the DocType"));
-        return;
-      }
-      if (typeof outcome.body !== "string") {
-        pushToast("error", "The export response is not CSV.");
-        return;
-      }
-      saveText(`${type}.csv`, "text/csv;charset=utf-8", outcome.body);
+      saveText(csvFilename(type), "text/csv;charset=utf-8", csv);
     } finally {
       exporting = false;
     }

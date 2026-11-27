@@ -13,3 +13,10 @@ declare module "leaflet" {
   const leaflet: Record<string, unknown>;
   export default leaflet;
 }
+
+/**
+ * `leaflet-draw` is a UMD plugin that attaches to a global `L`; the loader in
+ * `lib/form-vendors.ts` installs Leaflet there before importing it. Nothing in
+ * the app imports the plugin directly.
+ */
+declare module "leaflet-draw";

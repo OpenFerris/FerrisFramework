@@ -7,12 +7,22 @@
  * `desktop` notification preference) and the same user menu with profile,
  * settings, theme, language and sign-out. The sidebar offers the search and
  * bell again as quick actions, exactly like the rail does.
+ *
+ * A route can replace the middle and the right of the bar through the registry
+ * in `components/form/form-bar.tsx`. It paints the Desk's own order —
+ * breadcrumbs → status → secondary icons → view switcher → primary action →
+ * "⋯" menu — so the list and the form share one bar and no page grows a second
+ * toolbar.
  */
 
-import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
-import { A, useLocation } from "@solidjs/router";
+import { For, Show } from "solid-js";
+import { A, useLocation, useNavigate } from "@solidjs/router";
 
-import { useFormBar, type FormBarMenuItem } from "@/components/form/form-bar";
+import {
+  useFormBar,
+  type FormBarMenuItem,
+  type FormBarSwitcher,
+} from "@/components/form/form-bar";
 import { ListIcon } from "@/components/list/icons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -23,14 +33,18 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown";
-import { Select } from "@/components/ui/input";
 
-import { useSession } from "./session";
 import type { Crumb } from "./crumbs";
 import { Icon } from "./icons";
 import { st } from "./text";
 import type { SiteSettings, WebUser } from "./types";
-import { safeHref, userFormRoute, type Workspace } from "@/lib/modules";
+import { UserMenu } from "./user-menu";
+import { safeHref, type Workspace } from "@/lib/modules";
+
+// The account menu and its language picker live beside the shell chrome; the
+// sidebar imports them from this module.
+export { LanguagePicker, UserMenu } from "./user-menu";
+export type { UserMenuProps } from "./user-menu";
 
 export interface TopBarProps {
   user: WebUser | null;
@@ -48,12 +62,24 @@ export interface TopBarProps {
 
 export function TopBar(props: TopBarProps) {
   const location = useLocation();
+  const navigate = useNavigate();
   const formBar = useFormBar();
   // `null` everywhere except while a document form is mounted. The form route
   // has one bar: the form's breadcrumbs/status/actions replace the global
   // search and the personal shortcuts, exactly as the Leptos shared top bar
   // does (the search palette and the user menu stay in the rail).
   const form = () => formBar?.state() ?? null;
+  /** The dashboard-style full-screen mode (`TopBarChromeSpec`). */
+  const fullscreen = () => form()?.chrome?.fullscreen === true;
+  /** Actions the route keeps on screen while full-screen is active. */
+  const visibleActions = () =>
+    fullscreen()
+      ? (form()?.actions ?? []).filter((action) => action.keepInFullscreen === true)
+      : (form()?.actions ?? []);
+  const visibleButtons = () =>
+    fullscreen()
+      ? (form()?.buttons ?? []).filter((button) => button.keepInFullscreen === true)
+      : (form()?.buttons ?? []);
   const isDeskHome = () => location.pathname.replace(/\/+$/, "") === "/desk";
   const notificationLabel = () =>
     props.unread > 0
@@ -103,6 +129,16 @@ export function TopBar(props: TopBarProps) {
     <header class="ferris-topbar sticky top-0 z-30 border-b border-topbar-border bg-topbar text-topbar-foreground">
       <div class="grid h-12 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 px-3">
         <div class="flex min-w-0 max-w-[45vw] items-center gap-1 md:max-w-none">
+          <Show
+            when={!fullscreen()}
+            fallback={
+              <Show when={form()?.chrome?.title ?? null}>
+                {(title) => (
+                  <span class="min-w-0 truncate text-sm font-semibold">{title()}</span>
+                )}
+              </Show>
+            }
+          >
           <Show when={props.drawerAvailable}>
             <button
               type="button"
@@ -187,6 +223,13 @@ export function TopBar(props: TopBarProps) {
               </For>
             </nav>
           </Show>
+          <Show when={form()?.title ?? null}>
+            {(title) => (
+              <span class="hidden min-w-0 truncate text-sm font-semibold md:inline">
+                {title()}
+              </span>
+            )}
+          </Show>
           <Show when={form()}>
             {(state) => (
               <span
@@ -204,10 +247,11 @@ export function TopBar(props: TopBarProps) {
               </span>
             )}
           </Show>
+          </Show>
         </div>
 
         <div class="flex min-w-0 justify-center px-1">
-          <Show when={form() === null}>
+          <Show when={form() === null && !fullscreen()}>
             <button
               type="button"
               class="flex h-9 w-full max-w-md items-center gap-2 rounded-md border border-input bg-background px-3 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 max-md:h-10"
@@ -229,6 +273,7 @@ export function TopBar(props: TopBarProps) {
           when={form()}
           fallback={
             <div class="flex items-center gap-1">
+              <Show when={!fullscreen()}>
               <Show when={helpLink() !== null}>
                 <a
                   class="inline-flex size-9 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
@@ -268,27 +313,93 @@ export function TopBar(props: TopBarProps) {
                   onOpenTheme={props.onOpenTheme}
                 />
               </Show>
+              </Show>
             </div>
           }
         >
           {(state) => (
             <div class="flex min-w-0 items-center gap-1.5">
-              {/* The route's own icon actions (a list's reload/export), in the
-                  place the Desk paints them: between the breadcrumbs and the
-                  primary action, never a second toolbar inside the page. */}
-              <For each={state().actions ?? []}>
+              {/* The route's own icon actions (a list's reload), in the place
+                  the Desk paints them: between the breadcrumbs and the primary
+                  action, never a second toolbar inside the page. An action with
+                  a menu (the export) opens a dropdown from the same glyph. */}
+              <For each={visibleActions()}>
                 {(action) => (
-                  <Button
-                    variant="outline"
-                    size="icon-sm"
-                    aria-label={action.label}
-                    title={action.label}
-                    onClick={() => action.run()}
+                  <Show
+                    when={action.menu}
+                    fallback={
+                      <Button
+                        variant="outline"
+                        size="icon-sm"
+                        aria-label={action.label}
+                        title={action.label}
+                        onClick={() => action.run?.()}
+                      >
+                        <ListIcon name={action.icon} class="size-4" />
+                      </Button>
+                    }
                   >
-                    <ListIcon name={action.icon} class="size-4" />
+                    {(menu) => (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger
+                          class="size-8 shrink-0 px-0 max-md:h-10 max-md:w-10"
+                          aria-label={action.label}
+                          title={action.label}
+                        >
+                          <ListIcon name={action.icon} class="size-4" />
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                          <For each={menu()}>
+                            {(item) => (
+                              <DropdownMenuItem
+                                disabled={item.disabled}
+                                class={item.destructive ? "text-destructive" : undefined}
+                                onSelect={() => item.run()}
+                              >
+                                {item.label}
+                              </DropdownMenuItem>
+                            )}
+                          </For>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    )}
+                  </Show>
+                )}
+              </For>
+
+              {/* The dashboard's labelled actions (Save/Cancel/Add/…), in the
+                  reference order: buttons first, then the switcher and the
+                  primary. In full screen only a button marked for it survives. */}
+              <For each={visibleButtons()}>
+                {(button) => (
+                  <Button
+                    variant={button.variant ?? "outline"}
+                    size={button.iconOnly === true ? "icon-sm" : "sm"}
+                    disabled={button.disabled}
+                    title={button.title ?? button.label}
+                    aria-label={button.iconOnly === true ? button.label : undefined}
+                    onClick={() => button.run()}
+                  >
+                    <Show when={button.icon}>
+                      {(icon) => <ListIcon name={icon()} class="size-4" />}
+                    </Show>
+                    <Show when={button.iconOnly !== true}>{button.label}</Show>
                   </Button>
                 )}
               </For>
+
+              {/* Full screen keeps only the toggle (the board owns the
+                  screen), so the switcher, the primary action and the menu are
+                  not painted while the chrome flag is set. */}
+              <Show when={!fullscreen()}>
+              {/* The collection-mode switcher (`TopBarAction::view_switcher`):
+                  the trigger names the current mode, the menu moves to the
+                  others. Only published when the DocType offers a choice. */}
+              <Show when={state().switcher}>
+                {(switcher) => (
+                  <SwitcherMenu switcher={switcher()} onNavigate={navigate} />
+                )}
+              </Show>
 
               <Show when={state().primary}>
                 {(primary) => (
@@ -369,6 +480,7 @@ export function TopBar(props: TopBarProps) {
                   </DropdownMenuContent>
                 </DropdownMenu>
               </Show>
+              </Show>
             </div>
           )}
         </Show>
@@ -377,217 +489,38 @@ export function TopBar(props: TopBarProps) {
   );
 }
 
-export interface UserMenuProps {
-  user: WebUser;
-  workspaces: Workspace[];
-  /** Only the desk-home menu offers the theme dialog; the rail reaches it
-   * through the workspace dropdown, like the Leptos `UserMenu`. */
-  onOpenTheme?: () => void;
-  /** Where the menu opens; the sidebar footer opens upward/rightward. */
-  placement?: "down" | "up" | "right";
-  /** Draw the name and email beside the avatar (the expanded sidebar card). */
-  identity?: boolean;
-  /** The collapsed rail's square tile instead of the top bar's round avatar. */
-  rail?: boolean;
-}
-
-export function UserMenu(props: UserMenuProps) {
-  const session = useSession();
-  const [open, setOpen] = createSignal(false);
-  let wrapper: HTMLDivElement | undefined;
-
-  const close = (): void => {
-    setOpen(false);
-  };
-  const placement = (): "down" | "up" | "right" => props.placement ?? "down";
-  const menuClass = (): string => {
-    switch (placement()) {
-      case "up":
-        return "absolute bottom-full left-0 z-50 mb-2 w-64 rounded-lg border border-border bg-popover py-1 text-popover-foreground shadow-lg";
-      case "right":
-        return "absolute left-full top-1/2 z-50 ml-2 w-64 -translate-y-1/2 rounded-lg border border-border bg-popover py-1 text-popover-foreground shadow-lg";
-      default:
-        return "absolute right-0 top-full z-50 mt-1 w-64 rounded-lg border border-border bg-popover py-1 text-popover-foreground shadow-lg";
-    }
-  };
-
-  onMount(() => {
-    const onPointer = (event: PointerEvent): void => {
-      if (!open()) {
-        return;
-      }
-      const target = event.target;
-      if (target instanceof Node && wrapper?.contains(target) !== true) {
-        setOpen(false);
-      }
-    };
-    const onKey = (event: KeyboardEvent): void => {
-      if (open() && event.key === "Escape") {
-        setOpen(false);
-      }
-    };
-    document.addEventListener("pointerdown", onPointer);
-    document.addEventListener("keydown", onKey);
-    onCleanup(() => {
-      document.removeEventListener("pointerdown", onPointer);
-      document.removeEventListener("keydown", onKey);
-    });
-  });
-
-  const initial = (): string => {
-    const name = props.user.full_name.trim() !== "" ? props.user.full_name : props.user.email;
-    return name.trim().slice(0, 1).toUpperCase() || "U";
-  };
-
-  const profile = (): string => userFormRoute(props.workspaces, props.user);
-
-  return (
-    <div class="relative" ref={(element) => (wrapper = element)}>
-      <button
-        type="button"
-        class="flex items-center rounded-lg transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-        classList={{
-          "size-9 justify-center rounded-full":
-            props.identity !== true && props.rail !== true,
-          "mx-auto h-10 w-10 justify-center": props.rail === true,
-          "w-full gap-3 p-2 text-left": props.identity === true,
-        }}
-        title={props.user.full_name}
-        aria-label={st("desk.topbar.user_menu")}
-        aria-haspopup="menu"
-        aria-expanded={open() ? "true" : "false"}
-        onClick={() => setOpen((value) => !value)}
-      >
-        <span class="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">
-          {initial()}
-        </span>
-        <Show when={props.identity === true}>
-          <span class="min-w-0 flex-1">
-            <span class="block truncate text-sm font-medium">{props.user.full_name}</span>
-            <span class="block truncate text-xs text-muted-foreground">{props.user.email}</span>
-          </span>
-          <span aria-hidden="true" class="text-muted-foreground">
-            <Icon name="chevron-down" class="size-3.5" />
-          </span>
-        </Show>
-      </button>
-
-      <Show when={open()}>
-        <div role="menu" class={menuClass()}>
-
-          <div class="border-b border-border px-4 py-2">
-            <p class="truncate text-sm font-medium">{props.user.full_name}</p>
-            <p class="truncate text-xs text-muted-foreground">{props.user.email}</p>
-          </div>
-          <A
-            href={profile()}
-            role="menuitem"
-            class="block px-4 py-2 text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-            onClick={close}
-          >
-            {st("desk.user_menu.profile")}
-          </A>
-          <A
-            href="/settings"
-            role="menuitem"
-            class="block px-4 py-2 text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-            onClick={close}
-          >
-            {st("nav.settings")}
-          </A>
-          <Show when={props.onOpenTheme !== undefined}>
-            <button
-              type="button"
-              role="menuitem"
-              class="flex w-full items-center gap-2 px-4 py-2 text-left text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-              onClick={() => {
-                close();
-                props.onOpenTheme?.();
-              }}
-            >
-              <Icon name="palette" class="size-4" />
-              {st("desk.theme.change")}
-            </button>
-          </Show>
-          <LanguagePicker />
-          <div class="my-1 border-t border-border" />
-          <button
-            type="button"
-            role="menuitem"
-            class="flex w-full items-center gap-2 px-4 py-2 text-left text-sm text-destructive hover:bg-accent focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-            onClick={() => {
-              close();
-              void session.signOut();
-            }}
-          >
-            <Icon name="logout" class="size-4" />
-            {st("nav.logout")}
-          </button>
-        </div>
-      </Show>
-    </div>
-  );
-}
-
 /**
- * Per-account language picker.
+ * The switcher as a dropdown.
  *
- * The server stores the choice on the `User` row and applies it on the next
- * render, so the provider reloads the page after a successful `PUT
- * /api/auth/language` — the same behaviour as the Desk picker.
+ * The current mode is the trigger (not a menu item): `view_switcher` filters
+ * it out of the items, so choosing the mode already on screen is not offered.
  */
-export function LanguagePicker() {
-  const session = useSession();
-  const [error, setError] = createSignal<string | null>(null);
-  const options = (): string[] => {
-    const supported = session.locales()?.supported ?? [];
-    if (supported.length > 0) {
-      return supported;
-    }
-    const current = session.locale();
-    return current === "" ? [] : [current];
-  };
-  const current = (): string => session.user()?.language ?? session.locale();
+function SwitcherMenu(props: {
+  switcher: FormBarSwitcher;
+  onNavigate: (href: string) => void;
+}) {
+  const others = () =>
+    props.switcher.options.filter((option) => option.href !== props.switcher.current.href);
 
   return (
-    <div class="px-2 py-1.5">
-      <label class="mb-1 block text-xs font-medium text-muted-foreground" for="desk-language">
-        {st("desk.language.label")}
-      </label>
-      <Select
-        id="desk-language"
-        aria-label={st("desk.language.label")}
-        value={current()}
-        onChange={(event) => {
-          const next = event.currentTarget.value;
-          if (next === "" || next === current()) {
-            return;
-          }
-          setError(null);
-          void (async () => {
-            const message = await session.changeLocale(next);
-            if (message !== null) {
-              setError(message);
-            }
-          })();
-        }}
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        class="inline-flex h-8 items-center gap-1.5 rounded-md border border-input bg-background px-3 text-sm font-medium shadow-xs transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 max-md:h-10"
+        aria-label={props.switcher.label}
+        title={props.switcher.label}
       >
-        <For each={options()}>
-          {(code) => {
-            const key = `desk.language.${code}`;
-            const label = createMemo(() => {
-              const text = st(key);
-              return text === key ? code : text;
-            });
-            return <option value={code}>{label()}</option>;
-          }}
+        {props.switcher.current.label}
+        <Icon name="chevron-down" class="size-3.5" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <For each={others()}>
+          {(option) => (
+            <DropdownMenuItem onSelect={() => props.onNavigate(option.href)}>
+              {option.label}
+            </DropdownMenuItem>
+          )}
         </For>
-      </Select>
-      <Show when={error() !== null}>
-        <p class="mt-1 text-xs text-destructive" role="alert">
-          {error()}
-        </p>
-      </Show>
-    </div>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

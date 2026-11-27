@@ -88,7 +88,7 @@ export function NotMigrated(props: { view: string; note?: string; path?: string 
     <Empty class="my-2" data-name="SettingsNotMigrated" data-view={props.view}>
       <EmptyHeader>
         <EmptyTitle>{props.view}</EmptyTitle>
-        <EmptyDescription>Not migrated yet — see ADR 0003.</EmptyDescription>
+        <EmptyDescription>{tOr("views.common.not_migrated", "Not migrated yet — see ADR 0003.")}</EmptyDescription>
         <Show when={props.note !== undefined && props.note !== ""}>
           <EmptyDescription class="text-xs">{props.note}</EmptyDescription>
         </Show>

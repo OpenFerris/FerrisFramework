@@ -72,7 +72,7 @@ export interface FormFieldProps {
   /** The document the action-bearing widgets act on. */
   ctx: FormContext;
   childMeta: unknown;
-  onNeedMeta: (doctype: string) => void;
+  onNeedMeta: (fieldname: string, doctype: string) => void;
   onCommand: (command: FormCommand) => void;
   onText: (text: string) => void;
   onCheck: (checked: boolean) => void;
@@ -278,14 +278,14 @@ function FieldControl(props: ControlSwitchProps) {
       <Match when={props.type === "Rating"}>
         <RatingControl {...props} />
       </Match>
+      <Match when={props.field.fieldname === "tags"}>
+        <TagsControl {...props} />
+      </Match>
       <Match when={props.type === "Table MultiSelect"}>
         <MultiLinkControl {...props} />
       </Match>
       <Match when={props.type === "Link" || props.type === "Dynamic Link"}>
         <LinkControl {...props} />
-      </Match>
-      <Match when={props.field.fieldname === "tags"}>
-        <TagsControl {...props} />
       </Match>
       <Match
         when={

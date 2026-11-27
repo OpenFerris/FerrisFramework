@@ -137,6 +137,7 @@ const defined = new Set([...css.matchAll(/\.(ferris-[a-z0-9_-]+)/g)].map((match)
 // These are crate/package identifiers in imports and prose, not classes.
 const IDENTIFIERS = new Set([
   "ferris-web",
+  "ferris-web-ui",
   "ferris-core",
   "ferris-schema",
   "ferris-theme",

@@ -17,9 +17,26 @@
 import type { JsonValue } from "@/types/bridge";
 import type { ListColumn } from "@/types/bridge";
 
+import { tOr } from "@/app/text";
 import { displayValue } from "./list-meta";
 
 type Row = Record<string, JsonValue>;
+
+/**
+ * The text of one cell.
+ *
+ * A boolean is the only value the pure reader leaves to the caller: the
+ * catalogue, not a hardcoded `Sí`, decides the word (`Yes`/`No` in English,
+ * `Sí`/`No` in Spanish). The same rule the list paints applies to the export.
+ */
+function cellText(column: ListColumn, value: JsonValue | undefined): string {
+  if (column.fieldtype === "Check" && typeof value === "boolean") {
+    return value
+      ? tOr("components.list.filter.yes", "Yes")
+      : tOr("components.list.filter.no", "No");
+  }
+  return displayValue(column.fieldtype, value);
+}
 
 /** Append one quoted CSV field, with the spreadsheet formula guard. */
 function pushCsvField(out: string[], raw: string): void {
@@ -53,7 +70,7 @@ export function buildCsv(columns: readonly ListColumn[], rows: readonly Row[]): 
   for (const row of rows) {
     const cells: string[] = [];
     for (const column of columns) {
-      pushCsvField(cells, displayValue(column.fieldtype, row[column.fieldname]));
+      pushCsvField(cells, cellText(column, row[column.fieldname]));
     }
     lines.push(cells.join(","));
   }

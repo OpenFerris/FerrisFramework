@@ -128,6 +128,22 @@ pub enum Effect {
     Report { level: Level, message: String },
     /// Re-read the document/list from the server.
     Reload,
+    /// Read the open document's neighbours: the names that precede and follow
+    /// it in the list the user came from.
+    ///
+    /// The adapter turns this into
+    /// `GET /api/resource/{doctype}/{name}/neighbors` and feeds the answer back
+    /// as `FormCommand::NeighboursLoaded`. It is a dedicated effect rather than
+    /// an [`Effect::Request`] carrying [`Intent::Neighbours`], because the
+    /// endpoint's answer is a pair and not a document: routing it through the
+    /// document load would make the adapter guess which response it is holding.
+    Neighbours { doctype: String, name: String },
+    /// Read the open document's engagement counters (likes and comments).
+    ///
+    /// The adapter turns this into `POST /api/engagement/{doctype}` with
+    /// `{ "names": [name] }` and feeds the answer back as
+    /// `FormCommand::EngagementLoaded`.
+    Engagement { doctype: String, name: String },
 }
 
 /// Why a request is being made, so the adapter can route the response back.

@@ -19,6 +19,30 @@
 //!    the metadata and the loaded document; the `allow_*` flags only hide
 //!    affordances. The server remains the authority.
 //!
+//! # The reads around a document
+//!
+//! A stored document also has context the document body does not carry: the
+//! neighbours it has in the list the user came from, and its engagement
+//! counters. The form asks for both instead of letting the page do it:
+//! [`FormCommand::Loaded`] on a stored, non-new document returns
+//! [`Effect::Neighbours`] and then [`Effect::Engagement`] (after any load
+//! effect, so the order is "everything the document needs first"). The adapter
+//! resolves them as
+//!
+//! - `GET /api/resource/{doctype}/{name}/neighbors` →
+//!   [`FormCommand::NeighboursLoaded`]
+//! - `POST /api/engagement/{doctype}` with `{ "names": [name] }` →
+//!   [`FormCommand::EngagementLoaded`]
+//!
+//! A new document has no name to read against and asks for neither. A stored
+//! `Single` has engagement but no list, so it asks only for the second.
+//!
+//! Child-table metadata follows the opposite direction: the adapter fetches it
+//! (it is a second `/api/doctype/meta/{child}` read, not the form's own load)
+//! and reports it with [`FormCommand::ChildMetaLoaded`]; the state keeps it per
+//! `Table` field name and [`FormView::child_metas`] projects it. A document
+//! load clears the map, because the tables it described are gone.
+//!
 //! The field model, the layout derivation, [`validate`] and the payload builders
 //! live in the sibling submodules and are re-exported here.
 
@@ -31,6 +55,8 @@ pub use layout::{
     validate_field,
 };
 pub use payload::{build_payload, duplicate_payload, parse_name_list, strip_virtual_fields};
+
+use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -142,6 +168,11 @@ pub struct FormState {
     /// The raw document as the API returned it. The sidebar and the engagement
     /// panel read it; the editable values live in [`Self::fields`].
     pub doc: Value,
+    /// Metadata of each child `DocType`, keyed by the `Table` field name that
+    /// owns it. The adapter fills it with [`FormCommand::ChildMetaLoaded`]; the
+    /// grid reads it to know a child's columns instead of deriving them from
+    /// the rows.
+    pub child_metas: HashMap<String, Value>,
     pub docstatus: i64,
     /// The list neighbours of the open document; `None` until the adapter has
     /// loaded them.
@@ -239,6 +270,13 @@ pub enum FormCommand {
         liked: bool,
         like_count: u32,
     },
+    /// Metadata of one child `DocType` arrived, fetched by the adapter for the
+    /// `Table` field named `field`. Kept as raw JSON for the same reason
+    /// [`FormCommand::Loaded`]'s metadata is: `DynMeta` has no `TS` derive.
+    ChildMetaLoaded {
+        field: String,
+        meta: Value,
+    },
     /// Write one field's value.
     SetField {
         field: String,
@@ -324,8 +362,9 @@ pub struct FormActions {
 /// what the wasm boundary serialises. The flags are independent facets of the
 /// form, not a mode: a form can be dirty *and* saving *and* a new Single at
 /// once.
-#[allow(clippy::struct_excessive_bools)]
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+// `child_metas` are JSON: `serde_json::Value` carries floats and cannot be `Eq`.
+#[allow(clippy::struct_excessive_bools, clippy::derive_partial_eq_without_eq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct FormView {
     pub mode: FormMode,
@@ -342,6 +381,9 @@ pub struct FormView {
     pub liked: bool,
     /// How many users liked it.
     pub like_count: u32,
+    /// Metadata of each child `DocType`, keyed by the `Table` field name that
+    /// owns it. Empty until the adapter reports a child read.
+    pub child_metas: HashMap<String, Value>,
     pub fields: Vec<FieldState>,
     /// `(tab value, human label)`, empty tab value = "General".
     pub tabs: Vec<(String, String)>,
@@ -373,6 +415,7 @@ pub fn view(state: &FormState) -> FormView {
         neighbors: state.neighbours.clone(),
         liked: state.liked,
         like_count: state.like_count,
+        child_metas: state.child_metas.clone(),
         fields: state.fields.clone(),
         tabs,
         default_tab,
@@ -443,6 +486,15 @@ pub fn reduce(state: &mut FormState, command: FormCommand) -> Vec<Effect> {
         FormCommand::EngagementLoaded { liked, like_count } => {
             state.liked = liked;
             state.like_count = like_count;
+            Vec::new()
+        }
+        FormCommand::ChildMetaLoaded { field, meta } => {
+            // Stored even when the table field is not in `fields` yet: the
+            // adapter may have asked for it before the document landed, and
+            // dropping it would make the grid derive columns from rows again.
+            if !field.is_empty() {
+                state.child_metas.insert(field, meta);
+            }
             Vec::new()
         }
         FormCommand::SetField { field, value } => {
@@ -521,6 +573,9 @@ fn loaded(state: &mut FormState, meta: DynMeta, doc: Value, is_new: bool) -> Vec
     state.neighbours = None;
     state.liked = false;
     state.like_count = 0;
+    // The child tables are rebuilt below, so the metadata that described them
+    // is stale: the adapter asks again for whatever tables it still shows.
+    state.child_metas.clear();
     state.fields = build_fields(&meta, &doc, is_new);
     state.baseline = fingerprint(&state.fields);
     state.doc = doc;
@@ -534,7 +589,30 @@ fn loaded(state: &mut FormState, meta: DynMeta, doc: Value, is_new: bool) -> Vec
     state.last_write = None;
     apply_meta(state, &meta);
     state.meta = Some(meta);
-    Vec::new()
+    // The document has no load request of its own — the adapter already
+    // performed it — so these are the only effects, and they come last.
+    read_effects(state)
+}
+
+/// The context reads a loaded document still needs.
+///
+/// Emitted in a fixed order: neighbours first, then engagement. A new document
+/// has no name to read against and asks for neither. A stored `Single` has no
+/// list to be a neighbour in, so it asks only for engagement.
+fn read_effects(state: &FormState) -> Vec<Effect> {
+    if state.is_new || state.name.is_empty() || state.doctype.is_empty() {
+        return Vec::new();
+    }
+    let doctype = state.doctype.clone();
+    let name = state.name.clone();
+    let engagement = Effect::Engagement {
+        doctype: doctype.clone(),
+        name: name.clone(),
+    };
+    if state.is_single {
+        return vec![engagement];
+    }
+    vec![Effect::Neighbours { doctype, name }, engagement]
 }
 
 fn meta_loaded(state: &mut FormState, meta: DynMeta) -> Vec<Effect> {

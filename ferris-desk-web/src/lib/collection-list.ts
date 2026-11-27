@@ -18,6 +18,7 @@
 import type { ListFilter } from "@bindings/ListFilter";
 import type { SavedViewState } from "@bindings/SavedViewState";
 
+import { t } from "@/app/text";
 import { listCommand, type ListHooks } from "./effects";
 import { openList, type ListArtifact } from "./wasm";
 
@@ -82,7 +83,11 @@ export async function openCollection(
   if (!opened.ok) {
     return {
       ok: false,
-      message: `Could not open the ${options.viewId} view (${opened.error.code}): ${opened.error.message}`,
+      message: t("views.common.view_open_failed", [
+        ["view", options.viewId],
+        ["code", opened.error.code],
+        ["message", opened.error.message],
+      ]),
     };
   }
 

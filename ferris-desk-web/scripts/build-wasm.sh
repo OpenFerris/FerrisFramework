@@ -15,7 +15,7 @@ cd "$root"
 
 for feature in form list; do
     echo "==> ferris-desk-wasm ($feature)"
-    cargo build -p ferris-desk-wasm \
+    cargo build --locked -p ferris-desk-wasm \
         --target wasm32-unknown-unknown \
         --release \
         --no-default-features \

@@ -24,7 +24,6 @@ import {
   Show,
 } from "solid-js";
 
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Empty,
@@ -33,8 +32,8 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Icon } from "@/app/icons";
 import { t, tOr } from "@/app/text";
+import { useFormBar, type FormBarButton } from "@/components/form/form-bar";
 import {
   boardGap,
   boardStyle,
@@ -123,6 +122,10 @@ export function DashboardGrid(props: DashboardGridProps) {
   const [scope, setScope] = createSignal<"board" | "global">("board");
   const [history, setHistory] = createSignal<Snapshot[]>([]);
   const [refresh, setRefresh] = createSignal(0);
+  // Full screen is a mode of this visit, not part of the board's style
+  // (`views/dashboard/view.rs:152-158`): leaving the page drops it.
+  const [fullscreen, setFullscreen] = createSignal(false);
+  const bar = useFormBar();
 
   let loadToken = 0;
   let disposed = false;
@@ -401,77 +404,94 @@ export function DashboardGrid(props: DashboardGridProps) {
 
   const paletteGroups = createMemo(() => catalogByCategory(props.apps));
 
+  // The board publishes its title, badge and actions into the shared bar
+  // (`views/dashboard/view.rs:419-509`): one bar for the route, no in-page
+  // toolbar. Save/Cancel/Add/Configuration/Edit keep the reference order; the
+  // full-screen toggle is the only action that survives full screen.
+  createEffect(() => {
+    if (bar === null) {
+      return;
+    }
+    const buttons: FormBarButton[] = [];
+    if (editable()) {
+      if (editing()) {
+        buttons.push({
+          label: t("common.save"),
+          icon: "check",
+          variant: "default",
+          disabled: saving(),
+          run: () => void save(),
+        });
+        buttons.push({
+          label: t("common.cancel"),
+          icon: "x",
+          variant: "ghost",
+          run: cancelEdit,
+        });
+        buttons.push({
+          label: t("views.dashboard.add_widget"),
+          icon: "plus",
+          variant: "outline",
+          run: () => setPaletteOpen(true),
+        });
+        buttons.push({
+          label: t("views.dashboard.configuration"),
+          icon: "settings",
+          variant: "outline",
+          run: openSettings,
+        });
+        if (customized()) {
+          buttons.push({
+            label: t("views.dashboard.restore_app"),
+            icon: "rotate",
+            variant: "outline",
+            disabled: saving(),
+            run: () => void restore(),
+          });
+        }
+      } else {
+        buttons.push({
+          label: t("views.dashboard.edit"),
+          icon: "pencil",
+          variant: "outline",
+          run: startEdit,
+        });
+      }
+    }
+    const showTitle = effective().title_full_screen ?? true;
+    buttons.push({
+      label: fullscreen()
+        ? tOr("desk.header.exit_fullscreen", "Exit full screen")
+        : t("desk.header.fullscreen"),
+      icon: fullscreen() ? "minimize" : "maximize",
+      variant: "ghost",
+      iconOnly: true,
+      keepInFullscreen: true,
+      run: () => setFullscreen((on) => !on),
+    });
+
+    bar.publish({
+      status: customized()
+        ? { label: t("views.dashboard.customized_badge"), variant: "muted" }
+        : null,
+      title: title(),
+      saving: saving(),
+      primary: null,
+      groups: [],
+      buttons,
+      chrome: {
+        fullscreen: fullscreen(),
+        title: fullscreen() && showTitle ? title() : null,
+      },
+    });
+  });
+
+  onCleanup(() => {
+    bar?.publish(null);
+  });
+
   return (
-    <section class="flex h-full min-h-0 flex-col gap-3 p-4">
-      <header class="flex flex-wrap items-start justify-between gap-3">
-        <div class="min-w-0">
-          <h1 class="truncate text-2xl font-semibold tracking-tight text-foreground">
-            {title()}
-          </h1>
-          <p class="truncate text-xs text-muted-foreground">
-            <code>{props.owner}</code>
-            <Show when={props.dashboardId !== ""}>
-              <span> · {props.dashboardId}</span>
-            </Show>
-          </p>
-        </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <Show when={customized()}>
-            <Badge variant="muted" size="sm">
-              {t("views.dashboard.customized_badge")}
-            </Badge>
-          </Show>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => void load()}
-            disabled={loading() || editing()}
-          >
-            {t("views.common.reload")}
-          </Button>
-          <Show when={editable()}>
-            <Show
-              when={editing()}
-              fallback={
-                <Button variant="outline" size="sm" onClick={startEdit}>
-                  <span aria-hidden="true">✎</span>
-                  {t("views.dashboard.edit")}
-                </Button>
-              }
-            >
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={history().length === 0 || saving()}
-                onClick={undo}
-              >
-                {tOr("views.common.undo", "Undo")}
-              </Button>
-              <Button variant="outline" size="sm" onClick={() => setPaletteOpen(true)}>
-                <span aria-hidden="true">+</span>
-                {t("views.dashboard.add_widget")}
-              </Button>
-              <Button variant="outline" size="sm" onClick={openSettings}>
-                <Icon name="settings" class="size-4" />
-                {t("views.dashboard.configuration")}
-              </Button>
-              <Show when={customized()}>
-                <Button variant="outline" size="sm" onClick={() => void restore()} disabled={saving()}>
-                  <Icon name="x" class="size-4" />
-                  {t("views.dashboard.restore_app")}
-                </Button>
-              </Show>
-              <Button variant="ghost" size="sm" onClick={cancelEdit}>
-                {t("common.cancel")}
-              </Button>
-              <Button variant="default" size="sm" onClick={() => void save()} disabled={saving()}>
-                <Icon name="check" class="size-4" />
-                {t("common.save")}
-              </Button>
-            </Show>
-          </Show>
-        </div>
-      </header>
+    <section class="flex h-full min-h-0 flex-col gap-3">
 
       <Show when={failure()}>
         {(message) => (

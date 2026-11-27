@@ -329,8 +329,8 @@ Lo que añadió la tanda:
   `FormView.{neighbors,liked,like_count,allow_print}` + dos comandos; los
   espejos de selección/fallos desaparecen.
 - **Chrome**: barra por ruta con acciones secundarias, sidebar partido,
-  notificaciones/SSE, buscador, tema/idioma, móvil, login/relogin; **119 claves
-  i18n** añadidas a FerrisCore (en/es alineados, 2502 claves).
+  notificaciones/SSE, buscador, tema/idioma, móvil, login/relogin y las claves
+  i18n que el chrome necesitaba (catálogos en/es alineados).
 - **Formulario**: Quill, marked, Leaflet y JsBarcode (lazy por campo), tablas
   hijas con meta real, prev/next, like, print, editor de layout ampliado.
 - **Lista**: geometría exacta, filtros/tuplas del contrato, vistas guardadas,
@@ -351,3 +351,65 @@ de `Link`/usuario/etiqueta (hoy texto), acciones/Connections del DocType,
 arrastrar en el editor de layout, `leaflet-draw`, detalle de progreso de borrado
 masivo (`done/total` no está en la proyección) y la clave de test
 `theme.forest.label`.
+
+
+## 10. Cierre de la migración (2026-11-27)
+
+La tanda anterior dejó una lista de huecos declarados. Esta los cierra todos
+salvo la extensión M7, que sigue aplazada por decisión de producto (su modelo
+cambia con el entorno JS que aún no existe):
+
+- **Core**: `ListView.bulk_progress` (con `done`/`total`), `FormView.child_metas`
+  y los efectos `Neighbours`/`Engagement`, de modo que el formulario ya no lee
+  vecinos ni engagement por su cuenta; el adaptador responde con
+  `NeighboursLoaded`/`EngagementLoaded`.
+- **Formulario**: `DocPicker` real para `Link`, `Dynamic Link`,
+  `Table MultiSelect`, etiquetas y usuarios (asignaciones/compartidos);
+  `leaflet-draw` para dibujar en Geolocalización; acciones declaradas del
+  DocType y panel de Connections; diálogos “Ir al campo” y “Documentos
+  enlazados”; arrastrar para reordenar, exportación de fixtures por selección,
+  pestañas de vistas y propiedades avanzadas del editor de layout; prefill de
+  un documento nuevo desde `?<campo>=<valor>` (calendario y árbol).
+- **Lista**: conmutador de vistas cuando el DocType ofrece más de una, menú de
+  exportación (página/selección) en la barra y banner de borrado con
+  `done/total`.
+- **Chrome**: pestañas de notificaciones, eventos y novedades sobre
+  `GET /api/events`; menús en cascada del conmutador de workspace; cajón móvil
+  alineado con `mobile_nav.rs`.
+- **Dashboard**: publica título, insignia y acciones en la barra compartida
+  (Editar/Guardar/Cancelar/Añadir/Configuración/Restaurar), con el modo
+  pantalla completa que oculta la barra lateral y la navegación inferior; los
+  parámetros de widget usan los mismos controles que el formulario (Quill,
+  marked, Leaflet, firma, adjuntos, Link); las previews del host se sirven
+  desde `public/previews` y el tablero ya no lleva padding propio.
+- **Ajustes**: tarjeta “Móvil” con las preferencias por dispositivo, aplicadas
+  en vivo mediante un evento (sin recargar).
+- **Informe**: el CSV vuelve a ser el de la página cargada
+  (`report_view.rs:212`), con la misma coma y la misma guarda de fórmulas.
+- **i18n**: barrido del formulario y de las pantallas restantes; las claves
+  nuevas viven en los catálogos de FerrisCore (`en`/`es` con el mismo conjunto).
+  `ferris-desk-web/scripts/i18n-audit.mjs` lo comprueba en CI y
+  `parity-audit.mjs` sigue midiendo CSS, tokens, clases y rutas.
+- **Build**: `sh ./build` construye primero los artefactos wasm, después la SPA
+  y por último el binario; `ferris dev` intenta el wasm y avisa (no falla) si
+  falta `wasm-bindgen`.
+
+Verificación final (Chromium/CDP contra el binario que sirve `dist`, sin Vite):
+login, `POST` con CSRF **201**, sin token **403**, guardado del formulario y
+borrado **204**; las ocho pantallas (dashboard, escritorio, ajustes, calendario,
+kanban, árbol, gantt e informe) montan **sin alertas**; **0 errores de consola**.
+La geometría se mantiene: tabla `257,170 1166×713`, cabecera 40, fila 39,
+primer campo `260,113 838×68`, barra lateral 240 y barra superior 1200×49. El
+modo pantalla completa del dashboard no se pudo ejercitar en este banco porque
+no declara ninguna app/dashboard; el camino está implementado y tipado, no
+medido.
+
+El catálogo queda en **2709 claves** en `en` y `es` (207 añadidas en esta
+tanda), con 891 claves literales usadas por la UI y `i18n-audit` verde.
+
+Límites que siguen declarados: los slots de extensión/custom elements y los
+widgets de plugin (M7, aplazado); no hay endpoint de borrado/renombrado de
+DocType ni de sesiones activas/cambio de contraseña, y la UI lo dice en vez de
+inventarlo. El test `cargo test -p ferris-core --lib i18n` no se pudo ejecutar
+sin red (`wiremock`); `i18n-audit` cubre el conjunto de claves y su paridad en
+ambos idiomas.

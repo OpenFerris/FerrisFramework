@@ -18,8 +18,12 @@ import { apiGet, apiRequest, errorText, type FetchOutcome } from "@/lib/effects"
 import { displayFileUrl, fileUrl, splitFileUrl, uploadFile } from "@/lib/files";
 import { barcodeFormat } from "@/lib/form-barcode";
 import { parseGeoValue } from "@/lib/form-geo";
-import { loadJsBarcode, loadLeaflet, type LeafletNamespace } from "@/lib/form-vendors";
+import { loadJsBarcode, loadLeafletDraw, type LeafletNamespace } from "@/lib/form-vendors";
+import markerIcon from "leaflet/dist/images/marker-icon.png";
+import markerIcon2x from "leaflet/dist/images/marker-icon-2x.png";
+import markerShadow from "leaflet/dist/images/marker-shadow.png";
 
+import { t } from "@/app/text";
 import { parseAttachments, type Attachment } from "../api-types";
 import type { ControlProps } from "./types";
 
@@ -40,7 +44,9 @@ export function ColorControl(props: ControlProps) {
         class="h-9 w-14 shrink-0 cursor-pointer rounded-md border bg-background p-1 disabled:cursor-not-allowed disabled:opacity-50"
         value={/^#[0-9a-fA-F]{6}$/.test(props.field.value.text) ? props.field.value.text : "#000000"}
         disabled={props.readOnly}
-        aria-label={`${props.field.label || props.field.fieldname} colour picker`}
+        aria-label={t("components.form.field.color_aria", [
+          ["label", props.field.label || props.field.fieldname],
+        ])}
         onInput={(event) => props.onText(event.currentTarget.value)}
       />
       <Input
@@ -48,8 +54,10 @@ export function ColorControl(props: ControlProps) {
         class="font-mono text-xs"
         value={props.field.value.text}
         readonly={props.readOnly}
-        placeholder="#rrggbb"
-        aria-label={`${props.field.label || props.field.fieldname} value`}
+        placeholder={t("components.form.field.color_placeholder")}
+        aria-label={t("components.form.field.value_aria", [
+          ["label", props.field.label || props.field.fieldname],
+        ])}
         aria-invalid={props.field.error !== null}
         aria-required={props.required}
         onInput={(event) => props.onText(event.currentTarget.value)}
@@ -75,37 +83,10 @@ export function GeolocationControl(props: ControlProps) {
   const mapId = () => `${props.id}-map`;
   const label = () => props.field.label || props.field.fieldname;
 
-  const markerIcon = () =>
-    leaflet?.divIcon({
-      className: "ferris-geo-marker",
-      iconSize: [14, 14],
-      iconAnchor: [7, 7],
-    });
-
-  const addMarker = (lat: number, lon: number) => {
-    if (leaflet === null || group === null) {
+  const write = () => {
+    if (group === null) {
       return;
     }
-    const marker = leaflet.marker([lat, lon], {
-      icon: markerIcon(),
-      draggable: !props.readOnly,
-    });
-    marker.on("dragend", () => {
-      if (props.readOnly) {
-        return;
-      }
-      const point = marker.getLatLng();
-      write(point.lat, point.lng);
-    });
-    group.addLayer(marker);
-  };
-
-  const write = (lat: number, lon: number) => {
-    if (leaflet === null || group === null) {
-      return;
-    }
-    group.clearLayers();
-    addMarker(lat, lon);
     const geojson = group.toGeoJSON();
     props.onText(JSON.stringify(geojson));
   };
@@ -117,11 +98,10 @@ export function GeolocationControl(props: ControlProps) {
     group.clearLayers();
     const value = parseGeoValue(raw);
     if (value.kind === "latlon") {
-      addMarker(value.lat, value.lon);
+      group.addLayer(leaflet.marker([value.lat, value.lon]));
     } else if (value.kind === "geojson") {
       try {
-        const layer = leaflet.geoJSON(value.value);
-        group.addLayer(layer);
+        group.addLayer(leaflet.geoJSON(value.value));
       } catch (error) {
         // Invalid GeoJSON is data from the document, not a UI failure: the
         // raw input below still shows it and the map simply stays empty.
@@ -136,7 +116,9 @@ export function GeolocationControl(props: ControlProps) {
 
   onMount(() => {
     void (async () => {
-      leaflet = await loadLeaflet();
+      // `leaflet-draw` is loaded with Leaflet: the toolbar and the base map
+      // are one feature of this field.
+      leaflet = await loadLeafletDraw();
       if (disposed || mapNode === undefined) {
         return;
       }
@@ -145,6 +127,13 @@ export function GeolocationControl(props: ControlProps) {
         return;
       }
       try {
+        // The default marker's URLs are resolved by the bundler; Leaflet's own
+        // auto-detection looks for a layout the bundle does not have.
+        leaflet.Icon.Default.mergeOptions({
+          iconUrl: markerIcon,
+          iconRetinaUrl: markerIcon2x,
+          shadowUrl: markerShadow,
+        });
         map = leaflet.map(mapNode);
         leaflet
           .tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
@@ -154,12 +143,28 @@ export function GeolocationControl(props: ControlProps) {
           })
           .addTo(map);
         group = leaflet.featureGroup().addTo(map);
-        map.on("click", (event: { latlng: { lat: number; lng: number } }) => {
-          if (props.readOnly) {
-            return;
-          }
-          write(event.latlng.lat, event.latlng.lng);
-        });
+        if (!props.readOnly && leaflet.Control?.Draw !== undefined) {
+          // The GeoJSON dialect Frappe stores has no circle: the two circle
+          // tools stay off, exactly like the reference.
+          const draw = {
+            marker: true,
+            polyline: true,
+            polygon: true,
+            rectangle: true,
+            circle: false,
+            circlemarker: false,
+          };
+          const edit = { featureGroup: group, remove: true };
+          map.addControl(new leaflet.Control.Draw({ draw, edit }));
+          // Every mutation funnels into one write: `draw:created` carries the
+          // new layer, edited/deleted just confirm what Leaflet already did.
+          map.on("draw:created", (event: { layer: unknown }) => {
+            group.addLayer(event.layer);
+            write();
+          });
+          map.on("draw:edited", () => write());
+          map.on("draw:deleted", () => write());
+        }
         map.invalidateSize();
         setReady(true);
         paint(props.field.value.text);
@@ -171,9 +176,9 @@ export function GeolocationControl(props: ControlProps) {
   });
 
   createEffect(() => {
-    // `readOnly` is read here because `paint` uses it for the marker's
-    // draggability: a `read_only_depends_on` rule that flips must rebuild the
-    // marker, not leave a draggable one on a protected field.
+    // `readOnly` is read here because `paint` uses it: a
+    // `read_only_depends_on` rule that flips must repaint, not leave the old
+    // toolbar state on a protected field.
     props.readOnly;
     const raw = props.field.value.text;
     if (ready()) {
@@ -199,12 +204,12 @@ export function GeolocationControl(props: ControlProps) {
         id={mapId()}
         class="ferris-geo-map h-64 w-full overflow-hidden rounded-md border bg-card"
         role="region"
-        aria-label={`${label()} map`}
+        aria-label={t("components.form.field.map_aria", [["label", label()]])}
         aria-busy={!ready() && !unavailable()}
       >
         <Show when={unavailable()}>
           <p class="flex h-full items-center justify-center px-4 text-center text-xs text-muted-foreground">
-            The map could not load. The coordinate value below is still editable.
+            {t("components.form.field.geo_unavailable")}
           </p>
         </Show>
       </div>
@@ -224,7 +229,7 @@ export function GeolocationControl(props: ControlProps) {
         />
         <Show when={!props.readOnly}>
           <Button variant="ghost" size="sm" onClick={() => props.onText("")}>
-            Clear
+            {t("components.form.field.clear")}
           </Button>
         </Show>
       </div>
@@ -342,7 +347,9 @@ export function SignatureControl(props: ControlProps) {
         class="h-40 w-full touch-none rounded-md border bg-background"
         class:pointer-events-none={props.readOnly}
         role="img"
-        aria-label={`${props.field.label || props.field.fieldname} signature`}
+        aria-label={t("components.form.field.signature_aria", [
+          ["label", props.field.label || props.field.fieldname],
+        ])}
         onPointerDown={begin}
         onPointerMove={move}
         onPointerUp={end}
@@ -362,11 +369,11 @@ export function SignatureControl(props: ControlProps) {
               props.onText("");
             }}
           >
-            Clear
+            {t("components.form.field.clear")}
           </Button>
         </Show>
         <Show when={props.field.value.text.trim() !== ""}>
-          <span class="text-xs text-muted-foreground">Signature saved</span>
+          <span class="text-xs text-muted-foreground">{t("components.form.field.signature_saved")}</span>
         </Show>
       </div>
     </div>
@@ -459,7 +466,7 @@ export function BarcodeControl(props: ControlProps) {
       </div>
       <Show when={failed() && props.field.value.text.trim() !== ""}>
         <p class="text-xs text-muted-foreground">
-          The barcode renderer could not load; the value above is what the document stores.
+          {t("components.form.field.barcode_unavailable")}
         </p>
       </Show>
     </div>
@@ -530,7 +537,7 @@ export function AttachControl(props: ControlProps) {
             <Button
               variant="ghost"
               size="icon-xs"
-              aria-label="Remove attachment"
+              aria-label={t("components.form.gallery.remove")}
               onClick={() => props.onText("")}
             >
               <span aria-hidden="true">×</span>
@@ -559,10 +566,14 @@ export function AttachControl(props: ControlProps) {
             disabled={busy()}
             onClick={() => picker?.click()}
           >
-            {busy() ? "Uploading…" : image() ? "Choose image" : "Choose file"}
+            {busy()
+              ? t("components.form.attach.uploading")
+              : image()
+                ? t("components.form.attach.choose_image")
+                : t("components.form.attach.choose_file")}
           </Button>
           <Button variant="ghost" size="sm" onClick={() => setUrlOpen(!urlOpen())}>
-            Use URL
+            {t("components.form.attach.use_url")}
           </Button>
         </div>
       </Show>
@@ -572,8 +583,10 @@ export function AttachControl(props: ControlProps) {
           <Input
             type="url"
             value={url()}
-            placeholder="https://… or /api/files/…"
-            aria-label={`${props.field.label || props.field.fieldname} URL`}
+            placeholder={t("components.form.attach.url_placeholder")}
+            aria-label={t("components.form.field.url_aria", [
+              ["label", props.field.label || props.field.fieldname],
+            ])}
             onInput={(event) => setUrl(event.currentTarget.value)}
             onKeyDown={(event) => {
               if (event.key === "Enter") {
@@ -583,7 +596,7 @@ export function AttachControl(props: ControlProps) {
             }}
           />
           <Button variant="outline" size="sm" onClick={applyUrl}>
-            Use
+            {t("components.form.attach.use")}
           </Button>
         </div>
       </Show>
@@ -624,7 +637,7 @@ export function AttachmentGalleryControl(props: ControlProps) {
     );
     setLoading(false);
     if (!outcome.ok || outcome.status < 200 || outcome.status >= 300) {
-      setError(errorText(outcome, "Could not load the attachments"));
+      setError(errorText(outcome, t("components.form.attach.load_failed")));
       return;
     }
     setError(null);
@@ -653,7 +666,7 @@ export function AttachmentGalleryControl(props: ControlProps) {
     });
     setBusy(false);
     if (!outcome.ok || outcome.status < 200 || outcome.status >= 300) {
-      setError(errorText(outcome, "Could not attach the file"));
+      setError(errorText(outcome, t("components.form.attach.attach_failed")));
       return;
     }
     await load();
@@ -682,7 +695,7 @@ export function AttachmentGalleryControl(props: ControlProps) {
       body: null,
     });
     if (!outcome.ok || outcome.status < 200 || outcome.status >= 300) {
-      setError(errorText(outcome, "Could not remove the attachment"));
+      setError(errorText(outcome, t("components.form.attach.remove_failed")));
       return;
     }
     await load();
@@ -698,7 +711,7 @@ export function AttachmentGalleryControl(props: ControlProps) {
     >
       <Show when={props.ctx.isNew}>
         <p class="rounded-lg border border-dashed px-3 py-4 text-center text-xs text-muted-foreground">
-          Save the document first to attach files.
+          {t("components.form.gallery.save_first")}
         </p>
       </Show>
 
@@ -713,13 +726,13 @@ export function AttachmentGalleryControl(props: ControlProps) {
 
         <Show when={loading()}>
           <p class="text-xs text-muted-foreground" role="status">
-            Loading attachments…
+            {t("components.form.gallery.loading")}
           </p>
         </Show>
 
         <Show when={!loading() && items().length === 0}>
           <p class="rounded-lg border border-dashed px-3 py-4 text-center text-xs text-muted-foreground">
-            No attachments yet.
+            {t("components.form.gallery.empty")}
           </p>
         </Show>
 
@@ -749,7 +762,9 @@ export function AttachmentGalleryControl(props: ControlProps) {
                     <Button
                       variant="ghost"
                       size="icon-xs"
-                      aria-label={`Remove ${item.file_name}`}
+                      aria-label={t("components.form.gallery.remove_named", [
+                        ["name", item.file_name],
+                      ])}
                       onClick={() => void remove(item.id)}
                     >
                       <span aria-hidden="true">×</span>
@@ -775,10 +790,12 @@ export function AttachmentGalleryControl(props: ControlProps) {
               }}
             />
             <Button variant="outline" size="sm" disabled={busy()} onClick={() => picker?.click()}>
-              {busy() ? "Uploading…" : "Upload image"}
+              {busy()
+                ? t("components.form.attach.uploading")
+                : t("components.form.gallery.upload_image")}
             </Button>
             <Button variant="ghost" size="sm" onClick={() => setUrlOpen(!urlOpen())}>
-              Attach by URL
+              {t("components.form.gallery.attach_url")}
             </Button>
           </div>
           <Show when={urlOpen()}>
@@ -786,8 +803,8 @@ export function AttachmentGalleryControl(props: ControlProps) {
               <Input
                 type="url"
                 value={url()}
-                placeholder="https://…"
-                aria-label="Attachment URL"
+                placeholder={t("components.form.gallery.url_placeholder")}
+                aria-label={t("components.form.gallery.url_aria")}
                 onInput={(event) => setUrl(event.currentTarget.value)}
               />
               <Button
@@ -805,7 +822,7 @@ export function AttachmentGalleryControl(props: ControlProps) {
                   setUrlOpen(false);
                 }}
               >
-                Attach
+                {t("components.form.gallery.attach")}
               </Button>
             </div>
           </Show>
@@ -840,7 +857,7 @@ export function HeadingControl(props: ControlProps) {
 
 export function ButtonControl(props: ControlProps) {
   const method = (props.field.options ?? "").trim();
-  const label = () => props.field.label || method || "Run action";
+  const label = () => props.field.label || method || t("components.form.button.run");
   const disabled = () => props.ctx.isNew || props.ctx.name === "" || method === "";
   return (
     <Button
@@ -848,7 +865,7 @@ export function ButtonControl(props: ControlProps) {
       variant="default"
       size="sm"
       disabled={disabled()}
-      title={disabled() ? "Save the document first" : undefined}
+      title={disabled() ? t("components.form.button.save_first") : undefined}
       onClick={() => props.ctx.invokeMethod(method, label())}
     >
       {label()}
@@ -863,7 +880,7 @@ export function WidgetControl(props: ControlProps) {
       id={props.id}
       class="flex min-h-24 flex-col items-center justify-center gap-1 rounded-lg border border-dashed bg-muted/40 px-3 py-4 text-center"
       role="note"
-      aria-label="Widget placeholder"
+      aria-label={t("components.form.widget.placeholder")}
     >
       <p class="text-sm font-medium text-foreground">
         {props.field.label || "Widget"}
@@ -872,7 +889,7 @@ export function WidgetControl(props: ControlProps) {
         </Show>
       </p>
       <p class="text-xs text-muted-foreground">
-        This widget needs the extension host (M7) to mount its custom element.
+        {t("components.form.widget.extension_host")}
       </p>
     </div>
   );

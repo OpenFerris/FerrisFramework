@@ -19,8 +19,8 @@ import { createEffect, createSignal, For, Show } from "solid-js";
 
 import { Sheet } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
-import { Input, Select, Textarea } from "@/components/ui/input";
-import { t, tOr } from "@/app/text";
+import { Input, Select } from "@/components/ui/input";
+import { t } from "@/app/text";
 import {
   applyParams,
   BORDER_TOKENS,
@@ -41,6 +41,7 @@ import {
   type WidgetInstance,
   type WidgetParam,
 } from "@/lib/dashboard";
+import { ParamField } from "./ParamField";
 
 export interface WidgetSettingsProps {
   open: boolean;
@@ -384,127 +385,6 @@ export function WidgetSettings(props: WidgetSettingsProps) {
     )}
   </Show>
 </Sheet>
-  );
-}
-
-function ParamField(props: {
-  param: WidgetParam;
-  value: string;
-  error: string | undefined;
-  onChange: (value: string) => void;
-}) {
-  const label = () => (props.param.label ?? "").trim() || props.param.name;
-  const control = () => paramControl(props.param);
-  const description = () => props.param.description;
-  const inputType = (): string => {
-    switch (control()) {
-      case "number":
-        return "number";
-      case "date":
-        return "date";
-      case "datetime":
-        return "datetime-local";
-      case "time":
-        return "time";
-      case "week":
-        return "week";
-      case "color":
-        return "color";
-      case "email":
-        return "email";
-      case "url":
-        return "url";
-      case "password":
-        return "password";
-      default:
-        return "text";
-    }
-  };
-  const placeholder = () => props.param.placeholder ?? props.param.default ?? "";
-  const linkTarget = (): string => {
-    if (paramFieldtype(props.param) === "Dynamic Link") {
-      return tOr("views.widget.link_dynamic", "the DocType named by another field");
-    }
-    const target = (props.param.options[0] ?? "").trim();
-    return target === "" ? tOr("views.widget.link_none", "no target DocType declared") : target;
-  };
-
-  return (
-    <div class="flex flex-col gap-1">
-      <label class="flex flex-col gap-1.5">
-        <span class="flex items-center gap-1 text-xs font-medium">
-          {label()}
-          <Show when={props.param.required}>
-            <span class="text-destructive" aria-hidden="true">
-              *
-            </span>
-          </Show>
-        </span>
-        <Show when={control() === "check"}>
-          <input
-            type="checkbox"
-            class="ferris-checkbox size-4 accent-primary"
-            checked={props.value === "1"}
-            disabled={props.param.read_only}
-            aria-invalid={props.error !== undefined}
-            onChange={(event) => props.onChange(event.currentTarget.checked ? "1" : "0")}
-          />
-        </Show>
-        <Show when={control() === "select"}>
-          <Select
-            value={props.value}
-            disabled={props.param.read_only}
-            aria-invalid={props.error !== undefined}
-            onChange={(event) => props.onChange(event.currentTarget.value)}
-          >
-            <option value="">—</option>
-            <For each={props.param.options}>
-              {(option) => <option value={option}>{option}</option>}
-            </For>
-          </Select>
-        </Show>
-        <Show when={control() === "json" || control() === "textarea"}>
-          <Textarea
-            code={control() === "json"}
-            rows={3}
-            value={props.value}
-            placeholder={placeholder()}
-            readOnly={props.param.read_only}
-            aria-invalid={props.error !== undefined}
-            onInput={(event) => props.onChange(event.currentTarget.value)}
-          />
-        </Show>
-        <Show
-          when={
-            !["check", "select", "json", "textarea", "layout"].includes(control())
-          }
-        >
-          <Input
-            type={inputType()}
-            value={props.value}
-            placeholder={placeholder()}
-            readOnly={props.param.read_only || control() === "readonly"}
-            aria-invalid={props.error !== undefined}
-            onInput={(event) => props.onChange(event.currentTarget.value)}
-          />
-        </Show>
-        <Show when={control() === "link"}>
-          <span class="text-[0.65rem] text-muted-foreground">
-            {tOr("views.widget.link_hint", "Links to {target}. Type the document id.", [
-              ["target", linkTarget()],
-            ])}
-          </span>
-        </Show>
-      </label>
-      <Show when={description() !== undefined}>
-        <p class="text-[0.65rem] text-muted-foreground">{description()}</p>
-      </Show>
-      <Show when={props.error !== undefined}>
-        <p class="text-xs text-destructive" role="alert">
-          {props.error}
-        </p>
-      </Show>
-    </div>
   );
 }
 

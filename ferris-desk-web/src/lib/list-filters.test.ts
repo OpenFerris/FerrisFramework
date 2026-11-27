@@ -179,7 +179,7 @@ describe("csv export", () => {
 
   it("quotes the header and cells and answers booleans as the list does", () => {
     const csv = buildCsv(columns, [{ name: 'say "hi"', active: true }]);
-    expect(csv).toBe('"Name","Active"\n"say ""hi""","Sí"\n');
+    expect(csv).toBe('"Name","Active"\n"say ""hi""","Yes"\n');
   });
 
   it("neutralises a spreadsheet formula", () => {

@@ -6,23 +6,33 @@
  * stream keeps it live. The badge, the panel and the tab title all read the
  * same `unread` count, so they cannot disagree.
  *
- * The panel carries the Desk's three actions — settings, mark all read and
- * close — and the desktop/sign-in preferences live in the same dialog as in
- * `desk/notifications_panel.rs`. Three feed states are explicit — loading,
- * error, empty — because a failed fetch rendered as "you're all caught up" is
- * a lie the user cannot act on.
+ * The panel carries the Desk's three tabs (`desk/notifications_panel.rs`):
+ * the notification feed, the upcoming events and what's new in this build, with
+ * settings, mark all read and close inline to the right. The notification feed
+ * and its preferences belong to the shell (`NotificationFeed`); events are
+ * panel-only and fetched on every open, exactly like the reference.
+ *
+ * Every feed has explicit loading, error and empty states: a failed fetch
+ * rendered as "you're all caught up" is a lie the user cannot act on.
  */
 
-import { createEffect, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
 
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 import { Icon } from "./icons";
 import { st } from "./text";
-import type { Notification, NotificationFeed, NotificationSettings } from "./types";
-import { formatAge } from "@/lib/notifications";
+import type {
+  DeskEvent,
+  Notification,
+  NotificationFeed,
+  NotificationSettings,
+} from "./types";
+import { fetchEvents, formatAge, formatEventStart } from "@/lib/notifications";
 
 export interface NotificationsPanelProps {
   open: boolean;
@@ -47,6 +57,36 @@ export function NotificationsPanel(props: NotificationsPanelProps) {
   const [draft, setDraft] = createSignal<NotificationSettings>(props.settings);
   const [saving, setSaving] = createSignal(false);
   const [saveError, setSaveError] = createSignal<string | null>(null);
+
+  // The events tab: panel-only state, refreshed on every open.
+  const [events, setEvents] = createSignal<DeskEvent[]>([]);
+  const [eventsLoading, setEventsLoading] = createSignal(false);
+  const [eventsError, setEventsError] = createSignal<string | null>(null);
+
+  const loadEvents = async (): Promise<void> => {
+    setEventsLoading(true);
+    setEventsError(null);
+    const items = await fetchEvents();
+    if (items === null) {
+      setEventsError(st("components.form.field.server_unavailable"));
+    } else {
+      setEvents(items);
+    }
+    setEventsLoading(false);
+  };
+
+  // Fetched when the panel opens, like the feed: a notification raised (or an
+  // event created) elsewhere shows up without a page reload.
+  createEffect(
+    on(
+      () => props.open,
+      (open) => {
+        if (open) {
+          void loadEvents();
+        }
+      },
+    ),
+  );
 
   // The panel's open flag is the shell's; closing it from the bell or the
   // bottom bar must take the settings dialog with it instead of leaving it
@@ -123,119 +163,159 @@ export function NotificationsPanel(props: NotificationsPanelProps) {
           aria-label={st("desk.notifications.title")}
           class={`fixed bottom-0 right-0 top-12 z-50 flex w-full flex-col border-l border-border bg-background shadow-2xl md:w-96 ${offset()}`}
         >
-          <div class="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2">
-            <h2 class="text-sm font-semibold">{st("desk.notifications.title")}</h2>
-            <div class="ml-auto flex items-center gap-1">
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                class="size-7"
-                aria-label={st("desk.notifications.settings")}
-                title={st("desk.notifications.settings")}
-                onClick={openSettings}
-              >
-                <Icon name="settings" class="size-4" />
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                class="size-7"
-                aria-label={st("desk.notifications.mark_all_read")}
-                title={st("desk.notifications.mark_all_read")}
-                onClick={props.onMarkAllRead}
-              >
-                <Icon name="check-check" class="size-4" />
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                class="size-7"
-                aria-label={st("common.close")}
-                title={st("common.close")}
-                onClick={close}
-              >
-                <Icon name="x" class="size-4" />
-              </Button>
-            </div>
-          </div>
+          <Tabs
+            id="notification-tabs"
+            defaultValue="notifications"
+            class="flex min-h-0 flex-1 flex-col gap-0!"
+          >
+            {/* Tabs on the left, panel actions inline on the right. */}
+            <div class="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2">
+              <TabsList class="h-7! max-md:h-11!">
+                <TabsTrigger value="notifications" class="h-6! text-xs!">
+                  {st("desk.notifications.title")}
+                </TabsTrigger>
+                <TabsTrigger value="events" class="h-6! text-xs!">
+                  {st("desk.notifications.tab.events")}
+                </TabsTrigger>
+                <TabsTrigger value="whats-new" class="h-6! text-xs!">
+                  {st("desk.notifications.tab.whats_new")}
+                </TabsTrigger>
+              </TabsList>
 
-          <div class="min-h-0 flex-1 overflow-y-auto p-3">
-            <Show when={props.loading}>
-              <p class="px-3 py-6 text-sm text-muted-foreground">{st("common.loading")}</p>
-            </Show>
-
-            <Show when={!props.loading && props.error !== null}>
-              <div class="px-1 py-6" role="alert">
-                <p class="text-sm font-medium text-destructive">
-                  {st("components.form.field.server_unavailable")}
-                </p>
-                <p class="mt-1 break-words text-xs text-muted-foreground">{props.error}</p>
-                <button
-                  type="button"
-                  class="mt-3 inline-flex h-8 items-center rounded-md border border-input px-2.5 text-xs font-medium transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-                  onClick={props.onRefresh}
+              <div class="ml-auto flex items-center gap-1">
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  class="size-7"
+                  aria-label={st("desk.notifications.settings")}
+                  title={st("desk.notifications.settings")}
+                  onClick={openSettings}
                 >
-                  {st("views.common.reload")}
-                </button>
+                  <Icon name="settings" class="size-4" />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  class="size-7"
+                  aria-label={st("desk.notifications.mark_all_read")}
+                  title={st("desk.notifications.mark_all_read")}
+                  onClick={props.onMarkAllRead}
+                >
+                  <Icon name="check-check" class="size-4" />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  class="size-7"
+                  aria-label={st("common.close")}
+                  title={st("common.close")}
+                  onClick={close}
+                >
+                  <Icon name="x" class="size-4" />
+                </Button>
               </div>
-            </Show>
+            </div>
 
-            <Show
-              when={!props.loading && props.error === null && props.feed.items.length === 0}
+            <TabsContent
+              value="notifications"
+              class="mt-0! min-h-0 flex-1 overflow-y-auto p-3 max-md:pb-16"
             >
-              <div class="flex flex-col items-center gap-2 px-4 py-12 text-center">
-                <Icon name="inbox" class="size-8 text-muted-foreground/60" />
-                <p class="text-sm font-medium">{st("desk.notifications.empty_title")}</p>
-                <p class="text-xs text-muted-foreground">
-                  {st("desk.notifications.empty_body")}
-                </p>
-              </div>
-            </Show>
+              <Show when={props.loading}>
+                <p class="px-3 py-6 text-sm text-muted-foreground">{st("common.loading")}</p>
+              </Show>
 
-            <ul class="flex flex-col divide-y divide-border/60">
-              <For each={props.feed.items}>
-                {(item) => (
-                  <li class="flex items-start gap-1">
-                    <button
-                      type="button"
-                      class="flex w-full items-start gap-3 px-1 py-2.5 text-left transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-                      onClick={() => props.onOpen(item)}
-                    >
-                      <span class="relative mt-0.5 shrink-0">
-                        <Icon name="bell" class="size-4 text-muted-foreground" />
-                        <Show when={!item.read}>
-                          <span
-                            class="absolute -right-1 -top-1 size-2 rounded-full bg-primary"
-                            aria-hidden="true"
-                          />
-                        </Show>
-                      </span>
-                      <span class="flex min-w-0 flex-1 flex-col gap-0.5">
-                        <span class="truncate text-sm font-medium">{item.title}</span>
-                        <Show when={item.description.trim() !== ""}>
-                          <span class="line-clamp-2 text-xs text-muted-foreground">
-                            {item.description}
-                          </span>
-                        </Show>
-                      </span>
-                      <span class="shrink-0 text-[10px] text-muted-foreground">
-                        {formatAge(item.created_at, st("desk.notifications.now"))}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      class="mt-1 inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 max-md:size-10"
-                      aria-label={st("desk.notifications.dismiss_label")}
-                      title={st("desk.notifications.dismiss")}
-                      onClick={() => props.onDismiss(item)}
-                    >
-                      <Icon name="x" class="size-3.5" />
-                    </button>
-                  </li>
-                )}
-              </For>
-            </ul>
-          </div>
+              <Show when={!props.loading && props.error !== null}>
+                <div class="px-1 py-6" role="alert">
+                  <p class="text-sm font-medium text-destructive">
+                    {st("components.form.field.server_unavailable")}
+                  </p>
+                  <p class="mt-1 break-words text-xs text-muted-foreground">{props.error}</p>
+                  <button
+                    type="button"
+                    class="mt-3 inline-flex h-8 items-center rounded-md border border-input px-2.5 text-xs font-medium transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                    onClick={props.onRefresh}
+                  >
+                    {st("views.common.reload")}
+                  </button>
+                </div>
+              </Show>
+
+              <Show
+                when={!props.loading && props.error === null && props.feed.items.length === 0}
+              >
+                <div class="flex flex-col items-center gap-2 px-4 py-12 text-center">
+                  <Icon name="inbox" class="size-8 text-muted-foreground/60" />
+                  <p class="text-sm font-medium">{st("desk.notifications.empty_title")}</p>
+                  <p class="text-xs text-muted-foreground">
+                    {st("desk.notifications.empty_body")}
+                  </p>
+                </div>
+              </Show>
+
+              <ul class="flex flex-col divide-y divide-border/60">
+                <For each={props.feed.items}>
+                  {(item) => (
+                    <li class="flex items-start gap-1">
+                      <button
+                        type="button"
+                        class="flex w-full items-start gap-3 px-1 py-2.5 text-left transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                        onClick={() => props.onOpen(item)}
+                      >
+                        <span class="relative mt-0.5 shrink-0">
+                          <Icon name="bell" class="size-4 text-muted-foreground" />
+                          <Show when={!item.read}>
+                            <span
+                              class="absolute -right-1 -top-1 size-2 rounded-full bg-primary"
+                              aria-hidden="true"
+                            />
+                          </Show>
+                        </span>
+                        <span class="flex min-w-0 flex-1 flex-col gap-0.5">
+                          <span class="truncate text-sm font-medium">{item.title}</span>
+                          <Show when={item.description.trim() !== ""}>
+                            <span class="line-clamp-2 text-xs text-muted-foreground">
+                              {item.description}
+                            </span>
+                          </Show>
+                        </span>
+                        <span class="shrink-0 text-[10px] text-muted-foreground">
+                          {formatAge(item.created_at, st("desk.notifications.now"))}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        class="mt-1 inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 max-md:size-10"
+                        aria-label={st("desk.notifications.dismiss_label")}
+                        title={st("desk.notifications.dismiss")}
+                        onClick={() => props.onDismiss(item)}
+                      >
+                        <Icon name="x" class="size-3.5" />
+                      </button>
+                    </li>
+                  )}
+                </For>
+              </ul>
+            </TabsContent>
+
+            <TabsContent
+              value="events"
+              class="mt-0! min-h-0 flex-1 overflow-y-auto p-3 max-md:pb-16"
+            >
+              <Events
+                events={events()}
+                loading={eventsLoading()}
+                error={eventsError()}
+                onRetry={() => void loadEvents()}
+              />
+            </TabsContent>
+
+            <TabsContent
+              value="whats-new"
+              class="mt-0! min-h-0 flex-1 overflow-y-auto p-3 max-md:pb-16"
+            >
+              <WhatsNew />
+            </TabsContent>
+          </Tabs>
         </aside>
       </Show>
 
@@ -285,6 +365,116 @@ export function NotificationsPanel(props: NotificationsPanelProps) {
         </Show>
       </Dialog>
     </>
+  );
+}
+
+/**
+ * The events tab: the user's upcoming events, soonest first (the server sorts
+ * by `starts_on`). One row is a calendar glyph, the title, the start, and the
+ * optional place and description — the same rows as
+ * `desk/notifications_panel.rs::Events`.
+ */
+function Events(props: {
+  events: DeskEvent[];
+  loading: boolean;
+  error: string | null;
+  onRetry: () => void;
+}): import("solid-js").JSX.Element {
+  return (
+    <Show
+      when={!props.loading && props.error === null}
+      fallback={
+        <Show
+          when={props.loading}
+          fallback={
+            <div class="px-1 py-6" role="alert">
+              <p class="text-sm font-medium text-destructive">
+                {st("components.form.field.server_unavailable")}
+              </p>
+              <p class="mt-1 break-words text-xs text-muted-foreground">{props.error}</p>
+              <button
+                type="button"
+                class="mt-3 inline-flex h-8 items-center rounded-md border border-input px-2.5 text-xs font-medium transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                onClick={props.onRetry}
+              >
+                {st("views.common.reload")}
+              </button>
+            </div>
+          }
+        >
+          <p class="px-3 py-6 text-sm text-muted-foreground">{st("common.loading")}</p>
+        </Show>
+      }
+    >
+      <Show
+        when={props.events.length > 0}
+        fallback={
+          <div class="flex flex-col items-center gap-2 px-4 py-12 text-center">
+            <Icon name="calendar" class="size-8 text-muted-foreground/60" />
+            <p class="text-sm font-medium">{st("desk.notifications.events_empty_title")}</p>
+            <p class="text-xs text-muted-foreground">
+              {st("desk.notifications.events_empty_body")}
+            </p>
+          </div>
+        }
+      >
+        <ul class="flex flex-col divide-y divide-border/60">
+          <For each={props.events}>
+            {(event) => (
+              <li class="flex items-start gap-3 px-1 py-2.5">
+                <Icon name="calendar" class="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                <div class="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span class="truncate text-sm font-medium">{event.title}</span>
+                  <span class="text-xs text-muted-foreground">
+                    {formatEventStart(event.starts_on)}
+                  </span>
+                  <Show when={event.location.trim() !== ""}>
+                    <span class="truncate text-xs text-muted-foreground">{event.location}</span>
+                  </Show>
+                  <Show when={event.description.trim() !== ""}>
+                    <span class="line-clamp-2 text-xs text-muted-foreground">
+                      {event.description}
+                    </span>
+                  </Show>
+                </div>
+              </li>
+            )}
+          </For>
+        </ul>
+      </Show>
+    </Show>
+  );
+}
+
+/**
+ * The what's-new tab: what changed in this build, no backend needed.
+ *
+ * Catalogue keys, not text, so the same list renders in the negotiated locale.
+ */
+function WhatsNew(): import("solid-js").JSX.Element {
+  const notes: Array<[string, string]> = [
+    ["desk.notifications.whats_new.panel_title", "desk.notifications.whats_new.panel_body"],
+    ["desk.notifications.whats_new.doctypes_title", "desk.notifications.whats_new.doctypes_body"],
+    ["desk.notifications.whats_new.settings_title", "desk.notifications.whats_new.settings_body"],
+  ];
+
+  return (
+    <ul class="flex flex-col gap-3">
+      <For each={notes}>
+        {([title, body]) => (
+          <li class="flex items-start gap-3 rounded-lg border border-border/60 p-3">
+            <Icon name="star" class="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+            <div class="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span class="text-sm font-medium">{st(title)}</span>
+              <span class="text-xs text-muted-foreground">{st(body)}</span>
+            </div>
+            <Badge variant="secondary" size="sm">
+              {st("desk.notifications.whats_new.badge")}
+            </Badge>
+          </li>
+        )}
+      </For>
+    </ul>
   );
 }
 

@@ -10,6 +10,7 @@ import { For, Show } from "solid-js";
 
 import { Checkbox, Select } from "@/components/ui/input";
 import { fieldOptions } from "@/lib/form-layout";
+import { t } from "@/app/text";
 
 import type { ControlProps } from "./types";
 
@@ -75,7 +76,7 @@ export function RatingControl(props: ControlProps) {
               type="button"
               role="radio"
               aria-checked={current() === star}
-              aria-label={`${star} of 5`}
+              aria-label={t("components.form.field.rating_star", [["star", String(star)]])}
               disabled={props.readOnly}
               class="rounded-sm p-0.5 transition-colors hover:bg-accent disabled:cursor-not-allowed max-md:flex max-md:min-h-10 max-md:min-w-10 max-md:items-center max-md:justify-center"
               onClick={() => {
@@ -100,7 +101,7 @@ export function RatingControl(props: ControlProps) {
             props.onBlur();
           }}
         >
-          Clear
+          {t("components.form.field.clear")}
         </button>
       </Show>
     </div>

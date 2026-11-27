@@ -22,7 +22,7 @@
 import { A, useLocation, useNavigate, useParams } from "@solidjs/router";
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack } from "solid-js";
 
-import { tOr } from "@/app/text";
+import { t, tOr } from "@/app/text";
 import { CalendarAgenda } from "@/components/collections/calendar/CalendarAgenda";
 import { CalendarGrid } from "@/components/collections/calendar/CalendarGrid";
 import { CalendarToolbar } from "@/components/collections/calendar/CalendarToolbar";
@@ -166,9 +166,9 @@ export default function CalendarPage() {
       return "";
     }
     const labels: Record<string, string> = {
-      "views.calendar.date_field": "Date",
-      "views.calendar.end_field": "End date",
-      "views.calendar.title_field": "Title",
+      "views.calendar.date_field": t("views.calendar.date_field"),
+      "views.calendar.end_field": t("views.calendar.end_field"),
+      "views.calendar.title_field": t("views.calendar.title_field"),
     };
     const details = staleCalendarFields(current)
       .map((entry) =>
@@ -258,7 +258,7 @@ export default function CalendarPage() {
       return;
     }
     if (!succeeded(metaOutcome)) {
-      setFailure(errorText(metaOutcome, `Could not load the metadata of ${type}`));
+      setFailure(errorText(metaOutcome, t("views.common.metadata_failed", [["doctype", type]])));
       return;
     }
     const read = readCalendarMeta(metaOutcome.body, dateFieldOverride());

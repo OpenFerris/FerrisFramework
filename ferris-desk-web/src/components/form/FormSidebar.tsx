@@ -24,7 +24,15 @@ import { createEffect, createSignal, For, on, Show } from "solid-js";
 import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/input";
 import { apiGet, apiRequest, errorText } from "@/lib/effects";
+import { t } from "@/app/text";
 import { fileUrl, uploadFile } from "@/lib/files";
+import {
+  actionKind,
+  readConnections,
+  visibleActions,
+  metaModule,
+  type ConnectionGroup,
+} from "@/lib/form-doctype";
 import { joinTags, relativeAge, splitTags } from "@/lib/form-layout";
 import type { FormView, JsonValue } from "@/types/bridge";
 
@@ -36,6 +44,8 @@ import {
   type Attachment,
   type Share,
 } from "./api-types";
+import { DocPicker } from "./DocPicker";
+import { ConnectionsPanel, DocTypeActionsPanel } from "./FormSidebarExtras";
 import { UserName } from "@/components/form/UserName";
 import { FormIcon } from "./FormIcon";
 
@@ -44,6 +54,8 @@ export interface FormSidebarProps {
   open: boolean;
   /** The raw stored document, for the title, image and provenance. */
   doc: JsonValue;
+  /** `DynMeta` as the metadata endpoint returned it (actions and modules). */
+  meta: unknown;
   /** `DynMeta.title_field`, when the metadata declared one. */
   titleField: string | null;
   tagsValue: string;
@@ -57,6 +69,8 @@ export interface FormSidebarProps {
   onClose: () => void;
   onPrint: () => void;
   onSetField: (field: string, text: string) => void;
+  /** Re-read the document after a DocType action wrote something. */
+  onReload: () => void;
 }
 
 type Section = "assign" | "files" | "tags" | "share";
@@ -75,6 +89,19 @@ export function FormSidebar(props: FormSidebarProps) {
   const [assignments, setAssignments] = createSignal<Assignment[]>([]);
   const [attachments, setAttachments] = createSignal<Attachment[]>([]);
   const [shares, setShares] = createSignal<Share[]>([]);
+  const [connections, setConnections] = createSignal<ConnectionGroup[]>([]);
+  const [connectionsError, setConnectionsError] = createSignal<string | null>(null);
+  const [connectionModules, setConnectionModules] = createSignal<Record<string, string>>(
+    {},
+  );
+
+  const actions = () =>
+    visibleActions(props.meta).filter((action) => {
+      const kind = actionKind(action);
+      // A widget belongs to the form bar (`/plugins/{app}/widget/{name}`);
+      // the sidebar only runs methods and shows route links.
+      return kind !== null && kind.kind !== "widget";
+    });
 
   const [openSection, setOpenSection] = createSignal<Section | null>(null);
   const [assignUser, setAssignUser] = createSignal("");
@@ -82,7 +109,6 @@ export function FormSidebar(props: FormSidebarProps) {
   const [shareLevel, setShareLevel] = createSignal<"read" | "write">("read");
   const [attachmentUrl, setAttachmentUrl] = createSignal("");
   const [uploadBusy, setUploadBusy] = createSignal(false);
-  const [tagDraft, setTagDraft] = createSignal("");
   let filePicker: HTMLInputElement | undefined;
 
   const base = () =>
@@ -171,13 +197,18 @@ export function FormSidebar(props: FormSidebarProps) {
       setAssignments([]);
       setAttachments([]);
       setShares([]);
+      setConnections([]);
+      setConnectionsError(null);
       return;
     }
     setLoading(true);
-    const [assign, files, grants] = await Promise.all([
+    const [assign, files, grants, links] = await Promise.all([
       apiGet(`${base()}/assignments`),
       apiGet(`${base()}/attachments`),
       apiGet(`${base()}/shares`),
+      apiGet(
+        `/api/doctype/connections/${encodeURIComponent(props.view.doctype)}/${encodeURIComponent(props.view.name)}`,
+      ),
     ]);
     if (okOutcome(assign)) {
       setAssignments(parseAssignments(bodyOf(assign)));
@@ -190,9 +221,35 @@ export function FormSidebar(props: FormSidebarProps) {
     }
     if (!okOutcome(assign) || !okOutcome(files) || !okOutcome(grants)) {
       const first = !okOutcome(assign) ? assign : !okOutcome(files) ? files : grants;
-      setError(errorText(first, "Could not load the document's collaboration panel"));
+      setError(errorText(first, t("components.form.sidebar.load_failed")));
     } else {
       setError(null);
+    }
+    if (okOutcome(links)) {
+      const groups = readConnections(links.ok ? links.body : null);
+      setConnections(groups);
+      setConnectionsError(null);
+      const doctypes = [...new Set(groups.map((group) => group.linkDoctype))];
+      const modules: Record<string, string> = {};
+      await Promise.all(
+        doctypes.map(async (doctype) => {
+          const meta = await apiGet(`/api/doctype/meta/${encodeURIComponent(doctype)}`);
+          if (okOutcome(meta) && meta.ok) {
+            const module = metaModule(meta.body);
+            if (module !== "") {
+              modules[doctype] = module;
+            }
+          }
+        }),
+      );
+      setConnectionModules(modules);
+    } else if (links.ok && links.status === 404) {
+      // A server that predates the endpoint answers 404: no declared links.
+      setConnections([]);
+      setConnectionsError(null);
+    } else {
+      setConnections([]);
+      setConnectionsError(errorText(links, t("components.form.sidebar.connections_failed")));
     }
     setLoading(false);
   };
@@ -219,7 +276,7 @@ export function FormSidebar(props: FormSidebarProps) {
       body: { user },
     });
     if (!okOutcome(outcome)) {
-      setError(errorText(outcome, "Could not assign the document"));
+      setError(errorText(outcome, t("components.form.sidebar.assign_failed")));
       return;
     }
     setAssignUser("");
@@ -234,7 +291,7 @@ export function FormSidebar(props: FormSidebarProps) {
       body: null,
     });
     if (!okOutcome(outcome)) {
-      setError(errorText(outcome, "Could not remove the assignment"));
+      setError(errorText(outcome, t("components.form.sidebar.unassign_failed")));
       return;
     }
     setAssignments((current) => current.filter((entry) => entry.assigned_to !== user));
@@ -249,7 +306,7 @@ export function FormSidebar(props: FormSidebarProps) {
       body: { file_name: name, file_url: href, file_size: size },
     });
     if (!okOutcome(outcome)) {
-      setError(errorText(outcome, "Could not attach the file"));
+      setError(errorText(outcome, t("components.form.attach.attach_failed")));
       return;
     }
     await loadCollaboration();
@@ -278,7 +335,7 @@ export function FormSidebar(props: FormSidebarProps) {
       body: null,
     });
     if (!okOutcome(outcome)) {
-      setError(errorText(outcome, "Could not remove the attachment"));
+      setError(errorText(outcome, t("components.form.attach.remove_failed")));
       return;
     }
     setAttachments((current) => current.filter((entry) => entry.id !== id));
@@ -297,7 +354,7 @@ export function FormSidebar(props: FormSidebarProps) {
       body: { user, read: true, write: shareLevel() === "write", share: false },
     });
     if (!okOutcome(outcome)) {
-      setError(errorText(outcome, "Could not share the document"));
+      setError(errorText(outcome, t("components.form.sidebar.share_failed")));
       return;
     }
     setShareUser("");
@@ -312,7 +369,7 @@ export function FormSidebar(props: FormSidebarProps) {
       body: null,
     });
     if (!okOutcome(outcome)) {
-      setError(errorText(outcome, "Could not remove the share"));
+      setError(errorText(outcome, t("components.form.sidebar.unshare_failed")));
       return;
     }
     setShares((current) => current.filter((entry) => entry.user !== user));
@@ -321,16 +378,6 @@ export function FormSidebar(props: FormSidebarProps) {
   /* ------------------------------------------------------------------------- tags */
 
   const tags = () => splitTags(props.tagsValue);
-
-  const addTag = () => {
-    const tag = tagDraft().trim();
-    if (tag === "" || tags().includes(tag)) {
-      setTagDraft("");
-      return;
-    }
-    props.onSetField("tags", joinTags([...tags(), tag]));
-    setTagDraft("");
-  };
 
   const removeTag = (tag: string) => {
     props.onSetField(
@@ -344,7 +391,7 @@ export function FormSidebar(props: FormSidebarProps) {
   return (
     <aside
       class={`${props.open ? "flex" : "hidden"} w-full min-w-0 shrink-0 flex-col gap-4`}
-      aria-label="Document sidebar"
+      aria-label={t("components.form.sidebar.aria")}
       aria-busy={loading()}
       data-name="FormSidebar"
     >
@@ -371,8 +418,8 @@ export function FormSidebar(props: FormSidebarProps) {
             <Button
               variant="ghost"
               size="icon-sm"
-              aria-label="Print"
-              title="Print"
+              aria-label={t("components.form.sidebar.print")}
+              title={t("components.form.sidebar.print")}
               disabled={props.view.is_new || props.view.name === "" || !props.canPrint}
               onClick={() => props.onPrint()}
             >
@@ -381,8 +428,14 @@ export function FormSidebar(props: FormSidebarProps) {
             <Button
               variant="ghost"
               size="icon-sm"
-              aria-label={props.liked ? "Unlike this document" : "Like this document"}
-              title={`${props.likeCount} ${props.likeCount === 1 ? "like" : "likes"}`}
+              aria-label={
+                props.liked
+                  ? t("components.form.sidebar.unlike_document")
+                  : t("components.form.sidebar.like_document")
+              }
+              title={t("components.form.sidebar.like_with_count", [
+                ["count", String(props.likeCount)],
+              ])}
               aria-pressed={props.liked}
               disabled={props.view.is_new || props.view.name === "" || props.likePending}
               onClick={() => props.onToggleLike()}
@@ -396,7 +449,7 @@ export function FormSidebar(props: FormSidebarProps) {
               variant="ghost"
               size="icon-xs"
               class="lg:hidden"
-              aria-label="Close sidebar"
+              aria-label={t("components.form.sidebar.close")}
               onClick={() => props.onClose()}
             >
               <FormIcon name="x" class="size-4" />
@@ -418,7 +471,7 @@ export function FormSidebar(props: FormSidebarProps) {
 
       <Show when={loading()}>
         <p class="sr-only" role="status">
-          Loading the document's collaboration panel…
+          {t("components.form.sidebar.loading")}
         </p>
       </Show>
 
@@ -433,12 +486,20 @@ export function FormSidebar(props: FormSidebarProps) {
         )}
       </Show>
 
+      <DocTypeActionsPanel
+        actions={actions()}
+        doctype={props.view.doctype}
+        name={props.view.name}
+        fields={props.view.fields}
+        onReload={() => props.onReload()}
+      />
+
       {/* ---- Assign ---- */}
       <section class="flex flex-col gap-2">
         <SidebarRow
           icon="user-plus"
-          label="Assign"
-          ariaLabel="Assign a user"
+          label={t("components.form.sidebar.assign")}
+          ariaLabel={t("components.form.sidebar.assign_user")}
           onAdd={() => toggle("assign")}
         />
         <Show when={assignments().length > 0}>
@@ -452,7 +513,9 @@ export function FormSidebar(props: FormSidebarProps) {
                   <Button
                     variant="ghost"
                     size="icon-xs"
-                    aria-label={`Remove assignment for ${entry.assigned_to}`}
+                    aria-label={t("components.form.sidebar.remove_assignment_for", [
+                      ["user", entry.assigned_to],
+                    ])}
                     disabled={!canWrite()}
                     onClick={() => void removeAssignment(entry.assigned_to)}
                   >
@@ -465,28 +528,24 @@ export function FormSidebar(props: FormSidebarProps) {
         </Show>
         <Show when={openSection() === "assign"}>
           <div class="flex items-center gap-2">
-            <Input
-              type="text"
-              value={assignUser()}
-              disabled={!canWrite()}
-              placeholder="user@example.com"
-              aria-label="Assign a user"
-              onInput={(event) => setAssignUser(event.currentTarget.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  event.preventDefault();
+            <DocPicker
+              id="sidebar-assign"
+              target="User"
+              values={assignUser() === "" ? [] : [assignUser()]}
+              mode="single"
+              displayField="full_name"
+              placeholder={t("components.form.sidebar.search_user")}
+              readOnly={!canWrite()}
+              autofocus
+              onChange={(next) => setAssignUser(next[0] ?? "")}
+              onSelect={(next) => {
+                const user = next[0] ?? "";
+                setAssignUser(user);
+                if (user !== "") {
                   void addAssignment();
                 }
               }}
             />
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={!canWrite() || assignUser().trim() === ""}
-              onClick={() => void addAssignment()}
-            >
-              Assign
-            </Button>
           </div>
         </Show>
       </section>
@@ -495,8 +554,8 @@ export function FormSidebar(props: FormSidebarProps) {
       <section class="flex flex-col gap-2">
         <SidebarRow
           icon="paperclip"
-          label="Attachments"
-          ariaLabel="Attach a file"
+          label={t("components.form.sidebar.attachments")}
+          ariaLabel={t("components.form.sidebar.attach_file")}
           onAdd={() => toggle("files")}
         />
         <Show when={attachments().length > 0}>
@@ -515,7 +574,9 @@ export function FormSidebar(props: FormSidebarProps) {
                   <Button
                     variant="ghost"
                     size="icon-xs"
-                    aria-label={`Remove ${entry.file_name}`}
+                    aria-label={t("components.form.sidebar.remove_attachment_for", [
+                      ["name", entry.file_name],
+                    ])}
                     disabled={!canWrite()}
                     onClick={() => void removeAttachment(entry.id)}
                   >
@@ -535,7 +596,9 @@ export function FormSidebar(props: FormSidebarProps) {
                 disabled={!canWrite() || uploadBusy()}
                 onClick={() => filePicker?.click()}
               >
-                {uploadBusy() ? "Uploading…" : "Upload file"}
+                {uploadBusy()
+                  ? t("components.form.attach.uploading")
+                  : t("components.file_picker.upload")}
               </Button>
             </div>
             <div class="flex items-center gap-2">
@@ -543,8 +606,8 @@ export function FormSidebar(props: FormSidebarProps) {
                 type="url"
                 value={attachmentUrl()}
                 disabled={!canWrite()}
-                placeholder="Attach by URL"
-                aria-label="Attach by URL"
+                placeholder={t("components.form.sidebar.attach_url")}
+                aria-label={t("components.form.sidebar.attach_url")}
                 onInput={(event) => setAttachmentUrl(event.currentTarget.value)}
                 onKeyDown={(event) => {
                   if (event.key === "Enter") {
@@ -571,7 +634,7 @@ export function FormSidebar(props: FormSidebarProps) {
                   }
                 }}
               >
-                Attach
+                {t("components.form.gallery.attach")}
               </Button>
             </div>
           </div>
@@ -582,8 +645,8 @@ export function FormSidebar(props: FormSidebarProps) {
       <section class="flex flex-col gap-2">
         <SidebarRow
           icon="tag"
-          label="Tags"
-          ariaLabel="Add a tag"
+          label={t("components.form.sidebar.tags")}
+          ariaLabel={t("components.form.sidebar.add_tag")}
           onAdd={() => toggle("tags")}
         />
         <Show when={tags().length > 0}>
@@ -596,7 +659,7 @@ export function FormSidebar(props: FormSidebarProps) {
                     <button
                       type="button"
                       class="shrink-0 text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                      aria-label={`Remove tag ${tag}`}
+                      aria-label={t("components.form.sidebar.remove_tag", [["tag", tag]])}
                       onClick={() => removeTag(tag)}
                     >
                       <FormIcon name="x" class="size-3" />
@@ -609,28 +672,18 @@ export function FormSidebar(props: FormSidebarProps) {
         </Show>
         <Show when={openSection() === "tags"}>
           <div class="flex items-center gap-2">
-            <Input
-              type="text"
-              value={tagDraft()}
-              disabled={props.tagsReadOnly}
-              placeholder="New tag"
-              aria-label="New tag"
-              onInput={(event) => setTagDraft(event.currentTarget.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  addTag();
-                }
-              }}
+            <DocPicker
+              id="sidebar-tags"
+              target="Tag"
+              values={tags()}
+              mode="multiple"
+              placeholder={t("components.form.field.tags_placeholder")}
+              readOnly={props.tagsReadOnly}
+              allowFreeText
+              showChips={false}
+              autofocus
+              onChange={(next) => props.onSetField("tags", joinTags(next))}
             />
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={props.tagsReadOnly || tagDraft().trim() === ""}
-              onClick={addTag}
-            >
-              Add
-            </Button>
           </div>
         </Show>
       </section>
@@ -639,8 +692,8 @@ export function FormSidebar(props: FormSidebarProps) {
       <section class="flex flex-col gap-2">
         <SidebarRow
           icon="share-2"
-          label="Share"
-          ariaLabel="Share with a user"
+          label={t("components.form.sidebar.share")}
+          ariaLabel={t("components.form.sidebar.share_with_user")}
           onAdd={() => toggle("share")}
         />
         <Show when={shares().length > 0}>
@@ -652,12 +705,18 @@ export function FormSidebar(props: FormSidebarProps) {
                     <UserName id={entry.user} />
                   </span>
                   <span class="shrink-0 text-xs text-muted-foreground">
-                    {entry.write ? "Can edit" : entry.read ? "Can view" : "—"}
+                    {entry.write
+                      ? t("components.form.sidebar.can_edit")
+                      : entry.read
+                        ? t("components.form.sidebar.can_view")
+                        : "—"}
                   </span>
                   <Button
                     variant="ghost"
                     size="icon-xs"
-                    aria-label={`Remove share for ${entry.user}`}
+                    aria-label={t("components.form.sidebar.remove_share_for", [
+                      ["user", entry.user],
+                    ])}
                     disabled={!canWrite()}
                     onClick={() => void removeShare(entry.user)}
                   >
@@ -669,42 +728,40 @@ export function FormSidebar(props: FormSidebarProps) {
           </ul>
         </Show>
         <Show when={openSection() === "share"}>
-          <div class="flex items-center gap-2">
-            <div class="w-28 shrink-0">
-              <Select
-                value={shareLevel()}
-                disabled={!canWrite()}
-                aria-label="Share permission"
-                onChange={(event) =>
-                  setShareLevel(event.currentTarget.value === "write" ? "write" : "read")
-                }
-              >
-                <option value="read">Can view</option>
-                <option value="write">Can edit</option>
-              </Select>
+          <div class="flex flex-col gap-2">
+            <div class="flex items-center gap-2">
+              <div class="w-28 shrink-0">
+                <Select
+                  value={shareLevel()}
+                  disabled={!canWrite()}
+                  aria-label={t("components.form.sidebar.share_permission")}
+                  onChange={(event) =>
+                    setShareLevel(event.currentTarget.value === "write" ? "write" : "read")
+                  }
+                >
+                  <option value="read">{t("components.form.sidebar.can_view")}</option>
+                  <option value="write">{t("components.form.sidebar.can_edit")}</option>
+                </Select>
+              </div>
+              <DocPicker
+                id="sidebar-share"
+                target="User"
+                values={shareUser() === "" ? [] : [shareUser()]}
+                mode="single"
+                displayField="full_name"
+                placeholder={t("components.form.sidebar.search_user")}
+                readOnly={!canWrite()}
+                autofocus
+                onChange={(next) => setShareUser(next[0] ?? "")}
+                onSelect={(next) => {
+                  const user = next[0] ?? "";
+                  setShareUser(user);
+                  if (user !== "") {
+                    void addShare();
+                  }
+                }}
+              />
             </div>
-            <Input
-              type="text"
-              value={shareUser()}
-              disabled={!canWrite()}
-              placeholder="user@example.com"
-              aria-label="Share with a user"
-              onInput={(event) => setShareUser(event.currentTarget.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  void addShare();
-                }
-              }}
-            />
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={!canWrite() || shareUser().trim() === ""}
-              onClick={() => void addShare()}
-            >
-              Share
-            </Button>
           </div>
         </Show>
       </section>
@@ -712,20 +769,26 @@ export function FormSidebar(props: FormSidebarProps) {
       <div class="h-px w-full shrink-0 bg-border" role="presentation" />
 
       {/* ---- Provenance ---- */}
-      <section class="flex flex-col gap-3" aria-label="Document provenance">
+      <section class="flex flex-col gap-3" aria-label={t("components.form.sidebar.provenance")}>
         <ProvenanceLine
           icon="pencil"
-          label="Last edited by"
+          label={t("components.form.sidebar.last_edited_by")}
           who={editedBy(props.doc)}
           at={stampOf(props.doc, "modified")}
         />
         <ProvenanceLine
           icon="user-round"
-          label="Created by"
+          label={t("components.form.sidebar.created_by")}
           who={stampOf(props.doc, "owner")}
           at={stampOf(props.doc, "creation")}
         />
       </section>
+
+      <ConnectionsPanel
+        connections={connections()}
+        error={connectionsError()}
+        modules={connectionModules()}
+      />
 
       <input
         ref={(node) => (filePicker = node)}
@@ -786,9 +849,11 @@ function ProvenanceLine(props: {
       return "";
     }
     if (Date.now() - stamp < 60_000) {
-      return "now";
+      return t("components.time.now");
     }
-    return `${relativeAge(props.at, Date.now())} ago`;
+    return t("components.time.relative_ago", [
+      ["age", relativeAge(props.at, Date.now())],
+    ]);
   };
   return (
     <div class="flex items-start gap-2">

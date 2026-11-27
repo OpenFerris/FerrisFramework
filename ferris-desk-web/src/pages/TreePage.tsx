@@ -26,7 +26,7 @@ import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import { tOr } from "@/app/text";
+import { t, tOr } from "@/app/text";
 import {
   apiGet,
   apiRequest,
@@ -74,7 +74,7 @@ async function fetchMeta(doctype: string): Promise<unknown> {
     throw new Error(outcome.message);
   }
   if (outcome.status < 200 || outcome.status >= 300) {
-    throw new Error(errorText(outcome, `Could not load the metadata of ${doctype}`));
+    throw new Error(errorText(outcome, t("views.common.metadata_failed", [["doctype", doctype]])));
   }
   return outcome.body;
 }
@@ -96,10 +96,10 @@ async function fetchPage(doctype: string, start: number): Promise<ListBody> {
     throw new Error(outcome.message);
   }
   if (outcome.status < 200 || outcome.status >= 300) {
-    throw new Error(errorText(outcome, "Could not load the tree rows"));
+    throw new Error(errorText(outcome, t("views.tree.load_failed")));
   }
   if (!isListBody(outcome.body)) {
-    throw new Error("The list response is not a list envelope.");
+    throw new Error(t("views.common.invalid_list_body"));
   }
   return outcome.body;
 }
@@ -149,7 +149,7 @@ export default function TreePage() {
     const stale = () => disposed || token !== loadToken;
     const type = doctype();
     if (type === "") {
-      setFailure("The route does not name a DocType.");
+      setFailure(t("views.common.route_no_doctype"));
       setLoading(false);
       return;
     }
@@ -253,8 +253,8 @@ export default function TreePage() {
       return "";
     }
     const labels: Record<string, string> = {
-      "views.tree.parent_field": "Parent field",
-      "views.tree.label_field": "Label",
+      "views.tree.parent_field": t("views.tree.parent_field"),
+      "views.tree.label_field": t("views.tree.label_field"),
     };
     return staleTreeFields(current)
       .map((entry) =>

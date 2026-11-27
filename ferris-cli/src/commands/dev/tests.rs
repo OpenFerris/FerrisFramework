@@ -1,5 +1,5 @@
 use super::artifact::{artifact_covers_sources, artifact_is_current, newest_source_mtime};
-use super::project::app_core_wasm_path;
+use super::project::{app_core_wasm_path, app_core_wasm_path_in, target_dir, target_dir_from};
 use super::watch::{DEBOUNCE, drain_pending, recv_change, should_rebuild};
 use super::*;
 use notify::Event;
@@ -270,9 +270,41 @@ fn an_artifact_older_than_a_source_is_not_current() {
 
 #[test]
 fn the_component_lands_where_the_watcher_looks_for_it() {
-    let path = app_core_wasm_path(Path::new("/srv/app"), "my-app", "dev");
+    let path = app_core_wasm_path_in(Path::new("/srv/app/target"), "my-app", "dev");
     assert!(
         path.ends_with("target/wasm32-wasip2/debug/my_app.wasm"),
+        "{path:?}"
+    );
+}
+
+/// `CARGO_TARGET_DIR` is how a bench (or CI) shares one build cache. Cargo
+/// resolves a relative value against the directory it runs in, which for
+/// `ferris dev` is the app directory; an absolute value is used as given.
+#[test]
+fn cargo_target_dir_overrides_the_project_target() {
+    let project = Path::new("/srv/app");
+
+    assert_eq!(
+        target_dir_from(project, Some(std::ffi::OsString::from("/srv/cache"))),
+        PathBuf::from("/srv/cache")
+    );
+    assert_eq!(
+        target_dir_from(project, Some(std::ffi::OsString::from("build-cache"))),
+        PathBuf::from("/srv/app/build-cache")
+    );
+    assert_eq!(
+        target_dir_from(project, None),
+        PathBuf::from("/srv/app/target")
+    );
+    assert_eq!(
+        target_dir_from(project, Some(std::ffi::OsString::new())),
+        PathBuf::from("/srv/app/target"),
+        "an empty variable means unset"
+    );
+
+    let path = app_core_wasm_path_in(Path::new("/srv/cache"), "my-app", "dev");
+    assert!(
+        path.ends_with("wasm32-wasip2/debug/my_app.wasm"),
         "{path:?}"
     );
 }
@@ -289,7 +321,7 @@ fn a_built_artifact_covers_every_source_it_was_built_from() {
 
     // Sources only, no artifact yet: nothing to compare, let the rebuild speak.
     assert!(artifact_is_current(&dir, "scratch"));
-    std::fs::create_dir_all(dir.join("target/wasm32-wasip2/debug")).unwrap();
+    std::fs::create_dir_all(target_dir(&dir).join("wasm32-wasip2/debug")).unwrap();
     std::fs::write(
         app_core_wasm_path(&dir, "scratch", "dev"),
         b"\0asm\x0d\x00\x01\x00",

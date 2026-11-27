@@ -12,7 +12,7 @@ import { Show } from "solid-js";
 import { tOr } from "@/app/text";
 import { Button } from "@/components/ui/button";
 import { messageText } from "@/lib/list-projection";
-import type { MessageKey } from "@/types/bridge";
+import type { BulkProgress, MessageKey } from "@/types/bridge";
 
 export interface ErrorBannerProps {
   message: string;
@@ -43,15 +43,43 @@ export function ErrorBanner(props: ErrorBannerProps) {
   );
 }
 
-export function BulkRunningBanner(props: { total: number }) {
+/**
+ * The bulk delete in flight.
+ *
+ * `ListView.bulk_progress` carries the core's `done`/`total`, so the line reads
+ * "Deleting {done} of {total}…" exactly as `list_view.rs` does. A stale wasm
+ * artifact that answers no progress falls back to the generic line plus the
+ * selection size: the banner never prints `NaN of undefined`.
+ */
+export interface BulkRunningBannerProps {
+  progress: BulkProgress | null;
+  /** Selection size, the fallback count when the core projects no progress. */
+  fallbackTotal?: number;
+}
+
+export function BulkRunningBanner(props: BulkRunningBannerProps) {
   return (
     <div
       class="rounded-md border border-border bg-muted px-3 py-2 text-sm text-muted-foreground"
       role="status"
       aria-live="polite"
     >
-      {tOr("components.list.bulk.running", "Deleting the selected documents…")}
-      <Show when={props.total > 0}> ({props.total})</Show>
+      <Show
+        when={props.progress}
+        fallback={
+          <>
+            {tOr("components.list.bulk.running", "Deleting the selected documents…")}
+            <Show when={(props.fallbackTotal ?? 0) > 0}> ({props.fallbackTotal})</Show>
+          </>
+        }
+      >
+        {(progress) =>
+          tOr("views.list.deleting_progress", "Deleting {done} of {total}…", [
+            ["done", String(progress().done)],
+            ["total", String(progress().total)],
+          ])
+        }
+      </Show>
     </div>
   );
 }

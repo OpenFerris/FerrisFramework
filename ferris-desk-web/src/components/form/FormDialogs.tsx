@@ -8,11 +8,13 @@
  * confirmation.
  */
 
-import { createEffect, createSignal, For } from "solid-js";
+import { createEffect, createSignal, For, Show } from "solid-js";
 
 import { Button } from "@/components/ui/button";
+import { t } from "@/app/text";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import type { FieldState } from "@/types/bridge";
 
 import { FORM_SHORTCUTS } from "./FormTopBar";
 
@@ -45,22 +47,22 @@ export function RenameDialog(props: RenameDialogProps) {
   return (
     <Dialog
       open={props.open}
-      title="Rename this document"
-      description="The new id must be unique and is checked by the server."
+      title={t("components.form.rename.title")}
+      description={t("components.form.rename.description")}
       onClose={props.onClose}
       footer={
         <>
           <Button variant="outline" onClick={props.onClose}>
-            Cancel
+            {t("common.cancel")}
           </Button>
           <Button variant="default" onClick={submit}>
-            Rename
+            {t("components.form.rename.submit")}
           </Button>
         </>
       }
     >
       <label class="flex flex-col gap-1 text-sm font-medium">
-        New name
+        {t("components.form.rename.placeholder")}
         <Input
           type="text"
           value={value()}
@@ -90,13 +92,13 @@ export function DeleteDialog(props: DeleteDialogProps) {
   return (
     <Dialog
       open={props.open}
-      title="Delete this document?"
-      description="The server decides whether this document can be deleted."
+      title={t("components.form.delete.title")}
+      description={t("components.form.delete.description")}
       onClose={props.onClose}
       footer={
         <>
           <Button variant="outline" onClick={props.onClose}>
-            Keep it
+            {t("components.form.delete.keep")}
           </Button>
           <Button
             variant="destructive"
@@ -105,14 +107,13 @@ export function DeleteDialog(props: DeleteDialogProps) {
               props.onConfirm();
             }}
           >
-            Delete
+            {t("components.form.delete.confirm")}
           </Button>
         </>
       }
     >
       <p class="text-sm">
-        <span class="font-medium">{props.name}</span> is removed from the server. A
-        submitted document is cancelled through its own lifecycle, not deleted here.
+        {t("components.form.delete.body", [["name", props.name]])}
       </p>
     </Dialog>
   );
@@ -128,23 +129,22 @@ export function LeaveDialog(props: LeaveDialogProps) {
   return (
     <Dialog
       open={props.open}
-      title="Leave with unsaved changes?"
-      description="The edits on this form have not been saved."
+      title={t("components.form.leave.title")}
+      description={t("components.form.leave.description")}
       onClose={props.onStay}
       footer={
         <>
           <Button variant="outline" onClick={props.onStay}>
-            Keep editing
+            {t("components.form.leave.keep")}
           </Button>
           <Button variant="destructive" onClick={props.onLeave}>
-            Discard and leave
+            {t("components.form.leave.confirm")}
           </Button>
         </>
       }
     >
       <p class="text-sm">
-        Leaving now discards everything typed since the last save. The document on the
-        server is unchanged.
+        {t("components.form.leave.body")}
       </p>
     </Dialog>
   );
@@ -159,11 +159,11 @@ export function ShortcutsDialog(props: ShortcutsDialogProps) {
   return (
     <Dialog
       open={props.open}
-      title="Keyboard shortcuts"
+      title={t("components.form.shortcuts.title")}
       onClose={props.onClose}
       footer={
         <Button variant="outline" onClick={props.onClose}>
-          Close
+          {t("common.close")}
         </Button>
       }
     >
@@ -172,15 +172,135 @@ export function ShortcutsDialog(props: ShortcutsDialogProps) {
           {([keys, description]) => (
             <>
               <dt class="font-mono text-xs text-foreground">{keys}</dt>
-              <dd class="text-muted-foreground">{description}</dd>
+              <dd class="text-muted-foreground">{t(description)}</dd>
             </>
           )}
         </For>
       </dl>
       <p class="text-xs text-muted-foreground">
-        Shortcuts do not fire while a dialog is open, and browser-reserved combinations
-        are left to the browser.
+        {t("components.form.shortcuts.note")}
       </p>
+    </Dialog>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Jump to field / linked documents                                           */
+/* -------------------------------------------------------------------------- */
+
+/** The layout breaks and read-only renderers have no input to focus. */
+export function isJumpable(fieldtype: string): boolean {
+  return !["Tab Break", "Section Break", "Column Break", "HTML", "Table"].includes(
+    fieldtype,
+  );
+}
+
+function focusField(fieldname: string): void {
+  if (typeof document === "undefined") {
+    return;
+  }
+  const element = document.getElementById(`field-${fieldname}`);
+  if (element === null) {
+    return;
+  }
+  (element as HTMLElement).focus();
+  (element as HTMLElement).scrollIntoView({ block: "center" });
+}
+
+export interface JumpToFieldDialogProps {
+  open: boolean;
+  fields: readonly FieldState[];
+  onClose: () => void;
+}
+
+export function JumpToFieldDialog(props: JumpToFieldDialogProps) {
+  return (
+    <Dialog
+      open={props.open}
+      title={t("components.form.menu.jump_to_field")}
+      description={t("components.form.shortcuts.jump_description")}
+      onClose={props.onClose}
+      footer={
+        <Button variant="outline" onClick={props.onClose}>
+          {t("common.close")}
+        </Button>
+      }
+    >
+      <div class="flex max-h-80 flex-col gap-1 overflow-y-auto">
+        <For each={props.fields.filter((field) => isJumpable(field.fieldtype))}>
+          {(field) => (
+            <button
+              type="button"
+              class="flex items-center justify-between rounded-md px-3 py-2 text-left text-sm outline-none hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring"
+              onClick={() => {
+                focusField(field.fieldname);
+                props.onClose();
+              }}
+            >
+              <span class="truncate">{field.label || field.fieldname}</span>
+              <span class="ms-2 shrink-0 font-mono text-xs text-muted-foreground">
+                {field.fieldname}
+              </span>
+            </button>
+          )}
+        </For>
+      </div>
+    </Dialog>
+  );
+}
+
+export interface LinkedDocument {
+  label: string;
+  target: string;
+  value: string;
+}
+
+export interface LinkedDocumentsDialogProps {
+  open: boolean;
+  module: string;
+  linked: readonly LinkedDocument[];
+  onClose: () => void;
+}
+
+export function LinkedDocumentsDialog(props: LinkedDocumentsDialogProps) {
+  const href = (entry: LinkedDocument): string =>
+    `/desk/${encodeURIComponent(props.module)}/${encodeURIComponent(entry.target)}/${encodeURIComponent(entry.value)}`;
+  return (
+    <Dialog
+      open={props.open}
+      title={t("components.form.linked_docs.title")}
+      onClose={props.onClose}
+      footer={
+        <Button variant="outline" onClick={props.onClose}>
+          {t("common.close")}
+        </Button>
+      }
+    >
+      <div class="flex max-h-80 flex-col gap-1 overflow-y-auto">
+        <Show
+          when={props.linked.length > 0}
+          fallback={
+            <p class="py-4 text-center text-sm text-muted-foreground">
+              {t("components.form.linked_docs.empty")}
+            </p>
+          }
+        >
+          <For each={props.linked}>
+            {(entry) => (
+              <a
+                class="flex items-center justify-between rounded-md px-3 py-2 text-sm outline-none hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring"
+                href={href(entry)}
+                onClick={props.onClose}
+              >
+                <span class="truncate">{entry.label}</span>
+                <span class="ms-2 shrink-0 font-mono text-xs text-muted-foreground">
+                  {entry.target}/{entry.value}
+                </span>
+              </a>
+            )}
+          </For>
+        </Show>
+      </div>
     </Dialog>
   );
 }

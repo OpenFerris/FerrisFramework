@@ -36,7 +36,7 @@ import { ThemeDialog } from "./theme";
 import { TopBar } from "./top-bar";
 import { Sidebar, workspaceTarget } from "./sidebar";
 import { MobileDrawer, MobileNav } from "./mobile-shell";
-import { FormBarProvider } from "@/components/form/form-bar";
+import { FormBarProvider, useFormBar } from "@/components/form/form-bar";
 import { SearchDialog } from "./search-dialog";
 import { NotificationsPanel } from "./notifications-panel";
 import { trail } from "./crumbs";
@@ -48,6 +48,7 @@ import {
   loginRedirect,
 } from "./routing";
 import {
+  MOBILE_PREFS_EVENT,
   readMobilePrefs,
   writeMobilePrefs,
   type MobilePrefs,
@@ -84,9 +85,24 @@ import { pushToast } from "@/lib/effects";
 import ReloginDialog from "@/pages/ReloginDialog";
 
 export function AppFrame(props: { children?: JSX.Element }): JSX.Element {
+  // The provider wraps the whole shell, not only the bar: a route in
+  // full-screen mode must be able to hide the rail and the bottom bar, and
+  // those live outside `<main>`.
+  return (
+    <FormBarProvider>
+      <AppFrameBody>{props.children}</AppFrameBody>
+    </FormBarProvider>
+  );
+}
+
+function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
   const session = useSession();
   const location = useLocation();
   const navigate = useNavigate();
+  const bar = useFormBar();
+  // Dashboard full screen: the board owns the viewport, so the shell removes
+  // the navigation and the bar keeps only the exit action (`app/mod.rs:438`).
+  const fullscreen = () => bar?.state()?.chrome?.fullscreen === true;
 
   const [sidebarOpen, setSidebarOpen] = createSignal(true);
   const [mobileMenuOpen, setMobileMenuOpen] = createSignal(false);
@@ -108,6 +124,15 @@ export function AppFrame(props: { children?: JSX.Element }): JSX.Element {
   const [notificationsError, setNotificationsError] = createSignal<string | null>(null);
 
   const [prefs, setPrefs] = createSignal<MobilePrefs>(readMobilePrefs());
+  // The settings screen writes the same localStorage key; this event keeps the
+  // live shell (rail, bottom nav, drawer) in step without a reload.
+  onMount(() => {
+    const refresh = (): void => {
+      setPrefs(readMobilePrefs());
+    };
+    window.addEventListener(MOBILE_PREFS_EVENT, refresh);
+    onCleanup(() => window.removeEventListener(MOBILE_PREFS_EVENT, refresh));
+  });
 
   const loginRoute = (): boolean => isLoginPath(location.pathname);
   const bare = (): boolean => isBareChrome(location.pathname);
@@ -264,6 +289,15 @@ export function AppFrame(props: { children?: JSX.Element }): JSX.Element {
 
   // A route change closes the drawer; the panel belongs to the page and stays.
   createEffect(
+    on(fullscreen, (active) => {
+      if (active) {
+        setMobileMenuOpen(false);
+        setNotificationsOpen(false);
+      }
+    }),
+  );
+
+  createEffect(
     on(
       () => location.pathname,
       () => setMobileMenuOpen(false),
@@ -340,7 +374,7 @@ export function AppFrame(props: { children?: JSX.Element }): JSX.Element {
 
       <div class="flex h-dvh flex-col bg-muted">
         <div class="flex min-h-0 flex-1">
-          <Show when={!bare()}>
+          <Show when={!bare() && !fullscreen()}>
             <div class="hidden h-full md:flex">
               <Sidebar
                 workspaces={workspaces()}
@@ -368,11 +402,10 @@ export function AppFrame(props: { children?: JSX.Element }): JSX.Element {
             id="desk-main"
             tabindex="-1"
             class="flex min-h-0 flex-1 flex-col overflow-hidden md:pb-0"
-            classList={{ "pb-16": prefs().bottom_nav }}
+            classList={{ "pb-16": prefs().bottom_nav && !fullscreen() }}
           >
             {/* The route content publishes the form's status/actions and the
                 bar above reads them: both must live under one provider. */}
-            <FormBarProvider>
             <TopBar
               user={session.user()}
               workspaces={workspaces()}
@@ -406,7 +439,7 @@ export function AppFrame(props: { children?: JSX.Element }): JSX.Element {
               </div>
             </Show>
 
-            <Show when={session.site().announcement.trim() !== ""}>
+            <Show when={!fullscreen() && session.site().announcement.trim() !== ""}>
               <div class="flex items-center gap-3 border-b bg-muted px-4 py-2 text-sm" role="note">
                 <span class="min-w-0 flex-1 truncate">{session.site().announcement}</span>
                 <Show when={helpLink() !== null}>
@@ -423,10 +456,10 @@ export function AppFrame(props: { children?: JSX.Element }): JSX.Element {
             </Show>
 
             <div class="min-h-0 flex-1 overflow-auto">{props.children}</div>
-            </FormBarProvider>
           </main>
         </div>
 
+        <Show when={!fullscreen()}>
         <MobileNav
           pathname={location.pathname}
           unread={unread()}
@@ -439,7 +472,9 @@ export function AppFrame(props: { children?: JSX.Element }): JSX.Element {
           notificationsOpen={notificationsOpen()}
           menuOpen={mobileMenuOpen()}
         />
+        </Show>
 
+        <Show when={!fullscreen()}>
         <MobileDrawer
           open={mobileMenuOpen()}
           onClose={() => setMobileMenuOpen(false)}
@@ -468,15 +503,16 @@ export function AppFrame(props: { children?: JSX.Element }): JSX.Element {
           onRetry={() => void loadNavigation()}
           user={session.user()}
         />
+        </Show>
 
         <SearchDialog
-          open={searchOpen()}
+          open={searchOpen() && !fullscreen()}
           onClose={() => setSearchOpen(false)}
           workspaces={workspaces()}
         />
 
         <NotificationsPanel
-          open={notificationsOpen()}
+          open={notificationsOpen() && !fullscreen()}
           onClose={() => setNotificationsOpen(false)}
           feed={feed()}
           settings={notificationSettings()}

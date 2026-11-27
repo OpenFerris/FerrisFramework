@@ -8,18 +8,18 @@
  * column picker sends `ToggleColumn`/`ResetColumns`. There is no second source
  * of truth for `order`, `rows`, `columns` or the selection.
  *
- * The selected names, the page size, "only my favourites" and the bulk failure
+ * The selected names, the page size, "only my favourites" and the bulk progress
  * all travel in `ListView` (`selected`, `page_size`, `only_liked`,
- * `bulk_failure`); `listProjection` only tolerates a stale wasm artifact. The
- * applied filters and quick rows stay here because the view does not carry
- * them: they seed the panels and write "save view".
+ * `bulk_progress`, `bulk_failure`); `listProjection` only tolerates a stale wasm
+ * artifact. The applied filters and quick rows stay here because the view does
+ * not carry them: they seed the panels and write "save view".
  */
 
 import { useNavigate, useParams } from "@solidjs/router";
 import { createEffect, createMemo, createSignal, onCleanup, on, Show } from "solid-js";
 
 import { useSession } from "@/app/session";
-import { tOr } from "@/app/text";
+import { t, tOr } from "@/app/text";
 import { MissingArtifact } from "@/components/MissingArtifact";
 import { BulkFailureBanner, BulkRunningBanner, ErrorBanner } from "@/components/list/ListBanners";
 import { BulkDeleteDialog } from "@/components/list/ListDialogs";
@@ -48,9 +48,10 @@ import {
   readListMeta,
   standardFilterFields,
 } from "@/lib/list-meta";
+import { viewModes } from "@/lib/list-views";
 import { isSingle } from "@/lib/meta";
 import FormPage from "@/pages/FormPage";
-import { useFormBar } from "@/components/form/form-bar";
+import { useFormBar, type FormBarSwitcher } from "@/components/form/form-bar";
 import { asRow, documentPath, rowName, type Row } from "@/lib/rows";
 import { translate } from "@/lib/translate";
 import { loadDesk, openList, type ListArtifact, type WasmFailure } from "@/lib/wasm";
@@ -142,7 +143,7 @@ export default function ListPage() {
     const deskModule = moduleName();
     const type = doctype();
     if (type === "") {
-      setFailure("The route does not name a DocType.");
+      setFailure(t("views.common.route_no_doctype"));
       return;
     }
 
@@ -171,7 +172,9 @@ export default function ListPage() {
       return;
     }
     if (!metaOutcome.ok || metaOutcome.status < 200 || metaOutcome.status >= 300) {
-      setFailure(errorText(metaOutcome, `Could not load the metadata of ${type}`));
+      setFailure(
+        errorText(metaOutcome, t("views.common.metadata_failed", [["doctype", type]])),
+      );
       return;
     }
     if (isSingle(metaOutcome.body)) {
@@ -197,7 +200,12 @@ export default function ListPage() {
       envelope = openList(loaded.module, type, deskModule, "list", metaJson, "");
     }
     if (!envelope.ok) {
-      setFailure(`Could not open the list (${envelope.error.code}): ${envelope.error.message}`);
+      setFailure(
+        t("views.common.list_open_failed", [
+          ["code", envelope.error.code],
+          ["message", envelope.error.message],
+        ]),
+      );
       return;
     }
 
@@ -350,6 +358,27 @@ export default function ListPage() {
   // shortcuts step aside (`form-bar.tsx` is the shared bar registry). `null`
   // restores the default bar when the page leaves.
   const bar = useFormBar();
+
+  /**
+   * The view switcher, or `null` when there is nothing to switch to.
+   *
+   * `view_modes` semantics: the list is the index and the other modes come from
+   * the DocType's capability flags. The Desk builds the control only when the
+   * list has more than one entry (`top_bar/specs.rs:172-211`), and the list
+   * route is always the `list` mode.
+   */
+  const switcher = createMemo<FormBarSwitcher | null>(() => {
+    const modes = viewModes(meta(), moduleName(), doctype());
+    if (modes.length <= 1) {
+      return null;
+    }
+    const current = modes.find((mode) => mode.id === "list") ?? modes[0];
+    if (current === undefined) {
+      return null;
+    }
+    return { label: current.label, options: modes, current };
+  });
+
   createEffect(() => {
     if (bar === null) {
       return;
@@ -357,10 +386,11 @@ export default function ListPage() {
     const current = view();
     const selected = current?.selection_count ?? 0;
     const canNew = canCreate();
-    // The Desk's list bar: the reload/export icons, then one primary that is
-    // "New" when nothing is selected and the selection menu when rows are
-    // checked (`TopBarAction::SelectionMenu`). The page body is left with the
-    // filters and the table; it never grows a second toolbar.
+    const pageRows = (): Row[] => (view()?.rows ?? []).map(asRow);
+    // The Desk's list bar: the reload icon and the export dropdown, then one
+    // primary that is "New" when nothing is selected and the selection menu
+    // when rows are checked (`TopBarAction::SelectionMenu`). The page body is
+    // left with the filters and the table; it never grows a second toolbar.
     bar.publish({
       status: null,
       saving: false,
@@ -371,11 +401,24 @@ export default function ListPage() {
           run: () => void send("Reload"),
         },
         {
+          // One export control, two payloads: the loaded page or the checked
+          // rows, both through `exportDocuments` so the CSV is identical.
           icon: "download",
           label: tOr("views.list.export", "Export"),
-          run: () => exportRows((current?.rows ?? []).map(asRow)),
+          menu: [
+            {
+              label: tOr("views.list.export_page", "Export page"),
+              run: () => exportRows(pageRows()),
+            },
+            {
+              label: tOr("views.list.export_selection", "Export selection"),
+              disabled: selected === 0,
+              run: () => exportRows(selectedRows()),
+            },
+          ],
         },
       ],
+      switcher: switcher(),
       primary: canNew
         ? selected > 0
           ? {
@@ -394,10 +437,6 @@ export default function ListPage() {
                     setBulkBatch(selected);
                     void send("StartBulk");
                   },
-                },
-                {
-                  label: tOr("views.list.export_selection", "Export selection"),
-                  run: () => exportRows(selectedRows()),
                 },
               ],
             }
@@ -454,7 +493,10 @@ export default function ListPage() {
             />
 
             <Show when={current().bulk_running}>
-              <BulkRunningBanner total={bulkBatch()} />
+              <BulkRunningBanner
+                progress={projection().bulkProgress}
+                fallbackTotal={bulkBatch()}
+              />
             </Show>
 
             {/* The core projects the failure as a catalogue key; the banner

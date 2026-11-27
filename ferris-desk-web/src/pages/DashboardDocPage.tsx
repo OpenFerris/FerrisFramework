@@ -99,7 +99,7 @@ export default function DashboardDocPage() {
     const type = doctype();
     const docname = name();
     if (type === "" || docname === "") {
-      setState({ kind: "error", message: "The route does not name a document." });
+      setState({ kind: "error", message: t("views.common.route_no_document") });
       return;
     }
     setState({ kind: "loading" });
@@ -109,7 +109,7 @@ export default function DashboardDocPage() {
       return;
     }
     if (!metaOutcome.ok || metaOutcome.status < 200 || metaOutcome.status >= 300) {
-      setState({ kind: "error", message: errorText(metaOutcome, `Could not load ${type}`) });
+      setState({ kind: "error", message: errorText(metaOutcome, t("views.common.load_failed", [["name", type]])) });
       return;
     }
     if (!isDashboardMeta(metaOutcome.body)) {
@@ -125,7 +125,7 @@ export default function DashboardDocPage() {
       return;
     }
     if (!docOutcome.ok || docOutcome.status < 200 || docOutcome.status >= 300) {
-      setState({ kind: "error", message: errorText(docOutcome, `Could not load ${docname}`) });
+      setState({ kind: "error", message: errorText(docOutcome, t("views.common.load_failed", [["name", docname]])) });
       return;
     }
     const doc = isRecord(docOutcome.body) ? docOutcome.body : {};

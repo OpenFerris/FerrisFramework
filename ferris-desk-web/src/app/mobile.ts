@@ -103,3 +103,14 @@ function removePrefs(store: Storage): void {
     // See `writeMobilePrefs`.
   }
 }
+
+/** Fired after a settings-screen change so the shell adopts it immediately. */
+export const MOBILE_PREFS_EVENT = "ferris:mobile-prefs";
+
+/** Persist and notify the shell (the settings screen is outside its context). */
+export function publishMobilePrefs(prefs: MobilePrefs): void {
+  writeMobilePrefs(prefs);
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(MOBILE_PREFS_EVENT));
+  }
+}

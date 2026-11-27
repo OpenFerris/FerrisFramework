@@ -29,6 +29,7 @@
  */
 
 import { pathSegment } from "@/app/routing";
+import { t } from "@/app/text";
 import { parseNotificationSettings, type NotificationSettings } from "@/app/types";
 import type { JsonValue } from "@/types/bridge";
 
@@ -120,7 +121,7 @@ function collectDoctypes(value: unknown, into: Set<string>): void {
  * listed, which is why the builder also accepts a typed name.
  */
 export async function fetchDeskCatalogue(): Promise<Outcome<DeskCatalogue>> {
-  const result = await getJson("/api/desk-layout", "Could not load the Desk catalogue");
+  const result = await getJson("/api/desk-layout", t("views.settings.error.catalogue"));
   if (!result.ok) {
     return result;
   }
@@ -149,7 +150,7 @@ export async function fetchDeskCatalogue(): Promise<Outcome<DeskCatalogue>> {
 
 /** `GET /health` — the public liveness answer, `status` or the server's body. */
 export async function fetchHealthStatus(): Promise<Outcome<string>> {
-  const result = await getJson("/health", "Could not reach the server");
+  const result = await getJson("/health", t("views.settings.error.unreachable"));
   if (!result.ok) {
     return result;
   }
@@ -178,13 +179,13 @@ export interface LoadedDocType {
 export async function loadDocType(name: string): Promise<Outcome<LoadedDocType>> {
   const result = await getJson(
     `/api/resource/DocType/${pathSegment(name)}`,
-    `Could not load ${name}`,
+    t("views.settings.error.load_doctype", [["name", name]]),
   );
   if (!result.ok) {
     return result;
   }
   if (!isRecord(result.value)) {
-    return { ok: false, message: `The server returned no DocType row for ${name}.` };
+    return { ok: false, message: t("views.settings.error.no_doctype_row", [["name", name]]) };
   }
   if (result.value.custom !== true) {
     return { ok: true, value: { custom: false, draft: null } };
@@ -193,21 +194,21 @@ export async function loadDocType(name: string): Promise<Outcome<LoadedDocType>>
   if (metaJson.trim() === "") {
     return {
       ok: false,
-      message: `\`${name}\` has no stored metadata; recreate it from code or the builder.`,
+      message: t("views.settings.error.no_stored_metadata", [["name", name]]),
     };
   }
   let meta: unknown;
   try {
     meta = JSON.parse(metaJson);
   } catch {
-    return { ok: false, message: `\`${name}\` has stored metadata that is not valid JSON.` };
+    return { ok: false, message: t("views.settings.error.invalid_metadata", [["name", name]]) };
   }
   return { ok: true, value: { custom: true, draft: parseDoctypeDraft(meta) } };
 }
 
 function parseSavedDraft(value: unknown): Outcome<DoctypeDraft> {
   if (!isRecord(value)) {
-    return { ok: false, message: "The server's DocType answer has no metadata." };
+    return { ok: false, message: t("views.settings.error.no_metadata") };
   }
   return { ok: true, value: parseDoctypeDraft(value) };
 }
@@ -218,7 +219,7 @@ export async function createDocType(draft: DoctypeDraft): Promise<Outcome<Doctyp
     "POST",
     "/api/doctype",
     doctypePayload(draft),
-    "Could not create the DocType",
+    t("views.settings.error.create_doctype"),
   );
   return result.ok ? parseSavedDraft(result.value) : result;
 }
@@ -232,7 +233,7 @@ export async function updateDocType(
     "PUT",
     `/api/doctype/${pathSegment(name)}`,
     doctypePayload(draft),
-    "Could not save the DocType",
+    t("views.settings.error.save_doctype"),
   );
   return result.ok ? parseSavedDraft(result.value) : result;
 }
@@ -248,11 +249,11 @@ export async function loadRolePermissions(
   const [matrixResult, rowsResult] = await Promise.all([
     getJson(
       `/api/doctype/permissions/${pathSegment(doctype)}/manage`,
-      `Could not load the permissions of ${doctype}`,
+      t("views.settings.error.load_permissions", [["doctype", doctype]]),
     ),
     getJson(
       `/api/authz/role-permissions?doctype=${pathSegment(doctype)}`,
-      `Could not load the role permissions of ${doctype}`,
+      t("views.settings.error.load_role_permissions", [["doctype", doctype]]),
     ),
   ]);
   if (!matrixResult.ok) {
@@ -294,7 +295,7 @@ export async function setCustomPermission(
     "PUT",
     `/api/doctype/permissions/${pathSegment(doctype)}/manage`,
     { role, perm_type: permType, granted },
-    "Could not save the custom permission",
+    t("views.settings.error.save_custom_permission"),
   );
   return result.ok ? { ok: true, value: null } : result;
 }
@@ -306,7 +307,7 @@ export async function upsertRolePermission(row: DocPermRow): Promise<Outcome<nul
     "POST",
     "/api/authz/role-permissions",
     body,
-    "Could not save the role permission",
+    t("views.settings.error.save_role_permission"),
   );
   return result.ok ? { ok: true, value: null } : result;
 }
@@ -320,7 +321,7 @@ export async function deleteRolePermission(
     "DELETE",
     `/api/authz/role-permissions/${pathSegment(doctype)}/${pathSegment(role)}`,
     null,
-    "Could not remove the role permission",
+    t("views.settings.error.remove_role_permission"),
   );
   return result.ok ? { ok: true, value: null } : result;
 }
@@ -332,7 +333,7 @@ export async function deleteRolePermission(
 export async function fetchNotificationSettings(): Promise<Outcome<NotificationSettings>> {
   const result = await getJson(
     "/api/notification-settings",
-    "Could not load the notification settings",
+    t("views.settings.error.load_notifications"),
   );
   return result.ok
     ? { ok: true, value: parseNotificationSettings(result.value) }
@@ -350,7 +351,7 @@ export async function saveNotificationSettings(
     "PUT",
     "/api/notification-settings",
     body,
-    "Could not save the notification settings",
+    t("views.settings.error.save_notifications"),
   );
   return result.ok
     ? { ok: true, value: parseNotificationSettings(result.value) }
@@ -369,16 +370,16 @@ export interface MfaState {
 
 /** Read the signed-in user's `mfa_enabled` flag from their own User document. */
 export async function fetchMfaState(): Promise<Outcome<MfaState>> {
-  const session = await getJson("/api/auth/session", "Could not read the session");
+  const session = await getJson("/api/auth/session", t("views.settings.error.read_session"));
   if (!session.ok) {
     return session;
   }
   if (!isRecord(session.value)) {
-    return { ok: false, message: "The session response is not a user." };
+    return { ok: false, message: t("views.settings.error.session_not_user") };
   }
   const id = text(session.value.id);
   if (id === "") {
-    return { ok: false, message: "The session response has no user id." };
+    return { ok: false, message: t("views.settings.error.session_no_id") };
   }
   const account =
     text(session.value.full_name).trim() !== ""
@@ -386,7 +387,7 @@ export async function fetchMfaState(): Promise<Outcome<MfaState>> {
       : text(session.value.email);
   const user = await getJson(
     `/api/resource/User/${pathSegment(id)}`,
-    "Could not read the account",
+    t("views.settings.error.read_account"),
   );
   if (!user.ok) {
     return user;
@@ -419,7 +420,7 @@ export async function enableMfa(
       account_name: accountName.trim() === "" ? null : accountName.trim(),
       password,
     },
-    "Could not start two-factor enrolment",
+    t("views.settings.error.start_two_factor"),
   );
   if (!result.ok) {
     return result;
@@ -444,7 +445,7 @@ export async function activateMfa(code: string, password: string): Promise<Outco
     "POST",
     "/api/auth/mfa/activate",
     { code, password },
-    "Could not enable two-factor authentication",
+    t("views.settings.error.enable_two_factor"),
   );
   return result.ok ? { ok: true, value: null } : result;
 }
@@ -455,7 +456,7 @@ export async function disableMfa(code: string, password: string): Promise<Outcom
     "POST",
     "/api/auth/mfa/disable",
     { code, password },
-    "Could not disable two-factor authentication",
+    t("views.settings.error.disable_two_factor"),
   );
   return result.ok ? { ok: true, value: null } : result;
 }
@@ -466,7 +467,7 @@ export async function signOutEverywhere(): Promise<Outcome<null>> {
     "POST",
     "/api/auth/logout-all",
     null,
-    "Could not sign out every session",
+    t("views.settings.error.signout_all"),
   );
   return result.ok ? { ok: true, value: null } : result;
 }
