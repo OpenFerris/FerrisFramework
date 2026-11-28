@@ -1188,7 +1188,7 @@ try {
         const input = document.querySelector('[role=dialog] input, [data-slot=dialog-content] input');
         if (!(input instanceof HTMLInputElement)) return false;
         const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-        setter?.call(input, 'Role');
+        setter?.call(input, 'Task');
         input.dispatchEvent(new Event('input', { bubbles: true }));
         return true;
       })()`);
