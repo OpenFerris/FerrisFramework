@@ -323,6 +323,7 @@ try {
   await navigate(page, `${SOLID}/`);
   await waitFor(page, "location.pathname === '/desk'", "root redirect", 15_000);
   report.steps.push({ step: "root-redirect", path: await evaluate(page, "location.pathname") });
+
   report.screenshots.solidDashboard = await screenshot(page, "solid-dashboard");
 
   // A real multi-tab form (User has Profile/Security/Activity): tabs, section

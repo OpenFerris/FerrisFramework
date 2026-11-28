@@ -10,6 +10,149 @@
    Every colour, radius and shadow decision for a component lives there. */
 @import "./components.css";
 
+/*
+  Ferris Foundry palette
+  ----------------------
+  `solid-ui.css` writes its Vega values after `tokens.css`, so the product
+  palette is restated here, after every import, to win without editing the
+  generated preset. The names are the contract; the values are the Desk's
+  identity (ADR 0010).
+*/
+:root {
+  color-scheme: light;
+
+  --radius: 0.75rem;
+
+  /* Structural (not part of a theme palette): the Desk's chrome metrics.
+     Components read these instead of repeating a width/height literal. */
+  --sidebar-width: 16rem;
+  --sidebar-width-icon: 3.75rem;
+  --bottom__nav__height: 4.25rem;
+
+  /* Base palette — porcelain paper, ink, oxidised copper. */
+  --background: oklch(0.981 0.004 85);
+  --foreground: oklch(0.215 0.015 260);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.215 0.015 260);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.215 0.015 260);
+  --primary: oklch(0.545 0.155 38);
+  --primary-foreground: oklch(0.99 0.004 85);
+  --secondary: oklch(0.955 0.008 85);
+  --secondary-foreground: oklch(0.27 0.02 260);
+  --muted: oklch(0.955 0.006 85);
+  --muted-foreground: oklch(0.535 0.018 260);
+  --accent: oklch(0.95 0.012 70);
+  --accent-foreground: oklch(0.30 0.04 45);
+  --border: oklch(0.905 0.006 85);
+  --input: oklch(0.895 0.008 85);
+  --ring: oklch(0.62 0.12 38);
+
+  /* Status */
+  --destructive: oklch(0.56 0.205 27);
+  --destructive-foreground: oklch(0.99 0.004 85);
+  --success: oklch(0.58 0.11 165);
+  --success-foreground: oklch(0.99 0.004 165);
+  --warning: oklch(0.78 0.15 80);
+  --warning-foreground: oklch(0.22 0.02 80);
+  --info: oklch(0.56 0.12 245);
+  --info-foreground: oklch(0.99 0.004 245);
+
+  /* Surfaces */
+  --surface: oklch(0.965 0.006 85);
+  --surface-foreground: oklch(0.215 0.015 260);
+  --overlay: oklch(0.16 0.02 260 / 55%);
+
+  /* Desk chrome — the rail is the room's dark timber, the paper is the work. */
+  --sidebar: oklch(0.175 0.018 260);
+  --sidebar-foreground: oklch(0.94 0.006 85);
+  --sidebar-primary: oklch(0.545 0.155 38);
+  --sidebar-primary-foreground: oklch(0.99 0.004 85);
+  --sidebar-border: oklch(1 0 0 / 10%);
+  --sidebar-accent: oklch(0.24 0.02 260);
+  --sidebar-accent-foreground: oklch(0.98 0.004 85);
+  --sidebar-ring: oklch(0.62 0.12 38);
+  --topbar: oklch(0.981 0.004 85 / 82%);
+  --topbar-foreground: oklch(0.215 0.015 260);
+  --topbar-border: oklch(0.905 0.006 85 / 80%);
+
+  /* Soft embossed paper: one shadow family reads the same in both themes. */
+  --shadow-ink: oklch(0.215 0.015 260 / 9%);
+  --shadow-soft: 0 1px 2px var(--shadow-ink), 0 10px 30px -18px var(--shadow-ink);
+  --shadow-lift: 0 2px 4px var(--shadow-ink), 0 18px 40px -22px var(--shadow-ink);
+
+  /* Desk folder accents (user-chosen, fixed hues). Each one paints a folder
+     tile and its picker swatch through `.ferris-desk-folder--*`. */
+  --folder-slate: oklch(0.446 0.043 257.281);
+  --folder-blue: oklch(0.546 0.245 262.881);
+  --folder-emerald: oklch(0.596 0.145 163.225);
+  --folder-amber: oklch(0.555 0.163 48.998);
+  --folder-rose: oklch(0.586 0.253 17.585);
+  --folder-violet: oklch(0.541 0.281 293.009);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --background: oklch(0.155 0.012 260);
+  --foreground: oklch(0.96 0.005 85);
+  --card: oklch(0.205 0.014 260);
+  --card-foreground: oklch(0.96 0.005 85);
+  --popover: oklch(0.225 0.015 260);
+  --popover-foreground: oklch(0.96 0.005 85);
+  --primary: oklch(0.72 0.14 42);
+  --primary-foreground: oklch(0.16 0.02 260);
+  --secondary: oklch(0.25 0.016 260);
+  --secondary-foreground: oklch(0.96 0.005 85);
+  --muted: oklch(0.25 0.016 260);
+  --muted-foreground: oklch(0.72 0.014 85);
+  --accent: oklch(0.26 0.02 45);
+  --accent-foreground: oklch(0.97 0.004 85);
+  --border: oklch(1 0 0 / 12%);
+  --input: oklch(1 0 0 / 16%);
+  --ring: oklch(0.70 0.12 42);
+
+  /* Status */
+  --destructive: oklch(0.70 0.19 22.216);
+  --destructive-foreground: oklch(0.99 0.004 85);
+  --success: oklch(0.70 0.14 165);
+  --success-foreground: oklch(0.16 0.02 165);
+  --warning: oklch(0.82 0.16 84.429);
+  --warning-foreground: oklch(0.20 0.02 80);
+  --info: oklch(0.72 0.13 240);
+  --info-foreground: oklch(0.16 0.02 240);
+
+  /* Surfaces */
+  --surface: oklch(0.19 0.014 260);
+  --surface-foreground: oklch(0.96 0.005 85);
+  --overlay: oklch(0 0 0 / 65%);
+
+  /* Desk chrome */
+  --sidebar: oklch(0.115 0.012 260);
+  --sidebar-foreground: oklch(0.94 0.006 85);
+  --sidebar-primary: oklch(0.72 0.14 42);
+  --sidebar-primary-foreground: oklch(0.16 0.02 260);
+  --sidebar-border: oklch(1 0 0 / 10%);
+  --sidebar-accent: oklch(0.20 0.016 260);
+  --sidebar-accent-foreground: oklch(0.98 0.004 85);
+  --sidebar-ring: oklch(0.70 0.12 42);
+  --topbar: oklch(0.155 0.012 260 / 82%);
+  --topbar-foreground: oklch(0.96 0.005 85);
+  --topbar-border: oklch(1 0 0 / 10%);
+
+  --shadow-ink: oklch(0 0 0 / 45%);
+  --shadow-soft: 0 1px 2px var(--shadow-ink), 0 10px 30px -18px var(--shadow-ink);
+  --shadow-lift: 0 2px 4px var(--shadow-ink), 0 18px 40px -22px var(--shadow-ink);
+
+  /* Desk folder accents (lighter shades for contrast on dark surfaces). */
+  --folder-slate: oklch(0.869 0.022 252.894);
+  --folder-blue: oklch(0.809 0.105 251.813);
+  --folder-emerald: oklch(0.845 0.143 164.978);
+  --folder-amber: oklch(0.879 0.169 91.605);
+  --folder-rose: oklch(0.81 0.117 11.638);
+  --folder-violet: oklch(0.811 0.111 293.571);
+}
+
 /* Tailwind has to scan the Solid sources: without this every conditional
    utility used only in a TSX expression (`data-[state=open]:opacity-100`, …)
    would be missing from the build. */
@@ -679,4 +822,164 @@
   outline: 2px solid var(--primary);
   outline-offset: 4px;
   border-radius: var(--radius-md);
+}
+
+/*
+  Ferris Foundry shell
+  ====================
+  The rail is the room's dark timber; the working surface is porcelain paper
+  with a faint engineering dot grid. These rules are structure and identity,
+  not a second colour system: every value reads the tokens above.
+*/
+@layer base {
+  body {
+    font-family:
+      "Inter Variable", "Inter", ui-sans-serif, system-ui, -apple-system,
+      "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+    letter-spacing: -0.011em;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  input,
+  textarea,
+  select,
+  button {
+    font-family: inherit;
+    letter-spacing: inherit;
+  }
+
+  ::selection {
+    background-color: color-mix(in oklab, var(--primary) 22%, transparent);
+    color: var(--foreground);
+  }
+}
+
+@layer components {
+  .ferris-app-shell {
+    background-color: var(--background);
+    background-image: radial-gradient(
+      color-mix(in oklab, var(--foreground) 7%, transparent) 1px,
+      transparent 1px
+    );
+    background-size: 24px 24px;
+    background-position: 0 0;
+  }
+
+  .ferris-app-surface {
+    background-color: transparent;
+  }
+
+  .ferris-app-scroll {
+    scrollbar-gutter: stable;
+    overscroll-behavior: contain;
+  }
+
+  .ferris-topbar {
+    background-color: var(--topbar);
+    border-color: var(--topbar-border);
+    backdrop-filter: blur(18px) saturate(1.25);
+  }
+  @supports not (backdrop-filter: blur(1px)) {
+    .ferris-topbar {
+      background-color: var(--background);
+    }
+  }
+
+  .ferris-topbar-search {
+    border-radius: 9999px;
+    border-color: color-mix(in oklab, var(--border) 80%, transparent);
+    background-color: color-mix(in oklab, var(--muted) 55%, transparent);
+    box-shadow: inset 0 1px 0 color-mix(in oklab, var(--card) 65%, transparent);
+  }
+  .ferris-topbar-search:hover {
+    border-color: color-mix(in oklab, var(--primary) 42%, var(--border));
+    background-color: var(--card);
+    color: var(--foreground);
+    box-shadow: var(--shadow-soft);
+  }
+
+  .ferris-display {
+    font-weight: 650;
+    letter-spacing: -0.038em;
+    font-variant-ligatures: common-ligatures;
+  }
+
+  .ferris-workspace-switcher {
+    background-color: color-mix(in oklab, var(--sidebar-accent) 72%, transparent);
+    border-color: var(--sidebar-border);
+  }
+  .ferris-workspace-switcher:hover {
+    background-color: var(--sidebar-accent);
+  }
+
+  /* The active route gets a copper signal bar instead of only a tinted row. */
+  [data-slot="sidebar"] [data-active="true"] {
+    position: relative;
+    background-color: var(--sidebar-accent);
+    color: var(--sidebar-accent-foreground);
+  }
+  [data-slot="sidebar"] [data-active="true"]::before {
+    content: "";
+    position: absolute;
+    inset-block: 0.375rem;
+    inset-inline-start: 0;
+    width: 2px;
+    border-radius: 9999px;
+    background-color: var(--sidebar-primary);
+  }
+
+  .ferris-mobile-nav {
+    left: 0.75rem;
+    right: 0.75rem;
+    bottom: calc(0.75rem + env(safe-area-inset-bottom, 0px));
+    width: auto;
+    border: 1px solid var(--sidebar-border);
+    border-radius: 1.25rem;
+    background-color: color-mix(in oklab, var(--sidebar) 94%, transparent);
+    color: var(--sidebar-foreground);
+    box-shadow: var(--shadow-lift);
+    backdrop-filter: blur(18px) saturate(1.2);
+  }
+  .ferris-mobile-nav button {
+    color: color-mix(in oklab, var(--sidebar-foreground) 68%, transparent);
+  }
+  .ferris-mobile-nav button[aria-current="page"] {
+    color: var(--primary);
+  }
+  .ferris-mobile-nav > div {
+    height: var(--bottom__nav__height, 4.25rem);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  .ferris-login-shell {
+    background-color: var(--sidebar);
+    background-image:
+      radial-gradient(
+        color-mix(in oklab, var(--sidebar-foreground) 12%, transparent) 1px,
+        transparent 1px
+      );
+    background-size: 26px 26px;
+    color: var(--sidebar-foreground);
+  }
+  .ferris-login-card {
+    border-radius: 1.5rem;
+    border: 1px solid color-mix(in oklab, var(--sidebar-foreground) 16%, transparent);
+    background-color: var(--card);
+    box-shadow: var(--shadow-lift);
+  }
+
+  .ferris-tile {
+    box-shadow: var(--shadow-soft);
+  }
+  .ferris-tile:hover {
+    box-shadow: var(--shadow-lift);
+  }
+
+  [data-slot="card"] {
+    box-shadow: var(--shadow-soft);
+  }
+
+  .ferris-page {
+    padding-bottom: 0.5rem;
+  }
 }

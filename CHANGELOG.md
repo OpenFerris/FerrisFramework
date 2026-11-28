@@ -99,6 +99,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   viajan en `view_preferences`, `tree_preferences` y `search_preferences`. La
   UI sigue leyendo `localStorage` para el primer paint, pero el servidor es la
   fuente de verdad y limpia las claves que la cuenta ya no tiene.
+- **Identidad Ferris Foundry**: paleta de porcelana, tinta y cobre; rail oscuro,
+  top bar translúcido, retícula técnica, tarjetas con sombra de papel y barra
+  móvil flotante. Los temas built-in se pintan con los tokens CSS y la paridad
+  pasa a comprobar nombres, no valores (ADR 0010).
 - **Pasada de UI/UX en todo el Desk**: `PageHeader`, `Notice` y `PageLoading`
   unifican títulos, banners y primeras lecturas; las pantallas de calendario,
   Kanban, árbol, Gantt, informes, dashboards, escritorio y ajustes comparten

@@ -58,7 +58,10 @@ tema y el helper `cn`, y añade componentes con sus dependencias.
    - `DocPicker` se reconstruyó sobre `Combobox` (single/multi, chips, búsqueda
      remota con debounce y guarda de respuestas antiguas).
 4. **Tema.** Se adopta Vega (tipografía Inter, radios y superficies del preset).
-   Esto sustituye el objetivo de paridad **pixel a pixel** con el Desk Leptos;
+   Desde ADR 0010 los valores de los tokens built-in son los de Ferris Foundry
+   (papel, tinta y cobre; rail oscuro), no los de Vega, aunque se conservan las
+   primitivas y la API. Esto sustituye el objetivo de paridad **pixel a pixel**
+   con el Desk Leptos;
    la paridad estructural y de comportamiento se mantiene y se mide con
    `parity-audit.mjs`. La geometría de la lista sigue siendo
    `257,170 1166×713` (cabecera 40, fila 39).

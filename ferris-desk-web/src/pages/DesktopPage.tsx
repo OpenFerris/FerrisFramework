@@ -397,8 +397,14 @@ export default function DesktopPage() {
       onDrop={onDrop}
       onDragEnd={onDragEnd}
     >
-      <div class="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-4 p-4">
-        <PageHeader title={st("nav.desk")} />
+      <div class="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-5 p-4 sm:p-6">
+        <PageHeader
+          title={st("nav.desk")}
+          description={tOr(
+            "desk.desktop.subtitle",
+            "Your workspaces, shortcuts and tools in one place.",
+          )}
+        />
 
         <Show when={failure()}>
           {(message) => (
@@ -460,21 +466,110 @@ export default function DesktopPage() {
               </Empty>
             }
           >
-            <div class="flex flex-col gap-6">
-              <DesktopIconGrid
-                icons={shown()}
-                editing={editing}
-                over={over}
-                selectedId={selectedId}
-                folders={folders()}
-                onOpen={openWorkspace}
-                onFile={(id, folder) =>
-                  save(moveToFolder(icons(), id, folder === "" ? null : folder))
-                }
-                onAction={runAction}
-              />
+            <div class="grid gap-5 lg:grid-cols-[minmax(0,1fr)_18rem]">
+              <section class="rounded-3xl border border-border bg-card p-4 shadow-[var(--shadow-soft)] sm:p-6">
+                <div class="mb-5 flex flex-wrap items-end justify-between gap-2">
+                  <div class="flex flex-col gap-0.5">
+                    <h2 class="text-sm font-semibold text-foreground">
+                      {tOr("desk.desktop.workspaces", "Workspaces")}
+                    </h2>
+                    <p class="text-xs text-muted-foreground">
+                      {tOr(
+                        "desk.desktop.workspaces_hint",
+                        "Double-click a tile to open it; Edit arranges the grid.",
+                      )}
+                    </p>
+                  </div>
+                  <Badge variant="secondary" size="sm">
+                    {shown().length}
+                  </Badge>
+                </div>
+                <DesktopIconGrid
+                  icons={shown()}
+                  editing={editing}
+                  over={over}
+                  selectedId={selectedId}
+                  folders={folders()}
+                  onOpen={openWorkspace}
+                  onFile={(id, folder) =>
+                    save(moveToFolder(icons(), id, folder === "" ? null : folder))
+                  }
+                  onAction={runAction}
+                />
+              </section>
+
+              <aside class="flex h-fit flex-col gap-4 rounded-3xl border border-border bg-card p-5 shadow-[var(--shadow-soft)]">
+                <div class="flex flex-col gap-1">
+                  <h2 class="text-sm font-semibold text-foreground">
+                    {tOr("desk.desktop.tools", "Desk tools")}
+                  </h2>
+                  <p class="text-xs text-muted-foreground">
+                    {tOr(
+                      "desk.desktop.tools_hint",
+                      "Arrange what you see, or open the controls behind the Desk.",
+                    )}
+                  </p>
+                </div>
+                <dl class="grid grid-cols-3 gap-2 text-center">
+                  <div class="rounded-xl border bg-muted/40 px-1 py-2">
+                    <dt class="text-[0.625rem] text-muted-foreground">
+                      {tOr("desk.desktop.workspaces", "Workspaces")}
+                    </dt>
+                    <dd class="text-lg font-semibold tabular-nums">{shown().length}</dd>
+                  </div>
+                  <div class="rounded-xl border bg-muted/40 px-1 py-2">
+                    <dt class="text-[0.625rem] text-muted-foreground">
+                      {tOr("desk.desktop.folders", "Folders")}
+                    </dt>
+                    <dd class="text-lg font-semibold tabular-nums">{folders().length}</dd>
+                  </div>
+                  <div class="rounded-xl border bg-muted/40 px-1 py-2">
+                    <dt class="text-[0.625rem] text-muted-foreground">
+                      {t("desk.desktop.hidden")}
+                    </dt>
+                    <dd class="text-lg font-semibold tabular-nums">{hidden().length}</dd>
+                  </div>
+                </dl>
+                <div class="flex flex-col gap-2">
+                  <Button
+                    variant={editing() ? "default" : "outline"}
+                    size="sm"
+                    class="justify-start"
+                    onClick={toggleEdit}
+                  >
+                    <Icon name="pencil" class="size-4" />
+                    {editing() ? t("desk.desktop.done") : t("desk.desktop.edit")}
+                  </Button>
+                  <Show when={canArrange()}>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      class="justify-start"
+                      onClick={startNewFolder}
+                    >
+                      <Icon name="folder" class="size-4" />
+                      {t("desk.desktop.new_folder")}
+                    </Button>
+                  </Show>
+                  <Button as="a" variant="ghost" size="sm" class="justify-start" href="/settings">
+                    <Icon name="settings" class="size-4" />
+                    {st("nav.settings")}
+                  </Button>
+                  <Button
+                    as="a"
+                    variant="ghost"
+                    size="sm"
+                    class="justify-start"
+                    href="/settings/about"
+                  >
+                    <Icon name="book" class="size-4" />
+                    {st("desk.sidebar.getting_started")}
+                  </Button>
+                </div>
+              </aside>
+
               <Show when={editing() && hidden().length > 0}>
-                <section class="flex flex-col gap-3">
+                <section class="flex flex-col gap-3 lg:col-span-2">
                   <div class="flex items-center gap-2">
                     <h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
                       {t("desk.desktop.hidden")}

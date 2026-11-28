@@ -84,7 +84,12 @@ export function applyTheme(spec: ThemeSpec): void {
   root.style.colorScheme = spec.dark === true ? "dark" : "light";
 
   let style = document.getElementById("ferris-theme");
-  const vars = spec.vars ?? [];
+  // The built-in light/dark palettes are the CSS tokens in `tokens.css` and the
+  // Foundry override in `app.css` (ADR 0010). The server feed still carries the
+  // reference Leptos palette for `ferris-web`; injecting it here would repaint
+  // the Solid Desk in the old colours. Only app-registered themes inject vars.
+  const builtin = spec.id === "light" || spec.id === "dark";
+  const vars = builtin ? [] : (spec.vars ?? []);
   if (vars.length === 0) {
     // The built-ins live in tokens.css; leaving a stale custom palette here
     // would keep the previous theme's colours after switching back.

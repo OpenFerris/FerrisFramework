@@ -98,8 +98,8 @@ export function AppFrame(props: { children?: JSX.Element }): JSX.Element {
   return (
     <FormBarProvider>
       <SidebarProvider
-        class="h-dvh min-h-0 bg-muted"
-        style={{ "--sidebar-width": "15rem", "--sidebar-width-icon": "4rem" }}
+        class="ferris-app-shell h-dvh min-h-0"
+        style={{ "--sidebar-width": "16rem", "--sidebar-width-icon": "3.75rem" }}
       >
         <AppFrameBody>{props.children}</AppFrameBody>
       </SidebarProvider>
@@ -421,7 +421,7 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
           <SidebarInset
             id="desk-main"
             tabindex="-1"
-            class={["min-h-0 overflow-hidden bg-transparent md:pb-0", { "pb-[calc(4rem+env(safe-area-inset-bottom))]": prefs().bottom_nav && !fullscreen() }]}
+            class={["ferris-app-surface min-h-0 overflow-hidden bg-transparent md:pb-0", { "pb-[calc(5rem+env(safe-area-inset-bottom))]": prefs().bottom_nav && !fullscreen() }]}
           >
             {/* The route content publishes the form's status/actions and the
                 bar above reads them: both must live under one provider. */}
@@ -482,11 +482,11 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
                 `h-full`/`lg:h-full` still resolves against the scroll box. */}
             <div
               ref={(node) => (scrollBox = node)}
-              class="min-h-0 flex-1 overflow-auto"
+              class="ferris-app-scroll min-h-0 flex-1 overflow-auto"
             >
               <Show when={location.pathname} keyed>
                 {(pathname) => (
-                  <div class="ferris-route-page h-full min-h-0" data-route={pathname}>
+                  <div class="ferris-route-page ferris-page h-full min-h-0" data-route={pathname}>
                     {props.children}
                   </div>
                 )}

@@ -67,7 +67,7 @@ export function WorkspaceSwitcher(props: WorkspaceSwitcherProps) {
     <DropdownMenu>
       <DropdownMenuTrigger
         class={cn(
-          "flex items-center gap-2 rounded-lg border-0 bg-transparent text-left shadow-none transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring",
+          "ferris-workspace-switcher flex items-center gap-2 rounded-xl border border-sidebar-border bg-sidebar-accent/70 text-left text-sidebar-foreground shadow-sm transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring",
           props.expanded ? "w-full p-2" : "mx-auto size-10 justify-center",
         )}
         aria-label={st("nav.workspaces")}

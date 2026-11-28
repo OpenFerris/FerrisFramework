@@ -280,6 +280,11 @@ the API routes inside the shared layers.
 Rules for the product UI (`ferris-desk-web`), on **SolidJS 2** (`solid-js`
 2.0, `@solidjs/web`, `@solidjs/router` 2, `@solidjs/vite-plugin`):
 
+- **Ferris Foundry identity** (ADR 0010). The token *names* are the contract;
+  their values are the Desk's palette in `tokens.css`/`app.css` (porcelain,
+  ink, copper, dark rail). Built-in themes paint through CSS; only an
+  app-registered theme may inject variables. Keep the parity audit's names
+  check green and treat value overrides as intentional.
 - **DocType-first settings** (ADR 0009). Durable user or install data belongs
   in a DocType field and is edited by that DocType's generic form/list; a
   dedicated page is justified only by an operation the form cannot do (print

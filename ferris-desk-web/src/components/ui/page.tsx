@@ -43,7 +43,7 @@ export function PageHeader(props: PageHeaderProps) {
       <div class="flex min-w-0 flex-col gap-1">
         <h1
           id={props.id}
-          class="break-words text-2xl font-semibold tracking-tight text-foreground"
+          class="ferris-display break-words text-[1.75rem] leading-tight text-foreground"
         >
           {props.title}
         </h1>

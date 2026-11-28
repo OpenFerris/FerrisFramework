@@ -38,7 +38,7 @@ export function MobileNav(props: MobileNavProps) {
           breakpoint decision is CSS (`md:hidden`), never a media-query signal,
           so a phone gets the bar on the first paint. */}
       <nav
-        class="fixed inset-x-0 bottom-0 z-40 w-full border-t border-border bg-background pb-[env(safe-area-inset-bottom,0px)] md:hidden"
+        class="ferris-mobile-nav fixed z-40 md:hidden"
         aria-label={st("desk.nav.label")}
       >
         <div class="grid h-[var(--bottom__nav__height,4rem)] auto-cols-fr grid-flow-col font-medium">
@@ -99,7 +99,7 @@ function NavButton(props: {
   return (
     <button
       type="button"
-      class={["group relative inline-flex min-h-11 min-w-0 touch-manipulation flex-col items-center justify-center px-2 text-xs text-muted-foreground transition-colors select-none outline-none [-webkit-tap-highlight-color:transparent] [-webkit-touch-callout:none] hover:text-primary focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset max-md:px-2 [&_svg]:mb-2", {
+      class={["group relative inline-flex min-h-11 min-w-0 touch-manipulation flex-col items-center justify-center px-2 text-xs text-sidebar-foreground/70 transition-colors select-none outline-none [-webkit-tap-highlight-color:transparent] [-webkit-touch-callout:none] hover:text-primary focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset max-md:px-2 [&_svg]:mb-2", {
         "text-primary!": props.current === true,
       }]}
       aria-label={props.ariaLabel ?? props.label}

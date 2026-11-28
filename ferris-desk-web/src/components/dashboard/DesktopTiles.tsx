@@ -63,7 +63,7 @@ const FOLDER_COLOR_LABELS: Record<string, string> = {
  * one because the caption already owns the row below each square.
  */
 const GRID =
-  "grid grid-cols-3 gap-x-2 gap-y-3 sm:grid-cols-4 sm:gap-x-3 sm:gap-y-4 lg:grid-cols-6";
+  "grid grid-cols-3 gap-x-3 gap-y-4 sm:grid-cols-4 sm:gap-x-4 sm:gap-y-6 lg:grid-cols-6";
 
 /**
  * The same grid for a modal's narrower box (the folder contents): two columns on
@@ -78,11 +78,11 @@ const GRID_COMPACT = "grid grid-cols-2 gap-x-2 gap-y-3 sm:grid-cols-4 sm:gap-x-3
  * folder dialog without overflowing it.
  */
 const SQUARE =
-  "flex aspect-square w-full max-w-14 items-center justify-center rounded-2xl ring-1 ring-border/50 outline-none transition-[transform,box-shadow] duration-150 hover:scale-[1.03] hover:ring-border focus-visible:ring-3 focus-visible:ring-ring/50 sm:max-w-16";
+  "ferris-tile flex aspect-square w-full max-w-16 items-center justify-center rounded-2xl ring-1 ring-border/50 outline-none transition-[transform,box-shadow] duration-150 hover:-translate-y-0.5 hover:ring-border focus-visible:ring-3 focus-visible:ring-ring/50 sm:max-w-20";
 
 /** The caption: always visible, two lines at most, and two lines tall even when short. */
 const CAPTION =
-  "mt-2 line-clamp-2 min-h-8 w-full text-center text-xs leading-4 break-words text-foreground";
+  "mt-2 line-clamp-2 min-h-9 w-full text-center text-xs leading-4 font-medium break-words text-foreground";
 
 /** The arrange-mode controls, a small pill in the tile's top-right corner. */
 const OVERLAY =

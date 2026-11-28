@@ -123,9 +123,9 @@ export default function LoginPage() {
   };
 
   return (
-    <main class="flex min-h-dvh w-full items-center justify-center bg-muted">
-      <div class="mx-4 w-full max-w-sm">
-        <div class="rounded-xl border border-border bg-card p-6 text-card-foreground shadow-sm">
+    <main class="ferris-login-shell flex min-h-dvh w-full items-center justify-center">
+      <div class="ferris-login-card mx-4 w-full max-w-sm">
+        <div class="rounded-xl border border-border bg-card p-6 text-card-foreground shadow-[var(--shadow-lift)]">
           <div class="mb-6 flex items-center gap-3">
             <div class="ferris-login__logo flex size-10 items-center justify-center overflow-hidden rounded-lg">
               <Show when={siteLogo()} fallback={<span class="text-xl font-bold" aria-hidden="true">F</span>}>

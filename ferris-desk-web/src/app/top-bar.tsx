@@ -140,7 +140,7 @@ export function TopBar(props: TopBarProps) {
   };
 
   return (
-    <header class="sticky top-0 z-30 border-b bg-background text-foreground">
+    <header class="ferris-topbar sticky top-0 z-30 border-b text-foreground">
       <div class="grid h-12 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 px-3">
         <div class="flex min-w-0 max-w-[45vw] items-center gap-1 md:max-w-none">
           <Show
@@ -160,7 +160,7 @@ export function TopBar(props: TopBarProps) {
               class={props.sidebarTrigger ? "max-md:size-10" : "max-md:hidden"}
             />
           </Show>
-          <Show when={form() === null}>
+          <Show when={form() === null || isDeskHome()}>
             <a
               href="/desk"
               class="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-primary text-sm font-bold text-primary-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 max-md:size-10"
@@ -267,10 +267,10 @@ export function TopBar(props: TopBarProps) {
         </div>
 
         <div class="flex min-w-0 justify-center px-1 max-md:hidden">
-          <Show when={form() === null && !fullscreen()}>
+          <Show when={(form() === null || isDeskHome()) && !fullscreen()}>
             <Button
               variant="outline"
-              class="h-9 w-full max-w-md justify-start gap-2 px-3 text-muted-foreground max-md:h-10"
+              class="ferris-topbar-search h-10 w-full max-w-lg justify-start gap-2 rounded-full border-border/70 bg-muted/40 px-4 text-muted-foreground hover:bg-card"
               aria-label={st("desk.topbar.search")}
               onClick={props.onOpenSearch}
             >
