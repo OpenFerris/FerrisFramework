@@ -319,6 +319,10 @@ try {
   await evaluate(page, "document.querySelector('form')?.requestSubmit()");
   await waitFor(page, "location.pathname !== '/login'", "post-login", 30_000);
   report.steps.push({ step: "login", ok: true, path: await evaluate(page, "location.pathname") });
+  // `/` is not a screen: the Desk redirects to `/desk`.
+  await navigate(page, `${SOLID}/`);
+  await waitFor(page, "location.pathname === '/desk'", "root redirect", 15_000);
+  report.steps.push({ step: "root-redirect", path: await evaluate(page, "location.pathname") });
   report.screenshots.solidDashboard = await screenshot(page, "solid-dashboard");
 
   // A real multi-tab form (User has Profile/Security/Activity): tabs, section
@@ -797,7 +801,6 @@ try {
   //    the collection/report/settings screens that the reference has.
   report.smoke = [];
   const screens = [
-    ["/", "dashboard"],
     ["/desk", "desk"],
     ["/settings", "settings"],
     ["/settings/doctypes", "settings-doctypes"],
@@ -1172,6 +1175,46 @@ try {
         text: document.body.innerText.includes('Sidebar Preferences'),
       }))()`);
       report.screenshots.solidUserPreferences = await screenshot(page, "solid-user-preferences");
+    }
+
+    // Search history is a User preference: opening a result writes
+    // `search_preferences.recents`, and the palette reads it back.
+    try {
+      await navigate(page, `${SOLID}/desk/${MODULE}/${DOCTYPE}`);
+      await waitFor(page, "!!document.querySelector('main')", "search list", 25_000);
+      await evaluate(page, `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }))`);
+      await waitFor(page, "!!document.querySelector('[role=option]') || !!document.querySelector('[data-slot=dialog-content] input')", "search dialog", 8_000).catch(() => {});
+      const typed = await evaluate(page, `(() => {
+        const input = document.querySelector('[role=dialog] input, [data-slot=dialog-content] input');
+        if (!(input instanceof HTMLInputElement)) return false;
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+        setter?.call(input, 'Role');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        return true;
+      })()`);
+      const resultSeen = await waitFor(page, "!!document.querySelector('[role=option]')", "search result", 12_000)
+        .then(() => true).catch(() => false);
+      let recentCount = -1;
+      if (resultSeen) {
+        await evaluate(page, `document.querySelector('[role=option]')?.click()`);
+        await sleep(900);
+        recentCount = await evaluate(page, `fetch('/api/auth/preferences')
+          .then((response) => response.json())
+          .then((body) => Array.isArray(body?.search_preferences?.recents) ? body.search_preferences.recents.length : 0)
+          .catch(() => -1)`);
+      }
+      report.wave.searchPreferences = { typed, resultSeen, recentCount };
+      await evaluate(page, `(async () => {
+        const session = await fetch('/api/auth/session', { headers: { Accept: 'application/json' } });
+        const token = session.headers.get('x-csrf-token');
+        await fetch('/api/auth/preferences', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', 'x-csrf-token': token },
+          body: JSON.stringify({ search_preferences: {} }),
+        });
+      })()`);
+    } catch (error) {
+      report.wave.searchPreferences = { error: String(error) };
     }
 
     // Version history: create a Role, edit it twice, restore the first

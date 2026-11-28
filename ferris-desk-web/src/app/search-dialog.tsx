@@ -22,9 +22,8 @@ import { searchDesk } from "@/lib/search";
 import type { DeskSearchHit } from "./types";
 import { Icon } from "./icons";
 import { st } from "./text";
+import { usePreferences } from "./preferences";
 
-const RECENTS_KEY = "ferris.search.recents";
-const FAVORITES_KEY = "ferris.search.favorites";
 const RESULT_LIMIT = 20;
 
 interface SavedEntry {
@@ -42,67 +41,36 @@ interface Row {
   group: string;
 }
 
-function storage(): Storage | null {
-  if (typeof window === "undefined") {
-    return null;
-  }
-  try {
-    return window.localStorage;
-  } catch {
-    return null;
-  }
-}
-
-function readList(key: string): SavedEntry[] {
-  const store = storage();
-  if (store === null) {
+function parseSaved(value: unknown): SavedEntry[] {
+  if (!Array.isArray(value)) {
     return [];
   }
-  try {
-    const raw = store.getItem(key);
-    if (raw === null) {
-      return [];
-    }
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) {
-      return [];
-    }
-    return parsed.filter(
-      (entry): entry is SavedEntry =>
-        entry !== null &&
-        typeof entry === "object" &&
-        typeof (entry as SavedEntry).label === "string" &&
-        typeof (entry as SavedEntry).route === "string" &&
-        typeof (entry as SavedEntry).doctype === "string",
-    );
-  } catch {
-    return [];
-  }
+  return value.filter(
+    (entry): entry is SavedEntry =>
+      entry !== null &&
+      typeof entry === "object" &&
+      typeof (entry as SavedEntry).label === "string" &&
+      typeof (entry as SavedEntry).route === "string" &&
+      typeof (entry as SavedEntry).doctype === "string",
+  );
 }
 
-function writeList(key: string, entries: SavedEntry[]): void {
-  try {
-    storage()?.setItem(key, JSON.stringify(entries));
-  } catch {
-    // Storage disabled: history is a convenience, not a reason to fail.
-  }
+function readEntries(
+  preferences: Record<string, unknown>,
+  key: "recents" | "favorites",
+): SavedEntry[] {
+  return parseSaved(preferences[key]);
 }
 
-function remember(key: string, entry: SavedEntry, limit: number): SavedEntry[] {
-  const next = readList(key).filter((saved) => saved.route !== entry.route);
+function remember(entries: SavedEntry[], entry: SavedEntry, limit: number): SavedEntry[] {
+  const next = entries.filter((saved) => saved.route !== entry.route);
   next.unshift(entry);
-  const limited = next.slice(0, limit);
-  writeList(key, limited);
-  return limited;
+  return next.slice(0, limit);
 }
 
-function toggleFavorite(entry: SavedEntry): SavedEntry[] {
-  const current = readList(FAVORITES_KEY);
-  const without = current.filter((saved) => saved.route !== entry.route);
-  const next =
-    without.length === current.length ? [...current, entry] : without;
-  writeList(FAVORITES_KEY, next);
-  return next;
+function toggleFavorite(entries: SavedEntry[], entry: SavedEntry): SavedEntry[] {
+  const without = entries.filter((saved) => saved.route !== entry.route);
+  return without.length === entries.length ? [...entries, entry] : without;
 }
 
 export interface SearchDialogProps {
@@ -113,6 +81,8 @@ export interface SearchDialogProps {
 
 export function SearchDialog(props: SearchDialogProps) {
   const navigate = useNavigate();
+  const preferences = usePreferences();
+  const searchPrefs = () => preferences.preferences().search_preferences;
   const [query, setQuery] = createSignal("");
   const [hits, setHits] = createSignal<DeskSearchHit[]>([]);
   const [recents, setRecents] = createSignal<SavedEntry[]>([]);
@@ -170,8 +140,8 @@ export function SearchDialog(props: SearchDialogProps) {
   });
 
   onSettled(() => {
-    setRecents(readList(RECENTS_KEY));
-    setFavorites(readList(FAVORITES_KEY));
+    setRecents(readEntries(searchPrefs(), "recents"));
+    setFavorites(readEntries(searchPrefs(), "favorites"));
     const onKey = (event: KeyboardEvent): void => {
       if (props.open && event.key === "Escape") {
         // Close through the same path as the input: clear the query and give
@@ -185,6 +155,16 @@ export function SearchDialog(props: SearchDialogProps) {
 
     return () => window.removeEventListener("keydown", onKey);
   });
+
+  // The server envelope may land after the palette mounted (or another tab may
+  // change it); the palette mirrors it without writing back.
+  createEffect(
+    () => searchPrefs(),
+    (value) => {
+      setRecents(readEntries(value, "recents"));
+      setFavorites(readEntries(value, "favorites"));
+    },
+  );
 
   // Debounced request; the sequence guards against a slow answer overwriting a
   // newer one.
@@ -246,13 +226,17 @@ export function SearchDialog(props: SearchDialogProps) {
     if (row.route.trim() === "") {
       return;
     }
-    setRecents(remember(RECENTS_KEY, row.saved, 8));
+    const next = remember(recents(), row.saved, 8);
+    setRecents(next);
+    preferences.setSearchPrefs({ ...searchPrefs(), recents: next });
     close();
     navigate(row.route);
   };
 
   const toggleRowFavorite = (row: Row): void => {
-    setFavorites(toggleFavorite(row.saved));
+    const next = toggleFavorite(favorites(), row.saved);
+    setFavorites(next);
+    preferences.setSearchPrefs({ ...searchPrefs(), favorites: next });
   };
 
   const optionId = (index: number): string => `desk-search-option-${index}`;

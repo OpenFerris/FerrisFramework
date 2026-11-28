@@ -18,6 +18,7 @@ import {
   createContext,
   createEffect,
   createSignal,
+  onCleanup,
   useContext,
   type Accessor,
 } from "solid-js";
@@ -32,9 +33,15 @@ import {
   THEME_STORAGE_KEY,
   type DeskPreferences,
   type DeskPreferencesPatch,
+  type PreferenceObject,
 } from "@/lib/desk-preferences";
 import { readSidebarPrefs, writeSidebarPrefs, type SidebarPrefs } from "@/lib/sidebar-prefs";
-import { apiGet, apiRequest, pushToast } from "@/lib/effects";
+import {
+  apiGet,
+  apiRequest,
+  pushToast,
+  setPersistObserver,
+} from "@/lib/effects";
 import {
   publishMobilePrefs,
   readMobilePrefs,
@@ -54,6 +61,9 @@ export interface PreferencesContextValue {
   setTheme: (id: string) => void;
   setSidebarPrefs: (value: SidebarPrefs) => void;
   setMobilePrefs: (value: MobilePrefs) => void;
+  setViewPrefs: (value: PreferenceObject) => void;
+  setSearchPrefs: (value: PreferenceObject) => void;
+  setTreePrefs: (value: PreferenceObject) => void;
   /** Ask again after an offline start or a failed load. */
   retry: () => void;
 }
@@ -90,23 +100,123 @@ function writeCachedTheme(id: string): void {
   }
 }
 
+const VIEW_PREFIX = "ferris.view.";
+const TREE_PREFIX = "ferris.tree.";
+const SEARCH_RECENTS_KEY = "ferris.search.recents";
+const SEARCH_FAVORITES_KEY = "ferris.search.favorites";
+
+function readObjectKeys(prefix: string): PreferenceObject {
+  const store = storage();
+  if (store === null) {
+    return {};
+  }
+  const out: PreferenceObject = {};
+  try {
+    for (let index = 0; index < store.length; index += 1) {
+      const key = store.key(index);
+      if (key !== null && key.startsWith(prefix)) {
+        const value = store.getItem(key);
+        if (value !== null) {
+          out[key] = value;
+        }
+      }
+    }
+  } catch {
+    return {};
+  }
+  return out;
+}
+
+function readSearchCache(): PreferenceObject {
+  const store = storage();
+  if (store === null) {
+    return {};
+  }
+  const out: PreferenceObject = {};
+  for (const [name, key] of [
+    ["recents", SEARCH_RECENTS_KEY],
+    ["favorites", SEARCH_FAVORITES_KEY],
+  ] as const) {
+    try {
+      const raw = store.getItem(key);
+      if (raw === null) {
+        continue;
+      }
+      const parsed: unknown = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        out[name] = parsed;
+      }
+    } catch {
+      // A corrupt cache is dropped; the server side is authoritative.
+    }
+  }
+  return out;
+}
+
 /** The last-known envelope, read before the server has answered. */
 function cachedPreferences(): DeskPreferences {
   return {
     theme: readCachedTheme(),
     sidebar_preferences: readSidebarPrefs(),
     mobile_preferences: readMobilePrefs(),
-    view_preferences: {},
-    search_preferences: {},
-    tree_preferences: {},
+    view_preferences: readObjectKeys(VIEW_PREFIX),
+    search_preferences: readSearchCache(),
+    tree_preferences: readObjectKeys(TREE_PREFIX),
   };
 }
 
-/** Keep the local caches in step with the canonical envelope. */
+/**
+ * Keep the local caches in step with the canonical envelope. Called for every
+ * server load and every optimistic write; the `writingCache` guard keeps the
+ * persist observer from feeding a cache write back into the provider.
+ */
+let writingCache = false;
+
 function cachePreferences(preferences: DeskPreferences): void {
-  writeCachedTheme(preferences.theme);
-  writeSidebarPrefs(preferences.sidebar_preferences);
-  publishMobilePrefs(preferences.mobile_preferences);
+  writingCache = true;
+  try {
+    writeCachedTheme(preferences.theme);
+    writeSidebarPrefs(preferences.sidebar_preferences);
+    publishMobilePrefs(preferences.mobile_preferences);
+    const store = storage();
+    if (store === null) {
+      return;
+    }
+    for (const prefix of [VIEW_PREFIX, TREE_PREFIX]) {
+      const values =
+        prefix === VIEW_PREFIX
+          ? preferences.view_preferences
+          : preferences.tree_preferences;
+      const keep = new Set<string>();
+      for (const [key, value] of Object.entries(values)) {
+        if (key.startsWith(prefix) && typeof value === "string") {
+          store.setItem(key, value);
+          keep.add(key);
+        }
+      }
+      // A key the account no longer has must not survive in this browser and
+      // reappear as a stale saved view or tree on the next page open.
+      for (let index = store.length - 1; index >= 0; index -= 1) {
+        const key = store.key(index);
+        if (key !== null && key.startsWith(prefix) && !keep.has(key)) {
+          store.removeItem(key);
+        }
+      }
+    }
+    for (const [name, key] of [
+      ["recents", SEARCH_RECENTS_KEY],
+      ["favorites", SEARCH_FAVORITES_KEY],
+    ] as const) {
+      const value = preferences.search_preferences[name];
+      if (Array.isArray(value)) {
+        store.setItem(key, JSON.stringify(value));
+      } else {
+        store.removeItem(key);
+      }
+    }
+  } finally {
+    writingCache = false;
+  }
 }
 
 function isSuccess(status: number): boolean {
@@ -242,6 +352,36 @@ export function PreferencesProvider(props: { children?: JSX.Element }): JSX.Elem
     void save(next, patch);
   };
 
+  // The list and tree views already persist through `effects.ts`; this is the
+  // one bridge that turns those local writes into the User envelope. Cache
+  // hydration is guarded so it cannot bounce back as a server write.
+  const updatePersisted = (
+    field: "view_preferences" | "tree_preferences",
+    key: string,
+    value: string | null,
+  ): void => {
+    const current = preferences()[field];
+    const next: PreferenceObject = { ...current };
+    if (value === null) {
+      delete next[key];
+    } else {
+      next[key] = value;
+    }
+    apply({ [field]: next } as DeskPreferencesPatch);
+  };
+
+  setPersistObserver((key, value) => {
+    if (writingCache) {
+      return;
+    }
+    if (key.startsWith(VIEW_PREFIX)) {
+      updatePersisted("view_preferences", key, value);
+    } else if (key.startsWith(TREE_PREFIX)) {
+      updatePersisted("tree_preferences", key, value);
+    }
+  });
+  onCleanup(() => setPersistObserver(null));
+
   const value: PreferencesContextValue = {
     preferences,
     status,
@@ -249,6 +389,9 @@ export function PreferencesProvider(props: { children?: JSX.Element }): JSX.Elem
     setTheme: (id) => apply({ theme: id }),
     setSidebarPrefs: (value) => apply({ sidebar_preferences: value }),
     setMobilePrefs: (value) => apply({ mobile_preferences: value }),
+    setViewPrefs: (value) => apply({ view_preferences: value }),
+    setSearchPrefs: (value) => apply({ search_preferences: value }),
+    setTreePrefs: (value) => apply({ tree_preferences: value }),
     retry: () => {
       if (session.status() !== "authenticated") {
         return;

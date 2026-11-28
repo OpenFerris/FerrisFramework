@@ -27,8 +27,8 @@
  * form treats a blank name as an unsaved document.
  */
 
-import { createRouter, useParams } from "@solidjs/router";
-import { createMemo, lazy, Loading, Match, Switch } from "solid-js";
+import { createRouter, useNavigate, useParams } from "@solidjs/router";
+import { createMemo, lazy, Loading, Match, onSettled, Switch } from "solid-js";
 import { Errored } from "@solidjs/web";
 import type { JSX } from "@solidjs/web";
 
@@ -51,7 +51,6 @@ import PasswordResetPage from "@/pages/PasswordResetPage";
 import VerifyEmailPage from "@/pages/VerifyEmailPage";
 
 const CalendarPage = lazy(() => import("@/pages/CalendarPage"));
-const DashboardPage = lazy(() => import("@/pages/DashboardPage"));
 const DesktopPage = lazy(() => import("@/pages/DesktopPage"));
 const FormPage = lazy(() => import("@/pages/FormPage"));
 const GanttPage = lazy(() => import("@/pages/GanttPage"));
@@ -113,6 +112,15 @@ function Root(props: { children?: JSX.Element }) {
  * `/desk/:module/:doctype/:name`: the third segment is a collection keyword, the
  * layout editor, or a document name — the same dispatcher as `DocRoute`.
  */
+/** `/` has no screen of its own: the Desk is the entry point. */
+function DeskRedirect() {
+  const navigate = useNavigate();
+  onSettled(() => {
+    void navigate("/desk", { replace: true });
+  });
+  return null;
+}
+
 function DocRoute() {
   const params = useParams();
   const segment = createMemo(() => resolveDocSegment(params.name));
@@ -154,7 +162,7 @@ const Router = createRouter({
     { path: "/login", component: LoginPage },
     { path: "/desk/reset", component: PasswordResetPage },
     { path: "/desk/verify-email", component: VerifyEmailPage },
-    { path: "/", component: DashboardPage },
+    { path: "/", component: DeskRedirect },
     { path: "/desk", component: DesktopPage },
     { path: "/desk/:module/:doctype", component: ListPage },
     { path: "/desk/:module/:doctype/new", component: FormPage },
