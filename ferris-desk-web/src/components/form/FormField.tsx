@@ -35,7 +35,12 @@ import {
   TimeControl,
   WeekControl,
 } from "./fields/date";
-import { LinkControl, MultiLinkControl, TagsControl } from "./fields/link";
+import {
+  LinkControl,
+  MultiLinkControl,
+  RolesControl,
+  TagsControl,
+} from "./fields/link";
 import {
   CurrencyControl,
   NumberControl,
@@ -232,18 +237,35 @@ export function FormField(props: FormFieldProps) {
           data-invalid={props.field.error !== null}
           aria-describedby={describedBy()}
         >
-          <Show when={caption()}>
-            <FieldLabel
-              class={props.field.bold ? "font-semibold" : undefined}
-              for={labelable() ? id() : undefined}
-            >
-              <span class="min-w-0 break-words">{label()}</span>
-              {requiredMark()}
-            </FieldLabel>
+          <Show
+            when={type() === "Check"}
+            fallback={
+              <>
+                <Show when={caption()}>
+                  <FieldLabel
+                    class={props.field.bold ? "font-semibold" : undefined}
+                    for={labelable() ? id() : undefined}
+                  >
+                    <span class="min-w-0 break-words">{label()}</span>
+                    {requiredMark()}
+                  </FieldLabel>
+                </Show>
+                <FieldContent>
+                  <FieldControl {...control()} type={type()} />
+                </FieldContent>
+              </>
+            }
+          >
+            {/* Frappe draws a Check as one row: the box and its caption
+                together, not a caption with an empty line underneath. */}
+            <div class="flex min-h-9 items-center gap-2">
+              <FieldControl {...control()} type={type()} />
+              <FieldLabel class="cursor-pointer" for={id()}>
+                <span class="min-w-0 break-words">{label()}</span>
+                {requiredMark()}
+              </FieldLabel>
+            </div>
           </Show>
-          <FieldContent>
-            <FieldControl {...control()} type={type()} />
-          </FieldContent>
           <Show when={props.field.error}>
             {(error) => (
               <FieldError id={errorId()}>{translate(error())}</FieldError>
@@ -273,6 +295,9 @@ function FieldControl(props: ControlSwitchProps) {
       </Match>
       <Match when={props.type === "Rating"}>
         <RatingControl {...props} />
+      </Match>
+      <Match when={props.field.fieldname === "roles" && props.ctx.doctype === "User"}>
+        <RolesControl {...props} />
       </Match>
       <Match when={props.field.fieldname === "tags"}>
         <TagsControl {...props} />

@@ -11,6 +11,7 @@
 
 import { createTrackedEffect, createSignal, onCleanup, Show, createEffect } from "solid-js";
 
+import { tOr } from "@/app/text";
 import { cachedUserLabel, loadUser } from "@/lib/users";
 
 export interface UserNameProps {
@@ -37,9 +38,13 @@ export function UserName(props: UserNameProps) {
     let live = true;
     void loadUser(id).then((profile) => {
       if (live) {
-        // The reference's `users::display` falls back to the id: a deleted
-        // user leaves a readable row instead of a blank one.
-        setLabel(profile !== null ? profile.label : id);
+        // A deleted/renamed account leaves a readable row; the id stays in the
+        // tooltip instead of becoming a UUID in the UI.
+        setLabel(
+          profile !== null
+            ? profile.label
+            : tOr("components.form.user.unknown", "Unknown user"),
+        );
       }
     });
       return () => {

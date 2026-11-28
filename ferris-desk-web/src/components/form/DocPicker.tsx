@@ -38,6 +38,7 @@ import {
 } from "@/components/ui/combobox";
 import { InputGroupAddon } from "@/components/ui/input-group";
 import { Spinner } from "@/components/ui/spinner";
+import { Icon } from "@/app/icons";
 import { t } from "@/app/text";
 import { loadDocumentLabel, searchDocuments, type PickerHit } from "@/lib/form-picker";
 
@@ -60,6 +61,12 @@ export interface DocPickerProps {
   autofocus?: boolean;
   /** Accept a typed value with no stored document (tags, free references). */
   allowFreeText?: boolean;
+  /**
+   * Resolve selected names to document labels. Tags and roles store names that
+   * are already their own labels and are not always documents; turning this off
+   * avoids a 404 per chip.
+   */
+  resolveLabels?: boolean;
   /** Every change, including single-mode typing. */
   onChange: (next: string[]) => void;
   /** Only real picks and chip removals. */
@@ -94,11 +101,17 @@ export function DocPicker(props: DocPickerProps) {
   const limit = () => Math.max(1, props.limit ?? 5);
   const hasTarget = () => props.target.trim() !== "";
 
-  const [query, setQuery] = createSignal(multiple() ? "" : (props.values[0] ?? ""));
+  // Start with the stored name when there is one; the external-change effect
+  // replaces it with the human label as soon as it resolves. Starting blank
+  // made a selected Link look empty (with a clear button) during that fetch.
+  const [query, setQuery] = createSignal(
+    multiple() ? "" : (props.values[0] ?? ""),
+  );
   const [rows, setRows] = createSignal<PickerHit[]>([]);
   const [labels, setLabels] = createSignal<Record<string, string>>({});
   const [open, setOpen] = createSignal(false);
   const [loading, setLoading] = createSignal(false);
+  const [focused, setFocused] = createSignal(false);
 
   let container: HTMLDivElement | undefined;
   let disposed = false;
@@ -121,17 +134,46 @@ export function DocPicker(props: DocPickerProps) {
     });
   };
 
-  /* External changes (document load, fetch_from, another widget) flow in. */
+  /*
+   * External changes (document load, `fetch_from`, another widget) flow in.
+   * A Link shows the linked document's human label, never its stored name; the
+   * name is still what `props.values` carries. While the user is typing the
+   * input is theirs, so the label resolution does not overwrite it.
+   */
   createEffect(
-    () => [multiple(), [...props.values], query()] as const,
-    ([isMultiple, values, currentQuery]) => {
+    () => [multiple(), props.values.join("\u0000")] as const,
+    ([isMultiple]) => {
       if (isMultiple) {
         return;
       }
-      const current = values[0] ?? "";
-      if (currentQuery !== current) {
-        setQuery(current);
+      const current = props.values[0] ?? "";
+      if (focused() || open()) {
+        return;
       }
+      if (current === "") {
+        if (query() !== "") {
+          setQuery("");
+        }
+        return;
+      }
+      const known = labels()[current];
+      if (known !== undefined) {
+        if (query() !== known) {
+          setQuery(known);
+        }
+        return;
+      }
+      void loadDocumentLabel(props.target, current, props.displayField).then((label) => {
+        if (disposed || focused() || (props.values[0] ?? "") !== current) {
+          return;
+        }
+        if (label !== null) {
+          setLabels((previous) => ({ ...previous, [current]: label }));
+          setQuery(label);
+        } else if (query() !== current) {
+          setQuery(current);
+        }
+      });
     },
   );
 
@@ -163,7 +205,7 @@ export function DocPicker(props: DocPickerProps) {
   createEffect(
     () => [multiple(), props.target, props.values.join("\u0000")] as const,
     ([isMultiple, target]) => {
-      if (!isMultiple || target.trim() === "") {
+      if (!isMultiple || props.resolveLabels === false || target.trim() === "") {
         return;
       }
       for (const name of props.values) {
@@ -227,7 +269,8 @@ export function DocPicker(props: DocPickerProps) {
       if (multiple()) {
         setQuery("");
       } else {
-        setQuery(values[0] ?? "");
+        const picked = rows().find((hit) => hit.name === values[0]);
+        setQuery(picked?.label ?? values[0] ?? "");
       }
       select(values);
       return;
@@ -288,11 +331,19 @@ export function DocPicker(props: DocPickerProps) {
     "aria-describedby": props["aria-describedby"],
     autocomplete: "off" as const,
     spellcheck: false,
-    onFocus: () => {
+    onFocus: (event: FocusEvent) => {
+      setFocused(true);
       if (!props.readOnly && hasTarget()) {
         setOpen(true);
       }
+      // Frappe selects the current link so typing replaces it; the stored
+      // value remains the document name until a new pick or free text.
+      const input = event.currentTarget as HTMLInputElement | null;
+      if (!multiple() && props.values[0] !== undefined) {
+        input?.select();
+      }
     },
+    onBlur: () => setFocused(false),
   });
 
   const searchControl = () => (
@@ -332,6 +383,9 @@ export function DocPicker(props: DocPickerProps) {
               >
                 <Show when={!props.readOnly && props.values.length > 0}>
                   <ComboboxClear aria-label={t("components.doc_picker.clear")} />
+                </Show>
+                <Show when={!loading() && props.values.length === 0 && !props.readOnly}>
+                  <Icon name="search" class="size-4 text-muted-foreground" />
                 </Show>
                 {searchControl()}
               </ComboboxInput>

@@ -1161,7 +1161,7 @@ export default function FormPage() {
                     `lg`, so a phone reads fields → sidebar → comments. */}
                 <div
                   class={[
-                    "flex min-h-0 flex-1 flex-col gap-6 lg:grid lg:grid-rows-1 lg:items-stretch",
+                    "flex min-h-0 flex-1 flex-col gap-4 lg:grid lg:grid-rows-1 lg:items-stretch",
                     columnOccupied()
                       ? "lg:grid-cols-[minmax(0,1fr)_18rem]"
                       : "lg:grid-cols-1",
@@ -1191,10 +1191,16 @@ export default function FormPage() {
                         class="w-full"
                       >
                         <Show when={current().tabs.length > 1}>
-                          <TabsList variant="line" class="w-full justify-start overflow-x-auto">
+                          <TabsList
+                            variant="line"
+                            class="w-full justify-start overflow-x-auto border-b border-border"
+                          >
                             <For each={current().tabs} keyed={false}>
                               {(tab) => (
-                                <TabsTrigger value={tab()[0]}>
+                                <TabsTrigger
+                                  value={tab()[0]}
+                                  class="flex-none px-3 pb-2.5 data-[selected]:font-semibold"
+                                >
                                   {tab()[1] === "" ? t("components.form.general") : tab()[1]}
                                 </TabsTrigger>
                               )}
@@ -1208,7 +1214,7 @@ export default function FormPage() {
                             const section = () => entry().section;
                             return (
                               <section
-                                class="min-w-0 border-b py-4 last:border-b-0"
+                                class="min-w-0 border-b py-3 last:border-b-0"
                                 aria-label={
                                   section().heading === ""
                                     ? t("components.form.general")
@@ -1220,14 +1226,14 @@ export default function FormPage() {
                                     {section().heading}
                                   </h3>
                                 </Show>
-                                <div class={sectionGridClass(section().cols)}>
+                                <div class={sectionGridClass(section().cols, entry().entries.length)}>
                                   <For each={entry().entries} keyed={false}>
                                     {(item) => {
                                       const field = () => item().field;
                                       const wide = () => isWideField(field(), item().kind);
                                       return (
                                         <div
-                                          class={`relative min-w-0 py-2${wide() ? " [grid-column:1/-1]" : ""}`}
+                                          class={`relative min-w-0 py-1.5${wide() ? " [grid-column:1/-1]" : ""}`}
                                           data-fieldname={field().fieldname}
                                         >
                                           <FormField
@@ -1372,8 +1378,13 @@ function FormSkeleton(props: { failure: string | null; missing: WasmFailure | nu
  * the declared count from `md` up. The four strings are literal because
  * Tailwind only emits classes it can see in the source.
  */
-function sectionGridClass(cols: number): string {
-  const count = Math.max(1, cols);
+function sectionGridClass(cols: number, fields: number): string {
+  // Frappe's standard forms pair fields in two columns. The declarations here
+  // do not always carry Column Breaks, so a long one-column section would
+  // otherwise be a 900px-tall stack. Keep the declared count when it already
+  // splits (2–4), and give a long single-column section the same dense grid
+  // from `md` up; a phone stays single-column.
+  const count = Math.max(1, cols, fields >= 6 ? 2 : 1);
   if (count === 1) {
     return "grid grid-cols-1 gap-4";
   }

@@ -71,6 +71,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Tabla virtualizada**: cabecera y filas comparten una plantilla de columnas
   medida (etiqueta + valor más ancho). La primera columna se limita en móvil
   para que el título siga visible; el UUID completo queda en el `title`.
+- **Formularios estilo Frappe**: tabs compactas alineadas a la izquierda con
+  subrayado activo y línea completa, secciones largas en dos columnas desde
+  `md`, checks en línea con su etiqueta y densidad vertical más ajustada.
+- **Links**: el campo muestra el nombre humano del documento seleccionado, no
+  el UUID; la lupa y el botón de limpiar son visibles, el placeholder nombra el
+  DocType destino y `User.roles` usa un selector múltiple con chips en lugar del
+  JSON crudo.
+- **Historial del formulario**: los actores se resuelven en una sola consulta
+  batch, los ids históricos sin cuenta muestran «Unknown user» y los comentarios
+  cargan con una línea de estado en vez de un bloque gris.
 
 ### Corregido
 

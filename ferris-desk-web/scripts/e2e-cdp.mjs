@@ -321,13 +321,100 @@ try {
   report.steps.push({ step: "login", ok: true, path: await evaluate(page, "location.pathname") });
   report.screenshots.solidDashboard = await screenshot(page, "solid-dashboard");
 
+  // A real multi-tab form (User has Profile/Security/Activity): tabs, section
+  // headings, grids and link controls are audited here, not just on Task.
+  const me = await evaluate(page, `(async () => {
+    const response = await fetch('/api/auth/session', { headers: { Accept: 'application/json' } });
+    return response.ok ? response.json() : null;
+  })()`);
+  if (me !== null && typeof me.id === 'string' && me.id !== '') {
+    await navigate(page, `${SOLID}/desk/Users/User/${encodeURIComponent(me.id)}`);
+    await waitFor(page, "!!document.querySelector('[data-name=FormField]')", "user form", 30_000);
+    await sleep(1500);
+    report.userForm = await evaluate(page, `(() => {
+      const style = (node) => node ? getComputedStyle(node) : null;
+      const tabs = [...document.querySelectorAll('[role=tab]')].map((node) => ({
+        text: (node.textContent ?? '').trim(),
+        selected: node.getAttribute('aria-selected'),
+        font: style(node)?.fontWeight,
+        border: style(node)?.borderBottomWidth,
+      }));
+      const sections = [...document.querySelectorAll('#form-tabs section')].map((node) => ({
+        label: node.getAttribute('aria-label'),
+        cls: node.className,
+        grid: style(node.firstElementChild)?.gridTemplateColumns ?? null,
+      }));
+      const fields = [...document.querySelectorAll('[data-name=FormField]')].slice(0, 10).map((node) => ({
+        label: (node.querySelector('label')?.textContent ?? '').trim(),
+        cls: node.className,
+        labelSize: style(node.querySelector('label'))?.fontSize,
+      }));
+      return {
+        tabs,
+        sections,
+        fields,
+        body: document.body.innerText.slice(0, 900),
+      };
+    })()`);
+    report.screenshots.solidUserForm = await screenshot(page, "solid-user-form");
+    report.userTabs = [];
+    for (const name of ["Profile", "Security", "Activity"]) {
+      const clicked = await evaluate(page, `(() => {
+        const tab = [...document.querySelectorAll('[role=tab]')]
+          .find((node) => (node.textContent ?? '').trim() === ${JSON.stringify(name)});
+        if (!tab) return false;
+        tab.click();
+        return true;
+      })()`);
+      if (!clicked) continue;
+      await sleep(700);
+      report.userTabs.push({
+        name,
+        fields: await evaluate(page, `[...document.querySelectorAll('[data-name=FormField]')]
+          .map((node) => (node.querySelector('label')?.textContent ?? '').trim())
+          .filter(Boolean)`),
+        sections: await evaluate(page, `[...document.querySelectorAll('#form-tabs section')]
+          .map((node) => node.getAttribute('aria-label'))`),
+      });
+      report.screenshots[`solid-user-tab-${name.toLowerCase()}`] = await screenshot(
+        page,
+        `solid-user-tab-${name.toLowerCase()}`,
+      );
+    }
+    await evaluate(page, `(() => {
+      const tab = [...document.querySelectorAll('[role=tab]')]
+        .find((node) => (node.textContent ?? '').trim() === 'Profile');
+      tab?.click();
+    })()`);
+
+    // A child table is part of the form, not a separate screen: inspect the
+    // add-row affordance and the grid geometry on Role Profile.
+    await navigate(page, `${SOLID}/desk/Data/Document%20Naming%20Rule/new`);
+    await waitFor(page, "!!document.querySelector('[data-name=FormField]')", "child form", 30_000);
+    await sleep(1200);
+    report.childForm = await evaluate(page, `(() => {
+      const table = document.querySelector('[data-name=ChildTable], table');
+      return {
+        body: document.body.innerText.slice(0, 500),
+        table: table?.tagName ?? null,
+        addRow: [...document.querySelectorAll('button')]
+          .map((node) => (node.textContent ?? '').trim())
+          .filter((text) => /add|row/i.test(text))
+          .slice(0, 5),
+      };
+    })()`);
+    report.screenshots.solidChildForm = await screenshot(page, "solid-child-form");
+  }
+
   // 2. Create a document over the API with the session's CSRF token. Role is
   // the historical default; any other fixture uses its `title` field.
   const createField = DOCTYPE === "Role" ? "role_name" : "title";
   const created = await evaluate(page, `(async () => {
     const session = await fetch('/api/auth/session', { headers: { Accept: 'application/json' } });
     const token = session.headers.get('x-csrf-token');
+    const user = await session.json();
     const body = { ${JSON.stringify(createField)}: 'E2E ' + Date.now() };
+    if (${JSON.stringify(DOCTYPE)} === 'Task') body.assignee = user.id;
     const response = await fetch('/api/resource/${DOCTYPE}', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-csrf-token': token },
@@ -445,6 +532,12 @@ try {
   await sleep(1200);
   report.screenshots.solidForm = await screenshot(page, "solid-form");
   report.formSolid = await evaluate(page, REGIONS);
+  if (DOCTYPE === "Task") {
+    report.assigneeField = await evaluate(page, `(() => {
+      const input = document.querySelector('#field-assignee');
+      return input instanceof HTMLInputElement ? input.value : null;
+    })()`);
+  }
 
   // 5b. The form menu and a Solid UI dialog: a menu row opens the shortcuts
   //     dialog, and its close button returns to the form.
@@ -1003,6 +1096,20 @@ try {
       await sleep(500);
       report.screenshots.solidMobileRail = await screenshot(page, "solid-mobile-rail");
     }
+    await navigate(page, `${SOLID}${listPath}/new`);
+    await waitFor(page, "!!document.querySelector('[data-name=FormField]')", "mobile form", 30_000);
+    await sleep(900);
+    report.mobileForm = await evaluate(page, `(() => {
+      const tabs = document.querySelector('[role=tablist]');
+      const grid = document.querySelector('#form-tabs section > div');
+      return {
+        width: innerWidth,
+        tabs: tabs ? Math.round(tabs.getBoundingClientRect().width) : null,
+        columns: grid ? getComputedStyle(grid).gridTemplateColumns : null,
+        bodyWidth: document.documentElement.scrollWidth,
+      };
+    })()`);
+    report.screenshots.solidMobileForm = await screenshot(page, "solid-mobile-form");
     await send("Emulation.clearDeviceMetricsOverride", {}, page);
   }
 

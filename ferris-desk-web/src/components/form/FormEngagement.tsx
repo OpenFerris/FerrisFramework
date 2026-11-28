@@ -21,7 +21,6 @@ import { createTrackedEffect, createMemo, createSignal, For, Show } from "solid-
 
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/input";
-import { Skeleton } from "@/components/ui/skeleton";
 import { apiGet, apiRequest, errorText } from "@/lib/effects";
 import { t } from "@/app/text";
 import { relativeAge } from "@/lib/form-layout";
@@ -36,6 +35,7 @@ import {
 } from "./api-types";
 import { FormIcon } from "./FormIcon";
 import { UserAvatar, UserName } from "./UserName";
+import { prefetchUsers } from "@/lib/users";
 
 export interface FormEngagementProps {
   view: FormView;
@@ -137,20 +137,30 @@ export function FormEngagement(props: FormEngagementProps) {
       ),
     ]);
     let message: string | null = null;
-    if (gone(thread)) {
-      setComments([]);
-    } else if (!okOutcome(thread)) {
+    const comments = gone(thread)
+      ? []
+      : !okOutcome(thread)
+        ? []
+        : parseComments(thread.ok ? thread.body : null);
+    if (!gone(thread) && !okOutcome(thread)) {
       message = errorText(thread, t("components.form.comments.load_failed"));
-    } else {
-      setComments(parseComments(thread.ok ? thread.body : null));
     }
-    if (gone(history)) {
-      setActivity([]);
-    } else if (!okOutcome(history)) {
+    const entries = gone(history)
+      ? []
+      : !okOutcome(history)
+        ? []
+        : parseActivity(history.ok ? history.body : null);
+    if (!gone(history) && !okOutcome(history)) {
       message ??= errorText(history, t("components.form.activity.load_failed"));
-    } else {
-      setActivity(parseActivity(history.ok ? history.body : null));
     }
+    // One batch lookup for every person named below the fields. Without this,
+    // a long history fired one `GET /api/resource/User/{id}` per actor.
+    await prefetchUsers([
+      ...entries.map((entry) => entry.actor),
+      ...comments.map((comment) => comment.commented_by),
+    ]);
+    setComments(comments);
+    setActivity(entries);
     setError(message);
     setLoading(false);
   };
@@ -259,7 +269,10 @@ export function FormEngagement(props: FormEngagementProps) {
         </Show>
 
         <Show when={loading()}>
-          <Skeleton class="h-16 w-full" />
+          <p class="flex items-center gap-2 text-xs text-muted-foreground" role="status">
+            <span class="size-3.5 animate-spin rounded-full border-2 border-muted-foreground/30 border-t-muted-foreground motion-reduce:animate-none" aria-hidden="true" />
+            {t("common.loading")}
+          </p>
         </Show>
 
         <For each={thread().roots}>
@@ -377,7 +390,10 @@ export function FormEngagement(props: FormEngagementProps) {
         </Show>
 
         <Show when={loading()}>
-          <Skeleton class="h-16 w-full" />
+          <p class="flex items-center gap-2 text-xs text-muted-foreground" role="status">
+            <span class="size-3.5 animate-spin rounded-full border-2 border-muted-foreground/30 border-t-muted-foreground motion-reduce:animate-none" aria-hidden="true" />
+            {t("common.loading")}
+          </p>
         </Show>
 
         <ol class="flex flex-col gap-6" data-name="ActivityTimeline">
