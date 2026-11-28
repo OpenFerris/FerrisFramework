@@ -921,6 +921,316 @@ try {
     report.smoke.push({ screen: label, path, alerts, body, errors });
   }
 
+  // 8b. The four surfaces added in this wave: Print Center, per-user sidebar
+  //     customization, the User Permission editor and the saved List Report
+  //     builder. Each probe drives the real UI and records the server-backed
+  //     state; the orchestrator reads `report.wave` with the screenshots.
+  report.wave = {};
+  const dismiss = async () => {
+    await evaluate(page, `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+    await sleep(350);
+  };
+  try {
+    // Task allows printing and has rows in both E2E modes. The fixture run
+    // replaces the form body with a custom view, so the probe waits for the
+    // persistent Print action, not for a FormField.
+    const printTarget = await evaluate(page, `fetch('/api/resource/Task?limit=1', { headers: { Accept: 'application/json' } })
+      .then((response) => response.json())
+      .then((body) => (Array.isArray(body?.data) && body.data[0]?.name)
+        ? { module: 'Desk', doctype: 'Task', name: body.data[0].name }
+        : null)
+      .catch(() => null)`);
+
+    // Print Center: the form's print action opens the format picker and the
+    // server-rendered preview instead of downloading blind.
+    if (printTarget !== null) {
+      await navigate(page, `${SOLID}/desk/${printTarget.module}/${printTarget.doctype}/${encodeURIComponent(printTarget.name)}`);
+      const formReady = await waitFor(page, `!!document.querySelector('button[aria-label="Print"]')`, "print form", 30_000)
+        .then(() => true).catch(() => false);
+      const printOpened = formReady && await evaluate(page, `(() => {
+        const button = [...document.querySelectorAll('button')]
+          .find((node) => (node.getAttribute('aria-label') ?? '') === 'Print');
+        if (!button) return false;
+        button.click();
+        return true;
+      })()`);
+      if (printOpened) {
+        const seen = await waitFor(page, "!!document.querySelector('[role=dialog]')", "print dialog", 12_000)
+          .then(() => true).catch(() => false);
+        if (seen) {
+          // The preview renders on the server; a cold bench can take a few
+          // seconds. Wait for the iframe (or the dialog's own error) instead of
+          // screenshotting the skeleton, which proves nothing.
+          await waitFor(
+            page,
+            `(() => {
+              const dialog = document.querySelector('[role=dialog]');
+              if (!dialog) return true;
+              if (dialog.querySelector('iframe')) return true;
+              return /Could not|failed|error|not available/i.test(dialog.innerText ?? '');
+            })()`,
+            "print preview",
+            25_000,
+          ).catch(() => {});
+          await sleep(600);
+          report.wave.print = await evaluate(page, `(() => {
+            const dialog = document.querySelector('[role=dialog]');
+            return {
+              title: dialog?.querySelector('h2')?.textContent?.trim() ?? null,
+              text: (dialog?.innerText ?? '').replace(/\\s+/g, ' ').trim().slice(0, 320),
+              iframe: !!dialog?.querySelector('iframe'),
+              selects: dialog ? dialog.querySelectorAll('select').length : 0,
+            };
+          })()`);
+          report.screenshots.solidPrint = await screenshot(page, "solid-print");
+          await dismiss();
+        }
+        report.wave.printOpened = true;
+      } else {
+        report.wave.printOpened = false;
+      }
+    }
+
+    // Sidebar customization: open the workspace menu, hide the first entry,
+    // prove the overlay landed in localStorage and reset it.
+    await navigate(page, `${SOLID}/desk/${MODULE}/${DOCTYPE}`);
+    await waitFor(page, "!!document.querySelector('main')", "wave list", 30_000);
+    const workspaceMenu = await evaluate(page, `(() => {
+      const trigger = [...document.querySelectorAll('button')]
+        .find((node) => (node.getAttribute('aria-label') ?? '').startsWith('Workspaces'));
+      if (!trigger) return false;
+      trigger.click();
+      return true;
+    })()`);
+    if (workspaceMenu) {
+      const menuSeen = await waitFor(page, "!!document.querySelector('[role=menu]')", "workspace menu", 8_000)
+        .then(() => true).catch(() => false);
+      const customize = menuSeen && await evaluate(page, `(() => {
+        const item = [...document.querySelectorAll('[role=menuitem], [role=menuitemradio]')]
+          .find((node) => (node.textContent ?? '').includes('Customize sidebar'));
+        if (!item) return false;
+        item.click();
+        return true;
+      })()`);
+      if (customize) {
+        const dialogSeen = await waitFor(page, "!!document.querySelector('[role=dialog] [role=listitem]')", "sidebar customize dialog", 10_000)
+          .then(() => true).catch(() => false);
+        if (dialogSeen) {
+          report.wave.sidebar = await evaluate(page, `(() => {
+            const dialog = document.querySelector('[role=dialog]');
+            return {
+              title: dialog?.querySelector('h2')?.textContent?.trim() ?? null,
+              rows: dialog ? dialog.querySelectorAll('[role=listitem]').length : 0,
+              before: localStorage.getItem('ferris.sidebar.preferences'),
+            };
+          })()`);
+          const hidden = await evaluate(page, `(() => {
+            const button = [...document.querySelectorAll('[role=dialog] button')]
+              .find((node) => (node.getAttribute('aria-label') ?? '').startsWith('Hide '));
+            if (!button) return false;
+            button.click();
+            return true;
+          })()`);
+          await sleep(400);
+          report.wave.sidebar.hid = hidden;
+          report.wave.sidebar.after = await evaluate(page, `localStorage.getItem('ferris.sidebar.preferences')`);
+          report.screenshots.solidSidebarCustomize = await screenshot(page, "solid-sidebar-customize");
+          await evaluate(page, `(() => {
+            const button = [...document.querySelectorAll('[role=dialog] button')]
+              .find((node) => (node.textContent ?? '').trim() === 'Reset to default');
+            button?.click();
+          })()`);
+          await sleep(400);
+          report.wave.sidebar.afterReset = await evaluate(page, `localStorage.getItem('ferris.sidebar.preferences')`);
+          report.wave.sidebar.stored = report.wave.sidebar.after !== null
+            && JSON.parse(report.wave.sidebar.after)?.version === 1;
+          await dismiss();
+        }
+      }
+    }
+
+    // Saved List Report: create one through the builder, run it, then delete
+    // it through the same panel so the bench keeps its report catalogue.
+    await navigate(page, `${SOLID}/desk/${MODULE}/${DOCTYPE}/report`);
+    await waitFor(page, `[...document.querySelectorAll('button')].some((node) => (node.textContent ?? '').trim() === 'New report' && !node.disabled)`, "report builder button", 30_000);
+    const builderOpened = await evaluate(page, `(() => {
+      const button = [...document.querySelectorAll('button')]
+        .find((node) => (node.textContent ?? '').trim() === 'New report' && !node.disabled);
+      if (!button) return false;
+      button.click();
+      return true;
+    })()`);
+    if (builderOpened) {
+      const builderSeen = await waitFor(page, "!!document.querySelector('[role=dialog]')", "report builder dialog", 10_000)
+        .then(() => true).catch(() => false);
+      if (builderSeen) {
+        await setInput(page, '[role=dialog] input', 'E2E saved report');
+        await sleep(300);
+        report.screenshots.solidReportBuilder = await screenshot(page, "solid-report-builder");
+        await evaluate(page, `(() => {
+          const button = [...document.querySelectorAll('[role=dialog] button')]
+            .find((node) => (node.textContent ?? '').trim() === 'Save report');
+          button?.click();
+        })()`);
+        const saved = await waitFor(
+          page,
+          `[...document.querySelectorAll('button')].some((node) => (node.textContent ?? '').includes('E2E saved report'))`,
+          "saved report row",
+          15_000,
+        ).then(() => true).catch(() => false);
+        report.wave.report = { saved };
+        if (saved) {
+          await evaluate(page, `(() => {
+            const button = [...document.querySelectorAll('button')]
+              .find((node) => (node.textContent ?? '').includes('E2E saved report'));
+            button?.click();
+          })()`);
+          const ran = await waitFor(
+            page,
+            `document.body.innerText.includes('Saved report over')`,
+            "report result",
+            20_000,
+          ).then(() => true).catch(() => false);
+          await sleep(900);
+          report.wave.report.ran = ran;
+          report.wave.report.text = await evaluate(page, `document.body.innerText.replace(/\\s+/g, ' ').trim().slice(0, 400)`);
+          report.screenshots.solidReportSaved = await screenshot(page, "solid-report-saved");
+          const deleting = await evaluate(page, `(() => {
+            const row = [...document.querySelectorAll('li')]
+              .find((node) => (node.textContent ?? '').includes('E2E saved report'));
+            const button = row?.querySelector('button[aria-label="Delete report"]');
+            if (!(button instanceof HTMLElement)) return false;
+            button.click();
+            return true;
+          })()`);
+          if (deleting) {
+            await waitFor(page, "!!document.querySelector('[role=dialog]')", "delete report dialog", 8_000)
+              .catch(() => {});
+            await evaluate(page, `(() => {
+              const button = [...document.querySelectorAll('[role=dialog] button')]
+                .find((node) => (node.textContent ?? '').trim() === 'Delete');
+              button?.click();
+            })()`);
+            report.wave.report.deleted = await waitFor(
+              page,
+              `![...document.querySelectorAll('button')].some((node) => (node.textContent ?? '').includes('E2E saved report'))`,
+              "report removed",
+              12_000,
+            ).then(() => true).catch(() => false);
+          }
+        }
+        await dismiss();
+      }
+    }
+
+    // User Permissions: pick the admin, add a harmless Country rule, read it
+    // back from the server and remove it. The rule is deleted in the same run.
+    await navigate(page, `${SOLID}/settings/permissions`);
+    await waitFor(page, `document.body.innerText.includes('User permissions')`, "permissions page", 30_000);
+    await sleep(1200);
+    const userPicked = await evaluate(page, `(() => {
+      const select = document.querySelector('#userperm-user');
+      if (!(select instanceof HTMLSelectElement) || select.options.length < 2) return false;
+      select.value = select.options[1].value;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    })()`);
+    report.wave.userPermission = { userPicked };
+    if (userPicked) {
+      await waitFor(
+        page,
+        `(() => {
+          const select = document.querySelector('#userperm-allow');
+          return select instanceof HTMLSelectElement
+            && [...select.options].some((node) => node.value === 'Country');
+        })()`,
+        "user permission rules",
+        15_000,
+      ).catch(() => {});
+      await sleep(300);
+      const allowPicked = await evaluate(page, `(() => {
+        const select = document.querySelector('#userperm-allow');
+        if (!(select instanceof HTMLSelectElement)) return false;
+        const option = [...select.options].find((node) => node.value === 'Country');
+        if (!option) return false;
+        select.value = option.value;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+      })()`);
+      if (allowPicked) {
+        await setInput(page, '#userperm-value', 'E2E country');
+        await sleep(300);
+        report.wave.userPermission.form = await evaluate(page, `(() => {
+          const select = document.querySelector('#userperm-user');
+          const allow = document.querySelector('#userperm-allow');
+          const button = [...document.querySelectorAll('button')]
+            .find((node) => (node.textContent ?? '').trim() === 'Add permission');
+          return {
+            user: select instanceof HTMLSelectElement ? select.value : null,
+            allow: allow instanceof HTMLSelectElement ? allow.value : null,
+            allowOptions: allow instanceof HTMLSelectElement ? allow.options.length : 0,
+            value: document.querySelector('#userperm-value')?.value ?? null,
+            button: button !== undefined,
+            disabled: button instanceof HTMLButtonElement ? button.disabled : null,
+          };
+        })()`);
+        const addRect = await evaluate(page, `(() => {
+          const button = [...document.querySelectorAll('button')]
+            .find((node) => (node.textContent ?? '').trim() === 'Add permission' && !node.disabled);
+          if (!(button instanceof HTMLElement)) return null;
+          button.scrollIntoView({ block: 'center' });
+          const rect = button.getBoundingClientRect();
+          return { x: Math.round(rect.x + rect.width / 2), y: Math.round(rect.y + rect.height / 2) };
+        })()`);
+        if (addRect !== null) {
+          // A real pointer click: the settings card sits below the fold and a
+          // programmatic click has raced the Solid handler in this screen.
+          await send("Input.dispatchMouseEvent", {
+            type: "mousePressed", x: addRect.x, y: addRect.y, button: "left", buttons: 1, clickCount: 1,
+          }, page);
+          await send("Input.dispatchMouseEvent", {
+            type: "mouseReleased", x: addRect.x, y: addRect.y, button: "left", buttons: 0, clickCount: 1,
+          }, page);
+        }
+        const added = await waitFor(
+          page,
+          `document.body.innerText.includes('User permission saved')
+            || [...document.querySelectorAll('td')].some((node) => (node.textContent ?? '').trim() === 'E2E country')`,
+          "user permission saved",
+          15_000,
+        ).then(() => true).catch(() => false);
+        report.wave.userPermission.added = added;
+        report.wave.userPermission.alerts = await evaluate(page, `[...document.querySelectorAll('[role=alert], [role=status]')]
+          .map((node) => (node.textContent ?? '').trim())
+          .filter((text) => text !== '')
+          .slice(0, 8)`);
+        report.wave.userPermission.text = await evaluate(page, `document.body.innerText.replace(/\\s+/g, ' ').trim().slice(0, 400)`);
+        await evaluate(page, `document.querySelector('#userperm-user')?.scrollIntoView({ block: 'center' })`);
+        await sleep(500);
+        report.screenshots.solidUserPermissions = await screenshot(page, "solid-user-permissions");
+        if (added) {
+          const removing = await evaluate(page, `(() => {
+            const button = [...document.querySelectorAll('button')]
+              .find((node) => (node.getAttribute('aria-label') ?? '').startsWith('Remove the Country permission'));
+            if (!button) return false;
+            button.click();
+            return true;
+          })()`);
+          if (removing) {
+            report.wave.userPermission.removed = await waitFor(
+              page,
+              `document.body.innerText.includes('User permission removed')`,
+              "user permission removed",
+              12_000,
+            ).then(() => true).catch(() => false);
+          }
+        }
+      }
+    }
+  } catch (error) {
+    report.wave.error = String(error);
+  }
+
   if ((args.get("ui") ?? "on") !== "none") {
     // Interaction shots: popovers, palette, panels and menus. Each is best-effort
     // so a selector change in one overlay does not hide the functional result.

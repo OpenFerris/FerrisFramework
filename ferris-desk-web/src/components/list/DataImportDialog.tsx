@@ -62,24 +62,55 @@ function valueFor(field: ListMetaField | undefined, raw: string): JsonValue {
 
 function mapped(
   rows: readonly Record<string, string>[],
+  mapping: Readonly<Record<string, string>>,
   fields: readonly ListMetaField[],
 ): JsonValue[] {
   const byName = new Map(fields.map((field) => [field.fieldname, field]));
   return rows.map((row) => {
     const out: Record<string, JsonValue> = {};
     for (const [key, raw] of Object.entries(row)) {
-      if (key === "") {
+      const target = mapping[key] ?? "";
+      if (target === "") {
         continue;
       }
-      out[key] = valueFor(byName.get(key), raw);
+      out[target] = valueFor(byName.get(target), raw);
     }
     return out;
   });
 }
 
+/** Best-effort identity mapping: fieldname first, then the visible label. */
+function initialMapping(headers: readonly string[], fields: readonly ListMetaField[]): Record<string, string> {
+  const byName = new Map(fields.map((field) => [field.fieldname, field]));
+  const byLabel = new Map(
+    fields
+      .filter((field) => field.label !== null && field.label !== "")
+      .map((field) => [field.label?.trim().toLowerCase() ?? "", field.fieldname]),
+  );
+  const out: Record<string, string> = {};
+  for (const header of headers) {
+    if (header === "") {
+      continue;
+    }
+    if (header === "name" || byName.has(header)) {
+      out[header] = header;
+      continue;
+    }
+    const label = byLabel.get(header.trim().toLowerCase());
+    out[header] = label ?? "";
+  }
+  return out;
+}
+
+function fieldLabel(field: ListMetaField): string {
+  return field.label !== null && field.label !== "" ? field.label : field.fieldname;
+}
+
 export function DataImportDialog(props: DataImportDialogProps) {
   const [fileName, setFileName] = createSignal("");
   const [headers, setHeaders] = createSignal<string[]>([]);
+  const [rawRows, setRawRows] = createSignal<Array<Record<string, string>>>([]);
+  const [mapping, setMapping] = createSignal<Record<string, string>>({});
   const [rows, setRows] = createSignal<JsonValue[]>([]);
   const [mode, setMode] = createSignal<"insert" | "upsert">("insert");
   const [error, setError] = createSignal<string | null>(null);
@@ -89,6 +120,8 @@ export function DataImportDialog(props: DataImportDialogProps) {
   const reset = (): void => {
     setFileName("");
     setHeaders([]);
+    setRawRows([]);
+    setMapping({});
     setRows([]);
     setError(null);
     setBusy(false);
@@ -110,6 +143,8 @@ export function DataImportDialog(props: DataImportDialogProps) {
     setError(null);
     setReport(null);
     setHeaders([]);
+    setRawRows([]);
+    setMapping({});
     setRows([]);
     if (file === undefined) {
       setFileName("");
@@ -136,11 +171,17 @@ export function DataImportDialog(props: DataImportDialogProps) {
           throw new Error("every JSON row must be an object");
         }
         setHeaders([...new Set(objects.flatMap((row) => Object.keys(row)))]);
+        setRawRows([]);
+        setMapping({});
         setRows(objects);
       } else {
         const table = parseCsv(text);
+        const records = csvRecords(table);
+        const nextMapping = initialMapping(table.headers, props.meta.fields);
         setHeaders(table.headers);
-        setRows(mapped(csvRecords(table), props.meta.fields));
+        setRawRows(records);
+        setMapping(nextMapping);
+        setRows(mapped(records, nextMapping, props.meta.fields));
       }
     } catch (cause) {
       setError(
@@ -178,6 +219,19 @@ export function DataImportDialog(props: DataImportDialogProps) {
       errors: Array.isArray(body.errors) ? body.errors : [],
     });
     props.onImported();
+  };
+
+  const previewHeaders = (): string[] => {
+    if (rawRows().length === 0) {
+      return headers().slice(0, 12);
+    }
+    return [...new Set(Object.values(mapping()).filter((target) => target !== ""))].slice(0, 12);
+  };
+
+  const changeMapping = (header: string, target: string): void => {
+    const next = { ...mapping(), [header]: target };
+    setMapping(next);
+    setRows(mapped(rawRows(), next, props.meta.fields));
   };
 
   return (
@@ -271,6 +325,55 @@ export function DataImportDialog(props: DataImportDialogProps) {
           )}
         </Show>
 
+        <Show when={rawRows().length > 0}>
+          <div class="flex flex-col gap-2">
+            <p class="text-xs font-medium text-foreground">
+              {tOr("views.list.import_map", "Column mapping")}
+            </p>
+            <div class="max-h-48 overflow-auto rounded-lg border">
+              <table class="w-full border-collapse text-left text-xs">
+                <thead class="bg-muted">
+                  <tr>
+                    <th scope="col" class="px-2 py-1.5 font-medium">
+                      {tOr("views.list.import_column", "CSV column")}
+                    </th>
+                    <th scope="col" class="px-2 py-1.5 font-medium">
+                      {tOr("views.list.import_target", "Desk field")}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {headers().map((header) => (
+                    <tr class="border-t border-border/60">
+                      <td class="max-w-48 truncate px-2 py-1.5">{header}</td>
+                      <td class="px-2 py-1">
+                        <Select
+                          value={mapping()[header] ?? ""}
+                          onChange={(event) => changeMapping(header, event.currentTarget.value)}
+                        >
+                          <option value="">
+                            {tOr("views.list.import_skip", "Ignore column")}
+                          </option>
+                          {props.meta.fields
+                            .filter(
+                              (field) =>
+                                !["Tab Break", "Section Break", "Column Break"].includes(
+                                  field.fieldtype,
+                                ),
+                            )
+                            .map((field) => (
+                              <option value={field.fieldname}>{fieldLabel(field)}</option>
+                            ))}
+                        </Select>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </Show>
+
         <div class="flex flex-col gap-2">
           <p class="text-xs font-medium text-foreground">{tOr("views.list.import_preview", "Preview")}</p>
           <Show
@@ -285,7 +388,7 @@ export function DataImportDialog(props: DataImportDialogProps) {
               <table class="w-full min-w-max border-collapse text-left text-xs">
                 <thead class="sticky top-0 bg-muted">
                   <tr>
-                    {headers().slice(0, 12).map((header) => (
+                    {previewHeaders().map((header) => (
                       <th scope="col" class="px-2 py-1.5 font-medium">
                         {header}
                       </th>
@@ -295,7 +398,7 @@ export function DataImportDialog(props: DataImportDialogProps) {
                 <tbody>
                   {rows().slice(0, 5).map((row) => (
                     <tr class="border-t border-border/60">
-                      {headers().slice(0, 12).map((header) => (
+                      {previewHeaders().map((header) => (
                         <td class="max-w-48 truncate px-2 py-1.5">
                           {(() => {
                             const value = (row as Record<string, JsonValue>)[header];

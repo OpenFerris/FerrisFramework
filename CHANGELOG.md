@@ -46,6 +46,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   global, campos de layout/rol y borrado seguro (`DELETE` con comprobaciones).
 - **Rendimiento de entrega**: Brotli/gzip en el router y `Cache-Control`
   inmutable para los assets con hash; `index.html` sigue `no-cache`.
+- **Print Center**: el formulario elige Print Format guardado o el builtin,
+  salida PDF/HTML, tamaño y orientación, previsualiza contra el servidor y
+  descarga/imprime el render real desde `/api/print/*`.
+- **Sidebar personalizable**: cada usuario puede reordenar, ocultar y restaurar
+  las entradas de su workspace desde el menú de workspaces; el overlay vive en
+  `ferris.sidebar.preferences` y nunca modifica la definición compartida.
+- **Editor de User Permissions**: Ajustes → Permisos lista, crea y elimina las
+  reglas que el motor ya aplica, con el catálogo de usuarios/DocTypes, estados
+  de carga/vacío/error y refresco inmediato del snapshot; API admin
+  `GET/POST/DELETE /api/authz/user-permissions`.
+- **Report Builder (List Report)**: panel de informes guardados en la ruta de
+  informe con columnas, filtros, orden y límite; la definición versionada vive
+  en `Report.query`, se ejecuta por el endpoint de lista y exporta CSV. Los
+  tipos Query/Script se muestran como no ejecutables en este Desk.
+- **Importación con mapping visual**: cada columna del CSV se asigna a un campo
+  del DocType (o se ignora), con mapping inicial por fieldname/etiqueta y vista
+  previa del resultado antes de importar.
+- **Matriz de paridad**: `docs/frappe-parity.md` declara lo implementado, lo
+  parcial y el gap restante frente a Frappe, enlazada desde el README.
 
 ### Cambiado
 
@@ -77,8 +96,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Form Tours**: los tours guardados en `Form Tour` se ofrecen en el menú del
   formulario y se pintan con foco sobre el campo, tarjeta de paso, teclado
   (flechas/Escape), salto y guardado al finalizar (`save_on_completion`).
-- **Importación de datos**: el botón Importar de la lista lee CSV/JSON, mapea
-  cabeceras a campos, muestra una vista previa y llama a
+- **Importación de datos**: el botón Importar de la lista lee CSV/JSON, permite
+  asignar cada columna a un campo, muestra una vista previa y llama a
   `POST /api/data/import/{doctype}`; el informe por fila se pinta en el diálogo.
 - **Edición masiva**: la selección de la lista ofrece "Bulk edit" para aplicar
   un campo a todos los documentos seleccionados mediante

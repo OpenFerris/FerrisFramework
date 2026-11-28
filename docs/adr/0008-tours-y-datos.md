@@ -26,9 +26,11 @@ La SPA es una capa de presentación sobre esos endpoints:
 - `lib/form-tours.ts` parsea la respuesta y `components/form/FormTour.tsx`
   pinta el foco, la tarjeta, el teclado y el cierre. El tour se elige en el menú
   del formulario; no se auto-inicia ni se hardcodea.
-- `DataImportDialog` acepta CSV/JSON, exige cabeceras que sean fieldnames,
-  previsualiza y llama al endpoint. `lib/csv.ts` implementa RFC 4180 (comillas,
-  comas y CRLF) y convierte Check/Int/Float/JSON según el metadato.
+- `DataImportDialog` acepta CSV/JSON, propone un mapping por fieldname o
+  etiqueta, deja asignar cada columna a un campo del DocType (o ignorarla),
+  previsualiza el resultado y llama al endpoint. `lib/csv.ts` implementa RFC
+  4180 (comillas, comas y CRLF) y convierte Check/Int/Float/JSON según el
+  metadato.
 - `BulkUpdateDialog` aplica un único campo a los nombres seleccionados; el
   servidor comprueba el permiso de escritura de cada documento.
 - Las acciones se gatean con `allow_import` y con una selección no vacía. La UI
@@ -46,8 +48,29 @@ el tour se abre sobre el formulario actual.
 - Los tours, la importación y la edición masiva comparten la política del
   servidor; no hay una segunda ruta de escritura.
 - Los informes por fila se muestran sin abortar el lote.
-- La importación exige que la cabecera CSV sea el fieldname; un mapeo visual de
-  columnas (el asistente de Frappe) queda como siguiente paso.
+- El mapeo visual de columnas cubre el asistente de importación de Frappe; el
+  servidor sigue siendo el único que valida y escribe.
 - Siguen fuera de esta entrega, por tamaño y por no tener aún el runner de
-  producto: el editor de Workspaces/Sidebar, el Report Builder, el Print Format
-  Builder, la consola de scripts y el correo dentro del Desk.
+  producto: el editor compartido de Workspaces/Sidebar, el Print Format Builder
+  visual, la consola de scripts y el correo dentro del Desk.
+
+## Actualización — ola de paridad (2026-11-28)
+
+La misma regla se aplicó a las superficies que faltaban:
+
+- **Print Center** (`components/form/PrintDialog.tsx`): elige el `Print Format`
+  guardado o el builtin, salida PDF/HTML, papel y orientación, y previsualiza
+  con `POST /api/print/preview/{doctype}`; imprimir/descargar usa
+  `POST /api/print/{doctype}/{name}`. El cliente no renderiza plantillas.
+- **Sidebar por usuario** (`lib/sidebar-prefs.ts`): orden, ocultación y reset
+  guardados en `ferris.sidebar.preferences`; la definición del workspace no se
+  modifica y la capa compartida «para todos» sigue pendiente.
+- **User Permissions** (`/api/authz/user-permissions` en Core +
+  `UserPermissionsCard`): lista, alta y borrado por administrador; cada write
+  refresca el snapshot que el motor ya aplica.
+- **List Report guardable** (`Report.query`): columnas, filtros, orden y límite
+  ejecutados por el endpoint de lista; Query/Script/Custom se declaran no
+  ejecutables en este Desk en lugar de simularse.
+- **Import mapping**: columnas asignadas a campos antes de importar.
+
+El gap restante y su prioridad se mantienen en `docs/frappe-parity.md`.

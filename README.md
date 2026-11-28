@@ -30,6 +30,7 @@ docker compose run --rm ferris cargo test --workspace -j 2 -- --test-threads=1
 - Repositorio del sitio: <https://github.com/OpenFerris/FerrisDocs>
 - Reglas de desarrollo: [`AGENTS.md`](AGENTS.md)
 - Política de versiones: [`VERSIONING.md`](VERSIONING.md)
+- Paridad con Frappe y gap declarado: [`docs/frappe-parity.md`](docs/frappe-parity.md)
 
 ## Ramas
 
