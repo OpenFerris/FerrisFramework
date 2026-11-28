@@ -6,11 +6,13 @@ import { cn } from "@/lib/utils"
 
 type NativeSelectProps = Omit<ComponentProps<"select">, "size"> & {
   size?: "sm" | "default"
+  /** Classes for the actual `<select>` when the wrapper needs different ones. */
+  selectClass?: string
 }
 
 const NativeSelect = (rawProps: NativeSelectProps) => {
   const local = merge({ size: "default" as const }, rawProps)
-  const others = omit(rawProps, "class", "size")
+  const others = omit(rawProps, "class", "size", "selectClass")
   return (
     <div
       class={cn(
@@ -23,7 +25,10 @@ const NativeSelect = (rawProps: NativeSelectProps) => {
       <select
         data-slot="native-select"
         data-size={local.size}
-        class="h-9 w-full min-w-0 appearance-none rounded-md border border-input bg-transparent py-1 pr-8 pl-2.5 text-sm shadow-xs transition-[color,box-shadow] select-none selection:bg-primary selection:text-primary-foreground placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 data-[size=sm]:h-8 dark:bg-input/30 dark:hover:bg-input/50 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 outline-none disabled:pointer-events-none disabled:cursor-not-allowed"
+        class={cn(
+          "h-9 w-full min-w-0 appearance-none rounded-md border border-input bg-transparent py-1 pr-8 pl-2.5 text-sm shadow-xs transition-[color,box-shadow] select-none selection:bg-primary selection:text-primary-foreground placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 data-[size=sm]:h-8 dark:bg-input/30 dark:hover:bg-input/50 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 outline-none disabled:pointer-events-none disabled:cursor-not-allowed",
+          local.selectClass,
+        )}
         {...others}
       />
       <svg

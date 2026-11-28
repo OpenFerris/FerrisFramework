@@ -156,6 +156,7 @@ export function FilterValueInput(props: FilterValueInputProps) {
       <Select
         aria-label={props.label}
         class={props.class}
+        selectClass={props.class}
         value={props.value}
         onChange={(event) => {
           props.onInput(event.currentTarget.value);
