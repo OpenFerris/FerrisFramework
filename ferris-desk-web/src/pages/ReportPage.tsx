@@ -21,6 +21,13 @@
  * The report name *is* the doctype on the legacy route; the page reads
  * `params.doctype` first so the canonical `/desk/:module/:doctype/report` URL
  * works when it is mounted there.
+ *
+ * Above the generic body this route hosts the Reports panel
+ * (`SavedReportsSection`): saved `Report` documents for the same DocType. Only
+ * `List Report` definitions run, through this page's list endpoint and
+ * `ReportTable`; Query/Script/Custom reports are listed with an explicit
+ * "not executable" state. When no saved report is selected, the generic report
+ * below is exactly the one this page always rendered.
  */
 
 import { on } from "@/lib/solid-compat";
@@ -31,6 +38,7 @@ import { createTrackedEffect, createMemo, createSignal, onCleanup, Show } from "
 import { ReportCounters } from "@/components/collections/report/ReportCounters";
 import { ReportFilters } from "@/components/collections/report/ReportFilters";
 import { ReportTable } from "@/components/collections/report/ReportTable";
+import { SavedReportsSection } from "@/components/collections/report/SavedReportsSection";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -201,6 +209,11 @@ export default function ReportPage() {
   const [status, setStatus] = createSignal("");
   const [keyword, setKeyword] = createSignal("");
 
+  /** A saved report owns the body; the generic report returns when it clears. */
+  const [savedReportActive, setSavedReportActive] = createSignal(false);
+  /** The shell's Reload action refreshes the saved section when it is active. */
+  const [savedRefresh, setSavedRefresh] = createSignal(0);
+
   let disposed = false;
   let loadToken = 0;
   let exporting = false;
@@ -307,8 +320,14 @@ export default function ReportPage() {
   });
 
   // The shared collection bar. "Run", "Export" and "Print" stay in the report
-  // body: they operate on the report's filters, not on the collection.
+  // body: they operate on the report's filters, not on the collection. Reload
+  // follows whatever body is active, so a selected saved report is not left
+  // stale behind a generic re-run.
   useCollectionActions(meta, "report", () => {
+    if (savedReportActive()) {
+      setSavedRefresh((current) => current + 1);
+      return;
+    }
     void run();
   });
 
@@ -377,89 +396,98 @@ export default function ReportPage() {
         </div>
       </header>
 
-      <ReportCounters
-        total={total()}
-        counts={counts()}
-        submittable={submittable()}
-        loading={loading()}
+      <SavedReportsSection
+        doctype={doctype()}
+        meta={meta()}
+        refreshToken={savedRefresh()}
+        onActiveChange={setSavedReportActive}
       />
 
-      <div class="flex flex-col gap-1 rounded-xl border bg-card p-4 text-card-foreground">
-        <h2 class="text-base font-semibold tracking-tight text-foreground">
-          {tOr("views.report.summary_title", "Summary")}
-        </h2>
-        <p class="text-sm text-muted-foreground">
-          {tOr("views.report.summary_description", "Rows of the filtered set and their status flow.")}
-        </p>
-        <div class="mt-1 flex flex-wrap items-center gap-2">
-          <Badge variant="secondary">
-            {tOr("views.report.rows", "{count} rows", [["count", String(total())]])}
-          </Badge>
-          <Show when={total() > PAGE}>
-            <Badge variant="warning">{tOr("views.common.showing_first_500", "Showing the first 500")}</Badge>
-          </Show>
-          <Show when={submittable()}>
-            <Badge variant="info">{tOr("views.report.with_status_flow", "With status flow")}</Badge>
-          </Show>
-        </div>
-      </div>
-
-      <ReportFilters
-        period={period()}
-        status={status()}
-        keyword={keyword()}
-        busy={loading()}
-        submittable={submittable()}
-        allowExport={listMeta().allowExport}
-        allowPrint={listMeta().allowPrint}
-        onPeriod={setPeriod}
-        onStatus={setStatus}
-        onKeyword={setKeyword}
-        onRun={() => void run()}
-        onExport={() => void exportCsv()}
-        onPrint={printReport}
-      />
-
-      <Show when={failure()}>
-        {(message) => (
-          <div
-            class="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
-            role="alert"
-          >
-            <div class="min-w-0">
-              <p class="font-medium">{tOr("common.error", "Something went wrong")}</p>
-              <p class="break-words">{message()}</p>
-              <Button size="sm" variant="outline" class="mt-2" onClick={() => void run()}>
-                {tOr("views.common.retry", "Retry")}
-              </Button>
-            </div>
-          </div>
-        )}
-      </Show>
-
-      <Show when={loading()}>
-        <div class="flex flex-col gap-2 rounded-xl border border-border p-4" role="status" aria-live="polite">
-          <span class="text-sm text-muted-foreground">{tOr("common.loading", "Loading…")}</span>
-          <Skeleton class="h-6 w-full" />
-          <Skeleton class="h-6 w-11/12" />
-          <Skeleton class="h-6 w-10/12" />
-        </div>
-      </Show>
-
-      <Show when={!loading() && failure() === null}>
-        <ReportTable
-          doctype={doctype()}
-          title={title()}
-          columns={columns()}
-          rows={rows()}
+      <Show when={!savedReportActive()}>
+        <ReportCounters
+          total={total()}
+          counts={counts()}
+          submittable={submittable()}
           loading={loading()}
         />
-        <p class="text-xs text-muted-foreground">
-          {tOr("views.report.loaded_note", "{loaded} of {total} rows on this page; totals come from the server.", [
-            ["loaded", String(rows().length)],
-            ["total", String(total())],
-          ])}
-        </p>
+
+        <div class="flex flex-col gap-1 rounded-xl border bg-card p-4 text-card-foreground">
+          <h2 class="text-base font-semibold tracking-tight text-foreground">
+            {tOr("views.report.summary_title", "Summary")}
+          </h2>
+          <p class="text-sm text-muted-foreground">
+            {tOr("views.report.summary_description", "Rows of the filtered set and their status flow.")}
+          </p>
+          <div class="mt-1 flex flex-wrap items-center gap-2">
+            <Badge variant="secondary">
+              {tOr("views.report.rows", "{count} rows", [["count", String(total())]])}
+            </Badge>
+            <Show when={total() > PAGE}>
+              <Badge variant="warning">{tOr("views.common.showing_first_500", "Showing the first 500")}</Badge>
+            </Show>
+            <Show when={submittable()}>
+              <Badge variant="info">{tOr("views.report.with_status_flow", "With status flow")}</Badge>
+            </Show>
+          </div>
+        </div>
+
+        <ReportFilters
+          period={period()}
+          status={status()}
+          keyword={keyword()}
+          busy={loading()}
+          submittable={submittable()}
+          allowExport={listMeta().allowExport}
+          allowPrint={listMeta().allowPrint}
+          onPeriod={setPeriod}
+          onStatus={setStatus}
+          onKeyword={setKeyword}
+          onRun={() => void run()}
+          onExport={() => void exportCsv()}
+          onPrint={printReport}
+        />
+
+        <Show when={failure()}>
+          {(message) => (
+            <div
+              class="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+              role="alert"
+            >
+              <div class="min-w-0">
+                <p class="font-medium">{tOr("common.error", "Something went wrong")}</p>
+                <p class="break-words">{message()}</p>
+                <Button size="sm" variant="outline" class="mt-2" onClick={() => void run()}>
+                  {tOr("views.common.retry", "Retry")}
+                </Button>
+              </div>
+            </div>
+          )}
+        </Show>
+
+        <Show when={loading()}>
+          <div class="flex flex-col gap-2 rounded-xl border border-border p-4" role="status" aria-live="polite">
+            <span class="text-sm text-muted-foreground">{tOr("common.loading", "Loading…")}</span>
+            <Skeleton class="h-6 w-full" />
+            <Skeleton class="h-6 w-11/12" />
+            <Skeleton class="h-6 w-10/12" />
+          </div>
+        </Show>
+
+        <Show when={!loading() && failure() === null}>
+          <ReportTable
+            doctype={doctype()}
+            title={title()}
+            columns={columns()}
+            rows={rows()}
+            loading={loading()}
+          />
+          <p class="text-xs text-muted-foreground">
+            {tOr("views.report.loaded_note", "{loaded} of {total} rows on this page; totals come from the server.", [
+              ["loaded", String(rows().length)],
+              ["total", String(total())],
+            ])}
+          </p>
+        </Show>
       </Show>
     </section>
   );

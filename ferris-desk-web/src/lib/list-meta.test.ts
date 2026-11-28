@@ -13,6 +13,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   canCreate,
+  canDelete,
   filterFields,
   labelOf,
   listColumns,
@@ -79,6 +80,18 @@ describe("metadata mirrors", () => {
     expect(canCreate(readListMeta({ ...metaPayload, is_single: true }), ["Administrator"])).toBe(false);
     expect(canCreate(readListMeta({ ...metaPayload, read_only: true }), ["Administrator"])).toBe(false);
     expect(canCreate(null, ["Administrator"])).toBe(false);
+  });
+
+  it("offers delete only to a role the metadata grants it", () => {
+    const owned = readListMeta({
+      ...metaPayload,
+      permissions: [{ role: "Task User", delete: true }],
+    });
+    expect(canDelete(owned, ["Task User"])).toBe(true);
+    expect(canDelete(owned, ["Guest"])).toBe(false);
+    expect(canDelete(owned, ["Administrator"])).toBe(true);
+    expect(canDelete(readListMeta({ ...metaPayload, is_single: true }), ["Administrator"])).toBe(false);
+    expect(canDelete(null, ["Administrator"])).toBe(false);
   });
 
   it("degrades a malformed payload to empty values instead of throwing", () => {

@@ -33,6 +33,7 @@ export interface ListMetaField {
 interface ListMetaPermission {
   role: string;
   create: boolean;
+  delete: boolean;
 }
 
 /** The metadata a list reads, already flattened. */
@@ -115,7 +116,11 @@ function readPermission(value: unknown): ListMetaPermission | null {
   if (role === "") {
     return null;
   }
-  return { role, create: record.create === true };
+  return {
+    role,
+    create: record.create === true,
+    delete: record.delete === true,
+  };
 }
 
 /**
@@ -443,6 +448,27 @@ export function canCreate(meta: ListMeta | null, roles: readonly string[]): bool
   }
   return meta.permissions.some(
     (permission) => permission.create && roles.includes(permission.role),
+  );
+}
+
+/**
+ * Whether the Desk may offer "delete" for this DocType.
+ *
+ * The twin of [`canCreate`]: an affordance rule, not authorization. The server
+ * still authorizes each document. A Single has no document lifecycle to
+ * delete. `if_owner` is left to the server because the caller would need the
+ * document owner here; showing the action and letting the server refuse would
+ * be worse than a conservative role check.
+ */
+export function canDelete(meta: ListMeta | null, roles: readonly string[]): boolean {
+  if (meta === null || meta.readOnly || meta.virtualDoc || meta.isSingle) {
+    return false;
+  }
+  if (roles.includes("System Manager") || roles.includes("Administrator")) {
+    return true;
+  }
+  return meta.permissions.some(
+    (permission) => permission.delete && roles.includes(permission.role),
   );
 }
 
