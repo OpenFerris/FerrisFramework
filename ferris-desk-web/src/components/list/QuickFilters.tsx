@@ -37,7 +37,7 @@ export function QuickFilters(props: QuickFiltersProps) {
   return (
     <Show when={props.fields.length > 0}>
       <div
-        class="flex w-full min-w-0 items-center gap-2 overflow-x-auto sm:w-auto sm:flex-wrap sm:overflow-visible"
+        class="flex w-max min-w-0 items-center gap-2 overflow-x-auto"
         role="group"
         aria-label={tOr("components.list.quick_filters", "Quick filters")}
       >

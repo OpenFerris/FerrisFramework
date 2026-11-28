@@ -1218,6 +1218,37 @@ try {
       report.wave.searchPreferences = { error: String(error) };
     }
 
+    // The custom select: the quick filter opens a Desk menu, not the native
+    // platform popup, and exposes the same options.
+    try {
+      await navigate(page, `${SOLID}/desk/${MODULE}/${DOCTYPE}`);
+      await waitFor(page, "!!document.querySelector('main')", "select list", 25_000);
+      await waitFor(
+        page,
+        `!!document.querySelector('button[aria-label^="Value of"]')`,
+        "select trigger",
+        20_000,
+      ).catch(() => {});
+      const opened = await evaluate(page, `(() => {
+        const trigger = document.querySelector('button[aria-label^="Value of"]');
+        if (!(trigger instanceof HTMLElement)) return false;
+        trigger.click();
+        return true;
+      })()`);
+      const menuSeen = opened
+        ? await waitFor(page, "!![role=menu] [role=menuitem]", "select menu", 8_000)
+          .then(() => true).catch(() => false)
+        : false;
+      report.wave.selectMenu = {
+        opened,
+        seen: menuSeen,
+        options: await evaluate(page, `[...document.querySelectorAll('[role=menuitem]')].length`),
+      };
+      if (menuSeen) await dismiss();
+    } catch (error) {
+      report.wave.selectMenu = { error: String(error) };
+    }
+
     // Version history: create a Role, edit it twice, restore the first
     // snapshot through the panel and verify the engine wrote the old values.
     let versionRole = '';

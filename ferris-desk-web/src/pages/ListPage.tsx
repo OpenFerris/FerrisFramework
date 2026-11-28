@@ -298,25 +298,6 @@ export default function ListPage() {
     void send("ClearFiltering");
   };
 
-  // The core owns the text and the request; the toolbar is debounced so a
-  // fast typist does not spawn one list query per key.
-  let searchTimer: number | undefined;
-  const applySearch = (value: string) => {
-    setSearch(value);
-    if (searchTimer !== undefined) {
-      window.clearTimeout(searchTimer);
-    }
-    searchTimer = window.setTimeout(() => {
-      searchTimer = undefined;
-      void send({ SetSearch: value });
-    }, 250);
-  };
-
-  onCleanup(() => {
-    if (searchTimer !== undefined) {
-      window.clearTimeout(searchTimer);
-    }
-  });
 
   const toggleOnlyLiked = () => {
     void send({ SetOnlyLiked: !onlyLiked() });
@@ -536,8 +517,6 @@ export default function ListPage() {
                 quickFilters={quick()}
                 quickFields={quickFields()}
                 filterFields={filterFields()}
-                search={search()}
-                onSearch={applySearch}
                 onApplyFilters={applyFilters}
                 onClearFilters={clearFilters}
                 onQuickFilters={applyQuickFilters}
