@@ -16,6 +16,7 @@ import { ariaBool } from "@/lib/aria";
 import { For, Show } from "solid-js";
 
 import { tOr } from "@/app/text";
+import { stampAge } from "@/lib/list-format";
 import { displayValue, type ReportColumn } from "@/lib/report";
 import type { JsonValue } from "@/types/bridge";
 
@@ -41,6 +42,11 @@ function cellText(column: ReportColumn, value: JsonValue): string {
     return value
       ? tOr("components.list.filter.yes", "Yes")
       : tOr("components.list.filter.no", "No");
+  }
+  if (column.fieldtype === "Datetime") {
+    // The list already renders a compact local stamp; the report must not show
+    // a raw RFC 3339 value beside it. Keep the exact minute and drop seconds.
+    return stampAge(value).exact || displayValue(column.fieldtype, value);
   }
   return displayValue(column.fieldtype, value);
 }

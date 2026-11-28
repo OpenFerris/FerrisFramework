@@ -51,6 +51,13 @@ export function MobileNav(props: MobileNavProps) {
           <NavButton label={st("desk.nav.search")} icon="search" onClick={props.onOpenSearch} />
           <NavButton
             label={st("desk.nav.notifications")}
+            ariaLabel={
+              props.unread > 0
+                ? st("desk.notifications.label_unread", [
+                    ["count", String(props.unread)],
+                  ])
+                : st("desk.nav.notifications")
+            }
             icon="bell"
             onClick={props.onOpenNotifications}
             dot={props.unread > 0}
@@ -81,6 +88,8 @@ export function MobileNav(props: MobileNavProps) {
 
 function NavButton(props: {
   label: string;
+  /** Accessible name when the visible label cannot carry the count. */
+  ariaLabel?: string;
   icon: string;
   current?: boolean;
   dot?: boolean;
@@ -93,7 +102,7 @@ function NavButton(props: {
       class={["group relative inline-flex min-h-11 min-w-0 touch-manipulation flex-col items-center justify-center px-2 text-xs text-muted-foreground transition-colors select-none outline-none [-webkit-tap-highlight-color:transparent] [-webkit-touch-callout:none] hover:text-primary focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset max-md:px-2 [&_svg]:mb-2", {
         "text-primary!": props.current === true,
       }]}
-      aria-label={props.label}
+      aria-label={props.ariaLabel ?? props.label}
       aria-current={props.current === true ? "page" : undefined}
       aria-expanded={
         props.expanded === undefined ? undefined : props.expanded ? "true" : "false"

@@ -2063,6 +2063,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "sqlx",
+ "tokio",
  "tracing",
 ]
 
@@ -2310,6 +2311,7 @@ dependencies = [
  "ferris-db",
  "serde",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]

@@ -105,10 +105,10 @@ export function TopBar(props: TopBarProps) {
     for (let index = crumbs.length - 1; index >= 0; index -= 1) {
       const crumb = crumbs[index];
       if (crumb !== undefined && crumb.current) {
-        return crumb.label;
+        return form()?.title ?? crumb.label;
       }
     }
-    return crumbs[crumbs.length - 1]?.label ?? "";
+    return form()?.title ?? crumbs[crumbs.length - 1]?.label ?? "";
   };
   const currentIndex = (): number => {
     for (let index = props.crumbs.length - 1; index >= 0; index -= 1) {
@@ -219,7 +219,7 @@ export function TopBar(props: TopBarProps) {
                         when={crumb.href !== undefined && !crumb.current}
                         fallback={
                           <BreadcrumbPage class="max-w-[18rem] truncate">
-                            {crumb.label}
+                            {crumb.current ? (form()?.title ?? crumb.label) : crumb.label}
                           </BreadcrumbPage>
                         }
                       >
@@ -235,13 +235,6 @@ export function TopBar(props: TopBarProps) {
                 </For>
               </BreadcrumbList>
             </Breadcrumb>
-          </Show>
-          <Show when={form()?.title ?? null}>
-            {(title) => (
-              <span class="hidden min-w-0 truncate text-sm font-semibold md:inline">
-                {title()}
-              </span>
-            )}
           </Show>
           <Show when={form()}>
             {(state) => (
@@ -273,7 +266,7 @@ export function TopBar(props: TopBarProps) {
           </Show>
         </div>
 
-        <div class="flex min-w-0 justify-center px-1">
+        <div class="flex min-w-0 justify-center px-1 max-md:hidden">
           <Show when={form() === null && !fullscreen()}>
             <Button
               variant="outline"
@@ -285,7 +278,7 @@ export function TopBar(props: TopBarProps) {
               <span class="min-w-0 flex-1 truncate text-left">
                 {st("desk.topbar.search_placeholder")}
               </span>
-              <Kbd class="hidden sm:inline-flex">Ctrl K</Kbd>
+              <Kbd class="hidden sm:inline-flex">Ctrl / ⌘ K</Kbd>
             </Button>
           </Show>
         </div>
@@ -313,7 +306,7 @@ export function TopBar(props: TopBarProps) {
               <Button
                 variant="ghost"
                 size="icon-sm"
-                class="relative"
+                class="relative max-md:hidden"
                 title={notificationLabel()}
                 aria-label={notificationLabel()}
                 aria-expanded={props.notificationsOpen ? "true" : "false"}
@@ -329,11 +322,13 @@ export function TopBar(props: TopBarProps) {
               </Button>
 
               <Show when={props.user !== null}>
-                <UserMenu
-                  user={props.user as WebUser}
-                  workspaces={props.workspaces}
-                  onOpenTheme={props.onOpenTheme}
-                />
+                <span class="max-md:hidden">
+                  <UserMenu
+                    user={props.user as WebUser}
+                    workspaces={props.workspaces}
+                    onOpenTheme={props.onOpenTheme}
+                  />
+                </span>
               </Show>
               </Show>
             </div>
@@ -516,6 +511,7 @@ export function TopBar(props: TopBarProps) {
                 <Button
                   variant="ghost"
                   size="icon-sm"
+                  class="max-md:hidden"
                   title={st("desk.topbar.search")}
                   aria-label={st("desk.topbar.search")}
                   onClick={props.onOpenSearch}
@@ -526,7 +522,7 @@ export function TopBar(props: TopBarProps) {
               <Button
                 variant="ghost"
                 size="icon-sm"
-                class="relative"
+                class="relative max-md:hidden"
                 title={notificationLabel()}
                 aria-label={notificationLabel()}
                 aria-expanded={props.notificationsOpen ? "true" : "false"}
@@ -541,11 +537,13 @@ export function TopBar(props: TopBarProps) {
                 </Show>
               </Button>
               <Show when={props.user !== null}>
-                <UserMenu
-                  user={props.user as WebUser}
-                  workspaces={props.workspaces}
-                  onOpenTheme={props.onOpenTheme}
-                />
+                <span class="max-md:hidden">
+                  <UserMenu
+                    user={props.user as WebUser}
+                    workspaces={props.workspaces}
+                    onOpenTheme={props.onOpenTheme}
+                  />
+                </span>
               </Show>
               </Show>
             </div>

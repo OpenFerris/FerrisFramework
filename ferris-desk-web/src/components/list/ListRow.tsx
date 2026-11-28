@@ -141,6 +141,7 @@ export function ListRow(props: ListRowProps) {
     >
       <div role="cell" class="ferris-table__cell ferris-table__cell--select">
         <Checkbox
+          class="max-md:size-5"
           aria-label={tOr("components.list.row.select", "Select {name}", [["name", name()]])}
           checked={props.selected}
           disabled={name() === ""}

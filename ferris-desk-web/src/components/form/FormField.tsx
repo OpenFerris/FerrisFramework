@@ -1,5 +1,4 @@
 
-import { ariaBool } from "@/lib/aria";
 /**
  * One field of a `FormView`, with the shared label/required/error chrome.
  *
@@ -231,8 +230,6 @@ export function FormField(props: FormFieldProps) {
           data-name="FormField"
           class={`min-w-0${props.wide ? " [grid-column:1/-1]" : ""}`}
           data-invalid={props.field.error !== null}
-          aria-invalid={ariaBool(props.field.error !== null)}
-          aria-required={ariaBool(props.required)}
           aria-describedby={describedBy()}
         >
           <Show when={caption()}>

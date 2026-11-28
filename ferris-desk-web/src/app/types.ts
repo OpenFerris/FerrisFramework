@@ -37,12 +37,12 @@ export const GUEST_USER: WebUser = {
   full_name: "Guest",
   username: "Guest",
   roles: ["Guest"],
-  user_type: "Guest",
+  user_type: "guest",
   language: null,
 };
 
 export function isGuest(user: WebUser | null | undefined): boolean {
-  return user === null || user === undefined || user.user_type === "Guest";
+  return user === null || user === undefined || user.user_type === "guest";
 }
 
 export interface DeskSidebarEntry {
@@ -198,7 +198,7 @@ export function parseWebUser(value: unknown): WebUser | null {
     roles: Array.isArray(value.roles)
       ? value.roles.filter((role): role is string => typeof role === "string")
       : [],
-    user_type: text(value.user_type, "SystemUser"),
+    user_type: text(value.user_type, "system_user"),
     language: optionalText(value.language),
   };
 }

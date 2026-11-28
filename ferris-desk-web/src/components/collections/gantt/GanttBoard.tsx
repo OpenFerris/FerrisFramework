@@ -67,7 +67,14 @@ function cellLabels(
 ): { primary: string; secondary: string } {
   const first = dayParts(timeline.origin + cell.startDay);
   if (scale.zoom === "day") {
-    return { primary: String(first.day), secondary: weekdayLabel(first.weekday) };
+    // The axis is a long run of days; marking the first cell and every first
+    // of month with the month name keeps the boundary visible without a second
+    // header row.
+    const startsMonth = cell.index === 0 || first.day === 1;
+    return {
+      primary: String(first.day),
+      secondary: startsMonth ? monthLabel(first.month) : weekdayLabel(first.weekday),
+    };
   }
   if (scale.zoom === "week") {
     return { primary: `${monthLabel(first.month)} ${first.day}`, secondary: "" };
@@ -154,7 +161,9 @@ export function GanttBoard(props: GanttBoardProps) {
         <div
           class="min-w-max"
           role="table"
-          aria-label={`${props.title} timeline`}
+          aria-label={tOr("views.gantt.timeline", "{title} timeline", [
+            ["title", props.title],
+          ])}
           aria-colcount={2}
           aria-rowcount={props.bars.length + 1}
         >

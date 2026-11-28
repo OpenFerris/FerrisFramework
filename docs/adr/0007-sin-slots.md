@@ -68,7 +68,7 @@ y debe anunciarse en `CHANGELOG.md`.
 
 - `npx tsc --noEmit`, `npm test` (32 archivos, 309 pruebas), `npm run build`.
 - `parity-audit` (14 rutas, 631 declaraciones, 46 tokens, 23 hooks),
-  `i18n-audit` (2852 claves, 1019 usadas).
+  `i18n-audit` (2880 claves, 1031 usadas).
 - E2E normal (36 capturas) y E2E de fixture (41 capturas): listas/formularios,
   `useTopBar` en todas las rutas, dashboard/widget de código, página, página
   bare, página con parámetro y `form.view`; sin anclas de slot.

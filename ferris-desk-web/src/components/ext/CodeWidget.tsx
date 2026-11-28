@@ -19,7 +19,7 @@
 import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 
-import { tOr } from "@/app/text";
+import { t, tOr } from "@/app/text";
 import {
   adoptStyles,
   loadExtAssets,
@@ -35,6 +35,7 @@ import {
   waitForElement,
 } from "@/lib/ext-mount";
 import { useUiFeed } from "@/lib/ui-feed";
+import { Button } from "@/components/ui/button";
 
 export interface CodeWidgetProps {
   /** Publishing app: owns the shared stylesheet the widget inherits. */
@@ -64,6 +65,7 @@ export function CodeWidget(props: CodeWidgetProps): JSX.Element {
 
   const [phase, setPhase] = createSignal<Phase>("loading");
   const [message, setMessage] = createSignal<string | null>(null);
+  const [retry, setRetry] = createSignal(0);
 
   const paramsJson = createMemo(() => JSON.stringify(props.params));
   const signature = createMemo(() =>
@@ -75,6 +77,7 @@ export function CodeWidget(props: CodeWidgetProps): JSX.Element {
       props.styleUrl ?? "",
       paramsJson(),
       feed.revision(),
+      retry(),
     ].join("|"),
   );
 
@@ -184,6 +187,14 @@ export function CodeWidget(props: CodeWidgetProps): JSX.Element {
           <p class="mt-1">
             <code>{componentTag(props.component)}</code>
           </p>
+          <Button
+            variant="outline"
+            size="sm"
+            class="mt-2"
+            onClick={() => setRetry((value) => value + 1)}
+          >
+            {t("views.common.retry")}
+          </Button>
         </div>
       </Show>
       <div

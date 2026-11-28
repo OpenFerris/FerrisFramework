@@ -325,6 +325,7 @@ export function ListTable(props: ListTableProps) {
             <TableRow head columns={gridTemplate()} style={{ "min-width": minWidth() }} class="min-h-[39px]!">
               <div role="columnheader" class="ferris-table__cell ferris-table__cell--select">
                 <Checkbox
+                  class="max-md:size-5"
                   aria-label={
                     props.view.all_page_checked
                       ? tOr("components.list.table.deselect_all", "Deselect every loaded document")

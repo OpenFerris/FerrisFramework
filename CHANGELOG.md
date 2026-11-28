@@ -85,6 +85,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Informe, Kanban, árbol, Gantt, calendario y dashboard**: corregidos el
   apilado de la tabla de informe, la búsqueda de Kanban, el reintento del
   catálogo, el revertir de permisos y los guards de colaboración al crear.
+- **Bloqueos `database is locked`**: en SQLite las transacciones de escritura
+  abren con `BEGIN IMMEDIATE` (evita `SQLITE_BUSY_SNAPSHOT`) y las escrituras de
+  esquema se serializan; el E2E deja de ver 500 intermitentes.
+- **`docstatus` en widgets y vistas custom**: el widget de tabla y
+  `data-docstatus` leen la palabra (`draft`/`submitted`/`cancelled`) en vez de
+  convertirla con `Number()`/`as_i64`.
+- **Portada sin dashboards**: estado vacío de producto con «Open the Desk» en
+  lugar de la explicación de `describe()`; el CTA lleva al escritorio.
+- **Fechas y tarjetas**: el informe muestra la fecha local legible, la tarjeta
+  Kanban etiqueta la fecha de creación con icono y edad relativa, y el Gantt
+  marca los cambios de mes en el eje.
+- **Calendario y accesibilidad**: días con nombre completo traducido, etiqueta
+  «crear el {date}», error y reintento al cargar la lista de DocTypes, y sin
+  doble estado vacío.
+- **Búsqueda global**: `listbox`/`option` con `aria-activedescendant`, Escape
+  cierra, limpia y devuelve el foco; el subtítulo de recientes usa la etiqueta
+  del DocType.
+- **Permisos, Gantt y ajustes i18n**: catálogo de derechos DocPerm, zoom del
+  Gantt y pestaña DocTypes ya existen en en/es (antes caían al inglés).
+- **Controles**: campos de solo lectura con fondo atenuado, «Copiar JSON»
+  deshabilitado en documentos nuevos, Tags oculto si el DocType no lo declara,
+  motivo en Print/Filters deshabilitados y elementos de sidebar sin ruta ya no
+  navegan a `#`.
+- **Barra móvil**: los accesos globales (búsqueda, notificaciones, cuenta) viven
+  en la barra inferior/menú lateral; la barra superior deja sitio a las acciones
+  de ruta y ya no recorta iconos.
 
 ### Seguridad
 

@@ -21,6 +21,7 @@ import {
   monthKey,
   WEEKDAY_NAMES,
   weekdayIndex,
+  weekdayKey,
   type CalendarEntry,
 } from "@/lib/collection-calendar";
 
@@ -40,7 +41,10 @@ export function CalendarDayCell(props: CalendarDayCellProps) {
   const monthName = (month: number): string =>
     tOr(monthKey(month), MONTH_NAMES[month - 1] ?? "");
   const dayNumber = () => dayParts(props.day)?.day ?? 0;
-  const longLabel = () => `${WEEKDAY_NAMES[weekdayIndex(props.day)] ?? ""} ${longDay(props.day, monthName)}`;
+  const weekdayName = (index: number): string =>
+    tOr(weekdayKey(index), WEEKDAY_NAMES[index] ?? "");
+  const longLabel = () =>
+    `${weekdayName(weekdayIndex(props.day))} ${longDay(props.day, monthName)}`;
   const isToday = () => props.today === props.day;
   const faded = () => props.cells > 7 && !insideMonth(props.day, props.anchor);
   const hidden = () => Math.max(0, props.entries.length - VISIBLE_EVENTS);
@@ -62,7 +66,9 @@ export function CalendarDayCell(props: CalendarDayCellProps) {
               ? "flex size-5 items-center justify-center rounded-full bg-primary text-[11px] font-semibold text-primary-foreground focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:outline-none"
               : "flex size-5 items-center justify-center rounded-full text-[11px] font-medium text-muted-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:outline-none"
           }
-          aria-label={tOr("views.common.create_document", "Create document")}
+          aria-label={tOr("views.calendar.create_on", "Create a document on {date}", [
+            ["date", longLabel()],
+          ])}
           aria-current={isToday() ? "date" : undefined}
           title={longLabel()}
         >

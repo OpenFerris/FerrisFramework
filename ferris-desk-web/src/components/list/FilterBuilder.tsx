@@ -156,7 +156,14 @@ export function FilterBuilder(props: FilterBuilderProps) {
         <PopoverTrigger
           class="h-8! gap-1.5 rounded-r-none px-2.5! text-sm max-md:h-10!"
           aria-label={tOr("components.list.filter.title", "Filters")}
-          title={tOr("components.list.filter.title", "Filters")}
+          title={
+            fields().length === 0
+              ? tOr(
+                  "components.list.filter.no_fields",
+                  "No field of this DocType can be filtered.",
+                )
+              : tOr("components.list.filter.title", "Filters")
+          }
           disabled={fields().length === 0}
         >
           <ListIcon name="filter" class="size-4" />

@@ -564,10 +564,15 @@ export function DashboardGrid(props: DashboardGridProps) {
                 {tOr("views.dashboard.empty_title", "No widgets on this board")}
               </EmptyTitle>
               <EmptyDescription>
-                {tOr(
-                  "views.dashboard.empty_body",
-                  "Add one from the widget catalogue while the board is in edit mode.",
-                )}
+                {editable()
+                  ? tOr(
+                      "views.dashboard.empty_body",
+                      "Add one from the widget catalogue while the board is in edit mode.",
+                    )
+                  : tOr(
+                      "views.dashboard.empty_body_readonly",
+                      "This board has no widgets yet.",
+                    )}
               </EmptyDescription>
               <Show when={editable() && editing()}>
                 <EmptyContent>

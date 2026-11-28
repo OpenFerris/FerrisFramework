@@ -17,6 +17,7 @@ import {
   SidebarMenuSubItem,
 } from "@/components/ui/sidebar";
 import { routeIsActive, safeHref, type WorkspaceItem } from "@/lib/modules";
+import { tOr } from "@/app/text";
 
 import { Icon } from "./icons";
 
@@ -72,7 +73,19 @@ function Leaf(props: { item: WorkspaceItem; pathname: string; depth: number }) {
     <SidebarMenuItem>
       <SidebarMenuButton
         as="a"
-        href={href() ?? "#"}
+        href={href() ?? undefined}
+        aria-disabled={href() === null ? "true" : undefined}
+        tabindex={href() === null ? -1 : undefined}
+        title={
+          href() === null
+            ? tOr("desk.nav.no_route", "This item has no destination")
+            : undefined
+        }
+        onClick={(event) => {
+          if (href() === null) {
+            event.preventDefault();
+          }
+        }}
         target={external() ? "_blank" : undefined}
         rel={external() ? "noopener noreferrer" : undefined}
         isActive={active()}
@@ -130,10 +143,40 @@ function Group(props: {
                       <SidebarMenuSubButton
                         as="a"
                         href={
-                          child.kind === "url"
-                            ? safeHref(child.href ?? "") ?? "#"
-                            : child.route ?? "#"
+                          (child.kind === "url"
+                            ? safeHref(child.href ?? "")
+                            : child.route ?? "") ?? undefined
                         }
+                        aria-disabled={
+                          (child.kind === "url"
+                            ? safeHref(child.href ?? "")
+                            : child.route ?? "") === null
+                            ? "true"
+                            : undefined
+                        }
+                        tabindex={
+                          (child.kind === "url"
+                            ? safeHref(child.href ?? "")
+                            : child.route ?? "") === null
+                            ? -1
+                            : undefined
+                        }
+                        title={
+                          (child.kind === "url"
+                            ? safeHref(child.href ?? "")
+                            : child.route ?? "") === null
+                            ? tOr("desk.nav.no_route", "This item has no destination")
+                            : undefined
+                        }
+                        onClick={(event) => {
+                          if (
+                            (child.kind === "url"
+                              ? safeHref(child.href ?? "")
+                              : child.route ?? "") === null
+                          ) {
+                            event.preventDefault();
+                          }
+                        }}
                         target={child.kind === "url" || child.open_in_new_tab ? "_blank" : undefined}
                         rel={
                           child.kind === "url" || child.open_in_new_tab

@@ -33,6 +33,8 @@ import type { FormCommand, FormView } from "@/types/bridge";
 export interface FormTopBarProps {
   view: FormView;
   module: string;
+  /** `DynMeta.title_field`, when the metadata declared one. */
+  titleField: string | null;
   sidebarOpen: boolean;
   /** A deleted document's restore token, when the route carries one. */
   restoreToken: string | null;
@@ -189,7 +191,11 @@ function menuGroups(
         run: () => props.onPrint(),
       },
       { label: t("components.form.menu.export_json"), run: () => props.onExport() },
-      { label: t("components.form.menu.copy_json"), run: () => props.onCopyJson() },
+      {
+        label: t("components.form.menu.copy_json"),
+        disabled: view.is_new || view.name === "",
+        run: () => props.onCopyJson(),
+      },
       { label: t("components.form.menu.reload"), run: () => props.onReload() },
       { label: t("components.form.menu.jump_to_field"), run: () => props.onJump() },
       { label: t("components.form.menu.linked_documents"), run: () => props.onLinks() },
@@ -269,6 +275,45 @@ function navActions(view: FormView, props: FormTopBarProps) {
   return out;
 }
 
+/**
+ * The human label the bar shows for the open document.
+ *
+ * The route's last crumb is the stored `name` (often a UUID). The declared
+ * `title_field` is the product label; the same heuristic the sidebar already
+ * uses covers DocTypes that predate that setting. `null` means "keep the
+ * crumb": a form without a readable field must not invent one.
+ */
+function documentLabel(view: FormView, titleField: string | null): string | null {
+  const fieldText = (fieldname: string): string => {
+    const field = view.fields.find((candidate) => candidate.fieldname === fieldname);
+    return field === undefined ? "" : field.value.text.trim();
+  };
+  if (titleField !== null && titleField !== "" && titleField !== "name") {
+    const declared = fieldText(titleField);
+    if (declared !== "") {
+      return declared;
+    }
+  }
+  for (const key of [
+    "full_name",
+    "display_name",
+    "email",
+    "subject",
+    "project_name",
+    "title",
+    "task",
+    "short_text",
+    "label",
+    "description",
+  ]) {
+    const value = fieldText(key);
+    if (value !== "") {
+      return value;
+    }
+  }
+  return null;
+}
+
 function formBarState(props: FormTopBarProps, navigate: Navigator): FormBarState {
   const view = props.view;
   const primary = primaryAction(view, props);
@@ -276,6 +321,7 @@ function formBarState(props: FormTopBarProps, navigate: Navigator): FormBarState
   return {
     status: statusOf(view),
     doctype: view.doctype,
+    title: documentLabel(view, props.titleField),
     saving: view.saving,
     actions: navActions(view, props),
     primary:
@@ -290,8 +336,8 @@ function formBarState(props: FormTopBarProps, navigate: Navigator): FormBarState
 export const FORM_SHORTCUTS: ReadonlyArray<[string, string]> = [
   ["Ctrl / ⌘ + S", "components.form.shortcuts.save"],
   ["Ctrl / ⌘ + Enter", "components.form.shortcuts.submit"],
-  ["Ctrl / ⌘ + Z", "components.form.shortcuts.undo"],
-  ["Ctrl / ⌘ + Shift + Z", "components.form.shortcuts.redo"],
+  // Undo/redo belong to the layout editor only; the document form does not
+  // implement them, so listing them here advertised a shortcut that did nothing.
   ["Tab / Shift + Tab", "components.form.shortcuts.tab"],
   ["Arrow keys", "components.form.shortcuts.arrows"],
 ];

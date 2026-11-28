@@ -661,7 +661,10 @@ try {
     const clickAria = async (label) =>
       evaluate(page, `(() => {
         const button = [...document.querySelectorAll('button')]
-          .find((node) => (node.getAttribute('aria-label') ?? '') === ${JSON.stringify(label)});
+          .find((node) => {
+            const aria = node.getAttribute('aria-label') ?? '';
+            return aria === ${JSON.stringify(label)} || aria.startsWith(${JSON.stringify(label)} + ' (');
+          });
         if (!button) return false;
         button.click();
         return true;

@@ -196,7 +196,7 @@ The list echoes the `generation` from the envelope that produced the effects, so
 a stale page is dropped by the core.
 
 Every mutating request carries the session's `X-CSRF-Token`, captured from the
-response header; `bootstrapSession()` performs the initial
+response header; the session bootstrap performs the initial
 `GET /api/auth/session`.
 
 ## Decisions and known gaps
@@ -217,20 +217,17 @@ response header; `bootstrapSession()` performs the initial
 - **Page size.** `ListView` does not carry `page_size`; the virtualizer estimates
   44px rows and the footer's "Load more" dispatches `NextPage`, which the core
   turns into the correct `limit_start`.
-- **Child tables** (`Table` fields) render their JSON source. Row editing needs
-  the child DocType's metadata, which `FormView` does not include yet; the
-  bridge already types `SetChildField`/`AddChildRow` for when it does.
-- **Link fields** are plain identifier inputs. The picker needs a search endpoint
-  and a list of candidate rows; it is the next widget, and the field already
-  carries `options` and `fetch_from` for it.
-- **No filter builder yet.** The command types accept `SetFilters` and the
-  persisted view is restored through `list_open`; the toolbar only exposes search
-  and sort. Filters still load and persist through the core.
-- **Bulk failure detail.** The adapter reports every delete's outcome with
-  `BulkProgressed`/`BulkFinished`, but `ListView` does not expose
-  `BulkProgress::failure_key`, so the page cannot show the per-document reasons
-  yet. The failed names stay selected after the reload; the reason is only in the
-  adapter's toast/log path.
+- **Child tables** edit in place: `FormView.child_metas` carries the child
+  DocType's columns, with the stored row keys as the fallback while metadata
+  lands.
+- **Link fields** use `DocPicker`: it searches the target DocType, resolves the
+  metadata `title_field` and accepts free text where the field allows it.
+- **Filters** are built by `FilterBuilder` and persist through the core; search,
+  sort, columns and quick filters share the same view state.
+- **Bulk failure detail** remains a view limitation: the adapter reports each
+  delete with `BulkProgressed`/`BulkFinished`, but `ListView` does not expose
+  `BulkProgress::failure_key`, so the page cannot show per-document reasons.
+  Failed names stay selected after the reload; the reason is in the toast/log.
 - **TanStack Query is not wired on purpose.** The core owns the request
   lifecycle through `Effect`, so a query cache would be a second cache for the
   same data. TanStack Table and Virtual are used (columns, sorting,

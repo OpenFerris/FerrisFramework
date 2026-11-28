@@ -724,9 +724,12 @@ export function AttachmentGalleryControl(props: ControlProps) {
       <Show when={!props.ctx.isNew}>
         <Show when={error()}>
           {(message) => (
-            <p class="text-xs text-destructive" role="alert">
-              {message()}
-            </p>
+            <div class="flex flex-wrap items-center gap-2" role="alert">
+              <p class="min-w-0 break-words text-xs text-destructive">{message()}</p>
+              <Button variant="outline" size="sm" onClick={() => void load()}>
+                {t("views.common.retry")}
+              </Button>
+            </div>
           )}
         </Show>
 
@@ -889,7 +892,7 @@ export function WidgetControl(props: ControlProps) {
       aria-label={t("components.form.widget.placeholder")}
     >
       <p class="text-sm font-medium text-foreground">
-        {props.field.label || "Widget"}
+        {props.field.label || t("components.form.widget.label")}
         <Show when={reference() !== ""}>
           <span class="text-muted-foreground"> · {reference()}</span>
         </Show>

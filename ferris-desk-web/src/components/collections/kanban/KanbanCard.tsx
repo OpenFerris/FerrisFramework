@@ -23,6 +23,7 @@ import { createUniqueId, For, Show } from "solid-js";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/app/icons";
 import { tOr } from "@/app/text";
+import { stampAge } from "@/lib/list-format";
 import { documentPath } from "@/lib/rows";
 
 export interface KanbanCardDetail {
@@ -58,6 +59,7 @@ function moveLabel(target: string): string {
 
 export function KanbanCard(props: KanbanCardProps) {
   const href = () => documentPath(props.module, props.doctype, props.name);
+  const created = () => stampAge(props.creation);
   const titleId = createUniqueId();
   const columnId = createUniqueId();
   const hintId = createUniqueId();
@@ -124,7 +126,18 @@ export function KanbanCard(props: KanbanCardProps) {
       </Show>
 
       <div class="mt-1 flex min-w-0 items-center justify-between gap-2">
-        <span class="min-w-0 truncate text-xs text-muted-foreground">{props.creation}</span>
+        <span
+          class="inline-flex min-w-0 items-center gap-1 text-xs text-muted-foreground"
+          title={created().exact}
+        >
+          <Icon name="calendar" class="size-3 shrink-0" />
+          <span class="truncate">{created().age}</span>
+          <span class="sr-only">
+            {tOr("views.kanban.created", "Created {date}", [
+              ["date", created().exact],
+            ])}
+          </span>
+        </span>
         <Show when={props.movable && (props.prev !== null || props.next !== null)}>
           <div class="flex shrink-0 items-center gap-1">
             <Show when={props.prev !== null}>

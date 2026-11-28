@@ -263,15 +263,20 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
     },
   );
 
-  // Tab title: the unread count, honouring the same desktop preference as the
-  // bell. The site name comes from `Website Settings.title_prefix`.
+  // Tab title: the unread count, the current route and the site name. The
+  // form/dashboard registry already publishes the human label, so a tab is not
+  // called "Ferris Desk" on every page.
   createTrackedEffect(() => {
     if (typeof document === "undefined") {
       return;
     }
     const prefix = session.site().title_prefix.trim();
     const name = prefix === "" ? "Ferris Desk" : prefix;
-    document.title = unread() > 0 ? `(${unread()}) ${name}` : name;
+    const published = bar?.state()?.title?.trim() ?? "";
+    const current = [...crumbs()].reverse().find((crumb) => crumb.current)?.label ?? "";
+    const page = published !== "" ? published : current;
+    const label = page === "" || page === name ? name : `${page} · ${name}`;
+    document.title = unread() > 0 ? `(${unread()}) ${label}` : label;
   });
 
   // Per-device preferences are read at signal creation (CSR only) and written

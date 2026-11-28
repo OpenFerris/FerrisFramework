@@ -405,7 +405,9 @@ export default function ListPage() {
   });
 
   createTrackedEffect(() => {
-    if (bar === null) {
+    // A Single is edited by `FormPage`; publishing a collection bar here races
+    // the form's bar and the last writer wins.
+    if (bar === null || single()) {
       return;
     }
     const current = view();

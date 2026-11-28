@@ -2,8 +2,9 @@
  * Export of the list, in the browser.
  *
  * Export is the current page (or the selected rows) as CSV, built client-side
- * exactly like `ferris-web/src/api/export.rs::build_csv`: the engine has no
- * `/api/data/export/{doctype}` route, and the hosted Desk has never used one.
+ * exactly like `ferris-web/src/api/export.rs::build_csv`. The server also
+ * mounts `/api/data/export/{doctype}`, but the Desk exports what is on screen
+ * (the reference behaviour) instead of starting a second query.
  * Quoting and the formula guard are part of that contract — a field starting
  * with `=`, `+`, `-` or `@` is prefixed with `'` so a spreadsheet does not run
  * it.

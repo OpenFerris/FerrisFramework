@@ -374,12 +374,31 @@ export function LayoutSettings(props: LayoutSettingsProps) {
           class="flex flex-wrap gap-1 border-b pb-2"
           role="tablist"
           aria-label={t("components.form.view.settings_aria")}
+          onKeyDown={(event) => {
+            const values = tabs().map(([value]) => value);
+            const direction =
+              event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+            if (direction === 0 || values.length === 0) {
+              return;
+            }
+            event.preventDefault();
+            const index = Math.max(0, values.indexOf(tab()));
+            const next = values[(index + direction + values.length) % values.length];
+            if (next !== undefined) {
+              setTab(next);
+              queueMicrotask(() =>
+                document.getElementById(`layout-settings-tab-${next}`)?.focus(),
+              );
+            }
+          }}
         >
           <For each={tabs()}>
             {([value, label]) => (
               <button
+                id={`layout-settings-tab-${value}`}
                 type="button"
                 role="tab"
+                tabindex={tab() === value ? 0 : -1}
                 aria-selected={ariaBool(tab() === value)}
                 class={`rounded-md px-3 py-1.5 text-sm ${
                   tab() === value
@@ -395,7 +414,13 @@ export function LayoutSettings(props: LayoutSettingsProps) {
         </div>
 
         <Show when={tab() === "general"}>
-          <section class="flex flex-col gap-3" aria-label={t("components.form.settings.general_aria")}>
+          <section
+            role="tabpanel"
+            id="layout-settings-panel-general"
+            aria-labelledby="layout-settings-tab-general"
+            class="flex flex-col gap-3"
+            aria-label={t("components.form.settings.general_aria")}
+          >
             <h4 class="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
               {t("components.form.settings.general")}
             </h4>
@@ -406,7 +431,13 @@ export function LayoutSettings(props: LayoutSettingsProps) {
         </Show>
 
         <Show when={tab() === "list"}>
-          <section class="flex flex-col gap-3" aria-label={t("components.form.view.settings_aria")}>
+          <section
+            role="tabpanel"
+            id="layout-settings-panel-list"
+            aria-labelledby="layout-settings-tab-list"
+            class="flex flex-col gap-3"
+            aria-label={t("components.form.view.settings_aria")}
+          >
             <h4 class="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
               {t("components.form.view.list")}
             </h4>
@@ -417,7 +448,13 @@ export function LayoutSettings(props: LayoutSettingsProps) {
         </Show>
 
         <Show when={tab() !== "general" && tab() !== "list"}>
-          <section class="flex flex-col gap-3" aria-label={t("components.form.view.settings_aria")}>
+          <section
+            role="tabpanel"
+            id={`layout-settings-panel-${tab()}`}
+            aria-labelledby={`layout-settings-tab-${tab()}`}
+            class="flex flex-col gap-3"
+            aria-label={t("components.form.view.settings_aria")}
+          >
             <h4 class="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
               {t(VIEW_LABELS[tab() as ViewKind])}
             </h4>

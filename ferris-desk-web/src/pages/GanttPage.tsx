@@ -344,6 +344,30 @@ export default function GanttPage() {
           !loading() &&
           failure() === null &&
           configured() &&
+          rows().length === 0
+        }
+      >
+        <Empty>
+          <EmptyHeader>
+            <EmptyTitle>
+              {tOr("views.gantt.empty_title", "No documents yet")}
+            </EmptyTitle>
+            <EmptyDescription>
+              {tOr(
+                "views.gantt.empty_description",
+                "This DocType has no documents to place on the timeline.",
+              )}
+            </EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      </Show>
+
+      <Show
+        when={
+          !loading() &&
+          failure() === null &&
+          configured() &&
+          rows().length > 0 &&
           model().timeline === null
         }
       >

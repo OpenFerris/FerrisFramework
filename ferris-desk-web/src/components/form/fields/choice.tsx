@@ -61,6 +61,23 @@ export function RatingControl(props: ControlProps) {
     return Number.isFinite(parsed) ? parsed : 0;
   };
   const label = () => props.field.label || props.field.fieldname;
+  let stars: Record<number, HTMLButtonElement | undefined> = {};
+  const onKeyDown = (event: KeyboardEvent): void => {
+    const direction =
+      event.key === "ArrowRight" || event.key === "ArrowDown"
+        ? 1
+        : event.key === "ArrowLeft" || event.key === "ArrowUp"
+          ? -1
+          : 0;
+    if (direction === 0 || props.readOnly) {
+      return;
+    }
+    event.preventDefault();
+    const next = Math.min(5, Math.max(1, (current() || 1) + direction));
+    props.onText(String(next));
+    props.onBlur();
+    queueMicrotask(() => stars[next]?.focus());
+  };
   return (
     <div
       id={props.id}
@@ -69,14 +86,17 @@ export function RatingControl(props: ControlProps) {
       aria-label={label()}
       aria-required={ariaBool(props.required)}
       aria-describedby={props.describedBy}
+      onKeyDown={onKeyDown}
     >
       <For each={STARS}>
         {(star) => {
           const filled = () => current() >= star;
           return (
             <button
+              ref={(element) => (stars[star] = element)}
               type="button"
               role="radio"
+              tabindex={star === (current() || 1) ? 0 : -1}
               aria-checked={ariaBool(current() === star)}
               aria-label={t("components.form.field.rating_star", [["star", String(star)]])}
               disabled={props.readOnly}

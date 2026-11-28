@@ -14,7 +14,12 @@ import { createMemo, createSignal, For, onCleanup, onSettled, Show } from "solid
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Empty, EmptyDescription, EmptyTitle } from "@/components/ui/empty";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyTitle,
+} from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Icon } from "@/app/icons";
 import { t } from "@/app/text";
@@ -131,6 +136,11 @@ function DashboardIndex(props: { boards: Array<{ owner: string; dashboard: Dashb
                 ? t("views.home.empty_description")
                 : t("views.home.no_route_description")}
             </EmptyDescription>
+            <EmptyContent>
+              <Button as="a" variant="outline" href="/desk">
+                {t("views.home.open_desk")}
+              </Button>
+            </EmptyContent>
           </Empty>
         }
       >

@@ -11,9 +11,10 @@
  *     filter; the table honours every filter.
  *   * `docstatus` filters use the document's word (`draft`/`submitted`/
  *     `cancelled`), not the table's smallint.
- *   * Export is the server's `GET /api/data/export/{doctype}` CSV, so bans and
- *     permissions are the same ones a list obeys. Both actions are gated by
- *     `DynMeta.allow_export` / `allow_print`: a disabled action says why.
+ *   * Export builds the filtered page as CSV in the browser with the shared
+ *     quoting/formula guard, exactly like the reference; it does not re-query
+ *     the server. Both actions are gated by `DynMeta.allow_export` /
+ *     `allow_print`: a disabled action says why.
  *   * Print is the browser dialog over a scoped stylesheet that removes the
  *     rail, the top bar and the filter card, so the sheet is the report.
  *
@@ -436,7 +437,7 @@ export default function ReportPage() {
         )}
       </Show>
 
-      <Show when={loading() && rows().length === 0}>
+      <Show when={loading()}>
         <div class="flex flex-col gap-2 rounded-xl border border-border p-4" role="status" aria-live="polite">
           <span class="text-sm text-muted-foreground">{tOr("common.loading", "Loading…")}</span>
           <Skeleton class="h-6 w-full" />

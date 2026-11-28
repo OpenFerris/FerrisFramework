@@ -186,17 +186,18 @@ export function WorkspaceSwitcher(props: WorkspaceSwitcherProps) {
           <Icon name="refresh" class="size-4" />
           {st("desk.header.reload")}
         </DropdownMenuItem>
-        <DropdownMenuItem
-          onSelect={() => {
-            const help = safeHref(props.site?.help_link ?? "");
-            if (help !== null) {
-              window.open(help, "_blank", "noopener,noreferrer");
-            }
-          }}
-        >
-          <Icon name="book" class="size-4" />
-          {st("desk.header.help")}
-        </DropdownMenuItem>
+        <Show when={safeHref(props.site?.help_link ?? "")}>
+          {(help) => (
+            <DropdownMenuItem
+              onSelect={() => {
+                window.open(help(), "_blank", "noopener,noreferrer");
+              }}
+            >
+              <Icon name="book" class="size-4" />
+              {st("desk.header.help")}
+            </DropdownMenuItem>
+          )}
+        </Show>
       </DropdownMenuContent>
     </DropdownMenu>
   );

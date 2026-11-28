@@ -45,6 +45,11 @@ function okOutcome(outcome: Awaited<ReturnType<typeof apiGet>>): boolean {
   return outcome.ok && outcome.status >= 200 && outcome.status < 300;
 }
 
+/** The document was deleted while this panel was still mounted. */
+function gone(outcome: Awaited<ReturnType<typeof apiGet>>): boolean {
+  return outcome.ok && outcome.status === 404;
+}
+
 /** "now" under a minute, then the shared compact age ("5m ago"). */
 function ageText(at: string, now: number): string {
   const stamp = Date.parse(at);
@@ -132,12 +137,16 @@ export function FormEngagement(props: FormEngagementProps) {
       ),
     ]);
     let message: string | null = null;
-    if (!okOutcome(thread)) {
+    if (gone(thread)) {
+      setComments([]);
+    } else if (!okOutcome(thread)) {
       message = errorText(thread, t("components.form.comments.load_failed"));
     } else {
       setComments(parseComments(thread.ok ? thread.body : null));
     }
-    if (!okOutcome(history)) {
+    if (gone(history)) {
+      setActivity([]);
+    } else if (!okOutcome(history)) {
       message ??= errorText(history, t("components.form.activity.load_failed"));
     } else {
       setActivity(parseActivity(history.ok ? history.body : null));

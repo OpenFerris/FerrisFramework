@@ -116,19 +116,3 @@ export function KanbanSkeleton() {
     </div>
   );
 }
-
-export interface KanbanMessagesProps {
-  /** Shown under the title while the first page is on its way. */
-  loading: boolean;
-}
-
-/** The page's `aria-busy` status line, so a slow board is never silent. */
-export function KanbanStatus(props: KanbanMessagesProps) {
-  return (
-    <Show when={props.loading}>
-      <p class="text-xs text-muted-foreground" role="status">
-        {tOr("common.loading", "Loading…")}
-      </p>
-    </Show>
-  );
-}

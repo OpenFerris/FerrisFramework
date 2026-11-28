@@ -11,13 +11,25 @@ import { ariaBool } from "@/lib/aria";
  * placeholder that names the reference, never a silent hole.
  */
 
-import { createTrackedEffect, createMemo, createSignal, For, Show, createEffect } from "solid-js";
+import {
+  createTrackedEffect,
+  createMemo,
+  createSignal,
+  createEffect,
+  For,
+  onCleanup,
+  Show,
+} from "solid-js";
 
 import { Badge } from "@/components/ui/badge";
 import { Icon } from "@/app/icons";
 import { st, t, tOr } from "@/app/text";
 import { CodeWidget } from "@/components/ext/CodeWidget";
+import { docStatus, stampAge } from "@/lib/list-format";
+import { readListMeta } from "@/lib/list-meta";
+import { loadMeta, peekMeta } from "@/lib/meta-cache";
 import { documentPath } from "@/lib/rows";
+import type { JsonValue } from "@/types/bridge";
 import { useUiFeed } from "@/lib/ui-feed";
 import {
   resolveRefIn,
@@ -454,11 +466,13 @@ function areaChart(
 }
 
 function statusOf(row: Record<string, unknown>): { label: string; variant: "success" | "destructive" | "secondary" } {
-  const rank = typeof row.docstatus === "number" ? row.docstatus : Number(row.docstatus ?? 0);
-  if (rank === 1) {
+  // The engine writes `draft`/`submitted`/`cancelled`, not 0/1/2; `Number()`
+  // turned every submitted row into a Draft badge in the table widget.
+  const status = docStatus(row.docstatus as JsonValue);
+  if (status === "submitted") {
     return { label: t("views.widget.status_submitted"), variant: "success" };
   }
-  if (rank === 2) {
+  if (status === "cancelled") {
     return { label: t("views.widget.status_cancelled"), variant: "destructive" };
   }
   return { label: t("views.widget.status_draft"), variant: "secondary" };
@@ -466,7 +480,29 @@ function statusOf(row: Record<string, unknown>): { label: string; variant: "succ
 
 function HostTable(props: { doctype: string; limit: number; order: string; refresh: number }) {
   const [state, setState] = createSignal<Async<ListResult>>({ kind: "loading" });
+  // The widget declaration carries the DocType, not its module. Resolve it
+  // from the (shared, cached) metadata so a row link opens the real route.
+  const [module, setModule] = createSignal("");
   let token = 0;
+
+  createEffect(
+    () => props.doctype,
+    (doctype) => {
+    const cached = peekMeta(doctype);
+    if (cached !== null) {
+      setModule(readListMeta(cached).module);
+    }
+    let active = true;
+    void loadMeta(doctype).then((body) => {
+      if (active && body !== null) {
+        setModule(readListMeta(body).module);
+      }
+    });
+    onCleanup(() => {
+      active = false;
+    });
+    },
+  );
 
   createEffect(
     () => [props.doctype, props.limit, props.order, props.refresh] as const,
@@ -528,7 +564,10 @@ function HostTable(props: { doctype: string; limit: number; order: string; refre
               <For each={(state() as { value: ListResult }).value.rows}>
                 {(row) => {
                   const name = typeof row.name === "string" ? row.name : "";
-                  const created = typeof row.creation === "string" ? row.creation.slice(0, 10) : "";
+                  const created =
+                    typeof row.creation === "string"
+                      ? stampAge(row.creation).exact || row.creation.slice(0, 10)
+                      : "";
                   const status = statusOf(row);
                   return (
                     <tr class="border-b border-border/60 last:border-0">
@@ -536,7 +575,7 @@ function HostTable(props: { doctype: string; limit: number; order: string; refre
                         <Show when={name !== ""} fallback={<span>—</span>}>
                           <a
                             class="text-primary underline-offset-2 hover:underline"
-                            href={documentPath(props.doctype, props.doctype, name)}
+                            href={documentPath(module() || props.doctype, props.doctype, name)}
                           >
                             {name}
                           </a>

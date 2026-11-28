@@ -1060,6 +1060,7 @@ export default function FormPage() {
             <FormTopBar
               view={current()}
               module={moduleName()}
+              titleField={titleField()}
               sidebarOpen={sidebarOpen()}
               restoreToken={restoreToken()}
               canPrint={canPrint()}

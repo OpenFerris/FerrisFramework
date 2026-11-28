@@ -18,6 +18,7 @@ import {
   monthKey,
   WEEKDAY_NAMES,
   weekdayIndex,
+  weekdayKey,
   type CalendarEntry,
 } from "@/lib/collection-calendar";
 
@@ -31,6 +32,8 @@ export interface CalendarAgendaProps {
 export function CalendarAgenda(props: CalendarAgendaProps) {
   const monthName = (month: number): string =>
     tOr(monthKey(month), MONTH_NAMES[month - 1] ?? "");
+  const weekdayName = (index: number): string =>
+    tOr(weekdayKey(index), WEEKDAY_NAMES[index] ?? "");
   const groups = () => agendaDays(props.byDay);
 
   return (
@@ -51,7 +54,7 @@ export function CalendarAgenda(props: CalendarAgendaProps) {
                   class="min-w-0 truncate text-sm font-medium text-foreground"
                   id={`agenda-${group.day}`}
                 >
-                  {WEEKDAY_NAMES[weekdayIndex(group.day)] ?? ""} {longDay(group.day, monthName)}
+                  {weekdayName(weekdayIndex(group.day))} {longDay(group.day, monthName)}
                   <Show when={group.day === props.today}>
                     <span class="ms-2 rounded-full bg-primary px-2 py-0.5 text-[10px] font-semibold text-primary-foreground">
                       {tOr("views.calendar.today", "Today")}

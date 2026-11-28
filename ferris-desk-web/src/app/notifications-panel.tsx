@@ -360,6 +360,13 @@ export function NotificationsPanel(props: NotificationsPanelProps) {
                       <button
                         type="button"
                         class="flex w-full items-start gap-3 px-1 py-2.5 text-left transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                        aria-label={
+                          item.read
+                            ? item.title
+                            : st("desk.notifications.unread_item", [
+                                ["title", item.title],
+                              ])
+                        }
                         onClick={() => props.onOpen(item)}
                       >
                         <span class="relative mt-0.5 shrink-0">

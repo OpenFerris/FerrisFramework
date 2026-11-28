@@ -435,7 +435,13 @@ export function FormSidebar(props: FormSidebarProps) {
               variant="ghost"
               size="icon-sm"
               aria-label={t("components.form.sidebar.print")}
-              title={t("components.form.sidebar.print")}
+              title={
+                props.view.is_new || props.view.name === ""
+                  ? t("components.form.button.save_first")
+                  : !props.canPrint
+                    ? t("components.form.sidebar.print_unavailable")
+                    : t("components.form.sidebar.print")
+              }
               disabled={props.view.is_new || props.view.name === "" || !props.canPrint}
               onClick={() => props.onPrint()}
             >
@@ -463,7 +469,7 @@ export function FormSidebar(props: FormSidebarProps) {
             </Button>
             <Button
               variant="ghost"
-              size="icon-xs"
+              size="icon-sm"
               class="lg:hidden"
               aria-label={t("components.form.sidebar.close")}
               onClick={() => props.onClose()}
@@ -676,6 +682,7 @@ export function FormSidebar(props: FormSidebarProps) {
       </section>
 
       {/* ---- Tags ---- */}
+      <Show when={props.view.fields.some((field) => field.fieldname === "tags")}>
       <section class="flex flex-col gap-2">
         <SidebarRow
           icon="tag"
@@ -721,6 +728,7 @@ export function FormSidebar(props: FormSidebarProps) {
           </div>
         </Show>
       </section>
+      </Show>
 
       {/* ---- Share ---- */}
       <section class="flex flex-col gap-2">

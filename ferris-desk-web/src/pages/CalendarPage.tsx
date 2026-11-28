@@ -34,6 +34,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Empty,
+  EmptyContent,
   EmptyDescription,
   EmptyHeader,
   EmptyTitle,
@@ -114,6 +115,7 @@ export default function CalendarPage() {
   /** The window key the open list is filtered by; "" before any load. */
   const [applied, setApplied] = createSignal("");
   const [doctypes, setDoctypes] = createSignal<Array<{ value: string; label: string }>>([]);
+  const [doctypesError, setDoctypesError] = createSignal<string | null>(null);
   const [workspaces, setWorkspaces] = createSignal<Workspace[]>([]);
 
   let artifact: ListArtifact | null = null;
@@ -348,8 +350,17 @@ export default function CalendarPage() {
   });
 
   async function loadDoctypes(): Promise<void> {
+    setDoctypesError(null);
     const navigation = await fetchNavigation();
-    if (navigation === null || disposed) {
+    if (disposed) {
+      return;
+    }
+    if (navigation === null) {
+      setDoctypesError(
+        tOr("views.common.load_failed", "Could not load {name}.", [
+          ["name", "DocTypes"],
+        ]),
+      );
       return;
     }
     setWorkspaces(navigation.workspaces);
@@ -419,21 +430,6 @@ export default function CalendarPage() {
         </div>
       </header>
 
-      <Show when={doctype() === ""}>
-        <div class="max-w-sm">
-          <Select
-            aria-label={tOr("views.calendar.doctype_aria", "Calendar DocType")}
-            value=""
-            onChange={(event) => pickDoctype(event.currentTarget.value)}
-          >
-            <option value="">{tOr("views.common.choose_doctype", "Choose a DocType…")}</option>
-            <For each={doctypes()}>
-              {(entry) => <option value={entry.value}>{entry.label}</option>}
-            </For>
-          </Select>
-        </div>
-      </Show>
-
       <Show when={missing()}>{(wasm) => <MissingArtifact failure={wasm()} />}</Show>
 
       <Show when={failure()}>
@@ -494,6 +490,28 @@ export default function CalendarPage() {
               )}
             </EmptyDescription>
           </EmptyHeader>
+          <EmptyContent class="flex w-full max-w-sm flex-col items-stretch gap-2">
+            <Select
+              aria-label={tOr("views.calendar.doctype_aria", "Calendar DocType")}
+              value=""
+              onChange={(event) => pickDoctype(event.currentTarget.value)}
+            >
+              <option value="">{tOr("views.common.choose_doctype", "Choose a DocType…")}</option>
+              <For each={doctypes()}>
+                {(entry) => <option value={entry.value}>{entry.label}</option>}
+              </For>
+            </Select>
+            <Show when={doctypesError()}>
+              {(message) => (
+                <div class="flex items-center justify-between gap-2 text-sm text-destructive" role="alert">
+                  <span class="min-w-0 break-words">{message()}</span>
+                  <Button variant="outline" size="sm" onClick={() => void loadDoctypes()}>
+                    {tOr("views.common.retry", "Retry")}
+                  </Button>
+                </div>
+              )}
+            </Show>
+          </EmptyContent>
         </Empty>
       </Show>
 

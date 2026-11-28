@@ -6,12 +6,10 @@
  * renumber `idx`, and the next `FormView` is what this grid paints. There is no
  * second copy of the rows here.
  *
- * **Known gap.** `FormView` does not carry the child DocType's metadata yet, so
- * the page fetches `/api/doctype/meta/<field.options>` alongside the form. When
- * that answer has not landed (or the server predates it), the columns come from
- * the keys the stored rows actually have — the rows stay editable instead of
- * being hidden behind a "pending" notice. The proper fix is for the core to
- * project `child_meta` next to the table field; it is listed in the M3 report.
+ * The columns come from `FormView.child_metas`; when that envelope has not
+ * landed (or a server predates it), the keys the stored rows actually have are
+ * used instead — the rows stay editable rather than hiding behind a "pending"
+ * notice.
  */
 
 import { ariaBool } from "@/lib/aria";
@@ -20,7 +18,7 @@ import { on } from "@/lib/solid-compat";
 import { createTrackedEffect, createMemo, For, Show } from "solid-js";
 
 import { Button } from "@/components/ui/button";
-import { t } from "@/app/text";
+import { t, tOr } from "@/app/text";
 import { Checkbox, Input, Select } from "@/components/ui/input";
 import {
   childCellBool,
@@ -305,8 +303,8 @@ function Cell(props: CellProps) {
           <span class="block px-1 text-muted-foreground">
             {props.column.fieldtype === "Check"
               ? childCellBool(value())
-                ? "Yes"
-                : "No"
+                ? tOr("components.list.filter.yes", "Yes")
+                : tOr("components.list.filter.no", "No")
               : text() || "—"}
           </span>
         }

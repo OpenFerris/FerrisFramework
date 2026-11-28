@@ -105,10 +105,6 @@ function toggleFavorite(entry: SavedEntry): SavedEntry[] {
   return next;
 }
 
-function subtitleOf(entry: SavedEntry): string {
-  return entry.doctype !== "" ? entry.doctype : entry.route;
-}
-
 export interface SearchDialogProps {
   open: boolean;
   onClose: () => void;
@@ -139,7 +135,7 @@ export function SearchDialog(props: SearchDialogProps) {
       for (const entry of favorites()) {
         rows.push({
           label: entry.label,
-          subtitle: subtitleOf(entry),
+          subtitle: entry.doctype !== "" ? labels().doctype(entry.doctype) : entry.route,
           route: entry.route,
           saved: entry,
           favorite: true,
@@ -149,7 +145,7 @@ export function SearchDialog(props: SearchDialogProps) {
       for (const entry of recents()) {
         rows.push({
           label: entry.label,
-          subtitle: subtitleOf(entry),
+          subtitle: entry.doctype !== "" ? labels().doctype(entry.doctype) : entry.route,
           route: entry.route,
           saved: entry,
           favorite: favs.has(entry.route),
@@ -178,7 +174,10 @@ export function SearchDialog(props: SearchDialogProps) {
     setFavorites(readList(FAVORITES_KEY));
     const onKey = (event: KeyboardEvent): void => {
       if (props.open && event.key === "Escape") {
-        props.onClose();
+        // Close through the same path as the input: clear the query and give
+        // focus back to the opener. The raw `onClose` left both behind when
+        // the focus was on a result's star button.
+        close();
       }
     };
     window.addEventListener("keydown", onKey);
@@ -255,6 +254,8 @@ export function SearchDialog(props: SearchDialogProps) {
   const toggleRowFavorite = (row: Row): void => {
     setFavorites(toggleFavorite(row.saved));
   };
+
+  const optionId = (index: number): string => `desk-search-option-${index}`;
 
   const move = (delta: number): void => {
     const length = rows().length;
@@ -367,7 +368,13 @@ export function SearchDialog(props: SearchDialogProps) {
               autocomplete="off"
               placeholder={st("desk.search.placeholder")}
               aria-label={st("desk.search.input_label")}
+              role="combobox"
+              aria-autocomplete="list"
+              aria-expanded="true"
               aria-controls="desk-search-results"
+              aria-activedescendant={
+                rows().length > 0 ? optionId(active()) : undefined
+              }
               class="min-w-0 flex-1 bg-transparent text-base text-foreground outline-none placeholder:text-muted-foreground md:text-sm"
               value={query()}
               onInput={(event) => {
@@ -383,7 +390,7 @@ export function SearchDialog(props: SearchDialogProps) {
 
           <div
             id="desk-search-results"
-            role="region"
+            role="listbox"
             aria-label={st("desk.search.results")}
             class="min-h-0 flex-1 overflow-y-auto overscroll-contain"
           >
@@ -430,7 +437,10 @@ export function SearchDialog(props: SearchDialogProps) {
                           data-search-active={index() === active() ? "true" : "false"}
                         >
                           <button
+                            id={optionId(index())}
                             type="button"
+                            role="option"
+                            aria-selected={index() === active() ? "true" : "false"}
                             class="flex min-w-0 flex-1 items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
                             onClick={() => openRow(row)}
                           >

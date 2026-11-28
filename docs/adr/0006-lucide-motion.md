@@ -88,7 +88,7 @@ de Frappe Desk.
 
 - `npm run typecheck`, `npm test` (32 archivos, 309 pruebas) y `npm run build`.
 - `parity-audit`: 14 rutas, 631 declaraciones, 46 tokens, 23 hooks `ferris-*`.
-- `i18n-audit`: 2852 claves idénticas en en/es; 1019 claves usadas presentes.
+- `i18n-audit`: 2880 claves idénticas en en/es; 1031 claves usadas presentes.
 - E2E de Chromium contra el binario que sirve `dist/`:
   - 36 capturas; login, alta 201, CSRF 403, rail 240→64→240, diálogo,
     guardado, borrado 204.

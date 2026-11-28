@@ -272,7 +272,10 @@ function AppearanceCard() {
           <For each={theme.themes()}>
             {(spec) => {
               const active = () => theme.current() === spec.id;
-              const label = spec.label !== undefined && spec.label !== "" ? spec.label : spec.id;
+              const label = tOr(
+                `theme.${spec.id}.label`,
+                spec.label !== undefined && spec.label !== "" ? spec.label : spec.id,
+              );
               return (
                 <label
                   class={`flex cursor-pointer items-center gap-2 rounded-md border px-3 py-2 text-sm ${

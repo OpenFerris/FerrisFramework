@@ -33,6 +33,9 @@ import {
 } from "@/lib/ext-mount";
 import { useUiFeed, type SlotExtension } from "@/lib/ui-feed";
 import type { UiExtension } from "@/components/dashboard/model";
+import { docStatus } from "@/lib/list-format";
+import type { JsonValue } from "@/types/bridge";
+import { Button } from "@/components/ui/button";
 
 export interface DocViewHostProps {
   /** App that declared the view (from the feed). */
@@ -68,11 +71,13 @@ export function DocViewHost(props: DocViewHostProps): JSX.Element {
 
   const [phase, setPhase] = createSignal<Phase>("loading");
   const [message, setMessage] = createSignal<string | null>(null);
+  const [retry, setRetry] = createSignal(0);
 
   const signature = createMemo(() => {
     try {
       return JSON.stringify([
         feed.revision(),
+        retry(),
         props.owner,
         props.doctype,
         props.module,
@@ -205,7 +210,15 @@ export function DocViewHost(props: DocViewHostProps): JSX.Element {
           class="rounded-md border border-dashed p-3 text-xs text-destructive"
           role="alert"
         >
-          {message() ?? t("components.ext.feed_format_error")}
+          <p>{message() ?? t("components.ext.feed_format_error")}</p>
+          <Button
+            variant="outline"
+            size="sm"
+            class="mt-2"
+            onClick={() => setRetry((value) => value + 1)}
+          >
+            {t("views.common.retry")}
+          </Button>
         </div>
       </Show>
       <Show when={phase() === "loading"}>
@@ -252,7 +265,7 @@ async function loadDocument(doctype: string, name: string): Promise<Loaded> {
     : `/api/resource/${encodeURIComponent(doctype)}/${encodeURIComponent(name)}`;
   const outcome = await apiGet(path);
   if (!isSuccess(outcome)) {
-    return { ok: false, message: errorText(outcome, t("views.common.reload")) };
+    return { ok: false, message: errorText(outcome, t("components.form.write.error.reload")) };
   }
   return { ok: true, value: outcome.body };
 }
@@ -267,5 +280,8 @@ function docstatusOf(doc: unknown): string {
     doc !== null && typeof doc === "object"
       ? (doc as { docstatus?: unknown }).docstatus
       : undefined;
-  return typeof value === "number" && Number.isFinite(value) ? String(Math.trunc(value)) : "0";
+  // The wire uses words (`draft`/`submitted`/`cancelled`); the custom-element
+  // contract keeps the historical numeric rank.
+  const status = docStatus(value as JsonValue);
+  return status === "submitted" ? "1" : status === "cancelled" ? "2" : "0";
 }

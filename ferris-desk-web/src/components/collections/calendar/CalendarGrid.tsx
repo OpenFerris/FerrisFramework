@@ -32,6 +32,8 @@ export interface CalendarGridProps {
 }
 
 export function CalendarGrid(props: CalendarGridProps) {
+  const weekdayName = (index: number): string =>
+    tOr(weekdayKey(index), WEEKDAY_NAMES[index] ?? "");
   const weeks = createMemo(() => {
     const rows: string[][] = [];
     for (let index = 0; index < props.days.length; index += 7) {
@@ -51,12 +53,10 @@ export function CalendarGrid(props: CalendarGridProps) {
                 <th
                   scope="col"
                   class="border-b border-border bg-muted/40 px-1 py-2 text-center text-[11px] font-medium text-muted-foreground"
-                  abbr={WEEKDAY_NAMES[index]}
+                  abbr={weekdayName(index)}
                 >
-                  <span aria-hidden="true">
-                    {tOr(weekdayKey(index), (WEEKDAY_NAMES[index] ?? "").slice(0, 1))}
-                  </span>
-                  <span class="sr-only">{WEEKDAY_NAMES[index]}</span>
+                  <span aria-hidden="true">{weekdayName(index).slice(0, 1)}</span>
+                  <span class="sr-only">{weekdayName(index)}</span>
                 </th>
               )}
             </For>

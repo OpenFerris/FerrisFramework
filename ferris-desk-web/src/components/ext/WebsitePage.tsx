@@ -26,6 +26,7 @@ import {
   waitForElement,
 } from "@/lib/ext-mount";
 import { useUiFeed } from "@/lib/ui-feed";
+import { Button } from "@/components/ui/button";
 
 export interface WebsitePageProps {
   /** App that published the route. */
@@ -40,6 +41,7 @@ export function WebsitePage(props: WebsitePageProps): JSX.Element {
   let generation = 0;
 
   const [failed, setFailed] = createSignal<string | null>(null);
+  const [retry, setRetry] = createSignal(0);
 
   const signature = createMemo(() =>
     [
@@ -48,6 +50,7 @@ export function WebsitePage(props: WebsitePageProps): JSX.Element {
       props.route.path,
       props.route.component,
       props.route.type,
+      retry(),
     ].join("|"),
   );
 
@@ -147,7 +150,15 @@ export function WebsitePage(props: WebsitePageProps): JSX.Element {
               role="alert"
               data-route={props.route.path}
             >
-              {message()}
+              <p>{message()}</p>
+              <Button
+                variant="outline"
+                size="sm"
+                class="mt-2"
+                onClick={() => setRetry((value) => value + 1)}
+              >
+                {t("views.common.retry")}
+              </Button>
             </div>
           </div>
         )}
