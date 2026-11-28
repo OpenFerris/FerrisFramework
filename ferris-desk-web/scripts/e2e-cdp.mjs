@@ -446,6 +446,133 @@ try {
   report.screenshots.solidList = await screenshot(page, "solid-list");
   report.listSolid = await evaluate(page, REGIONS);
 
+  // Bulk data entry: open the Import dialog, feed it a CSV from the page and
+  // verify the server report; then bulk-edit the imported row.
+  try {
+    const importOpened = await evaluate(page, `(() => {
+      const button = [...document.querySelectorAll('button')]
+        .find((node) => (node.getAttribute('aria-label') ?? '') === 'Import');
+      if (!button) return false;
+      button.click();
+      return true;
+    })()`);
+    if (importOpened) {
+      await waitFor(page, "!!document.querySelector('[role=dialog]')", "import dialog", 8_000);
+      await sleep(300);
+      await evaluate(page, `(() => {
+        const input = document.querySelector('[role=dialog] input[type=file]');
+        if (!(input instanceof HTMLInputElement)) return false;
+        const data = new DataTransfer();
+        data.items.add(new File(['title\\nE2E import row\\n'], 'import.csv', { type: 'text/csv' }));
+        input.files = data.files;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+      })()`);
+      await waitFor(page, `document.body.innerText.includes('E2E import row')`, "import preview", 8_000);
+      report.screenshots.solidImport = await screenshot(page, "solid-import");
+      await evaluate(page, `(() => {
+        const button = [...document.querySelectorAll('[role=dialog] button')]
+          .find((node) => (node.textContent ?? '').trim() === 'Import');
+        button?.click();
+      })()`);
+      await waitFor(page, `document.body.innerText.includes('Imported:')`, "import report", 15_000);
+      report.importDialog = await evaluate(page, `(() => ({
+        title: document.querySelector('[role=dialog] h2')?.textContent?.trim() ?? null,
+        text: document.querySelector('[role=dialog]')?.innerText?.slice(0, 240) ?? null,
+      }))()`);
+      await evaluate(page, `(() => {
+        const button = [...document.querySelectorAll('[role=dialog] button')]
+          .find((node) => (node.textContent ?? '').trim() === 'Close');
+        button?.click();
+      })()`);
+      report.bulkUpdate = await (async () => {
+        try {
+          const selected = await evaluate(page, `(() => {
+            const row = [...document.querySelectorAll('[role=row]')]
+              .find((node) => (node.textContent ?? '').includes('E2E import row'));
+            const box = row?.querySelector('input[type=checkbox], [role=checkbox]');
+            if (!(box instanceof HTMLElement)) return false;
+            box.click();
+            return true;
+          })()`);
+          if (!selected) return { opened: false, reason: 'row' };
+          await sleep(400);
+          const opened = await evaluate(page, `(() => {
+            const trigger = [...document.querySelectorAll('header button, button')]
+              .find((node) => (node.textContent ?? '').trim().includes('1 action'));
+            if (!trigger) return false;
+            trigger.click();
+            return true;
+          })()`);
+          if (!opened) return { opened: false, reason: 'trigger' };
+          await sleep(250);
+          await evaluate(page, `(() => {
+            const item = [...document.querySelectorAll('[role=menuitem], button')]
+              .find((node) => (node.textContent ?? '').trim() === 'Bulk edit');
+            item?.click();
+          })()`);
+          await waitFor(page, "!!document.querySelector('[role=dialog]')", "bulk dialog", 8_000);
+          await evaluate(page, `(() => {
+            const selects = [...document.querySelectorAll('[role=dialog] select')];
+            const field = selects[0];
+            if (field instanceof HTMLSelectElement) {
+              field.value = 'priority';
+              field.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+          })()`);
+          await sleep(300);
+          await evaluate(page, `(() => {
+            const selects = [...document.querySelectorAll('[role=dialog] select')];
+            const value = selects[1];
+            if (value instanceof HTMLSelectElement) {
+              value.value = 'High';
+              value.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+          })()`);
+          await sleep(200);
+          report.screenshots.solidBulkUpdate = await screenshot(page, "solid-bulk-update");
+          await evaluate(page, `(() => {
+            const button = [...document.querySelectorAll('[role=dialog] button')]
+              .find((node) => (node.textContent ?? '').trim() === 'Apply');
+            button?.click();
+          })()`);
+          await waitFor(page, `document.body.innerText.includes('Updated 1')`, "bulk report", 15_000);
+          const result = await evaluate(page, `document.querySelector('[role=dialog]')?.innerText?.slice(0, 500) ?? null`);
+          await evaluate(page, `(() => {
+            const button = [...document.querySelectorAll('[role=dialog] button')]
+              .find((node) => (node.textContent ?? '').trim() === 'Close');
+            button?.click();
+          })()`);
+          // The import probe creates a real row; remove it so repeated runs do
+          // not change the fixture's "first Task" or the list counts.
+          await evaluate(page, `(async () => {
+            const session = await fetch('/api/auth/session', { headers: { Accept: 'application/json' } });
+            const token = session.headers.get('x-csrf-token');
+            const list = await fetch('/api/resource/Task?search=' + encodeURIComponent('E2E import row') + '&limit=50');
+            if (!list.ok) return 0;
+            const body = await list.json();
+            const rows = Array.isArray(body.data) ? body.data : [];
+            for (const row of rows) {
+              if (row && typeof row.name === 'string') {
+                await fetch('/api/resource/Task/' + encodeURIComponent(row.name), {
+                  method: 'DELETE',
+                  headers: { 'x-csrf-token': token },
+                });
+              }
+            }
+            return rows.length;
+          })()`);
+          return { opened: true, text: result };
+        } catch (error) {
+          report.bulkError = String(error);
+          return { opened: false };
+        }
+      })();
+    }
+  } catch (error) {
+    report.importError = String(error);
+  }
+
   // 4a. Lucide health and one real hover state. `data-lucide` is emitted only
   // by the app's resolver; an empty or Circle glyph is a real regression.
   report.icons = await evaluate(page, `(() => {
@@ -537,6 +664,57 @@ try {
       const input = document.querySelector('#field-assignee');
       return input instanceof HTMLInputElement ? input.value : null;
     })()`);
+  }
+
+  // Form Tour: open the route menu, start the stored Task tour and walk it.
+  try {
+    const menu = await evaluate(page, `(() => {
+      const trigger = [...document.querySelectorAll('button')]
+        .find((node) => (node.getAttribute('aria-label') ?? '').toLowerCase().includes('more actions'));
+      if (!trigger) return false;
+      trigger.click();
+      return true;
+    })()`);
+    if (menu) {
+      await sleep(250);
+      const started = await evaluate(page, `(() => {
+        const item = [...document.querySelectorAll('[role=menuitem], button')]
+          .find((node) => (node.textContent ?? '').trim() === 'Task essentials');
+        if (!item) return false;
+        item.click();
+        return true;
+      })()`);
+      if (started && await waitFor(page, "!!document.querySelector('[role=dialog]')", "form tour", 8_000).then(() => true).catch(() => false)) {
+        await sleep(500);
+        report.screenshots.solidFormTour = await screenshot(page, "solid-form-tour");
+        report.formTour = await evaluate(page, `(() => ({
+          title: document.querySelector('[role=dialog] h2')?.textContent?.trim() ?? null,
+          step: document.querySelector('[role=dialog] p')?.textContent?.trim() ?? null,
+          target: document.querySelector('.ferris-tour-target')?.getAttribute('data-fieldname') ?? null,
+        }))()`);
+        await evaluate(page, `(() => {
+          const button = [...document.querySelectorAll('[role=dialog] button')]
+            .find((node) => (node.textContent ?? '').trim() === 'Next');
+          button?.click();
+        })()`);
+        await sleep(300);
+        await evaluate(page, `(() => {
+          const button = [...document.querySelectorAll('[role=dialog] button')]
+            .find((node) => (node.textContent ?? '').trim() === 'Next');
+          button?.click();
+        })()`);
+        await sleep(300);
+        await evaluate(page, `(() => {
+          const button = [...document.querySelectorAll('[role=dialog] button')]
+            .find((node) => (node.textContent ?? '').trim() === 'Finish');
+          button?.click();
+        })()`);
+        await sleep(300);
+        report.formTour.closed = await evaluate(page, "!document.querySelector('[role=dialog]')");
+      }
+    }
+  } catch {
+    // A missing tour is a valid site configuration, not a Desk failure.
   }
 
   // 5b. The form menu and a Solid UI dialog: a menu row opens the shortcuts

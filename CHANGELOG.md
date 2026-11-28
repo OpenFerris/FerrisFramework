@@ -74,6 +74,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Formularios estilo Frappe**: tabs compactas alineadas a la izquierda con
   subrayado activo y línea completa, secciones largas en dos columnas desde
   `md`, checks en línea con su etiqueta y densidad vertical más ajustada.
+- **Form Tours**: los tours guardados en `Form Tour` se ofrecen en el menú del
+  formulario y se pintan con foco sobre el campo, tarjeta de paso, teclado
+  (flechas/Escape), salto y guardado al finalizar (`save_on_completion`).
+- **Importación de datos**: el botón Importar de la lista lee CSV/JSON, mapea
+  cabeceras a campos, muestra una vista previa y llama a
+  `POST /api/data/import/{doctype}`; el informe por fila se pinta en el diálogo.
+- **Edición masiva**: la selección de la lista ofrece "Bulk edit" para aplicar
+  un campo a todos los documentos seleccionados mediante
+  `POST /api/data/bulk-update/{doctype}`, con el resultado por fila.
 - **Links**: el campo muestra el nombre humano del documento seleccionado, no
   el UUID; la lupa y el botón de limpiar son visibles, el placeholder nombra el
   DocType destino y `User.roles` usa un selector múltiple con chips en lugar del

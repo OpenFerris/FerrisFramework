@@ -53,6 +53,8 @@ export interface ListMeta {
   allowPrint: boolean;
   /** `allow_export`, the server's own export affordance. */
   allowExport: boolean;
+  /** `allow_import`, the server's bulk-entry affordance. */
+  allowImport: boolean;
   permissions: ListMetaPermission[];
   /** `hidden`: the doctype is addressed by URL but not offered in navigation. */
   hidden: boolean;
@@ -137,6 +139,7 @@ export function readListMeta(value: unknown): ListMeta {
       virtualDoc: false,
       allowPrint: false,
       allowExport: false,
+      allowImport: false,
       permissions: [],
       hidden: false,
       inListView: false,
@@ -196,6 +199,7 @@ export function readListMeta(value: unknown): ListMeta {
     virtualDoc: record.virtual === true || record.is_virtual === true,
     allowPrint: record.allow_print === true,
     allowExport: record.allow_export === true,
+    allowImport: record.allow_import === true,
     permissions,
     hidden: record.hidden === true,
     inListView: record.in_list_view === true,

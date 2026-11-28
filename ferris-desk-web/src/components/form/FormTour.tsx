@@ -1,0 +1,247 @@
+/**
+ * The guided Form Tour overlay.
+ *
+ * Frappe renders a tour with a spotlight over one field and a small card with
+ * the step copy. This is the same shape without a dependency: four fixed
+ * panels surround the target (so the target stays uncovered and the rest of the
+ * page is inert), a card anchored to it, and Back/Next/Skip plus Escape/arrow
+ * keys. A step whose target is not currently visible still renders its copy;
+ * the card centers instead of pointing at nothing.
+ */
+
+import { Portal } from "@solidjs/web";
+import { createEffect, createSignal, createUniqueId, For, onCleanup, onSettled, Show } from "solid-js";
+
+import { Icon } from "@/app/icons";
+import { t, tOr } from "@/app/text";
+import { Button } from "@/components/ui/button";
+import { tourTarget, type FormTour } from "@/lib/form-tours";
+
+export interface FormTourProps {
+  tour: FormTour;
+  onClose: () => void;
+  /** The last step was completed (the parent may save the document). */
+  onFinish: () => void;
+}
+
+export function FormTour(props: FormTourProps) {
+  const titleId = createUniqueId();
+  const [index, setIndex] = createSignal(0);
+  const [rect, setRect] = createSignal<DOMRect | null>(null);
+  let panel: HTMLDivElement | undefined;
+  let highlighted: HTMLElement | null = null;
+
+  const steps = () => props.tour.steps;
+  const current = () => steps()[index()];
+  const last = () => index() >= steps().length - 1;
+
+  const clearHighlight = (): void => {
+    highlighted?.classList.remove("ferris-tour-target");
+    highlighted = null;
+  };
+
+  const sync = (): void => {
+    const step = current();
+    if (step === undefined) {
+      setRect(null);
+      return;
+    }
+    const target = tourTarget(step);
+    if (highlighted !== target) {
+      clearHighlight();
+      highlighted = target;
+      target?.classList.add("ferris-tour-target");
+    }
+    if (target !== null) {
+      target.scrollIntoView({ block: "center", behavior: "smooth" });
+      setRect(target.getBoundingClientRect());
+    } else {
+      setRect(null);
+    }
+  };
+
+  const measure = (): void => {
+    if (highlighted !== null) {
+      setRect(highlighted.getBoundingClientRect());
+    }
+  };
+
+  createEffect(
+    () => [index(), props.tour.name] as const,
+    () => {
+      sync();
+      queueMicrotask(() => panel?.querySelector<HTMLElement>("button:not([disabled])")?.focus());
+    },
+  );
+
+  onSettled(() => {
+    window.addEventListener("resize", measure);
+    window.addEventListener("scroll", measure, true);
+  });
+  onCleanup(() => {
+    window.removeEventListener("resize", measure);
+    window.removeEventListener("scroll", measure, true);
+    clearHighlight();
+  });
+
+  const close = (): void => {
+    clearHighlight();
+    props.onClose();
+  };
+
+  const next = (): void => {
+    if (last()) {
+      clearHighlight();
+      props.onFinish();
+      return;
+    }
+    setIndex((value) => value + 1);
+  };
+
+  const previous = (): void => {
+    setIndex((value) => Math.max(0, value - 1));
+  };
+
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      close();
+    } else if (event.key === "ArrowRight") {
+      event.preventDefault();
+      next();
+    } else if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      previous();
+    } else if (event.key === "Tab" && panel !== undefined) {
+      const focusable = [
+        ...panel.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], [tabindex]:not([tabindex="-1"])',
+        ),
+      ].filter((node) => node.offsetParent !== null);
+      if (focusable.length === 0) {
+        return;
+      }
+      const first = focusable[0];
+      const end = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        end?.focus();
+      } else if (!event.shiftKey && document.activeElement === end) {
+        event.preventDefault();
+        first?.focus();
+      }
+    }
+  };
+
+  const cardStyle = (): Record<string, string> => {
+    const box = rect();
+    if (box === null) {
+      return { left: "50%", top: "50%", transform: "translate(-50%, -50%)", width: "min(22rem, calc(100vw - 2rem))" };
+    }
+    const width = Math.min(360, window.innerWidth - 16);
+    const left = Math.min(Math.max(8, box.left), window.innerWidth - width - 8);
+    const below = box.bottom + 12;
+    const top = below + 240 > window.innerHeight ? Math.max(8, box.top - 240) : below;
+    return { left: `${left}px`, top: `${top}px`, width: `${width}px` };
+  };
+
+  return (
+    <Portal>
+      <div class="fixed inset-0 z-[90]" aria-hidden="true">
+        <Show
+          when={rect()}
+          fallback={<div class="absolute inset-0 bg-foreground/40" onClick={close} />}
+        >
+          {(box) => (
+            <>
+              <div class="absolute inset-x-0 top-0 bg-foreground/40" style={{ height: `${box().top}px` }} onClick={close} />
+              <div
+                class="absolute inset-x-0 bottom-0 bg-foreground/40"
+                style={{ top: `${box().bottom}px` }}
+                onClick={close}
+              />
+              <div
+                class="absolute left-0 bg-foreground/40"
+                style={{ top: `${box().top}px`, width: `${box().left}px`, height: `${box().height}px` }}
+                onClick={close}
+              />
+              <div
+                class="absolute right-0 bg-foreground/40"
+                style={{
+                  top: `${box().top}px`,
+                  left: `${box().right}px`,
+                  height: `${box().height}px`,
+                }}
+                onClick={close}
+              />
+            </>
+          )}
+        </Show>
+      </div>
+
+      <div
+        ref={(element) => (panel = element)}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        class="fixed z-[100] rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-2xl outline-none"
+        style={cardStyle()}
+        onKeyDown={onKeyDown}
+      >
+        <div class="flex items-start justify-between gap-3">
+          <div class="flex min-w-0 flex-col gap-1">
+            <p class="text-xs font-medium text-muted-foreground">
+              {tOr("components.form.tour.step", "Step {current} of {total}", [
+                ["current", String(index() + 1)],
+                ["total", String(steps().length)],
+              ])}
+            </p>
+            <h2 id={titleId} class="min-w-0 text-base font-semibold text-foreground">
+              {current()?.title ?? props.tour.title}
+            </h2>
+          </div>
+          <Button variant="ghost" size="icon-sm" aria-label={t("components.form.tour.close")} onClick={close}>
+            <Icon name="x" class="size-4" />
+          </Button>
+        </div>
+
+        <Show when={current()?.description}>
+          {(description) => (
+            <p class="mt-3 whitespace-pre-line text-sm leading-6 text-muted-foreground">
+              {description()}
+            </p>
+          )}
+        </Show>
+
+        <div class="mt-4 flex items-center justify-between gap-2">
+          <div class="flex items-center gap-1" aria-hidden="true">
+            <For each={steps()}>
+              {(_, stepIndex) => (
+                <span
+                  class={
+                    stepIndex() === index()
+                      ? "size-1.5 rounded-full bg-primary"
+                      : "size-1.5 rounded-full bg-muted-foreground/30"
+                  }
+                />
+              )}
+            </For>
+          </div>
+          <div class="flex items-center gap-2">
+            <Button variant="ghost" size="sm" onClick={close}>
+              {t("components.form.tour.skip")}
+            </Button>
+            <Show when={index() > 0}>
+              <Button variant="outline" size="sm" onClick={previous}>
+                {t("components.form.tour.back")}
+              </Button>
+            </Show>
+            <Button variant="default" size="sm" onClick={next}>
+              {last() ? t("components.form.tour.finish") : t("components.form.tour.next")}
+            </Button>
+          </div>
+        </div>
+      </div>
+    </Portal>
+  );
+}

@@ -25,6 +25,7 @@ export type ListIconName =
   | "message"
   | "trash"
   | "download"
+  | "upload"
   | "printer"
   | "more"
   | "refresh"

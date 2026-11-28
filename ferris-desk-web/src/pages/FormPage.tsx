@@ -48,6 +48,7 @@ import { FormEngagement } from "@/components/form/FormEngagement";
 import { FormField } from "@/components/form/FormField";
 import { FormSidebar } from "@/components/form/FormSidebar";
 import { FormTopBar } from "@/components/form/FormTopBar";
+import { FormTour } from "@/components/form/FormTour";
 import { LayoutEditor } from "@/components/form/LayoutEditor";
 import { DocViewHost, useFormViewExtension } from "@/components/ext/DocViewHost";
 import { Button } from "@/components/ui/button";
@@ -85,6 +86,7 @@ import {
   type FormNeighbors,
 } from "@/lib/form-projection";
 import { readPrefill, shouldPrefill } from "@/lib/form-query";
+import { fetchFormTours, type FormTour as FormTourData } from "@/lib/form-tours";
 import { isSingle } from "@/lib/meta";
 import { translate } from "@/lib/translate";
 import { t } from "@/app/text";
@@ -142,6 +144,8 @@ export default function FormPage() {
   const [jumpOpen, setJumpOpen] = createSignal(false);
   const [linksOpen, setLinksOpen] = createSignal(false);
   const [leaveOpen, setLeaveOpen] = createSignal(false);
+  const [tours, setTours] = createSignal<FormTourData[]>([]);
+  const [activeTour, setActiveTour] = createSignal<FormTourData | null>(null);
 
   let handle: number | null = null;
   let metaValue: unknown = null;
@@ -415,6 +419,54 @@ export default function FormPage() {
       },
     ),
   );
+
+  // Tours belong to the DocType, not to one document. Fetch once per doctype
+  // and keep only tours that actually have steps.
+  createTrackedEffect(
+    on(
+      () => view()?.doctype ?? doctype(),
+      (name) => {
+        let live = true;
+        setActiveTour(null);
+        if (name === "") {
+          setTours([]);
+          return;
+        }
+        void fetchFormTours(name).then((list) => {
+          if (live) {
+            setTours(list.filter((tour) => tour.steps.length > 0));
+          }
+        });
+        return () => {
+          live = false;
+        };
+      },
+    ),
+  );
+
+  const startTour = (tour: FormTourData): void => {
+    const steps = [...tour.steps];
+    if (tour.includeNameField && !steps.some((step) => step.fieldname === "name")) {
+      steps.unshift({
+        fieldname: "name",
+        title: t("components.form.tour.name_title"),
+        description: t("components.form.tour.name_description"),
+        position: "bottom",
+        nextCondition: "",
+        isTableField: false,
+        parentField: "",
+      });
+    }
+    setActiveTour({ ...tour, steps });
+  };
+
+  const finishTour = (): void => {
+    const tour = activeTour();
+    setActiveTour(null);
+    if (tour?.saveOnCompletion && (view()?.actions.can_save ?? false)) {
+      send("Save");
+    }
+  };
 
   onCleanup(() => {
     disposed = true;
@@ -1085,6 +1137,8 @@ export default function FormPage() {
               onJump={() => setJumpOpen(true)}
               onLinks={() => setLinksOpen(true)}
               docActions={docActions()}
+              tours={tours()}
+              onStartTour={startTour}
               onDeclaredAction={(action) => void runDeclaredAction(action)}
               onLayout={() => {
                 // The leave guard owns the "you have unsaved edits" question;
@@ -1315,6 +1369,16 @@ export default function FormPage() {
               </form>
             </div>
           </Show>
+        )}
+      </Show>
+
+      <Show when={activeTour()}>
+        {(tour) => (
+          <FormTour
+            tour={tour()}
+            onClose={() => setActiveTour(null)}
+            onFinish={finishTour}
+          />
         )}
       </Show>
 

@@ -25,6 +25,8 @@ import { t, tOr } from "@/app/text";
 import { MissingArtifact } from "@/components/MissingArtifact";
 import { BulkFailureBanner, BulkRunningBanner, ErrorBanner } from "@/components/list/ListBanners";
 import { BulkDeleteDialog } from "@/components/list/ListDialogs";
+import { BulkUpdateDialog } from "@/components/list/BulkUpdateDialog";
+import { DataImportDialog } from "@/components/list/DataImportDialog";
 import { ListSkeleton, ListTable } from "@/components/list/ListTable";
 import { ListToolbar } from "@/components/list/ListToolbar";
 import { createListEngagement } from "@/components/list/use-engagement";
@@ -78,6 +80,8 @@ export default function ListPage() {
   const [quick, setQuick] = createSignal<ListFilter[]>([]);
   const [, setPersistKey] = createSignal<string | null>(null);
   const [bulkBatch, setBulkBatch] = createSignal(0);
+  const [importOpen, setImportOpen] = createSignal(false);
+  const [bulkUpdateOpen, setBulkUpdateOpen] = createSignal(false);
   // A Single has no list: the one document is edited in place (list_view.rs).
   const [single, setSingle] = createSignal(false);
 
@@ -428,6 +432,15 @@ export default function ListPage() {
           label: tOr("views.common.reload", "Reload"),
           run: () => void send("Reload"),
         },
+        ...(meta()?.allowImport === true
+          ? [
+              {
+                icon: "upload" as const,
+                label: tOr("views.list.import", "Import"),
+                run: () => setImportOpen(true),
+              },
+            ]
+          : []),
         // The server's own export affordance (`DynMeta.allow_export`): when the
         // doctype forbids it the action is not drawn at all, rather than drawn
         // and then rejected. The gate is re-read on every envelope.
@@ -466,6 +479,10 @@ export default function ListPage() {
                     ]),
               disabled: false,
               menu: [
+                {
+                  label: tOr("views.list.bulk_edit", "Bulk edit"),
+                  run: () => setBulkUpdateOpen(true),
+                },
                 {
                   label: tOr("views.common.delete", "Delete"),
                   destructive: true,
@@ -573,6 +590,28 @@ export default function ListPage() {
                 onLoadMore={nextPage}
               />
             </div>
+          </>
+        )}
+      </Show>
+
+      <Show when={meta()}>
+        {(current) => (
+          <>
+            <DataImportDialog
+              open={importOpen()}
+              doctype={doctype()}
+              meta={current()}
+              onClose={() => setImportOpen(false)}
+              onImported={() => void send("Reload")}
+            />
+            <BulkUpdateDialog
+              open={bulkUpdateOpen()}
+              doctype={doctype()}
+              names={view()?.selected ?? []}
+              meta={current()}
+              onClose={() => setBulkUpdateOpen(false)}
+              onUpdated={() => void send("Reload")}
+            />
           </>
         )}
       </Show>

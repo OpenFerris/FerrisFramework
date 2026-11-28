@@ -29,6 +29,7 @@ import type { DocTypeAction } from "@/lib/form-doctype";
 import { actionLabel } from "@/lib/form-doctype";
 import type { FormNeighbors } from "@/lib/form-projection";
 import type { FormCommand, FormView } from "@/types/bridge";
+import type { FormTour } from "@/lib/form-tours";
 
 export interface FormTopBarProps {
   view: FormView;
@@ -43,6 +44,8 @@ export interface FormTopBarProps {
   neighbors: FormNeighbors | null;
   /** The DocType's declared actions, hidden rows already excluded. */
   docActions: readonly DocTypeAction[];
+  /** Guided tours declared for this DocType. */
+  tours: readonly FormTour[];
   onCommand: (command: FormCommand) => void;
   onPrev: () => void;
   onNext: () => void;
@@ -58,6 +61,7 @@ export interface FormTopBarProps {
   onLayout: () => void;
   onJump: () => void;
   onLinks: () => void;
+  onStartTour: (tour: FormTour) => void;
   onDeclaredAction: (action: DocTypeAction) => void;
 }
 
@@ -229,6 +233,18 @@ function menuGroups(
   // The DocType's own actions come last: they are the most specific group and
   // their number and labels arrive with the metadata. A `Route` navigates, a
   // method runs through the page's one write path.
+  const guide: FormBarMenuGroup[] =
+    props.tours.length === 0
+      ? []
+      : [
+          {
+            items: props.tours.map((tour) => ({
+              label: tour.title,
+              run: () => props.onStartTour(tour),
+            })),
+          },
+        ];
+
   const declared: FormBarMenuGroup[] =
     props.docActions.length === 0
       ? []
@@ -242,7 +258,7 @@ function menuGroups(
           },
         ];
 
-  return [lifecycle, tools, ...declared, chrome];
+  return [lifecycle, tools, ...guide, ...declared, chrome];
 }
 
 function navActions(view: FormView, props: FormTopBarProps) {

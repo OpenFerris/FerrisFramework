@@ -672,3 +672,11 @@
     animation: none;
   }
 }
+
+/* Form Tours: the spotlight leaves the target uncovered; the ring marks it. */
+.ferris-tour-target {
+  position: relative;
+  outline: 2px solid var(--primary);
+  outline-offset: 4px;
+  border-radius: var(--radius-md);
+}
