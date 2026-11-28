@@ -17,11 +17,14 @@
 
 import type { JsonValue } from "@/types/bridge";
 
-import { apiGet, errorText, rawRequest } from "./effects";
+import { apiGet, apiRequest, errorText, rawRequest } from "./effects";
 import { responseMessage } from "./files";
 
 /** The name the server gives the generic layout when a DocType has no format. */
 export const BUILTIN_PRINT_FORMAT = "builtin";
+
+/** The DocType the builder reads and writes. */
+export const PRINT_FORMAT_DOCTYPE = "Print Format";
 
 /** The output formats the dialog offers. The server also accepts svg/png. */
 export type PrintOutput = "pdf" | "html";
@@ -248,6 +251,44 @@ export async function previewPrint(
     `/api/print/preview/${encodeURIComponent(doctype)}`,
     buildPreviewRequest(selection, data),
   );
+}
+
+/**
+ * The same preview route with a body the Print Format builder assembled.
+ *
+ * The builder sends an inline `template`/`engine`/`data` pair (or a stored
+ * `print_format`); the shape is `PreviewRequest`, so it shares `printBlob` and
+ * the one `rawRequest` transport instead of opening a second renderer.
+ */
+export async function previewPrintInline(
+  doctype: string,
+  body: Record<string, JsonValue>,
+): Promise<Blob> {
+  return printBlob(
+    `/api/print/preview/${encodeURIComponent(doctype)}`,
+    body,
+  );
+}
+
+/**
+ * `PUT /api/resource/Print Format/{name}`: the builder's only write path.
+ *
+ * The answer is the stored document (`DocStore::update`). A refusal is thrown
+ * with the server's own text, so the dialog can show it verbatim.
+ */
+export async function savePrintFormatDocument(
+  name: string,
+  payload: Record<string, JsonValue>,
+): Promise<JsonValue> {
+  const outcome = await apiRequest({
+    method: "PUT",
+    path: `/api/resource/${encodeURIComponent(PRINT_FORMAT_DOCTYPE)}/${encodeURIComponent(name)}`,
+    body: payload,
+  });
+  if (!outcome.ok || outcome.status < 200 || outcome.status >= 300) {
+    throw new Error(errorText(outcome, "Could not save the print format"));
+  }
+  return outcome.body as JsonValue;
 }
 
 /** Blob helpers used by the dialog's Print/Download actions. */

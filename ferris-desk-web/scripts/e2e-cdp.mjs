@@ -1123,6 +1123,208 @@ try {
       }
     }
 
+    // Version history: create a Role, edit it twice, restore the first
+    // snapshot through the panel and verify the engine wrote the old values.
+    let versionRole = '';
+    try {
+      versionRole = 'E2E Version ' + Date.now();
+      const versionCreated = await evaluate(page, `(async () => {
+        const session = await fetch('/api/auth/session', { headers: { Accept: 'application/json' } });
+        const token = session.headers.get('x-csrf-token');
+        const headers = { 'Content-Type': 'application/json', 'x-csrf-token': token };
+        const created = await fetch('/api/resource/Role', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ role_name: ${JSON.stringify(versionRole)}, description: 'first value' }),
+        });
+        if (!created.ok) return { ok: false, status: created.status };
+        const row = await created.json();
+        const name = row.name;
+        await fetch('/api/resource/Role/' + encodeURIComponent(name), {
+          method: 'PUT',
+          headers,
+          body: JSON.stringify({ description: 'second value' }),
+        });
+        return { ok: true, name };
+      })()`);
+      if (versionCreated.ok) {
+        await navigate(page, `${SOLID}/desk/Users/Role/${encodeURIComponent(versionCreated.name)}`);
+        await waitFor(page, "!!document.querySelector('[data-name=FormField]')", "version form", 30_000);
+        const versionsLoaded = await waitFor(
+          page,
+          `[...document.querySelectorAll('button')].some((node) => (node.textContent ?? '').trim().startsWith('Version 1'))`,
+          "version history",
+          25_000,
+        ).then(() => true).catch(() => false);
+        report.wave.versions = { loaded: versionsLoaded };
+        if (versionsLoaded) {
+          await evaluate(page, `(() => {
+            const button = [...document.querySelectorAll('button')]
+              .find((node) => (node.textContent ?? '').trim().startsWith('Version 1'));
+            button?.scrollIntoView({ block: 'center' });
+            button?.click();
+          })()`);
+          await sleep(500);
+          report.wave.versions.diff = await evaluate(page, `(() => {
+            const row = [...document.querySelectorAll('tr')]
+              .find((node) => (node.textContent ?? '').includes('description'));
+            return {
+              diffRow: row?.textContent?.replace(/\s+/g, ' ').trim().slice(0, 160) ?? null,
+              canRestore: [...document.querySelectorAll('button')]
+                .some((node) => (node.textContent ?? '').trim() === 'Restore' && !node.disabled),
+            };
+          })()`);
+          report.screenshots.solidVersionHistory = await screenshot(page, "solid-version-history");
+          const restoreClicked = await evaluate(page, `(() => {
+            const button = [...document.querySelectorAll('button')]
+              .find((node) => (node.textContent ?? '').trim() === 'Restore' && !node.disabled);
+            if (!button) return false;
+            button.click();
+            return true;
+          })()`);
+          if (restoreClicked) {
+            await waitFor(page, "!!document.querySelector('[role=dialog]')", "restore confirm", 8_000).catch(() => {});
+            await evaluate(page, `(() => {
+              const button = [...document.querySelectorAll('[role=dialog] button')]
+                .find((node) => (node.textContent ?? '').trim() === 'Restore version' && !node.disabled);
+              button?.click();
+            })()`);
+            report.wave.versions.restored = await waitFor(
+              page,
+              `document.body.innerText.includes('Restored version 1')`,
+              "version restored",
+              20_000,
+            ).then(() => true).catch(() => false);
+            report.wave.versions.document = await evaluate(page, `fetch('/api/resource/Role/' + encodeURIComponent(${JSON.stringify(versionCreated.name)}))
+              .then((response) => response.json())
+              .then((body) => body?.description ?? null)
+              .catch(() => null)`);
+          }
+          report.screenshots.solidVersionRestored = await screenshot(page, "solid-version-restored");
+        }
+      }
+    } catch (error) {
+      report.wave.versions = { ...(report.wave.versions ?? {}), error: String(error) };
+    } finally {
+      if (versionRole !== '') {
+        await evaluate(page, `(async () => {
+          const session = await fetch('/api/auth/session', { headers: { Accept: 'application/json' } });
+          const token = session.headers.get('x-csrf-token');
+          const list = await fetch('/api/resource/Role?search=' + encodeURIComponent(${JSON.stringify(versionRole)}) + '&limit=20');
+          if (!list.ok) return;
+          const body = await list.json();
+          for (const row of (Array.isArray(body?.data) ? body.data : [])) {
+            await fetch('/api/resource/Role/' + encodeURIComponent(row.name), {
+              method: 'DELETE',
+              headers: { 'x-csrf-token': token },
+            });
+          }
+        })()`).catch(() => {});
+      }
+    }
+
+    // Print Format Builder: create a real row, open its form, edit and
+    // preview the template in the builder, save it through the API, then
+    // remove the row so the bench keeps its print catalogue.
+    let builderName = '';
+    try {
+      const builderNameResult = 'E2E Builder ' + Date.now();
+      const builderCreated = await evaluate(page, `(async () => {
+        const session = await fetch('/api/auth/session', { headers: { Accept: 'application/json' } });
+        const token = session.headers.get('x-csrf-token');
+        const response = await fetch('/api/resource/Print%20Format', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-csrf-token': token },
+          body: JSON.stringify({
+            format_name: ${JSON.stringify(builderNameResult)},
+            doc_type: 'Task',
+            engine: 'Typst',
+            template: '#set text(size: 12pt)\\n#text[E2E builder]',
+            enabled: true,
+            paper_size: 'A4',
+            orientation: 'Portrait',
+            parameters: {},
+            sample_data: {},
+          }),
+        });
+        return { status: response.status, text: await response.text() };
+      })()`);
+      if (builderCreated.status >= 200 && builderCreated.status < 300) {
+        builderName = JSON.parse(builderCreated.text).name;
+        await navigate(page, `${SOLID}/desk/Printing/Print Format/${encodeURIComponent(builderName)}`);
+        await waitFor(page, "!!document.querySelector('[data-name=FormField]')", "print format form", 30_000);
+        const builderMenu = await evaluate(page, `(() => {
+          const trigger = [...document.querySelectorAll('button')]
+            .find((node) => (node.getAttribute('aria-label') ?? '').toLowerCase().includes('more actions'));
+          if (!trigger) return false;
+          trigger.click();
+          return true;
+        })()`);
+        if (builderMenu) {
+          await waitFor(page, "!!document.querySelector('[role=menu], [data-slot=menu-content]')", "print format menu", 8_000).catch(() => {});
+          const builderClicked = await evaluate(page, `(() => {
+            const item = [...document.querySelectorAll('[role=menuitem]')]
+              .find((node) => (node.textContent ?? '').includes('Open print builder'));
+            if (!item) return false;
+            item.click();
+            return true;
+          })()`);
+          if (builderClicked) {
+            const builderSeen = await waitFor(page, "!!document.querySelector('[role=dialog]')", "print builder", 12_000)
+              .then(() => true).catch(() => false);
+            if (builderSeen) {
+              const previewSeen = await waitFor(
+                page,
+                `!!document.querySelector('[role=dialog] iframe')`,
+                "print builder preview",
+                25_000,
+              ).then(() => true).catch(() => false);
+              await sleep(500);
+              report.wave.printBuilder = await evaluate(page, `(() => {
+                const dialog = document.querySelector('[role=dialog]');
+                return {
+                  title: dialog?.querySelector('h2')?.textContent?.trim() ?? null,
+                  iframe: !!dialog?.querySelector('iframe'),
+                  fields: dialog ? dialog.querySelectorAll('input, textarea, select').length : 0,
+                };
+              })()`);
+              report.wave.printBuilder.preview = previewSeen;
+              report.screenshots.solidPrintBuilder = await screenshot(page, "solid-print-builder");
+              const savedClick = await evaluate(page, `(() => {
+                const button = [...document.querySelectorAll('[role=dialog] button')]
+                  .find((node) => (node.textContent ?? '').trim() === 'Save' && !node.disabled);
+                if (!button) return false;
+                button.click();
+                return true;
+              })()`);
+              if (savedClick) {
+                report.wave.printBuilder.saved = await waitFor(
+                  page,
+                  `document.body.innerText.includes('Saved') || document.body.innerText.includes('Guardado')`,
+                  "print builder saved",
+                  15_000,
+                ).then(() => true).catch(() => false);
+              }
+              await dismiss();
+            }
+          }
+        }
+      }
+    } catch (error) {
+      report.wave.printBuilder = { error: String(error) };
+    } finally {
+      if (builderName !== '') {
+        await evaluate(page, `(async () => {
+          const session = await fetch('/api/auth/session', { headers: { Accept: 'application/json' } });
+          const token = session.headers.get('x-csrf-token');
+          await fetch('/api/resource/Print%20Format/' + encodeURIComponent(${JSON.stringify(builderName)}), {
+            method: 'DELETE',
+            headers: { 'x-csrf-token': token },
+          });
+        })()`).catch(() => {});
+      }
+    }
+
     // User Permissions: pick the admin, add a harmless Country rule, read it
     // back from the server and remove it. The rule is deleted in the same run.
     await navigate(page, `${SOLID}/settings/permissions`);

@@ -35,6 +35,7 @@ import {
 } from "./api-types";
 import { FormIcon } from "./FormIcon";
 import { UserAvatar, UserName } from "./UserName";
+import { VersionHistory } from "./VersionHistory";
 import { prefetchUsers } from "@/lib/users";
 
 export interface FormEngagementProps {
@@ -415,6 +416,12 @@ export function FormEngagement(props: FormEngagementProps) {
           </For>
         </ol>
       </div>
+
+      <div class="h-px w-full shrink-0 bg-border" role="presentation" />
+
+      {/* The write log continues the same timeline: the activity section says a
+          write happened, this one shows what changed and offers the undo. */}
+      <VersionHistory view={props.view} />
     </section>
   );
 }

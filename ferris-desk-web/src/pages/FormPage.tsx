@@ -50,6 +50,7 @@ import { FormSidebar } from "@/components/form/FormSidebar";
 import { FormTopBar } from "@/components/form/FormTopBar";
 import { FormTour } from "@/components/form/FormTour";
 import { PrintDialog } from "@/components/form/PrintDialog";
+import { PrintFormatBuilder } from "@/components/form/PrintFormatBuilder";
 import { LayoutEditor } from "@/components/form/LayoutEditor";
 import { DocViewHost, useFormViewExtension } from "@/components/ext/DocViewHost";
 import { Button } from "@/components/ui/button";
@@ -145,6 +146,7 @@ export default function FormPage() {
   const [jumpOpen, setJumpOpen] = createSignal(false);
   const [linksOpen, setLinksOpen] = createSignal(false);
   const [printOpen, setPrintOpen] = createSignal(false);
+  const [builderOpen, setBuilderOpen] = createSignal(false);
   const [leaveOpen, setLeaveOpen] = createSignal(false);
   const [tours, setTours] = createSignal<FormTourData[]>([]);
   const [activeTour, setActiveTour] = createSignal<FormTourData | null>(null);
@@ -1139,6 +1141,7 @@ export default function FormPage() {
               tours={tours()}
               onStartTour={startTour}
               onDeclaredAction={(action) => void runDeclaredAction(action)}
+              onOpenPrintBuilder={() => setBuilderOpen(true)}
               onLayout={() => {
                 // The leave guard owns the "you have unsaved edits" question;
                 // entering the layout editor must not discard them silently.
@@ -1387,6 +1390,17 @@ export default function FormPage() {
         name={view()?.name ?? ""}
         doc={doc()}
         onClose={() => setPrintOpen(false)}
+      />
+      <PrintFormatBuilder
+        open={
+          builderOpen() &&
+          hasStoredDocument() &&
+          view()?.doctype === "Print Format"
+        }
+        name={view()?.name ?? ""}
+        doc={doc()}
+        onClose={() => setBuilderOpen(false)}
+        onSaved={() => void hooks.reload()}
       />
       <DeleteDialog
         open={

@@ -24,7 +24,7 @@ import { createTrackedEffect, onCleanup } from "solid-js";
 import { useNavigate, type Navigator } from "@solidjs/router";
 
 import { useFormBar, type FormBarMenuGroup, type FormBarState } from "./form-bar";
-import { t } from "@/app/text";
+import { t, tOr } from "@/app/text";
 import type { DocTypeAction } from "@/lib/form-doctype";
 import { actionLabel } from "@/lib/form-doctype";
 import type { FormNeighbors } from "@/lib/form-projection";
@@ -63,6 +63,8 @@ export interface FormTopBarProps {
   onLinks: () => void;
   onStartTour: (tour: FormTour) => void;
   onDeclaredAction: (action: DocTypeAction) => void;
+  /** Present only when the page can host the Print Format builder. */
+  onOpenPrintBuilder?: () => void;
 }
 
 /**
@@ -216,6 +218,21 @@ function menuGroups(
         disabled: view.is_new,
         run: () => props.onLayout(),
       },
+      ...(view.doctype === "Print Format" &&
+      !view.is_new &&
+      view.name !== "" &&
+      props.onOpenPrintBuilder !== undefined
+        ? [
+            {
+              label: tOr(
+                "components.print.builder.open",
+                "Open print builder",
+              ),
+              disabled: busy || view.dirty,
+              run: () => props.onOpenPrintBuilder?.(),
+            },
+          ]
+        : []),
     ],
   };
 
