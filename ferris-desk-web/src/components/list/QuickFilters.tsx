@@ -119,6 +119,7 @@ function QuickFilterRow(props: QuickFilterRowProps) {
       <span class="flex h-8 max-w-[140px] shrink-0 items-center truncate rounded-l-md border border-r-0 border-input bg-transparent px-2.5 text-xs max-md:h-10">
         {label()}
       </span>
+      <span aria-hidden="true" class="w-px shrink-0 self-stretch bg-input" />
       <OperatorSelect
         fieldtype={props.field.fieldtype}
         value={operator()}
@@ -129,6 +130,7 @@ function QuickFilterRow(props: QuickFilterRowProps) {
           commit(op, value());
         }}
       />
+      <span aria-hidden="true" class="w-px shrink-0 self-stretch bg-input" />
       <FilterValueInput
         field={props.field}
         value={value()}
