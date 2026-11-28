@@ -1,10 +1,12 @@
 /**
- * Settings -> Permissions: both permission surfaces, in the Leptos order.
+ * Settings -> Permissions: all three permission surfaces.
  *
  * `RolePermissionsCard` comes first (the DocPerm matrix), then
- * `CustomPermissionsCard` (permission types and grants). Both read the same
- * DocType catalogue, fetched once here from `/api/desk-layout`, so the two
- * pickers cannot disagree and the page opens with a single catalogue request.
+ * `CustomPermissionsCard` (permission types and grants), then
+ * `UserPermissionsCard` (the per-user value restrictions the engine applies on
+ * every read and write). The first two read the same DocType catalogue, fetched
+ * once here from `/api/desk-layout`, so the pickers cannot disagree and the
+ * page opens with a single catalogue request.
  */
 
 import { createSignal, onSettled, Show } from "solid-js";
@@ -13,6 +15,7 @@ import { fetchDeskCatalogue } from "./api";
 import { CustomPermissionsCard } from "./CustomPermissions";
 import { RolePermissionsCard } from "./RolePermissions";
 import { Feedback } from "./Section";
+import { UserPermissionsCard } from "./UserPermissionsCard";
 
 export default function PermissionsSection() {
   const [catalogue, setCatalogue] = createSignal<string[]>([]);
@@ -36,6 +39,7 @@ export default function PermissionsSection() {
       </Show>
       <RolePermissionsCard catalogue={catalogue()} />
       <CustomPermissionsCard catalogue={catalogue()} />
+      <UserPermissionsCard catalogue={catalogue()} />
     </div>
   );
 }
