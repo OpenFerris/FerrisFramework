@@ -46,6 +46,8 @@ export interface WorkspaceSwitcherProps {
   onPin: (name: string) => void;
   onToggleExpanded: () => void;
   onOpenTheme: () => void;
+  /** Open the per-user order/hide editor for the active workspace. */
+  onCustomizeSidebar: () => void;
 }
 
 export function WorkspaceSwitcher(props: WorkspaceSwitcherProps) {
@@ -149,6 +151,11 @@ export function WorkspaceSwitcher(props: WorkspaceSwitcherProps) {
             </For>
           </DropdownMenuSubContent>
         </DropdownMenuSub>
+
+        <DropdownMenuItem onSelect={() => props.onCustomizeSidebar()}>
+          <Icon name="settings" class="size-4" />
+          {st("components.sidebar_customize.title")}
+        </DropdownMenuItem>
 
         <Show when={website() !== null}>
           <DropdownMenuItem

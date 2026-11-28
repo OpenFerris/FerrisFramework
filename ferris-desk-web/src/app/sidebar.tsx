@@ -8,7 +8,7 @@
  * mode and the tooltips come from `SidebarMenuButton`.
  */
 
-import { createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -29,11 +29,23 @@ import {
 } from "@/components/ui/sidebar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { firstRoute, type Workspace } from "@/lib/modules";
+import {
+  applySidebarPrefs,
+  readSidebarPrefs,
+  resetSidebarWorkspace,
+  sidebarGroupIds,
+  withWorkspaceSidebarPrefs,
+  workspaceSidebarPrefs,
+  writeSidebarPrefs,
+  type SidebarPrefs,
+  type SidebarWorkspacePrefs,
+} from "@/lib/sidebar-prefs";
 
 import { Icon } from "./icons";
 import { st } from "./text";
 import { UserMenu } from "./top-bar";
 import { ItemList } from "./sidebar-items";
+import { SidebarCustomizeDialog } from "./sidebar-customize";
 import { WorkspaceSwitcher } from "./workspace-switcher";
 import type { DeskIcon, SiteSettings, WebUser } from "./types";
 
@@ -59,144 +71,232 @@ export interface SidebarProps {
 }
 
 export function Sidebar(props: SidebarProps) {
-  const [groups, setGroups] = createSignal<Set<string>>(new Set());
+  const [prefs, setPrefs] = createSignal<SidebarPrefs>(readSidebarPrefs());
+  const [customizeOpen, setCustomizeOpen] = createSignal(false);
   const sidebar = useSidebar();
   const active = (): Workspace | undefined => props.workspaces[props.activeIndex];
+  const activeName = (): string => active()?.name ?? "";
   const expanded = (): boolean => sidebar.isMobile() || sidebar.state() === "expanded";
 
+  /**
+   * The open sections for one workspace.
+   *
+   * No stored overlay means "not customized": sections start collapsed, the
+   * behaviour the rail has always had. Once an overlay exists, sections are
+   * open unless the user listed them as collapsed, so a stored order is not
+   * hidden behind a closed section on the next visit.
+   */
+  const seedGroups = (name: string): Set<string> => {
+    const workspace = props.workspaces.find((candidate) => candidate.name === name);
+    if (workspace === undefined) {
+      return new Set();
+    }
+    const entry = prefs().workspaces[name];
+    if (entry === undefined) {
+      return new Set();
+    }
+    const prefix = `${name}::`;
+    const collapsed = new Set(entry.collapsed);
+    return new Set(
+      sidebarGroupIds(workspace.items)
+        .filter((id) => !collapsed.has(id))
+        .map((id) => `${prefix}${id}`),
+    );
+  };
+
+  const [groups, setGroups] = createSignal<Set<string>>(seedGroups(activeName()));
+
+  // A new workspace has its own overlay; reseed the open sections after the
+  // switch instead of carrying the previous workspace's keys.
+  createEffect(
+    () => activeName(),
+    (name) => {
+      setGroups(seedGroups(name));
+    },
+  );
+
+  const activePrefs = createMemo<SidebarWorkspacePrefs>(() =>
+    workspaceSidebarPrefs(prefs(), activeName()),
+  );
+  const view = createMemo(() => applySidebarPrefs(active()?.items ?? [], activePrefs()));
+
+  const saveEntry = (entry: SidebarWorkspacePrefs): void => {
+    const name = activeName();
+    if (name === "") {
+      return;
+    }
+    const next = withWorkspaceSidebarPrefs(prefs(), name, entry);
+    setPrefs(next);
+    writeSidebarPrefs(next);
+  };
+
+  const persistCollapsed = (open: Set<string>): void => {
+    const name = activeName();
+    if (name === "") {
+      return;
+    }
+    const prefix = `${name}::`;
+    const collapsed = sidebarGroupIds(active()?.items ?? []).filter(
+      (id) => !open.has(`${prefix}${id}`),
+    );
+    saveEntry({ ...workspaceSidebarPrefs(prefs(), name), collapsed });
+  };
+
   const toggleGroup = (key: string): void => {
-    setGroups((current) => {
-      const next = new Set(current);
-      if (next.has(key)) {
-        next.delete(key);
-      } else {
-        next.add(key);
-      }
-      return next;
-    });
+    const next = new Set(groups());
+    if (next.has(key)) {
+      next.delete(key);
+    } else {
+      next.add(key);
+    }
+    setGroups(next);
+    persistCollapsed(next);
+  };
+
+  const resetCustomization = (): void => {
+    const name = activeName();
+    if (name === "") {
+      return;
+    }
+    const next = resetSidebarWorkspace(prefs(), name);
+    setPrefs(next);
+    writeSidebarPrefs(next);
+    setGroups(new Set<string>());
   };
 
   return (
-    <UISidebar collapsible="icon" side="left">
-      <SidebarHeader class="flex-row items-center gap-1 p-2">
-        <div class="min-w-0 flex-1">
-          <WorkspaceSwitcher
-            workspaces={props.workspaces}
-            icons={props.icons ?? []}
-            site={props.site}
-            activeIndex={props.activeIndex}
-            expanded={expanded()}
-            onSelect={props.onSelectWorkspace}
-            onPin={(name) => props.onPinWorkspace?.(name)}
-            onToggleExpanded={() => sidebar.toggleSidebar()}
-            onOpenTheme={props.onOpenTheme}
-          />
-        </div>
-        <Show when={sidebar.isMobile()}>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label={st("common.close")}
-            title={st("common.close")}
-            onClick={() => sidebar.setOpenMobile(false)}
-          >
-            <Icon name="x" class="size-4" />
-          </Button>
-        </Show>
-      </SidebarHeader>
+    <>
+      <UISidebar collapsible="icon" side="left">
+        <SidebarHeader class="flex-row items-center gap-1 p-2">
+          <div class="min-w-0 flex-1">
+            <WorkspaceSwitcher
+              workspaces={props.workspaces}
+              icons={props.icons ?? []}
+              site={props.site}
+              activeIndex={props.activeIndex}
+              expanded={expanded()}
+              onSelect={props.onSelectWorkspace}
+              onPin={(name) => props.onPinWorkspace?.(name)}
+              onToggleExpanded={() => sidebar.toggleSidebar()}
+              onOpenTheme={props.onOpenTheme}
+              onCustomizeSidebar={() => setCustomizeOpen(true)}
+            />
+          </div>
+          <Show when={sidebar.isMobile()}>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label={st("common.close")}
+              title={st("common.close")}
+              onClick={() => sidebar.setOpenMobile(false)}
+            >
+              <Icon name="x" class="size-4" />
+            </Button>
+          </Show>
+        </SidebarHeader>
 
-      <SidebarContent class="overflow-x-hidden">
-        <SidebarGroup class="py-0">
+        <SidebarContent class="overflow-x-hidden">
+          <SidebarGroup class="py-0">
+            <SidebarMenu>
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  tooltip={st("desk.sidebar.search_title")}
+                  onClick={props.onOpenSearch}
+                >
+                  <Icon name="search" class="size-4" />
+                  <span>{st("desk.nav.search")}</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  tooltip={st("desk.notifications.title")}
+                  onClick={props.onOpenNotifications}
+                >
+                  <Icon name="bell" class="size-4" />
+                  <span>{st("desk.notifications.title")}</span>
+                </SidebarMenuButton>
+                <Show when={props.unread > 0}>
+                  <SidebarMenuBadge>{props.unread}</SidebarMenuBadge>
+                </Show>
+              </SidebarMenuItem>
+            </SidebarMenu>
+          </SidebarGroup>
+
+          <SidebarSeparator />
+
+          <SidebarGroup class="min-h-0 min-w-0 flex-1">
+            <SidebarGroupLabel>{active()?.label ?? st("nav.workspaces")}</SidebarGroupLabel>
+            <SidebarGroupContent class="min-w-0 overflow-x-hidden overflow-y-auto">
+              <Show when={props.loading}>
+                <div class="flex flex-col gap-1.5 px-1.5 py-1.5" aria-hidden="true">
+                  <For each={[0, 1, 2, 3, 4]}>
+                    {() => <Skeleton class="h-6 w-full" />}
+                  </For>
+                </div>
+              </Show>
+              <Show when={!props.loading && props.error !== null}>
+                <div class="px-2 py-2" role="alert">
+                  <p class="text-xs text-destructive">
+                    {st("components.form.field.server_unavailable")}
+                  </p>
+                  <Button variant="outline" size="sm" class="mt-2" onClick={props.onRetry}>
+                    {st("views.common.reload")}
+                  </Button>
+                </div>
+              </Show>
+              <Show when={!props.loading && props.error === null && props.workspaces.length === 0}>
+                <p class="px-2 py-2 text-xs text-muted-foreground">{st("desk.desktop.empty")}</p>
+              </Show>
+              <Show when={!props.loading && props.error === null && active()}>
+                {(workspace) => (
+                  <ItemList
+                    items={view()}
+                    pathname={props.pathname}
+                    collapsed={!expanded()}
+                    groups={groups()}
+                    onToggleGroup={toggleGroup}
+                    prefix={workspace().name}
+                    depth={0}
+                  />
+                )}
+              </Show>
+            </SidebarGroupContent>
+          </SidebarGroup>
+        </SidebarContent>
+
+        <SidebarFooter class="gap-1 p-2">
           <SidebarMenu>
             <SidebarMenuItem>
-              <SidebarMenuButton
-                tooltip={st("desk.sidebar.search_title")}
-                onClick={props.onOpenSearch}
-              >
-                <Icon name="search" class="size-4" />
-                <span>{st("desk.nav.search")}</span>
+              <SidebarMenuButton as="a" href="/settings/about" tooltip={st("desk.sidebar.getting_started")}>
+                <Icon name="book" class="size-4" />
+                <span>{st("desk.sidebar.getting_started")}</span>
               </SidebarMenuButton>
-            </SidebarMenuItem>
-            <SidebarMenuItem>
-              <SidebarMenuButton
-                tooltip={st("desk.notifications.title")}
-                onClick={props.onOpenNotifications}
-              >
-                <Icon name="bell" class="size-4" />
-                <span>{st("desk.notifications.title")}</span>
-              </SidebarMenuButton>
-              <Show when={props.unread > 0}>
-                <SidebarMenuBadge>{props.unread}</SidebarMenuBadge>
-              </Show>
             </SidebarMenuItem>
           </SidebarMenu>
-        </SidebarGroup>
+          <Show when={props.user !== null}>
+            <UserMenu
+              user={props.user as WebUser}
+              workspaces={props.workspaces}
+              onOpenTheme={props.onOpenTheme}
+              placement={expanded() ? "up" : "right"}
+              identity={expanded()}
+              rail={!expanded()}
+            />
+          </Show>
+        </SidebarFooter>
 
-        <SidebarSeparator />
+        <SidebarRail />
+      </UISidebar>
 
-        <SidebarGroup class="min-h-0 min-w-0 flex-1">
-          <SidebarGroupLabel>{active()?.label ?? st("nav.workspaces")}</SidebarGroupLabel>
-          <SidebarGroupContent class="min-w-0 overflow-x-hidden overflow-y-auto">
-            <Show when={props.loading}>
-              <div class="flex flex-col gap-1.5 px-1.5 py-1.5" aria-hidden="true">
-                <For each={[0, 1, 2, 3, 4]}>
-                  {() => <Skeleton class="h-6 w-full" />}
-                </For>
-              </div>
-            </Show>
-            <Show when={!props.loading && props.error !== null}>
-              <div class="px-2 py-2" role="alert">
-                <p class="text-xs text-destructive">
-                  {st("components.form.field.server_unavailable")}
-                </p>
-                <Button variant="outline" size="sm" class="mt-2" onClick={props.onRetry}>
-                  {st("views.common.reload")}
-                </Button>
-              </div>
-            </Show>
-            <Show when={!props.loading && props.error === null && props.workspaces.length === 0}>
-              <p class="px-2 py-2 text-xs text-muted-foreground">{st("desk.desktop.empty")}</p>
-            </Show>
-            <Show when={!props.loading && props.error === null && active()}>
-              {(workspace) => (
-                <ItemList
-                  items={workspace().items}
-                  pathname={props.pathname}
-                  collapsed={!expanded()}
-                  groups={groups()}
-                  onToggleGroup={toggleGroup}
-                  prefix={workspace().name}
-                  depth={0}
-                />
-              )}
-            </Show>
-          </SidebarGroupContent>
-        </SidebarGroup>
-      </SidebarContent>
-
-      <SidebarFooter class="gap-1 p-2">
-        <SidebarMenu>
-          <SidebarMenuItem>
-            <SidebarMenuButton as="a" href="/settings/about" tooltip={st("desk.sidebar.getting_started")}>
-              <Icon name="book" class="size-4" />
-              <span>{st("desk.sidebar.getting_started")}</span>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-        </SidebarMenu>
-        <Show when={props.user !== null}>
-          <UserMenu
-            user={props.user as WebUser}
-            workspaces={props.workspaces}
-            onOpenTheme={props.onOpenTheme}
-            placement={expanded() ? "up" : "right"}
-            identity={expanded()}
-            rail={!expanded()}
-          />
-        </Show>
-      </SidebarFooter>
-
-      <SidebarRail />
-    </UISidebar>
+      <SidebarCustomizeDialog
+        open={customizeOpen()}
+        workspace={active() ?? null}
+        prefs={activePrefs()}
+        onClose={() => setCustomizeOpen(false)}
+        onChange={saveEntry}
+        onReset={resetCustomization}
+      />
+    </>
   );
 }
 

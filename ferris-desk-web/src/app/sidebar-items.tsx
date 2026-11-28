@@ -17,6 +17,7 @@ import {
   SidebarMenuSubItem,
 } from "@/components/ui/sidebar";
 import { routeIsActive, safeHref, type WorkspaceItem } from "@/lib/modules";
+import { sidebarItemId } from "@/lib/sidebar-prefs";
 import { tOr } from "@/app/text";
 
 import { Icon } from "./icons";
@@ -32,23 +33,32 @@ export interface ItemListProps {
 }
 
 export function ItemList(props: ItemListProps): import("@solidjs/web").JSX.Element {
+  // Keys are the same stable ids the preference overlay stores, so a reorder
+  // never folds or unfolds a section by accident.
+  const rows = (): Array<{ item: WorkspaceItem; id: string }> =>
+    props.collapsed
+      ? flatten(props.items, "")
+      : props.items.map((item) => ({ item, id: sidebarItemId("", item) }));
+
   return (
     <SidebarMenu class="min-w-0 gap-0.5">
-      <For each={props.collapsed ? flatten(props.items) : props.items}>
-        {(item, index) => {
-          const key = `${props.prefix}::${props.depth}::${index()}`;
+      <For each={rows()}>
+        {(row) => {
+          const key = `${props.prefix}::${row.id}`;
           return (
             <Show
-              when={item.kind === "group"}
-              fallback={<Leaf item={item} pathname={props.pathname} depth={props.depth} />}
+              when={row.item.kind === "group"}
+              fallback={<Leaf item={row.item} pathname={props.pathname} depth={props.depth} />}
             >
               <Group
-                item={item}
+                item={row.item}
+                itemId={row.id}
                 groupKey={key}
                 open={props.groups.has(key)}
                 pathname={props.pathname}
                 groups={props.groups}
                 onToggleGroup={props.onToggleGroup}
+                prefix={props.prefix}
                 depth={props.depth}
               />
             </Show>
@@ -103,11 +113,13 @@ function Leaf(props: { item: WorkspaceItem; pathname: string; depth: number }) {
 
 function Group(props: {
   item: WorkspaceItem;
+  itemId: string;
   groupKey: string;
   open: boolean;
   pathname: string;
   groups: Set<string>;
   onToggleGroup: (key: string) => void;
+  prefix: string;
   depth: number;
 }) {
   const hasActive = (): boolean => itemsHaveActive(props.item.children, props.pathname);
@@ -133,8 +145,9 @@ function Group(props: {
       <Show when={props.open}>
         <SidebarMenuSub class="min-w-0">
           <For each={props.item.children}>
-            {(child, index) => {
-              const key = `${props.groupKey}::${index()}`;
+            {(child) => {
+              const childId = sidebarItemId(props.itemId, child);
+              const key = `${props.prefix}::${childId}`;
               return (
                 <Show
                   when={child.kind === "group"}
@@ -196,11 +209,13 @@ function Group(props: {
                 >
                   <Group
                     item={child}
+                    itemId={childId}
                     groupKey={key}
                     open={props.groups.has(key)}
                     pathname={props.pathname}
                     groups={props.groups}
                     onToggleGroup={props.onToggleGroup}
+                    prefix={props.prefix}
                     depth={props.depth + 1}
                   />
                 </Show>
@@ -218,13 +233,17 @@ function Group(props: {
  * leaves so every link keeps an icon button. The workspace switcher still
  * offers the grouped tree with labels.
  */
-function flatten(items: WorkspaceItem[]): WorkspaceItem[] {
-  const out: WorkspaceItem[] = [];
+function flatten(
+  items: WorkspaceItem[],
+  parentId: string,
+): Array<{ item: WorkspaceItem; id: string }> {
+  const out: Array<{ item: WorkspaceItem; id: string }> = [];
   for (const item of items) {
+    const id = sidebarItemId(parentId, item);
     if (item.kind === "group") {
-      out.push(...flatten(item.children));
+      out.push(...flatten(item.children, id));
     } else {
-      out.push(item);
+      out.push({ item, id });
     }
   }
   return out;
