@@ -31,9 +31,15 @@ export function MissingArtifact(props: MissingArtifactProps) {
           open the wasm handle. Build the artifact and reload. Both commands run
           inside the project container, from the repository root:
         </p>
-        <For each={artifactInstructions(feature())}>
-          {(command) => <code class="rounded bg-muted px-1 py-0.5 font-mono text-xs">{command}</code>}
-        </For>
+        <div class="mt-2 flex flex-col items-start gap-1">
+          <For each={artifactInstructions(feature())}>
+            {(command) => (
+              <code class="max-w-full overflow-x-auto rounded bg-muted px-1 py-0.5 font-mono text-xs">
+                {command}
+              </code>
+            )}
+          </For>
+        </div>
         <Show when={props.failure.reason === "init"}>
           <p class="text-sm text-muted-foreground">
             The module was served but failed to initialize:{" "}

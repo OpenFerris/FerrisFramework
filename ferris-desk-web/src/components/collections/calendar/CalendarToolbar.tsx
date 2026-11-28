@@ -32,17 +32,19 @@ export function CalendarToolbar(props: CalendarToolbarProps) {
         <Button
           variant="outline"
           size="icon-sm"
+          class="max-md:size-10"
           aria-label={tOr("views.calendar.prev_period", "Previous period")}
           onClick={() => props.onPrev()}
         >
           <Icon name="chevron-right" class="size-4 rotate-180" />
         </Button>
-        <Button variant="outline" size="sm" onClick={() => props.onToday()}>
+        <Button variant="outline" size="sm" class="max-md:h-10" onClick={() => props.onToday()}>
           {tOr("views.calendar.today", "Today")}
         </Button>
         <Button
           variant="outline"
           size="icon-sm"
+          class="max-md:size-10"
           aria-label={tOr("views.calendar.next_period", "Next period")}
           onClick={() => props.onNext()}
         >
@@ -56,6 +58,7 @@ export function CalendarToolbar(props: CalendarToolbarProps) {
           <Button
             variant={props.scale === "month" ? "secondary" : "ghost"}
             size="sm"
+            class="max-md:h-10"
             aria-pressed={ariaBool(props.scale === "month")}
             onClick={() => props.onScale("month")}
           >
@@ -64,6 +67,7 @@ export function CalendarToolbar(props: CalendarToolbarProps) {
           <Button
             variant={props.scale === "week" ? "secondary" : "ghost"}
             size="sm"
+            class="max-md:h-10"
             aria-pressed={ariaBool(props.scale === "week")}
             onClick={() => props.onScale("week")}
           >

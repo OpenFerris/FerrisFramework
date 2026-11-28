@@ -23,9 +23,12 @@ import {
   Empty,
   EmptyContent,
   EmptyDescription,
+  EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
+import { Notice } from "@/components/ui/page";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Icon } from "@/app/icons";
 import { t, tOr } from "@/app/text";
 import { useFormBar, type FormBarButton } from "@/components/form/form-bar";
 import {
@@ -521,28 +524,20 @@ export function DashboardGrid(props: DashboardGridProps) {
 
       <Show when={failure()}>
         {(message) => (
-          <div
-            class="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
-            role="alert"
-          >
-            <span class="min-w-0 break-words">{message()}</span>
-            <Button variant="outline" size="sm" onClick={() => void load()}>
-              {t("views.common.retry")}
-            </Button>
-          </div>
+          <Notice
+            message={message()}
+            actionLabel={t("views.common.retry")}
+            onAction={() => void load()}
+          />
         )}
       </Show>
       <Show when={notice()}>
         {(message) => (
-          <div
-            class="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
-            role="alert"
-          >
-            <span class="min-w-0 break-words">{message()}</span>
-            <Button variant="outline" size="sm" onClick={() => setNotice(null)}>
-              {t("common.close")}
-            </Button>
-          </div>
+          <Notice
+            message={message()}
+            actionLabel={t("common.close")}
+            onAction={() => setNotice(null)}
+          />
         )}
       </Show>
 
@@ -560,6 +555,9 @@ export function DashboardGrid(props: DashboardGridProps) {
           when={instances().length > 0}
           fallback={
             <Empty class="flex-1" role="status">
+              <EmptyMedia variant="icon">
+                <Icon name="dashboard" class="size-5" />
+              </EmptyMedia>
               <EmptyTitle>
                 {tOr("views.dashboard.empty_title", "No widgets on this board")}
               </EmptyTitle>

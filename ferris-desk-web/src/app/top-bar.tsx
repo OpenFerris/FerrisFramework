@@ -157,13 +157,13 @@ export function TopBar(props: TopBarProps) {
             <SidebarTrigger
               aria-label={st("desk.sidebar.toggle")}
               title={st("desk.sidebar.toggle")}
-              class={props.sidebarTrigger ? undefined : "max-md:hidden"}
+              class={props.sidebarTrigger ? "max-md:size-10" : "max-md:hidden"}
             />
           </Show>
           <Show when={form() === null}>
             <a
               href="/desk"
-              class="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-primary text-sm font-bold text-primary-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              class="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-primary text-sm font-bold text-primary-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 max-md:size-10"
               title="Ferris Desk"
               aria-label={st("desk.topbar.home")}
             >
@@ -185,7 +185,7 @@ export function TopBar(props: TopBarProps) {
                 {(crumb) => (
                   <a
                     href={crumb().href ?? "/"}
-                    class="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    class="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:size-10"
                     aria-label={st("common.back")}
                   >
                     <Icon name="chevron-left" class="size-4" />
@@ -348,6 +348,7 @@ export function TopBar(props: TopBarProps) {
                       <Button
                         variant="outline"
                         size="icon-sm"
+                        class="max-md:size-10"
                         aria-label={action.label}
                         title={action.label}
                         onClick={() => action.run?.()}
@@ -392,6 +393,7 @@ export function TopBar(props: TopBarProps) {
                   <Button
                     variant={button.variant ?? "outline"}
                     size={button.iconOnly === true ? "icon-sm" : "sm"}
+                    class={button.iconOnly === true ? "max-md:size-10" : "max-md:h-10"}
                     disabled={button.disabled}
                     title={button.title ?? button.label}
                     aria-label={button.iconOnly === true ? button.label : undefined}
@@ -426,6 +428,7 @@ export function TopBar(props: TopBarProps) {
                       <Button
                         variant="default"
                         size="sm"
+                        class="max-md:h-10"
                         disabled={primary().disabled}
                         onClick={() => primary().run?.()}
                       >
@@ -471,7 +474,7 @@ export function TopBar(props: TopBarProps) {
               <Show when={state().groups.length > 0}>
                 <DropdownMenu>
                   <DropdownMenuTrigger
-                    class="h-8 w-8 shrink-0 px-0"
+                    class="h-8 w-8 shrink-0 px-0 max-md:h-10 max-md:w-10"
                     aria-label={st("desk.topbar.more_actions")}
                     title={st("desk.topbar.more_actions")}
                   >

@@ -229,11 +229,14 @@ export function TreeRows(props: TreeRowsProps) {
             >
               <Show
                 when={entry().hasChildren}
-                fallback={<span class="inline-block size-9 shrink-0" aria-hidden="true" />}
+                fallback={
+                  <span class="inline-block size-9 shrink-0 max-md:size-10" aria-hidden="true" />
+                }
               >
                 <Button
                   variant="ghost"
                   size="icon"
+                  class="max-md:size-10"
                   aria-label={toggleLabel()}
                   aria-expanded={ariaBool(entry().expanded)}
                   onClick={() => props.onToggle(entry().node.name)}

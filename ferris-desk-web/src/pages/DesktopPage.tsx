@@ -24,6 +24,7 @@ import { AppDialog as Dialog } from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { Notice, PageHeader } from "@/components/ui/page";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Icon } from "@/app/icons";
@@ -397,9 +398,7 @@ export default function DesktopPage() {
       onDragEnd={onDragEnd}
     >
       <div class="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-4 p-4">
-        <header class="flex flex-wrap items-center justify-between gap-2">
-          <h1 class="text-2xl font-semibold tracking-tight text-foreground">{st("nav.desk")}</h1>
-        </header>
+        <PageHeader title={st("nav.desk")} />
 
         <Show when={failure()}>
           {(message) => (
@@ -421,15 +420,11 @@ export default function DesktopPage() {
         </Show>
         <Show when={notice()}>
           {(message) => (
-            <div
-              class="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
-              role="alert"
-            >
-              <span class="min-w-0 break-words">{message()}</span>
-              <Button variant="outline" size="sm" onClick={() => setNotice(null)}>
-                {t("common.close")}
-              </Button>
-            </div>
+            <Notice
+              message={message()}
+              actionLabel={t("common.close")}
+              onAction={() => setNotice(null)}
+            />
           )}
         </Show>
 

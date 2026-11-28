@@ -84,6 +84,7 @@ export function KanbanBoard(props: KanbanBoardProps) {
           <Button
             variant="outline"
             size="sm"
+            class="max-md:h-10"
             disabled={props.loadingMore}
             onClick={() => props.onLoadMore()}
           >
@@ -100,19 +101,22 @@ export function KanbanBoard(props: KanbanBoardProps) {
 /** The first paint of a board: four column shells, no invented cards. */
 export function KanbanSkeleton() {
   return (
-    <div
-      class="grid grid-cols-1 items-start gap-3 pb-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
-      aria-hidden="true"
-    >
-      <For each={[0, 1, 2, 3]}>
-        {() => (
-          <div class="flex w-full min-w-0 flex-col gap-2 rounded-lg border border-border bg-muted/40 p-2">
-            <Skeleton class="h-4 w-24" />
-            <Skeleton class="h-16 w-full" />
-            <Skeleton class="h-16 w-full" />
-          </div>
-        )}
-      </For>
+    <div role="status" aria-busy="true" aria-live="polite">
+      <span class="sr-only">{tOr("views.common.loading", "Loading…")}</span>
+      <div
+        class="grid grid-cols-1 items-start gap-3 pb-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
+        aria-hidden="true"
+      >
+        <For each={[0, 1, 2, 3]}>
+          {() => (
+            <div class="flex w-full min-w-0 flex-col gap-2 rounded-lg border border-border bg-muted/40 p-2">
+              <Skeleton class="h-4 w-24" />
+              <Skeleton class="h-16 w-full" />
+              <Skeleton class="h-16 w-full" />
+            </div>
+          )}
+        </For>
+      </div>
     </div>
   );
 }

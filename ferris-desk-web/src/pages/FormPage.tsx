@@ -53,8 +53,8 @@ import { PrintDialog } from "@/components/form/PrintDialog";
 import { PrintFormatBuilder } from "@/components/form/PrintFormatBuilder";
 import { LayoutEditor } from "@/components/form/LayoutEditor";
 import { DocViewHost, useFormViewExtension } from "@/components/ext/DocViewHost";
-import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyTitle } from "@/components/ui/empty";
+import { Notice } from "@/components/ui/page";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { readMobilePrefs } from "@/app/mobile";
@@ -1088,15 +1088,11 @@ export default function FormPage() {
 
       <Show when={failure()}>
         {(message) => (
-          <div
-            class="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
-            role="alert"
-          >
-            <span class="min-w-0 break-words">{message()}</span>
-            <Button variant="outline" size="sm" onClick={() => void load()}>
-              {t("views.common.retry")}
-            </Button>
-          </div>
+          <Notice
+            message={message()}
+            actionLabel={t("views.common.retry")}
+            onAction={() => void load()}
+          />
         )}
       </Show>
 
@@ -1163,40 +1159,31 @@ export default function FormPage() {
               <div class="flex flex-col gap-3">
                 <Show when={current().error}>
                   {(message) => (
-                    <div
-                      class="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
-                      role="alert"
-                    >
-                      <span class="min-w-0 break-words">{translate(message())}</span>
-                      <Show when={current().error_detail}>
-                        {(detail) => <span class="min-w-0 break-words">{detail()}</span>}
-                      </Show>
-                    </div>
+                    <Notice
+                      message={
+                        current().error_detail === null
+                          ? translate(message())
+                          : `${translate(message())} ${current().error_detail ?? ""}`
+                      }
+                    />
                   )}
                 </Show>
 
                 <Show when={current().notice}>
                   {(message) => (
-                    <div
-                      class="flex items-start gap-2 rounded-lg border border-success/40 bg-success/10 px-3 py-2 text-sm text-success"
-                      role="status"
-                    >
-                      <span class="min-w-0 break-words">{translate(message())}</span>
-                    </div>
+                    <Notice tone="success" message={translate(message())} />
                   )}
                 </Show>
 
                 <Show when={current().docstatus !== 0}>
-                  <div
-                    class="flex items-start gap-2 rounded-lg border border-warning/50 bg-warning/10 px-3 py-2 text-sm text-foreground"
-                    role="status"
-                  >
-                    <span class="min-w-0 break-words">
-                      {current().docstatus === 1
+                  <Notice
+                    tone="warning"
+                    message={
+                      current().docstatus === 1
                         ? t("components.form.status.submitted_readonly")
-                        : t("components.form.status.cancelled_readonly")}
-                    </span>
-                  </div>
+                        : t("components.form.status.cancelled_readonly")
+                    }
+                  />
                 </Show>
               </div>
 

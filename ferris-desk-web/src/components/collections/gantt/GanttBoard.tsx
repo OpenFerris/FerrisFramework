@@ -286,12 +286,18 @@ export function GanttBoard(props: GanttBoardProps) {
             : ""}
         </span>
         <div class="flex gap-1">
-          <Button size="sm" variant="ghost" onClick={() => scroller?.scrollTo({ left: 0 })}>
+          <Button
+            size="sm"
+            variant="ghost"
+            class="max-md:h-10"
+            onClick={() => scroller?.scrollTo({ left: 0 })}
+          >
             {tOr("views.gantt.scroll_start", "Start")}
           </Button>
           <Button
             size="sm"
             variant="ghost"
+            class="max-md:h-10"
             onClick={() => scroller?.scrollTo({ left: scroller.scrollWidth })}
           >
             {tOr("views.gantt.scroll_end", "End")}

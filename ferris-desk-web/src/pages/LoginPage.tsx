@@ -142,6 +142,7 @@ export default function LoginPage() {
 
           <form
             class="space-y-4"
+            aria-busy={busy() ? "true" : "false"}
             onSubmit={(event) => {
               event.preventDefault();
               submit();
@@ -220,7 +221,7 @@ export default function LoginPage() {
 
             <Button type="submit" class="w-full" disabled={busy()}>
               {busy()
-                ? st("common.loading")
+                ? st("desk.relogin.submitting")
                 : challenge() !== null
                   ? st("login.mfa_verify")
                   : st("login.submit")}

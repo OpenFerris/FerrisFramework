@@ -18,8 +18,10 @@ import {
   Empty,
   EmptyContent,
   EmptyDescription,
+  EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
+import { Notice, PageHeader } from "@/components/ui/page";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Icon } from "@/app/icons";
 import { t } from "@/app/text";
@@ -78,15 +80,11 @@ export default function DashboardPage() {
 
       <Show when={state().kind === "error"}>
         <div class="p-4">
-          <div
-            class="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
-            role="alert"
-          >
-            <span class="min-w-0 break-words">{(state() as { message: string }).message}</span>
-            <Button variant="outline" size="sm" onClick={() => void load()}>
-              {t("views.common.reload")}
-            </Button>
-          </div>
+          <Notice
+            message={(state() as { message: string }).message}
+            actionLabel={t("views.common.reload")}
+            onAction={() => void load()}
+          />
         </div>
       </Show>
 
@@ -117,15 +115,15 @@ function DashboardIndex(props: { boards: Array<{ owner: string; dashboard: Dashb
 
   return (
     <section class="mx-auto flex w-full max-w-7xl flex-col gap-4 p-4">
-      <header class="flex flex-col gap-1">
-        <h1 class="text-2xl font-semibold tracking-tight">{t("views.home.title")}</h1>
-        <p class="text-sm text-muted-foreground">{t("views.home.description")}</p>
-      </header>
+      <PageHeader title={t("views.home.title")} description={t("views.home.description")} />
 
       <Show
         when={routable().length > 0}
         fallback={
           <Empty>
+            <EmptyMedia variant="icon">
+              <Icon name="dashboard" class="size-5" />
+            </EmptyMedia>
             <EmptyTitle>
               {props.boards.length === 0
                 ? t("views.home.empty_title")

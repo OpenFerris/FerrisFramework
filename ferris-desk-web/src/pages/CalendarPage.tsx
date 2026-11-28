@@ -26,6 +26,7 @@ import { useLocation, useNavigate, useParams } from "@solidjs/router";
 import { createTrackedEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from "solid-js";
 
 import { t, tOr } from "@/app/text";
+import { Icon } from "@/app/icons";
 import { CalendarAgenda } from "@/components/collections/calendar/CalendarAgenda";
 import { CalendarGrid } from "@/components/collections/calendar/CalendarGrid";
 import { CalendarToolbar } from "@/components/collections/calendar/CalendarToolbar";
@@ -37,8 +38,10 @@ import {
   EmptyContent,
   EmptyDescription,
   EmptyHeader,
+  EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
+import { Notice, PageHeader } from "@/components/ui/page";
 import { Select } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -414,73 +417,51 @@ export default function CalendarPage() {
       aria-labelledby="calendar-title"
       class="mx-auto flex h-full min-h-0 w-full min-w-0 flex-col gap-4 p-4"
     >
-      <header class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div class="flex min-w-0 flex-col gap-1">
-          <h1
-            class="break-words text-2xl font-semibold tracking-tight text-foreground"
-            id="calendar-title"
-          >
-            {tOr("views.calendar.title", "Calendar")}
-          </h1>
-          <p class="max-w-2xl break-words text-sm text-muted-foreground">
-            {scale() === "month"
-              ? tOr("views.calendar.description_month", "Documents per day in a monthly grid.")
-              : tOr("views.calendar.description_week", "Documents per day in one week.")}
-          </p>
-        </div>
-      </header>
+      <PageHeader
+        id="calendar-title"
+        title={tOr("views.calendar.title", "Calendar")}
+        description={
+          scale() === "month"
+            ? tOr("views.calendar.description_month", "Documents per day in a monthly grid.")
+            : tOr("views.calendar.description_week", "Documents per day in one week.")
+        }
+      />
 
       <Show when={missing()}>{(wasm) => <MissingArtifact failure={wasm()} />}</Show>
 
       <Show when={failure()}>
         {(message) => (
-          <div
-            class="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
-            role="alert"
-          >
-            <span class="min-w-0 break-words">{message()}</span>
-            <Button variant="outline" size="sm" onClick={() => void load()}>
-              {tOr("views.common.retry", "Retry")}
-            </Button>
-          </div>
+          <Notice
+            message={message()}
+            actionLabel={tOr("views.common.retry", "Retry")}
+            onAction={() => void load()}
+          />
         )}
       </Show>
 
       <Show when={view()?.error}>
         {(message) => (
-          <div
-            class="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
-            role="alert"
-          >
-            <span class="min-w-0 break-words">{message()}</span>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                if (artifact !== null && handle !== null) {
-                  void listCommand(artifact, handle, "Reload", hooks);
-                }
-              }}
-            >
-              {tOr("views.common.retry", "Retry")}
-            </Button>
-          </div>
+          <Notice
+            message={message()}
+            actionLabel={tOr("views.common.retry", "Retry")}
+            onAction={() => {
+              if (artifact !== null && handle !== null) {
+                void listCommand(artifact, handle, "Reload", hooks);
+              }
+            }}
+          />
         )}
       </Show>
 
       <Show when={staleSettings()}>
-        {(details) => (
-          <div
-            class="flex items-start gap-2 rounded-lg border border-warning/50 bg-warning/10 px-3 py-2 text-sm text-foreground"
-            role="status"
-          >
-            <span class="min-w-0 break-words">{details()}</span>
-          </div>
-        )}
+        {(details) => <Notice tone="warning" message={details()} />}
       </Show>
 
       <Show when={doctype() === "" && !missing()}>
         <Empty>
+          <EmptyMedia variant="icon">
+            <Icon name="calendar" class="size-5" />
+          </EmptyMedia>
           <EmptyHeader>
             <EmptyTitle>{tOr("views.calendar.choose_title", "Choose a DocType")}</EmptyTitle>
             <EmptyDescription>
@@ -562,11 +543,19 @@ export default function CalendarPage() {
               </Show>
 
               {/* The grid stays on an empty month: every day is the create
-                  affordance, which an empty state would remove. */}
+                  affordance, which an empty state would remove. The strip
+                  explains that affordance instead of stating a dead end. */}
               <Show when={(view()?.rows.length ?? 0) === 0}>
-                <p class="text-sm text-muted-foreground" role="status">
-                  {tOr("views.calendar.empty_description", "This DocType has no documents yet.")}
-                </p>
+                <Notice
+                  tone="muted"
+                  message={`${tOr(
+                    "views.calendar.empty_description",
+                    "This DocType has no documents yet.",
+                  )} ${tOr(
+                    "views.calendar.empty_hint",
+                    "Use New or pick a day to create the first document.",
+                  )}`}
+                />
               </Show>
 
               <div
@@ -588,6 +577,7 @@ export default function CalendarPage() {
                 />
                 <CalendarAgenda
                   byDay={byDay()}
+                  anchor={anchor()}
                   today={today()}
                   eventHref={eventHref}
                   createHref={createHref}
@@ -604,27 +594,30 @@ export default function CalendarPage() {
 /** A skeleton that keeps the grid's shape while the first window loads. */
 function CalendarSkeleton() {
   return (
-    <div
-      class="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-border bg-border sm:grid-cols-7"
-      aria-hidden="true"
-    >
-      <For each={WEEKDAY_NAMES}>
-        {(name, index) => (
-          <div class="bg-muted px-2 py-1.5 text-xs font-medium text-muted-foreground">
-            {tOr(weekdayKey(index()), name.slice(0, 1))}
-          </div>
-        )}
-      </For>
-      <For each={Array.from({ length: 42 }, (_, index) => index)}>
-        {(index) => (
-          <div class="min-h-16 bg-card p-2 sm:min-h-20">
-            <Skeleton class="mb-2 h-3 w-6" />
-            <Show when={index % 4 === 1}>
-              <Skeleton class="h-4 w-full" />
-            </Show>
-          </div>
-        )}
-      </For>
+    <div role="status" aria-busy="true" aria-live="polite">
+      <span class="sr-only">{t("views.common.loading")}</span>
+      <div
+        class="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-border bg-border sm:grid-cols-7"
+        aria-hidden="true"
+      >
+        <For each={WEEKDAY_NAMES}>
+          {(name, index) => (
+            <div class="bg-muted px-2 py-1.5 text-xs font-medium text-muted-foreground">
+              {tOr(weekdayKey(index()), name.slice(0, 1))}
+            </div>
+          )}
+        </For>
+        <For each={Array.from({ length: 42 }, (_, index) => index)}>
+          {(index) => (
+            <div class="min-h-16 bg-card p-2 sm:min-h-20">
+              <Skeleton class="mb-2 h-3 w-6" />
+              <Show when={index % 4 === 1}>
+                <Skeleton class="h-4 w-full" />
+              </Show>
+            </div>
+          )}
+        </For>
+      </div>
     </div>
   );
 }

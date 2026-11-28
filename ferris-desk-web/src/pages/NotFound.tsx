@@ -7,14 +7,25 @@
 
 import { useLocation } from "@solidjs/router";
 
-import { Empty, EmptyContent, EmptyDescription, EmptyTitle } from "@/components/ui/empty";
+import { Icon } from "@/app/icons";
 import { st } from "@/app/text";
+import { Button } from "@/components/ui/button";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty";
 
 export default function NotFound() {
   const location = useLocation();
   return (
     <div class="mx-auto flex h-full w-full max-w-2xl flex-col justify-center gap-4 p-4">
       <Empty aria-labelledby="not-found-title">
+        <EmptyMedia variant="icon">
+          <Icon name="info" class="size-5" />
+        </EmptyMedia>
         <EmptyTitle id="not-found-title">
           {st("views.common.not_found_title", [["path", location.pathname]])}
         </EmptyTitle>
@@ -22,12 +33,12 @@ export default function NotFound() {
           {st("views.common.not_found_route_hint")}
         </EmptyDescription>
         <EmptyContent>
-          <a
-            class="inline-flex h-9 max-md:h-10 items-center gap-2 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-            href="/"
-          >
+          <Button as="a" href="/">
             {st("views.common.open_doctype")}
-          </a>
+          </Button>
+          <Button as="a" variant="outline" href="/desk">
+            {st("views.common.go_to_desk")}
+          </Button>
         </EmptyContent>
       </Empty>
     </div>

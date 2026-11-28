@@ -373,8 +373,8 @@ export function ListTable(props: ListTableProps) {
                     type="button"
                     class={
                       props.onlyLiked
-                        ? "inline-flex size-7 items-center justify-center rounded-md text-destructive outline-none transition-colors hover:bg-muted focus-visible:ring-1 focus-visible:ring-ring"
-                        : "inline-flex size-7 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-destructive focus-visible:ring-1 focus-visible:ring-ring"
+                        ? "inline-flex size-8 items-center justify-center rounded-md text-destructive outline-none transition-colors hover:bg-muted focus-visible:ring-[3px] focus-visible:ring-ring/50 max-md:size-10"
+                        : "inline-flex size-8 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-destructive focus-visible:ring-[3px] focus-visible:ring-ring/50 max-md:size-10"
                     }
                     aria-pressed={props.onlyLiked ? "true" : "false"}
                     aria-label={tOr("components.list.table.only_liked", "Only my favourites")}
@@ -465,6 +465,7 @@ export function ListTable(props: ListTableProps) {
             <Button
               variant="outline"
               size="sm"
+              class="max-md:h-10"
               disabled={props.view.loading || props.view.loading_more}
               onClick={() => props.onLoadMore()}
             >

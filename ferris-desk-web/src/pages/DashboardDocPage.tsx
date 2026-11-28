@@ -20,8 +20,16 @@ import { useParams } from "@solidjs/router";
 import { createMemo, createSignal, onCleanup, onSettled, Show } from "solid-js";
 
 import { Button } from "@/components/ui/button";
-import { Empty, EmptyDescription, EmptyTitle } from "@/components/ui/empty";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty";
+import { Notice } from "@/components/ui/page";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Icon } from "@/app/icons";
 import { t, tOr } from "@/app/text";
 import { DashboardGrid } from "@/components/dashboard/DashboardGrid";
 import { fetchFeed } from "@/components/dashboard/data";
@@ -254,21 +262,20 @@ export default function DashboardDocPage() {
 
       <Show when={state().kind === "error"}>
         <div class="p-4">
-          <div
-            class="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
-            role="alert"
-          >
-            <span class="min-w-0 break-words">{(state() as { message: string }).message}</span>
-            <Button variant="outline" size="sm" onClick={() => void load()}>
-              {t("views.common.retry")}
-            </Button>
-          </div>
+          <Notice
+            message={(state() as { message: string }).message}
+            actionLabel={t("views.common.retry")}
+            onAction={() => void load()}
+          />
         </div>
       </Show>
 
       <Show when={state().kind === "not-dashboard"}>
         <div class="p-4">
           <Empty>
+            <EmptyMedia variant="icon">
+              <Icon name="dashboard" class="size-5" />
+            </EmptyMedia>
             <EmptyTitle>{doctype()}</EmptyTitle>
             <EmptyDescription>
               {tOr(
@@ -276,6 +283,11 @@ export default function DashboardDocPage() {
                 "This DocType does not open its documents as a dashboard.",
               )}
             </EmptyDescription>
+            <EmptyContent>
+              <Button as="a" variant="outline" href="/desk">
+                {t("views.common.go_to_desk")}
+              </Button>
+            </EmptyContent>
           </Empty>
         </div>
       </Show>

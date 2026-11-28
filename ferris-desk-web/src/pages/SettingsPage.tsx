@@ -17,6 +17,7 @@ import { createMemo, For, Match, Switch } from "solid-js";
 
 import { version } from "../../package.json";
 import { st, tOr } from "@/app/text";
+import { PageHeader } from "@/components/ui/page";
 import DocTypeBuilder from "@/components/settings/DocTypeBuilder";
 import GeneralSection from "@/components/settings/GeneralSection";
 import PermissionsSection from "@/components/settings/PermissionsSection";
@@ -31,17 +32,14 @@ export default function SettingsPage() {
 
   return (
     <div class="mx-auto flex h-full w-full max-w-6xl flex-col gap-4 overflow-y-auto p-4">
-      <header class="flex flex-col gap-1">
-        <h1 class="text-xl font-semibold tracking-tight text-foreground" id="settings-title">
-          {st("nav.settings")}
-        </h1>
-        <p class="text-sm text-muted-foreground">
-          {tOr(
-            "views.settings.description",
-            "Site settings, account security, engine diagnostics and custom permissions.",
-          )}
-        </p>
-      </header>
+      <PageHeader
+        id="settings-title"
+        title={st("nav.settings")}
+        description={tOr(
+          "views.settings.description",
+          "Site settings, account security, engine diagnostics and custom permissions.",
+        )}
+      />
 
       <nav
         class="flex flex-wrap items-center gap-1 rounded-lg border border-border bg-surface p-1"

@@ -11,6 +11,7 @@
 import { For, Show } from "solid-js";
 
 import { tOr } from "@/app/text";
+import { Button } from "@/components/ui/button";
 import {
   agendaDays,
   longDay,
@@ -24,6 +25,8 @@ import {
 
 export interface CalendarAgendaProps {
   byDay: Map<string, CalendarEntry[]>;
+  /** The period's anchor day: what the empty state offers to create on. */
+  anchor: string;
   today: string;
   eventHref: (name: string) => string;
   createHref: (day: string) => string;
@@ -41,9 +44,22 @@ export function CalendarAgenda(props: CalendarAgendaProps) {
       <Show
         when={groups().length > 0}
         fallback={
-          <p class="rounded-lg border border-dashed border-border p-4 text-center text-sm text-muted-foreground" role="status">
-            {tOr("views.calendar.no_events", "No document falls in the shown period.")}
-          </p>
+          <div class="flex flex-col items-center gap-3 rounded-lg border border-dashed border-border p-4 text-center">
+            <p class="text-sm text-muted-foreground" role="status">
+              {tOr("views.calendar.no_events", "No document falls in the shown period.")}
+            </p>
+            {/* The grid's day links are desktop-only; the agenda needs its own
+                way to open the new-document form inside the shown period. */}
+            <Button
+              as="a"
+              variant="outline"
+              size="sm"
+              class="max-md:h-10"
+              href={props.createHref(props.anchor)}
+            >
+              {tOr("views.common.create_document", "Create document")}
+            </Button>
+          </div>
         }
       >
         <For each={groups()}>
@@ -62,7 +78,7 @@ export function CalendarAgenda(props: CalendarAgendaProps) {
                   </Show>
                 </h3>
                 <a
-                  class="shrink-0 rounded-md border border-border px-2 py-1 text-xs font-medium text-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:outline-none"
+                  class="inline-flex size-8 shrink-0 items-center justify-center rounded-md border border-border text-base font-medium text-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:outline-none"
                   href={props.createHref(group.day)}
                   aria-label={tOr("views.common.create_document", "Create document")}
                   title={tOr("views.common.create_document", "Create document")}
@@ -75,7 +91,7 @@ export function CalendarAgenda(props: CalendarAgendaProps) {
                   {(entry) => (
                     <li>
                       <a
-                        class="flex min-w-0 items-baseline gap-2 px-3 py-2 text-sm text-foreground hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:outline-none"
+                        class="flex min-h-10 min-w-0 items-center gap-2 px-3 py-2 text-sm text-foreground hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:outline-none"
                         href={props.eventHref(entry.name)}
                       >
                         <Show when={entry.when !== ""}>

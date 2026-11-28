@@ -21,9 +21,17 @@ import { createTrackedEffect, createMemo, createSignal, For, onCleanup, Show } f
 
 import { GanttBoard } from "@/components/collections/gantt/GanttBoard";
 import { Button } from "@/components/ui/button";
-import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
-import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty";
+import { Notice, PageHeader, PageLoading } from "@/components/ui/page";
 import { t, tOr } from "@/app/text";
+import { Icon } from "@/app/icons";
 import { useCollectionActions } from "@/lib/collection-actions";
 import { apiGet, apiRequest, errorText } from "@/lib/effects";
 import {
@@ -241,85 +249,68 @@ export default function GanttPage() {
       class="mx-auto flex h-full min-h-0 w-full min-w-0 flex-col gap-4 p-4"
       aria-labelledby="gantt-title"
     >
-      <header class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div class="flex min-w-0 flex-col gap-1">
-          <h1
-            id="gantt-title"
-            class="break-words text-2xl font-semibold tracking-tight text-foreground"
-          >
-            {title() !== "" ? title() : doctype()}
-          </h1>
-          <p class="max-w-2xl break-words text-sm text-muted-foreground">
-            {tOr("views.gantt.description", "Documents as bars between the start date and the end date.")}
-          </p>
+      <PageHeader
+        id="gantt-title"
+        title={title() !== "" ? title() : doctype()}
+        description={tOr(
+          "views.gantt.description",
+          "Documents as bars between the start date and the end date.",
+        )}
+      >
+        <div
+          role="group"
+          aria-label={tOr("views.gantt.zoom", "Zoom")}
+          class="flex items-center gap-1 rounded-lg border border-border p-0.5"
+        >
+          <For each={GANTT_ZOOMS}>
+            {(level) => (
+              <Button
+                size="sm"
+                class="max-md:h-10"
+                variant={zoom() === level ? "secondary" : "ghost"}
+                aria-pressed={ariaBool(zoom() === level)}
+                onClick={() => setZoom(level)}
+              >
+                {tOr(ZOOM_LABELS[level], ZOOM_FALLBACKS[level])}
+              </Button>
+            )}
+          </For>
         </div>
-        <div class="flex min-w-0 flex-wrap items-center gap-2">
-          <div
-            role="group"
-            aria-label={tOr("views.gantt.zoom", "Zoom")}
-            class="flex items-center gap-1 rounded-lg border border-border p-0.5"
-          >
-            <For each={GANTT_ZOOMS}>
-              {(level) => (
-                <Button
-                  size="sm"
-                  variant={zoom() === level ? "secondary" : "ghost"}
-                  aria-pressed={ariaBool(zoom() === level)}
-                  onClick={() => setZoom(level)}
-                >
-                  {tOr(ZOOM_LABELS[level], ZOOM_FALLBACKS[level])}
-                </Button>
-              )}
-            </For>
-          </div>
-        </div>
-      </header>
+      </PageHeader>
 
       <Show when={staleSettings()}>
         {(details) => (
-          <div
-            class="flex items-start gap-2 rounded-lg border border-warning/50 bg-warning/10 px-3 py-2 text-sm text-foreground"
-            role="status"
-          >
-            <span class="min-w-0 break-words">
-              {tOr(
-                "views.common.stale_settings",
-                "This view's configuration points at fields that no longer exist. {details}",
-                [["details", details()]],
-              )}
-            </span>
-          </div>
+          <Notice
+            tone="warning"
+            message={tOr(
+              "views.common.stale_settings",
+              "This view's configuration points at fields that no longer exist. {details}",
+              [["details", details()]],
+            )}
+          />
         )}
       </Show>
 
       <Show when={failure()}>
         {(message) => (
-          <div
-            class="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
-            role="alert"
-          >
-            <div class="min-w-0">
-              <p class="font-medium">{tOr("common.error", "Something went wrong")}</p>
-              <p class="break-words">{message()}</p>
-              <Button size="sm" variant="outline" class="mt-2" onClick={() => void load()}>
-                {tOr("views.common.retry", "Retry")}
-              </Button>
-            </div>
-          </div>
+          <Notice
+            title={tOr("common.error", "Something went wrong")}
+            message={message()}
+            actionLabel={tOr("views.common.retry", "Retry")}
+            onAction={() => void load()}
+          />
         )}
       </Show>
 
       <Show when={loading()}>
-        <div class="flex flex-col gap-2 rounded-xl border border-border p-4" role="status" aria-live="polite">
-          <span class="text-sm text-muted-foreground">{tOr("common.loading", "Loading…")}</span>
-          <Skeleton class="h-6 w-full" />
-          <Skeleton class="h-6 w-11/12" />
-          <Skeleton class="h-6 w-10/12" />
-        </div>
+        <PageLoading lines={3} />
       </Show>
 
       <Show when={!loading() && failure() === null && config() !== null && !configured()}>
         <Empty>
+          <EmptyMedia variant="icon">
+            <Icon name="gantt" class="size-5" />
+          </EmptyMedia>
           <EmptyHeader>
             <EmptyTitle>
               {tOr("views.gantt.missing_dates_title", "The Gantt dates are missing")}
@@ -348,15 +339,21 @@ export default function GanttPage() {
         }
       >
         <Empty>
+          <EmptyMedia variant="icon">
+            <Icon name="gantt" class="size-5" />
+          </EmptyMedia>
           <EmptyHeader>
             <EmptyTitle>
               {tOr("views.gantt.empty_title", "No documents yet")}
             </EmptyTitle>
             <EmptyDescription>
-              {tOr(
+              {`${tOr(
                 "views.gantt.empty_description",
                 "This DocType has no documents to place on the timeline.",
-              )}
+              )} ${tOr(
+                "views.common.empty_create_hint",
+                "Use New to create the first document.",
+              )}`}
             </EmptyDescription>
           </EmptyHeader>
         </Empty>
@@ -372,6 +369,9 @@ export default function GanttPage() {
         }
       >
         <Empty>
+          <EmptyMedia variant="icon">
+            <Icon name="calendar" class="size-5" />
+          </EmptyMedia>
           <EmptyHeader>
             <EmptyTitle>{tOr("views.gantt.no_dates_title", "No dates")}</EmptyTitle>
             <EmptyDescription>

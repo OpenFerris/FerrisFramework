@@ -91,6 +91,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   snapshot; `record_login` escribe el contador con un `UPDATE` atómico, sin
   crear una versión por inicio de sesión. Las versiones antiguas sin cambios
   visibles se ocultan en el panel.
+- **Entrada única en `/desk`**: `/` ya no renderiza un dashboard; redirige a
+  `/desk` con `replace`, así que la barra de direcciones y el historial no
+  conservan una portada intermedia.
+- **Preferencias completas en User**: además de tema, sidebar y móvil, las
+  vistas guardadas, el estado del árbol y el historial/búsquedas del palette
+  viajan en `view_preferences`, `tree_preferences` y `search_preferences`. La
+  UI sigue leyendo `localStorage` para el primer paint, pero el servidor es la
+  fuente de verdad y limpia las claves que la cuenta ya no tiene.
+- **Pasada de UI/UX en todo el Desk**: `PageHeader`, `Notice` y `PageLoading`
+  unifican títulos, banners y primeras lecturas; las pantallas de calendario,
+  Kanban, árbol, Gantt, informes, dashboards, escritorio y ajustes comparten
+  jerarquía y estados vacíos con un siguiente paso. Los controles móviles y los
+  cierres de diálogos/sheets tienen objetivos de 40 px, y las tablas, agendas y
+  barras de acciones ya no desbordan en pantallas pequeñas.
 
 ### Cambiado
 

@@ -25,10 +25,18 @@ import { createTrackedEffect, createMemo, createSignal, onCleanup, Show } from "
 import { TreeRows } from "@/components/collections/tree/TreeRows";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Notice, PageHeader, PageLoading } from "@/components/ui/page";
 import { t, tOr } from "@/app/text";
+import { Icon } from "@/app/icons";
 import { useCollectionActions } from "@/lib/collection-actions";
 import {
   apiGet,
@@ -287,79 +295,61 @@ export default function TreePage() {
       class="mx-auto flex h-full min-h-0 w-full min-w-0 flex-col gap-4 p-4"
       aria-labelledby="tree-title"
     >
-      <header class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div class="flex min-w-0 flex-col gap-1">
-          <h1
-            id="tree-title"
-            class="break-words text-2xl font-semibold tracking-tight text-foreground"
-          >
-            {title() !== "" ? title() : doctype()}
-          </h1>
-          <p class="max-w-2xl break-words text-sm text-muted-foreground">
-            {tOr("views.tree.description", "Documents nested by the parent field the DocType declares.")}
-          </p>
+      <PageHeader
+        id="tree-title"
+        title={title() !== "" ? title() : doctype()}
+        description={tOr(
+          "views.tree.description",
+          "Documents nested by the parent field the DocType declares.",
+        )}
+      >
+        <div class="flex w-full min-w-0 flex-col gap-1 sm:w-56">
+          <label for="tree-search" class="text-xs font-medium text-muted-foreground">
+            {tOr("views.tree.search_label", "Search the tree")}
+          </label>
+          <Input
+            id="tree-search"
+            type="search"
+            value={search()}
+            placeholder={tOr("views.common.search_placeholder", "Search…")}
+            onInput={(event) => setSearch(event.currentTarget.value)}
+          />
         </div>
-        <div class="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto">
-          <div class="flex min-w-0 flex-1 flex-col gap-1 sm:w-56 sm:flex-none">
-            <label for="tree-search" class="text-xs font-medium text-muted-foreground">
-              {tOr("views.tree.search_label", "Search the tree")}
-            </label>
-            <Input
-              id="tree-search"
-              type="search"
-              value={search()}
-              placeholder={tOr("views.common.search_placeholder", "Search…")}
-              onInput={(event) => setSearch(event.currentTarget.value)}
-            />
-          </div>
-        </div>
-      </header>
+      </PageHeader>
 
       <Show when={staleSettings()}>
         {(details) => (
-          <div
-            class="flex items-start gap-2 rounded-lg border border-warning/50 bg-warning/10 px-3 py-2 text-sm text-foreground"
-            role="status"
-          >
-            <span class="min-w-0 break-words">
-              {tOr(
-                "views.common.stale_settings",
-                "This view's configuration points at fields that no longer exist. {details}",
-                [["details", details()]],
-              )}
-            </span>
-          </div>
+          <Notice
+            tone="warning"
+            message={tOr(
+              "views.common.stale_settings",
+              "This view's configuration points at fields that no longer exist. {details}",
+              [["details", details()]],
+            )}
+          />
         )}
       </Show>
 
       <Show when={failure()}>
         {(message) => (
-          <div
-            class="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
-            role="alert"
-          >
-            <div class="min-w-0">
-              <p class="font-medium">{tOr("common.error", "Something went wrong")}</p>
-              <p class="break-words">{message()}</p>
-              <Button size="sm" variant="outline" class="mt-2" onClick={() => void load()}>
-                {tOr("views.common.retry", "Retry")}
-              </Button>
-            </div>
-          </div>
+          <Notice
+            title={tOr("common.error", "Something went wrong")}
+            message={message()}
+            actionLabel={tOr("views.common.retry", "Retry")}
+            onAction={() => void load()}
+          />
         )}
       </Show>
 
       <Show when={loading()}>
-        <div class="flex flex-col gap-2 rounded-xl border border-border p-4" role="status" aria-live="polite">
-          <span class="text-sm text-muted-foreground">{tOr("common.loading", "Loading…")}</span>
-          <Skeleton class="h-6 w-full" />
-          <Skeleton class="h-6 w-10/12" />
-          <Skeleton class="h-6 w-8/12" />
-        </div>
+        <PageLoading lines={3} />
       </Show>
 
       <Show when={!loading() && failure() === null && config() !== null && config()?.parentField === null}>
         <Empty>
+          <EmptyMedia variant="icon">
+            <Icon name="tree" class="size-5" />
+          </EmptyMedia>
           <EmptyHeader>
             <EmptyTitle>
               {tOr("views.tree.missing_parent_title", "The parent field is missing")}
@@ -371,9 +361,11 @@ export default function TreePage() {
               )}
             </EmptyDescription>
           </EmptyHeader>
-          <Button as="a" href={settingsHref()}>
-            {tOr("views.common.open_doctype_settings", "Open DocType settings")}
-          </Button>
+          <EmptyContent>
+            <Button as="a" href={settingsHref()}>
+              {tOr("views.common.open_doctype_settings", "Open DocType settings")}
+            </Button>
+          </EmptyContent>
         </Empty>
       </Show>
 
@@ -386,10 +378,19 @@ export default function TreePage() {
         }
       >
         <Empty>
+          <EmptyMedia variant="icon">
+            <Icon name="tree" class="size-5" />
+          </EmptyMedia>
           <EmptyHeader>
             <EmptyTitle>{tOr("views.common.no_documents", "No documents")}</EmptyTitle>
             <EmptyDescription>
-              {tOr("views.tree.empty_description", "This DocType has no documents to nest yet.")}
+              {`${tOr(
+                "views.tree.empty_description",
+                "This DocType has no documents to nest yet.",
+              )} ${tOr(
+                "views.common.empty_create_hint",
+                "Use New to create the first document.",
+              )}`}
             </EmptyDescription>
           </EmptyHeader>
         </Empty>
@@ -419,6 +420,9 @@ export default function TreePage() {
             when={visible().length > 0}
             fallback={
               <Empty>
+                <EmptyMedia variant="icon">
+                  <Icon name="search" class="size-5" />
+                </EmptyMedia>
                 <EmptyHeader>
                   <EmptyTitle>{tOr("views.tree.no_matches_title", "No matches")}</EmptyTitle>
                   <EmptyDescription>

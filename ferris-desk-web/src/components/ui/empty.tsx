@@ -11,7 +11,7 @@ const Empty = (props: EmptyProps) => (
     data-slot="empty"
     {...props}
     class={cn(
-      "gap-4 rounded-lg border-dashed p-12 flex w-full min-w-0 flex-1 flex-col items-center justify-center text-center text-balance",
+      "gap-4 rounded-lg border-dashed p-8 sm:p-12 flex w-full min-w-0 flex-1 flex-col items-center justify-center text-center text-balance",
       props.class
     )}
   />

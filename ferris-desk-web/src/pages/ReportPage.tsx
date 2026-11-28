@@ -40,8 +40,7 @@ import { ReportFilters } from "@/components/collections/report/ReportFilters";
 import { ReportTable } from "@/components/collections/report/ReportTable";
 import { SavedReportsSection } from "@/components/collections/report/SavedReportsSection";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Notice, PageHeader, PageLoading } from "@/components/ui/page";
 import { t, tOr } from "@/app/text";
 import { useCollectionActions } from "@/lib/collection-actions";
 import { apiGet, apiRequest, errorText, pushToast } from "@/lib/effects";
@@ -382,19 +381,14 @@ export default function ReportPage() {
       aria-labelledby="report-title"
     >
       <style>{PRINT_STYLES}</style>
-      <header class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div class="flex min-w-0 flex-col gap-1">
-          <h1
-            id="report-title"
-            class="break-words text-2xl font-semibold tracking-tight text-foreground"
-          >
-            {title()}
-          </h1>
-          <p class="max-w-2xl break-words text-sm text-muted-foreground">
-            {tOr("views.report.description", "Document type report with filters, totals and export.")}
-          </p>
-        </div>
-      </header>
+      <PageHeader
+        id="report-title"
+        title={title()}
+        description={tOr(
+          "views.report.description",
+          "Document type report with filters, totals and export.",
+        )}
+      />
 
       <SavedReportsSection
         doctype={doctype()}
@@ -449,28 +443,17 @@ export default function ReportPage() {
 
         <Show when={failure()}>
           {(message) => (
-            <div
-              class="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
-              role="alert"
-            >
-              <div class="min-w-0">
-                <p class="font-medium">{tOr("common.error", "Something went wrong")}</p>
-                <p class="break-words">{message()}</p>
-                <Button size="sm" variant="outline" class="mt-2" onClick={() => void run()}>
-                  {tOr("views.common.retry", "Retry")}
-                </Button>
-              </div>
-            </div>
+            <Notice
+              title={tOr("common.error", "Something went wrong")}
+              message={message()}
+              actionLabel={tOr("views.common.retry", "Retry")}
+              onAction={() => void run()}
+            />
           )}
         </Show>
 
         <Show when={loading()}>
-          <div class="flex flex-col gap-2 rounded-xl border border-border p-4" role="status" aria-live="polite">
-            <span class="text-sm text-muted-foreground">{tOr("common.loading", "Loading…")}</span>
-            <Skeleton class="h-6 w-full" />
-            <Skeleton class="h-6 w-11/12" />
-            <Skeleton class="h-6 w-10/12" />
-          </div>
+          <PageLoading lines={3} />
         </Show>
 
         <Show when={!loading() && failure() === null}>

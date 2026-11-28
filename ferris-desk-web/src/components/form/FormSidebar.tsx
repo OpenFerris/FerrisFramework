@@ -450,6 +450,7 @@ export function FormSidebar(props: FormSidebarProps) {
             <Button
               variant="ghost"
               size="icon-sm"
+              class="max-md:size-10"
               aria-label={
                 props.liked
                   ? t("components.form.sidebar.unlike_document")
@@ -470,7 +471,7 @@ export function FormSidebar(props: FormSidebarProps) {
             <Button
               variant="ghost"
               size="icon-sm"
-              class="lg:hidden"
+              class="max-md:size-10 lg:hidden"
               aria-label={t("components.form.sidebar.close")}
               onClick={() => props.onClose()}
             >
@@ -886,7 +887,7 @@ function SidebarRow(props: {
       <Button
         variant="ghost"
         size="icon-sm"
-        class="size-7 text-muted-foreground hover:text-foreground"
+        class="size-7 text-muted-foreground hover:text-foreground max-md:size-10"
         aria-label={props.ariaLabel}
         title={tooltip()}
         disabled={props.disabled === true}

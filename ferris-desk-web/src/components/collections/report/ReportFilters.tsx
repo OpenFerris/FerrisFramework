@@ -74,7 +74,7 @@ export function ReportFilters(props: ReportFiltersProps) {
           </label>
           <Select
             id="report_period"
-            class="h-8 sm:w-40"
+            class="h-8 max-md:h-10 sm:w-40"
             value={props.period}
             onChange={(event) => props.onPeriod(event.currentTarget.value)}
           >
@@ -92,7 +92,7 @@ export function ReportFilters(props: ReportFiltersProps) {
           </label>
           <Select
             id="report_status"
-            class="h-8 sm:w-40"
+            class="h-8 max-md:h-10 sm:w-40"
             value={props.status}
             disabled={!props.submittable}
             aria-describedby={props.submittable ? undefined : "report-status-hint"}
@@ -120,21 +120,21 @@ export function ReportFilters(props: ReportFiltersProps) {
           <Input
             id="report_search"
             type="search"
-            class="h-8"
+            class="h-8 max-md:h-10"
             value={props.keyword}
             placeholder={tOr("views.report.name_placeholder", "Document name…")}
             onInput={(event) => props.onKeyword(event.currentTarget.value)}
           />
         </div>
 
-        <Button type="submit" size="sm" class="sm:mt-5" disabled={props.busy}>
+        <Button type="submit" size="sm" class="max-md:h-10 sm:mt-5" disabled={props.busy}>
           {props.busy ? tOr("views.common.loading", "Loading…") : tOr("views.report.run", "Run")}
         </Button>
         <Button
           type="button"
           size="sm"
           variant="outline"
-          class="sm:mt-5"
+          class="max-md:h-10 sm:mt-5"
           disabled={props.busy || !props.allowExport}
           title={exportReason()}
           aria-describedby={
@@ -148,7 +148,7 @@ export function ReportFilters(props: ReportFiltersProps) {
           type="button"
           size="sm"
           variant="outline"
-          class="sm:mt-5"
+          class="max-md:h-10 sm:mt-5"
           disabled={props.busy || !props.allowPrint}
           title={printReason()}
           aria-describedby={

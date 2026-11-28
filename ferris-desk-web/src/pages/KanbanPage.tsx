@@ -24,6 +24,7 @@ import { useLocation, useNavigate, useParams } from "@solidjs/router";
 import { createTrackedEffect, createMemo, createSignal, onCleanup, Show } from "solid-js";
 
 import { t, tOr } from "@/app/text";
+import { Icon } from "@/app/icons";
 import { KanbanBoard, KanbanSkeleton } from "@/components/collections/kanban/KanbanBoard";
 import { MissingArtifact } from "@/components/MissingArtifact";
 import { Button } from "@/components/ui/button";
@@ -31,9 +32,11 @@ import {
   Empty,
   EmptyDescription,
   EmptyHeader,
+  EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
 import { Input, Select } from "@/components/ui/input";
+import { Notice, PageHeader } from "@/components/ui/page";
 import {
   apiGet,
   apiRequest,
@@ -404,101 +407,77 @@ export default function KanbanPage() {
       aria-labelledby="kanban-title"
       class="mx-auto flex h-full min-h-0 w-full min-w-0 flex-col gap-4 p-4"
     >
-      <header class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div class="flex min-w-0 flex-col gap-1">
-          <h1
-            class="break-words text-2xl font-semibold tracking-tight text-foreground"
-            id="kanban-title"
-          >
-            {title()}
-          </h1>
-          <p class="max-w-2xl break-words text-sm text-muted-foreground">
-            {tOr(
-              "views.kanban.description",
-              "Board of the document type: each column is a value of the grouping field.",
-            )}
-          </p>
-        </div>
-        <div class="flex min-w-0 flex-wrap items-center gap-2">
-          <div class="relative w-full min-w-0 sm:w-60">
-            <Input
-              type="search"
-              class="h-9 pr-9"
-              value={search()}
-              aria-label={tOr("views.kanban.search", "Search the board")}
-              placeholder={tOr("views.kanban.search_placeholder", "Search documents…")}
-              onInput={(event) => applySearch(event.currentTarget.value)}
-            />
-            <Show when={search() !== ""}>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                class="absolute top-1/2 right-1 -translate-y-1/2 text-muted-foreground"
-                aria-label={tOr("views.kanban.clear_search", "Clear search")}
-                title={tOr("views.kanban.clear_search", "Clear search")}
-                onClick={clearSearch}
-              >
-                <span aria-hidden="true">×</span>
-              </Button>
-            </Show>
-          </div>
-          <Show when={choices().length > 1}>
-            <div class="w-48">
-              <Select
-                class="h-9"
-                aria-label={tOr("views.kanban.group_field", "Grouping")}
-                value={meta()?.group.field ?? ""}
-                onChange={(event) => chooseGroup(event.currentTarget.value)}
-              >
-                <option value="">{tOr("views.kanban.group_field", "Grouping")}</option>
-                {choices().map((choice) => (
-                  <option value={choice.value}>{choice.label}</option>
-                ))}
-              </Select>
-            </div>
+      <PageHeader
+        id="kanban-title"
+        title={title()}
+        description={tOr(
+          "views.kanban.description",
+          "Board of the document type: each column is a value of the grouping field.",
+        )}
+      >
+        <div class="relative w-full min-w-0 sm:w-60">
+          <Input
+            type="search"
+            class="h-9 pr-9 max-md:h-10"
+            value={search()}
+            aria-label={tOr("views.kanban.search", "Search the board")}
+            placeholder={tOr("views.kanban.search_placeholder", "Search documents…")}
+            onInput={(event) => applySearch(event.currentTarget.value)}
+          />
+          <Show when={search() !== ""}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              class="absolute top-1/2 right-1 -translate-y-1/2 text-muted-foreground max-md:size-9"
+              aria-label={tOr("views.kanban.clear_search", "Clear search")}
+              title={tOr("views.kanban.clear_search", "Clear search")}
+              onClick={clearSearch}
+            >
+              <Icon name="x" class="size-4" />
+            </Button>
           </Show>
         </div>
-      </header>
+        <Show when={choices().length > 1}>
+          <div class="w-full min-w-0 sm:w-48">
+            <Select
+              class="h-9 max-md:h-10"
+              aria-label={tOr("views.kanban.group_field", "Grouping")}
+              value={meta()?.group.field ?? ""}
+              onChange={(event) => chooseGroup(event.currentTarget.value)}
+            >
+              <option value="">{tOr("views.kanban.group_field", "Grouping")}</option>
+              {choices().map((choice) => (
+                <option value={choice.value}>{choice.label}</option>
+              ))}
+            </Select>
+          </div>
+        </Show>
+      </PageHeader>
 
       <Show when={missing()}>{(wasm) => <MissingArtifact failure={wasm()} />}</Show>
 
       <Show when={failure()}>
         {(message) => (
-          <div
-            class="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
-            role="alert"
-          >
-            <span class="min-w-0 break-words">{message()}</span>
-            <Button variant="outline" size="sm" onClick={() => void load()}>
-              {tOr("views.common.retry", "Retry")}
-            </Button>
-          </div>
+          <Notice
+            message={message()}
+            actionLabel={tOr("views.common.retry", "Retry")}
+            onAction={() => void load()}
+          />
         )}
       </Show>
 
       <Show when={staleSettings()}>
-        {(details) => (
-          <div
-            class="flex items-start gap-2 rounded-lg border border-warning/50 bg-warning/10 px-3 py-2 text-sm text-foreground"
-            role="status"
-          >
-            <span class="min-w-0 break-words">{details()}</span>
-          </div>
-        )}
+        {(details) => <Notice tone="warning" message={details()} />}
       </Show>
 
       <Show when={view()?.error}>
         {(message) => (
-          <div
-            class="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
-            role="alert"
-          >
-            <span class="min-w-0 break-words">{message()}</span>
-            <Button variant="outline" size="sm" onClick={() => void reload()}>
-              {tOr("views.common.retry", "Retry")}
-            </Button>
-          </div>
+          <Notice
+            message={message()}
+            actionLabel={tOr("views.common.retry", "Retry")}
+            onAction={() => void reload()}
+          />
         )}
       </Show>
 
@@ -510,13 +489,19 @@ export default function KanbanPage() {
                 when={(view()?.rows.length ?? 0) > 0}
                 fallback={
                   <Empty>
+                    <EmptyMedia variant="icon">
+                      <Icon name="kanban" class="size-5" />
+                    </EmptyMedia>
                     <EmptyHeader>
                       <EmptyTitle>{tOr("views.common.no_documents", "No documents")}</EmptyTitle>
                       <EmptyDescription>
-                        {tOr(
+                        {`${tOr(
                           "views.kanban.empty_description",
                           "This DocType has no documents to show on the board yet.",
-                        )}
+                        )} ${tOr(
+                          "views.common.empty_create_hint",
+                          "Use New to create the first document.",
+                        )}`}
                       </EmptyDescription>
                     </EmptyHeader>
                   </Empty>

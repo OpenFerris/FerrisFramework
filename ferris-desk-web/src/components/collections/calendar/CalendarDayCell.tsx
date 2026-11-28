@@ -63,8 +63,8 @@ export function CalendarDayCell(props: CalendarDayCellProps) {
           href={props.createHref(props.day)}
           class={
             isToday()
-              ? "flex size-5 items-center justify-center rounded-full bg-primary text-[11px] font-semibold text-primary-foreground focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:outline-none"
-              : "flex size-5 items-center justify-center rounded-full text-[11px] font-medium text-muted-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:outline-none"
+              ? "flex size-6 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:outline-none"
+              : "flex size-6 items-center justify-center rounded-full text-xs font-medium text-muted-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:outline-none"
           }
           aria-label={tOr("views.calendar.create_on", "Create a document on {date}", [
             ["date", longLabel()],

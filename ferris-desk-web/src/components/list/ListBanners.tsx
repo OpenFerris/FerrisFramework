@@ -11,7 +11,7 @@
 import { Show } from "solid-js";
 
 import { tOr } from "@/app/text";
-import { Button } from "@/components/ui/button";
+import { Notice } from "@/components/ui/page";
 import { messageText } from "@/lib/list-projection";
 import type { BulkProgress, MessageKey } from "@/types/bridge";
 
@@ -23,24 +23,13 @@ export interface ErrorBannerProps {
 }
 
 export function ErrorBanner(props: ErrorBannerProps) {
-  const tone = () =>
-    props.level === "warning"
-      ? "border-warning/50 bg-warning/15 text-foreground"
-      : "border-destructive/45 bg-destructive/10 text-destructive";
   return (
-    <div
-      class={`flex flex-wrap items-center gap-2 rounded-md border px-3 py-2 text-sm ${tone()}`}
-      role="alert"
-    >
-      <span class="min-w-0 flex-1">{props.message}</span>
-      <Show when={props.onRetry}>
-        {(retry) => (
-          <Button variant="outline" size="sm" onClick={retry()}>
-            {tOr("views.common.retry", "Retry")}
-          </Button>
-        )}
-      </Show>
-    </div>
+    <Notice
+      tone={props.level === "warning" ? "warning" : "error"}
+      message={props.message}
+      actionLabel={props.onRetry === undefined ? undefined : tOr("views.common.retry", "Retry")}
+      onAction={props.onRetry}
+    />
   );
 }
 

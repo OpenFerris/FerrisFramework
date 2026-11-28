@@ -14,9 +14,8 @@ import { createMemo } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { useLocation } from "@solidjs/router";
 
-import { Icon } from "@/app/icons";
 import { t } from "@/app/text";
-import { Button } from "@/components/ui/button";
+import { Notice } from "@/components/ui/page";
 import { Skeleton } from "@/components/ui/skeleton";
 import { DashboardGrid } from "@/components/dashboard/DashboardGrid";
 import { WebsitePage } from "@/components/ext/WebsitePage";
@@ -84,17 +83,12 @@ function FeedLoading(): JSX.Element {
 function FeedError(props: { message: string; onRetry: () => void }): JSX.Element {
   return (
     <div class="flex flex-col gap-3 p-4">
-      <div
-        class="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
-        role="alert"
-      >
-        {props.message}
-      </div>
+      <Notice
+        message={props.message}
+        actionLabel={t("views.common.retry")}
+        onAction={props.onRetry}
+      />
       <p class="text-sm text-muted-foreground">{t("views.plugin.feed_error_body")}</p>
-      <Button variant="outline" size="sm" class="w-fit" onClick={props.onRetry}>
-        <Icon name="refresh" class="size-4" />
-        {t("views.common.retry")}
-      </Button>
     </div>
   );
 }
