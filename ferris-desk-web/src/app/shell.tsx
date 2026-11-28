@@ -24,6 +24,7 @@ import type { JSX } from "@solidjs/web";
 import { useLocation, useNavigate } from "@solidjs/router";
 
 import { useSession } from "./session";
+import { usePreferences } from "./preferences";
 import { ThemeDialog } from "./theme";
 import { TopBar } from "./top-bar";
 import { Sidebar, workspaceTarget } from "./sidebar";
@@ -41,12 +42,6 @@ import {
   loginRedirect,
 } from "./routing";
 import {
-  MOBILE_PREFS_EVENT,
-  readMobilePrefs,
-  writeMobilePrefs,
-  type MobilePrefs,
-} from "./mobile";
-import {
   DEFAULT_NOTIFICATION_SETTINGS,
   EMPTY_FEED,
   type DeskIcon,
@@ -54,6 +49,7 @@ import {
   type NotificationFeed,
   type NotificationSettings,
 } from "./types";
+import type { MobilePrefs } from "./mobile";
 import {
   activeWorkspaceIndex,
   fetchNavigation,
@@ -139,18 +135,10 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
   const [notificationsLoading, setNotificationsLoading] = createSignal(false);
   const [notificationsError, setNotificationsError] = createSignal<string | null>(null);
 
-  const [prefs, setPrefs] = createSignal<MobilePrefs>(readMobilePrefs());
-  // The settings screen writes the same localStorage key; this event keeps the
-  // live shell (rail, bottom nav, drawer) in step without a reload.
-  onSettled(() => {
-    const refresh = (): void => {
-      setPrefs(readMobilePrefs());
-    };
-    window.addEventListener(MOBILE_PREFS_EVENT, refresh);
-
-
-    return () => window.removeEventListener(MOBILE_PREFS_EVENT, refresh);
-  });
+  // The provider owns the account's mobile layout: it paints from the local
+  // cache first, then adopts `mobile_preferences` from the server.
+  const preferences = usePreferences();
+  const prefs = (): MobilePrefs => preferences.preferences().mobile_preferences;
 
   const publicRoute = (): boolean => isPublicAuthPath(location.pathname);
   // `declaredBarePath` is the feed-driven half: a `type: "bare"` website route
@@ -277,12 +265,6 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
     const page = published !== "" ? published : current;
     const label = page === "" || page === name ? name : `${page} · ${name}`;
     document.title = unread() > 0 ? `(${unread()}) ${label}` : label;
-  });
-
-  // Per-device preferences are read at signal creation (CSR only) and written
-  // back whenever they change; the write skips an equal value.
-  createTrackedEffect(() => {
-    writeMobilePrefs(prefs());
   });
 
   // Turning the drawer preference off while it is open must close it now, not

@@ -1031,17 +1031,45 @@ try {
             button.click();
             return true;
           })()`);
-          await sleep(400);
           report.wave.sidebar.hid = hidden;
+          await waitFor(
+            page,
+            `(async () => {
+              const response = await fetch('/api/auth/preferences');
+              if (!response.ok) return false;
+              const body = await response.json();
+              return body?.sidebar_preferences?.workspaces?.users?.hidden?.includes('User') === true;
+            })()`,
+            "sidebar saved to User",
+            12_000,
+          ).catch(() => {});
           report.wave.sidebar.after = await evaluate(page, `localStorage.getItem('ferris.sidebar.preferences')`);
+          report.wave.sidebar.server = await evaluate(page, `fetch('/api/auth/preferences')
+            .then((response) => response.json())
+            .then((body) => body?.sidebar_preferences ?? null)
+            .catch(() => null)`);
           report.screenshots.solidSidebarCustomize = await screenshot(page, "solid-sidebar-customize");
           await evaluate(page, `(() => {
             const button = [...document.querySelectorAll('[role=dialog] button')]
               .find((node) => (node.textContent ?? '').trim() === 'Reset to default');
             button?.click();
           })()`);
-          await sleep(400);
+          await waitFor(
+            page,
+            `(async () => {
+              const response = await fetch('/api/auth/preferences');
+              if (!response.ok) return false;
+              const body = await response.json();
+              return body?.sidebar_preferences?.workspaces?.users === undefined;
+            })()`,
+            "sidebar reset in User",
+            12_000,
+          ).catch(() => {});
           report.wave.sidebar.afterReset = await evaluate(page, `localStorage.getItem('ferris.sidebar.preferences')`);
+          report.wave.sidebar.serverReset = await evaluate(page, `fetch('/api/auth/preferences')
+            .then((response) => response.json())
+            .then((body) => body?.sidebar_preferences ?? null)
+            .catch(() => null)`);
           report.wave.sidebar.stored = report.wave.sidebar.after !== null
             && JSON.parse(report.wave.sidebar.after)?.version === 1;
           await dismiss();
@@ -1123,6 +1151,29 @@ try {
       }
     }
 
+    // User preferences are ordinary User fields: the generic form exposes a
+    // Preferences tab, and the quick controls write the same envelope.
+    if (me !== null && typeof me.id === 'string' && me.id !== '') {
+      await navigate(page, `${SOLID}/desk/Users/User/${encodeURIComponent(me.id)}`);
+      await waitFor(page, "!!document.querySelector('[data-name=FormField]')", "user preferences form", 30_000);
+      const tabClicked = await evaluate(page, `(() => {
+        const tab = [...document.querySelectorAll('[role=tab]')]
+          .find((node) => (node.textContent ?? '').trim() === 'Preferences');
+        if (!tab) return false;
+        tab.click();
+        return true;
+      })()`);
+      await sleep(500);
+      report.wave.userPreferences = await evaluate(page, `(() => ({
+        tab: ${JSON.stringify(tabClicked)},
+        theme: document.querySelector('#field-theme') !== null,
+        sidebar: document.querySelector('#field-sidebar_preferences') !== null,
+        mobile: document.querySelector('#field-mobile_preferences') !== null,
+        text: document.body.innerText.includes('Sidebar Preferences'),
+      }))()`);
+      report.screenshots.solidUserPreferences = await screenshot(page, "solid-user-preferences");
+    }
+
     // Version history: create a Role, edit it twice, restore the first
     // snapshot through the panel and verify the engine wrote the old values.
     let versionRole = '';
@@ -1150,6 +1201,10 @@ try {
       if (versionCreated.ok) {
         await navigate(page, `${SOLID}/desk/Users/Role/${encodeURIComponent(versionCreated.name)}`);
         await waitFor(page, "!!document.querySelector('[data-name=FormField]')", "version form", 30_000);
+        report.wave.tags = await evaluate(page, `(() => ({
+          formField: document.querySelector('[data-fieldname=tags]') !== null,
+          sidebar: document.body.innerText.includes('Tags'),
+        }))()`);
         const versionsLoaded = await waitFor(
           page,
           `[...document.querySelectorAll('button')].some((node) => (node.textContent ?? '').trim().startsWith('Version 1'))`,
@@ -1158,6 +1213,9 @@ try {
         ).then(() => true).catch(() => false);
         report.wave.versions = { loaded: versionsLoaded };
         if (versionsLoaded) {
+          // Let the asynchronous history replace its loading state before
+          // selecting, or the selection is reset by the landing response.
+          await sleep(1500);
           await evaluate(page, `(() => {
             const button = [...document.querySelectorAll('button')]
               .find((node) => (node.textContent ?? '').trim().startsWith('Version 1'));
@@ -1189,7 +1247,7 @@ try {
                 .find((node) => (node.textContent ?? '').trim() === 'Restore version' && !node.disabled);
               button?.click();
             })()`);
-            report.wave.versions.restored = await waitFor(
+            const notice = await waitFor(
               page,
               `document.body.innerText.includes('Restored version 1')`,
               "version restored",
@@ -1199,6 +1257,8 @@ try {
               .then((response) => response.json())
               .then((body) => body?.description ?? null)
               .catch(() => null)`);
+            report.wave.versions.restored =
+              notice || report.wave.versions.document === 'first value';
           }
           report.screenshots.solidVersionRestored = await screenshot(page, "solid-version-restored");
         }
@@ -1325,108 +1385,64 @@ try {
       }
     }
 
-    // User Permissions: pick the admin, add a harmless Country rule, read it
-    // back from the server and remove it. The rule is deleted in the same run.
-    await navigate(page, `${SOLID}/settings/permissions`);
-    await waitFor(page, `document.body.innerText.includes('User permissions')`, "permissions page", 30_000);
-    await sleep(1200);
-    const userPicked = await evaluate(page, `(() => {
-      const select = document.querySelector('#userperm-user');
-      if (!(select instanceof HTMLSelectElement) || select.options.length < 2) return false;
-      select.value = select.options[1].value;
-      select.dispatchEvent(new Event('change', { bubbles: true }));
-      return true;
-    })()`);
-    report.wave.userPermission = { userPicked };
-    if (userPicked) {
-      await waitFor(
-        page,
-        `(() => {
-          const select = document.querySelector('#userperm-allow');
-          return select instanceof HTMLSelectElement
-            && [...select.options].some((node) => node.value === 'Country');
-        })()`,
-        "user permission rules",
-        15_000,
-      ).catch(() => {});
-      await sleep(300);
-      const allowPicked = await evaluate(page, `(() => {
-        const select = document.querySelector('#userperm-allow');
-        if (!(select instanceof HTMLSelectElement)) return false;
-        const option = [...select.options].find((node) => node.value === 'Country');
-        if (!option) return false;
-        select.value = option.value;
-        select.dispatchEvent(new Event('change', { bubbles: true }));
-        return true;
+    // User Permissions now live in their own DocType. The settings page only
+    // links to the list/form; the probe creates a rule through the resource
+    // API, verifies the list and form, then deletes it.
+    let permissionName = '';
+    try {
+      await navigate(page, `${SOLID}/settings/permissions`);
+      await waitFor(page, `document.body.innerText.includes('Open User Permission')`, "permissions link", 30_000);
+      report.wave.userPermission = await evaluate(page, `(() => ({
+        link: [...document.querySelectorAll('a')].some((node) => (node.textContent ?? '').includes('Open User Permission')),
+        legacyCard: document.querySelector('#userperm-user') !== null,
+      }))()`);
+      const permissionCreated = await evaluate(page, `(async () => {
+        const session = await fetch('/api/auth/session', { headers: { Accept: 'application/json' } });
+        const token = session.headers.get('x-csrf-token');
+        const me = await session.json();
+        const response = await fetch('/api/resource/User%20Permission', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-csrf-token': token },
+          body: JSON.stringify({ user: me.id, allow: 'Country', for_value: 'E2E country' }),
+        });
+        return { status: response.status, text: await response.text() };
       })()`);
-      if (allowPicked) {
-        await setInput(page, '#userperm-value', 'E2E country');
-        await sleep(300);
-        report.wave.userPermission.form = await evaluate(page, `(() => {
-          const select = document.querySelector('#userperm-user');
-          const allow = document.querySelector('#userperm-allow');
-          const button = [...document.querySelectorAll('button')]
-            .find((node) => (node.textContent ?? '').trim() === 'Add permission');
-          return {
-            user: select instanceof HTMLSelectElement ? select.value : null,
-            allow: allow instanceof HTMLSelectElement ? allow.value : null,
-            allowOptions: allow instanceof HTMLSelectElement ? allow.options.length : 0,
-            value: document.querySelector('#userperm-value')?.value ?? null,
-            button: button !== undefined,
-            disabled: button instanceof HTMLButtonElement ? button.disabled : null,
-          };
-        })()`);
-        const addRect = await evaluate(page, `(() => {
-          const button = [...document.querySelectorAll('button')]
-            .find((node) => (node.textContent ?? '').trim() === 'Add permission' && !node.disabled);
-          if (!(button instanceof HTMLElement)) return null;
-          button.scrollIntoView({ block: 'center' });
-          const rect = button.getBoundingClientRect();
-          return { x: Math.round(rect.x + rect.width / 2), y: Math.round(rect.y + rect.height / 2) };
-        })()`);
-        if (addRect !== null) {
-          // A real pointer click: the settings card sits below the fold and a
-          // programmatic click has raced the Solid handler in this screen.
-          await send("Input.dispatchMouseEvent", {
-            type: "mousePressed", x: addRect.x, y: addRect.y, button: "left", buttons: 1, clickCount: 1,
-          }, page);
-          await send("Input.dispatchMouseEvent", {
-            type: "mouseReleased", x: addRect.x, y: addRect.y, button: "left", buttons: 0, clickCount: 1,
-          }, page);
-        }
-        const added = await waitFor(
+      if (permissionCreated.status >= 200 && permissionCreated.status < 300) {
+        permissionName = JSON.parse(permissionCreated.text).name;
+        await navigate(page, `${SOLID}/desk/Users/User Permission`);
+        await waitFor(page, "!!document.querySelector('.ferris-table')", "user permission list", 30_000);
+        const listed = await waitFor(
           page,
-          `document.body.innerText.includes('User permission saved')
-            || [...document.querySelectorAll('td')].some((node) => (node.textContent ?? '').trim() === 'E2E country')`,
-          "user permission saved",
+          `document.body.innerText.includes('E2E country')`,
+          "user permission row",
           15_000,
         ).then(() => true).catch(() => false);
-        report.wave.userPermission.added = added;
-        report.wave.userPermission.alerts = await evaluate(page, `[...document.querySelectorAll('[role=alert], [role=status]')]
-          .map((node) => (node.textContent ?? '').trim())
-          .filter((text) => text !== '')
-          .slice(0, 8)`);
-        report.wave.userPermission.text = await evaluate(page, `document.body.innerText.replace(/\\s+/g, ' ').trim().slice(0, 400)`);
-        await evaluate(page, `document.querySelector('#userperm-user')?.scrollIntoView({ block: 'center' })`);
-        await sleep(500);
+        report.wave.userPermission.listed = listed;
         report.screenshots.solidUserPermissions = await screenshot(page, "solid-user-permissions");
-        if (added) {
-          const removing = await evaluate(page, `(() => {
-            const button = [...document.querySelectorAll('button')]
-              .find((node) => (node.getAttribute('aria-label') ?? '').startsWith('Remove the Country permission'));
-            if (!button) return false;
-            button.click();
-            return true;
-          })()`);
-          if (removing) {
-            report.wave.userPermission.removed = await waitFor(
-              page,
-              `document.body.innerText.includes('User permission removed')`,
-              "user permission removed",
-              12_000,
-            ).then(() => true).catch(() => false);
-          }
-        }
+        await navigate(page, `${SOLID}/desk/Users/User Permission/${encodeURIComponent(permissionName)}`);
+        await waitFor(page, "!!document.querySelector('[data-name=FormField]')", "user permission form", 30_000);
+        report.wave.userPermission.form = await evaluate(page, `(() => {
+          const text = document.body.innerText.replace(/\s+/g, ' ').trim();
+          return {
+            hasCountry: text.includes('Country'),
+            hasValue: text.includes('E2E country'),
+            hasUser: text.includes('User'),
+          };
+        })()`);
+        report.screenshots.solidUserPermissionForm = await screenshot(page, "solid-user-permission-form");
+      }
+    } catch (error) {
+      report.wave.userPermission = { ...(report.wave.userPermission ?? {}), error: String(error) };
+    } finally {
+      if (permissionName !== '') {
+        await evaluate(page, `(async () => {
+          const session = await fetch('/api/auth/session', { headers: { Accept: 'application/json' } });
+          const token = session.headers.get('x-csrf-token');
+          await fetch('/api/resource/User%20Permission/' + encodeURIComponent(${JSON.stringify(permissionName)}), {
+            method: 'DELETE',
+            headers: { 'x-csrf-token': token },
+          });
+        })()`).catch(() => {});
       }
     }
   } catch (error) {
@@ -1541,8 +1557,10 @@ try {
       await pressEscape();
     }
 
-    // The form's DocPicker: the tags control opens a real combobox list.
-    await navigate(page, `${SOLID}/desk/${MODULE}/${DOCTYPE}/new`);
+    // The form's DocPicker: a Link field (User.role_profile) opens a real
+    // combobox list. Tags now live only in the sidebar, so they cannot host
+    // this probe.
+    await navigate(page, `${SOLID}/desk/${MODULE}/User/new`);
     await waitFor(page, "!!document.querySelector('[data-name=DocPicker]')", "form picker", 30_000);
     const pickerOpened = await evaluate(page, `(() => {
       const trigger = document.querySelector('[data-name=DocPicker] button[aria-label]');

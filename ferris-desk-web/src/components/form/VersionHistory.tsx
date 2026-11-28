@@ -42,6 +42,8 @@ import { UserName } from "./UserName";
 
 export interface VersionHistoryProps {
   view: FormView;
+  /** The History tabs supply the heading; the embedded panel omits it. */
+  showHeading?: boolean;
 }
 
 const TYPE_LABELS: Record<VersionChangeType, { key: string; fallback: string; icon: string }> = {
@@ -98,6 +100,13 @@ export function VersionHistory(props: VersionHistoryProps) {
   const stored = () =>
     !props.view.is_new && props.view.name !== "" && props.view.doctype !== "";
 
+  // A login updates `last_login`/`login_count` through the auth path; older
+  // rows may still carry such telemetry. A version with no visible field is
+  // not an edit and is hidden instead of showing an empty "Updated" entry.
+  const hasVisibleChanges = (entry: VersionEntry): boolean =>
+    entry.changes.length > 0 ||
+    (entry.changeType !== "Update" && entry.changeType !== "Restore");
+
   const load = async (keep: number | null = null) => {
     const mine = ++generation;
     if (!stored()) {
@@ -134,8 +143,9 @@ export function VersionHistory(props: VersionHistoryProps) {
     setError(null);
     setLoading(false);
     const wanted = keep ?? selected();
-    const exists = loaded.versions.some((entry) => entry.version === wanted);
-    setSelected(exists ? wanted : (loaded.versions[0]?.version ?? null));
+    const visible = loaded.versions.filter(hasVisibleChanges);
+    const exists = visible.some((entry) => entry.version === wanted);
+    setSelected(exists ? wanted : (visible[0]?.version ?? null));
   };
 
   createEffect(
@@ -149,7 +159,7 @@ export function VersionHistory(props: VersionHistoryProps) {
     },
   );
 
-  const historyEntries = () => history()?.versions ?? [];
+  const historyEntries = () => (history()?.versions ?? []).filter(hasVisibleChanges);
 
   const selectedEntry = () =>
     historyEntries().find((entry) => entry.version === selected()) ?? null;
@@ -204,248 +214,180 @@ export function VersionHistory(props: VersionHistoryProps) {
 
   return (
     <section class="flex flex-col gap-3" data-name="VersionHistory">
-      <div class="flex items-baseline justify-between gap-2">
-        <h3 class="flex items-center gap-2 text-sm font-semibold">
-          <FormIcon name="history" class="size-4 text-muted-foreground" />
-          {tOr("views.versions.title", "Version history")}
-        </h3>
-        <Show when={historyEntries().length > 0}>
-          <span class="text-xs text-muted-foreground">
-            {tOr("views.versions.count", "{count} versions", [
-              ["count", String(historyEntries().length)],
-            ])}
-          </span>
-        </Show>
-      </div>
-
-      <Show when={error()}>
-        {(message) => (
-          <div
-            class="flex flex-col items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
-            role="alert"
-          >
-            <span class="min-w-0 break-words">{message()}</span>
-            <Button variant="outline" size="sm" disabled={loading()} onClick={() => void load()}>
-              {t("views.common.retry")}
-            </Button>
-          </div>
-        )}
-      </Show>
-
-      <Show when={notice()}>
-        {(message) => (
-          <div
-            class="flex flex-col items-start gap-2 rounded-lg border border-success/40 bg-success/10 px-3 py-2 text-sm text-success"
-            role="status"
-          >
-            <span class="min-w-0 break-words">{message()}</span>
-            <p class="text-xs text-muted-foreground">
-              {tOr(
-                "views.versions.reload_hint",
-                "The form still shows the previous values. Reload the document to see the restored ones.",
-              )}
-            </p>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                if (typeof window !== "undefined") {
-                  window.location.reload();
-                }
-              }}
-            >
-              {tOr("views.versions.reload", "Reload document")}
-            </Button>
-          </div>
-        )}
-      </Show>
-
-      <Show when={loading()}>
-        <p class="flex items-center gap-2 text-xs text-muted-foreground" role="status">
-          <span
-            class="size-3.5 animate-spin rounded-full border-2 border-muted-foreground/30 border-t-muted-foreground motion-reduce:animate-none"
-            aria-hidden="true"
-          />
-          {t("common.loading")}
-        </p>
-      </Show>
-
-      <Show when={!loading() && error() === null && historyEntries().length === 0}>
-        <p class="rounded-lg border border-dashed px-3 py-4 text-center text-xs text-muted-foreground">
-          {tOr("views.versions.empty", "No versions recorded yet.")}
-        </p>
-      </Show>
-
-      <Show when={!loading() && history() !== null && !history()!.canWrite}>
-        <p
-          class="rounded-lg border bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
-          role="note"
-          data-reason={history()!.writeBlocked ?? undefined}
-        >
-          {tOr(
-            "views.versions.read_only",
-            "You cannot edit this document, so versions cannot be restored.",
-          )}
-        </p>
+      <Show when={props.showHeading !== false}>
+        <div class="flex items-baseline justify-between gap-2">
+          <h3 class="flex items-center gap-2 text-sm font-semibold">
+            <FormIcon name="history" class="size-4 text-muted-foreground" />
+            {tOr("views.versions.title", "Version history")}
+          </h3>
+          <Show when={historyEntries().length > 0}>
+            <span class="text-xs text-muted-foreground">
+              {tOr("views.versions.count", "{count} versions", [
+                ["count", String(historyEntries().length)],
+              ])}
+            </span>
+          </Show>
+        </div>
       </Show>
 
       <Show when={historyEntries().length > 0}>
-        <div class="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
-          {/* ---- Timeline ---- */}
-          <ol
-            class="flex flex-col gap-1.5 border-s border-border ps-3"
-            aria-label={tOr("views.versions.title", "Version history")}
-          >
-            <For each={historyEntries()}>
-              {(entry) => {
-                const current = () => entry.version === selected();
-                return (
-                  <li>
-                    <button
-                      type="button"
-                      class={`flex w-full flex-col gap-0.5 rounded-md border px-2.5 py-1.5 text-left transition-colors focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none ${
-                        current()
-                          ? "border-ring bg-muted"
-                          : "border-transparent hover:bg-muted/50"
-                      }`}
-                      aria-pressed={ariaBool(current())}
-                      onClick={() => setSelected(entry.version)}
-                    >
-                      <span class="flex w-full items-baseline gap-2">
-                        <span class="text-sm font-medium">{versionLabel(entry.version)}</span>
-                        <span class="ms-auto text-xs whitespace-nowrap text-muted-foreground">
+        <ol class="flex flex-col gap-2" aria-label={tOr("views.versions.title", "Version history")}>
+          <For each={historyEntries()}>
+            {(entry) => {
+              const open = () => entry.version === selected();
+              const panelId = `version-panel-${entry.version}`;
+              return (
+                <li
+                  class={[
+                    "overflow-hidden rounded-xl border bg-card transition-colors",
+                    open() ? "border-ring/60 shadow-xs" : "border-border",
+                  ]}
+                >
+                  <button
+                    type="button"
+                    class="flex w-full items-start gap-3 px-3 py-2.5 text-left transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+                    aria-expanded={ariaBool(open())}
+                    aria-controls={panelId}
+                    onClick={() => setSelected(open() ? null : entry.version)}
+                  >
+                    <span class="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground">
+                      <FormIcon name={typeIcon(entry.changeType)} class="size-4" />
+                    </span>
+                    <span class="min-w-0 flex-1">
+                      <span class="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                        <span class="text-sm font-semibold">{versionLabel(entry.version)}</span>
+                        <span class="rounded-full bg-muted px-2 py-0.5 text-[0.6875rem] font-medium text-muted-foreground">
+                          {typeLabel(entry.changeType)}
+                        </span>
+                        <time
+                          class="ms-auto text-xs whitespace-nowrap text-muted-foreground"
+                          datetime={entry.changedAt}
+                          title={entry.changedAt}
+                        >
+                          {whenText(entry.changedAt)}
+                        </time>
+                      </span>
+                      <span class="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                        <Show
+                          when={entry.changedBy.trim() !== ""}
+                          fallback={<span>{tOr("views.versions.unknown_actor", "Unknown user")}</span>}
+                        >
+                          <UserName id={entry.changedBy} class="font-medium text-foreground" />
+                        </Show>
+                        <Show when={entry.changes.length > 0}>
+                          <span aria-hidden="true">·</span>
+                          <span>
+                            {tOr("views.versions.changed_fields", "{count} fields changed", [
+                              ["count", String(entry.changes.length)],
+                            ])}
+                          </span>
+                        </Show>
+                        <Show when={entry.comment !== null && entry.comment.trim() !== ""}>
+                          <span aria-hidden="true">·</span>
+                          <span class="truncate">{entry.comment}</span>
+                        </Show>
+                      </span>
+                    </span>
+                    <FormIcon
+                      name={open() ? "chevron-up" : "chevron-down"}
+                      class="mt-1 size-4 shrink-0 text-muted-foreground"
+                    />
+                  </button>
+
+                  <Show when={open()}>
+                    <div id={panelId} class="border-t border-border/70 bg-muted/20 px-3 py-3">
+                      <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+                        <p class="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                          <span>{tOr("views.versions.edited_by", "Edited by")}</span>
+                          <Show
+                            when={entry.changedBy.trim() !== ""}
+                            fallback={<span class="font-medium text-foreground">{tOr("views.versions.unknown_actor", "Unknown user")}</span>}
+                          >
+                            <UserName id={entry.changedBy} class="font-medium text-foreground" />
+                          </Show>
+                          <span aria-hidden="true">·</span>
                           <time datetime={entry.changedAt} title={entry.changedAt}>
                             {whenText(entry.changedAt)}
                           </time>
-                        </span>
-                      </span>
-                      <span class="flex flex-wrap items-baseline gap-x-1.5 text-xs text-muted-foreground">
-                        <span class="inline-flex items-center gap-1">
-                          <FormIcon name={typeIcon(entry.changeType)} class="size-3" />
-                          {typeLabel(entry.changeType)}
-                        </span>
-                        <Show when={entry.changedBy.trim() !== ""}>
                           <span aria-hidden="true">·</span>
-                          <UserName id={entry.changedBy} class="text-xs font-medium text-foreground" />
+                          <span>{typeLabel(entry.changeType)}</span>
+                        </p>
+                        <Show when={canRestore()}>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={restoring()}
+                            onClick={() => openConfirm(entry)}
+                          >
+                            <FormIcon name="rotate" class="size-3.5" />
+                            {tOr("views.versions.restore", "Restore")}
+                          </Button>
                         </Show>
-                      </span>
+                      </div>
+
                       <Show when={entry.comment !== null && entry.comment.trim() !== ""}>
-                        <span class="text-xs break-words text-muted-foreground">
+                        <p class="mb-3 rounded-lg border bg-background px-3 py-2 text-xs text-muted-foreground">
                           {entry.comment}
-                        </span>
+                        </p>
                       </Show>
-                    </button>
-                  </li>
-                );
-              }}
-            </For>
-          </ol>
 
-          {/* ---- Selected version ---- */}
-          <div class="flex min-w-0 flex-col gap-3">
-            <Show
-              when={selectedEntry()}
-              fallback={
-                <p class="rounded-lg border border-dashed px-3 py-4 text-center text-xs text-muted-foreground">
-                  {tOr(
-                    "views.versions.select_hint",
-                    "Select a version to see what changed.",
-                  )}
-                </p>
-              }
-            >
-              {(entry) => (
-                <>
-                  <div class="flex flex-wrap items-center justify-between gap-2">
-                    <div class="flex min-w-0 flex-col">
-                      <span class="text-sm font-medium">{versionLabel(entry().version)}</span>
-                      <span class="text-xs text-muted-foreground">
-                        {typeLabel(entry().changeType)} ·{" "}
-                        <time datetime={entry().changedAt} title={entry().changedAt}>
-                          {whenText(entry().changedAt)}
-                        </time>
-                      </span>
-                    </div>
-                    <Show when={canRestore()}>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={restoring()}
-                        onClick={() => openConfirm(entry())}
+                      <Show
+                        when={entry.changes.length > 0}
+                        fallback={
+                          <p class="rounded-lg border border-dashed px-3 py-4 text-center text-xs text-muted-foreground">
+                            {tOr("views.versions.no_changes", "No visible field changes.")}
+                          </p>
+                        }
                       >
-                        <FormIcon name="rotate" class="size-3.5" />
-                        {tOr("views.versions.restore", "Restore")}
-                      </Button>
-                    </Show>
-                  </div>
-
-                  <Show
-                    when={entry().changes.length > 0}
-                    fallback={
-                      <p class="rounded-lg border border-dashed px-3 py-4 text-center text-xs text-muted-foreground">
-                        {tOr("views.versions.no_changes", "No visible field changes.")}
-                      </p>
-                    }
-                  >
-                    <div class="min-w-0 overflow-x-auto rounded-xl border bg-card">
-                      <table class="w-full min-w-[420px] border-collapse text-sm">
-                        <caption class="sr-only">
-                          {tOr(
-                            "views.versions.diff_caption",
-                            "Field changes in {version}",
-                            [["version", versionLabel(entry().version)]],
-                          )}
-                        </caption>
-                        <thead>
-                          <tr>
-                            <th
-                              scope="col"
-                              class="border-b border-border px-3 py-2 text-start text-xs font-semibold text-muted-foreground"
-                            >
-                              {tOr("views.versions.field", "Field")}
-                            </th>
-                            <th
-                              scope="col"
-                              class="border-b border-border px-3 py-2 text-start text-xs font-semibold text-muted-foreground"
-                            >
-                              {tOr("views.versions.before", "Before")}
-                            </th>
-                            <th
-                              scope="col"
-                              class="border-b border-border px-3 py-2 text-start text-xs font-semibold text-muted-foreground"
-                            >
-                              {tOr("views.versions.after", "After")}
-                            </th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          <For each={entry().changes}>
-                            {(change) => (
-                              <tr class="border-b border-border/60 last:border-b-0">
-                                <th
-                                  scope="row"
-                                  class="px-3 py-2 align-top text-start font-mono text-xs font-medium"
-                                >
-                                  {change.field}
+                        <div class="min-w-0 overflow-x-auto rounded-lg border bg-card">
+                          <table class="w-full min-w-[420px] border-collapse text-sm">
+                            <caption class="sr-only">
+                              {tOr(
+                                "views.versions.diff_caption",
+                                "Field changes in {version}",
+                                [["version", versionLabel(entry.version)]],
+                              )}
+                            </caption>
+                            <thead>
+                              <tr>
+                                <th scope="col" class="border-b border-border px-3 py-2 text-start text-xs font-semibold text-muted-foreground">
+                                  {tOr("views.versions.field", "Field")}
                                 </th>
-                                <td class="px-3 py-2 align-top break-words text-muted-foreground">
-                                  <DiffValue value={change.old} />
-                                </td>
-                                <td class="px-3 py-2 align-top break-words">
-                                  <DiffValue value={change.new} />
-                                </td>
+                                <th scope="col" class="border-b border-border px-3 py-2 text-start text-xs font-semibold text-muted-foreground">
+                                  {tOr("views.versions.before", "Before")}
+                                </th>
+                                <th scope="col" class="border-b border-border px-3 py-2 text-start text-xs font-semibold text-muted-foreground">
+                                  {tOr("views.versions.after", "After")}
+                                </th>
                               </tr>
-                            )}
-                          </For>
-                        </tbody>
-                      </table>
+                            </thead>
+                            <tbody>
+                              <For each={entry.changes}>
+                                {(change) => (
+                                  <tr class="border-b border-border/60 last:border-b-0">
+                                    <th scope="row" class="px-3 py-2 align-top text-start font-mono text-xs font-medium">
+                                      {change.field}
+                                    </th>
+                                    <td class="px-3 py-2 align-top break-words text-muted-foreground">
+                                      <DiffValue value={change.old} />
+                                    </td>
+                                    <td class="px-3 py-2 align-top break-words">
+                                      <DiffValue value={change.new} />
+                                    </td>
+                                  </tr>
+                                )}
+                              </For>
+                            </tbody>
+                          </table>
+                        </div>
+                      </Show>
                     </div>
                   </Show>
-                </>
-              )}
-            </Show>
-          </div>
-        </div>
+                </li>
+              );
+            }}
+          </For>
+        </ol>
       </Show>
 
       <AppDialog

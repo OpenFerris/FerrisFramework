@@ -417,6 +417,14 @@ pub fn build_router(
                         "/api/auth/language",
                         axum::routing::put(ferris_api::set_language),
                     )
+                    // The caller's Desk preferences: a self-service read/write
+                    // of the six `User` preference columns. The write is a
+                    // partial patch and goes through the engine, so it never
+                    // touches roles, password or API keys.
+                    .route(
+                        "/api/auth/preferences",
+                        get(ferris_api::get_desk_preferences).put(ferris_api::put_desk_preferences),
+                    )
                     // API-key lifecycle: the caller's own keys only. The
                     // plaintext secret is returned once, by `POST`.
                     .route(

@@ -85,11 +85,33 @@ function workspacePrefs(value: unknown): SidebarWorkspacePrefs | null {
 }
 
 /**
- * Read a stored blob defensively.
+ * Decode a sidebar preferences value from any source.
  *
+ * The local cache and the server's `sidebar_preferences` share this parser.
  * A version this build does not know is treated as "no customization": the
  * alternative (guessing at a future shape) would silently mangle an order the
- * user can still see. Corrupt JSON has the same outcome.
+ * user can still see. A non-object has the same outcome.
+ */
+export function parseSidebarPrefsValue(value: unknown): SidebarPrefs {
+  if (!isRecord(value) || value.version !== SIDEBAR_PREFS_VERSION) {
+    return emptySidebarPrefs();
+  }
+  const source = isRecord(value.workspaces) ? value.workspaces : {};
+  const workspaces: Record<string, SidebarWorkspacePrefs> = {};
+  for (const [name, entry] of Object.entries(source)) {
+    if (name.trim() === "") {
+      continue;
+    }
+    const parsed = workspacePrefs(entry);
+    if (parsed !== null) {
+      workspaces[name] = parsed;
+    }
+  }
+  return { version: SIDEBAR_PREFS_VERSION, workspaces };
+}
+
+/**
+ * Read a stored blob defensively. Corrupt JSON is "no customization".
  */
 export function parseSidebarPrefs(raw: string | null): SidebarPrefs {
   if (raw === null || raw.trim() === "") {
@@ -101,21 +123,7 @@ export function parseSidebarPrefs(raw: string | null): SidebarPrefs {
   } catch {
     return emptySidebarPrefs();
   }
-  if (!isRecord(parsed) || parsed.version !== SIDEBAR_PREFS_VERSION) {
-    return emptySidebarPrefs();
-  }
-  const source = isRecord(parsed.workspaces) ? parsed.workspaces : {};
-  const workspaces: Record<string, SidebarWorkspacePrefs> = {};
-  for (const [name, value] of Object.entries(source)) {
-    if (name.trim() === "") {
-      continue;
-    }
-    const entry = workspacePrefs(value);
-    if (entry !== null) {
-      workspaces[name] = entry;
-    }
-  }
-  return { version: SIDEBAR_PREFS_VERSION, workspaces };
+  return parseSidebarPrefsValue(parsed);
 }
 
 /** The bytes written to storage; the shape `parseSidebarPrefs` reads. */

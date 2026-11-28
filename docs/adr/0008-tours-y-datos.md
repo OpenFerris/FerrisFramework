@@ -61,7 +61,9 @@ La misma regla se aplicó a las superficies que faltaban:
 - **Print Center** (`components/form/PrintDialog.tsx`): elige el `Print Format`
   guardado o el builtin, salida PDF/HTML, papel y orientación, y previsualiza
   con `POST /api/print/preview/{doctype}`; imprimir/descargar usa
-  `POST /api/print/{doctype}/{name}`. El cliente no renderiza plantillas.
+  `POST /api/print/{doctype}/{name}`. El cliente no renderiza plantillas. El
+  formulario de `Print Format` añade un builder que edita la plantilla y la
+  previsualiza inline antes de guardar por el endpoint de recursos.
 - **Sidebar por usuario** (`lib/sidebar-prefs.ts`): orden, ocultación y reset
   guardados en `ferris.sidebar.preferences`; la definición del workspace no se
   modifica y la capa compartida «para todos» sigue pendiente.
@@ -72,5 +74,8 @@ La misma regla se aplicó a las superficies que faltaban:
   ejecutados por el endpoint de lista; Query/Script/Custom se declaran no
   ejecutables en este Desk en lugar de simularse.
 - **Import mapping**: columnas asignadas a campos antes de importar.
+- **Historial de versiones**: el formulario muestra el diff por campo y ofrece
+  restaurar un snapshot; la restauración vuelve a entrar por `DocStore::update`
+  y crea una versión nueva, nunca reescribe el historial.
 
 El gap restante y su prioridad se mantienen en `docs/frappe-parity.md`.

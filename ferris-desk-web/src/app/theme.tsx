@@ -12,7 +12,7 @@
 
 import { on } from "@/lib/solid-compat";
 
-import { createContext, createTrackedEffect, createSignal, For, Show, useContext } from "solid-js";
+import { createContext, createTrackedEffect, createSignal, createEffect, For, Show, useContext } from "solid-js";
 import type { JSX } from "@solidjs/web";
 
 import { Button } from "@/components/ui/button";
@@ -20,10 +20,12 @@ import { AppDialog as Dialog } from "@/components/ui/dialog";
 import { Icon } from "./icons";
 import { parseThemes, type ThemeSpec } from "@/app/types";
 import { st, tOr } from "@/app/text";
+import { THEME_STORAGE_KEY } from "@/lib/desk-preferences";
 import { useSession } from "./session";
+import { usePreferences } from "./preferences";
 import { apiGet } from "@/lib/effects";
 
-export const THEME_STORAGE_KEY = "ferris.theme";
+export { THEME_STORAGE_KEY };
 const BUILTIN_THEMES: ThemeSpec[] = [
   { id: "light", label: "Light", dark: false, vars: [] },
   { id: "dark", label: "Dark", dark: true, vars: [] },
@@ -104,8 +106,22 @@ export function applyTheme(spec: ThemeSpec): void {
 
 export function ThemeProvider(props: { children?: JSX.Element }): JSX.Element {
   const session = useSession();
+  const preferences = usePreferences();
   const [themes, setThemes] = createSignal<ThemeSpec[]>(BUILTIN_THEMES);
   const [current, setCurrent] = createSignal(initialThemeId());
+
+  // The server theme wins once it lands. Before that (and offline) `current`
+  // keeps the `ferris.theme` / OS value the page already painted.
+  createEffect(
+    () => preferences.preferences().theme,
+    (id) => {
+      const next = id.trim();
+      if (next === "" || next === current()) {
+        return;
+      }
+      setCurrent(next);
+    },
+  );
 
   // Paint before the first paint (index.tsx already set the attribute; this
   // also applies the saved palette once its spec is known).
@@ -160,11 +176,9 @@ export function ThemeProvider(props: { children?: JSX.Element }): JSX.Element {
       }
       setCurrent(id);
       applyTheme(next);
-      try {
-        storage()?.setItem(THEME_STORAGE_KEY, id);
-      } catch {
-        // See the effect above.
-      }
+      // The server envelope is the canonical store; the paint effect above
+      // keeps `ferris.theme` as the instant-paint cache.
+      preferences.setTheme(id);
     },
   };
 

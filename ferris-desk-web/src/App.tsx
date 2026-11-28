@@ -34,6 +34,7 @@ import type { JSX } from "@solidjs/web";
 
 import DocumentRoute from "@/app/document-route";
 import { SessionProvider } from "@/app/session";
+import { PreferencesProvider } from "@/app/preferences";
 import { AppFrame } from "@/app/shell";
 import { ThemeProvider } from "@/app/theme";
 import { resolveDocSegment } from "@/app/routing";
@@ -64,44 +65,46 @@ const TreePage = lazy(() => import("@/pages/TreePage"));
 function Root(props: { children?: JSX.Element }) {
   return (
     <SessionProvider>
-      <ThemeProvider>
-        <UiFeedProvider>
-          <AppFrame>
-            <Errored
-              fallback={(error, reset) => (
-                <div class="m-4 flex flex-col items-start gap-3 rounded-xl border border-destructive/40 bg-destructive/5 p-5" role="alert" data-name="RouteError">
-                  <div class="flex flex-col gap-1">
-                    <h2 class="text-base font-semibold text-foreground">{st("common.error")}</h2>
-                    <p class="max-w-2xl text-sm text-muted-foreground">
-                      {String(error())}
-                    </p>
+      <PreferencesProvider>
+        <ThemeProvider>
+          <UiFeedProvider>
+            <AppFrame>
+              <Errored
+                fallback={(error, reset) => (
+                  <div class="m-4 flex flex-col items-start gap-3 rounded-xl border border-destructive/40 bg-destructive/5 p-5" role="alert" data-name="RouteError">
+                    <div class="flex flex-col gap-1">
+                      <h2 class="text-base font-semibold text-foreground">{st("common.error")}</h2>
+                      <p class="max-w-2xl text-sm text-muted-foreground">
+                        {String(error())}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      class="inline-flex h-8 items-center rounded-md border border-input px-3 text-sm font-medium transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                      onClick={() => reset()}
+                    >
+                      {st("views.common.retry")}
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    class="inline-flex h-8 items-center rounded-md border border-input px-3 text-sm font-medium transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-                    onClick={() => reset()}
-                  >
-                    {st("views.common.retry")}
-                  </button>
-                </div>
-              )}
-            >
-              <Loading
-                fallback={
-                  <div class="flex w-full flex-col gap-3 p-4" role="status" aria-live="polite">
-                    <span class="sr-only">{st("common.loading")}</span>
-                    <div class="h-8 w-48 animate-pulse rounded-md bg-foreground/10" />
-                    <div class="h-32 w-full animate-pulse rounded-xl bg-foreground/10" />
-                  </div>
-                }
+                )}
               >
-                {props.children}
-              </Loading>
-            </Errored>
-          </AppFrame>
-          <Toaster />
-        </UiFeedProvider>
-      </ThemeProvider>
+                <Loading
+                  fallback={
+                    <div class="flex w-full flex-col gap-3 p-4" role="status" aria-live="polite">
+                      <span class="sr-only">{st("common.loading")}</span>
+                      <div class="h-8 w-48 animate-pulse rounded-md bg-foreground/10" />
+                      <div class="h-32 w-full animate-pulse rounded-xl bg-foreground/10" />
+                    </div>
+                  }
+                >
+                  {props.children}
+                </Loading>
+              </Errored>
+            </AppFrame>
+            <Toaster />
+          </UiFeedProvider>
+        </ThemeProvider>
+      </PreferencesProvider>
     </SessionProvider>
   );
 }

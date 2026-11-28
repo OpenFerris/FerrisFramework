@@ -15,16 +15,13 @@ import { createMemo, createSignal, For, onSettled, Show } from "solid-js";
 
 import { tOr } from "@/app/text";
 import { useSession } from "@/app/session";
+import { usePreferences } from "@/app/preferences";
 import { useTheme } from "@/app/theme";
 import type { NotificationSettings } from "@/app/types";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import {
-  publishMobilePrefs,
-  readMobilePrefs,
-  type MobilePrefs,
-} from "@/app/mobile";
+import type { MobilePrefs } from "@/app/mobile";
 
 import {
   fetchDeskCatalogue,
@@ -54,14 +51,15 @@ export default function GeneralSection() {
 }
 
 /**
- * Per-device presentation prefs (`settings_view.rs`'s `MobileCard`): they live
- * in the browser, apply immediately and are never sent to the server.
+ * Per-device presentation prefs (`settings_view.rs`'s `MobileCard`): they apply
+ * immediately, are cached in the browser and are saved to the account once the
+ * session is signed in.
  */
 function MobileCard() {
-  const [prefs, setPrefs] = createSignal<MobilePrefs>(readMobilePrefs());
+  const preferences = usePreferences();
+  const prefs = (): MobilePrefs => preferences.preferences().mobile_preferences;
   const update = (next: MobilePrefs): void => {
-    setPrefs(next);
-    publishMobilePrefs(next);
+    preferences.setMobilePrefs(next);
   };
   return (
     <SettingsPanel

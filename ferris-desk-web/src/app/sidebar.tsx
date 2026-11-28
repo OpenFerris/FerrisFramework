@@ -31,7 +31,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { firstRoute, type Workspace } from "@/lib/modules";
 import {
   applySidebarPrefs,
-  readSidebarPrefs,
   resetSidebarWorkspace,
   sidebarGroupIds,
   withWorkspaceSidebarPrefs,
@@ -42,6 +41,7 @@ import {
 } from "@/lib/sidebar-prefs";
 
 import { Icon } from "./icons";
+import { usePreferences } from "./preferences";
 import { st } from "./text";
 import { UserMenu } from "./top-bar";
 import { ItemList } from "./sidebar-items";
@@ -71,7 +71,8 @@ export interface SidebarProps {
 }
 
 export function Sidebar(props: SidebarProps) {
-  const [prefs, setPrefs] = createSignal<SidebarPrefs>(readSidebarPrefs());
+  const preferences = usePreferences();
+  const prefs = (): SidebarPrefs => preferences.preferences().sidebar_preferences;
   const [customizeOpen, setCustomizeOpen] = createSignal(false);
   const sidebar = useSidebar();
   const active = (): Workspace | undefined => props.workspaces[props.activeIndex];
@@ -107,10 +108,11 @@ export function Sidebar(props: SidebarProps) {
   const [groups, setGroups] = createSignal<Set<string>>(seedGroups(activeName()));
 
   // A new workspace has its own overlay; reseed the open sections after the
-  // switch instead of carrying the previous workspace's keys.
+  // switch instead of carrying the previous workspace's keys. The server
+  // envelope landing is the same event: its collapse state replaces the cache.
   createEffect(
-    () => activeName(),
-    (name) => {
+    () => ({ name: activeName(), prefs: prefs() }),
+    ({ name }) => {
       setGroups(seedGroups(name));
     },
   );
@@ -126,7 +128,8 @@ export function Sidebar(props: SidebarProps) {
       return;
     }
     const next = withWorkspaceSidebarPrefs(prefs(), name, entry);
-    setPrefs(next);
+    preferences.setSidebarPrefs(next);
+    // Keep the instant-paint cache even if the provider's write is queued.
     writeSidebarPrefs(next);
   };
 
@@ -159,7 +162,7 @@ export function Sidebar(props: SidebarProps) {
       return;
     }
     const next = resetSidebarWorkspace(prefs(), name);
-    setPrefs(next);
+    preferences.setSidebarPrefs(next);
     writeSidebarPrefs(next);
     setGroups(new Set<string>());
   };

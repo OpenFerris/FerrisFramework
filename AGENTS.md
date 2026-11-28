@@ -280,6 +280,13 @@ the API routes inside the shared layers.
 Rules for the product UI (`ferris-desk-web`), on **SolidJS 2** (`solid-js`
 2.0, `@solidjs/web`, `@solidjs/router` 2, `@solidjs/vite-plugin`):
 
+- **DocType-first settings** (ADR 0009). Durable user or install data belongs
+  in a DocType field and is edited by that DocType's generic form/list; a
+  dedicated page is justified only by an operation the form cannot do (print
+  preview, permission matrix, script runner). User preferences live on `User`
+  (`theme`, `sidebar_preferences`, `mobile_preferences`, …) and are served by
+  `GET/PUT /api/auth/preferences`; `localStorage` is only an instant-paint
+  cache. Do not add a second editor or a second storage key for the same data.
 - **New effects use the split form** `createEffect(compute, apply)`. The
   `createTrackedEffect` calls left by the 1.x migration are a documented bridge
   (ADR 0004); do not add new ones.

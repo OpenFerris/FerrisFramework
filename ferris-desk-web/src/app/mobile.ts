@@ -37,6 +37,34 @@ function storage(): Storage | null {
 }
 
 /**
+ * Decode a preferences object from any source.
+ *
+ * The local cache and the server's `mobile_preferences` share this parser: a
+ * missing or malformed field is simply its default, so an older build and a
+ * fresh account both produce a usable object.
+ */
+export function parseMobilePrefsValue(value: unknown): MobilePrefs {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return { ...DEFAULT_MOBILE_PREFS };
+  }
+  const record = value as Partial<Record<keyof MobilePrefs, unknown>>;
+  return {
+    bottom_nav:
+      typeof record.bottom_nav === "boolean"
+        ? record.bottom_nav
+        : DEFAULT_MOBILE_PREFS.bottom_nav,
+    sidebar_drawer:
+      typeof record.sidebar_drawer === "boolean"
+        ? record.sidebar_drawer
+        : DEFAULT_MOBILE_PREFS.sidebar_drawer,
+    form_sidebar:
+      typeof record.form_sidebar === "boolean"
+        ? record.form_sidebar
+        : DEFAULT_MOBILE_PREFS.form_sidebar,
+  };
+}
+
+/**
  * The stored preferences, or the defaults. A corrupt entry is removed so the
  * next save starts from a clean slate instead of failing forever.
  */
@@ -65,13 +93,7 @@ export function readMobilePrefs(): MobilePrefs {
     removePrefs(store);
     return { ...DEFAULT_MOBILE_PREFS };
   }
-  const value = parsed as Partial<Record<keyof MobilePrefs, unknown>>;
-  return {
-    bottom_nav: typeof value.bottom_nav === "boolean" ? value.bottom_nav : true,
-    sidebar_drawer:
-      typeof value.sidebar_drawer === "boolean" ? value.sidebar_drawer : true,
-    form_sidebar: typeof value.form_sidebar === "boolean" ? value.form_sidebar : false,
-  };
+  return parseMobilePrefsValue(parsed);
 }
 
 /** Persist preferences, skipping the write when storage already matches. */

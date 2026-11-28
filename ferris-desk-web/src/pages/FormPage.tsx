@@ -1031,7 +1031,13 @@ export default function FormPage() {
   );
 
   const projected = createMemo<ProjectedSection[]>(() =>
-    projectSections(sections(), view()?.fields ?? [], isVisible),
+    projectSections(
+      sections(),
+      view()?.fields ?? [],
+      // Tags live in the sidebar panel, which owns the same field. Rendering a
+      // second editor in the body duplicated the control and split attention.
+      (field) => isVisible(field) && field.fieldname !== "tags",
+    ),
   );
 
   const tagsValue = () =>

@@ -17,9 +17,10 @@ una parte, pero falta el flujo completo. «No» es un gap declarado.
 | Naming series, `autoname`, `name` manual | Implementado | motor de naming |
 | Metadatos, vistas por DocType, `title_field`, índices | Implementado | `/api/doctype/meta` |
 | Permisos por rol, DocPerm, permlevel, shares | Implementado | `ferris-auth` + engine |
-| User Permissions (narrowing por link) | Implementado | motor aplica reglas; editor admin en Ajustes → Permisos (`/api/authz/user-permissions`) |
+| User Permissions (narrowing por link) | Implementado | motor aplica reglas; alta/edición en el DocType `User Permission` |
 | Auditoría de documentos / Version | Parcial | timeline de actividad; falta diff visual de versiones |
 | Traducciones de metadatos y UI | Implementado | catálogos en/es + `/api/i18n` |
+| Preferencias de usuario (tema, sidebar, móvil) | Implementado | campos del DocType `User` + `GET/PUT /api/auth/preferences`; `localStorage` solo cachea |
 | REST de recursos, list, single, method | Implementado | `/api/resource`, `/api/single`, `/api/method` |
 | Realtime, jobs y scheduler | Implementado | `ferris-realtime`, `ferris-jobs`, `ferris-scheduler` |
 | Email transaccional y plantillas | Parcial | vertical `ferris-email`; falta inbox/gestión en el Desk |
@@ -53,7 +54,7 @@ una parte, pero falta el flujo completo. «No» es un gap declarado.
 | Dashboard con widgets y edición de layout | Implementado | dashboards de app, host widgets y grid |
 | Dashboard Chart / Number Card / Quick List como catálogo | Parcial | DocTypes y widgets host; falta builder visual dedicado |
 | Print Center (formato, salida, papel, preview) | Implementado | diálogo del formulario sobre `/api/print/formats`, `/api/print/preview` y `/api/print/{doctype}/{name}` |
-| Print Format Builder / editor visual | **Parcial** | backend Typst/Jinja y formatos guardados; falta builder visual |
+| Print Format Builder / editor visual | Implementado | diálogo del formulario de `Print Format` con preview inline del servidor y guardado por `PUT /api/resource/Print Format/{name}`; falta letterhead |
 | Impresión HTML/PDF, paper, orientación, watermark | Implementado | `ferris-print` |
 | Letterhead y print styles | Parcial | estilos de impresión; falta catálogo completo |
 
@@ -68,7 +69,7 @@ una parte, pero falta el flujo completo. «No» es un gap declarado.
 | Attachments, gallery, files | Implementado | subida, descarga, borrado |
 | Comments, replies, likes, assignments, shares, tags | Implementado | panel de engagement |
 | Activity timeline | Implementado | `FormEngagement` |
-| Document versions / restaurar versión | Parcial | auditoría; falta UI de diff/restore |
+| Document versions / restaurar versión | Implementado | historial con diff por campo y restauración mediada por el motor (`/api/resource/{doctype}/{name}/versions`) |
 | Form Tour conditions (`next_condition`) | Parcial | contrato leído; no se evalúa JS arbitrario por CSP |
 | Import column mapping wizard | Implementado | asignación columna → campo, ignorar columnas y mapping inicial por fieldname/etiqueta |
 
@@ -79,7 +80,7 @@ una parte, pero falta el flujo completo. «No» es un gap declarado.
 | Usuarios, roles, Role Profile, invitaciones, MFA | Implementado | Core + Ajustes |
 | Sesiones, contraseña, API keys | Implementado | Ajustes → Seguridad |
 | Role Permissions / Custom Permissions | Implementado | Ajustes → Permisos |
-| User Permission editor | Implementado | backend de reglas (`list/create/delete`, refresco de snapshot) y pantalla admin |
+| User Permission editor | Implementado | el DocType `User Permission` es la superficie: lista y form genéricos; Ajustes → Permisos enlaza a ellos |
 | Constructor de DocTypes, campos, módulos, borrado seguro | Implementado | Ajustes → DocTypes |
 | Customize Form, Custom Field, Property Setter | Implementado | layout editor + APIs |
 | Workspace / Sidebar editor compartido | No | usuario sí (en esta ola); capa “para todos” pendiente |
@@ -92,11 +93,11 @@ una parte, pero falta el flujo completo. «No» es un gap declarado.
 1. Workspace pages + Manage Workspaces + capa compartida de Sidebar.
 2. Query/Script runner seguro (o declarar explícitamente que Ferris solo
    ejecuta List Report).
-3. Print Format Builder visual y letterhead.
+3. Letterhead y catálogo de estilos de impresión.
 4. Editor/ejecución de Client Script y Server Script + consola.
 5. Inbox de email y Email Groups.
 6. Portal/Web Forms completo.
-7. Version diff/restore.
+7. Workspace pages con charts/shortcuts y capa compartida de sidebar.
 
 La regla es la misma en todos: el servidor es el único que valida y escribe;
 la UI no simula una feature que el backend no pueda ejecutar.

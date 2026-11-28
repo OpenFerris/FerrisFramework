@@ -65,6 +65,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   previa del resultado antes de importar.
 - **Matriz de paridad**: `docs/frappe-parity.md` declara lo implementado, lo
   parcial y el gap restante frente a Frappe, enlazada desde el README.
+- **Print Format Builder**: el formulario de `Print Format` abre un editor con
+  plantilla, motor, datos de ejemplo, parámetros y geometría; previsualiza el
+  borrador o el formato guardado con el renderer del servidor y guarda por el
+  mismo endpoint de recursos.
+- **Historial de versiones**: el formulario lista las versiones con actor,
+  fecha, tipo y diff por campo; restaurar aplica el snapshot mediante el motor,
+  registra una versión nueva y avisa de que el formulario debe recargarse.
+- **Preferencias en el DocType User**: tema, sidebar y layout móvil son campos
+  de `User` (`theme`, `sidebar_preferences`, `mobile_preferences`) y se leen y
+  escriben por `GET/PUT /api/auth/preferences`; el formulario de User las
+  muestra en su pestaña Preferences y `localStorage` queda como cache de
+  arranque, no como fuente de verdad.
+- **User Permissions como DocType**: Ajustes → Permisos ya no mantiene un editor
+  paralelo; enlaza a la lista y al formulario del DocType `User Permission`, que
+  usa la validación, los hooks y el refresco de reglas del motor.
+- **Un solo editor de Tags**: el campo `tags` deja de pintarse en el cuerpo del
+  formulario; el panel del sidebar sigue siendo el único control, con el mismo
+  valor y permisos.
+- **Historial y versiones fusionados**: la sección History tiene pestañas
+  Versions/Activity; cada versión se expande en el sitio y muestra el diff por
+  campo, quién la editó, la fecha, el tipo y la acción de restaurar.
+- **Telemetría fuera del historial**: `last_login`, `login_count` y cualquier
+  campo `read_only`/virtual ya no cuentan como edición ni se restauran desde un
+  snapshot; `record_login` escribe el contador con un `UPDATE` atómico, sin
+  crear una versión por inicio de sesión. Las versiones antiguas sin cambios
+  visibles se ocultan en el panel.
 
 ### Cambiado
 

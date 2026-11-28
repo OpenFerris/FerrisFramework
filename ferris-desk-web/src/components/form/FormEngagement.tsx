@@ -21,8 +21,9 @@ import { createTrackedEffect, createMemo, createSignal, For, Show } from "solid-
 
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/input";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { apiGet, apiRequest, errorText } from "@/lib/effects";
-import { t } from "@/app/text";
+import { t, tOr } from "@/app/text";
 import { relativeAge } from "@/lib/form-layout";
 import type { FormView } from "@/types/bridge";
 
@@ -117,6 +118,7 @@ export function FormEngagement(props: FormEngagementProps) {
   const [draft, setDraft] = createSignal("");
   const [replyTo, setReplyTo] = createSignal<string | null>(null);
   const [replyDraft, setReplyDraft] = createSignal("");
+  const [historyTab, setHistoryTab] = createSignal<"versions" | "activity">("versions");
 
   const base = () =>
     `/api/engagement/${encodeURIComponent(props.view.doctype)}/${encodeURIComponent(props.view.name)}`;
@@ -370,58 +372,69 @@ export function FormEngagement(props: FormEngagementProps) {
 
       <div class="h-px w-full shrink-0 bg-border" role="presentation" />
 
-      {/* ---- History ---- */}
-      <div class="flex flex-col gap-3">
-        <div class="flex items-baseline justify-between gap-2">
+      {/* One History panel: versions carry the change detail, the activity tab
+          keeps comments/likes/other events in the same place. */}
+      <Tabs
+        value={historyTab()}
+        onValueChange={(value) =>
+          setHistoryTab(value === "activity" ? "activity" : "versions")
+        }
+        class="flex flex-col gap-3"
+        data-name="HistoryPanel"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-2">
           <h3 class="flex items-center gap-2 text-sm font-semibold">
             <FormIcon name="history" class="size-4 text-muted-foreground" />
-            {t("components.form.activity.title")}
+            {t("components.form.history.title")}
           </h3>
-          <Show when={activity().length > 0}>
-            <span class="text-xs text-muted-foreground">
-              {t("components.form.history.events", [["count", String(activity().length)]])}
-            </span>
-          </Show>
+          <TabsList variant="line">
+            <TabsTrigger value="versions">
+              {tOr("views.versions.tab", "Versions")}
+            </TabsTrigger>
+            <TabsTrigger value="activity">
+              {t("components.form.activity.title")}
+            </TabsTrigger>
+          </TabsList>
         </div>
 
-        <Show when={!loading() && history().length === 0}>
-          <p class="rounded-lg border border-dashed px-3 py-4 text-center text-xs text-muted-foreground">
-            {t("components.form.history.empty")}
-          </p>
-        </Show>
+        <TabsContent value="versions">
+          <VersionHistory view={props.view} showHeading={false} />
+        </TabsContent>
 
-        <Show when={loading()}>
-          <p class="flex items-center gap-2 text-xs text-muted-foreground" role="status">
-            <span class="size-3.5 animate-spin rounded-full border-2 border-muted-foreground/30 border-t-muted-foreground motion-reduce:animate-none" aria-hidden="true" />
-            {t("common.loading")}
-          </p>
-        </Show>
+        <TabsContent value="activity">
+          <Show when={!loading() && history().length === 0}>
+            <p class="rounded-lg border border-dashed px-3 py-4 text-center text-xs text-muted-foreground">
+              {t("components.form.history.empty")}
+            </p>
+          </Show>
 
-        <ol class="flex flex-col gap-6" data-name="ActivityTimeline">
-          <For each={history()}>
-            {(group) => (
-              <li class="flex flex-col gap-3">
-                <div class="flex items-center gap-2">
-                  <h4 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-                    {group.label}
-                  </h4>
-                  <span class="h-px flex-1 bg-border" />
-                  <span class="text-xs text-muted-foreground">{group.entries.length}</span>
-                </div>
-                <ol class="relative flex flex-col gap-4 before:absolute before:inset-y-2 before:left-3 before:w-px before:bg-border">
-                  <For each={group.entries}>{(entry) => <ActivityRow entry={entry} />}</For>
-                </ol>
-              </li>
-            )}
-          </For>
-        </ol>
-      </div>
+          <Show when={loading()}>
+            <p class="flex items-center gap-2 text-xs text-muted-foreground" role="status">
+              <span class="size-3.5 animate-spin rounded-full border-2 border-muted-foreground/30 border-t-muted-foreground motion-reduce:animate-none" aria-hidden="true" />
+              {t("common.loading")}
+            </p>
+          </Show>
 
-      <div class="h-px w-full shrink-0 bg-border" role="presentation" />
-
-      {/* The write log continues the same timeline: the activity section says a
-          write happened, this one shows what changed and offers the undo. */}
-      <VersionHistory view={props.view} />
+          <ol class="flex flex-col gap-6 pt-3" data-name="ActivityTimeline">
+            <For each={history()}>
+              {(group) => (
+                <li class="flex flex-col gap-3">
+                  <div class="flex items-center gap-2">
+                    <h4 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+                      {group.label}
+                    </h4>
+                    <span class="h-px flex-1 bg-border" />
+                    <span class="text-xs text-muted-foreground">{group.entries.length}</span>
+                  </div>
+                  <ol class="relative flex flex-col gap-4 before:absolute before:inset-y-2 before:left-3 before:w-px before:bg-border">
+                    <For each={group.entries}>{(entry) => <ActivityRow entry={entry} />}</For>
+                  </ol>
+                </li>
+              )}
+            </For>
+          </ol>
+        </TabsContent>
+      </Tabs>
     </section>
   );
 }
