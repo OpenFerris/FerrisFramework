@@ -125,6 +125,8 @@ export function SearchDialog(props: SearchDialogProps) {
   const [error, setError] = createSignal<string | null>(null);
   const [active, setActive] = createSignal(0);
   let input: HTMLInputElement | undefined;
+  let panel: HTMLDivElement | undefined;
+  let opener: HTMLElement | null = null;
   let seq = 0;
 
   const labels = createMemo(() => navLabels(props.workspaces));
@@ -227,6 +229,7 @@ export function SearchDialog(props: SearchDialogProps) {
         return;
       }
       setActive(0);
+      opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       queueMicrotask(() => {
         input?.focus();
         input?.select();
@@ -237,6 +240,7 @@ export function SearchDialog(props: SearchDialogProps) {
   const close = (): void => {
     props.onClose();
     setQuery("");
+    queueMicrotask(() => opener?.focus());
   };
 
   const openRow = (row: Row): void => {
@@ -300,6 +304,42 @@ export function SearchDialog(props: SearchDialogProps) {
     }
   };
 
+  // A modal that lets Tab walk behind it is not modal. Cycle the focusable
+  // controls of the panel; the overlay has no focusables, so two stops wrap.
+  const trapFocus = (event: KeyboardEvent): void => {
+    if (event.key !== "Tab" || panel === undefined) {
+      return;
+    }
+    const focusables = [
+      ...panel.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      ),
+    ].filter((node) => node.offsetParent !== null);
+    if (focusables.length === 0) {
+      event.preventDefault();
+      return;
+    }
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last?.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first?.focus();
+    }
+  };
+
+  // Keep the active row visible when the keyboard walks a long result list.
+  createEffect(
+    () => active(),
+    () => {
+      panel?.querySelector<HTMLElement>("[data-search-active=true]")?.scrollIntoView({
+        block: "nearest",
+      });
+    },
+  );
+
   return (
     <Show when={props.open}>
       <div class="fixed inset-0 z-[100] flex items-start justify-center p-3 pt-[6vh] sm:pt-24">
@@ -310,12 +350,14 @@ export function SearchDialog(props: SearchDialogProps) {
           onClick={close}
         />
         <div
+          ref={(element) => (panel = element)}
           data-slot="search-dialog"
           role="dialog"
           aria-modal="true"
           aria-label={st("desk.search.dialog")}
           class="relative flex max-h-[85dvh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-2xl"
           onClick={(event) => event.stopPropagation()}
+          onKeyDown={trapFocus}
         >
           <div class="flex shrink-0 items-center gap-3 border-b border-border px-4 py-3">
             <Icon name="search" class="size-5 shrink-0 text-muted-foreground" />
@@ -385,6 +427,7 @@ export function SearchDialog(props: SearchDialogProps) {
                         <div
                           class={["flex items-stretch", { "bg-muted": index() === active() }]}
                           data-name="GlobalSearchRow"
+                          data-search-active={index() === active() ? "true" : "false"}
                         >
                           <button
                             type="button"

@@ -16,7 +16,7 @@ import { Show } from "solid-js";
 
 import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/input";
-import { tOr } from "@/app/text";
+import { t, tOr } from "@/app/text";
 
 export interface ReportFiltersProps {
   period: string;
@@ -24,6 +24,10 @@ export interface ReportFiltersProps {
   keyword: string;
   busy: boolean;
   submittable: boolean;
+  /** `DynMeta.allow_export`: the server's own export affordance. */
+  allowExport: boolean;
+  /** `DynMeta.allow_print`: the server's own print affordance. */
+  allowPrint: boolean;
   onPeriod: (value: string) => void;
   onStatus: (value: string) => void;
   onKeyword: (value: string) => void;
@@ -39,9 +43,15 @@ export function ReportFilters(props: ReportFiltersProps) {
       "The status split counts the filtered set without applying the table's status filter.",
     );
 
+  const exportReason = (): string | undefined =>
+    props.allowExport ? undefined : t("views.report.export_forbidden");
+  const printReason = (): string | undefined =>
+    props.allowPrint ? undefined : t("views.report.print_forbidden");
+
   return (
     <form
       class="flex flex-col gap-3 rounded-xl border bg-card p-4 text-card-foreground"
+      data-print-hide
       onSubmit={(event) => {
         event.preventDefault();
         props.onRun();
@@ -120,13 +130,42 @@ export function ReportFilters(props: ReportFiltersProps) {
         <Button type="submit" size="sm" class="sm:mt-5" disabled={props.busy}>
           {props.busy ? tOr("views.common.loading", "Loading…") : tOr("views.report.run", "Run")}
         </Button>
-        <Button type="button" size="sm" variant="outline" class="sm:mt-5" onClick={() => props.onExport()}>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          class="sm:mt-5"
+          disabled={props.busy || !props.allowExport}
+          title={exportReason()}
+          aria-describedby={
+            props.busy || exportReason() === undefined ? undefined : "report-actions-hint"
+          }
+          onClick={() => props.onExport()}
+        >
           {tOr("views.report.export", "Export")}
         </Button>
-        <Button type="button" size="sm" variant="outline" class="sm:mt-5" onClick={() => props.onPrint()}>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          class="sm:mt-5"
+          disabled={props.busy || !props.allowPrint}
+          title={printReason()}
+          aria-describedby={
+            props.busy || printReason() === undefined ? undefined : "report-actions-hint"
+          }
+          onClick={() => props.onPrint()}
+        >
           {tOr("views.report.print", "Print")}
         </Button>
       </div>
+
+      <Show when={!props.busy && (!props.allowExport || !props.allowPrint)}>
+        <p id="report-actions-hint" class="text-xs text-muted-foreground">
+          <Show when={!props.allowExport}>{t("views.report.export_forbidden")} </Show>
+          <Show when={!props.allowPrint}>{t("views.report.print_forbidden")}</Show>
+        </p>
+      </Show>
 
       <p class="text-xs text-muted-foreground">{splitNote()}</p>
     </form>

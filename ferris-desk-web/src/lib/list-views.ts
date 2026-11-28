@@ -128,7 +128,7 @@ export function viewModes(
     return [
       {
         id: "single",
-        label: "Formulario",
+        label: st("desk.breadcrumb.form"),
         href: collectionRoute("list", module, doctype),
         icon: MODE_ICONS.single,
       },

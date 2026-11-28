@@ -49,6 +49,7 @@ import { FormField } from "@/components/form/FormField";
 import { FormSidebar } from "@/components/form/FormSidebar";
 import { FormTopBar } from "@/components/form/FormTopBar";
 import { LayoutEditor } from "@/components/form/LayoutEditor";
+import { DocViewHost, useFormViewExtension } from "@/components/ext/DocViewHost";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -88,6 +89,7 @@ import { isSingle } from "@/lib/meta";
 import { translate } from "@/lib/translate";
 import { t } from "@/app/text";
 import { loadDesk, openForm, type FormArtifact, type WasmFailure } from "@/lib/wasm";
+import { invalidateMeta, loadMeta } from "@/lib/meta-cache";
 import type {
   FieldState,
   FieldValue,
@@ -108,6 +110,8 @@ export default function FormPage() {
   const documentName = () => params.name ?? "";
   const isNew = () => documentName() === "";
   const isLayout = () => documentName() === LAYOUT_SEGMENT;
+  /** The app-declared whole view for this doctype, or `null`. */
+  const viewExtension = useFormViewExtension(doctype);
   const restoreToken = (): string | null => {
     const token = search.restore;
     return typeof token === "string" && token.trim() !== "" ? token : null;
@@ -261,20 +265,18 @@ export default function FormPage() {
     if (module === null || handle === null) {
       return;
     }
-    const outcome = await apiGet(`/api/doctype/meta/${encodeURIComponent(doctype())}`);
-    if (!isOk(outcome) || !outcome.ok) {
+    invalidateMeta(doctype());
+    const body = await loadMeta(doctype());
+    if (body === null) {
       pushToast(
         "error",
-        errorText(
-          outcome,
-          t("components.form.write.error.reload_meta", [["doctype", doctype()]]),
-        ),
+        t("components.form.write.error.reload_meta", [["doctype", doctype()]]),
       );
       return;
     }
-    metaValue = outcome.body;
-    setMetaState(outcome.body);
-    setTitleField(readTitleField(outcome.body));
+    metaValue = body;
+    setMetaState(body);
+    setTitleField(readTitleField(body));
     await formCommand(
       module,
       handle,
@@ -318,19 +320,19 @@ export default function FormPage() {
     }
     setArtifact(loaded.module);
 
-    const meta = await apiGet(`/api/doctype/meta/${encodeURIComponent(type)}`);
+    const metaBody = await loadMeta(type);
     if (stale()) {
       return;
     }
-    if (!isOk(meta) || !meta.ok) {
+    if (metaBody === null) {
       setFailure(
-        errorText(meta, t("components.form.load.meta_failed", [["doctype", type]])),
+        t("components.form.load.meta_failed", [["doctype", type]]),
       );
       return;
     }
-    metaValue = meta.body;
-    setMetaState(meta.body);
-    setTitleField(readTitleField(meta.body));
+    metaValue = metaBody;
+    setMetaState(metaBody);
+    setTitleField(readTitleField(metaBody));
 
     const document = await fetchDocument();
     if (stale()) {
@@ -571,11 +573,11 @@ export default function FormPage() {
     }
     childMetaPending.add(field);
     void (async () => {
-      const outcome = await apiGet(`/api/doctype/meta/${encodeURIComponent(type)}`);
+      const body = await loadMeta(type);
       childMetaPending.delete(field);
-      if (isOk(outcome) && outcome.ok) {
-        setChildMeta((cached) => ({ ...cached, [type]: outcome.body }));
-        send({ ChildMetaLoaded: { field, meta: outcome.body as JsonValue } });
+      if (body !== null) {
+        setChildMeta((cached) => ({ ...cached, [type]: body }));
+        send({ ChildMetaLoaded: { field, meta: body as JsonValue } });
       } else {
         // Cache the failure so a broken child DocType is not requested on
         // every render.
@@ -684,6 +686,30 @@ export default function FormPage() {
   const hasStoredDocument = (): boolean => {
     const current = view();
     return current !== null && !current.is_new && current.name !== "";
+  };
+
+  /**
+   * The `form.view` declaration this document defers to, or `null`.
+   *
+   * Only a stored document may mount it: a `new` form has nothing to hand the
+   * app (`data-doc` would be `null`) and the layout route edits metadata, not
+   * a document. The declaration still needs a named doctype, which
+   * `useFormViewExtension` already enforces.
+   */
+  const customView = () => (hasStoredDocument() && !isLayout() ? viewExtension() : null);
+
+  /**
+   * Whether the 18rem column exists at all.
+   *
+   * A closed sidebar must not leave an empty track, and an unsaved document
+   * has no static card to show.
+   */
+  const columnOccupied = (): boolean => {
+    const current = view();
+    if (current === null || isLayout()) {
+      return false;
+    }
+    return sidebarOpen() && !current.is_new;
   };
 
   // Neighbours and engagement are requested by the core (`Effect::Neighbours`
@@ -1115,6 +1141,11 @@ export default function FormPage() {
                 class="flex min-w-0 flex-col lg:min-h-0 lg:flex-1"
                 onSubmit={(event) => {
                   event.preventDefault();
+                  // An app-declared view owns its own body; an inner button must
+                  // never fall through to the metadata form's Save.
+                  if (customView() !== null) {
+                    return;
+                  }
                   if (
                     current().actions.can_save &&
                     (current().docstatus === 0 || current().dirty)
@@ -1130,13 +1161,28 @@ export default function FormPage() {
                 <div
                   class={[
                     "flex min-h-0 flex-1 flex-col gap-6 lg:grid lg:grid-rows-1 lg:items-stretch",
-                    sidebarOpen()
+                    columnOccupied()
                       ? "lg:grid-cols-[minmax(0,1fr)_18rem]"
                       : "lg:grid-cols-1",
                   ]}
                 >
                   <div class="flex min-w-0 flex-col gap-6 max-lg:contents lg:col-start-1 lg:row-start-1 lg:h-full lg:min-h-0 lg:overflow-y-auto">
                     <div class="order-1 flex min-w-0 flex-col gap-6 lg:order-none">
+                      {/* An app-declared whole view owns a stored document's
+                          body; the bar and the leave guard stay on the page. */}
+                      <Show when={customView()}>
+                        {(declared) => (
+                          <DocViewHost
+                            owner={declared().owner}
+                            extension={declared().extension}
+                            doctype={current().doctype}
+                            module={moduleName()}
+                            name={current().name}
+                          />
+                        )}
+                      </Show>
+
+                      <Show when={customView() === null}>
                       <Tabs
                         id="form-tabs"
                         value={active()}
@@ -1218,12 +1264,14 @@ export default function FormPage() {
                         </Show>
                         </TabsContent>
                       </Tabs>
+                      </Show>
                     </div>
 
                     {/* Comments and activity belong to a stored document and
                         sit below the fields, full width — not in the 18rem
-                        column (`FormEngagement` in the Desk). */}
-                    <Show when={!current().is_new}>
+                        column (`FormEngagement` in the Desk). A custom view
+                        owns its own body, so the built-in thread steps aside. */}
+                    <Show when={!current().is_new && customView() === null}>
                       <div class="order-3 min-w-0 lg:order-none">
                         <FormEngagement view={current()} />
                       </div>
@@ -1232,7 +1280,7 @@ export default function FormPage() {
 
                   <div
                     class={
-                      sidebarOpen()
+                      columnOccupied()
                         ? "order-2 flex min-h-0 w-full min-w-0 flex-col gap-6 lg:col-start-2 lg:row-start-1 lg:h-full lg:overflow-y-auto"
                         : "hidden"
                     }

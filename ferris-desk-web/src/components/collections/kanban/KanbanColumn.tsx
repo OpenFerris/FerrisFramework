@@ -6,6 +6,11 @@
  * value (the list endpoint answers per query, not per column). The board shows
  * the query's total and its single "load more" control below the columns, so
  * the two numbers never pretend to be the same thing.
+ *
+ * The column is a region named by its heading (`aria-labelledby`), which is
+ * what gives each card's "current column" an announcement. The deprecated
+ * `aria-dropeffect` is gone: every move is also a button on the card, so drag
+ * is an enhancement, never the only path.
  */
 
 import { createUniqueId, For, Show } from "solid-js";
@@ -36,6 +41,12 @@ export interface KanbanColumnProps {
   /** The card whose move is in flight, and whether any move is in flight. */
   moving: string | null;
   busy: boolean;
+  /**
+   * The card being dragged. Drag is pointer-only chrome; the deprecated ARIA
+   * drag attributes are not published from it (the move buttons are the
+   * accessible path), so the column keeps the prop for the board without
+   * reading it.
+   */
   dragging: string | null;
   over: boolean;
   onMove: (name: string, target: string) => void;
@@ -86,7 +97,6 @@ export function KanbanColumn(props: KanbanColumnProps) {
     <section
       class="w-72 min-w-0 shrink-0 snap-start sm:w-full"
       aria-labelledby={headingId}
-      aria-dropeffect={props.spec.movable ? "move" : "none"}
       data-column={props.column.key}
       onDragOver={(event) => {
         if (!props.spec.movable) {
@@ -146,6 +156,7 @@ export function KanbanColumn(props: KanbanColumnProps) {
                     doctype={props.doctype}
                     name={name()}
                     title={displayValue(row[props.titleField]).trim() || name()}
+                    column={columnLabel(props.column.key)}
                     creation={displayValue(row["creation"]).slice(0, 10)}
                     details={detailsOf(row)}
                     prev={neighbour(props.column.key, moveKeys(), false)}
@@ -153,7 +164,6 @@ export function KanbanColumn(props: KanbanColumnProps) {
                     movable={props.spec.movable}
                     moving={props.moving === name()}
                     busy={props.busy}
-                    grabbed={props.dragging === name()}
                     onDragStart={props.onDragStart}
                     onDragEnd={props.onDragEnd}
                     onMove={props.onMove}

@@ -14,6 +14,8 @@
  */
 
 import { apiGet, type FetchOutcome } from "./effects";
+import { loadMeta } from "./meta-cache";
+import { readListMeta } from "./list-meta";
 import { record } from "./form-doctype";
 
 export interface PickerHit {
@@ -107,6 +109,29 @@ function path(target: string, query: string, limit: number): string {
   return `/api/resource/${encodeURIComponent(target)}?${params.toString()}`;
 }
 
+/**
+ * The field a picker shows: the caller's explicit `displayField`, else the
+ * target DocType's metadata `title_field`/search-field heuristic.
+ *
+ * The metadata read is shared through `lib/meta-cache`, so a form with five
+ * links to the same DocType pays one request. A failed read falls back to the
+ * label heuristic rather than blanking the picker.
+ */
+async function displayFieldFor(
+  target: string,
+  explicit?: string | null,
+): Promise<string | null> {
+  if (explicit !== undefined && explicit !== null && explicit !== "") {
+    return explicit;
+  }
+  const body = await loadMeta(target);
+  if (body === null) {
+    return null;
+  }
+  const titleField = readListMeta(body).titleField;
+  return titleField === "" || titleField === "name" ? null : titleField;
+}
+
 /** Search one DocType. An empty query lists the first page, like the Desk. */
 export async function searchDocuments(
   target: string,
@@ -118,11 +143,12 @@ export async function searchDocuments(
   if (doctype === "") {
     return [];
   }
+  const field = await displayFieldFor(doctype, displayField);
   const outcome: FetchOutcome = await apiGet(path(doctype, query, limit));
   if (!outcome.ok || outcome.status < 200 || outcome.status >= 300) {
     return [];
   }
-  return readPickerHits(outcome.body, displayField);
+  return readPickerHits(outcome.body, field);
 }
 
 /** Resolve one selected name's label, for a chip no search has seen yet. */
@@ -136,6 +162,7 @@ export async function loadDocumentLabel(
   if (doctype === "" || trimmed === "") {
     return null;
   }
+  const field = await displayFieldFor(doctype, displayField);
   const outcome = await apiGet(
     `/api/resource/${encodeURIComponent(doctype)}/${encodeURIComponent(trimmed)}`,
   );
@@ -143,5 +170,5 @@ export async function loadDocumentLabel(
     return null;
   }
   const doc = record(outcome.body);
-  return doc === null ? null : pickerLabel(doc, displayField);
+  return doc === null ? null : pickerLabel(doc, field);
 }

@@ -13,6 +13,10 @@
 
 export const DESK_PATH = "/desk";
 export const LOGIN_PATH = "/login";
+/** Password recovery (`/desk/reset?token=…`), outside the shell like `/login`. */
+export const PASSWORD_RESET_PATH = "/desk/reset";
+/** Email verification (`/desk/verify-email?token=…`), outside the shell too. */
+export const VERIFY_EMAIL_PATH = "/desk/verify-email";
 
 /** Third-segment keywords that name a collection view, not a document. */
 export const COLLECTION_VIEWS = [
@@ -103,19 +107,36 @@ export function isLoginPath(pathname: string): boolean {
   return path === LOGIN_PATH;
 }
 
+/**
+ * The anonymous recovery screens (`/login`, `/desk/reset`, `/desk/verify-email`).
+ *
+ * They share one rule with `/login`: they own the whole page (no rail, no top
+ * bar) and they must render while the session is `anonymous`, because a
+ * recovery link arrives precisely when there is no session. Every other Desk
+ * route still redirects to `/login?next=…` when anonymous.
+ */
+export function isPublicAuthPath(pathname: string): boolean {
+  const path = pathname.replace(/\/+$/, "");
+  return (
+    path === LOGIN_PATH ||
+    path === PASSWORD_RESET_PATH ||
+    path === VERIFY_EMAIL_PATH
+  );
+}
+
 /** `/desk` (trailing slash insignificant) draws the desk grid, not the chrome. */
 export function isDeskHome(pathname: string): boolean {
   return pathname.replace(/\/+$/, "") === DESK_PATH;
 }
 
 /**
- * Does this page render without the desk chrome? `/login` owns the whole page
- * and `/desk` is the grid itself. A declared app page can also opt out; M1 only
- * knows the two built-in routes, so this is the pair page_wants_bare_chrome
- * starts with.
+ * Does this page render without the desk chrome? `/login` and the two recovery
+ * screens own the whole page and `/desk` is the grid itself. A declared app
+ * page can also opt out; `declaredBarePath` in `lib/plugin-routes` adds the
+ * feed-driven half.
  */
 export function isBareChrome(pathname: string): boolean {
-  return isLoginPath(pathname) || isDeskHome(pathname);
+  return isPublicAuthPath(pathname) || isDeskHome(pathname);
 }
 
 const UNRESERVED = /^[A-Za-z0-9\-_.~]$/;

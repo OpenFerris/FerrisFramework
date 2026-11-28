@@ -86,17 +86,21 @@ de Frappe Desk.
 
 ## Verificación
 
-- `npm run typecheck`, `npm test` (27 archivos, 265 pruebas) y `npm run build`.
+- `npm run typecheck`, `npm test` (32 archivos, 309 pruebas) y `npm run build`.
 - `parity-audit`: 14 rutas, 631 declaraciones, 46 tokens, 23 hooks `ferris-*`.
-- `i18n-audit`: 2712 claves idénticas en en/es; 891 claves usadas presentes.
+- `i18n-audit`: 2852 claves idénticas en en/es; 1019 claves usadas presentes.
 - E2E de Chromium contra el binario que sirve `dist/`:
-  - 35 capturas; login, alta 201, CSRF 403, rail 240→64→240, diálogo,
+  - 36 capturas; login, alta 201, CSRF 403, rail 240→64→240, diálogo,
     guardado, borrado 204.
   - 9 overlays (filtros, columnas, paleta, notificaciones, espacios, cuenta,
     tema, DocPicker, Assign) abiertos y vistos.
-  - 44 iconos Lucide en la lista, 0 SVG vacíos y 0 fallbacks `Circle`.
+  - 69 iconos Lucide en la lista (20 nombres distintos), 0 SVG vacíos y
+    0 fallbacks `Circle`.
   - Movimiento normal medido: ruta 0,16 s, rail 0,16 s, fila 0,12 s;
     con `prefers-reduced-motion: reduce`: 0 s y 0 animaciones.
-  - Navegación SPA real: mismo `performance.timeOrigin` y sección
-    `User Group` montada.
+  - Navegación SPA real: mismo `performance.timeOrigin` y `Notification Log`
+    montado (ruta con espacio, `Notification%20Log`).
   - Cero errores de consola y cero excepciones de página.
+  - El banco SQLite puede devolver `database is locked` en escrituras
+    concurrentes; la UI reintenta y el E2E no registra error de consola. Es una
+    limitación del banco de pruebas, no del Desk (producción usa PostgreSQL).

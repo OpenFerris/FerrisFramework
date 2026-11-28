@@ -1,12 +1,21 @@
 # ADR 0003 — Paridad del Desk en SolidJS
 
-Estado: **en ejecución** (rama `feature/desk-core-extraction`).
+Estado: **completado** (2026-11-28); se conserva como registro del plan y de
+las medidas de la migración.
 Ámbito: `ferris-desk-web/` frente a `ferris-web/` (Leptos).
 
 > **Nota (ADR 0005).** El Desk adoptó Solid UI con el tema Vega. La paridad
 > **estructural y de comportamiento** con el Desk Leptos se mantiene y se
 > verifica; la paridad **pixel a pixel** de colores, radios y tipografía queda
 > sustituida por el tema Vega. La geometría de la lista conserva sus medidas.
+
+> **Actualización (2026-11-28).** El Desk Solid está completo. Este documento
+> conserva el plan y las medidas de la migración; el estado final vive en ADR
+> 0005 (Solid UI), ADR 0006 (Lucide y movimiento) y ADR 0007 (sin slots). En
+> particular, el punto 6 de §1 y el «M7 aplazado» de §5 quedan superados: M7 se
+> entregó con páginas de app, dashboards/widgets de código y `form.view`, **sin**
+> portar los slots. Los límites de §7 sobre sesiones, contraseña y borrado de
+> DocType también están implementados.
 
 ## 1. Qué significa «migrado igual»
 
@@ -70,6 +79,12 @@ M1 no entrega producto terminado; entrega la estructura para que M2–M7 no
 inventen una segunda navegación ni un segundo sistema visual.
 
 ## 5. M7 aplazado: el sistema de extensiones va a cambiar
+
+> **Superado (2026-11-28).** M7 se entregó con el modelo que fija ADR 0007:
+> páginas de app, dashboards/widgets de código, `form.view` y assets de app. Los
+> slots del Desk Leptos **no** se portan; el JS de la app modifica el DOM con el
+> contrato estable de ADR 0007. El texto siguiente se conserva como registro de
+> la decisión de 2026-11-25.
 
 Decisión (2026-11-25): **M7 no se construye contra el modelo actual**. La
 incorporación de un entorno JavaScript para las apps implica revisar el sistema
@@ -412,9 +427,11 @@ medido.
 El catálogo queda en **2709 claves** en `en` y `es` (207 añadidas en esta
 tanda), con 891 claves literales usadas por la UI y `i18n-audit` verde.
 
-Límites que siguen declarados: los slots de extensión/custom elements y los
-widgets de plugin (M7, aplazado); no hay endpoint de borrado/renombrado de
-DocType ni de sesiones activas/cambio de contraseña, y la UI lo dice en vez de
-inventarlo. El test `cargo test -p ferris-core --lib i18n` no se pudo ejecutar
-sin red (`wiremock`); `i18n-audit` cubre el conjunto de claves y su paridad en
-ambos idiomas.
+Límites de esta medición (2026-11-27): los slots de extensión/custom elements y
+los widgets de plugin (M7) estaban aplazados, y no existían endpoints de
+borrado de DocType, sesiones activas ni cambio de contraseña. **Ya no son
+límites:** M7 se entregó sin slots (ADR 0007) y `ferris-api` sirve
+`/api/auth/sessions`, `/api/auth/password`, las API keys, el cambio de contraseña
+y el borrado seguro de DocType, con UI en Ajustes. El test
+`cargo test -p ferris-core --lib i18n` no se pudo ejecutar sin red (`wiremock`);
+`i18n-audit` cubre el conjunto de claves y su paridad en ambos idiomas.

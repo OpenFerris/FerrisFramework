@@ -165,13 +165,6 @@ function menuGroups(
         disabled: !view.actions.can_rename || busy,
         run: () => props.onRename(),
       },
-      // The reference shows these rows inert and named: a click that does
-      // nothing would be worse than an entry that says it is unavailable.
-      {
-        label: t("components.form.menu.email_unavailable"),
-        disabled: true,
-        run: () => undefined,
-      },
       ...(props.restoreToken === null
         ? []
         : [{ label: t("components.form.menu.restore"), disabled: busy, run: () => props.onRestore() }]),
@@ -200,11 +193,6 @@ function menuGroups(
       { label: t("components.form.menu.reload"), run: () => props.onReload() },
       { label: t("components.form.menu.jump_to_field"), run: () => props.onJump() },
       { label: t("components.form.menu.linked_documents"), run: () => props.onLinks() },
-      {
-        label: t("components.form.menu.remember_unavailable"),
-        disabled: true,
-        run: () => undefined,
-      },
       ...(view.is_single
         ? []
         : [
@@ -229,11 +217,6 @@ function menuGroups(
       },
       { label: t("components.form.menu.shortcuts"), run: () => props.onShortcuts() },
       { label: t("components.form.menu.back_to_list"), run: () => void navigate(listHref) },
-      {
-        label: t("components.form.menu.docs_unavailable"),
-        disabled: true,
-        run: () => undefined,
-      },
     ],
   };
 
@@ -292,6 +275,7 @@ function formBarState(props: FormTopBarProps, navigate: Navigator): FormBarState
   const busy = view.saving || view.loading;
   return {
     status: statusOf(view),
+    doctype: view.doctype,
     saving: view.saving,
     actions: navActions(view, props),
     primary:

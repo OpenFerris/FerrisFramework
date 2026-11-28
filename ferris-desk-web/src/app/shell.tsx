@@ -37,7 +37,7 @@ import { st, tOr } from "./text";
 import {
   currentTarget,
   isBareChrome,
-  isLoginPath,
+  isPublicAuthPath,
   loginRedirect,
 } from "./routing";
 import {
@@ -75,6 +75,8 @@ import {
   saveNotificationSettings,
 } from "@/lib/notifications";
 import { pushToast } from "@/lib/effects";
+import { declaredBarePath } from "@/lib/plugin-routes";
+import { useUiFeed } from "@/lib/ui-feed";
 import ReloginDialog from "@/pages/ReloginDialog";
 
 /**
@@ -114,6 +116,7 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
   const location = useLocation();
   const navigate = useNavigate();
   const bar = useFormBar();
+  const uiFeed = useUiFeed();
   // Dashboard full screen: the board owns the viewport, so the shell removes
   // the navigation and the bar keeps only the exit action (`app/mod.rs:438`).
   const fullscreen = () => bar?.state()?.chrome?.fullscreen === true;
@@ -149,8 +152,11 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
     return () => window.removeEventListener(MOBILE_PREFS_EVENT, refresh);
   });
 
-  const loginRoute = (): boolean => isLoginPath(location.pathname);
-  const bare = (): boolean => isBareChrome(location.pathname);
+  const publicRoute = (): boolean => isPublicAuthPath(location.pathname);
+  // `declaredBarePath` is the feed-driven half: a `type: "bare"` website route
+  // owns the whole viewport, exactly like `/login` (page_wants_bare_chrome).
+  const bare = (): boolean =>
+    isBareChrome(location.pathname) || declaredBarePath(uiFeed.apps(), location.pathname);
 
   const activeIndex = createMemo(() =>
     activeWorkspaceIndex(workspaces(), location.pathname, picked()),
@@ -284,7 +290,7 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
 
   onSettled(() => {
     const onKey = (event: KeyboardEvent): void => {
-      if (loginRoute()) {
+      if (publicRoute()) {
         return;
       }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
@@ -428,7 +434,7 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
           <SidebarInset
             id="desk-main"
             tabindex="-1"
-            class={["min-h-0 overflow-hidden bg-transparent md:pb-0", { "pb-16": prefs().bottom_nav && !fullscreen() }]}
+            class={["min-h-0 overflow-hidden bg-transparent md:pb-0", { "pb-[calc(4rem+env(safe-area-inset-bottom))]": prefs().bottom_nav && !fullscreen() }]}
           >
             {/* The route content publishes the form's status/actions and the
                 bar above reads them: both must live under one provider. */}
@@ -540,9 +546,12 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
         />
 
         <ThemeDialog open={themeOpen()} onClose={() => setThemeOpen(false)} />
-
-        <ReloginDialog open={session.expired()} onClose={leaveToLogin} />
         </Show>
+
+        {/* A 401 can happen while a full-screen route owns the viewport (a
+            dashboard saving in the background), so the re-login prompt stays
+            mounted outside that gate: it is the only way back to a session. */}
+        <ReloginDialog open={session.expired()} onClose={leaveToLogin} />
       </div>
     </>
   );
@@ -556,7 +565,7 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
           <p class="text-sm text-muted-foreground">{tOr("common.loading", "Loading…")}</p>
         </div>
       </Match>
-      <Match when={loginRoute()}>{props.children}</Match>
+      <Match when={publicRoute()}>{props.children}</Match>
       <Match when={session.status() === "anonymous"}>
         <Redirect href={loginRedirect(currentTarget(location.pathname, location.search))} />
       </Match>

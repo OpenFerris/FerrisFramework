@@ -38,6 +38,7 @@ import {
   doctypePayload,
   parseDoctypeDraft,
   type DoctypeDraft,
+  type FieldTypeOption,
 } from "@/lib/settings";
 import {
   parseDocPermRows,
@@ -65,7 +66,8 @@ function requestFailed<T>(outcome: FetchOutcome, fallback: string): Outcome<T> {
   return { ok: false, message: errorText(outcome, fallback) };
 }
 
-async function getJson(path: string, fallback: string): Promise<Outcome<unknown>> {
+/** Shared by the security endpoints in `security-api.ts`. */
+export async function getJson(path: string, fallback: string): Promise<Outcome<unknown>> {
   const outcome = await apiGet(path);
   if (!isSuccess(outcome)) {
     return requestFailed(outcome, fallback);
@@ -73,7 +75,8 @@ async function getJson(path: string, fallback: string): Promise<Outcome<unknown>
   return { ok: true, value: outcome.body };
 }
 
-async function mutate(
+/** Shared by the security endpoints in `security-api.ts`. */
+export async function mutate(
   method: "POST" | "PUT" | "DELETE",
   path: string,
   body: JsonValue | null,
@@ -161,6 +164,93 @@ export async function fetchHealthStatus(): Promise<Outcome<string>> {
 /* -------------------------------------------------------------------------- */
 /* DocType builder                                                             */
 /* -------------------------------------------------------------------------- */
+
+/** `GET /api/doctype/fieldtypes` — the canonical vocabulary, once per screen. */
+export async function fetchFieldTypes(): Promise<Outcome<FieldTypeOption[]>> {
+  const result = await getJson(
+    "/api/doctype/fieldtypes",
+    t("views.settings.error.load_fieldtypes"),
+  );
+  if (!result.ok) {
+    return result;
+  }
+  const body = isRecord(result.value) ? result.value : {};
+  const entries = Array.isArray(body.fieldtypes) ? body.fieldtypes : [];
+  const fieldtypes: FieldTypeOption[] = [];
+  for (const entry of entries) {
+    if (!isRecord(entry)) {
+      continue;
+    }
+    const name = text(entry.name).trim();
+    if (name === "") {
+      continue;
+    }
+    fieldtypes.push({
+      name,
+      layout: entry.layout === true,
+      virtual: entry.virtual === true,
+    });
+  }
+  return { ok: true, value: fieldtypes };
+}
+
+/** `GET /api/doctype/modules` — the module names the builder offers. */
+export async function fetchModuleCatalogue(): Promise<Outcome<string[]>> {
+  const result = await getJson(
+    "/api/doctype/modules",
+    t("views.settings.error.load_modules"),
+  );
+  if (!result.ok) {
+    return result;
+  }
+  const body = isRecord(result.value) ? result.value : {};
+  const entries = Array.isArray(body.modules) ? body.modules : [];
+  const modules = entries
+    .filter((entry): entry is string => typeof entry === "string")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry !== "");
+  modules.sort((left, right) => left.localeCompare(right));
+  return { ok: true, value: modules };
+}
+
+export interface DocTypeDeletion {
+  /** Document rows the server dropped with the table. */
+  documents: number;
+  /** Metadata rows the server reports as removed, already humanised. */
+  cleared: string[];
+}
+
+/**
+ * `DELETE /api/doctype/{name}?force=true` — delete a **custom** DocType.
+ *
+ * The server refuses a compiled, referenced or non-empty DocType; its message
+ * is what the screen shows, verbatim. `force` is the operator's confirmation
+ * that the documents may be destroyed.
+ */
+export async function deleteDocType(
+  name: string,
+  force: boolean,
+): Promise<Outcome<DocTypeDeletion>> {
+  const path = `/api/doctype/${pathSegment(name)}${force ? "?force=true" : ""}`;
+  const result = await mutate(
+    "DELETE",
+    path,
+    null,
+    t("views.settings.error.delete_doctype", [["name", name]]),
+  );
+  if (!result.ok) {
+    return result;
+  }
+  const body = isRecord(result.value) ? result.value : {};
+  const documents =
+    typeof body.documents === "number" && Number.isFinite(body.documents)
+      ? body.documents
+      : 0;
+  const cleared = Array.isArray(body.cleared)
+    ? body.cleared.filter((entry): entry is string => typeof entry === "string")
+    : [];
+  return { ok: true, value: { documents, cleared } };
+}
 
 export interface LoadedDocType {
   /** Whether the stored row says `custom = true`; compiled ones are read-only. */
@@ -361,6 +451,12 @@ export async function saveNotificationSettings(
 /* -------------------------------------------------------------------------- */
 /* Security                                                                    */
 /* -------------------------------------------------------------------------- */
+
+/*
+ * The MFA flow and the global sign-out stay here. The account endpoints added
+ * with the Security screen (sessions, password, API keys) live in
+ * `./security-api`, which reuses `getJson`/`mutate` above.
+ */
 
 export interface MfaState {
   enabled: boolean;

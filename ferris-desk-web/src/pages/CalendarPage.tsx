@@ -63,6 +63,7 @@ import {
   type CalendarScale,
 } from "@/lib/collection-calendar";
 import { closeCollection, CALENDAR_PAGE, CALENDAR_VIEW, openCollection } from "@/lib/collection-list";
+import { useCollectionActions } from "@/lib/collection-actions";
 import {
   apiGet,
   errorText,
@@ -105,6 +106,8 @@ export default function CalendarPage() {
   const gridWindow = createMemo(() => periodWindow(cells()));
 
   const [view, setView] = createSignal<ListView | null>(null);
+  /** The raw `DynMeta` payload: the collection bar reads it, see below. */
+  const [metaRaw, setMetaRaw] = createSignal<unknown>(null);
   const [meta, setMeta] = createSignal<CalendarMeta | null>(null);
   const [missing, setMissing] = createSignal<WasmFailure | null>(null);
   const [failure, setFailure] = createSignal<string | null>(null);
@@ -122,9 +125,8 @@ export default function CalendarPage() {
     const declared = meta()?.module ?? "";
     return declared !== "" ? declared : routeModule() !== "" ? routeModule() : doctype();
   };
-  const listHref = () =>
-    `/desk/${encodeURIComponent(module())}/${encodeURIComponent(doctype())}`;
-  const newHref = () => `${listHref()}/new`;
+  const newHref = () =>
+    `/desk/${encodeURIComponent(module())}/${encodeURIComponent(doctype())}/new`;
 
   const monthLong = (month: number): string => tOr(monthKey(month), MONTH_NAMES[month - 1] ?? "");
   const monthShort = (month: number): string =>
@@ -240,6 +242,7 @@ export default function CalendarPage() {
 
     close();
     setView(null);
+    setMetaRaw(null);
     setMeta(null);
     setFailure(null);
     setMissing(null);
@@ -268,6 +271,7 @@ export default function CalendarPage() {
       return;
     }
     const read = readCalendarMeta(metaOutcome.body, dateFieldOverride());
+    setMetaRaw(metaOutcome.body);
     setMeta(read);
 
     const range = untrack(gridWindow);
@@ -374,6 +378,12 @@ export default function CalendarPage() {
     close();
   });
 
+  // The shared collection bar: switcher, reload and "New". The period, scale
+  // and DocType picker stay in the body, where the calendar owns them.
+  useCollectionActions(metaRaw, "calendar", () => {
+    void load();
+  });
+
   const pickDoctype = (value: string) => {
     if (value === "") {
       void navigate("/calendar", { replace: true });
@@ -406,19 +416,6 @@ export default function CalendarPage() {
               ? tOr("views.calendar.description_month", "Documents per day in a monthly grid.")
               : tOr("views.calendar.description_week", "Documents per day in one week.")}
           </p>
-        </div>
-        <div class="flex min-w-0 flex-wrap items-center gap-2">
-          <Show when={doctype() !== "" && meta() !== null}>
-            <Button as="a" variant="outline" href={listHref()}>
-              {tOr("desk.breadcrumb.list", "List")}
-            </Button>
-            <Button as="a" variant="outline" href={newHref()}>
-              {tOr("views.common.new", "New")}
-            </Button>
-          </Show>
-          <Button variant="outline" onClick={() => void load()}>
-            {tOr("views.common.reload", "Reload")}
-          </Button>
         </div>
       </header>
 

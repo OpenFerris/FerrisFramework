@@ -14,6 +14,7 @@ import { Icon } from "@/app/icons";
 export type ListIconName =
   | "filter"
   | "filter-x"
+  | "search"
   | "plus"
   | "x"
   | "columns"

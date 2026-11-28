@@ -29,6 +29,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/u
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { t, tOr } from "@/app/text";
+import { useCollectionActions } from "@/lib/collection-actions";
 import {
   apiGet,
   apiRequest,
@@ -117,6 +118,8 @@ export default function TreePage() {
   const routeModule = () => params.module ?? "";
 
   const [config, setConfig] = createSignal<TreeConfig | null>(null);
+  /** The raw `DynMeta` payload: the collection bar reads it, see below. */
+  const [metaRaw, setMetaRaw] = createSignal<unknown>(null);
   const [roots, setRoots] = createSignal<TreeNode[]>([]);
   const [total, setTotal] = createSignal(0);
   const [loading, setLoading] = createSignal(true);
@@ -159,6 +162,7 @@ export default function TreePage() {
     setLoading(true);
     setFailure(null);
     setConfig(null);
+    setMetaRaw(null);
     setRoots([]);
     setTotal(0);
     setSearch("");
@@ -170,6 +174,7 @@ export default function TreePage() {
         return;
       }
       const read = readTreeConfig(meta);
+      setMetaRaw(meta);
       setConfig(read);
 
       let all: JsonValue[] = [];
@@ -224,6 +229,12 @@ export default function TreePage() {
     disposed = true;
   });
 
+  // The shared collection bar: switcher, reload and "New". The search box and
+  // the hierarchy stay in the body.
+  useCollectionActions(metaRaw, "tree", () => {
+    void load();
+  });
+
   const title = () => config()?.title ?? "";
   const searching = () => search().trim() !== "";
   const visible = createMemo(() => {
@@ -268,8 +279,6 @@ export default function TreePage() {
       .join(" ");
   });
 
-  const newHref = () =>
-    `/desk/${encodeURIComponent(moduleName())}/${encodeURIComponent(doctype())}/new`;
   const settingsHref = () =>
     `/desk/${encodeURIComponent(moduleName())}/${encodeURIComponent(doctype())}/layout`;
 
@@ -303,12 +312,6 @@ export default function TreePage() {
               onInput={(event) => setSearch(event.currentTarget.value)}
             />
           </div>
-          <Button variant="outline" size="sm" disabled={loading()} onClick={() => void load()}>
-            {tOr("views.common.reload", "Reload")}
-          </Button>
-          <Button as="a" href={newHref()} size="sm">
-            {tOr("views.common.new", "New")}
-          </Button>
         </div>
       </header>
 

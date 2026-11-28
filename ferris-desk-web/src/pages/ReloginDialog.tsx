@@ -7,9 +7,10 @@
  * the route and any half-typed edit survive the round trip — the behaviour of
  * `ferris-web/src/desk/relogin.rs`.
  *
- * MFA cannot be completed here: the pending challenge is not exposed by this
- * dialog, so it says so and offers the full sign-in page instead. 429 means the
- * concurrent-session cap, not a wrong password, and is reported as such.
+ * The second factor is completed in place: the login challenge is kept as state
+ * and `POST /api/auth/mfa/verify` opens the session without leaving the page.
+ * 429 means the concurrent-session cap, not a wrong password, and is reported as
+ * such.
  */
 
 import { createTrackedEffect, createSignal, Show, createEffect } from "solid-js";
@@ -19,7 +20,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useSession } from "@/app/session";
 import { st } from "@/app/text";
-import { login } from "@/lib/session";
+import { login, verifyMfa } from "@/lib/session";
 
 export interface ReloginDialogProps {
   /** Owned by the caller so the dialog can be mounted next to the shell. */
@@ -31,6 +32,8 @@ export default function ReloginDialog(props: ReloginDialogProps) {
   const session = useSession();
   const [username, setUsername] = createSignal("");
   const [password, setPassword] = createSignal("");
+  const [challenge, setChallenge] = createSignal<string | null>(null);
+  const [code, setCode] = createSignal("");
   const [error, setError] = createSignal<string | null>(null);
   const [busy, setBusy] = createSignal(false);
 
@@ -52,6 +55,29 @@ export default function ReloginDialog(props: ReloginDialogProps) {
     if (busy()) {
       return;
     }
+    const pending = challenge();
+    if (pending !== null) {
+      const value = code().trim();
+      if (value === "") {
+        setError(st("login.error.empty_code"));
+        return;
+      }
+      setError(null);
+      setBusy(true);
+      const result = await verifyMfa(pending, value);
+      setBusy(false);
+      if ("user" in result) {
+        session.adopt(result.user);
+        setChallenge(null);
+        setCode("");
+        setPassword("");
+        setError(null);
+        return;
+      }
+      setError(result.message !== "" ? result.message : st("desk.relogin.invalid_response"));
+      return;
+    }
+
     const name = username().trim();
     const secret = password();
     if (name === "" || secret === "") {
@@ -70,7 +96,9 @@ export default function ReloginDialog(props: ReloginDialogProps) {
       return;
     }
     if (result.kind === "mfa_required") {
-      setError(st("desk.relogin.mfa_required"));
+      setChallenge(result.challenge);
+      setCode("");
+      setError(null);
       return;
     }
     if (result.status === 429) {
@@ -98,7 +126,11 @@ export default function ReloginDialog(props: ReloginDialogProps) {
             {st("nav.login")}
           </Button>
           <Button disabled={busy()} onClick={() => void submit()}>
-            {busy() ? st("desk.relogin.submitting") : st("login.submit")}
+            {busy()
+              ? st("desk.relogin.submitting")
+              : challenge() !== null
+                ? st("login.mfa_verify")
+                : st("login.submit")}
           </Button>
         </>
       }
@@ -122,16 +154,38 @@ export default function ReloginDialog(props: ReloginDialogProps) {
             onInput={(event) => setUsername(event.currentTarget.value)}
           />
         </div>
-        <div class="flex flex-col gap-1">
-          <span class="text-xs font-medium text-muted-foreground">{st("login.password")}</span>
-          <Input
-            type="password"
-            autocomplete="current-password"
-            aria-label={st("login.password")}
-            value={password()}
-            onInput={(event) => setPassword(event.currentTarget.value)}
-          />
-        </div>
+        <Show
+          when={challenge() === null}
+          fallback={
+            <div class="flex flex-col gap-1">
+              <span class="text-xs font-medium text-muted-foreground">
+                {st("login.mfa_code")}
+              </span>
+              <p class="text-xs text-muted-foreground">{st("login.mfa_hint")}</p>
+              <Input
+                type="text"
+                inputmode="numeric"
+                autocomplete="one-time-code"
+                aria-label={st("login.mfa_code")}
+                placeholder="123456"
+                autofocus
+                value={code()}
+                onInput={(event) => setCode(event.currentTarget.value)}
+              />
+            </div>
+          }
+        >
+          <div class="flex flex-col gap-1">
+            <span class="text-xs font-medium text-muted-foreground">{st("login.password")}</span>
+            <Input
+              type="password"
+              autocomplete="current-password"
+              aria-label={st("login.password")}
+              value={password()}
+              onInput={(event) => setPassword(event.currentTarget.value)}
+            />
+          </div>
+        </Show>
 
         <Show when={error() !== null}>
           <p

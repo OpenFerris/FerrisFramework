@@ -39,7 +39,10 @@ use ferris_db::Db;
 use ferris_wasm::set_realtime_broadcaster;
 #[cfg(feature = "realtime")]
 use socketioxide::layer::SocketIoLayer;
-use tower_http::{limit::RequestBodyLimitLayer, timeout::TimeoutLayer, trace::TraceLayer};
+use tower_http::{
+    compression::CompressionLayer, limit::RequestBodyLimitLayer, timeout::TimeoutLayer,
+    trace::TraceLayer,
+};
 use tracing::{info, warn};
 
 use crate::client_identity::bind_client_identity;
@@ -424,6 +427,20 @@ pub fn build_router(
                         "/api/auth/api-keys/{id}",
                         axum::routing::delete(ferris_api::delete_api_key),
                     )
+                    // The account's own live sessions. The list is a read, the
+                    // revocation a mutation; both resolve the caller through
+                    // `AuthenticatedUser`, so only their own rows are visible.
+                    .route("/api/auth/sessions", get(ferris_api::list_sessions))
+                    .route(
+                        "/api/auth/sessions/{id}",
+                        axum::routing::delete(ferris_api::delete_session),
+                    )
+                    // Changing the password re-authenticates with the current
+                    // one, re-stamps this session and revokes the others.
+                    .route(
+                        "/api/auth/password",
+                        axum::routing::post(ferris_api::change_password),
+                    )
                     // Verification is requested by the signed-in account about
                     // itself; the token goes to its mailbox, not to the caller.
                     .route(
@@ -760,6 +777,12 @@ pub fn build_router(
         configured_allowed_hosts(settings),
         require_allowed_host,
     ));
+
+    // Compress text/binary responses on the way out. tower-http's default
+    // predicate already excludes `text/event-stream`, so the SSE bridge keeps
+    // streaming without buffering; brotli is preferred when the client offers
+    // it, gzip is the fallback.
+    router = router.layer(CompressionLayer::new().br(true).gzip(true));
 
     // ✅ Aquí se resuelve el estado: `Router<AppState>` → `Router<()>`.
     // Esta es la conversión que `axum::serve` + `into_make_service()` necesitan.

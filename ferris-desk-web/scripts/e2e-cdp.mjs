@@ -30,6 +30,8 @@ import { spawn } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { uiExtFixture } from "./ui-ext-fixture.mjs";
+
 const args = new Map();
 for (let index = 2; index < process.argv.length; index += 1) {
   const value = process.argv[index];
@@ -48,6 +50,7 @@ const DOCTYPE = args.get("doctype") ?? "Role";
 const EDIT_FIELD = args.get("edit") ?? "description";
 const OUT = args.get("out") ?? "/tmp/opencode/e2e";
 const DEBUG_PORT = Number(args.get("port") ?? "9222");
+const FIXTURE = (args.get("fixture") ?? "off") === "on";
 
 mkdirSync(OUT, { recursive: true });
 const profile = join(OUT, "chromium-profile");
@@ -86,6 +89,28 @@ async function connect() {
           const { resolve, reject } = pending.get(message.id);
           pending.delete(message.id);
           message.error ? reject(new Error(JSON.stringify(message.error))) : resolve(message.result);
+        } else if (FIXTURE && message.method === "Fetch.requestPaused") {
+          const requestId = message.params.requestId;
+          const sessionId = message.sessionId;
+          const pathname = new URL(message.params.request.url).pathname;
+          const fixture = uiExtFixture(pathname);
+          if (fixture === null) {
+            void send("Fetch.continueRequest", { requestId }, sessionId).catch(() => {});
+          } else {
+            void send(
+              "Fetch.fulfillRequest",
+              {
+                requestId,
+                responseCode: 200,
+                responseHeaders: [
+                  { name: "Content-Type", value: fixture.type },
+                  { name: "Cache-Control", value: "no-store" },
+                ],
+                body: Buffer.from(fixture.body).toString("base64"),
+              },
+              sessionId,
+            ).catch(() => {});
+          }
         } else {
           events.push(message);
         }
@@ -112,7 +137,13 @@ async function evaluate(sessionId, expression) {
   const result = await send("Runtime.evaluate", {
     expression, awaitPromise: true, returnByValue: true, userGesture: true,
   }, sessionId);
-  if (result.exceptionDetails) throw new Error(result.exceptionDetails.text ?? "evaluate failed");
+  if (result.exceptionDetails) {
+    throw new Error(
+      result.exceptionDetails.exception?.description ??
+        result.exceptionDetails.text ??
+        "evaluate failed",
+    );
+  }
   return result.result.value;
 }
 
@@ -229,7 +260,41 @@ try {
     window.addEventListener("unhandledrejection", (event) => {
       window.__uiErrors.push(String(event.reason?.stack ?? event.reason ?? "rejection"));
     });
+    window.__deepQuery = (selector) => {
+      const out = [];
+      const walk = (root) => {
+        for (const element of root.querySelectorAll("*")) {
+          if (element.matches(selector)) out.push(element);
+          if (element.shadowRoot) walk(element.shadowRoot);
+        }
+      };
+      walk(document);
+      return out;
+    };
   })()`);
+
+  if (FIXTURE) {
+    await send("Page.addScriptToEvaluateOnNewDocument", {
+      source: `window.__deepQuery = (selector) => {
+        const out = [];
+        const walk = (root) => {
+          for (const element of root.querySelectorAll("*")) {
+            if (element.matches(selector)) out.push(element);
+            if (element.shadowRoot) walk(element.shadowRoot);
+          }
+        };
+        walk(document);
+        return out;
+      };`,
+    }, page);
+    await send("Fetch.enable", {
+      patterns: [
+        { urlPattern: "*://*/api/ui-extensions*", requestStage: "Request" },
+        { urlPattern: "*://*/plugins/fixture/asset/*", requestStage: "Request" },
+        { urlPattern: "*://*/api/widgets/fixture/*", requestStage: "Request" },
+      ],
+    }, page);
+  }
 
   // 1. Login through the Solid app.
   await navigate(page, `${SOLID}/login`);
@@ -256,17 +321,19 @@ try {
   report.steps.push({ step: "login", ok: true, path: await evaluate(page, "location.pathname") });
   report.screenshots.solidDashboard = await screenshot(page, "solid-dashboard");
 
-  // 2. Create a document over the API with the session's CSRF token.
+  // 2. Create a document over the API with the session's CSRF token. Role is
+  // the historical default; any other fixture uses its `title` field.
+  const createField = DOCTYPE === "Role" ? "role_name" : "title";
   const created = await evaluate(page, `(async () => {
     const session = await fetch('/api/auth/session', { headers: { Accept: 'application/json' } });
     const token = session.headers.get('x-csrf-token');
-    const body = { role_name: 'E2E ' + Date.now() };
+    const body = { ${JSON.stringify(createField)}: 'E2E ' + Date.now() };
     const response = await fetch('/api/resource/${DOCTYPE}', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-csrf-token': token },
       body: JSON.stringify(body),
     });
-    return { status: response.status, token: Boolean(token), name: body.role_name, text: await response.text() };
+    return { status: response.status, token: Boolean(token), name: body[${JSON.stringify(createField)}], text: await response.text() };
   })()`);
   report.steps.push({ step: "create", ...created });
   const name = JSON.parse(created.text).name;
@@ -479,6 +546,38 @@ try {
     await waitFor(page, "!!document.querySelector('main')", `smoke ${label}`, 40_000);
     await sleep(["calendar", "gantt", "tree", "report", "kanban", "settings-doctypes", "form-layout"].includes(label) ? 9000 : 1400);
     report.screenshots[`solid-${label}`] = await screenshot(page, `solid-${label}`);
+    report.topBar ??= {};
+    report.topBar[label] = await evaluate(page, `(() => {
+      const header = document.querySelector('header');
+      if (!header) return null;
+      return [...header.querySelectorAll('button')]
+        .map((node) => (node.getAttribute('aria-label') ?? node.textContent ?? '').trim())
+        .filter((text) => text !== '');
+    })()`);
+    if (label === "settings-security") {
+      await waitFor(
+        page,
+        `!![...document.querySelectorAll('[data-slot=card-title]')].find((node) =>
+          /API keys|Password|Two-factor|Sessions/i.test(node.textContent ?? ''))`,
+        "security cards",
+        20_000,
+      );
+      await evaluate(page, `(() => {
+        const title = [...document.querySelectorAll('[data-slot=card-title]')]
+          .find((node) => /Password/i.test(node.textContent ?? ''));
+        title?.scrollIntoView({ block: 'start' });
+        return title !== undefined;
+      })()`);
+      await sleep(900);
+      report.screenshots["solid-settings-security-lower"] = await screenshot(
+        page,
+        "solid-settings-security-lower",
+      );
+      report.securityCards = await evaluate(page, `[...document.querySelectorAll('[data-slot=card-title]')]
+        .map((node) => (node.textContent ?? '').trim())
+        .filter((text) => text !== '')
+        .slice(0, 12)`);
+    }
     if (label === "kanban") {
       report.kanban = await evaluate(page, `(() => {
         const board = document.querySelector('[data-column]')?.parentElement;
@@ -730,6 +829,123 @@ try {
       features: [{ name: "prefers-reduced-motion", value: "no-preference" }],
     }, page);
 
+    if (FIXTURE) {
+      // The fixture proves the M7 surfaces that remain: app pages, a bare
+      // page, a parameterised page, a dashboard/code widget and a custom
+      // document view. The slot system is deliberately not ported.
+      report.fixture = { stage: "feed" };
+      report.fixture.stage = "list";
+      await navigate(page, `${SOLID}/desk/Desk/Task`);
+      await waitFor(page, "!!document.querySelector('.ferris-table')", "fixture task list", 40_000);
+      report.fixture.asset = await evaluate(page, `fetch('/plugins/fixture/asset/app.js')
+        .then(async (response) => ({ status: response.status, type: response.headers.get('content-type'), text: (await response.text()).slice(0, 80) }))
+        .catch((error) => String(error))`);
+      report.fixture.custom = await evaluate(page, `({
+        kpi: !!customElements.get('ferris-fx-kpi'),
+        status: !!customElements.get('ferris-fx-status'),
+        canvas: !!customElements.get('ferris-fx-canvas'),
+        scripts: [...document.querySelectorAll('script[src*="plugins/fixture"]')]
+          .map((node) => node.getAttribute('src')),
+      })`);
+      report.screenshots.solidFixtureList = await screenshot(page, "solid-fixture-list");
+
+      report.fixture.stage = "task";
+      // A custom document view replaces the form body for Task. Use an
+      // existing fixture document: creating one here would add a write while
+      // the SQLite bench is also handling the Role flow.
+      const taskName = await evaluate(page, `fetch('/api/resource/Task?limit=1')
+        .then((response) => response.json())
+        .then((body) => body?.data?.[0]?.name ?? '')
+        .catch(() => '')`);
+      if (taskName !== "") {
+        report.fixture.stage = "form";
+        try {
+        await navigate(page, `${SOLID}/desk/Desk/Task/${encodeURIComponent(taskName)}`);
+        const formReady = await waitFor(
+          page,
+          "window.__deepQuery('[data-fixture=task-view]').length > 0",
+          "fixture form view",
+          20_000,
+        ).then(() => true).catch(() => false);
+        await sleep(600);
+        report.fixture.formView = await evaluate(page, `(() => {
+          const anchor = document.querySelector('[data-slot="form.view"]');
+          const node = window.__deepQuery('[data-fixture="task-view"]')[0];
+          return {
+            anchor: anchor !== null && anchor !== undefined,
+            ready: ${formReady},
+            url: location.pathname,
+            text: node?.textContent ?? "",
+            body: document.body.innerText.slice(0, 300),
+          };
+        })()`);
+        report.screenshots.solidFixtureForm = await screenshot(page, "solid-fixture-form");
+        } catch (error) {
+          report.fixture.formError = String(error);
+          report.fixture.stage = "form-error";
+        }
+      }
+
+      report.fixture.stage = "dashboard";
+      await navigate(page, `${SOLID}/fixture-ops`);
+      await waitFor(page, "!!document.querySelector('[data-instance]')", "fixture dashboard", 40_000)
+        .then(() => true).catch(() => false);
+      await sleep(1500);
+      report.fixture.dashboard = await evaluate(page, `(() => {
+        const nodes = window.__deepQuery('[data-fixture="kpi"]');
+        return {
+          mounted: nodes.length > 0,
+          text: nodes[0]?.textContent ?? '',
+          defined: !!customElements.get('ferris-fx-kpi'),
+          instances: document.querySelectorAll('[data-instance]').length,
+          body: document.body.innerText.slice(0, 300),
+        };
+      })()`);
+      report.screenshots.solidFixtureDashboard = await screenshot(page, "solid-fixture-dashboard");
+
+      report.fixture.stage = "page";
+      await navigate(page, `${SOLID}/fixture-status`);
+      await waitFor(page, "!!document.querySelector('[data-route]')", "fixture page", 30_000)
+        .then(() => true).catch(() => false);
+      await sleep(1000);
+      report.fixture.page = await evaluate(page, `(() => {
+        return {
+          mounted: window.__deepQuery('[data-fixture="fx-status"]').length > 0,
+          defined: !!customElements.get('ferris-fx-status'),
+          route: document.querySelector('[data-route]')?.getAttribute('data-route') ?? null,
+        };
+      })()`);
+      report.screenshots.solidFixturePage = await screenshot(page, "solid-fixture-page");
+
+      report.fixture.stage = "bare";
+      await navigate(page, `${SOLID}/fixture-canvas`);
+      const bareReady = await waitFor(page, "!!document.querySelector('[data-route]')", "fixture bare page", 15_000)
+        .then(() => true).catch(() => false);
+      await sleep(400);
+      report.fixture.bare = await evaluate(page, `(() => {
+        return {
+          chrome: !document.querySelector('[data-slot=sidebar]'),
+          mounted: window.__deepQuery('[data-fixture="fx-canvas"]').length > 0,
+          ready: ${bareReady},
+        };
+      })()`);
+      report.screenshots.solidFixtureBare = await screenshot(page, "solid-fixture-bare");
+
+      report.fixture.stage = "blog";
+      await navigate(page, `${SOLID}/fixture-blog/hello`);
+      const blogReady = await waitFor(page, "!!document.querySelector('[data-route]')", "fixture param page", 15_000)
+        .then(() => true).catch(() => false);
+      await sleep(400);
+      report.fixture.blog = await evaluate(page, `(() => {
+        return {
+          path: location.pathname,
+          mounted: window.__deepQuery('[data-fixture="fx-blog"]').length > 0,
+          route: document.querySelector('[data-route]')?.getAttribute('data-route') ?? null,
+          ready: ${blogReady},
+        };
+      })()`);
+    }
+
     report.uiErrors = await evaluate(page, "window.__uiErrors ?? []");
 
   // A phone viewport: the bottom bar and the Sidebar sheet.
@@ -742,6 +958,37 @@ try {
     await navigate(page, `${SOLID}/desk/${MODULE}/${DOCTYPE}`);
     await waitFor(page, "!!document.querySelector('main')", "mobile list", 30_000);
     await sleep(10000);
+    report.mobileGeometry = await evaluate(page, `(() => {
+      const box = (node) => {
+        const rect = node.getBoundingClientRect();
+        return { left: Math.round(rect.left), width: Math.round(rect.width) };
+      };
+      const head = [...document.querySelectorAll('.ferris-table__head [role=columnheader]')]
+        .map((node) => ({ text: (node.innerText || '').trim().slice(0, 24), ...box(node) }));
+      const row = document.querySelector('[role=row][aria-rowindex="2"]');
+      const cells = row
+        ? [...row.querySelectorAll('[role=cell]')].map((node) => ({
+            text: (node.innerText || '').trim().slice(0, 24),
+            ...box(node),
+          }))
+        : [];
+      const viewport = document.querySelector('.ferris-table__viewport');
+      return { head, cells, scrollLeft: viewport?.scrollLeft ?? null, innerWidth };
+    })()`);
+    {
+      const geometry = report.mobileGeometry ?? {};
+      const heads = geometry.head ?? [];
+      const cells = geometry.cells ?? [];
+      const aligned =
+        heads.length === cells.length &&
+        heads.every((head, index) => Math.abs(head.left - cells[index].left) <= 1);
+      report.steps.push({
+        step: "mobile-columns",
+        aligned,
+        headers: heads.length,
+        cells: cells.length,
+      });
+    }
     report.screenshots.solidMobileList = await screenshot(page, "solid-mobile-list");
     const mobileTrigger = await evaluate(page, `(() => {
       const trigger = document.querySelector('[data-slot=sidebar-trigger]');
@@ -757,54 +1004,68 @@ try {
   }
 
   // Router 2 renders plain anchors; a click must be intercepted (same document)
-  // and update the location, not force a full reload.
+  // and update the location, not force a full reload. The target is a sidebar
+  // link that is not the current route, so the test works on any bench module.
   try {
     await navigate(page, `${SOLID}/desk/${MODULE}/${DOCTYPE}`);
     await waitFor(page, "!!document.querySelector('main')", "link start", 20_000);
     await waitFor(
       page,
-      `!![...document.querySelectorAll('a')].find((node) =>
-        (node.getAttribute('href') ?? '').includes('User%20Group') ||
-        (node.getAttribute('href') ?? '').includes('User Group'))`,
-      "nav link",
+      "!![...document.querySelectorAll('[data-slot=sidebar] a')].find((node) => (node.getAttribute('href') ?? '').startsWith('/desk/'))",
+      "nav links",
       30_000,
     );
-    const beforeOrigin = await evaluate(page, "performance.timeOrigin");
-    const clicked = await evaluate(page, `(() => {
-      const link = [...document.querySelectorAll('a')].find((node) =>
-        (node.getAttribute('href') ?? '').includes('User%20Group') ||
-        (node.getAttribute('href') ?? '').includes('User Group'));
-      if (!link) return false;
-      link.click();
-      return true;
+    report.routerLinks = await evaluate(page, `[...document.querySelectorAll('[data-slot=sidebar] a')]
+      .map((node) => ({ href: node.getAttribute('href'), text: (node.textContent ?? '').trim(), hidden: node.offsetParent === null }))
+      .slice(0, 30)`);
+    const selected = await evaluate(page, `(() => {
+      const current = location.pathname;
+      const link = [...document.querySelectorAll('[data-slot=sidebar] a')]
+        .find((node) => {
+          const href = node.getAttribute('href') ?? '';
+          return href.startsWith('/desk/') && href !== current && !href.includes('/new');
+        });
+      if (!link) return null;
+      window.__navHref = link.pathname;
+      window.__navLabel = link.textContent?.trim() ?? '';
+      return { href: window.__navHref, label: window.__navLabel };
     })()`);
-    if (clicked) {
-      await waitFor(page, "location.pathname.includes('User%20Group') || location.pathname.includes('User Group')", "router link", 15_000);
-      await waitFor(
-        page,
-        `!![...document.querySelectorAll('section[aria-label]')]
-          .find((node) => node.getAttribute('aria-label') === "User Group")`,
-        "router content",
-        20_000,
-      );
-      const afterOrigin = await evaluate(page, "performance.timeOrigin");
-      report.routerLink = await evaluate(page, `(() => ({
-        path: location.pathname,
-        crumb: document.body.innerText.includes("User Group"),
-        section: [...document.querySelectorAll('section[aria-label]')]
-          .map((node) => node.getAttribute('aria-label')).filter(Boolean).slice(0, 4),
-      }))()`);
-      report.steps.push({ step: "router-link", sameDocument: beforeOrigin === afterOrigin, ...report.routerLink });
+    report.routerSelected = selected;
+    if (selected !== null) {
+      await waitFor(page, "!!window.__navHref", "nav link", 10_000);
+      const beforeOrigin = await evaluate(page, "performance.timeOrigin");
+      const clicked = await evaluate(page, `(() => {
+        const link = [...document.querySelectorAll('[data-slot=sidebar] a')]
+          .find((node) => node.pathname === window.__navHref);
+        if (!link) return false;
+        link.click();
+        return true;
+      })()`);
+      if (clicked) {
+        await waitFor(page, "location.pathname === window.__navHref", "router link", 15_000);
+        await waitFor(page, "!!document.querySelector('main')", "router content", 20_000);
+        const afterOrigin = await evaluate(page, "performance.timeOrigin");
+        report.routerLink = await evaluate(page, `(() => ({
+          path: location.pathname,
+          label: window.__navLabel,
+          crumb: document.body.innerText.includes(window.__navLabel),
+          section: [...document.querySelectorAll('section[aria-label]')]
+            .map((node) => node.getAttribute('aria-label')).filter(Boolean).slice(0, 4),
+        }))()`);
+        report.steps.push({ step: "router-link", sameDocument: beforeOrigin === afterOrigin, ...report.routerLink });
+      }
     }
-  } catch {
+  } catch (error) {
     // The route test is an extra check after the functional flow; a SQLite
     // bench lock can leave the shell waiting for its session. Record the skip
     // instead of failing the UI report, and keep the locks visible in the log.
+    report.routerError = String(error);
     report.steps.push({ step: "router-link", skipped: true });
   }
 
 } catch (error) {
-  report.error = error instanceof Error ? error.message : String(error);
+  const stage = report.fixture?.stage ? ` [fixture stage: ${report.fixture.stage}]` : "";
+  report.error = `${error instanceof Error ? error.message : String(error)}${stage}`;
 } finally {
   for (const event of events) {
     if (event.method === "Runtime.consoleAPICalled" && event.params.type === "error") {

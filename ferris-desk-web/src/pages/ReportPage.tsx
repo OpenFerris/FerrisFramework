@@ -12,7 +12,10 @@
  *   * `docstatus` filters use the document's word (`draft`/`submitted`/
  *     `cancelled`), not the table's smallint.
  *   * Export is the server's `GET /api/data/export/{doctype}` CSV, so bans and
- *     permissions are the same ones a list obeys.
+ *     permissions are the same ones a list obeys. Both actions are gated by
+ *     `DynMeta.allow_export` / `allow_print`: a disabled action says why.
+ *   * Print is the browser dialog over a scoped stylesheet that removes the
+ *     rail, the top bar and the filter card, so the sheet is the report.
  *
  * The report name *is* the doctype on the legacy route; the page reads
  * `params.doctype` first so the canonical `/desk/:module/:doctype/report` URL
@@ -31,8 +34,10 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { t, tOr } from "@/app/text";
+import { useCollectionActions } from "@/lib/collection-actions";
 import { apiGet, apiRequest, errorText, pushToast } from "@/lib/effects";
 import { buildCsv, csvFilename } from "@/lib/list-export";
+import { readListMeta } from "@/lib/list-meta";
 import {
   STATUS_RANKS,
   filtersJson,
@@ -50,6 +55,59 @@ import type { JsonValue } from "@/types/bridge";
 /** Rows read for the table. The counters come from the server, so this is
  * only the visible page. */
 const PAGE = 500;
+
+/**
+ * Print rules scoped to the report route.
+ *
+ * The browser's print dialog still prints the document, but the Desk chrome
+ * (rail, top bar, mobile bar) and this page's filter card are removed, so the
+ * sheet is the report itself rather than a screenshot of the app. The style
+ * element exists only while this route is mounted. `Canvas`/`CanvasText` keep
+ * the sheet legible in a dark theme without inventing literal colours.
+ */
+const PRINT_STYLES = `
+@media print {
+  [data-slot="sidebar"],
+  [data-slot="sidebar-gap"],
+  [data-slot="sidebar-rail"],
+  #desk-main > header,
+  nav.fixed.inset-x-0.bottom-0,
+  [data-print-hide] {
+    display: none !important;
+  }
+  /* The shell sizes itself to the viewport; print needs the document's height
+     so the table is not clipped to the first screen. */
+  [data-slot="sidebar-wrapper"],
+  [data-slot="sidebar-wrapper"] > div,
+  #desk-main {
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+  }
+  #desk-main {
+    padding: 0 !important;
+  }
+  #desk-main > div {
+    overflow: visible !important;
+  }
+  .ferris-route-page {
+    height: auto !important;
+    min-height: 0 !important;
+  }
+  .report-print-root {
+    height: auto !important;
+    overflow: visible !important;
+    background: Canvas !important;
+    color: CanvasText !important;
+  }
+  .report-print-root * {
+    box-shadow: none !important;
+  }
+  @page {
+    margin: 12mm;
+  }
+}
+`;
 
 interface ListBody {
   data: JsonValue[];
@@ -247,10 +305,17 @@ export default function ReportPage() {
     disposed = true;
   });
 
+  // The shared collection bar. "Run", "Export" and "Print" stay in the report
+  // body: they operate on the report's filters, not on the collection.
+  useCollectionActions(meta, "report", () => {
+    void run();
+  });
+
   const columns = createMemo<ReportColumn[]>(() => reportColumns(meta()));
+  const listMeta = createMemo(() => readListMeta(meta()));
 
   const exportCsv = () => {
-    if (exporting) {
+    if (exporting || !listMeta().allowExport) {
       return;
     }
     const type = doctype();
@@ -282,11 +347,21 @@ export default function ReportPage() {
     }
   };
 
+  const printReport = () => {
+    if (!listMeta().allowPrint) {
+      return;
+    }
+    // The scoped print stylesheet above removes the chrome and the filters;
+    // the visible sheet is the title, the counters and the table.
+    window.print();
+  };
+
   return (
     <section
-      class="mx-auto flex h-full min-h-0 w-full min-w-0 flex-col gap-4 overflow-y-auto p-4"
+      class="report-print-root mx-auto flex h-full min-h-0 w-full min-w-0 flex-col gap-4 overflow-y-auto p-4"
       aria-labelledby="report-title"
     >
+      <style>{PRINT_STYLES}</style>
       <header class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div class="flex min-w-0 flex-col gap-1">
           <h1
@@ -334,12 +409,14 @@ export default function ReportPage() {
         keyword={keyword()}
         busy={loading()}
         submittable={submittable()}
+        allowExport={listMeta().allowExport}
+        allowPrint={listMeta().allowPrint}
         onPeriod={setPeriod}
         onStatus={setStatus}
         onKeyword={setKeyword}
         onRun={() => void run()}
         onExport={() => void exportCsv()}
-        onPrint={() => window.print()}
+        onPrint={printReport}
       />
 
       <Show when={failure()}>

@@ -42,6 +42,7 @@ import {
 } from "@/lib/effects";
 import { exportDocuments } from "@/lib/list-actions";
 import { parseSavedView } from "@/lib/list-filters";
+import { loadMeta } from "@/lib/meta-cache";
 import { listProjection } from "@/lib/list-projection";
 import {
   canCreate as metaCanCreate,
@@ -73,6 +74,7 @@ export default function ListPage() {
   const [failure, setFailure] = createSignal<string | null>(null);
   const [missing, setMissing] = createSignal<WasmFailure | null>(null);
   const [advanced, setAdvanced] = createSignal<ListFilter[]>([]);
+  const [search, setSearch] = createSignal("");
   const [quick, setQuick] = createSignal<ListFilter[]>([]);
   const [, setPersistKey] = createSignal<string | null>(null);
   const [bulkBatch, setBulkBatch] = createSignal(0);
@@ -133,6 +135,7 @@ export default function ListPage() {
   /** Seed the editor copies from the entry the core restored. */
   const seedFromSaved = (saved: SavedViewState | null): void => {
     setAdvanced(saved?.filters ?? []);
+    setSearch(saved?.search ?? "");
     const valid = new Set(quickFields().map((field) => field.fieldname));
     // The core prunes a quick row whose field is no longer a standard filter;
     // seeding an invisible row would keep narrowing the list with no control.
@@ -169,27 +172,25 @@ export default function ListPage() {
     }
     setArtifact(loaded.module);
 
-    const metaOutcome = await apiGet(`/api/doctype/meta/${encodeURIComponent(type)}`);
+    const metaBody = await loadMeta(type);
     if (stale()) {
       return;
     }
-    if (!metaOutcome.ok || metaOutcome.status < 200 || metaOutcome.status >= 300) {
-      setFailure(
-        errorText(metaOutcome, t("views.common.metadata_failed", [["doctype", type]])),
-      );
+    if (metaBody === null) {
+      setFailure(t("views.common.metadata_failed", [["doctype", type]]));
       return;
     }
-    if (isSingle(metaOutcome.body)) {
+    if (isSingle(metaBody)) {
       // The Desk has no list for a Single: its one document is edited in place
       // at `/desk/:module/:doctype`, the same URL `list_view.rs` serves.
       setSingle(true);
       return;
     }
-    setMetaRaw(metaOutcome.body);
+    setMetaRaw(metaBody);
 
     const key = viewKey(deskModule, type, "list");
     const savedText = readPersisted(key) ?? "";
-    const metaJson = JSON.stringify(metaOutcome.body);
+    const metaJson = JSON.stringify(metaBody);
     // What the UI may seed from: a dropped entry must not leave the panels
     // showing filters the core refused to apply.
     let savedForUi = savedText;
@@ -289,8 +290,29 @@ export default function ListPage() {
   const clearFilters = () => {
     setAdvanced([]);
     setQuick([]);
+    setSearch("");
     void send("ClearFiltering");
   };
+
+  // The core owns the text and the request; the toolbar is debounced so a
+  // fast typist does not spawn one list query per key.
+  let searchTimer: number | undefined;
+  const applySearch = (value: string) => {
+    setSearch(value);
+    if (searchTimer !== undefined) {
+      window.clearTimeout(searchTimer);
+    }
+    searchTimer = window.setTimeout(() => {
+      searchTimer = undefined;
+      void send({ SetSearch: value });
+    }, 250);
+  };
+
+  onCleanup(() => {
+    if (searchTimer !== undefined) {
+      window.clearTimeout(searchTimer);
+    }
+  });
 
   const toggleOnlyLiked = () => {
     void send({ SetOnlyLiked: !onlyLiked() });
@@ -353,7 +375,8 @@ export default function ListPage() {
   // The view persists on every change (`persist_key` from the core); the Desk
   // has no separate "save view" button, so neither does this page.
 
-  const filtered = () => advanced().length > 0 || quick().length > 0 || onlyLiked();
+  const filtered = () =>
+    advanced().length > 0 || quick().length > 0 || onlyLiked() || search().trim() !== "";
 
   // The shell's bar belongs to the route: a list publishes its primary action
   // and menu exactly like a form does, so the global search and the personal
@@ -395,6 +418,7 @@ export default function ListPage() {
     // left with the filters and the table; it never grows a second toolbar.
     bar.publish({
       status: null,
+      doctype: doctype(),
       saving: false,
       actions: [
         {
@@ -402,23 +426,31 @@ export default function ListPage() {
           label: tOr("views.common.reload", "Reload"),
           run: () => void send("Reload"),
         },
-        {
-          // One export control, two payloads: the loaded page or the checked
-          // rows, both through `exportDocuments` so the CSV is identical.
-          icon: "download",
-          label: tOr("views.list.export", "Export"),
-          menu: [
-            {
-              label: tOr("views.list.export_page", "Export page"),
-              run: () => exportRows(pageRows()),
-            },
-            {
-              label: tOr("views.list.export_selection", "Export selection"),
-              disabled: selected === 0,
-              run: () => exportRows(selectedRows()),
-            },
-          ],
-        },
+        // The server's own export affordance (`DynMeta.allow_export`): when the
+        // doctype forbids it the action is not drawn at all, rather than drawn
+        // and then rejected. The gate is re-read on every envelope.
+        ...(meta()?.allowExport === true
+          ? [
+              {
+                // One export control, two payloads: the loaded page or the
+                // checked rows, both through `exportDocuments` so the CSV is
+                // identical.
+                icon: "download" as const,
+                label: tOr("views.list.export", "Export"),
+                menu: [
+                  {
+                    label: tOr("views.list.export_page", "Export page"),
+                    run: () => exportRows(pageRows()),
+                  },
+                  {
+                    label: tOr("views.list.export_selection", "Export selection"),
+                    disabled: selected === 0,
+                    run: () => exportRows(selectedRows()),
+                  },
+                ],
+              },
+            ]
+          : []),
       ],
       switcher: switcher(),
       primary: canNew
@@ -484,6 +516,8 @@ export default function ListPage() {
               quickFilters={quick()}
               quickFields={quickFields()}
               filterFields={filterFields()}
+              search={search()}
+              onSearch={applySearch}
               onApplyFilters={applyFilters}
               onClearFilters={clearFilters}
               onQuickFilters={applyQuickFilters}
@@ -512,13 +546,6 @@ export default function ListPage() {
                 <ErrorBanner message={message()} onRetry={() => void send("Reload")} />
               )}
             </Show>
-
-            {/* OpenUI mount point (`list.before-table`) exactly where
-                `list_view.rs` puts `SLOT_LIST_BEFORE_TABLE`. No app declares it
-                yet (M7), but the anchor is part of the layout contract: the
-                reference keeps it in the flex column, so the table starts at
-                the same y. */}
-            <div data-slot="list.before-table" aria-hidden="true" />
 
             <div class="flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card">
               <ListTable

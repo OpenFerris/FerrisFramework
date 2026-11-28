@@ -19,6 +19,7 @@
 import { createMemo, createSignal, For, onSettled, Show } from "solid-js";
 
 import { tOr } from "@/app/text";
+import { invalidateMeta } from "@/lib/meta-cache";
 import { Button } from "@/components/ui/button";
 import {
   Empty,
@@ -27,26 +28,41 @@ import {
   EmptyHeader,
   EmptyTitle,
 } from "@/components/ui/empty";
-import { Checkbox, Input } from "@/components/ui/input";
+import { Checkbox, Input, Select } from "@/components/ui/input";
 
 import {
   appendField,
   blankDoctypeDraft,
+  DOCTYPE_LAYOUT_FIELDS,
+  DOCTYPE_LAYOUT_FLAGS,
   draftDiff,
   moveField,
   removeField,
   replaceField,
   validateDoctypeDraft,
   type DoctypeDraft,
+  type FieldTypeOption,
 } from "@/lib/settings";
 
-import { createDocType, fetchDeskCatalogue, loadDocType, updateDocType } from "./api";
+import {
+  createDocType,
+  deleteDocType,
+  fetchDeskCatalogue,
+  fetchFieldTypes,
+  fetchModuleCatalogue,
+  loadDocType,
+  updateDocType,
+} from "./api";
 import { FieldEditor } from "./FieldEditor";
 import { DocTypeSelect, Feedback, LoadingBlock, SettingsField, SettingsPanel } from "./Section";
 
 export default function DocTypeBuilder() {
   const [catalogue, setCatalogue] = createSignal<string[]>([]);
   const [catalogueError, setCatalogueError] = createSignal<string | null>(null);
+  const [fieldTypes, setFieldTypes] = createSignal<FieldTypeOption[]>([]);
+  const [modules, setModules] = createSignal<string[]>([]);
+  const [metadataCatalogueError, setMetadataCatalogueError] = createSignal<string | null>(null);
+  const [customModule, setCustomModule] = createSignal(false);
   const [lookup, setLookup] = createSignal("");
   const [draft, setDraft] = createSignal<DoctypeDraft>(blankDoctypeDraft());
   /** The server snapshot the draft is compared against; `null` = new. */
@@ -59,10 +75,39 @@ export default function DocTypeBuilder() {
   const [saving, setSaving] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
   const [notice, setNotice] = createSignal<string | null>(null);
+  /** The delete panel: armed, typed confirmation, and the force confirmation. */
+  const [deleteArmed, setDeleteArmed] = createSignal(false);
+  const [deleteConfirm, setDeleteConfirm] = createSignal("");
+  const [deleteForce, setDeleteForce] = createSignal(false);
+  const [deleting, setDeleting] = createSignal(false);
 
   const diff = createMemo(() => draftDiff(savedDraft(), draft()));
-  const busy = () => loading() || saving();
+  const busy = () => loading() || saving() || deleting();
   const hasFields = () => draft().fields.length > 0;
+  const knownTypes = createMemo(() => new Set(fieldTypes().map((entry) => entry.name)));
+  const fieldnames = createMemo(() =>
+    draft()
+      .fields.map((field) => field.fieldname.trim())
+      .filter((fieldname) => fieldname !== ""),
+  );
+  const moduleValue = () =>
+    customModule() || !modules().includes(draft().module) ? "__custom" : draft().module;
+  type LayoutFieldKey = (typeof DOCTYPE_LAYOUT_FIELDS)[number][0];
+  type LayoutFlagKey = (typeof DOCTYPE_LAYOUT_FLAGS)[number][0];
+  const setLayoutField = (key: LayoutFieldKey, value: string): void => {
+    setDraft((current) => {
+      const next: DoctypeDraft = { ...current };
+      next[key] = value;
+      return next;
+    });
+  };
+  const setLayoutFlag = (key: LayoutFlagKey, value: boolean): void => {
+    setDraft((current) => {
+      const next: DoctypeDraft = { ...current };
+      next[key] = value;
+      return next;
+    });
+  };
 
   /** What the next save would change, in the user's words. */
   const diffSummary = (): string => {
@@ -97,6 +142,14 @@ export default function DocTypeBuilder() {
     if (current.moduleChanged) {
       parts.push(tOr("views.doctype_builder.diff_module", "Module changed."));
     }
+    if (current.layoutChanged) {
+      parts.push(
+        tOr(
+          "views.doctype_builder.diff_layout",
+          "Search, field roles or placement changed.",
+        ),
+      );
+    }
     return parts.join(" ");
   };
 
@@ -110,8 +163,23 @@ export default function DocTypeBuilder() {
     }
   };
 
+  const loadBuilderCatalogues = async (): Promise<void> => {
+    const [types, names] = await Promise.all([fetchFieldTypes(), fetchModuleCatalogue()]);
+    if (types.ok) {
+      setFieldTypes(types.value);
+    } else {
+      setMetadataCatalogueError(types.message);
+    }
+    if (names.ok) {
+      setModules(names.value);
+    } else {
+      setMetadataCatalogueError(names.message);
+    }
+  };
+
   onSettled(() => {
     void loadCatalogue();
+    void loadBuilderCatalogues();
   });
 
   const load = async (): Promise<void> => {
@@ -123,6 +191,9 @@ export default function DocTypeBuilder() {
     setLoading(true);
     setError(null);
     setNotice(null);
+    setDeleteArmed(false);
+    setDeleteConfirm("");
+    setDeleteForce(false);
     // `compiled` is replaced only by the answer: a failed load must not turn
     // the previous "declared in code" explanation into a blank form.
     const result = await loadDocType(name);
@@ -155,6 +226,10 @@ export default function DocTypeBuilder() {
     setLookup("");
     setError(null);
     setNotice(null);
+    setDeleteArmed(false);
+    setDeleteConfirm("");
+    setDeleteForce(false);
+    setCustomModule(false);
   };
 
   const save = async (): Promise<void> => {
@@ -176,7 +251,10 @@ export default function DocTypeBuilder() {
       );
       return;
     }
-    const problem = validateDoctypeDraft(current);
+    const problem = validateDoctypeDraft(
+      current,
+      knownTypes().size > 0 ? knownTypes() : undefined,
+    );
     if (problem !== null) {
       setError(problem);
       return;
@@ -199,6 +277,10 @@ export default function DocTypeBuilder() {
     setEditing(saved.name);
     setCompiled(null);
     setLookup(saved.name);
+    invalidateMeta(saved.name);
+    setDeleteArmed(false);
+    setDeleteConfirm("");
+    setDeleteForce(false);
     setNotice(
       target === null
         ? tOr(
@@ -211,6 +293,47 @@ export default function DocTypeBuilder() {
           ),
     );
     // A new DocType may now appear in the Desk catalogue.
+    void loadCatalogue();
+  };
+
+  /**
+   * Delete the DocType currently being edited.
+   *
+   * The typed name is the second confirmation (the first is arming the panel);
+   * `force` is the operator's explicit acceptance that the documents go too.
+   * The server still decides: a compiled, referenced or non-empty DocType is
+   * refused with its own message, shown verbatim.
+   */
+  const remove = async (): Promise<void> => {
+    const target = editing();
+    if (target === null || deleting() || deleteConfirm().trim() !== target) {
+      return;
+    }
+    setDeleting(true);
+    setError(null);
+    setNotice(null);
+    const result = await deleteDocType(target, deleteForce());
+    setDeleting(false);
+    if (!result.ok) {
+      setError(result.message);
+      return;
+    }
+    const dropped = result.value.documents;
+    invalidateMeta(target);
+    startNew();
+    setNotice(
+      dropped > 0
+        ? tOr(
+            "views.doctype_builder.deleted_with_documents",
+            "Deleted `{name}`: {count} document(s) and its table are gone. This cannot be undone.",
+            [["name", target], ["count", String(dropped)]],
+          )
+        : tOr(
+            "views.doctype_builder.deleted",
+            "Deleted `{name}` and its table. This cannot be undone.",
+            [["name", target]],
+          ),
+    );
     void loadCatalogue();
   };
 
@@ -269,6 +392,9 @@ export default function DocTypeBuilder() {
       <Show when={catalogueError()}>
         {(message) => <Feedback kind="warning" message={message()} />}
       </Show>
+      <Show when={metadataCatalogueError()}>
+        {(message) => <Feedback kind="warning" message={message()} />}
+      </Show>
 
       <Show when={loading()}>
         <LoadingBlock lines={3} label={tOr("common.loading", "Loading…")} />
@@ -309,7 +435,7 @@ export default function DocTypeBuilder() {
             void save();
           }}
         >
-          <div class="grid grid-cols-1 gap-3 lg:grid-cols-3">
+          <div class="grid grid-cols-1 gap-3 lg:grid-cols-4">
             <SettingsField
               id="doctype-name"
               label={tOr("views.doctype_builder.name", "DocType name")}
@@ -335,17 +461,84 @@ export default function DocTypeBuilder() {
             <SettingsField
               id="doctype-module"
               label={tOr("views.doctype_builder.module", "Module")}
+              hint={
+                metadataCatalogueError() === null
+                  ? undefined
+                  : tOr(
+                      "views.doctype_builder.module_manual",
+                      "The module catalogue could not be loaded; type the module name.",
+                    )
+              }
             >
-              <Input
+              <Select
                 id="doctype-module"
                 class="h-8"
-                value={draft().module}
-                placeholder="Custom"
-                onInput={(event) =>
-                  setDraft((current) => ({ ...current, module: event.currentTarget.value }))
-                }
-              />
+                value={moduleValue()}
+                disabled={busy()}
+                onChange={(event) => {
+                  const value = event.currentTarget.value;
+                  if (value === "__custom") {
+                    setCustomModule(true);
+                    return;
+                  }
+                  setCustomModule(false);
+                  setDraft((current) => ({ ...current, module: value }));
+                }}
+              >
+                <For each={modules()}>
+                  {(module) => <option value={module}>{module}</option>}
+                </For>
+                <option value="__custom">
+                  {tOr("views.doctype_builder.module_other", "Other (type below)…")}
+                </option>
+              </Select>
+              <Show when={moduleValue() === "__custom"}>
+                <Input
+                  id="doctype-module-custom"
+                  class="h-8"
+                  value={draft().module}
+                  placeholder="Custom"
+                  aria-label={tOr(
+                    "views.doctype_builder.module_custom_label",
+                    "Module name",
+                  )}
+                  onInput={(event) =>
+                    setDraft((current) => ({ ...current, module: event.currentTarget.value }))
+                  }
+                />
+              </Show>
             </SettingsField>
+
+            <div class="flex flex-col gap-1">
+              <span class="text-xs font-medium text-foreground">
+                {tOr("views.doctype_builder.searchable", "Searchable")}
+              </span>
+              <div class="flex items-start gap-2">
+                <Checkbox
+                  id="doctype-searchable"
+                  class="mt-0.5"
+                  checked={draft().in_global_search}
+                  disabled={busy() || draft().is_child_table}
+                  onCheckedChange={(checked) =>
+                    setDraft((current) => ({ ...current, in_global_search: checked }))
+                  }
+                />
+                <div class="min-w-0">
+                  <label for="doctype-searchable" class="text-sm text-foreground">
+                    {tOr(
+                      "views.doctype_builder.searchable_hint",
+                      "Include this DocType in the global search.",
+                    )}
+                  </label>
+                  <p class="text-xs text-muted-foreground">
+                    {tOr(
+                      "views.doctype_builder.searchable_child",
+                      "Child tables are never searched on their own.",
+                    )}
+                  </p>
+                </div>
+              </div>
+            </div>
 
             <div class="flex flex-col gap-1">
               <span class="text-xs font-medium text-foreground">
@@ -402,6 +595,85 @@ export default function DocTypeBuilder() {
             </p>
           </div>
 
+          <Show when={!draft().is_child_table}>
+            <div class="flex flex-col gap-3 rounded-lg border border-border bg-background p-3">
+              <div>
+                <h3 class="text-sm font-semibold text-foreground">
+                  {tOr("views.doctype_builder.layout", "Layout and placement")}
+                </h3>
+                <p class="text-xs text-muted-foreground">
+                  {tOr(
+                    "views.doctype_builder.layout_hint",
+                    "Which field feeds each standard view, and where the DocType appears. Every value is metadata the Desk reads.",
+                  )}
+                </p>
+              </div>
+
+              <div class="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
+                <For each={DOCTYPE_LAYOUT_FIELDS}>
+                  {([key, labelKey, label]) => (
+                    <SettingsField
+                      id={`doctype-${key}`}
+                      label={tOr(labelKey, label)}
+                    >
+                      <Select
+                        id={`doctype-${key}`}
+                        class="h-8"
+                        value={draft()[key]}
+                        disabled={busy()}
+                        onChange={(event) => setLayoutField(key, event.currentTarget.value)}
+                      >
+                        <option value="">
+                          {tOr("views.doctype_builder.layout_none", "None")}
+                        </option>
+                        <For each={fieldnames()}>
+                          {(fieldname) => <option value={fieldname}>{fieldname}</option>}
+                        </For>
+                      </Select>
+                    </SettingsField>
+                  )}
+                </For>
+                <SettingsField
+                  id="doctype-workflow"
+                  label={tOr("views.doctype_builder.workflow", "Workflow")}
+                  hint={tOr(
+                    "views.doctype_builder.workflow_hint",
+                    "The workflow that governs this DocType; empty means none.",
+                  )}
+                >
+                  <Input
+                    id="doctype-workflow"
+                    class="h-8"
+                    value={draft().workflow}
+                    disabled={busy()}
+                    aria-describedby="doctype-workflow-hint"
+                    onInput={(event) =>
+                      setDraft((current) => ({ ...current, workflow: event.currentTarget.value }))
+                    }
+                  />
+                </SettingsField>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-border pt-3">
+                <For each={DOCTYPE_LAYOUT_FLAGS}>
+                  {([key, labelKey, label]) => (
+                    <div class="flex items-center gap-2">
+                      <Checkbox
+                        id={`doctype-${key}`}
+                        checked={draft()[key]}
+                        disabled={busy()}
+                        onCheckedChange={(checked) => setLayoutFlag(key, checked)}
+                      />
+                      <label for={`doctype-${key}`} class="text-sm text-foreground">
+                        {tOr(labelKey, label)}
+                      </label>
+                    </div>
+                  )}
+                </For>
+              </div>
+            </div>
+          </Show>
+
           <div class="flex flex-col gap-3">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <h3 class="text-sm font-semibold text-foreground">
@@ -452,6 +724,7 @@ export default function DocTypeBuilder() {
                       index={index}
                       canMoveUp={index > 0}
                       canMoveDown={index < draft().fields.length - 1}
+                      fieldTypes={fieldTypes()}
                       disabled={saving()}
                       onChange={(next) =>
                         setDraft((current) => replaceField(current, next))
@@ -495,6 +768,124 @@ export default function DocTypeBuilder() {
             </span>
           </div>
         </form>
+        <Show when={editing()}>
+          {(name) => (
+            <section
+              class="flex flex-col gap-3 rounded-lg border border-destructive/40 bg-destructive/5 p-3"
+              aria-labelledby="doctype-delete-heading"
+            >
+              <div>
+                <h3 id="doctype-delete-heading" class="text-sm font-semibold text-foreground">
+                  {tOr("views.doctype_builder.delete_title", "Delete this DocType")}
+                </h3>
+                <p class="text-xs text-muted-foreground">
+                  {tOr(
+                    "views.doctype_builder.delete_consequences",
+                    "This permanently drops the `{table}` table and every document in it, then removes the DocType row, its fields, custom fields, property setters, permissions, actions, links and form tours. It cannot be undone. A DocType another declaration or workspace still links to is refused.",
+                    [["table", `tab${name().replace(/\s+/g, "")}`]],
+                  )}
+                </p>
+              </div>
+
+              <Show
+                when={deleteArmed()}
+                fallback={
+                  <div>
+                    <Button
+                      variant="destructive"
+                      size="sm"
+                      disabled={busy()}
+                      onClick={() => {
+                        setDeleteConfirm("");
+                        setDeleteForce(false);
+                        setDeleteArmed(true);
+                      }}
+                    >
+                      {tOr("views.doctype_builder.delete_action", "Delete DocType…")}
+                    </Button>
+                  </div>
+                }
+              >
+                <div class="flex flex-col gap-3">
+                  <SettingsField
+                    id="doctype-delete-confirm"
+                    label={tOr(
+                      "views.doctype_builder.delete_confirm_label",
+                      "Type the DocType name to confirm",
+                    )}
+                    hint={tOr(
+                      "views.doctype_builder.delete_confirm_hint",
+                      "The name must match exactly: `{name}`.",
+                      [["name", name()]],
+                    )}
+                  >
+                    <Input
+                      id="doctype-delete-confirm"
+                      class="h-8"
+                      value={deleteConfirm()}
+                      disabled={deleting()}
+                      autocomplete="off"
+                      aria-describedby="doctype-delete-confirm-hint"
+                      onInput={(event) => setDeleteConfirm(event.currentTarget.value)}
+                    />
+                  </SettingsField>
+
+                  <div class="flex items-start gap-2">
+                    <Checkbox
+                      id="doctype-delete-force"
+                      class="mt-0.5"
+                      checked={deleteForce()}
+                      disabled={deleting()}
+                      onCheckedChange={(checked) => setDeleteForce(checked)}
+                    />
+                    <div class="min-w-0">
+                      <label for="doctype-delete-force" class="text-sm text-foreground">
+                        {tOr(
+                          "views.doctype_builder.delete_force",
+                          "Delete its documents too (force)",
+                        )}
+                      </label>
+                      <p class="text-xs text-muted-foreground">
+                        {tOr(
+                          "views.doctype_builder.delete_force_hint",
+                          "Required when the table is not empty. Every row in it is destroyed.",
+                        )}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div class="flex flex-wrap items-center gap-2">
+                    <Button
+                      variant="destructive"
+                      size="sm"
+                      disabled={
+                        deleting() ||
+                        deleteConfirm().trim() !== name()
+                      }
+                      onClick={() => void remove()}
+                    >
+                      {deleting()
+                        ? tOr("views.doctype_builder.deleting", "Deleting…")
+                        : tOr("views.doctype_builder.delete_confirm", "Delete permanently")}
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={deleting()}
+                      onClick={() => {
+                        setDeleteArmed(false);
+                        setDeleteConfirm("");
+                        setDeleteForce(false);
+                      }}
+                    >
+                      {tOr("common.cancel", "Cancel")}
+                    </Button>
+                  </div>
+                </div>
+              </Show>
+            </section>
+          )}
+        </Show>
       </Show>
     </SettingsPanel>
   );

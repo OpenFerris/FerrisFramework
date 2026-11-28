@@ -4,6 +4,8 @@
  * (`ferris-web/src/app/routes.rs`).
  *
  *   /login                        sign-in, outside the chrome
+ *   /desk/reset                   password recovery, outside the chrome
+ *   /desk/verify-email            email verification, outside the chrome
  *   /                             dashboards
  *   /desk                         the desk grid
  *   /desk/:module/:doctype        list (a Single renders its form in place)
@@ -25,8 +27,9 @@
  * form treats a blank name as an unsaved document.
  */
 
-import { createRouter, useLocation, useParams } from "@solidjs/router";
+import { createRouter, useParams } from "@solidjs/router";
 import { createMemo, lazy, Loading, Match, Switch } from "solid-js";
+import { Errored } from "@solidjs/web";
 import type { JSX } from "@solidjs/web";
 
 import DocumentRoute from "@/app/document-route";
@@ -36,11 +39,15 @@ import { ThemeProvider } from "@/app/theme";
 import { resolveDocSegment } from "@/app/routing";
 import { st } from "@/app/text";
 import { Toaster } from "@/components/ui/toast";
+import { UiFeedProvider } from "@/lib/ui-feed";
 
 // One chunk per screen: the first paint only downloads the shell and the
-// route the user opened. `LoginPage` stays eager — it is the anonymous entry
-// point, and a second round trip before the form would only delay sign-in.
+// route the user opened. `LoginPage` and the two recovery screens stay eager —
+// they are the anonymous entry points, and a second round trip before a form
+// the user needs right now would only delay it.
 import LoginPage from "@/pages/LoginPage";
+import PasswordResetPage from "@/pages/PasswordResetPage";
+import VerifyEmailPage from "@/pages/VerifyEmailPage";
 
 const CalendarPage = lazy(() => import("@/pages/CalendarPage"));
 const DashboardPage = lazy(() => import("@/pages/DashboardPage"));
@@ -49,7 +56,7 @@ const FormPage = lazy(() => import("@/pages/FormPage"));
 const GanttPage = lazy(() => import("@/pages/GanttPage"));
 const KanbanPage = lazy(() => import("@/pages/KanbanPage"));
 const ListPage = lazy(() => import("@/pages/ListPage"));
-const Placeholder = lazy(() => import("@/pages/Placeholder"));
+const PluginPage = lazy(() => import("@/pages/PluginPage"));
 const ReportPage = lazy(() => import("@/pages/ReportPage"));
 const SettingsPage = lazy(() => import("@/pages/SettingsPage"));
 const TreePage = lazy(() => import("@/pages/TreePage"));
@@ -58,20 +65,42 @@ function Root(props: { children?: JSX.Element }) {
   return (
     <SessionProvider>
       <ThemeProvider>
-        <AppFrame>
-          <Loading
-            fallback={
-              <div class="flex w-full flex-col gap-3 p-4" role="status" aria-live="polite">
-                <span class="sr-only">{st("common.loading")}</span>
-                <div class="h-8 w-48 animate-pulse rounded-md bg-foreground/10" />
-                <div class="h-32 w-full animate-pulse rounded-xl bg-foreground/10" />
-              </div>
-            }
-          >
-            {props.children}
-          </Loading>
-        </AppFrame>
-        <Toaster />
+        <UiFeedProvider>
+          <AppFrame>
+            <Errored
+              fallback={(error, reset) => (
+                <div class="m-4 flex flex-col items-start gap-3 rounded-xl border border-destructive/40 bg-destructive/5 p-5" role="alert" data-name="RouteError">
+                  <div class="flex flex-col gap-1">
+                    <h2 class="text-base font-semibold text-foreground">{st("common.error")}</h2>
+                    <p class="max-w-2xl text-sm text-muted-foreground">
+                      {String(error())}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    class="inline-flex h-8 items-center rounded-md border border-input px-3 text-sm font-medium transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                    onClick={() => reset()}
+                  >
+                    {st("views.common.retry")}
+                  </button>
+                </div>
+              )}
+            >
+              <Loading
+                fallback={
+                  <div class="flex w-full flex-col gap-3 p-4" role="status" aria-live="polite">
+                    <span class="sr-only">{st("common.loading")}</span>
+                    <div class="h-8 w-48 animate-pulse rounded-md bg-foreground/10" />
+                    <div class="h-32 w-full animate-pulse rounded-xl bg-foreground/10" />
+                  </div>
+                }
+              >
+                {props.children}
+              </Loading>
+            </Errored>
+          </AppFrame>
+          <Toaster />
+        </UiFeedProvider>
       </ThemeProvider>
     </SessionProvider>
   );
@@ -116,15 +145,12 @@ function DocRoute() {
   );
 }
 
-/** A path no Desk route claimed: an app-declared page (M7 mounts it). */
-function PluginPage() {
-  const location = useLocation();
-  return <Placeholder view="Plugin page" path={location.pathname} />;
-}
-
+/** A path no Desk route claimed: an app-declared page (`/pages/PluginPage`). */
 const Router = createRouter({
   routes: [
     { path: "/login", component: LoginPage },
+    { path: "/desk/reset", component: PasswordResetPage },
+    { path: "/desk/verify-email", component: VerifyEmailPage },
     { path: "/", component: DashboardPage },
     { path: "/desk", component: DesktopPage },
     { path: "/desk/:module/:doctype", component: ListPage },

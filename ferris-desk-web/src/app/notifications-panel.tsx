@@ -14,12 +14,19 @@
  *
  * Every feed has explicit loading, error and empty states: a failed fetch
  * rendered as "you're all caught up" is a lie the user cannot act on.
+ *
+ * Focus is managed like a disclosure/dialog: opening the panel remembers the
+ * element that opened it and moves focus to the first tab; closing it puts
+ * focus back. On desktop the panel is non-modal (no Tab trap, `aria-modal`
+ * false); below `md` it covers the viewport as a dialog, so Tab is trapped
+ * inside it and Escape closes it.
  */
 
 import { on } from "@/lib/solid-compat";
 
 import { createEffect, createSignal, For, onSettled, Show } from "solid-js";
 
+import { ariaBool } from "@/lib/aria";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { AppDialog as Dialog } from "@/components/ui/dialog";
@@ -65,6 +72,12 @@ export function NotificationsPanel(props: NotificationsPanelProps) {
   const [eventsLoading, setEventsLoading] = createSignal(false);
   const [eventsError, setEventsError] = createSignal<string | null>(null);
 
+  // Focus bookkeeping: the panel root, the element that opened it, and whether
+  // the viewport is narrow enough for the panel to be a modal dialog.
+  let panelEl: HTMLElement | undefined;
+  let returnFocus: HTMLElement | null = null;
+  const [mobile, setMobile] = createSignal(false);
+
   const loadEvents = async (): Promise<void> => {
     setEventsLoading(true);
     setEventsError(null);
@@ -75,6 +88,72 @@ export function NotificationsPanel(props: NotificationsPanelProps) {
       setEvents(items);
     }
     setEventsLoading(false);
+  };
+
+  // Opening moves focus into the panel; closing returns it to whatever had it,
+  // which is the bell in the shell. Capture happens before the panel focuses so
+  // a keyboard user never lands back on `<body>`.
+  createEffect(
+    () => props.open,
+    (open) => {
+      if (open) {
+        const active = document.activeElement;
+        returnFocus = active instanceof HTMLElement ? active : null;
+        queueMicrotask(() => {
+          if (!props.open) {
+            return;
+          }
+          const firstTab = panelEl?.querySelector<HTMLElement>('[role="tab"]');
+          (firstTab ?? panelEl)?.focus({ preventScroll: true });
+        });
+        return;
+      }
+      const previous = returnFocus;
+      returnFocus = null;
+      if (previous === null || !previous.isConnected) {
+        return;
+      }
+      // Do not steal focus from a control the user moved to while closing.
+      const active = document.activeElement;
+      if (panelEl?.contains(active) === true || active === null || active === document.body) {
+        previous.focus();
+      }
+    },
+  );
+
+  // The panel is a modal dialog below `md` (the overlay is shown) and a
+  // non-modal disclosure above it, where Tab must stay free to leave.
+  const focusableInPanel = (): HTMLElement[] => {
+    if (panelEl === undefined) {
+      return [];
+    }
+    return Array.from(
+      panelEl.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      ),
+    ).filter((element) => element.getClientRects().length > 0);
+  };
+
+  const trapTab = (event: KeyboardEvent): void => {
+    if (!mobile() || event.key !== "Tab") {
+      return;
+    }
+    const focusable = focusableInPanel();
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (first === undefined || last === undefined) {
+      return;
+    }
+    const active = document.activeElement;
+    if (event.shiftKey) {
+      if (active === first || active === panelEl) {
+        event.preventDefault();
+        last.focus();
+      }
+    } else if (active === last) {
+      event.preventDefault();
+      first.focus();
+    }
   };
 
   // Fetched when the panel opens, like the feed: a notification raised (or an
@@ -111,8 +190,19 @@ export function NotificationsPanel(props: NotificationsPanelProps) {
     };
     window.addEventListener("keydown", onKey);
 
+    // Tailwind's `md` breakpoint: the overlay and the full-width panel are the
+    // `max-md` layout, which is the one that behaves as a dialog.
+    const query = window.matchMedia("(max-width: 767px)");
+    const syncMobile = (): void => {
+      setMobile(query.matches);
+    };
+    syncMobile();
+    query.addEventListener("change", syncMobile);
 
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      query.removeEventListener("change", syncMobile);
+    };
   });
 
   const close = (): void => {
@@ -163,11 +253,16 @@ export function NotificationsPanel(props: NotificationsPanelProps) {
           onClick={close}
         />
         <aside
+          ref={(el) => {
+            panelEl = el;
+          }}
           data-slot="notifications-panel"
           role="dialog"
-          aria-modal="false"
+          aria-modal={ariaBool(mobile())}
           aria-label={st("desk.notifications.title")}
+          tabindex="-1"
           class={`fixed bottom-0 right-0 top-12 z-50 flex w-full flex-col border-l border-border bg-background shadow-2xl md:w-96 ${offset()}`}
+          onKeyDown={trapTab}
         >
           <Tabs
             id="notification-tabs"

@@ -22,6 +22,8 @@ type Catalogue = Record<string, string>;
 
 let catalogue: Catalogue = {};
 let loading: Promise<void> | null = null;
+/** Whether `catalogue` holds a fetched catalogue (distinct from an empty one). */
+let loaded = false;
 let locale = "";
 
 const [version, setVersion] = createSignal(0);
@@ -32,18 +34,45 @@ export function currentLocale(): string {
   return locale;
 }
 
-/** Load the catalogue once. Failures are surfaced by missing keys, not thrown. */
+/**
+ * Load the catalogue once.
+ *
+ * A failure is not cached: the promise is dropped so the session's retry (or a
+ * later caller) asks again, and the shell's labels recover without a full
+ * reload. Failures are still surfaced by missing keys, never thrown.
+ */
 export function ensureCatalogue(): Promise<void> {
   if (loading === null) {
-    loading = loadCatalogue();
+    loading = loadCatalogue()
+      .then((succeeded) => {
+        if (!succeeded) {
+          loading = null;
+        }
+      })
+      .catch(() => {
+        loading = null;
+      });
   }
   return loading;
 }
 
-async function loadCatalogue(): Promise<void> {
+/**
+ * Drop a failed catalogue promise so the next `ensureCatalogue()` retries.
+ *
+ * A successful catalogue is kept: it is the tab's copy for the rest of the
+ * session and only a reload can change the locale. The session's `retry`
+ * calls this before re-running the boot probe.
+ */
+export function resetCatalogue(): void {
+  if (!loaded) {
+    loading = null;
+  }
+}
+
+async function loadCatalogue(): Promise<boolean> {
   const policy = await apiGet("/api/i18n");
   if (!policy.ok) {
-    return;
+    return false;
   }
   const advertised = readPolicy(policy.body);
 
@@ -58,15 +87,15 @@ async function loadCatalogue(): Promise<void> {
 
   const tag = chooseLocale(requested, supported);
   if (tag === "") {
-    return;
+    return false;
   }
 
   const response = await apiGet(`/api/i18n/${encodeURIComponent(tag)}`);
   if (!response.ok || response.status < 200 || response.status >= 300) {
-    return;
+    return false;
   }
   if (response.body === null || typeof response.body !== "object") {
-    return;
+    return false;
   }
   const next: Catalogue = {};
   for (const [key, value] of Object.entries(response.body as Record<string, unknown>)) {
@@ -76,7 +105,9 @@ async function loadCatalogue(): Promise<void> {
   }
   catalogue = next;
   locale = tag;
+  loaded = true;
   setVersion((current) => current + 1);
+  return true;
 }
 
 interface Policy {
@@ -173,5 +204,7 @@ export function interpolate(template: string, args: [string, string][]): string 
 export function installCatalogue(next: Catalogue, tag = "en"): void {
   catalogue = { ...next };
   locale = tag;
+  loaded = true;
+  loading = null;
   setVersion((current) => current + 1);
 }

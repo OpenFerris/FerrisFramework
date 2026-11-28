@@ -1,19 +1,26 @@
 
 /**
- * The form's contribution to the shell's top bar.
+ * The shell's top-bar action registry.
  *
  * The Desk has exactly one bar per route: the form publishes its status, primary
  * action and "⋯" menu into the shell bar instead of drawing a second card inside
- * the page (`ferris-web/src/components/views/form/topbar/*`). The shell owns the
- * bar (it is a sibling of `<Routes>`), so the form cannot hand it props; it
- * publishes them through this registry, the Solid twin of the
- * `TopBarActions`/`TopBarStatus` context the Leptos `FormTopBar` writes into.
+ * the page (`ferris-web/src/components/views/form/topbar/*`); a list or a
+ * collection view publishes the shared view switcher, reload and "New"
+ * (`lib/collection-actions.ts`, the twin of `use_collection_actions`); the
+ * desktop publishes its arrange/Edit controls. The shell owns the bar (it is a
+ * sibling of `<Routes>`), so a route cannot hand it props; it publishes them
+ * through this registry, the Solid twin of the `TopBarActions`/`TopBarStatus`
+ * context the Leptos views write into.
  *
  * The registry is a plain signal: `publish` replaces the whole state on every
  * change and `null` restores the shell's default bar (search, bell, user menu)
- * when the form unmounts. Actions are closures created per publish, which is
+ * when the route unmounts. Actions are closures created per publish, which is
  * harmless in Solid — unlike the Leptos callbacks, they are not owned by a
  * reactive run that a later state change disposes.
+ *
+ * The neutral names (`TopBarProvider`, `TopBarState`, `useTopBar`,
+ * `TopBarRegistry`) are the public API for routes that are not forms; the
+ * `FormBar*` names stay as the historical aliases the form already imports.
  */
 
 import { createContext,
@@ -91,7 +98,7 @@ export interface FormBarButton {
   label: string;
   /** Leading glyph, e.g. the `+` on "Add widget". */
   icon?: ListIconName;
-  variant?: "default" | "outline" | "ghost";
+  variant?: "default" | "secondary" | "outline" | "ghost";
   disabled?: boolean;
   /** Accessible name when the label alone is not enough. */
   title?: string;
@@ -123,8 +130,23 @@ export interface FormBarSwitcher {
   current: FormBarSwitcherOption;
 }
 
+/**
+ * Everything a route contributes to the shell's one bar.
+ *
+ * `publish(state)` replaces this whole object: there is no partial merge, so a
+ * route always describes its complete bar. All action slots are optional and
+ * empty by default; the shell decides the order and the responsive rules.
+ */
 export interface FormBarState {
   status: FormBarStatus | null;
+  /**
+   * The document type the bar belongs to, when the route is document-shaped.
+   *
+   * The bar is the only place that knows which document is on screen; a
+   * dashboard publishes no doctype (its bar is not a document bar), so this
+   * stays optional.
+   */
+  doctype?: string;
   /** Page title drawn beside the breadcrumbs (`TopBarTitle` in Core). */
   title?: string | null;
   /** The transient "Saving…" companion of the status pill, if any. */
@@ -175,7 +197,30 @@ export function FormBarProvider(props: { children?: JSX.Element }): JSX.Element 
   );
 }
 
-/** The registry, or `null` outside the shell (standalone renders and tests). */
+/**
+ * The top-bar action registry, or `null` outside the shell (standalone renders
+ * and tests).
+ *
+ * A route publishes its complete bar with `publish(state)` — replacing the
+ * previous state, never merging — and must `publish(null)` on cleanup so the
+ * next route starts from the shell's default bar.
+ */
 export function useFormBar(): FormBarRegistry | null {
   return useContext(FormBarContext) ?? null;
 }
+
+// ── Neutral public names ──────────────────────────────────────────────────
+// The registry is not form-specific: collection views and the desktop publish
+// into the same seam. These aliases are the names new routes should import;
+// `FormBar*` remains for the form and the list, which predate the rename.
+
+export {
+  FormBarProvider as TopBarProvider,
+  useFormBar as useTopBar,
+};
+
+/** The state a route publishes into the shell's single top bar. */
+export type TopBarState = FormBarState;
+
+/** The registry a route reads and writes through `useTopBar()`. */
+export type TopBarRegistry = FormBarRegistry;

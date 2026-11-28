@@ -339,6 +339,14 @@
     max-width: calc(100vw - 24px);
   }
 
+  /* The phone bottom bar owns the last 4rem plus the home-indicator inset;
+     a toast at 12px would sit on top of it. */
+  @media (max-width: 767px) {
+    .ferris-toaster {
+      bottom: calc(4rem + env(safe-area-inset-bottom, 0px) + 12px);
+    }
+  }
+
   .ferris-toast {
     position: relative;
     display: flex;

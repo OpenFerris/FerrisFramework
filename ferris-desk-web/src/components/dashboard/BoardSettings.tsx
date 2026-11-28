@@ -5,11 +5,10 @@ import { ariaBool } from "@/lib/aria";
  * full-screen title flag — for this board, and (when the server allows it) for
  * the Desk's global base.
  *
- * Colours are semantic tokens only. The contract can carry a free-form
- * `background_custom`, but this Desk does not offer one in the control: a
- * token name is what both panels store and an app-declared custom value is
- * validated before it repaints (see `appearance.ts`), never escaped into a
- * class name.
+ * Colours are semantic tokens by default. The custom field accepts a theme
+ * token (`--card`) or a colour the board can validate (`appearance.ts` never
+ * escapes the value into a class name), so the contract's
+ * `background_custom` is actually reachable from this drawer.
  */
 
 import { For, Show } from "solid-js";
@@ -140,7 +139,7 @@ export function BoardSettings(props: BoardSettingsProps) {
         <label class="flex flex-col gap-1.5">
           <span class="text-xs font-medium">{t("views.dashboard.style.board_background")}</span>
           <Select
-            value={style().background ?? (style().background_custom === undefined ? "" : "custom")}
+            value={style().background ?? ""}
             onChange={(event) => {
               const value = event.currentTarget.value;
               change({
@@ -154,15 +153,21 @@ export function BoardSettings(props: BoardSettingsProps) {
             <For each={SURFACE_TOKENS}>
               {([token, key]) => <option value={token}>{t(key)}</option>}
             </For>
-            <Show
-              when={
-                style().background_custom !== undefined &&
-                style().background === undefined
-              }
-            >
-              <option value="custom">{t("views.dashboard.style.custom")}</option>
-            </Show>
           </Select>
+        </label>
+        <label class="flex flex-col gap-1.5">
+          <span class="text-xs font-medium">{t("views.dashboard.style.custom_color")}</span>
+          <Input
+            value={displayCustom(style().background_custom)}
+            placeholder="--token"
+            onInput={(event) => {
+              const value = normaliseCustom(event.currentTarget.value);
+              change({ background: undefined, background_custom: value });
+            }}
+          />
+          <span class="text-[0.65rem] text-muted-foreground">
+            {t("views.dashboard.style.custom_hint")}
+          </span>
         </label>
       </section>
 
@@ -183,6 +188,26 @@ export function BoardSettings(props: BoardSettingsProps) {
       </section>
     </Sheet>
   );
+}
+
+/**
+ * The `background_custom` value a typed answer means.
+ *
+ * `--token` references a theme token and becomes `var(--token)`; a hex, a
+ * colour function or a keyword is handed to the board's validator unchanged.
+ */
+function normaliseCustom(value: string): string | undefined {
+  const clean = value.trim();
+  if (clean === "") {
+    return undefined;
+  }
+  return /^--[A-Za-z0-9-]+$/.test(clean) ? `var(${clean})` : clean;
+}
+
+/** The editor shows a token as the operator typed it, not wrapped in `var()`. */
+function displayCustom(value: string | undefined): string {
+  const match = /^var\((--[A-Za-z0-9-]+)\)$/.exec((value ?? "").trim());
+  return match?.[1] ?? value ?? "";
 }
 
 function ScopeButton(props: { active: boolean; label: string; onClick: () => void }) {

@@ -138,10 +138,52 @@ export interface Dashboard {
   widgets: WidgetInstance[];
 }
 
+/**
+ * One `ui_extensions` declaration: a custom element an app publishes for a
+ * host surface (`ferris-web/src/ext/mod.rs` on the reference side). The Desk
+ * mounts only the whole-view `form.view` declaration.
+ *
+ * `component: "iframe"` is the documented escape hatch: the Desk mounts a
+ * same-origin `<iframe>` instead of `<ferris-iframe>`.
+ */
+export interface UiExtension {
+  /** Declared surface; `form.view` is the one the Desk mounts. */
+  slot: string;
+  /** DocType this declaration is scoped to; absent applies to every one. */
+  doctype?: string;
+  /** Custom element (without the `ferris-` prefix), or `"iframe"`. */
+  component: string;
+  label?: string;
+  /** Initial props; a `$field` value is projected from the row document. */
+  props: Array<[string, string]>;
+  /** Role/capability required to see the extension (client-side visibility). */
+  requires?: string;
+}
+
+/** One website route an app publishes (`contract::WebsiteRoute`). */
+export interface WebsiteRoute {
+  path: string;
+  component: string;
+  /** `"page"` (default) or `"bare"` (no desk chrome). */
+  type: string;
+}
+
+export interface Website {
+  routes: WebsiteRoute[];
+}
+
 export interface AppUi {
   owner: string;
+  /**
+   * Declared extensions. Optional in TypeScript only so hand-written fixtures
+   * written before M7 keep compiling; `parseUiFeed` always fills it in.
+   */
+  extensions?: UiExtension[];
   dashboards: Dashboard[];
   widgets: WidgetDef[];
+  website?: Website;
+  /** UI asset paths (scripts/stylesheets), served at `/plugins/{owner}/asset/…`. */
+  assets?: string[];
 }
 
 export interface UiFeed {
@@ -350,6 +392,58 @@ function parseWidgets(value: unknown): WidgetInstance[] {
     .filter((widget): widget is WidgetInstance => widget !== null);
 }
 
+/** One slot declaration, or `null` when it carries no slot or component. */
+export function parseUiExtension(value: unknown): UiExtension | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const slot = text(value.slot);
+  const component = text(value.component);
+  if (slot === "" || component === "") {
+    return null;
+  }
+  return {
+    slot,
+    doctype: optionalText(value.doctype),
+    component,
+    label: optionalText(value.label),
+    props: parseParams(value.props),
+    requires: optionalText(value.requires),
+  };
+}
+
+export function parseWebsiteRoute(value: unknown): WebsiteRoute | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const path = text(value.path);
+  const component = text(value.component);
+  if (path === "" || component === "") {
+    return null;
+  }
+  // The wire key is `type` (`#[serde(rename = "type")]`); `kind` is accepted
+  // for fixtures written against the spec-side name.
+  return {
+    path,
+    component,
+    type: text(value.type ?? value.kind, "page"),
+  };
+}
+
+export function parseWebsite(value: unknown): Website | undefined {
+  if (!isRecord(value)) {
+    return undefined;
+  }
+  if (!Array.isArray(value.routes)) {
+    return { routes: [] };
+  }
+  return {
+    routes: value.routes
+      .map(parseWebsiteRoute)
+      .filter((route): route is WebsiteRoute => route !== null),
+  };
+}
+
 export function parseDashboard(value: unknown): Dashboard | null {
   if (!isRecord(value)) {
     return null;
@@ -387,6 +481,11 @@ export function parseUiFeed(value: unknown): UiFeed | null {
     }
     apps.push({
       owner,
+      extensions: Array.isArray(entry.extensions)
+        ? entry.extensions
+            .map(parseUiExtension)
+            .filter((extension): extension is UiExtension => extension !== null)
+        : [],
       dashboards: Array.isArray(entry.dashboards)
         ? entry.dashboards
             .map(parseDashboard)
@@ -396,6 +495,10 @@ export function parseUiFeed(value: unknown): UiFeed | null {
         ? entry.widgets
             .map(parseWidgetDef)
             .filter((def): def is WidgetDef => def !== null)
+        : [],
+      website: parseWebsite(entry.website),
+      assets: Array.isArray(entry.assets)
+        ? entry.assets.filter((asset): asset is string => typeof asset === "string")
         : [],
     });
   }
@@ -517,4 +620,31 @@ export function documentStyle(value: unknown): DashboardStyle | undefined {
     }
   }
   return isRecord(value) ? parseDashboardStyle(value) : undefined;
+}
+
+/** One declaration paired with the app that made it. */
+export interface SlotExtension {
+  owner: string;
+  extension: UiExtension;
+}
+
+/**
+ * Whether a declaration applies to `current`.
+ *
+ * DocTypes compare case-insensitively. A declaration **without** a doctype
+ * applies to every doctype; one **with** a doctype never matches the
+ * document-less case (`current === null`), so a doctype-scoped declaration is
+ * ignored instead of leaking into a surface with no document.
+ */
+export function doctypeMatches(
+  declared: string | null | undefined,
+  current: string | null | undefined,
+): boolean {
+  if (declared === null || declared === undefined || declared === "") {
+    return true;
+  }
+  if (current === null || current === undefined || current === "") {
+    return false;
+  }
+  return declared.toLowerCase() === current.toLowerCase();
 }

@@ -61,7 +61,7 @@ describe("readKanbanMeta", () => {
       fields: [{ fieldname: "title", fieldtype: "Data" }],
     };
     expect(readKanbanMeta(bare)).toMatchObject({
-      group: { field: "docstatus", options: ["0", "1", "2"], movable: false },
+      group: { field: "docstatus", options: ["draft", "submitted", "cancelled"], movable: false },
       titleField: "name",
     });
   });
@@ -143,19 +143,24 @@ describe("kanbanColumns", () => {
     expect(columns.map((column) => column.key)).toEqual(["Acme", "Zenith", EMPTY_COLUMN]);
   });
 
-  it("groups an integer docstatus into its declared columns", () => {
+  it("groups docstatus by the engine's word, including legacy smallints", () => {
     const bare = readKanbanMeta({
       name: "Note",
       fields: [{ fieldname: "title", fieldtype: "Data" }],
     });
     const columns = kanbanColumns(
-      [row("N1", { docstatus: 0 }), row("N2", { docstatus: 1 })],
+      [
+        row("N1", { docstatus: 0 }),
+        row("N2", { docstatus: "submitted" }),
+        row("N3", { docstatus: "1" }),
+        row("N4", { docstatus: "cancelled" }),
+      ],
       bare.group,
     );
     expect(columns.map((column) => [column.key, column.cards.length])).toEqual([
-      ["0", 1],
-      ["1", 1],
-      ["2", 0],
+      ["draft", 1],
+      ["submitted", 2],
+      ["cancelled", 1],
     ]);
   });
 });

@@ -25,34 +25,45 @@ import type { JsonValue } from "@/types/bridge";
 /* -------------------------------------------------------------------------- */
 
 /**
- * The canonical fieldtypes the builder offers: the Rust list verbatim. The
- * server's allowlist is case-sensitive, so a type outside it is a save error
- * and is rejected before the round trip.
+ * One entry of `GET /api/doctype/fieldtypes`.
+ *
+ * The list is the server's canonical vocabulary (`ferris-schema`'s
+ * `FIELDTYPES`); the builder never carries its own copy. `layout` marks the
+ * structural breaks and `virtual` marks types that have no value column of
+ * their own (a `Table` lives in a child table).
  */
-export const FIELD_TYPES = [
-  "Data",
-  "Text",
-  "Int",
-  "Float",
-  "Currency",
-  "Percent",
-  "Check",
-  "Date",
-  "Datetime",
-  "Select",
-  "Link",
-  "Table",
-  "JSON",
-  "Password",
-  "Secret",
-] as const;
-
-const FIELD_TYPE_SET: ReadonlySet<string> = new Set(FIELD_TYPES);
+export interface FieldTypeOption {
+  name: string;
+  layout: boolean;
+  virtual: boolean;
+}
 
 /** The field kinds that cannot be saved without an `options` value. */
 export function needsOptions(fieldtype: string): boolean {
   return fieldtype === "Select" || fieldtype === "Link" || fieldtype === "Table";
 }
+
+/** The field-role/placement keys the builder edits as first-class properties. */
+export const DOCTYPE_LAYOUT_FIELDS = [
+  ["title_field", "views.doctype_builder.layout_title_field", "Title field"],
+  ["image_field", "views.doctype_builder.layout_image_field", "Image field"],
+  ["icon_field", "views.doctype_builder.layout_icon_field", "Icon field"],
+  ["color_field", "views.doctype_builder.layout_color_field", "Color field"],
+  ["subject_field", "views.doctype_builder.layout_subject_field", "Subject field"],
+  ["content_field", "views.doctype_builder.layout_content_field", "Content field"],
+  ["sender_field", "views.doctype_builder.layout_sender_field", "Sender field"],
+  ["recipient_field", "views.doctype_builder.layout_recipient_field", "Recipient field"],
+] as const;
+
+/** The boolean placement keys the builder edits as first-class properties. */
+export const DOCTYPE_LAYOUT_FLAGS = [
+  ["quick_entry", "views.doctype_builder.layout_quick_entry", "Quick entry"],
+  ["in_sidebar", "views.doctype_builder.layout_in_sidebar", "Sidebar"],
+  ["in_create", "views.doctype_builder.layout_in_create", "Create"],
+  ["in_dialog", "views.doctype_builder.layout_in_dialog", "Dialog"],
+  ["in_preview", "views.doctype_builder.layout_in_preview", "Preview"],
+  ["in_dashboard", "views.doctype_builder.layout_in_dashboard", "Dashboard"],
+] as const;
 
 /* -------------------------------------------------------------------------- */
 /* DocType builder: draft model                                                */
@@ -96,6 +107,27 @@ export interface DoctypeDraft {
   name: string;
   module: string;
   is_child_table: boolean;
+  /** Included in the global `/api/search` scan (ignored for child tables). */
+  in_global_search: boolean;
+  /** The field that gives a document its display title. */
+  title_field: string;
+  /** Field-role metadata: which field supplies each standard view. */
+  image_field: string;
+  icon_field: string;
+  color_field: string;
+  subject_field: string;
+  content_field: string;
+  sender_field: string;
+  recipient_field: string;
+  /** The workflow that governs this DocType, when it has one. */
+  workflow: string;
+  /** Placement flags the Desk reads from `DoctypeMeta`. */
+  quick_entry: boolean;
+  in_sidebar: boolean;
+  in_create: boolean;
+  in_dialog: boolean;
+  in_preview: boolean;
+  in_dashboard: boolean;
   fields: DoctypeFieldDraft[];
   /** Opaque `PermissionRule[]`: edited on the Permissions tab, not here. */
   permissions: JsonValue[];
@@ -133,6 +165,22 @@ const DOCTYPE_KEYS: ReadonlySet<string> = new Set([
   "name",
   "module",
   "is_child_table",
+  "in_global_search",
+  "title_field",
+  "image_field",
+  "icon_field",
+  "color_field",
+  "subject_field",
+  "content_field",
+  "sender_field",
+  "recipient_field",
+  "workflow",
+  "quick_entry",
+  "in_sidebar",
+  "in_create",
+  "in_dialog",
+  "in_preview",
+  "in_dashboard",
   "fields",
   "permissions",
 ]);
@@ -176,6 +224,24 @@ export function blankDoctypeDraft(): DoctypeDraft {
     name: "",
     module: "Custom",
     is_child_table: false,
+    // A new non-child DocType is searchable unless the operator unchecks it;
+    // a child table is never independently searchable.
+    in_global_search: true,
+    title_field: "",
+    image_field: "",
+    icon_field: "",
+    color_field: "",
+    subject_field: "",
+    content_field: "",
+    sender_field: "",
+    recipient_field: "",
+    workflow: "",
+    quick_entry: false,
+    in_sidebar: false,
+    in_create: false,
+    in_dialog: false,
+    in_preview: false,
+    in_dashboard: false,
     fields: [],
     permissions: [],
     extra: {},
@@ -252,6 +318,25 @@ export function parseDoctypeDraft(value: unknown): DoctypeDraft {
     name: text(source.name),
     module: text(source.module),
     is_child_table: flag(source.is_child_table),
+    in_global_search:
+      source.in_global_search === undefined
+        ? !flag(source.is_child_table)
+        : flag(source.in_global_search),
+    title_field: text(source.title_field),
+    image_field: text(source.image_field),
+    icon_field: text(source.icon_field),
+    color_field: text(source.color_field),
+    subject_field: text(source.subject_field),
+    content_field: text(source.content_field),
+    sender_field: text(source.sender_field),
+    recipient_field: text(source.recipient_field),
+    workflow: text(source.workflow),
+    quick_entry: flag(source.quick_entry),
+    in_sidebar: flag(source.in_sidebar),
+    in_create: flag(source.in_create),
+    in_dialog: flag(source.in_dialog),
+    in_preview: flag(source.in_preview),
+    in_dashboard: flag(source.in_dashboard),
     fields,
     permissions: Array.isArray(source.permissions)
       ? (source.permissions as JsonValue[])
@@ -315,14 +400,27 @@ export function fieldToWire(field: DoctypeFieldDraft): Record<string, JsonValue>
 
 /** The exact body `POST /api/doctype` and `PUT /api/doctype/{name}` accept. */
 export function doctypePayload(draft: DoctypeDraft): Record<string, JsonValue> {
-  return {
+  const wire: Record<string, JsonValue> = {
     ...draft.extra,
     name: draft.name.trim(),
     module: draft.module.trim(),
     is_child_table: draft.is_child_table,
+    // A child table has no standalone list/search entry of its own.
+    in_global_search: !draft.is_child_table && draft.in_global_search,
+    quick_entry: draft.quick_entry,
+    in_sidebar: draft.in_sidebar,
+    in_create: draft.in_create,
+    in_dialog: draft.in_dialog,
+    in_preview: draft.in_preview,
+    in_dashboard: draft.in_dashboard,
     fields: draft.fields.map(fieldToWire),
     permissions: draft.permissions,
   };
+  for (const [key] of DOCTYPE_LAYOUT_FIELDS) {
+    putText(wire, key, draft[key]);
+  }
+  putText(wire, "workflow", draft.workflow);
+  return wire;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -379,7 +477,10 @@ export function moveField(draft: DoctypeDraft, id: number, delta: number): Docty
  * messages are `draft.rs::validate`'s, so the two apps explain a rejection the
  * same way.
  */
-export function validateDoctypeDraft(draft: DoctypeDraft): string | null {
+export function validateDoctypeDraft(
+  draft: DoctypeDraft,
+  knownTypes?: ReadonlySet<string>,
+): string | null {
   const name = draft.name.trim();
   if (name === "") {
     return tOr("views.doctype_builder.validation.name_required", "Give the DocType a name.");
@@ -420,7 +521,7 @@ export function validateDoctypeDraft(draft: DoctypeDraft): string | null {
       return tOr("views.doctype_builder.validation.duplicate", "Field `{field}` is declared twice.", [["field", fieldname]]);
     }
     seen.add(fieldname);
-    if (!FIELD_TYPE_SET.has(field.fieldtype)) {
+    if (knownTypes !== undefined && !knownTypes.has(field.fieldtype)) {
       return tOr("views.doctype_builder.validation.unsupported_type", "Field `{field}` has an unsupported type `{type}`.", [["field", fieldname], ["type", field.fieldtype]]);
     }
     if (needsOptions(field.fieldtype) && field.options.trim() === "") {
@@ -440,6 +541,8 @@ export interface DoctypeDraftDiff {
   renamed: boolean;
   moduleChanged: boolean;
   childChanged: boolean;
+  /** Searchability, field roles, placement flags or the workflow changed. */
+  layoutChanged: boolean;
   /** Fieldnames present only in the draft, in draft order. */
   added: string[];
   /** Fieldnames present only in the saved draft, in saved order. */
@@ -495,6 +598,7 @@ export function draftDiff(
       renamed: false,
       moduleChanged: draft.module.trim() !== "Custom",
       childChanged: draft.is_child_table,
+      layoutChanged: false,
       added: draft.fields.map(fieldnameOf),
       removed: [],
       changed: [],
@@ -542,12 +646,20 @@ export function draftDiff(
   const renamed = saved.name.trim() !== draft.name.trim();
   const moduleChanged = saved.module.trim() !== draft.module.trim();
   const childChanged = saved.is_child_table !== draft.is_child_table;
+  const searchable = (value: DoctypeDraft): boolean =>
+    !value.is_child_table && value.in_global_search;
+  const layoutChanged =
+    searchable(saved) !== searchable(draft) ||
+    saved.workflow.trim() !== draft.workflow.trim() ||
+    DOCTYPE_LAYOUT_FIELDS.some(([key]) => saved[key].trim() !== draft[key].trim()) ||
+    DOCTYPE_LAYOUT_FLAGS.some(([key]) => saved[key] !== draft[key]);
 
   return {
     dirty:
       renamed ||
       moduleChanged ||
       childChanged ||
+      layoutChanged ||
       added.length > 0 ||
       removed.length > 0 ||
       changed.length > 0 ||
@@ -555,6 +667,7 @@ export function draftDiff(
     renamed,
     moduleChanged,
     childChanged,
+    layoutChanged,
     added,
     removed,
     changed,

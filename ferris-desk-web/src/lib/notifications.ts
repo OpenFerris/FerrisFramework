@@ -253,9 +253,11 @@ export interface NotificationStream {
 /**
  * Open the authenticated SSE stream.
  *
- * `EventSource` reconnects on its own after a dropped connection, so the shell
- * only has to close it on sign-out. A 401 closes the source; the 401 handler in
- * `effects.ts` is what opens the relogin dialog, not this module.
+ * Events are delivered by the server; this module owns the connection policy.
+ * A dropped source is retried with exponential backoff and jitter (1 s → 30 s,
+ * at most six attempts) instead of the browser's own hot loop. The stream is
+ * closed while the tab is hidden and reopened on return, so a forgotten tab
+ * does not hold a socket or hammer a restarting server; `close()` is final.
  */
 export function connectNotificationStream(
   handlers: NotificationStreamHandlers,
@@ -263,24 +265,85 @@ export function connectNotificationStream(
   if (typeof EventSource === "undefined") {
     return { close: () => undefined };
   }
-  const source = new EventSource(STREAM_PATH);
-  source.onopen = () => handlers.onStatus("open");
-  source.onerror = () => handlers.onStatus("error");
-  source.onmessage = (event: MessageEvent) => {
-    if (typeof event.data !== "string" || event.data.trim() === "") {
-      return;
-    }
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(event.data);
-    } catch {
-      return;
-    }
-    const feed = parseNotificationFeed({ items: [parsed], unread: 0 });
-    const item = feed.items[0];
-    if (item !== undefined) {
-      handlers.onNotification(item);
+
+  let source: EventSource | null = null;
+  let timer: number | undefined;
+  let attempt = 0;
+  let closed = false;
+
+  const clearTimer = (): void => {
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      timer = undefined;
     }
   };
-  return { close: () => source.close() };
+
+  const open = (): void => {
+    if (closed || typeof document !== "undefined" && document.hidden) {
+      return;
+    }
+    clearTimer();
+    const next = new EventSource(STREAM_PATH);
+    source = next;
+    next.onopen = () => {
+      attempt = 0;
+      handlers.onStatus("open");
+    };
+    next.onerror = () => {
+      handlers.onStatus("error");
+      next.close();
+      if (source === next) {
+        source = null;
+      }
+      if (closed || attempt >= 6) {
+        return;
+      }
+      // 1, 2, 4, 8, 16, 30 s with up to 25 % jitter.
+      const base = Math.min(30_000, 1_000 * 2 ** attempt);
+      attempt += 1;
+      timer = window.setTimeout(open, base + Math.random() * base * 0.25);
+    };
+    next.onmessage = (event: MessageEvent) => {
+      if (typeof event.data !== "string" || event.data.trim() === "") {
+        return;
+      }
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(event.data);
+      } catch {
+        return;
+      }
+      const feed = parseNotificationFeed({ items: [parsed], unread: 0 });
+      const item = feed.items[0];
+      if (item !== undefined) {
+        handlers.onNotification(item);
+      }
+    };
+  };
+
+  const onVisibility = (): void => {
+    if (document.hidden) {
+      clearTimer();
+      source?.close();
+      source = null;
+      return;
+    }
+    if (source === null && !closed) {
+      attempt = 0;
+      open();
+    }
+  };
+
+  document.addEventListener("visibilitychange", onVisibility);
+  open();
+
+  return {
+    close: () => {
+      closed = true;
+      clearTimer();
+      document.removeEventListener("visibilitychange", onVisibility);
+      source?.close();
+      source = null;
+    },
+  };
 }

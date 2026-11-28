@@ -13,20 +13,22 @@
  * are drawn in a stable order rather than in an order the client invented.
  */
 
+import { ariaBool } from "@/lib/aria";
 import { on } from "@/lib/solid-compat";
 
 import { useParams } from "@solidjs/router";
-import { createTrackedEffect, createMemo, createSignal, onCleanup, Show } from "solid-js";
+import { createTrackedEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 
 import { GanttBoard } from "@/components/collections/gantt/GanttBoard";
-import { GanttToolbar } from "@/components/collections/gantt/GanttToolbar";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { t, tOr } from "@/app/text";
+import { useCollectionActions } from "@/lib/collection-actions";
 import { apiGet, apiRequest, errorText } from "@/lib/effects";
 import {
   GANTT_PAGE,
+  GANTT_ZOOMS,
   barsAndTimeline,
   ganttScale,
   readGanttConfig,
@@ -35,6 +37,19 @@ import {
   type GanttZoom,
 } from "@/lib/gantt";
 import type { JsonValue } from "@/types/bridge";
+
+/** The zoom control's labels, exactly the reference `GanttToolbar`'s. */
+const ZOOM_LABELS: Record<GanttZoom, string> = {
+  day: "views.gantt.zoom_day",
+  week: "views.gantt.zoom_week",
+  month: "views.gantt.zoom_month",
+};
+
+const ZOOM_FALLBACKS: Record<GanttZoom, string> = {
+  day: "Day",
+  week: "Week",
+  month: "Month",
+};
 
 interface ListBody {
   data: JsonValue[];
@@ -93,6 +108,8 @@ export default function GanttPage() {
   const routeModule = () => params.module ?? "";
 
   const [config, setConfig] = createSignal<GanttConfig | null>(null);
+  /** The raw `DynMeta` payload: the collection bar reads it, see below. */
+  const [metaRaw, setMetaRaw] = createSignal<unknown>(null);
   const [rows, setRows] = createSignal<JsonValue[]>([]);
   const [total, setTotal] = createSignal(0);
   const [loading, setLoading] = createSignal(true);
@@ -115,6 +132,7 @@ export default function GanttPage() {
     setLoading(true);
     setFailure(null);
     setConfig(null);
+    setMetaRaw(null);
     setRows([]);
     setTotal(0);
 
@@ -124,6 +142,7 @@ export default function GanttPage() {
         return;
       }
       const read = readGanttConfig(meta);
+      setMetaRaw(meta);
       setConfig(read);
       const configured = read.startField !== null && read.endField !== null;
       // Without a start and an end there is nothing to place. Reading rows
@@ -160,6 +179,12 @@ export default function GanttPage() {
     disposed = true;
   });
 
+  // The shared collection bar: switcher, reload and "New". The zoom is a body
+  // control (the timeline's own density), so it stays in the page.
+  useCollectionActions(metaRaw, "gantt", () => {
+    void load();
+  });
+
   const title = () => config()?.title ?? "";
   const moduleName = () => {
     const configured = config()?.module ?? "";
@@ -168,8 +193,6 @@ export default function GanttPage() {
     }
     return routeModule() !== "" ? routeModule() : doctype();
   };
-  const newHref = () =>
-    `/desk/${encodeURIComponent(moduleName())}/${encodeURIComponent(doctype())}/new`;
   const settingsHref = () =>
     `/desk/${encodeURIComponent(moduleName())}/${encodeURIComponent(doctype())}/layout`;
 
@@ -231,13 +254,24 @@ export default function GanttPage() {
           </p>
         </div>
         <div class="flex min-w-0 flex-wrap items-center gap-2">
-          <GanttToolbar
-            zoom={zoom()}
-            newHref={newHref()}
-            busy={loading()}
-            onZoom={setZoom}
-            onReload={() => void load()}
-          />
+          <div
+            role="group"
+            aria-label={tOr("views.gantt.zoom", "Zoom")}
+            class="flex items-center gap-1 rounded-lg border border-border p-0.5"
+          >
+            <For each={GANTT_ZOOMS}>
+              {(level) => (
+                <Button
+                  size="sm"
+                  variant={zoom() === level ? "secondary" : "ghost"}
+                  aria-pressed={ariaBool(zoom() === level)}
+                  onClick={() => setZoom(level)}
+                >
+                  {tOr(ZOOM_LABELS[level], ZOOM_FALLBACKS[level])}
+                </Button>
+              )}
+            </For>
+          </div>
         </div>
       </header>
 

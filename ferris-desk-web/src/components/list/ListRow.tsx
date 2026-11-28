@@ -48,6 +48,33 @@ export interface ListRowProps {
   onOpen: (name: string) => void;
 }
 
+/**
+ * The text one metadata cell draws, shared with the table header so both can
+ * compute the same column floor. A virtualized row is its own grid: without a
+ * shared, content-derived width the header and every row would size
+ * `max-content` independently and their columns would drift apart on a phone.
+ */
+export function listCellText(column: ListColumn, row: Row): string {
+  if (column.fieldtype === "Check") {
+    const value = row[column.fieldname];
+    // The reference hardcodes `Sí`/`No` in `display_value`; the catalogue is
+    // the locale-aware rule, so English shows Yes/No and Spanish Sí/No.
+    if (value === true) {
+      return tOr("components.list.filter.yes", "Yes");
+    }
+    if (value === false) {
+      return tOr("components.list.filter.no", "No");
+    }
+    return "";
+  }
+  if (column.fieldtype === "Datetime") {
+    // The stored RFC 3339 stamp is unreadable in a dense list; the hosted Desk
+    // shows the age and keeps the exact date in the tooltip.
+    return stampAge(row[column.fieldname]).age;
+  }
+  return displayValue(column.fieldtype, row[column.fieldname]);
+}
+
 /** Whether a click landed on a control rather than on the row surface. */
 function interactiveTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) {
@@ -70,31 +97,13 @@ export function ListRow(props: ListRowProps) {
     }
   };
 
-  const cellTextFor = (column: ListColumn): string => {
-    if (column.fieldtype === "Check") {
-      const value = props.row[column.fieldname];
-      // The reference hardcodes `Sí`/`No` in `display_value`; the catalogue is
-      // the locale-aware rule, so English shows Yes/No and Spanish Sí/No.
-      if (value === true) {
-        return tOr("components.list.filter.yes", "Yes");
-      }
-      if (value === false) {
-        return tOr("components.list.filter.no", "No");
-      }
-      return "";
-    }
-    if (column.fieldtype === "Datetime") {
-      // The stored RFC 3339 stamp is unreadable in a dense list; the hosted Desk
-      // shows the age and keeps the exact date in the tooltip.
-      return stampAge(props.row[column.fieldname]).age;
-    }
-    return displayValue(column.fieldtype, props.row[column.fieldname]);
-  };
+  const cellTextFor = (column: ListColumn): string =>
+    listCellText(column, props.row);
 
   const cellTitle = (column: ListColumn): string | undefined =>
     column.fieldtype === "Datetime"
       ? stampAge(props.row[column.fieldname]).exact || undefined
-      : undefined;
+      : cellTextFor(column) || undefined;
 
   return (
     <TableRow

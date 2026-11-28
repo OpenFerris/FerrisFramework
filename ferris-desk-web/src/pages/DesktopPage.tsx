@@ -12,11 +12,14 @@
  * never needs a drag to arrange the desk.
  */
 
-import { ariaBool } from "@/lib/aria";
-
 import { useNavigate } from "@solidjs/router";
-import { createMemo, createSignal, For, onCleanup, onSettled, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show } from "solid-js";
 
+import {
+  useTopBar,
+  type FormBarButton,
+  type FormBarState,
+} from "@/components/form/form-bar";
 import { AppDialog as Dialog } from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -164,6 +167,17 @@ export default function DesktopPage() {
     setFormIcon(folder?.icon ?? "Folder");
     setFormColor(folder?.color ?? "");
     setFormOpen(true);
+  };
+
+  /** Enter or leave arrange mode; a half-finished drag is abandoned. */
+  const toggleEdit = (): void => {
+    if (!editing()) {
+      setOver(null);
+      setDragging(null);
+    } else {
+      setSelectedId(null);
+    }
+    setEditing((current) => !current);
   };
 
   const startEditFolder = (id: string): void => {
@@ -320,6 +334,58 @@ export default function DesktopPage() {
   const hidden = createMemo(() => icons().filter((icon) => icon.hidden));
   const folders = createMemo(() => icons().filter((icon) => icon.kind === "folder"));
 
+  // The desk's arrange controls live in the shell's single top bar, like every
+  // other route's actions. `/desk` publishes no DocType: the bar renders the
+  // labelled buttons even on the bare home bar.
+  const bar = useTopBar();
+  createEffect(
+    () => {
+      if (bar === null || state() !== "ready") {
+        return null;
+      }
+      const arranging = canArrange();
+      const editingNow = editing();
+      // A disabled control says why: the saved layout is the arrangement's
+      // source, and it did not load.
+      const reported = notice();
+      const unavailable =
+        reported !== null && reported.trim() !== ""
+          ? reported
+          : t("desk.desktop.load_failed");
+      const buttons: FormBarButton[] = [];
+      if (editingNow) {
+        buttons.push({
+          label: t("desk.desktop.new_folder"),
+          icon: "plus",
+          variant: "outline",
+          disabled: !arranging,
+          title: arranging ? undefined : unavailable,
+          run: startNewFolder,
+        });
+      }
+      buttons.push({
+        label: editingNow ? t("desk.desktop.done") : t("desk.desktop.edit"),
+        icon: editingNow ? "check" : "pencil",
+        variant: editingNow ? "secondary" : "outline",
+        disabled: !arranging,
+        title: arranging ? undefined : unavailable,
+        run: toggleEdit,
+      });
+      const published: FormBarState = {
+        status: null,
+        saving: false,
+        primary: null,
+        groups: [],
+        buttons,
+      };
+      return published;
+    },
+    (published) => {
+      bar?.publish(published);
+    },
+  );
+  onCleanup(() => bar?.publish(null));
+
   return (
     <div
       class="flex h-full flex-col"
@@ -333,34 +399,6 @@ export default function DesktopPage() {
       <div class="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-4 p-4">
         <header class="flex flex-wrap items-center justify-between gap-2">
           <h1 class="text-2xl font-semibold tracking-tight text-foreground">{st("nav.desk")}</h1>
-          <div class="flex items-center gap-2">
-            <Show when={editing()}>
-              <Button variant="outline" size="sm" onClick={startNewFolder}>
-                <span aria-hidden="true">+</span>
-                {t("desk.desktop.new_folder")}
-              </Button>
-            </Show>
-            <Button
-              data-name="DesktopEditToggle"
-              variant={editing() ? "secondary" : "outline"}
-              size="sm"
-              aria-pressed={ariaBool(editing())}
-              disabled={!canArrange()}
-              class={editing() ? "ring-2 ring-ring" : undefined}
-              onClick={() => {
-                if (!editing()) {
-                  setOver(null);
-                  setDragging(null);
-                } else {
-                  setSelectedId(null);
-                }
-                setEditing((current) => !current);
-              }}
-            >
-              <span aria-hidden="true">{editing() ? "✓" : "✎"}</span>
-              {editing() ? t("desk.desktop.done") : t("desk.desktop.edit")}
-            </Button>
-          </div>
         </header>
 
         <Show when={failure()}>

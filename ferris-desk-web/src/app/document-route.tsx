@@ -8,10 +8,9 @@
  * the page that owns it; everything else (loading, error, missing metadata) is
  * left to the page, which already renders those states.
  *
- * `FormPage` fetches the metadata again. That is one extra GET per document
- * open; the alternative is threading a `DynMeta` through both pages, which
- * would make the dispatch a second owner of the form's metadata. Metadata is
- * cached by the browser and the cost is a single small request.
+ * `FormPage` asks for the same metadata through `lib/meta-cache`; the cache
+ * shares the body and any in-flight read, so a document open still costs one
+ * metadata GET, not two.
  */
 
 import { useParams } from "@solidjs/router";
@@ -19,28 +18,15 @@ import { createMemo, lazy, Loading, Show } from "solid-js";
 
 import { Skeleton } from "@/components/ui/skeleton";
 import { isDashboardMeta } from "@/lib/dashboard";
-import { apiGet } from "@/lib/effects";
+import { loadMeta } from "@/lib/meta-cache";
 const DashboardDocPage = lazy(() => import("@/pages/DashboardDocPage"));
 const FormPage = lazy(() => import("@/pages/FormPage"));
-
-async function loadMeta(doctype: string | undefined): Promise<unknown> {
-  if (doctype === undefined || doctype === "") {
-    return null;
-  }
-  const outcome = await apiGet(`/api/doctype/meta/${encodeURIComponent(doctype)}`);
-  if (!outcome.ok || outcome.status < 200 || outcome.status >= 300) {
-    // A failed read is the form's error to report; `null` means "not a
-    // dashboard", never "no such document".
-    return null;
-  }
-  return outcome.body;
-}
 
 export default function DocumentRoute() {
   const params = useParams();
   // Solid 2 replaces `createResource` with an async memo: the read suspends
   // inside the `Loading` boundary and resolves to the metadata object.
-  const meta = createMemo(() => loadMeta(params.doctype));
+  const meta = createMemo(() => loadMeta(params.doctype ?? ""));
 
   return (
     <Loading

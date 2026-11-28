@@ -33,7 +33,7 @@ import {
   EmptyHeader,
   EmptyTitle,
 } from "@/components/ui/empty";
-import { Select } from "@/components/ui/input";
+import { Input, Select } from "@/components/ui/input";
 import {
   apiGet,
   apiRequest,
@@ -53,6 +53,7 @@ import {
 } from "@/lib/collection-kanban";
 import { fieldByName, fieldLabel } from "@/lib/collection-meta";
 import { closeCollection, KANBAN_PAGE, KANBAN_VIEW, openCollection } from "@/lib/collection-list";
+import { useCollectionActions } from "@/lib/collection-actions";
 import { asRow } from "@/lib/rows";
 import { translate } from "@/lib/translate";
 import { loadDesk, type ListArtifact, type WasmFailure } from "@/lib/wasm";
@@ -76,7 +77,11 @@ export default function KanbanPage() {
   const groupBy = createMemo(() => queryValue(location.search, "group_by"));
 
   const [view, setView] = createSignal<ListView | null>(null);
+  /** The raw `DynMeta` payload: the collection bar reads it, see below. */
+  const [metaRaw, setMetaRaw] = createSignal<unknown>(null);
   const [meta, setMeta] = createSignal<KanbanMeta | null>(null);
+  /** The applied full-text term; the debounce owns when it reaches the core. */
+  const [search, setSearch] = createSignal("");
   const [missing, setMissing] = createSignal<WasmFailure | null>(null);
   const [failure, setFailure] = createSignal<string | null>(null);
   const [moved, setMoved] = createSignal<Record<string, string>>({});
@@ -89,6 +94,10 @@ export default function KanbanPage() {
   let disposed = false;
   /** Increments per `load()`; a slower earlier load must not paint over it. */
   let loadToken = 0;
+  /** Debounce handle for the board's search box. */
+  let searchTimer: number | undefined;
+  /** The DocType the current search term belongs to. */
+  let searchDoctype = "";
 
   const module = () => {
     const declared = meta()?.module ?? "";
@@ -98,9 +107,6 @@ export default function KanbanPage() {
     const current = meta();
     return current !== null && current.label !== "" ? current.label : doctype();
   };
-  const listHref = () =>
-    `/desk/${encodeURIComponent(module())}/${encodeURIComponent(doctype())}`;
-  const newHref = () => `${listHref()}/new`;
 
   const choices = createMemo(() => {
     const current = meta();
@@ -194,8 +200,20 @@ export default function KanbanPage() {
     const stale = () => disposed || token !== loadToken;
     const type = doctype();
 
+    // A new DocType starts from a clean box; changing the grouping field on the
+    // same board keeps the term the operator typed.
+    if (type !== searchDoctype) {
+      searchDoctype = type;
+      if (searchTimer !== undefined) {
+        window.clearTimeout(searchTimer);
+        searchTimer = undefined;
+      }
+      setSearch("");
+    }
+
     close();
     setView(null);
+    setMetaRaw(null);
     setMeta(null);
     setFailure(null);
     setMissing(null);
@@ -228,6 +246,7 @@ export default function KanbanPage() {
       return;
     }
     const read = readKanbanMeta(metaOutcome.body, groupBy());
+    setMetaRaw(metaOutcome.body);
     setMeta(read);
 
     const deskModule = read.module !== "" ? read.module : routeModule() !== "" ? routeModule() : type;
@@ -253,6 +272,13 @@ export default function KanbanPage() {
       return;
     }
     handle = opened.handle;
+
+    // `Initialise` deliberately drops a restored search, so a board reopened
+    // after a grouping change re-applies the term the operator still sees.
+    const term = search().trim();
+    if (term !== "") {
+      await listCommand(loaded.module, opened.handle, { SetSearch: term }, hooks);
+    }
   };
 
   createTrackedEffect(
@@ -266,8 +292,47 @@ export default function KanbanPage() {
 
   onCleanup(() => {
     disposed = true;
+    if (searchTimer !== undefined) {
+      window.clearTimeout(searchTimer);
+    }
     close();
   });
+
+  // The shared collection bar: switcher, reload and "New". The board keeps its
+  // search and grouping controls in the body, never a second action row.
+  useCollectionActions(metaRaw, "kanban", () => {
+    void reload();
+  });
+
+  /** Send one search term to the list engine the board already reads from. */
+  const sendSearch = (value: string) => {
+    if (artifact === null || handle === null) {
+      return;
+    }
+    void listCommand(artifact, handle, { SetSearch: value }, hooks);
+  };
+
+  // Typing filters the board after a short pause: one query per burst, not one
+  // per key. The core owns the text and the request, exactly like the list.
+  const applySearch = (value: string) => {
+    setSearch(value);
+    if (searchTimer !== undefined) {
+      window.clearTimeout(searchTimer);
+    }
+    searchTimer = window.setTimeout(() => {
+      searchTimer = undefined;
+      sendSearch(value);
+    }, 250);
+  };
+
+  const clearSearch = () => {
+    if (searchTimer !== undefined) {
+      window.clearTimeout(searchTimer);
+      searchTimer = undefined;
+    }
+    setSearch("");
+    sendSearch("");
+  };
 
   const chooseGroup = (field: string) => {
     const search = new URLSearchParams(location.search);
@@ -355,6 +420,29 @@ export default function KanbanPage() {
           </p>
         </div>
         <div class="flex min-w-0 flex-wrap items-center gap-2">
+          <div class="relative w-full min-w-0 sm:w-60">
+            <Input
+              type="search"
+              class="h-9 pr-9"
+              value={search()}
+              aria-label={tOr("views.kanban.search", "Search the board")}
+              placeholder={tOr("views.kanban.search_placeholder", "Search documents…")}
+              onInput={(event) => applySearch(event.currentTarget.value)}
+            />
+            <Show when={search() !== ""}>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                class="absolute top-1/2 right-1 -translate-y-1/2 text-muted-foreground"
+                aria-label={tOr("views.kanban.clear_search", "Clear search")}
+                title={tOr("views.kanban.clear_search", "Clear search")}
+                onClick={clearSearch}
+              >
+                <span aria-hidden="true">×</span>
+              </Button>
+            </Show>
+          </div>
           <Show when={choices().length > 1}>
             <div class="w-48">
               <Select
@@ -370,17 +458,6 @@ export default function KanbanPage() {
               </Select>
             </div>
           </Show>
-          <Show when={meta() !== null || routeModule() !== ""}>
-            <Button as="a" variant="outline" href={listHref()}>
-              {tOr("desk.breadcrumb.list", "List")}
-            </Button>
-            <Button as="a" variant="outline" href={newHref()}>
-              {tOr("views.common.new", "New")}
-            </Button>
-          </Show>
-          <Button variant="outline" onClick={() => void load()}>
-            {tOr("views.common.reload", "Reload")}
-          </Button>
         </div>
       </header>
 

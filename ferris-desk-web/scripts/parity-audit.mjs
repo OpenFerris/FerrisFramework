@@ -152,9 +152,15 @@ const IDENTIFIERS = new Set([
   "ferris-desk-core",
   "ferris-desk-wasm",
   "ferris-settings-theme",
+  // Custom-element tags and events, never CSS classes.
+  "ferris-iframe",
+  "ferris-document",
+  "ferris-invoice-actions",
 ]);
 const used = new Set();
 for (const file of solidSources) {
+  // Tests use custom-element tag names as fixtures; they are not classes.
+  if (file.endsWith(".test.ts") || file.endsWith(".test.tsx")) continue;
   for (const match of read(file).matchAll(/(?<!-)ferris-[a-z0-9_-]+/g)) {
     // A trailing `--` is a variant prefix (`ferris-button--`), not a class.
     if (!IDENTIFIERS.has(match[0]) && !match[0].endsWith("--")) used.add(match[0]);

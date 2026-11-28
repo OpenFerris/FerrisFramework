@@ -38,7 +38,7 @@ import {
   type AriaSort,
 } from "@/components/ui/table";
 import { ListIcon } from "@/components/list/icons";
-import { ListRow } from "@/components/list/ListRow";
+import { ListRow, listCellText } from "@/components/list/ListRow";
 import type { RowEngagement } from "@/components/list/use-engagement";
 import { rowName, type Row } from "@/lib/rows";
 import type { ListView } from "@/types/bridge";
@@ -60,6 +60,38 @@ const LOAD_MORE_THRESHOLD = 4;
 const MIN_TABLE_WIDTH = 720;
 /** Floor for a metadata column when the server declares no width. */
 const MIN_COLUMN_WIDTH = 128;
+/** A pathological value must not push the rest of the columns off screen. */
+const MAX_COLUMN_WIDTH = 360;
+/**
+ * A phone shows one primary column at a time. Capping the measured floor keeps
+ * the title (and the start of the next column) reachable without scrolling the
+ * whole UUID into view first; the same cap is used by header and rows.
+ */
+const MOBILE_MAX_COLUMN_WIDTH = 150;
+/** Horizontal breathing room around a measured value (the row owns its padding). */
+const CELL_PADDING = 10;
+/** Label plus the sort chevron; the arrow only appears on the active column. */
+const SORT_AFFORDANCE = 20;
+
+/**
+ * Text width from a detached canvas, so measuring never forces a layout.
+ * The fallback (jsdom, or a browser without 2D canvas) keeps the estimate
+ * proportional to the font size; it only affects the initial column floor.
+ */
+let measureContext: CanvasRenderingContext2D | null | undefined;
+function measureText(text: string, font: string, fontSize: number): number {
+  if (measureContext === undefined) {
+    measureContext =
+      typeof document === "undefined"
+        ? null
+        : document.createElement("canvas").getContext("2d");
+  }
+  if (measureContext === null) {
+    return text.length * fontSize * 0.58;
+  }
+  measureContext.font = font;
+  return measureContext.measureText(text).width;
+}
 
 export interface ListTableProps {
   view: ListView;
@@ -121,14 +153,51 @@ export function ListTable(props: ListTableProps) {
   const rows = () => props.view.rows as Row[];
   const columns = () => props.view.columns;
 
+  /**
+   * One shared floor per metadata column.
+   *
+   * A virtual row is its own CSS grid, and so is the header. `max-content`
+   * therefore resolves per grid: the header sized its tracks from the labels
+   * while each row sized them from its own values, so on a phone the header
+   * read `Status` above a title cell. The floor is measured once for the whole
+   * table (header label and every loaded value, at their real fonts) and the
+   * same `minmax(px, 1fr)` template is handed to the header and to every row.
+   * The `1fr` ceiling still shares the remaining width, and because the floors
+   * and the available width are identical, the tracks are identical too.
+   */
+  const [compactRows, setCompactRows] = createSignal(false);
+  const columnWidths = createMemo(() => {
+    const columnsList = columns();
+    const cap = compactRows() ? MOBILE_MAX_COLUMN_WIDTH : MAX_COLUMN_WIDTH;
+    if (typeof document === "undefined") {
+      return columnsList.map(() => MIN_COLUMN_WIDTH);
+    }
+    const rootSize =
+      Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+    const family = getComputedStyle(document.body).fontFamily || "system-ui, sans-serif";
+    const headerSize = rootSize * 0.75;
+    const cellSize = rootSize * 0.875;
+    const headerFont = `500 ${headerSize}px ${family}`;
+    const cellFont = `${cellSize}px ${family}`;
+    return columnsList.map((column) => {
+      let width =
+        measureText(column.label ?? column.fieldname, headerFont, headerSize) +
+        (column.sortable ? SORT_AFFORDANCE : CELL_PADDING / 2);
+      for (const row of rows()) {
+        const text = listCellText(column, row);
+        if (text === "") {
+          continue;
+        }
+        width = Math.max(width, measureText(text, cellFont, cellSize) + CELL_PADDING);
+      }
+      return Math.max(MIN_COLUMN_WIDTH, Math.min(cap, Math.ceil(width)));
+    });
+  });
+
   const gridTemplate = createMemo(() => {
     const widths: string[] = [SELECT_COLUMN];
-    for (const column of columns()) {
-      // Native table layout (`ferris-web`'s `<table>`) sizes a column from its
-      // content and shares the remaining space; equal `1fr` tracks truncated a
-      // UUID at 200px while the Desk showed it whole. `max-content` restores
-      // the content floor; the `1fr` ceiling still fills the row.
-      widths.push(`minmax(max-content, 1fr)`);
+    for (const width of columnWidths()) {
+      widths.push(`minmax(${width}px, 1fr)`);
     }
     widths.push(STATUS_COLUMN, META_COLUMN);
     return widths.join(" ");
@@ -140,7 +209,7 @@ export function ListTable(props: ListTableProps) {
    * explicitly or a phone would squeeze every column to a few pixels.
    *
    * The floor is computed from the same pieces the grid uses (the select,
-   * status and meta tracks, one floor per metadata column, the row's padding
+   * status and meta tracks, the measured metadata floors, the row's padding
    * and gaps) and then clamped to the Desk's `min-w-[720px]`; it is not a
    * single hardcoded number that stops matching when a column is hidden.
    */
@@ -150,11 +219,10 @@ export function ListTable(props: ListTableProps) {
       SELECT_COLUMN_PX +
       STATUS_COLUMN_PX +
       META_COLUMN_PX +
-      columns().length * MIN_COLUMN_WIDTH;
+      columnWidths().reduce((sum, width) => sum + width, 0);
     return `${Math.max(MIN_TABLE_WIDTH, tracks + gaps + ROW_PADDING_PX)}px`;
   });
 
-  const [compactRows, setCompactRows] = createSignal(false);
   const virtualizer = createVirtualizer({
     get count() {
       return props.view.rows.length;
@@ -331,9 +399,14 @@ export function ListTable(props: ListTableProps) {
             }
           >
             <TableBody height={virtualizer.getTotalSize()}>
-              <For each={virtualizer.getVirtualItems()}>
+              {/* `Index`, not `For`: the virtualizer returns a new item object
+                  on every scroll tick, and reference keying would dispose every
+                  row per frame. Indexed rows keep the DOM and update the row it
+                  points at, so focus, hover and selection survive a scroll. */}
+              <For each={virtualizer.getVirtualItems()} keyed={false}>
                 {(item) => {
-                  const row = () => rows()[item.index];
+                  const current = () => item();
+                  const row = () => rows()[current().index];
                   return (
                     <Show when={row()}>
                       {(value) => {
@@ -350,9 +423,9 @@ export function ListTable(props: ListTableProps) {
                             likePending={props.likePending}
                             gridTemplate={gridTemplate()}
                             minWidth={minWidth()}
-                            rowIndex={item.index + 2}
-                            start={item.start}
-                            size={item.size}
+                            rowIndex={current().index + 2}
+                            start={current().start}
+                            size={current().size}
                             onSelect={props.onSelectRow}
                             onToggleLike={props.onToggleLike}
                             onOpen={props.onOpen}
@@ -368,6 +441,39 @@ export function ListTable(props: ListTableProps) {
         </TableViewport>
 
       </Table>
+
+      {/* The paging footer: the live "showing X of Y" line is the keyboard and
+          screen-reader half of the infinite scroll (the window's end asks for
+          the page automatically). It is a region with its own name. */}
+      <Show when={props.view.rows.length > 0}>
+        <div
+          class="flex flex-wrap items-center justify-between gap-2 border-t px-3 py-2"
+          role="group"
+          aria-label={tOr("components.list.table.footer", "List paging")}
+        >
+          <span
+            class="text-xs tabular-nums text-muted-foreground"
+            aria-live="polite"
+          >
+            {tOr("components.list.table.shown_of", "{shown} of {total}", [
+              ["shown", String(props.view.rows.length)],
+              ["total", String(props.view.total)],
+            ])}
+          </span>
+          <Show when={props.view.has_more || props.view.loading_more}>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={props.view.loading || props.view.loading_more}
+              onClick={() => props.onLoadMore()}
+            >
+              {props.view.loading_more
+                ? tOr("components.list.table.loading_more", "Loading more…")
+                : tOr("views.kanban.load_more", "Load more")}
+            </Button>
+          </Show>
+        </div>
+      </Show>
 
       <Show when={props.view.rows.length === 0 && !props.view.loading && props.view.error === null}>
         <Empty>

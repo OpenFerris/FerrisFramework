@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use axum::{
-    http::{Method, StatusCode, header},
+    http::{HeaderValue, Method, StatusCode, header},
     response::{IntoResponse, Response},
 };
 use tower::ServiceExt;
@@ -76,6 +76,8 @@ impl DeskAssets {
         }
         // `ServeDir` owns the path-traversal and MIME rules; the request keeps
         // its URI, and the file it misses falls through to the index.
+        let path = request.uri().path().to_owned();
+        let hashed = path.starts_with("/assets/") || path.starts_with("/pkg/");
         let service = ServeDir::new(self.dir.as_ref());
         let asset = request
             .uri()
@@ -85,7 +87,17 @@ impl DeskAssets {
             .is_some_and(|last| last.contains('.'));
         match service.oneshot(request).await {
             Ok(response) if response.status() != StatusCode::NOT_FOUND => {
-                response.map(axum::body::Body::new)
+                let mut response = response.map(axum::body::Body::new);
+                if hashed {
+                    // Vite writes a content hash into every asset and wasm file
+                    // name, so the name is the version. A year is the cache
+                    // contract the index's `no-cache` relies on.
+                    response.headers_mut().insert(
+                        header::CACHE_CONTROL,
+                        HeaderValue::from_static("public, max-age=31536000, immutable"),
+                    );
+                }
+                response
             }
             // A missing file is a 404, not the HTML shell: returning index.html
             // for a missing `.js`/`.wasm` makes the browser parse HTML as a

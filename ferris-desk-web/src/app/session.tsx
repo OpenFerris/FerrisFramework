@@ -41,7 +41,7 @@ import {
   setLanguage,
   type LocalePolicy,
 } from "@/lib/session";
-import { currentLocale, ensureCatalogue } from "@/lib/translate";
+import { currentLocale, ensureCatalogue, resetCatalogue } from "@/lib/translate";
 
 export type SessionStatus = "loading" | "authenticated" | "anonymous" | "offline";
 
@@ -236,7 +236,12 @@ export function SessionProvider(props: { children?: JSX.Element }): JSX.Element 
     clearExpired: () => setExpired(false),
     goToLogin,
     changeLocale,
-    retry: bootstrap,
+    // A failed catalogue promise is dropped before the probe runs again, so a
+    // retry re-fetches the labels instead of reusing the rejection/empty run.
+    retry: () => {
+      resetCatalogue();
+      bootstrap();
+    },
   };
 
   return <SessionContext value={value}>{props.children}</SessionContext>;

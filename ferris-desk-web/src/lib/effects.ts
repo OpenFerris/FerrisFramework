@@ -55,6 +55,11 @@ import { parseNeighbors, readEngagementPage } from "./form-projection";
 /* HTTP                                                                       */
 /* -------------------------------------------------------------------------- */
 
+/** A JSON request that never answers must not leave a skeleton up forever. */
+const REQUEST_TIMEOUT_MS = 30_000;
+/** Uploads and PDF renders are larger and legitimately slower. */
+const RAW_TIMEOUT_MS = 120_000;
+
 const CSRF_HEADER = "x-csrf-token";
 
 let csrfToken: string | null = null;
@@ -92,7 +97,7 @@ function requestPath(path: string): string {
 }
 
 export type FetchSuccess = { ok: true; status: number; body: unknown };
-export type FetchOutcome = FetchSuccess | { ok: false; code: "network"; message: string };
+export type FetchOutcome = FetchSuccess | { ok: false; code: "network" | "timeout"; message: string };
 
 function isSuccess(outcome: FetchOutcome): outcome is FetchSuccess {
   return outcome.ok && outcome.status >= 200 && outcome.status < 300;
@@ -123,6 +128,7 @@ export async function apiRequest(request: ApiRequest): Promise<FetchOutcome> {
       method: request.method,
       headers,
       credentials: "same-origin",
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       body:
         request.body === null || request.body === undefined
           ? undefined
@@ -138,10 +144,16 @@ export async function apiRequest(request: ApiRequest): Promise<FetchOutcome> {
     const text = await response.text();
     return { ok: true, status: response.status, body: decodeBody(text) };
   } catch (failure) {
+    const timedOut =
+      failure instanceof DOMException && failure.name === "TimeoutError";
     return {
       ok: false,
-      code: "network",
-      message: failure instanceof Error ? failure.message : String(failure),
+      code: timedOut ? "timeout" : "network",
+      message: timedOut
+        ? "The server did not answer in time."
+        : failure instanceof Error
+          ? failure.message
+          : String(failure),
     };
   }
 }
@@ -159,6 +171,7 @@ export async function rawRequest(
     headers?: Record<string, string>;
     body?: BodyInit | null;
     accept?: string;
+    signal?: AbortSignal;
   } = {},
 ): Promise<Response> {
   const method = init.method ?? "GET";
@@ -173,6 +186,7 @@ export async function rawRequest(
     method,
     headers,
     credentials: "same-origin",
+    signal: init.signal ?? AbortSignal.timeout(RAW_TIMEOUT_MS),
     body: init.body ?? undefined,
   });
   const token = response.headers.get(CSRF_HEADER);

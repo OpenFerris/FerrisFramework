@@ -13,7 +13,7 @@ import { For, Show } from "solid-js";
 import { tOr } from "@/app/text";
 import { Button } from "@/components/ui/button";
 import { Checkbox, Input, Select } from "@/components/ui/input";
-import { FIELD_TYPES, needsOptions, type DoctypeFieldDraft } from "@/lib/settings";
+import { needsOptions, type DoctypeFieldDraft, type FieldTypeOption } from "@/lib/settings";
 
 import { SettingsField } from "./Section";
 
@@ -22,16 +22,17 @@ export interface FieldEditorProps {
   index: number;
   canMoveUp: boolean;
   canMoveDown: boolean;
+  /** The server's canonical vocabulary; the editor never hardcodes it. */
+  fieldTypes: FieldTypeOption[];
   disabled?: boolean;
   onChange: (field: DoctypeFieldDraft) => void;
   onRemove: (id: number) => void;
   onMove: (id: number, delta: number) => void;
 }
 
-const KNOWN_TYPES: ReadonlySet<string> = new Set(FIELD_TYPES);
-
 export function FieldEditor(props: FieldEditorProps) {
   const id = () => `doctype-field-${props.field.id}`;
+  const knownTypes = () => new Set(props.fieldTypes.map((entry) => entry.name));
   const set = (patch: Partial<DoctypeFieldDraft>): void => {
     props.onChange({ ...props.field, ...patch });
   };
@@ -98,10 +99,12 @@ export function FieldEditor(props: FieldEditorProps) {
             disabled={props.disabled}
             onChange={(event) => set({ fieldtype: event.currentTarget.value })}
           >
-            <Show when={!KNOWN_TYPES.has(props.field.fieldtype)}>
+            <Show when={!knownTypes().has(props.field.fieldtype)}>
               <option value={props.field.fieldtype}>{props.field.fieldtype}</option>
             </Show>
-            <For each={FIELD_TYPES}>{(type) => <option value={type}>{type}</option>}</For>
+            <For each={props.fieldTypes}>
+              {(type) => <option value={type.name}>{type.name}</option>}
+            </For>
           </Select>
         </SettingsField>
 

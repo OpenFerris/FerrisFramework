@@ -12,10 +12,15 @@
  * browser.
  */
 
+import { Show } from "solid-js";
+
 import { ColumnPicker } from "@/components/list/ColumnPicker";
 import { FilterBuilder } from "@/components/list/FilterBuilder";
 import { OrderBy } from "@/components/list/OrderBy";
 import { QuickFilters } from "@/components/list/QuickFilters";
+import { ListIcon } from "@/components/list/icons";
+import { Input } from "@/components/ui/input";
+import { tOr } from "@/app/text";
 import type { ListMetaField } from "@/lib/list-meta";
 import type { ListColumn, ListFilter, ListView } from "@/types/bridge";
 
@@ -31,6 +36,9 @@ export interface ListToolbarProps {
   quickFields: readonly ListMetaField[];
   /** Fields the advanced builder may target. */
   filterFields: readonly ListMetaField[];
+  /** The applied full-text search term. */
+  search: string;
+  onSearch: (value: string) => void;
   onApplyFilters: (filters: ListFilter[]) => void;
   onClearFilters: () => void;
   onQuickFilters: (filters: ListFilter[]) => void;
@@ -55,6 +63,31 @@ export function ListToolbar(props: ListToolbarProps) {
       />
 
       <div class="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:shrink-0 sm:justify-end">
+        <div class="relative min-w-0 w-full sm:w-56">
+          <ListIcon
+            name="search"
+            class="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+          />
+          <Input
+            type="search"
+            value={props.search}
+            aria-label={tOr("components.list.search.aria", "Search this list")}
+            placeholder={tOr("components.list.search.placeholder", "Search…")}
+            class="h-8 w-full pr-8 pl-8 max-md:h-10"
+            onInput={(event) => props.onSearch(event.currentTarget.value)}
+          />
+          <Show when={props.search !== ""}>
+            <button
+              type="button"
+              class="absolute top-1/2 right-1.5 flex size-6 -translate-y-1/2 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+              aria-label={tOr("components.list.search.clear", "Clear search")}
+              onClick={() => props.onSearch("")}
+            >
+              <ListIcon name="x" class="size-3.5" />
+            </button>
+          </Show>
+        </div>
+
         <FilterBuilder
           filters={props.filters}
           fields={props.filterFields}
@@ -74,10 +107,6 @@ export function ListToolbar(props: ListToolbarProps) {
           onToggle={props.onToggleColumn}
           onReset={props.onResetColumns}
         />
-
-        {/* `SLOT_LIST_TOOLBAR_BULK`'s anchor, as in `list_view.rs`. It is
-            hidden until an app declares the slot (M7). */}
-        <div class="hidden" data-slot="list.toolbar.bulk" aria-hidden="true" />
       </div>
     </div>
   );

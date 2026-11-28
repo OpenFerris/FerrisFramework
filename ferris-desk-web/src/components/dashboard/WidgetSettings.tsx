@@ -279,12 +279,9 @@ export function WidgetSettings(props: WidgetSettingsProps) {
           <label class="flex flex-col gap-1.5">
             <span class="text-xs font-medium">{t("views.dashboard.style.background")}</span>
             <Select
-              value={style().background ?? (style().background_custom === undefined ? "" : "custom")}
+              value={style().background ?? ""}
               onChange={(event) => {
                 const value = event.currentTarget.value;
-                if (value === "custom") {
-                  return;
-                }
                 updateStyle({
                   background: value === "" ? undefined : value,
                   background_custom: undefined,
@@ -296,10 +293,21 @@ export function WidgetSettings(props: WidgetSettingsProps) {
               <For each={SURFACE_TOKENS}>
                 {([token, key]) => <option value={token}>{t(key)}</option>}
               </For>
-              <Show when={style().background_custom !== undefined && style().background === undefined}>
-                <option value="custom">{t("views.dashboard.style.custom")}</option>
-              </Show>
             </Select>
+          </label>
+          <label class="flex flex-col gap-1.5">
+            <span class="text-xs font-medium">{t("views.dashboard.style.custom_color")}</span>
+            <Input
+              value={displayCustom(style().background_custom)}
+              placeholder="--token"
+              onInput={(event) => {
+                const value = normaliseCustom(event.currentTarget.value);
+                updateStyle({ background: undefined, background_custom: value });
+              }}
+            />
+            <span class="text-[0.65rem] text-muted-foreground">
+              {t("views.dashboard.style.custom_hint")}
+            </span>
           </label>
           <label class="flex flex-col gap-1.5">
             <span class="text-xs font-medium">{t("views.dashboard.style.border")}</span>
@@ -386,6 +394,27 @@ export function WidgetSettings(props: WidgetSettingsProps) {
   </Show>
 </Sheet>
   );
+}
+
+/**
+ * The `background_custom` value a typed answer means.
+ *
+ * `--token` is a reference to a theme token and is wrapped as `var(--token)`;
+ * anything else is passed through for the board's validator (a hex, a colour
+ * function or a keyword). Empty clears the override.
+ */
+function normaliseCustom(value: string): string | undefined {
+  const clean = value.trim();
+  if (clean === "") {
+    return undefined;
+  }
+  return /^--[A-Za-z0-9-]+$/.test(clean) ? `var(${clean})` : clean;
+}
+
+/** The editor shows a token as the operator typed it, not wrapped in `var()`. */
+function displayCustom(value: string | undefined): string {
+  const match = /^var\((--[A-Za-z0-9-]+)\)$/.exec((value ?? "").trim());
+  return match?.[1] ?? value ?? "";
 }
 
 /** A bounded number where an empty input means "inherit", never zero. */

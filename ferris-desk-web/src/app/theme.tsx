@@ -202,7 +202,34 @@ export function ThemeDialog(props: { open: boolean; onClose: () => void }): JSX.
       description={st("desk.theme.choose")}
       onClose={props.onClose}
     >
-      <div class="flex flex-col gap-1" role="listbox" aria-label={st("desk.theme.select")}>
+      <div
+        class="flex flex-col gap-1"
+        role="listbox"
+        aria-label={st("desk.theme.select")}
+        onKeyDown={(event) => {
+          const options = [
+            ...(event.currentTarget.querySelectorAll<HTMLElement>("[data-theme-id]") ?? []),
+          ];
+          if (options.length === 0) {
+            return;
+          }
+          const index = options.indexOf(document.activeElement as HTMLElement);
+          let next = index;
+          if (event.key === "ArrowDown") {
+            next = index < 0 ? 0 : Math.min(options.length - 1, index + 1);
+          } else if (event.key === "ArrowUp") {
+            next = index <= 0 ? 0 : index - 1;
+          } else if (event.key === "Home") {
+            next = 0;
+          } else if (event.key === "End") {
+            next = options.length - 1;
+          } else {
+            return;
+          }
+          event.preventDefault();
+          options[next]?.focus();
+        }}
+      >
         <Show when={props.open}>
           <For each={theme.themes()}>
             {(spec) => {

@@ -1,6 +1,27 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { installCatalogue, interpolate, translate } from "./translate";
+import { ensureCatalogue, installCatalogue, interpolate, translate } from "./translate";
+
+describe("ensureCatalogue", () => {
+  it("drops a failed promise so the session's retry fetches again", async () => {
+    let requests = 0;
+    vi.stubGlobal("fetch", async () => {
+      requests += 1;
+      return new Response("{}", { status: 500 });
+    });
+    try {
+      await ensureCatalogue();
+      const afterFirst = requests;
+      await ensureCatalogue();
+      // The failed promise was not cached: the retry asks the two endpoints
+      // (`/api/i18n` and the catalogue) again instead of reusing the failure.
+      expect(afterFirst).toBeGreaterThan(0);
+      expect(requests).toBeGreaterThan(afterFirst);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
 
 describe("interpolate", () => {
   it("replaces named placeholders", () => {

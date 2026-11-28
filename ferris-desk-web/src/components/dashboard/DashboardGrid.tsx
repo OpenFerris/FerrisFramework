@@ -88,10 +88,14 @@ function emptyConfig(): DashboardConfig {
 }
 
 export function DashboardGrid(props: DashboardGridProps) {
-  const target = (): LayoutTarget =>
-    props.document === undefined || props.document === null
+  const documentTarget = (): boolean =>
+    props.document !== undefined && props.document !== null;
+  const target = (): LayoutTarget => {
+    const document = props.document;
+    return document === undefined || document === null
       ? { kind: "app", owner: props.owner, id: props.dashboardId }
-      : { kind: "document", doctype: props.document.doctype, name: props.document.name };
+      : { kind: "document", doctype: document.doctype, name: document.name };
+  };
 
   const [instances, setInstances] = createSignal<WidgetInstance[]>(
     normalizeForCatalog(props.apps, props.owner, props.seed),
@@ -165,14 +169,36 @@ export function DashboardGrid(props: DashboardGridProps) {
     if (disposed || token !== loadToken) {
       return;
     }
+    // An app-declared dashboard may have no stored layout before `ferris
+    // migrate` seeds it, or after the operator restored the defaults. The
+    // declaration is the source of truth in that case: an empty, uncustomized
+    // board uses `seed` instead of claiming to be empty. A genuine fetch
+    // failure on an app dashboard also falls back to the declaration; a host
+    // board keeps its error because it has no seed to show.
+    const seeded =
+      props.seed.length > 0 &&
+      (!layout.ok ||
+        (layout.value.widgets.length === 0 && !layout.value.customized));
     if (layout.ok) {
-      const widgets = normalizeForCatalog(props.apps, props.owner, layout.value.widgets);
+      const widgets = normalizeForCatalog(
+        props.apps,
+        props.owner,
+        seeded ? props.seed : layout.value.widgets,
+      );
       setInstances(widgets);
       setSnapshot(widgets);
       setConfig(layout.value.config);
       setSnapshotConfig(cloneConfig(layout.value.config));
       setEditable(layout.value.editable);
-      setCustomized(layout.value.customized);
+      setCustomized(seeded ? false : layout.value.customized);
+    } else if (seeded) {
+      const widgets = normalizeForCatalog(props.apps, props.owner, props.seed);
+      setInstances(widgets);
+      setSnapshot(widgets);
+      setConfig(emptyConfig());
+      setSnapshotConfig(emptyConfig());
+      setEditable(false);
+      setCustomized(false);
     } else {
       setFailure(layout.message);
     }
@@ -204,7 +230,9 @@ export function DashboardGrid(props: DashboardGridProps) {
       return;
     }
     const handle = window.setInterval(() => {
-      if (!editing()) {
+      // A hidden tab has no viewer to update and should not keep the server
+      // busy with one request per widget.
+      if (!editing() && !document.hidden) {
         setRefresh((current) => current + 1);
       }
     }, 15_000);
@@ -289,7 +317,9 @@ export function DashboardGrid(props: DashboardGridProps) {
   };
 
   const restore = async (): Promise<void> => {
-    if (props.document !== undefined && props.document !== null) {
+    // A document dashboard has no app seed to restore: `restoreLayout` only
+    // deletes an app override, so the action is not offered for one below.
+    if (documentTarget()) {
       return;
     }
     setSaving(true);
@@ -436,7 +466,7 @@ export function DashboardGrid(props: DashboardGridProps) {
           variant: "outline",
           run: openSettings,
         });
-        if (customized()) {
+        if (customized() && !documentTarget()) {
           buttons.push({
             label: t("views.dashboard.restore_app"),
             icon: "rotate",

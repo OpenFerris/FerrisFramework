@@ -6,9 +6,9 @@ import { ariaBool } from "@/lib/aria";
  * The host owns the heading and the frame (the tile is the card); the body is
  * content only. Three bodies are native (`host.stat`, `host.trend`,
  * `host.table`) and read the list endpoint as the signed-in user. Any other
- * owner is a plugin widget: M7 mounts its custom element, so until then the
- * body is a dashed placeholder that names the reference and the element the
- * app would have mounted — never a silent hole.
+ * owner is a plugin widget: `CodeWidget` loads the row's module and mounts its
+ * custom element; an unresolved definition or missing code gets an explicit
+ * placeholder that names the reference, never a silent hole.
  */
 
 import { createTrackedEffect, createMemo, createSignal, For, Show, createEffect } from "solid-js";
@@ -16,7 +16,9 @@ import { createTrackedEffect, createMemo, createSignal, For, Show, createEffect 
 import { Badge } from "@/components/ui/badge";
 import { Icon } from "@/app/icons";
 import { st, t, tOr } from "@/app/text";
+import { CodeWidget } from "@/components/ext/CodeWidget";
 import { documentPath } from "@/lib/rows";
+import { useUiFeed } from "@/lib/ui-feed";
 import {
   resolveRefIn,
   type AppUi,
@@ -107,6 +109,7 @@ function Placeholder(props: { reference: string; element?: string }) {
 }
 
 export function WidgetHost(props: WidgetHostProps) {
+  const feed = useUiFeed();
   const resolved = createMemo(() => resolveRefIn(props.apps, props.defaultOwner, props.reference));
 
   const header = createMemo(() => {
@@ -150,14 +153,24 @@ export function WidgetHost(props: WidgetHostProps) {
               <Show
                 when={entry().owner === "host"}
                 fallback={
-                  <Placeholder
-                    reference={props.reference}
-                    element={
-                      def().component === ""
-                        ? `<ferris-${def().name}>`
-                        : `<ferris-${def().component}>`
-                    }
-                  />
+                  <Show
+                    when={feed.visible(def().requires)}
+                    fallback={null}
+                  >
+                    <CodeWidget
+                      owner={entry().owner}
+                      reference={props.reference}
+                      component={
+                        def().component === "" ? def().name : def().component
+                      }
+                      label={header().title}
+                      params={props.params}
+                      codeUrl={def().code_url}
+                      styleUrl={def().style_url}
+                      instanceId={props.instanceId}
+                      kind={def().type}
+                    />
+                  </Show>
                 }
               >
                 <HostBody def={def()} params={props.params} refresh={props.refresh} />

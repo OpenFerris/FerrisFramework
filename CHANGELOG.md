@@ -33,6 +33,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `email_verification_key`, `email_verification_expires_at`,
   `reset_password_expires_at` y de los campos de `User Invitation`; se elimina
   la clave huérfana `field.User Invitation.expires_on.label`.
+- **Desk Solid completo (M7)**: páginas de app, páginas `bare` y con parámetro,
+  dashboards y widgets de código, y vista de documento declarada (`form.view`),
+  servidos desde `/api/ui-extensions` con carga de assets por app.
+- **Barra superior global**: `useTopBar` publica título, insignia, acción
+  principal y acciones de icono desde cada ruta; las vistas de colección usan
+  `useCollectionActions`. Buscador, notificaciones y cuenta siguen visibles
+  cuando una ruta posee la barra, también en móvil (solo iconos).
+- **Seguridad de cuenta en Ajustes**: sesiones activas con revocación, cambio de
+  contraseña, API keys (alta una vez y revocación) y MFA.
+- **Constructor de DocTypes**: catálogo de fieldtypes y módulos, búsqueda
+  global, campos de layout/rol y borrado seguro (`DELETE` con comprobaciones).
+- **Rendimiento de entrega**: Brotli/gzip en el router y `Cache-Control`
+  inmutable para los assets con hash; `index.html` sigue `no-cache`.
 
 ### Cambiado
 
@@ -52,6 +65,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Varias réplicas**: el bloqueo de login y el paso TOTP se persisten en la
   fila del usuario, el `state` de OAuth en `tab_oauth_state` y la instantánea de
   `User Permission` se refresca cada 30 s por instancia.
+- **Sin slots de extensión**: no se portan `shell.*`, `form.toolbar.*`,
+  `list.*` ni sus anclas; el JS de la app modifica el DOM con el contrato
+  estable de ADR 0007. Se conservan páginas, dashboards/widgets y `form.view`.
+- **Tabla virtualizada**: cabecera y filas comparten una plantilla de columnas
+  medida (etiqueta + valor más ancho). La primera columna se limita en móvil
+  para que el título siga visible; el UUID completo queda en el `title`.
+
+### Corregido
+
+- **Columnas desalineadas en móvil**: cada fila y la cabecera resolvían
+  `max-content` por separado; ahora reciben los mismos `minmax(<px>, 1fr)`.
+- **Acciones de ruta desaparecían**: notificaciones y cuenta se mantienen en la
+  barra aunque una vista de formulario/colección publique las suyas.
+- **Barra superior en móvil**: etiquetas largas pasan a icon-only y las
+  acciones no desbordan la cabecera.
+- **DocTypes personalizados al arrancar**: el registro carga todas las filas,
+  no solo la primera página; regresión cubierta en `ferris-document`.
+- **Informe, Kanban, árbol, Gantt, calendario y dashboard**: corregidos el
+  apilado de la tabla de informe, la búsqueda de Kanban, el reintento del
+  catálogo, el revertir de permisos y los guards de colaboración al crear.
 
 ### Seguridad
 

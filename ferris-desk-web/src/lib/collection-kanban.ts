@@ -10,8 +10,9 @@
  *
  * 1. `column_key` there reads `Value::as_str`, so an integer `docstatus` never
  *    matches a column and the fallback board collapses into the empty column.
- *    Here a scalar is rendered as its text (`0`, `1`, `2`), which is what the
- *    declared `docstatus` options mean.
+ *    Here the lifecycle column keeps the engine's word (`draft`/`submitted`/
+ *    `cancelled`), and the legacy smallints `0`/`1`/`2` are mapped onto those
+ *    same columns, exactly like `lib/report.ts`.
  * 2. The empty column is a move target. A `Select`/`Link` field may legitimately
  *    be cleared, and a drop that only lands on the declared options would make
  *    "no value" unreachable from the board.
@@ -56,9 +57,22 @@ export interface KanbanColumn {
   cards: Row[];
 }
 
+/**
+ * The words the engine stores for the three lifecycle ranks, in rank order.
+ *
+ * `docstatus` is a word column (`draft`/`submitted`/`cancelled`), so the
+ * fallback board labels its columns with them; `lib/report.ts` owns the same
+ * tuple for the report's status split.
+ */
+export const DOCSTATUS_COLUMNS: readonly [string, string, string] = [
+  "draft",
+  "submitted",
+  "cancelled",
+];
+
 /** The read-only `docstatus` board a doctype without a group field gets. */
 export function defaultGroup(): KanbanGroupSpec {
-  return { field: "docstatus", options: ["0", "1", "2"], movable: false };
+  return { field: "docstatus", options: [...DOCSTATUS_COLUMNS], movable: false };
 }
 
 /** A `Select` with one option cannot produce a board; a `Link` can. */
@@ -144,13 +158,37 @@ export function staleKanbanGroupField(meta: KanbanMeta): string | null {
 }
 
 /**
+ * The lifecycle column of a `docstatus` value: its stored word.
+ *
+ * The engine stores `draft`/`submitted`/`cancelled`; older rows and the
+ * read-only fallback board also carry the `0`/`1`/`2` smallint, so both
+ * spellings land in the same column. `null` means the value is not a rank.
+ */
+function docstatusColumn(value: unknown): string | null {
+  const rank =
+    typeof value === "number"
+      ? value
+      : typeof value === "string" && /^[0-2]$/.test(value.trim())
+        ? Number.parseInt(value.trim(), 10)
+        : -1;
+  return rank >= 0 && rank <= 2 ? (DOCSTATUS_COLUMNS[rank] ?? null) : null;
+}
+
+/**
  * The column key of one document: its value, or [`EMPTY_COLUMN`].
  *
- * Scalars are read as text so an integer `docstatus` lands in its `0`/`1`/`2`
- * column; an object or array has no column of its own and is empty.
+ * Another scalar is read as text; `docstatus` uses the engine's word, mapping
+ * the legacy `0`/`1`/`2` onto `draft`/`submitted`/`cancelled`. An object or
+ * array has no column of its own and is empty.
  */
 export function columnKey(row: Row, field: string): string {
   const value = row[field];
+  if (field === "docstatus") {
+    const word = docstatusColumn(value);
+    if (word !== null) {
+      return word;
+    }
+  }
   if (typeof value === "string") {
     return value === "" ? EMPTY_COLUMN : value;
   }

@@ -184,6 +184,19 @@ export function FormSidebar(props: FormSidebarProps) {
   };
 
   const image = (): string => {
+    // `DynMeta.image_field` is the declaration; the three historical names
+    // remain a fallback for documents written before the role existed.
+    const meta = props.meta;
+    const declared =
+      meta !== null && typeof meta === "object" && !Array.isArray(meta)
+        ? (meta as Record<string, unknown>)["image_field"]
+        : undefined;
+    if (typeof declared === "string" && declared.trim() !== "") {
+      const value = rawText(declared);
+      if (value !== "") {
+        return value;
+      }
+    }
     for (const key of ["image", "user_image", "photo"]) {
       const value = rawText(key);
       if (value !== "") {
@@ -481,12 +494,26 @@ export function FormSidebar(props: FormSidebarProps) {
       <Show when={error()}>
         {(message) => (
           <div
-            class="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+            class="flex flex-col items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
             role="alert"
           >
-            {message()}
+            <span class="min-w-0 break-words">{message()}</span>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={loading() || !canWrite()}
+              onClick={() => void loadCollaboration()}
+            >
+              {t("views.common.retry")}
+            </Button>
           </div>
         )}
+      </Show>
+
+      <Show when={!canWrite()}>
+        <p class="text-xs text-muted-foreground" role="status">
+          {t("components.form.button.save_first")}
+        </p>
       </Show>
 
       <DocTypeActionsPanel
@@ -503,6 +530,8 @@ export function FormSidebar(props: FormSidebarProps) {
           icon="user-plus"
           label={t("components.form.sidebar.assign")}
           ariaLabel={t("components.form.sidebar.assign_user")}
+          disabled={!canWrite()}
+          disabledReason={t("components.form.button.save_first")}
           onAdd={() => toggle("assign")}
         />
         <Show when={assignments().length > 0}>
@@ -559,6 +588,8 @@ export function FormSidebar(props: FormSidebarProps) {
           icon="paperclip"
           label={t("components.form.sidebar.attachments")}
           ariaLabel={t("components.form.sidebar.attach_file")}
+          disabled={!canWrite()}
+          disabledReason={t("components.form.gallery.save_first")}
           onAdd={() => toggle("files")}
         />
         <Show when={attachments().length > 0}>
@@ -697,6 +728,8 @@ export function FormSidebar(props: FormSidebarProps) {
           icon="share-2"
           label={t("components.form.sidebar.share")}
           ariaLabel={t("components.form.sidebar.share_with_user")}
+          disabled={!canWrite()}
+          disabledReason={t("components.form.button.save_first")}
           onAdd={() => toggle("share")}
         />
         <Show when={shares().length > 0}>
@@ -792,6 +825,17 @@ export function FormSidebar(props: FormSidebarProps) {
         error={connectionsError()}
         modules={connectionModules()}
       />
+      <Show when={connectionsError()}>
+        <Button
+          variant="outline"
+          size="sm"
+          class="self-start"
+          disabled={loading()}
+          onClick={() => void loadCollaboration()}
+        >
+          {t("views.common.retry")}
+        </Button>
+      </Show>
 
       <input
         ref={(node) => (filePicker = node)}
@@ -815,8 +859,16 @@ function SidebarRow(props: {
   icon: string;
   label: string;
   ariaLabel: string;
+  /** A new document has no name: its collaboration writes would 404. */
+  disabled?: boolean;
+  /** Why the row is disabled (shown as the button's tooltip). */
+  disabledReason?: string;
   onAdd: () => void;
 }) {
+  const tooltip = (): string =>
+    props.disabled === true && props.disabledReason !== undefined
+      ? props.disabledReason
+      : props.ariaLabel;
   return (
     <div class="flex items-center justify-between gap-2">
       <span class="flex items-center gap-2 text-sm font-medium text-foreground">
@@ -828,7 +880,8 @@ function SidebarRow(props: {
         size="icon-sm"
         class="size-7 text-muted-foreground hover:text-foreground"
         aria-label={props.ariaLabel}
-        title={props.ariaLabel}
+        title={tooltip()}
+        disabled={props.disabled === true}
         onClick={() => props.onAdd()}
       >
         <FormIcon name="plus" class="size-4" />

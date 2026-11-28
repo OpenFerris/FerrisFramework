@@ -445,8 +445,10 @@ export function canCreate(meta: ListMeta | null, roles: readonly string[]): bool
 /**
  * Best-effort display string for a cell, mirroring `display_value`.
  *
- * A boolean reads as an answer (`Sí`/`No`), exactly as the Desk's list does,
- * never as the JSON literal.
+ * A boolean keeps the JSON literal here: this reader is pure and has no
+ * catalogue handle, so the surface translates it with
+ * `components.list.filter.yes`/`no` (the list, the kanban card and the CSV
+ * export all do). Returning a hardcoded `Sí`/`No` ignored the locale.
  */
 export function displayValue(fieldtype: string, value: JsonValue | undefined): string {
   if (value === undefined || value === null) {
@@ -456,7 +458,7 @@ export function displayValue(fieldtype: string, value: JsonValue | undefined): s
     return value;
   }
   if (typeof value === "boolean") {
-    return value ? "Sí" : "No";
+    return value ? "true" : "false";
   }
   if (typeof value === "number") {
     return String(value);

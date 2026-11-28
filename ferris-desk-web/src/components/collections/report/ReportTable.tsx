@@ -93,7 +93,7 @@ export function ReportTable(props: ReportTableProps) {
           >
             <For each={props.rows}>
               {(row) => (
-                <tr class="ferris-table__row border-b border-border/60 last:border-b-0">
+                <tr class="border-b border-border/60 transition-colors last:border-b-0 hover:bg-muted/50">
                   <For each={props.columns}>
                     {(column) => (
                       <td class="max-w-sm truncate px-3 py-2 align-top text-foreground">

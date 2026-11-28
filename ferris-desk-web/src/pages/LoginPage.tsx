@@ -22,7 +22,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useSession } from "@/app/session";
 import { postLoginTarget } from "@/app/routing";
-import { st } from "@/app/text";
+import { safeHref } from "@/lib/modules";
+import { st, tOr } from "@/app/text";
 import { fetchOauthProviders, login, oauthLoginUrl, verifyMfa } from "@/lib/session";
 
 export default function LoginPage() {
@@ -37,6 +38,7 @@ export default function LoginPage() {
   const [error, setError] = createSignal<string | null>(null);
   const [busy, setBusy] = createSignal(false);
   const [providers, setProviders] = createSignal<string[]>([]);
+  const siteLogo = (): string | null => safeHref(session.site().logo);
 
   /** `?next=` is a single value; a repeated key keeps the first one. */
   const nextParam = (): string | undefined => {
@@ -125,10 +127,10 @@ export default function LoginPage() {
       <div class="mx-4 w-full max-w-sm">
         <div class="rounded-xl border border-border bg-card p-6 text-card-foreground shadow-sm">
           <div class="mb-6 flex items-center gap-3">
-            <div class="ferris-login__logo flex size-10 items-center justify-center rounded-lg">
-              <span class="text-xl font-bold" aria-hidden="true">
-                F
-              </span>
+            <div class="ferris-login__logo flex size-10 items-center justify-center overflow-hidden rounded-lg">
+              <Show when={siteLogo()} fallback={<span class="text-xl font-bold" aria-hidden="true">F</span>}>
+                {(logo) => <img src={logo()} alt="" class="size-full object-contain" />}
+              </Show>
             </div>
             <div class="min-w-0">
               <h1 class="text-lg font-bold text-foreground">{st("login.title")}</h1>
@@ -223,6 +225,12 @@ export default function LoginPage() {
                   ? st("login.mfa_verify")
                   : st("login.submit")}
             </Button>
+
+            <Show when={challenge() === null}>
+              <a class="block text-center text-sm underline" href="/desk/reset">
+                {tOr("login.forgot", "Forgot password?")}
+              </a>
+            </Show>
 
             <Show when={challenge() === null && providers().length > 0}>
               <div class="mt-4 flex flex-col gap-3">

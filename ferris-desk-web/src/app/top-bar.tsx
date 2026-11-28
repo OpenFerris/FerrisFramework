@@ -99,6 +99,7 @@ export function TopBar(props: TopBarProps) {
       ? st("desk.notifications.label_unread", [["count", String(props.unread)]])
       : st("desk.notifications.title");
   const helpLink = () => safeHref(props.site.help_link);
+  const siteLogo = () => safeHref(props.site.logo);
   const currentCrumb = (): string => {
     const crumbs = props.crumbs;
     for (let index = crumbs.length - 1; index >= 0; index -= 1) {
@@ -162,11 +163,20 @@ export function TopBar(props: TopBarProps) {
           <Show when={form() === null}>
             <a
               href="/desk"
-              class="flex size-9 items-center justify-center rounded-lg bg-primary text-sm font-bold text-primary-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              class="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-primary text-sm font-bold text-primary-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
               title="Ferris Desk"
               aria-label={st("desk.topbar.home")}
             >
-              F
+              <Show when={siteLogo()} fallback={<span aria-hidden="true">F</span>}>
+                {(logo) => (
+                  <img
+                    src={logo()}
+                    alt=""
+                    class="size-full object-cover"
+                    decoding="async"
+                  />
+                )}
+              </Show>
             </a>
           </Show>
           <Show when={!isDeskHome() && props.crumbs.length > 0}>
@@ -236,16 +246,26 @@ export function TopBar(props: TopBarProps) {
           <Show when={form()}>
             {(state) => (
               <span
-                class="hidden shrink-0 items-center gap-2 pl-1 md:flex"
+                class="flex min-w-0 shrink-0 items-center gap-1.5 pl-1"
                 aria-live="polite"
               >
                 <Show when={state().status}>
                   {(status) => (
-                    <Badge variant={status().variant}>{status().label}</Badge>
+                    <Badge
+                      variant={status().variant}
+                      class="max-md:h-4 max-md:max-w-[8rem] max-md:px-1.5 max-md:text-[10px]"
+                    >
+                      <span class="min-w-0 truncate">{status().label}</span>
+                    </Badge>
                   )}
                 </Show>
                 <Show when={state().saving}>
-                  <Badge variant="secondary">{st("desk.topbar.saving")}</Badge>
+                  <Badge
+                    variant="secondary"
+                    class="max-md:h-4 max-md:px-1.5 max-md:text-[10px]"
+                  >
+                    {st("desk.topbar.saving")}
+                  </Badge>
                 </Show>
               </span>
             )}
@@ -320,7 +340,7 @@ export function TopBar(props: TopBarProps) {
           }
         >
           {(state) => (
-            <div class="flex min-w-0 items-center gap-1.5">
+            <div class="flex min-w-0 items-center gap-1.5 max-md:overflow-x-auto max-md:pb-0.5 [scrollbar-width:none]">
               {/* The route's own icon actions (a list's reload), in the place
                   the Desk paints them: between the breadcrumbs and the primary
                   action, never a second toolbar inside the page. An action with
@@ -417,7 +437,9 @@ export function TopBar(props: TopBarProps) {
                         <Show when={primary().icon}>
                           {(icon) => <ListIcon name={icon()} class="size-4" />}
                         </Show>
-                        {primary().label}
+                        <span class={primary().icon === undefined ? undefined : "max-md:sr-only"}>
+                          {primary().label}
+                        </span>
                       </Button>
                     }
                   >
@@ -427,7 +449,9 @@ export function TopBar(props: TopBarProps) {
                           disabled={primary().disabled}
                           class="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 max-md:h-10"
                         >
-                          {primary().label}
+                          <span class={primary().icon === undefined ? undefined : "max-md:sr-only"}>
+                            {primary().label}
+                          </span>
                           <Icon name="chevron-down" class="size-3.5" />
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end">
@@ -482,6 +506,47 @@ export function TopBar(props: TopBarProps) {
                   </DropdownMenuContent>
                 </DropdownMenu>
               </Show>
+
+              {/* The personal actions stay global even when a route owns the
+                  bar: search, notifications and the account menu are not route
+                  actions and a form/collection must not make them disappear.
+                  Search is glyph-only here because the centre field is hidden
+                  while a route replaces the middle of the bar. */}
+              <Show when={!fullscreen()}>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  title={st("desk.topbar.search")}
+                  aria-label={st("desk.topbar.search")}
+                  onClick={props.onOpenSearch}
+                >
+                  <Icon name="search" class="size-4" />
+                </Button>
+              </Show>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                class="relative"
+                title={notificationLabel()}
+                aria-label={notificationLabel()}
+                aria-expanded={props.notificationsOpen ? "true" : "false"}
+                onClick={props.onOpenNotifications}
+              >
+                <Icon name="bell" class="size-4" />
+                <Show when={props.unread > 0}>
+                  <span
+                    class="absolute right-1.5 top-1.5 size-2 rounded-full bg-primary"
+                    aria-hidden="true"
+                  />
+                </Show>
+              </Button>
+              <Show when={props.user !== null}>
+                <UserMenu
+                  user={props.user as WebUser}
+                  workspaces={props.workspaces}
+                  onOpenTheme={props.onOpenTheme}
+                />
+              </Show>
               </Show>
             </div>
           )}
@@ -514,7 +579,7 @@ function SwitcherMenu(props: {
         <Show when={props.switcher.current.icon}>
           {(icon) => <Icon name={icon()} class="size-4 shrink-0" />}
         </Show>
-        {props.switcher.current.label}
+        <span class="max-md:sr-only">{props.switcher.current.label}</span>
         <Icon name="chevron-down" class="size-3.5" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">

@@ -184,7 +184,13 @@ export function prettify(name: string): string {
   return words.map((word) => word.slice(0, 1).toUpperCase() + word.slice(1)).join(" ");
 }
 
-/** A cell value as text, without inventing one for a missing value. */
+/**
+ * A cell value as text, without inventing one for a missing value.
+ *
+ * A boolean stays the JSON literal: this reader is pure, and the surface
+ * translates it (`components.list.filter.yes`/`no`) exactly like the list.
+ * A hardcoded `Sí`/`No` would ignore the account's locale.
+ */
 export function displayValue(value: JsonValue | undefined): string {
   if (value === undefined || value === null) {
     return "";
@@ -193,7 +199,7 @@ export function displayValue(value: JsonValue | undefined): string {
     return value;
   }
   if (typeof value === "boolean") {
-    return value ? "Sí" : "No";
+    return value ? "true" : "false";
   }
   if (typeof value === "number") {
     return String(value);

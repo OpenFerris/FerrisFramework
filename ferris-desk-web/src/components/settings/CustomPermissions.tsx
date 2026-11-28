@@ -25,8 +25,28 @@ export function CustomPermissionsCard(props: { catalogue: string[] }) {
   const [error, setError] = createSignal<string | null>(null);
   /** `(role, permission type)` of the one cell currently being written. */
   const [busy, setBusy] = createSignal<string | null>(null);
+  /**
+   * The value the native checkbox is showing while its write is in flight.
+   *
+   * The matrix is only updated after the server accepts, so without this the
+   * DOM would keep a refusal's click and the row would lie. Clearing the entry
+   * puts `checked` back on the matrix value, which reverts a failed write.
+   */
+  const [pending, setPending] = createSignal<Record<string, boolean>>({});
 
   const cellKey = (role: string, permType: string): string => `${role}\u0000${permType}`;
+
+  const dropPending = (role: string, permType: string): void => {
+    const key = cellKey(role, permType);
+    setPending((current) => {
+      if (current[key] === undefined) {
+        return current;
+      }
+      const next = { ...current };
+      delete next[key];
+      return next;
+    });
+  };
 
   const load = async (): Promise<void> => {
     const requested = doctype().trim();
@@ -53,11 +73,11 @@ export function CustomPermissionsCard(props: { catalogue: string[] }) {
     role: string,
     permType: string,
     granted: boolean,
-    revert: () => void,
   ): Promise<void> => {
     const target = doctype().trim();
     if (target === "" || busy() !== null) {
-      revert();
+      // No write was attempted: the checkbox must not keep the click.
+      dropPending(role, permType);
       return;
     }
     setBusy(cellKey(role, permType));
@@ -65,9 +85,9 @@ export function CustomPermissionsCard(props: { catalogue: string[] }) {
     const result = await setCustomPermission(target, role, permType, granted);
     setBusy(null);
     if (!result.ok) {
-      // The native checkbox moved before the write; Solid's `checked` setter
-      // would not rewrite an unchanged value, so restore the DOM explicitly.
-      revert();
+      // A refusal (403/500) leaves the matrix untouched. Dropping the pending
+      // value makes `checked` read the matrix again and the box visibly reverts.
+      dropPending(role, permType);
       setError(result.message);
       return;
     }
@@ -83,12 +103,21 @@ export function CustomPermissionsCard(props: { catalogue: string[] }) {
             ),
           },
     );
+    // The accepted value now lives in the matrix; the pending override is no
+    // longer needed and would otherwise mask a later external reload.
+    dropPending(role, permType);
   };
 
   const granted = (role: string, permType: string): boolean =>
     matrix()?.grants.some(
       (grant) => grant.role === role && grant.perm_type === permType && grant.granted,
     ) ?? false;
+
+  /** What the checkbox draws: the in-flight value, else the matrix's answer. */
+  const checked = (role: string, permType: string): boolean => {
+    const optimistic = pending()[cellKey(role, permType)];
+    return optimistic === undefined ? granted(role, permType) : optimistic;
+  };
 
   return (
     <SettingsPanel
@@ -111,8 +140,10 @@ export function CustomPermissionsCard(props: { catalogue: string[] }) {
             disabled={loading()}
             onChange={(value) => {
               setDoctype(value);
-              // The loaded matrix belongs to the previous DocType.
+              // The loaded matrix — and any in-flight override — belongs to the
+              // previous DocType.
               setMatrix(null);
+              setPending({});
               setError(null);
             }}
           />
@@ -201,12 +232,16 @@ export function CustomPermissionsCard(props: { catalogue: string[] }) {
                                       ["role", role],
                                     ],
                                   )}
-                                  checked={granted(role, permType)}
+                                  checked={checked(role, permType)}
                                   disabled={!current().editable || busy() !== null}
-                                  onCheckedChange={(checked) => {
-                                    // The matrix is the single source of truth; a failed
-                                    // write leaves it unchanged, so the checkbox reverts.
-                                    void toggle(role, permType, checked, () => undefined);
+                                  onCheckedChange={(next) => {
+                                    // Show the click immediately; the write either updates
+                                    // the matrix (kept) or drops the override (reverted).
+                                    setPending((current) => ({
+                                      ...current,
+                                      [cellKey(role, permType)]: next,
+                                    }));
+                                    void toggle(role, permType, next);
                                   }}
                                 />
                               </td>
