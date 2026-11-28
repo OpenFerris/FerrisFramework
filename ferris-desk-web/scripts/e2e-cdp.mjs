@@ -517,24 +517,21 @@ try {
             item?.click();
           })()`);
           await waitFor(page, "!!document.querySelector('[role=dialog]')", "bulk dialog", 8_000);
-          await evaluate(page, `(() => {
-            const selects = [...document.querySelectorAll('[role=dialog] select')];
-            const field = selects[0];
-            if (field instanceof HTMLSelectElement) {
-              field.value = 'priority';
-              field.dispatchEvent(new Event('change', { bubbles: true }));
-            }
-          })()`);
-          await sleep(300);
-          await evaluate(page, `(() => {
-            const selects = [...document.querySelectorAll('[role=dialog] select')];
-            const value = selects[1];
-            if (value instanceof HTMLSelectElement) {
-              value.value = 'High';
-              value.dispatchEvent(new Event('change', { bubbles: true }));
-            }
-          })()`);
-          await sleep(200);
+          const chooseSelect = async (index, label) => {
+            await evaluate(page, `(() => {
+              const triggers = [...document.querySelectorAll('[role=dialog] button[aria-haspopup="menu"]')];
+              triggers[${index}]?.click();
+            })()`);
+            await waitFor(page, "!![role=menu] [role=menuitem]", "bulk select menu", 6_000).catch(() => {});
+            await evaluate(page, `(() => {
+              const item = [...document.querySelectorAll('[role=menuitem]')]
+                .find((node) => (node.textContent ?? '').trim() === ${JSON.stringify(label)});
+              item?.click();
+            })()`);
+            await sleep(250);
+          };
+          await chooseSelect(0, 'Priority');
+          await chooseSelect(1, 'High');
           report.screenshots.solidBulkUpdate = await screenshot(page, "solid-bulk-update");
           await evaluate(page, `(() => {
             const button = [...document.querySelectorAll('[role=dialog] button')]

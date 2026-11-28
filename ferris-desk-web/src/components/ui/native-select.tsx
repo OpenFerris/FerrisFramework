@@ -30,33 +30,35 @@ interface SelectOption {
 }
 
 const NativeSelect = (props: NativeSelectProps) => {
-  let native: HTMLSelectElement | undefined
+  let optionHost: HTMLDivElement | undefined
   const [options, setOptions] = createSignal<SelectOption[]>([])
   const [selected, setSelected] = createSignal(String(props.value ?? ""))
 
   const sync = (): void => {
-    if (native === undefined) {
+    if (optionHost === undefined) {
       return
     }
-    setOptions(
-      Array.from(native.options).map((option) => ({
-        value: option.value,
-        label: option.label || option.textContent || option.value,
-        disabled: option.disabled,
-      })),
-    )
-    setSelected(native.value)
+    const next = Array.from(optionHost.querySelectorAll("option")).map((option) => ({
+      value: option.value,
+      label: option.label || option.textContent || option.value,
+      disabled: option.disabled,
+    }))
+    setOptions(next)
+    const current = selected()
+    if (!next.some((option) => option.value === current)) {
+      setSelected(next[0]?.value ?? "")
+    }
   }
 
   onSettled(() => {
     sync()
-    if (native === undefined) {
+    if (optionHost === undefined) {
       return
     }
-    // Filter fields/options are reactive (`For`/`Show`); mirror any native
-    // option mutation without assuming a particular children shape.
+    // Filter fields/options are reactive (`For`/`Show`); mirror any option
+    // mutation without assuming a particular children shape.
     const observer = new MutationObserver(() => sync())
-    observer.observe(native, {
+    observer.observe(optionHost, {
       childList: true,
       characterData: true,
       subtree: true,
@@ -65,32 +67,45 @@ const NativeSelect = (props: NativeSelectProps) => {
     onCleanup(() => observer.disconnect())
   })
 
-  // A controlled value from the caller wins; an uncontrolled select keeps the
-  // browser's first-option choice.
+  // A controlled value from the caller wins.
   createEffect(
     () => props.value,
     (value) => {
-      if (native === undefined || value === undefined) {
+      if (value === undefined) {
         return
       }
-      const next = String(value)
-      if (native.value !== next) {
-        native.value = next
-      }
-      setSelected(native.value)
+      setSelected(String(value))
     },
   )
 
   const currentLabel = (): string =>
     options().find((option) => option.value === selected())?.label ?? ""
 
+  const forwardChange = (value: string): void => {
+    const handler = props.onChange as unknown
+    if (typeof handler === "function") {
+      (handler as (event: unknown) => void)({
+        currentTarget: { value },
+        target: { value },
+      })
+    } else if (Array.isArray(handler)) {
+      for (const item of handler) {
+        if (typeof item === "function") {
+          (item as (event: unknown) => void)({
+            currentTarget: { value },
+            target: { value },
+          })
+        }
+      }
+    }
+  }
+
   const choose = (option: SelectOption): void => {
-    if (option.disabled || native === undefined) {
+    if (option.disabled) {
       return
     }
-    native.value = option.value
-    native.dispatchEvent(new Event("change", { bubbles: true }))
     setSelected(option.value)
+    forwardChange(option.value)
   }
 
   const size = (): "sm" | "default" => props.size ?? "default"
@@ -112,21 +127,14 @@ const NativeSelect = (props: NativeSelectProps) => {
       data-size={size()}
       data-slot="native-select-wrapper"
     >
-      <select
-        ref={(element) => (native = element)}
+      <div
+        ref={(element) => (optionHost = element)}
         data-slot="native-select"
         aria-hidden="true"
-        tabindex="-1"
-        class="sr-only"
-        name={props.name}
-        required={props.required}
-        disabled={props.disabled}
-        value={props.value}
-        onChange={props.onChange}
-        onInput={props.onInput}
+        class="hidden"
       >
         {props.children}
-      </select>
+      </div>
 
       <DropdownMenu>
         <DropdownMenuTrigger
