@@ -193,7 +193,7 @@ export function TopBar(props: TopBarProps) {
                 )}
               </Show>
               <span class="flex min-w-0 flex-1 flex-col justify-center leading-tight">
-                <Show when={parentCrumb()}>
+                <Show when={form() === null && parentCrumb()}>
                   {(parent) => (
                     <span class="truncate text-xs text-muted-foreground">
                       {parent().label}
@@ -239,7 +239,7 @@ export function TopBar(props: TopBarProps) {
           <Show when={form()}>
             {(state) => (
               <span
-                class="flex min-w-0 shrink-0 items-center gap-1.5 pl-1"
+                class="hidden min-w-0 shrink-0 items-center gap-1.5 pl-1 md:flex"
                 aria-live="polite"
               >
                 <Show when={state().status}>

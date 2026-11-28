@@ -55,15 +55,9 @@ export function ListToolbar(props: ListToolbarProps) {
   // not. The old `flex-col` wrapper forced two rows at every width and added a
   // gap the Desk does not draw.
   return (
-    <div class="flex min-w-0 flex-wrap items-center justify-between gap-2">
-      <QuickFilters
-        fields={props.quickFields}
-        filters={props.quickFilters}
-        onChange={props.onQuickFilters}
-      />
-
-      <div class="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:shrink-0 sm:justify-end">
-        <div class="relative min-w-0 w-full sm:w-56">
+    <div class="flex min-w-0 flex-col gap-2.5">
+      <div class="flex min-w-0 flex-wrap items-center gap-2">
+        <div class="relative min-w-0 w-full flex-1 basis-full sm:basis-auto sm:min-w-56">
           <ListIcon
             name="search"
             class="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
@@ -73,7 +67,7 @@ export function ListToolbar(props: ListToolbarProps) {
             value={props.search}
             aria-label={tOr("components.list.search.aria", "Search this list")}
             placeholder={tOr("components.list.search.placeholder", "Search…")}
-            class="h-8 w-full pr-8 pl-8 max-md:h-10"
+            class="h-9 w-full pr-8 pl-8"
             onInput={(event) => props.onSearch(event.currentTarget.value)}
           />
           <Show when={props.search !== ""}>
@@ -108,6 +102,12 @@ export function ListToolbar(props: ListToolbarProps) {
           onReset={props.onResetColumns}
         />
       </div>
+
+      <QuickFilters
+        fields={props.quickFields}
+        filters={props.quickFilters}
+        onChange={props.onQuickFilters}
+      />
     </div>
   );
 }

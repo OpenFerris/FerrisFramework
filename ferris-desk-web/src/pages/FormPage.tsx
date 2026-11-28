@@ -1242,7 +1242,7 @@ export default function FormPage() {
                         <Show when={current().tabs.length > 1}>
                           <TabsList
                             variant="line"
-                            class="w-full justify-start overflow-x-auto border-b border-border"
+                            class="sticky top-0 z-10 w-full justify-start overflow-x-auto border-b border-border bg-background/92 backdrop-blur"
                           >
                             <For each={current().tabs} keyed={false}>
                               {(tab) => (
@@ -1258,23 +1258,24 @@ export default function FormPage() {
                         </Show>
 
                         <TabsContent value={active()}>
+                        <div class="flex flex-col gap-4 py-3">
                         <For each={projected()} keyed={false}>
                           {(entry) => {
                             const section = () => entry().section;
                             return (
                               <section
-                                class="min-w-0 border-b py-3 last:border-b-0"
+                                class="min-w-0 rounded-2xl border border-border/80 bg-card p-4 shadow-[var(--shadow-soft)] sm:p-5"
                                 aria-label={
                                   section().heading === ""
                                     ? t("components.form.general")
                                     : section().heading
                                 }
                               >
-                                <Show when={section().heading !== ""}>
-                                  <h3 class="mb-3 break-words text-sm font-semibold">
-                                    {section().heading}
-                                  </h3>
-                                </Show>
+                                <h3 class="mb-3 break-words text-sm font-semibold text-foreground">
+                                  {section().heading === ""
+                                    ? t("components.form.general")
+                                    : section().heading}
+                                </h3>
                                 <div class={sectionGridClass(section().cols, entry().entries.length)}>
                                   <For each={entry().entries} keyed={false}>
                                     {(item) => {
@@ -1309,6 +1310,7 @@ export default function FormPage() {
                             );
                           }}
                         </For>
+                        </div>
 
                         <Show when={projected().length === 0}>
                           <Empty role="status">
@@ -1337,7 +1339,7 @@ export default function FormPage() {
                   <div
                     class={
                       columnOccupied()
-                        ? "order-2 flex min-h-0 w-full min-w-0 flex-col gap-6 lg:col-start-2 lg:row-start-1 lg:h-full lg:overflow-y-auto"
+                        ? "order-2 flex min-h-0 w-full min-w-0 flex-col gap-6 rounded-2xl border border-border/80 bg-card p-4 shadow-[var(--shadow-soft)] lg:col-start-2 lg:row-start-1 lg:h-full lg:overflow-y-auto"
                         : "hidden"
                     }
                   >

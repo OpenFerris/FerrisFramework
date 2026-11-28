@@ -103,6 +103,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   top bar translúcido, retícula técnica, tarjetas con sombra de papel y barra
   móvil flotante. Los temas built-in se pintan con los tokens CSS y la paridad
   pasa a comprobar nombres, no valores (ADR 0010).
+- **Formularios y listas reestructurados**: el formulario agrupa cada sección en
+  una tarjeta, las tabs quedan pegadas al scroll y el sidebar es una tarjeta
+  propia; la lista usa una barra de búsqueda/acciones separada de los filtros
+  rápidos, y la tabla vive en su superficie. La cabecera móvil del formulario
+  deja una sola línea de título para que Save y el menú respiren.
+- **Movimiento de respuesta**: barra activa del sidebar, píldora de la barra
+  móvil y hover de filas/tarjetas animan la acción, con `prefers-reduced-motion`
+  respetado.
 - **Pasada de UI/UX en todo el Desk**: `PageHeader`, `Notice` y `PageLoading`
   unifican títulos, banners y primeras lecturas; las pantallas de calendario,
   Kanban, árbol, Gantt, informes, dashboards, escritorio y ajustes comparten

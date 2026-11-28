@@ -983,3 +983,62 @@
     padding-bottom: 0.5rem;
   }
 }
+
+/* Small, action-answering motion. The route entrance is the one orchestrated
+   page-load moment; these are feedback for a click or a state change. */
+@layer components {
+  [data-slot="sidebar"] [data-active="true"]::before {
+    transition: inset-inline-start var(--motion-base) var(--motion-ease-out);
+  }
+
+  .ferris-mobile-nav button[aria-current="page"]::before {
+    content: "";
+    position: absolute;
+    inset: 0.35rem 0.7rem;
+    z-index: -1;
+    border-radius: 9999px;
+    background-color: color-mix(in oklab, var(--primary) 18%, transparent);
+  }
+
+  .ferris-table__head {
+    background-color: color-mix(in oklab, var(--muted) 62%, var(--card));
+  }
+  .ferris-table__row:not(.ferris-table__row--head):hover {
+    background-color: color-mix(in oklab, var(--accent) 55%, var(--card));
+  }
+
+  .ferris-topbar-search:focus-visible {
+    border-color: var(--ring);
+    background-color: var(--card);
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 35%, transparent);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    [data-slot="sidebar"] [data-active="true"]::before {
+      transition: none;
+    }
+  }
+}
+
+/* A tab switch is a real state change; one short rise explains the new panel
+   without turning every section into an entrance animation. */
+@layer components {
+  @keyframes ferris-panel-in {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+  [role="tabpanel"] {
+    animation: ferris-panel-in var(--motion-base) var(--motion-ease-out);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    [role="tabpanel"] {
+      animation: none;
+    }
+  }
+}

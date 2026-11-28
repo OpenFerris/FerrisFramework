@@ -231,7 +231,10 @@ export function FormEngagement(props: FormEngagementProps) {
   });
 
   return (
-    <section class="flex flex-col gap-4" data-name="FormEngagement">
+    <section
+      class="flex flex-col gap-6 rounded-2xl border border-border/80 bg-card p-4 shadow-[var(--shadow-soft)] sm:p-5"
+      data-name="FormEngagement"
+    >
       <Show when={error()}>
         {(message) => (
           <div

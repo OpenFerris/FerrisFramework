@@ -531,15 +531,6 @@ export default function DesktopPage() {
                   </div>
                 </dl>
                 <div class="flex flex-col gap-2">
-                  <Button
-                    variant={editing() ? "default" : "outline"}
-                    size="sm"
-                    class="justify-start"
-                    onClick={toggleEdit}
-                  >
-                    <Icon name="pencil" class="size-4" />
-                    {editing() ? t("desk.desktop.done") : t("desk.desktop.edit")}
-                  </Button>
                   <Show when={canArrange()}>
                     <Button
                       variant="outline"

@@ -528,24 +528,26 @@ export default function ListPage() {
       <Show when={view()}>
         {(current) => (
           <>
-            <ListToolbar
-              view={current()}
-              allColumns={allColumns()}
-              filters={advanced()}
-              quickFilters={quick()}
-              quickFields={quickFields()}
-              filterFields={filterFields()}
-              search={search()}
-              onSearch={applySearch}
-              onApplyFilters={applyFilters}
-              onClearFilters={clearFilters}
-              onQuickFilters={applyQuickFilters}
-              onSort={(field, desc) => void send({ SortBy: { field, desc } })}
-              onToggleColumn={(fieldname, visible) =>
-                void send({ ToggleColumn: { fieldname, visible } })
-              }
-              onResetColumns={() => void send("ResetColumns")}
-            />
+            <div class="rounded-2xl border border-border/80 bg-card p-3 shadow-[var(--shadow-soft)]">
+              <ListToolbar
+                view={current()}
+                allColumns={allColumns()}
+                filters={advanced()}
+                quickFilters={quick()}
+                quickFields={quickFields()}
+                filterFields={filterFields()}
+                search={search()}
+                onSearch={applySearch}
+                onApplyFilters={applyFilters}
+                onClearFilters={clearFilters}
+                onQuickFilters={applyQuickFilters}
+                onSort={(field, desc) => void send({ SortBy: { field, desc } })}
+                onToggleColumn={(fieldname, visible) =>
+                  void send({ ToggleColumn: { fieldname, visible } })
+                }
+                onResetColumns={() => void send("ResetColumns")}
+              />
+            </div>
 
             <Show when={current().bulk_running}>
               <BulkRunningBanner
@@ -566,7 +568,7 @@ export default function ListPage() {
               )}
             </Show>
 
-            <div class="flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card">
+            <div class="flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border border-border/80 bg-card shadow-[var(--shadow-soft)]">
               <ListTable
                 view={current()}
                 module={moduleName()}
