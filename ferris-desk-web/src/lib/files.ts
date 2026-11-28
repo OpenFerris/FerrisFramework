@@ -1,17 +1,18 @@
 /**
- * Binary and download helpers: files, print, JSON export.
+ * Binary and download helpers: files and JSON export.
  *
  * `effects.ts` owns the JSON transport (and the only `fetch` in the reducer
- * path). Two flows cannot go through it: a PDF is binary (`apiRequest` decodes
- * the body as text) and an upload sends a `File`, not JSON. They live here, in
- * one module, and they follow the same rules:
+ * path). An upload cannot go through it because it sends a `File`, not JSON;
+ * it lives here and follows the same rules:
  *
  * - same-origin credentials;
  * - the CSRF token echoed on every mutation. The token is a per-session value
  *   the server returns in `X-CSRF-Token`; `rawRequest` in `effects.ts` captures
- *   and echoes it, so a print or an upload shares the one state store instead
- *   of keeping a second copy here;
+ *   and echoes it, so an upload shares the one state store instead of keeping
+ *   a second copy here;
  * - a non-2xx answer becomes the server's own message, never a silent no-op.
+ *
+ * Print is binary too, but it has its own endpoint module: `print.ts`.
  */
 
 import { rawRequest } from "./effects";
@@ -25,7 +26,8 @@ export interface FileItem {
   url: string;
 }
 
-async function messageOf(response: Response): Promise<string> {
+/** The server's message for a non-2xx `Response`, or its status. */
+export async function responseMessage(response: Response): Promise<string> {
   try {
     const text = await response.text();
     if (text.trim() !== "") {
@@ -58,7 +60,7 @@ export async function listFiles(search: string, limit = 50): Promise<FileItem[]>
     `/api/files?limit=${Math.max(1, Math.min(200, limit))}&search=${encodeURIComponent(search)}`,
   );
   if (!response.ok) {
-    throw new Error(await messageOf(response));
+    throw new Error(await responseMessage(response));
   }
   const body: unknown = await response.json();
   return Array.isArray(body) ? (body as FileItem[]) : [];
@@ -76,7 +78,7 @@ export async function uploadFile(file: File): Promise<FileItem> {
     body: file,
   });
   if (!response.ok) {
-    throw new Error(await messageOf(response));
+    throw new Error(await responseMessage(response));
   }
   return (await response.json()) as FileItem;
 }
@@ -118,34 +120,6 @@ function decodeUrl(value: string): string {
 }
 
 /* -------------------------------------------------------------------------- */
-/* Print                                                                      */
-/* -------------------------------------------------------------------------- */
-
-/**
- * Render the document with the server's print engine and open the PDF.
- *
- * The module's route is `POST /api/print/{doctype}/{name}` with
- * `{"format": "pdf"}` (see `ferris-print/src/http/mod.rs`); the response is a
- * PDF, which is why this cannot use the JSON transport.
- */
-export async function printDocument(doctype: string, name: string): Promise<void> {
-  const response = await rawRequest(
-    `/api/print/${encodeURIComponent(doctype)}/${encodeURIComponent(name)}`,
-    {
-      method: "POST",
-      accept: "application/pdf",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ format: "pdf" }),
-    },
-  );
-  if (!response.ok) {
-    throw new Error(await messageOf(response));
-  }
-  const blob = await response.blob();
-  openBlob(blob, "document.pdf");
-}
-
-/* -------------------------------------------------------------------------- */
 /* Downloads                                                                  */
 /* -------------------------------------------------------------------------- */
 
@@ -166,7 +140,7 @@ function openBlob(blob: Blob, filename: string): void {
   anchor.href = url;
   anchor.download = filename;
   anchor.rel = "noopener";
-  // A PDF opened in a new tab keeps the Desk mounted; a blob download would
+  // Opening the blob in a new tab keeps the Desk mounted; a download would
   // otherwise replace the form with the file viewer.
   anchor.target = "_blank";
   anchor.click();

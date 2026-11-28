@@ -49,6 +49,7 @@ import { FormField } from "@/components/form/FormField";
 import { FormSidebar } from "@/components/form/FormSidebar";
 import { FormTopBar } from "@/components/form/FormTopBar";
 import { FormTour } from "@/components/form/FormTour";
+import { PrintDialog } from "@/components/form/PrintDialog";
 import { LayoutEditor } from "@/components/form/LayoutEditor";
 import { DocViewHost, useFormViewExtension } from "@/components/ext/DocViewHost";
 import { Button } from "@/components/ui/button";
@@ -65,7 +66,7 @@ import {
   runFormEffects,
   type FormHooks,
 } from "@/lib/effects";
-import { printDocument, downloadJson } from "@/lib/files";
+import { downloadJson } from "@/lib/files";
 import {
   actionKind,
   actionLabel,
@@ -143,6 +144,7 @@ export default function FormPage() {
   const [shortcutsOpen, setShortcutsOpen] = createSignal(false);
   const [jumpOpen, setJumpOpen] = createSignal(false);
   const [linksOpen, setLinksOpen] = createSignal(false);
+  const [printOpen, setPrintOpen] = createSignal(false);
   const [leaveOpen, setLeaveOpen] = createSignal(false);
   const [tours, setTours] = createSignal<FormTourData[]>([]);
   const [activeTour, setActiveTour] = createSignal<FormTourData | null>(null);
@@ -979,16 +981,13 @@ export default function FormPage() {
     );
   };
 
-  const doPrint = async () => {
+  /** The print center: the server renders the document and its preview. */
+  const doPrint = () => {
     const current = view();
     if (current === null || current.name === "" || current.is_new || !canPrint()) {
       return;
     }
-    try {
-      await printDocument(current.doctype, current.name);
-    } catch (failure) {
-      pushToast("error", failure instanceof Error ? failure.message : String(failure));
-    }
+    setPrintOpen(true);
   };
 
   const doExport = () => {
@@ -1382,6 +1381,13 @@ export default function FormPage() {
         )}
       </Show>
 
+      <PrintDialog
+        open={printOpen() && hasStoredDocument() && canPrint()}
+        doctype={view()?.doctype ?? ""}
+        name={view()?.name ?? ""}
+        doc={doc()}
+        onClose={() => setPrintOpen(false)}
+      />
       <DeleteDialog
         open={
           deleteOpen() &&
