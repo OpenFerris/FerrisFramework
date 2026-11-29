@@ -151,6 +151,20 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
   );
   const labels = createMemo(() => navLabels(workspaces()));
   const crumbs = createMemo(() => trail(location.pathname, labels()));
+
+  // Returning to the grid is not a workspace selection. A pin left over from
+  // the previous page would otherwise keep Build highlighted and could make the
+  // next navigation start from it.
+  createTrackedEffect(
+    on(
+      () => location.pathname,
+      (pathname) => {
+        if (pathname.replace(/\/+$/, "") === "/desk") {
+          setPicked(null);
+        }
+      },
+    ),
+  );
   const unread = createMemo(() => (notificationSettings().desktop ? feed().unread : 0));
 
   const loadNavigation = async (): Promise<void> => {

@@ -12,7 +12,7 @@
  * never needs a drag to arrange the desk.
  */
 
-import { useNavigate } from "@solidjs/router";
+import { useLocation, useNavigate } from "@solidjs/router";
 import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show } from "solid-js";
 
 import {
@@ -54,6 +54,18 @@ type State = "loading" | "ready" | "error";
 
 export default function DesktopPage() {
   const navigate = useNavigate();
+  const location = useLocation();
+
+  // `/desk/` is the same screen, but the address bar should name the canonical
+  // route. A trailing slash must never make the grid look like a workspace.
+  createEffect(
+    () => location.pathname,
+    (pathname) => {
+      if (pathname !== "/desk") {
+        void navigate("/desk", { replace: true });
+      }
+    },
+  );
 
   const [state, setState] = createSignal<State>("loading");
   const [failure, setFailure] = createSignal<string | null>(null);
