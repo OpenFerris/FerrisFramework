@@ -12,6 +12,8 @@ Las decisiones de las dos superficies nuevas están en
 [ADR 0011 — Workspace pages](adr/0011-workspace-pages.md) y
 [ADR 0012 — System Console](adr/0012-system-console.md).
 
+La deuda de tamaño del Desk está en [refactor-backlog.md](refactor-backlog.md).
+
 ## Núcleo de datos
 
 | Feature de Frappe | Estado | Dónde / nota |

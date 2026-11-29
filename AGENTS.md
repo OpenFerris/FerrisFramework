@@ -142,6 +142,12 @@ child table is a write error. JSON survives only as a value in itself: declared
 `Deleted Document`) keeps a historical snapshot of the reconstructed document.
 There is no legacy blob to backfill and no migration for old databases.
 
+The rule also runs the other way for a derived field: `Workspace.content` is a
+cache rebuilt from the child tables on every write
+(`FerrisCore/ferris-api/src/workspace_store.rs::prepare_write`), not an authored
+blob. Edit the columns and the child rows; a hand-edited `content` is
+overwritten.
+
 ### Sibling Core is mandatory
 
 Every crate that needs the engine points at the sibling checkout:
@@ -263,6 +269,10 @@ the API routes inside the shared layers.
 - Document notifications go through `ferris_api::notify::Notifier`.
 - A module that needs background work consumes `ferris_core::ports` (queue,
   mailer), never SMTP/Redis credentials.
+- The System Console (`/api/console/*`, `/desk/console`) is **read-only**, for
+  `System Manager`/`Administrator` only, and reuses
+  `ferris_report::ReportEngine::run`; never add JavaScript/Python evaluation
+  or a second SQL runner beside it.
 - `ferris-api/tests/architecture.rs` fails if the API manifest regains a direct
   vertical dependency.
 
@@ -353,6 +363,10 @@ Rules for the product UI (`ferris-desk-web`), on **SolidJS 2** (`solid-js`
   ported from `ferris-web/style/components.css`; no literal colour, no `dark:`.
 - **No rules in the UI**: validation, permissions and `depends_on` evaluation
   live in `ferris-desk-core` or the server; the UI paints `ViewState`.
+- **Desk role checks are affordances.** Hiding a route, a button or a column
+  keeps the UI honest, but the server reauthorizes every write and query: a
+  `403`/`404` from `/api` is the only authority, so never treat a hidden
+  control as enforcement.
 - **Unmigrated views are declared**, never filled with fake data or a silent
   404.
 

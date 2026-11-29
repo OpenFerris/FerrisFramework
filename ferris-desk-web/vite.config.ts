@@ -128,18 +128,16 @@ export default defineConfig({
     sourcemap: false,
     rollupOptions: {
       output: {
-        // The framework and the virtualizer change far less often than a
-        // screen: keeping them in named chunks lets a route deploy reuse the
-        // vendor bytes instead of invalidating the whole graph.
+        // The framework changes far less often than a screen: keeping it in a
+        // named chunk lets a route deploy reuse the vendor bytes instead of
+        // invalidating the whole graph. The list virtualizer is first-party
+        // (`src/lib/virtual.ts`), so it ships with the route that uses it.
         //
         // Vite 8 (rolldown) requires the callback form; the object form this
         // used to carry is rejected with `manualChunks is not a function`.
         manualChunks(id) {
           if (id.includes("node_modules/solid-js") || id.includes("@solidjs/router")) {
             return "solid";
-          }
-          if (id.includes("@tanstack/solid-virtual")) {
-            return "virtual";
           }
           return undefined;
         },
