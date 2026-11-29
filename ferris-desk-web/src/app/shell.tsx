@@ -456,7 +456,6 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
               unread={unread()}
               onOpenNotifications={() => toggleNotifications("sheet")}
               onOpenTheme={() => setThemeOpen(true)}
-              desk={!bare()}
               notificationsOpen={notificationsOpen()}
             />
 

@@ -1087,16 +1087,28 @@
   }
 }
 
-/* Notifications: a right sheet with a real entry, not a card that appears. */
+/* Notifications: a right sheet with a real entry and a matching exit, not a
+   card that appears and vanishes. The panel mode keeps a lighter rise so the
+   anchored panel does not feel like a different product. */
 @layer components {
-  @keyframes ferris-sheet-slide-in {
+  @keyframes ferris-sheet-in {
     from {
       opacity: 0;
-      transform: translateX(24px);
+      transform: translateX(100%);
     }
     to {
       opacity: 1;
       transform: none;
+    }
+  }
+  @keyframes ferris-sheet-out {
+    from {
+      opacity: 1;
+      transform: none;
+    }
+    to {
+      opacity: 0;
+      transform: translateX(100%);
     }
   }
   @keyframes ferris-scrim-in {
@@ -1107,14 +1119,55 @@
       opacity: 1;
     }
   }
-  .ferris-notification-sheet {
-    animation: ferris-sheet-slide-in 320ms var(--motion-ease-out);
+  @keyframes ferris-scrim-out {
+    from {
+      opacity: 1;
+    }
+    to {
+      opacity: 0;
+    }
   }
-  .ferris-sheet-scrim {
+  @keyframes ferris-panel-in {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+  @keyframes ferris-panel-out {
+    from {
+      opacity: 1;
+      transform: none;
+    }
+    to {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+  }
+  .ferris-notification-sheet[data-state="open"] {
+    animation: ferris-sheet-in 320ms var(--motion-ease-out);
+  }
+  .ferris-notification-sheet[data-state="closed"] {
+    animation: ferris-sheet-out 260ms var(--motion-ease-out) forwards;
+  }
+  .ferris-notification-panel[data-state="open"] {
+    animation: ferris-panel-in 220ms var(--motion-ease-out);
+  }
+  .ferris-notification-panel[data-state="closed"] {
+    animation: ferris-panel-out 180ms var(--motion-ease-out) forwards;
+  }
+  .ferris-sheet-scrim[data-state="open"] {
     animation: ferris-scrim-in 260ms var(--motion-ease-out);
+  }
+  .ferris-sheet-scrim[data-state="closed"] {
+    animation: ferris-scrim-out 220ms var(--motion-ease-out) forwards;
   }
   @media (prefers-reduced-motion: reduce) {
     .ferris-notification-sheet,
+    .ferris-notification-panel,
     .ferris-sheet-scrim {
       animation: none;
     }

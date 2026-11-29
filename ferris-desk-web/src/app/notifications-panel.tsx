@@ -25,7 +25,7 @@
 
 import { on } from "@/lib/solid-compat";
 
-import { createEffect, createSignal, For, onSettled, Show } from "solid-js";
+import { createEffect, createSignal, For, onCleanup, onSettled, Show } from "solid-js";
 
 import { ariaBool } from "@/lib/aria";
 import { Badge } from "@/components/ui/badge";
@@ -69,6 +69,12 @@ export interface NotificationsPanelProps {
 export function NotificationsPanel(props: NotificationsPanelProps) {
   const [settingsOpen, setSettingsOpen] = createSignal(false);
   const [mobile, setMobile] = createSignal(false);
+  // The shell flips `open` immediately; the overlay stays mounted long enough
+  // to play the exit animation instead of vanishing. `mounted` gates the DOM,
+  // `closing` selects the out animation.
+  const [mounted, setMounted] = createSignal(false);
+  const [closing, setClosing] = createSignal(false);
+  let closeTimer: number | undefined;
   const [draft, setDraft] = createSignal<NotificationSettings>(props.settings);
   const [saving, setSaving] = createSignal(false);
   const [saveError, setSaveError] = createSignal<string | null>(null);
@@ -186,6 +192,39 @@ export function NotificationsPanel(props: NotificationsPanelProps) {
     },
   );
 
+  // Entry/exit bookkeeping. Opening cancels a pending unmount (reopening
+  // mid-animation must not leave a dead timer behind); closing starts the exit
+  // animation and unmounts when it is done.
+  createEffect(
+    () => props.open,
+    (open) => {
+      if (open) {
+        if (closeTimer !== undefined) {
+          window.clearTimeout(closeTimer);
+          closeTimer = undefined;
+        }
+        setMounted(true);
+        setClosing(false);
+        return;
+      }
+      if (!mounted()) {
+        return;
+      }
+      setClosing(true);
+      closeTimer = window.setTimeout(() => {
+        setMounted(false);
+        setClosing(false);
+        closeTimer = undefined;
+      }, 320);
+    },
+  );
+
+  onCleanup(() => {
+    if (closeTimer !== undefined) {
+      window.clearTimeout(closeTimer);
+    }
+  });
+
   // Escape closes the panel like every other Desk overlay. The settings dialog
   // is a native `<dialog>` and handles its own Escape; the panel must stay open
   // underneath it, so this listener is inert while the dialog is up.
@@ -252,8 +291,9 @@ export function NotificationsPanel(props: NotificationsPanelProps) {
 
   return (
     <>
-      <Show when={props.open}>
+      <Show when={mounted()}>
         <div
+          data-state={closing() ? "closed" : "open"}
           class={[
             "fixed inset-0 z-40 bg-overlay",
             sheet() ? "ferris-sheet-scrim" : "md:hidden",
@@ -266,6 +306,7 @@ export function NotificationsPanel(props: NotificationsPanelProps) {
             panelEl = el;
           }}
           data-slot="notifications-panel"
+          data-state={closing() ? "closed" : "open"}
           role="dialog"
           aria-modal={ariaBool(modal())}
           aria-label={st("desk.notifications.title")}
@@ -273,8 +314,8 @@ export function NotificationsPanel(props: NotificationsPanelProps) {
           class={[
             "fixed z-50 flex w-full flex-col border-l border-border bg-background shadow-2xl",
             sheet()
-              ? "ferris-notification-sheet inset-y-0 right-0 max-w-md"
-              : `bottom-0 right-0 top-12 md:w-96 ${offset()}`,
+              ? "ferris-notification-sheet right-0 top-0 h-dvh max-w-md"
+              : `ferris-notification-panel bottom-0 right-0 top-12 md:w-96 ${offset()}`,
           ]}
           onKeyDown={trapTab}
         >

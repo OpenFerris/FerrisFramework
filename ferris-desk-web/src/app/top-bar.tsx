@@ -63,8 +63,6 @@ export interface TopBarProps {
   unread: number;
   onOpenNotifications: () => void;
   onOpenTheme: () => void;
-  /** The shell is the Desk: the account menu and the bell belong here only. */
-  desk: boolean;
   notificationsOpen: boolean;
 }
 
@@ -79,6 +77,12 @@ export function TopBar(props: TopBarProps) {
   const form = () => formBar?.state() ?? null;
   /** The dashboard-style full-screen mode (`TopBarChromeSpec`). */
   const fullscreen = () => form()?.chrome?.fullscreen === true;
+  // The account menu and the bell are Desk chrome: they belong to `/desk` and
+  // its workspaces, never to the website or the sibling client routes.
+  const onDesk = (): boolean => {
+    const path = location.pathname.replace(/\/+$/, "");
+    return path === "/desk" || path.startsWith("/desk/");
+  };
   /** Actions the route keeps on screen while full-screen is active. */
   const visibleActions = () =>
     fullscreen()
@@ -286,7 +290,7 @@ export function TopBar(props: TopBarProps) {
                 </Button>
               </Show>
 
-              <Show when={props.desk && !fullscreen()}>
+              <Show when={onDesk() && !fullscreen()}>
                 <Show when={props.user !== null}>
                   <span class="max-md:hidden">
                     <UserMenu
@@ -297,7 +301,7 @@ export function TopBar(props: TopBarProps) {
                   </span>
                 </Show>
               </Show>
-              <Show when={props.desk}>
+              <Show when={onDesk()}>
                 <Button
                   variant="ghost"
                   size="icon-sm"
@@ -491,7 +495,7 @@ export function TopBar(props: TopBarProps) {
                 </DropdownMenu>
               </Show>
 
-              <Show when={props.desk && !fullscreen()}>
+              <Show when={onDesk() && !fullscreen()}>
                 <Show when={props.user !== null}>
                   <span class="max-md:hidden">
                     <UserMenu
@@ -502,7 +506,7 @@ export function TopBar(props: TopBarProps) {
                   </span>
                 </Show>
               </Show>
-              <Show when={props.desk}>
+              <Show when={onDesk()}>
                 <Button
                   variant="ghost"
                   size="icon-sm"
