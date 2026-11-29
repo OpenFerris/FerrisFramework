@@ -46,4 +46,4 @@ change, and `cargo test -p ferris-wasm` proves it.
 
 The user-facing explanation, including the exact list of breaking and
 non-breaking changes, lives in
-[`docs-site/src/content/docs/referencia/versionado.md`](docs-site/src/content/docs/referencia/versionado.md).
+[`FerrisDocs — Versionado`](https://openferris.github.io/FerrisDocs/referencia/versionado/).

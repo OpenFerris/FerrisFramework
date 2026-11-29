@@ -247,7 +247,7 @@ pub fn build_router(
         if assets.is_none() {
             warn!(
                 "web role enabled but no Desk SPA bundle was found; build it with \
-                 `npm ci && npm run build` in ferris-desk-web or set FERRIS_DESK_DIR"
+                 `bun install --frozen-lockfile && bun run build` in ferris-desk-web or set FERRIS_DESK_DIR"
             );
         }
         assets

@@ -134,9 +134,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Importación con mapping visual**: cada columna del CSV se asigna a un campo
   del DocType (o se ignora), con mapping inicial por fieldname/etiqueta y vista
   previa del resultado antes de importar.
-- **Matriz de paridad**: `docs/frappe-parity.md` declara lo implementado, lo
-  parcial y el gap restante frente a Frappe, enlaza las ADR 0011/0012/0013/0014
-  y está enlazada desde el README.
+- **Matriz de paridad**: la página de paridad de FerrisDocs declara lo
+  implementado, lo parcial y el gap restante frente a Frappe, enlaza las
+  decisiones de arquitectura y está enlazada desde el README.
 - **Preferencias completas en User**: tema, sidebar, layout móvil, vistas
   guardadas, estado del árbol e historial/búsquedas del palette son campos de
   `User` (`theme`, `sidebar_preferences`, `mobile_preferences`,
@@ -647,12 +647,12 @@ is in [`VERSIONING.md`](VERSIONING.md).
   compatibilidad (patch sin WIT, minor retrocompatible, major rompe). Un test de
   `ferris-wasm` falla si las dos copias del contrato o la versión de Cargo
   divergen. La política vive en `VERSIONING.md` y en
-  `docs-site/src/content/docs/referencia/versionado.md`.
+  [`FerrisDocs — Versionado`](https://openferris.github.io/FerrisDocs/referencia/versionado/).
 - **Documentación versionada**: `starlight-versions` publica la copia actual en
   `/` y archiva cada versión en `/<slug>/` con un selector en la cabecera. La
   versión se lee de `Cargo.toml` y se inyecta en el sitio; no hay una cifra
   duplicada en las páginas.
-- **Wiki completa en `docs-site/`**: sitio Astro 7 + Starlight (Vite) en español
+- **Wiki completa en FerrisDocs**: sitio Astro 7 + Starlight (Vite) en español
   con la arquitectura de las 21 crates, DocTypes/campos/naming/docstatus,
   virtual fields y virtual DocTypes, controladores, permisos, Actions/Links,
   Customize, workflows, CLI completa, `config/ferris.toml`, API HTTP, Desk y

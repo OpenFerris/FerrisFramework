@@ -5,9 +5,10 @@ it consumes the core through two wasm artifacts and the TypeScript DTOs the core
 generates, and it talks to the REST API for data.
 
 Runtime: `solid-js` 2.0 / `@solidjs/web`, `@solidjs/router` 2 (routes are config
-objects and links are plain `<a>`), and `@solidjs/vite-plugin`. See
-`docs/adr/0004-solid-2.md` for the migration and the remaining
-`createTrackedEffect` bridge. The list virtualizer is local
+objects and links are plain `<a>`), and `@solidjs/vite-plugin`. See the
+[architecture decisions](https://openferris.github.io/FerrisDocs/arquitectura/decisiones/)
+for the Solid 2 migration and the remaining `createTrackedEffect` bridge. The
+list virtualizer is local
 (`src/lib/virtual.ts`): TanStack's Solid adapter still targets 1.x.
 
 ```

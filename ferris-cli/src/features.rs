@@ -47,7 +47,7 @@ use crate::config::CliConfig;
 ///
 /// The names are exactly `ferris_server::host_features::FEATURES` (minus
 /// `full`, which is a reported union rather than an independent switch): `api`
-/// (the always-on base), `web` (the Leptos Desk), `cms` (the public-site
+/// (the always-on base), `web` (the Solid Desk SPA), `cms` (the public-site
 /// surface, which `web` implies), `realtime`, `jobs`, `scheduler`, `email`,
 /// `files`, `print`, `report`, `integrations`, `wasm`. A typo here would make a
 /// check silently pass, which is why the sync is pinned by a test.
