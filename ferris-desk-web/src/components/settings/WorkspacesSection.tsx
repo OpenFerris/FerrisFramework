@@ -25,6 +25,7 @@ import { useSession } from "@/app/session";
 import { t, tOr } from "@/app/text";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
 import { AppDialog as Dialog } from "@/components/ui/dialog";
 import {
   Empty,
@@ -49,6 +50,96 @@ import {
 } from "./workspaces-model";
 
 type PendingAction = { kind: "reset" | "delete"; row: WorkspacePageRow };
+
+interface WorkspaceRowActionsProps {
+  row: WorkspacePageRow;
+  formBase: string;
+  manage: boolean;
+  /** Name of the row whose reset/delete is in flight; one write at a time. */
+  busy: string | null;
+  /** `xs` in the table, `lg` (a 40 px target) in the mobile cards. */
+  size: "xs" | "lg";
+  onRequest: (action: PendingAction) => void;
+}
+
+/**
+ * Edit/Reset/Delete for one page, shared by the desktop table and the mobile
+ * cards. The rules stay in one place: `manage` gates both writes, `standard`
+ * blocks Delete (the server refuses it too), a write in flight disables the
+ * row, and both writes ask for confirmation in the dialog above.
+ */
+function WorkspaceRowActions(props: WorkspaceRowActionsProps) {
+  const iconSize = (): string => (props.size === "lg" ? "size-4" : "size-3.5");
+  return (
+    <>
+      <Button
+        as="a"
+        href={workspaceFormRoute(props.formBase, props.row.name)}
+        variant="outline"
+        size={props.size}
+        aria-label={tOr(
+          "views.settings.workspaces.edit_aria",
+          "Edit {name} in the Workspace form",
+          [["name", props.row.name]],
+        )}
+      >
+        <Icon name="pencil" class={iconSize()} />
+        {tOr("views.settings.workspaces.edit", "Edit")}
+      </Button>
+      <Show when={props.manage && props.row.standard}>
+        <Button
+          variant="outline"
+          size={props.size}
+          disabled={props.busy !== null}
+          title={tOr(
+            "views.settings.workspaces.reset_hint",
+            "Reapply the declaration this app ships.",
+          )}
+          aria-label={tOr(
+            "views.settings.workspaces.reset_aria",
+            "Reset {name} from its declaration",
+            [["name", props.row.name]],
+          )}
+          onClick={() => props.onRequest({ kind: "reset", row: props.row })}
+        >
+          <Icon name="rotate" class={iconSize()} />
+          {props.busy === props.row.name
+            ? tOr("views.settings.workspaces.working", "Working…")
+            : tOr("views.settings.workspaces.reset", "Reset")}
+        </Button>
+      </Show>
+      <Show when={props.manage}>
+        <Button
+          variant="destructive"
+          size={props.size}
+          disabled={props.row.standard || props.busy !== null}
+          title={
+            props.row.standard
+              ? tOr(
+                  "views.settings.workspaces.standard_locked",
+                  "A standard page cannot be deleted. Use Reset to restore its declaration.",
+                )
+              : undefined
+          }
+          aria-label={
+            props.row.standard
+              ? tOr(
+                  "views.settings.workspaces.standard_locked",
+                  "A standard page cannot be deleted. Use Reset to restore its declaration.",
+                )
+              : tOr("views.settings.workspaces.delete_aria", "Delete {name}", [
+                  ["name", props.row.name],
+                ])
+          }
+          onClick={() => props.onRequest({ kind: "delete", row: props.row })}
+        >
+          <Icon name="trash" class={iconSize()} />
+          {tOr("views.settings.workspaces.delete", "Delete")}
+        </Button>
+      </Show>
+    </>
+  );
+}
 
 export default function WorkspacesSection() {
   const session = useSession();
@@ -235,12 +326,12 @@ export default function WorkspacesSection() {
 
         <Show when={!loading() && rows().length > 0}>
           <div
-            class="w-full overflow-x-auto"
+            class="hidden w-full overflow-x-auto md:block"
             role="region"
             aria-label={tOr("views.settings.workspaces.table_aria", "Workspace pages")}
             tabindex={0}
           >
-            <table class="w-full min-w-[980px] border-collapse text-sm">
+            <table class="w-full border-collapse text-sm md:min-w-[980px]">
               <thead class="bg-muted/40">
                 <tr class="border-b border-border">
                   <th scope="col" class="px-3 py-2 text-left font-semibold text-foreground">
@@ -304,73 +395,14 @@ export default function WorkspacesSection() {
                       </td>
                       <td class="px-3 py-2">
                         <div class="flex flex-wrap items-center justify-end gap-1">
-                          <Button
-                            as="a"
-                            href={workspaceFormRoute(formBase(), row.name)}
-                            variant="outline"
+                          <WorkspaceRowActions
+                            row={row}
+                            formBase={formBase()}
+                            manage={manage()}
+                            busy={busy()}
                             size="xs"
-                            aria-label={tOr(
-                              "views.settings.workspaces.edit_aria",
-                              "Edit {name} in the Workspace form",
-                              [["name", row.name]],
-                            )}
-                          >
-                            <Icon name="pencil" class="size-3.5" />
-                            {tOr("views.settings.workspaces.edit", "Edit")}
-                          </Button>
-                          <Show when={manage() && row.standard}>
-                            <Button
-                              variant="outline"
-                              size="xs"
-                              disabled={busy() !== null}
-                              title={tOr(
-                                "views.settings.workspaces.reset_hint",
-                                "Reapply the declaration this app ships.",
-                              )}
-                              aria-label={tOr(
-                                "views.settings.workspaces.reset_aria",
-                                "Reset {name} from its declaration",
-                                [["name", row.name]],
-                              )}
-                              onClick={() => setPending({ kind: "reset", row })}
-                            >
-                              <Icon name="rotate" class="size-3.5" />
-                              {busy() === row.name
-                                ? tOr("views.settings.workspaces.working", "Working…")
-                                : tOr("views.settings.workspaces.reset", "Reset")}
-                            </Button>
-                          </Show>
-                          <Show when={manage()}>
-                            <Button
-                              variant="destructive"
-                              size="xs"
-                              disabled={row.standard || busy() !== null}
-                              title={
-                                row.standard
-                                  ? tOr(
-                                      "views.settings.workspaces.standard_locked",
-                                      "A standard page cannot be deleted. Use Reset to restore its declaration.",
-                                    )
-                                  : undefined
-                              }
-                              aria-label={
-                                row.standard
-                                  ? tOr(
-                                      "views.settings.workspaces.standard_locked",
-                                      "A standard page cannot be deleted. Use Reset to restore its declaration.",
-                                    )
-                                  : tOr(
-                                      "views.settings.workspaces.delete_aria",
-                                      "Delete {name}",
-                                      [["name", row.name]],
-                                    )
-                              }
-                              onClick={() => setPending({ kind: "delete", row })}
-                            >
-                              <Icon name="trash" class="size-3.5" />
-                              {tOr("views.settings.workspaces.delete", "Delete")}
-                            </Button>
-                          </Show>
+                            onRequest={setPending}
+                          />
                         </div>
                       </td>
                     </tr>
@@ -379,6 +411,84 @@ export default function WorkspacesSection() {
               </tbody>
             </table>
           </div>
+
+          {/* One card per page below `md`: the table's columns become a
+              definition list, so no field needs a horizontal scroll. */}
+          <ul class="flex flex-col gap-3 md:hidden">
+            <For each={rows()}>
+              {(row) => (
+                <li>
+                  <Card size="sm">
+                    <CardContent class="flex flex-col gap-3">
+                      <div class="flex min-w-0 items-start gap-3">
+                        <Icon
+                          name={row.icon || "grid"}
+                          class="mt-0.5 size-5 shrink-0 text-muted-foreground"
+                        />
+                        <div class="min-w-0 flex-1">
+                          <p class="truncate font-medium text-foreground">{row.label}</p>
+                          <Show when={row.label !== row.name}>
+                            <p class="truncate text-xs text-muted-foreground">{row.name}</p>
+                          </Show>
+                        </div>
+                      </div>
+
+                      <dl class="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1.5 text-xs">
+                        <dt class="text-muted-foreground">
+                          {tOr("views.settings.workspaces.column_module", "Module")}
+                        </dt>
+                        <dd class="min-w-0 break-words text-foreground">{row.module}</dd>
+
+                        <dt class="text-muted-foreground">
+                          {tOr("views.settings.workspaces.column_type", "Type")}
+                        </dt>
+                        <dd class="min-w-0 break-words text-foreground">{row.kind}</dd>
+
+                        <dt class="text-muted-foreground">
+                          {tOr("views.settings.workspaces.column_visibility", "Visibility")}
+                        </dt>
+                        <dd class="min-w-0 break-words text-foreground">{visibilityText(row)}</dd>
+
+                        <dt class="text-muted-foreground">
+                          {tOr("views.settings.workspaces.column_standard", "Standard")}
+                        </dt>
+                        <dd>
+                          <Badge variant={row.standard ? "secondary" : "muted"}>
+                            {row.standard ? yes() : no()}
+                          </Badge>
+                        </dd>
+
+                        <dt class="text-muted-foreground">
+                          {tOr("views.settings.workspaces.column_hidden", "Hidden")}
+                        </dt>
+                        <dd>
+                          <Badge variant={row.hidden ? "warning" : "muted"}>
+                            {row.hidden ? yes() : no()}
+                          </Badge>
+                        </dd>
+
+                        <dt class="text-muted-foreground">
+                          {tOr("views.settings.workspaces.column_sequence", "Order")}
+                        </dt>
+                        <dd class="tabular-nums text-foreground">{row.sequence_id}</dd>
+                      </dl>
+
+                      <div class="flex flex-wrap gap-2">
+                        <WorkspaceRowActions
+                          row={row}
+                          formBase={formBase()}
+                          manage={manage()}
+                          busy={busy()}
+                          size="lg"
+                          onRequest={setPending}
+                        />
+                      </div>
+                    </CardContent>
+                  </Card>
+                </li>
+              )}
+            </For>
+          </ul>
         </Show>
       </SettingsPanel>
 

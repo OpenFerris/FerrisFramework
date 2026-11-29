@@ -14,7 +14,9 @@ import { installCatalogue } from "@/lib/translate";
 import {
   fetchWebsiteForm,
   listSubmissions,
+  submissionRoute,
   type WebsiteFormConfig,
+  type WebsiteSubmission,
 } from "@/lib/website";
 
 import PortalPage from "./PortalPage";
@@ -57,6 +59,7 @@ const CATALOGUE = {
   "views.common.go_to_desk": "Go to the desk",
   "views.common.loading": "Loading…",
   "views.common.retry": "Retry",
+  "views.common.delete": "Delete",
   "views.portal.subtitle": "Submissions you sent through {doctype}.",
   "views.portal.missing_name": "The address does not name a form.",
   "views.portal.not_found_title": "This form does not exist",
@@ -117,6 +120,18 @@ function renderPage(): void {
   render(() => <Router>{(props) => props.children}</Router>);
 }
 
+function submission(overrides: Partial<WebsiteSubmission> = {}): WebsiteSubmission {
+  return {
+    name: "CONTACT-0001",
+    owner: "alice@local",
+    modified: "2026-11-29T09:00:00Z",
+    docstatus: 1,
+    workflowState: null,
+    values: { full_name: "Alice" },
+    ...overrides,
+  };
+}
+
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
@@ -150,6 +165,36 @@ describe("PortalPage", () => {
 
     expect(await screen.findByText("No submissions yet")).toBeTruthy();
     expect(fetchList).toHaveBeenCalledWith("Contact");
+  });
+
+  it("carries the document link and the delete action into the mobile card", async () => {
+    installCatalogue(CATALOGUE, "en");
+    fetchForm.mockResolvedValue({ ok: true, value: config() });
+    fetchList.mockResolvedValue({ ok: true, value: [submission()] });
+    renderPage();
+
+    // One copy in the `md+` table, one in the `<md` card.
+    const links = await screen.findAllByRole("link", { name: "Alice" });
+    expect(links).toHaveLength(2);
+    expect(links.map((link) => link.getAttribute("href"))).toEqual([
+      submissionRoute([], "Contact", "CONTACT-0001"),
+      submissionRoute([], "Contact", "CONTACT-0001"),
+    ]);
+
+    const deletes = screen.getAllByRole("button", { name: "Delete: Alice" });
+    expect(deletes).toHaveLength(2);
+    expect(deletes.every((button) => !(button as HTMLButtonElement).disabled)).toBe(true);
+  });
+
+  it("hides the document link and the delete action when the form is read only", async () => {
+    installCatalogue(CATALOGUE, "en");
+    fetchForm.mockResolvedValue({ ok: true, value: config({ allowEdit: false }) });
+    fetchList.mockResolvedValue({ ok: true, value: [submission()] });
+    renderPage();
+
+    expect(await screen.findAllByText("Alice")).toHaveLength(2);
+    expect(screen.queryByRole("link", { name: "Alice" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Delete: Alice" })).toBeNull();
   });
 
   it("paints the server's 404 as a not-found page with a way out", async () => {

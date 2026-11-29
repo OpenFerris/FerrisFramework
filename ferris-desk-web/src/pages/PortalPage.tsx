@@ -27,6 +27,7 @@ import { t } from "@/app/text";
 import { useTopBar, type FormBarButton, type FormBarState } from "@/components/form/form-bar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
 import { AppDialog as Dialog } from "@/components/ui/dialog";
 import {
   Empty,
@@ -387,6 +388,61 @@ interface SubmissionTableProps {
   onRetry: () => void;
 }
 
+type SubmissionStatus = {
+  label: string;
+  variant: "success" | "secondary" | "destructive" | "outline";
+};
+
+/**
+ * The title block shared by the desktop row and the mobile card: the document
+ * link when the form allows editing, the plain title otherwise, plus the stored
+ * name when the title differs.
+ */
+function SubmissionTitle(props: {
+  row: WebsiteSubmission;
+  title: string;
+  editable: boolean;
+  doctype: string;
+  workspaces: Workspace[];
+}): JSX.Element {
+  return (
+    <>
+      <Show
+        when={props.editable}
+        fallback={<span class="block truncate font-medium">{props.title}</span>}
+      >
+        <a
+          href={submissionRoute(props.workspaces, props.doctype, props.row.name)}
+          class="block truncate font-medium text-foreground underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+        >
+          {props.title}
+        </a>
+      </Show>
+      <Show when={props.title !== props.row.name}>
+        <span class="block truncate text-xs text-muted-foreground">{props.row.name}</span>
+      </Show>
+    </>
+  );
+}
+
+/** One delete affordance, so both layouts post the same confirmation. */
+function SubmissionDeleteButton(props: {
+  title: string;
+  size: "sm" | "lg";
+  onDelete: () => void;
+}): JSX.Element {
+  return (
+    <Button
+      variant="ghost"
+      size={props.size}
+      aria-label={`${t("views.common.delete")}: ${props.title}`}
+      onClick={() => props.onDelete()}
+    >
+      {t("views.common.delete")}
+    </Button>
+  );
+}
+
 function SubmissionTable(props: SubmissionTableProps): JSX.Element {
   const titleField = (): string => websiteTitleField(props.form);
   const titleLabel = (): string =>
@@ -397,76 +453,118 @@ function SubmissionTable(props: SubmissionTableProps): JSX.Element {
       ? "minmax(0, 2fr) minmax(6rem, auto) minmax(6rem, auto) auto"
       : "minmax(0, 2fr) minmax(6rem, auto) minmax(6rem, auto)";
 
+  const titleOf = (row: WebsiteSubmission): string =>
+    cellText(row.values[titleField()]) || row.name;
+
+  const statusOf = (row: WebsiteSubmission): SubmissionStatus => {
+    if (row.workflowState !== null) {
+      return { label: row.workflowState, variant: "outline" };
+    }
+    switch (row.docstatus) {
+      case 1:
+        return { label: t("components.list.status.submitted"), variant: "success" };
+      case 2:
+        return { label: t("components.list.status.cancelled"), variant: "destructive" };
+      default:
+        return { label: t("components.list.status.draft"), variant: "secondary" };
+    }
+  };
+
   return (
-    <Table class="border-0">
-      <TableRow head columns={columns()}>
-        <TableHeaderCell>{titleLabel()}</TableHeaderCell>
-        <TableHeaderCell>{t("views.portal.column_modified")}</TableHeaderCell>
-        <TableHeaderCell>{t("views.portal.column_status")}</TableHeaderCell>
-        <Show when={editable()}>
-          <TableHeaderCell class="text-right">
-            {t("views.portal.column_actions")}
-          </TableHeaderCell>
-        </Show>
-      </TableRow>
-      <For each={props.rows}>
-        {(row) => {
-          const age = (): ReturnType<typeof stampAge> => stampAge(row.modified);
-          const title = (): string => cellText(row.values[titleField()]) || row.name;
-          const status = (): { label: string; variant: "success" | "secondary" | "destructive" | "outline" } => {
-            if (row.workflowState !== null) {
-              return { label: row.workflowState, variant: "outline" };
-            }
-            switch (row.docstatus) {
-              case 1:
-                return { label: t("components.list.status.submitted"), variant: "success" };
-              case 2:
-                return { label: t("components.list.status.cancelled"), variant: "destructive" };
-              default:
-                return { label: t("components.list.status.draft"), variant: "secondary" };
-            }
-          };
-          return (
-            <TableRow columns={columns()}>
-              <TableCell class="min-w-0">
-                <Show
-                  when={editable()}
-                  fallback={<span class="block truncate font-medium">{title()}</span>}
-                >
-                  <a
-                    href={submissionRoute(props.workspaces, props.form.doctype, row.name)}
-                    class="block truncate font-medium text-foreground underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-                  >
-                    {title()}
-                  </a>
-                </Show>
-                <Show when={title() !== row.name}>
-                  <span class="block truncate text-xs text-muted-foreground">{row.name}</span>
-                </Show>
-              </TableCell>
-              <TableCell>
-                <span title={age().exact}>{age().age}</span>
-              </TableCell>
-              <TableCell>
-                <Badge variant={status().variant}>{status().label}</Badge>
-              </TableCell>
-              <Show when={editable()}>
-                <TableCell class="text-right">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    aria-label={`${t("views.common.delete")}: ${title()}`}
-                    onClick={() => props.onDelete(row)}
-                  >
-                    {t("views.common.delete")}
-                  </Button>
+    <>
+      <Table class="hidden border-0 md:block">
+        <TableRow head columns={columns()}>
+          <TableHeaderCell>{titleLabel()}</TableHeaderCell>
+          <TableHeaderCell>{t("views.portal.column_modified")}</TableHeaderCell>
+          <TableHeaderCell>{t("views.portal.column_status")}</TableHeaderCell>
+          <Show when={editable()}>
+            <TableHeaderCell class="text-right">
+              {t("views.portal.column_actions")}
+            </TableHeaderCell>
+          </Show>
+        </TableRow>
+        <For each={props.rows}>
+          {(row) => {
+            const age = stampAge(row.modified);
+            const status = statusOf(row);
+            return (
+              <TableRow columns={columns()}>
+                <TableCell class="min-w-0">
+                  <SubmissionTitle
+                    row={row}
+                    title={titleOf(row)}
+                    editable={editable()}
+                    doctype={props.form.doctype}
+                    workspaces={props.workspaces}
+                  />
                 </TableCell>
-              </Show>
-            </TableRow>
-          );
-        }}
-      </For>
-    </Table>
+                <TableCell>
+                  <span title={age.exact}>{age.age}</span>
+                </TableCell>
+                <TableCell>
+                  <Badge variant={status.variant}>{status.label}</Badge>
+                </TableCell>
+                <Show when={editable()}>
+                  <TableCell class="text-right">
+                    <SubmissionDeleteButton
+                      title={titleOf(row)}
+                      size="sm"
+                      onDelete={() => props.onDelete(row)}
+                    />
+                  </TableCell>
+                </Show>
+              </TableRow>
+            );
+          }}
+        </For>
+      </Table>
+
+      {/* Below `md` the four-column grid would clip the actions: the same row
+          becomes a card with the title, the stamp, the status and the link. */}
+      <ul class="flex flex-col gap-3 md:hidden">
+        <For each={props.rows}>
+          {(row) => {
+            const age = stampAge(row.modified);
+            const status = statusOf(row);
+            return (
+              <li>
+                <Card size="sm">
+                  <CardContent class="flex flex-col gap-3">
+                    <div class="min-w-0">
+                      <SubmissionTitle
+                        row={row}
+                        title={titleOf(row)}
+                        editable={editable()}
+                        doctype={props.form.doctype}
+                        workspaces={props.workspaces}
+                      />
+                    </div>
+                    <div class="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs">
+                      <span class="text-muted-foreground">
+                        {t("views.portal.column_modified")}:{" "}
+                        <span class="text-foreground" title={age.exact}>
+                          {age.age}
+                        </span>
+                      </span>
+                      <Badge variant={status.variant}>{status.label}</Badge>
+                    </div>
+                    <Show when={editable()}>
+                      <div class="flex justify-end">
+                        <SubmissionDeleteButton
+                          title={titleOf(row)}
+                          size="lg"
+                          onDelete={() => props.onDelete(row)}
+                        />
+                      </div>
+                    </Show>
+                  </CardContent>
+                </Card>
+              </li>
+            );
+          }}
+        </For>
+      </ul>
+    </>
   );
 }
 
