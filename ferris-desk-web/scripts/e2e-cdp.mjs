@@ -57,6 +57,18 @@ const profile = join(OUT, "chromium-profile");
 rmSync(profile, { recursive: true, force: true });
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/**
+ * Collapse runs of whitespace in text read out of the page.
+ *
+ * This is spliced into `evaluate` source strings, so the regex needs a literal
+ * backslash in the *page* source. Writing `\s` inside a JS string or template
+ * literal is not an escape, so it becomes the letter `s` and the expression
+ * silently turns into `/s+/g`, mangling every word that contains an `s`.
+ * `String.raw` keeps both characters, and interpolating the result into a
+ * template literal does not re-process them.
+ */
+const COLLAPSE_SPACE = String.raw`replace(/\s+/g, ' ')`;
+
 // ── CDP ─────────────────────────────────────────────────────────────────────
 let nextId = 1;
 const pending = new Map();
@@ -916,7 +928,7 @@ try {
     }
     const alerts = await evaluate(page, `[...document.querySelectorAll('[role="alert"]')]
       .map((node) => (node.textContent ?? '').trim()).filter((text) => text !== '')`);
-    const body = await evaluate(page, "document.body.innerText.replace(/\s+/g, ' ').trim().slice(0, 260)");
+    const body = await evaluate(page, `document.body.innerText.${COLLAPSE_SPACE}.trim().slice(0, 260)`);
     const errors = events.filter(
       (event) => event.method === "Runtime.consoleAPICalled" && event.params.type === "error",
     ).length;
@@ -979,7 +991,7 @@ try {
             const dialog = document.querySelector('[role=dialog]');
             return {
               title: dialog?.querySelector('h2')?.textContent?.trim() ?? null,
-              text: (dialog?.innerText ?? '').replace(/\\s+/g, ' ').trim().slice(0, 320),
+              text: (dialog?.innerText ?? '').${COLLAPSE_SPACE}.trim().slice(0, 320),
               iframe: !!dialog?.querySelector('iframe'),
               selects: dialog ? dialog.querySelectorAll('select').length : 0,
             };
@@ -1123,7 +1135,7 @@ try {
           ).then(() => true).catch(() => false);
           await sleep(900);
           report.wave.report.ran = ran;
-          report.wave.report.text = await evaluate(page, `document.body.innerText.replace(/\\s+/g, ' ').trim().slice(0, 400)`);
+          report.wave.report.text = await evaluate(page, `document.body.innerText.${COLLAPSE_SPACE}.trim().slice(0, 400)`);
           report.screenshots.solidReportSaved = await screenshot(page, "solid-report-saved");
           const deleting = await evaluate(page, `(() => {
             const row = [...document.querySelectorAll('li')]
@@ -1300,7 +1312,7 @@ try {
             const row = [...document.querySelectorAll('tr')]
               .find((node) => (node.textContent ?? '').includes('description'));
             return {
-              diffRow: row?.textContent?.replace(/\s+/g, ' ').trim().slice(0, 160) ?? null,
+              diffRow: row?.textContent?.${COLLAPSE_SPACE}.trim().slice(0, 160) ?? null,
               canRestore: [...document.querySelectorAll('button')]
                 .some((node) => (node.textContent ?? '').trim() === 'Restore' && !node.disabled),
             };
@@ -1495,7 +1507,7 @@ try {
         await navigate(page, `${SOLID}/desk/Users/User Permission/${encodeURIComponent(permissionName)}`);
         await waitFor(page, "!!document.querySelector('[data-name=FormField]')", "user permission form", 30_000);
         report.wave.userPermission.form = await evaluate(page, `(() => {
-          const text = document.body.innerText.replace(/\s+/g, ' ').trim();
+          const text = document.body.innerText.${COLLAPSE_SPACE}.trim();
           return {
             hasCountry: text.includes('Country'),
             hasValue: text.includes('E2E country'),
@@ -1653,7 +1665,7 @@ try {
         const rect = content?.getBoundingClientRect();
         return {
           options: document.querySelectorAll('[role=option]').length,
-          text: (content?.textContent ?? "").replace(/\\s+/g, " ").trim().slice(0, 120),
+          text: (content?.textContent ?? "").${COLLAPSE_SPACE}.trim().slice(0, 120),
           rect: rect ? { x: Math.round(rect.x), y: Math.round(rect.y), w: Math.round(rect.width), h: Math.round(rect.height) } : null,
           loading: !!document.querySelector('[data-name=DocPicker] [role=status], [data-name=DocPicker] .animate-spin'),
         };

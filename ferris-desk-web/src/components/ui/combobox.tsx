@@ -21,6 +21,7 @@ import {
 } from "@ui-sdk/solid/combobox"
 import { omit, Show } from "solid-js"
 
+import { t } from "@/app/text"
 import { cn } from "@/lib/utils"
 import {
   InputGroup,
@@ -41,7 +42,7 @@ type ComboboxInputProps = Omit<
   triggerLabel?: string
 }
 const ComboboxInput = (props: ComboboxInputProps) => {
-  const rest = omit(props, "class", "children", "showTrigger", "showClear")
+  const rest = omit(props, "class", "children", "showTrigger", "showClear", "triggerLabel")
   return (
     <InputGroup class={cn("w-auto", props.class)}>
       <SdkComboboxInput
@@ -55,7 +56,7 @@ const ComboboxInput = (props: ComboboxInputProps) => {
         <Show when={props.showTrigger !== false}>
           <ComboboxTrigger
             disabled={props.disabled}
-            aria-label={props.triggerLabel ?? "Show options"}
+            aria-label={props.triggerLabel ?? t("ui.combobox.show_options")}
             class="group-has-data-[slot=combobox-clear]/input-group:hidden"
           />
         </Show>
@@ -77,7 +78,7 @@ const ComboboxTrigger = (
   }
 ) => (
   <SdkComboboxTrigger
-    aria-label="Show options"
+    aria-label={t("ui.combobox.show_options")}
     render={(partProps) => (
       <InputGroupButton {...partProps} size="icon-xs" variant="ghost" />
     )}
@@ -109,7 +110,7 @@ const ComboboxClear = (
   }
 ) => (
   <SdkComboboxClear
-    aria-label="Clear selection"
+    aria-label={t("ui.combobox.clear_selection")}
     render={(partProps) => (
       <InputGroupButton {...partProps} size="icon-xs" variant="ghost" />
     )}
@@ -271,7 +272,7 @@ const ComboboxChipRemove = (
   }
 ) => (
   <SdkComboboxChipRemove
-    aria-label="Remove selection"
+    aria-label={t("ui.combobox.remove_selection")}
     {...props}
     class={cn("-ml-1 opacity-50 hover:opacity-100", props.class)}
   >

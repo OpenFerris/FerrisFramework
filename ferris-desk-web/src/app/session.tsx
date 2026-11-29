@@ -33,6 +33,7 @@ import {
 } from "@/app/types";
 import { currentTarget, loginRedirect, LOGIN_PATH } from "@/app/routing";
 import { setUnauthorizedHandler } from "@/lib/effects";
+import { invalidateNavigation } from "@/lib/modules";
 import {
   fetchLocalePolicy,
   fetchSiteSettings,
@@ -40,7 +41,9 @@ import {
   probeSession,
   setLanguage,
   type LocalePolicy,
+  type SessionProbe,
 } from "@/lib/session";
+import { expiryDecision } from "@/lib/session-expiry";
 import { currentLocale, ensureCatalogue, resetCatalogue } from "@/lib/translate";
 
 export type SessionStatus = "loading" | "authenticated" | "anonymous" | "offline";
@@ -79,6 +82,29 @@ export function SessionProvider(props: { children?: JSX.Element }): JSX.Element 
   const [locales, setLocales] = createSignal<LocalePolicy | null>(null);
   const [error, setError] = createSignal<string | null>(null);
   const [expired, setExpired] = createSignal(false);
+
+  let disposed = false;
+  /**
+   * The single in-flight revalidation of a suspicious 401.
+   *
+   * `probeSession()` reads `/api/auth/session`, which the transport keeps in
+   * `UNAUTHORIZED_IS_EXPECTED`, so the probe itself can never re-enter the
+   * handler; the slot still limits a burst of 401s to one probe and keeps the
+   * decision idempotent.
+   */
+  let revalidating: Promise<SessionProbe> | null = null;
+
+  const revalidateSession = (): Promise<SessionProbe> => {
+    revalidating ??= probeSession()
+      // `probeSession` reports transport failures as `offline`; this guard only
+      // keeps an unexpected throw from becoming an unhandled rejection, and it
+      // degrades to the same "cannot prove the session" answer.
+      .catch((): SessionProbe => ({ kind: "offline", message: "The session probe failed." }))
+      .finally(() => {
+        revalidating = null;
+      });
+    return revalidating;
+  };
 
   /**
    * Tell the catalogue loader which language the account asked for.
@@ -165,19 +191,54 @@ export function SessionProvider(props: { children?: JSX.Element }): JSX.Element 
     // The transport reports a 401; the shell decides. While a user is signed
     // in we keep the page mounted and raise the relogin dialog; a guest is sent
     // to `/login` by the route guard as soon as its status becomes anonymous.
+    //
+    // A 401 is not proof of expiry: a stale keep-alive, a proxy or a request
+    // that outlived its session can answer 401 while the session is healthy.
+    // So a signed-in 401 is revalidated once (`probeSession`) before the
+    // dialog opens, and a probe that still names a user dismisses it.
     setUnauthorizedHandler(() => {
-      if (!isGuest(user()) && status() === "authenticated") {
-        setExpired(true);
+      if (isGuest(user()) || status() !== "authenticated") {
+        // A guest — or a request that outlived the session it belonged to — is
+        // sent to the sign-in page by the route guard.
+        setUser(null);
+        setStatus("anonymous");
         return;
       }
-      // A guest — or a request that outlived the session it belonged to — is
-      // sent to the sign-in page by the route guard.
-      setUser(null);
-      setStatus("anonymous");
+      // The dialog is already up; another 401 cannot say anything new.
+      if (expired()) {
+        return;
+      }
+      void (async () => {
+        const probe = await revalidateSession();
+        if (disposed) {
+          return;
+        }
+        // Re-read the state: the probe is asynchronous and a sign-out may have
+        // landed while it was open.
+        const decision = expiryDecision(
+          probe,
+          !isGuest(user()) && status() === "authenticated",
+        );
+        if (decision === "ignore" && probe.kind === "authenticated") {
+          setUser(probe.user);
+          setError(null);
+          return;
+        }
+        if (decision === "expired") {
+          setExpired(true);
+          return;
+        }
+        if (decision === "anonymous") {
+          setUser(null);
+          setStatus("anonymous");
+        }
+      })();
     });
   });
 
   onCleanup(() => {
+    disposed = true;
+    revalidating = null;
     setUnauthorizedHandler(null);
   });
 
@@ -186,6 +247,9 @@ export function SessionProvider(props: { children?: JSX.Element }): JSX.Element 
     setStatus("authenticated");
     setError(null);
     setExpired(false);
+    // The navigation is per-user: never hand the previous identity's
+    // workspaces to the one that just signed in.
+    invalidateNavigation();
     loadSite();
     void ensureCatalogue();
   };
@@ -195,6 +259,7 @@ export function SessionProvider(props: { children?: JSX.Element }): JSX.Element 
     setUser(null);
     setStatus("anonymous");
     setExpired(false);
+    invalidateNavigation();
     navigate(LOGIN_PATH, { replace: true });
   };
 

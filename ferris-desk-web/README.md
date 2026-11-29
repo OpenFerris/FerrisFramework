@@ -65,6 +65,13 @@ npm test
 The dev server proxies `/api` to `FERRIS_API` (`http://127.0.0.1:8000` by
 default). Start the backend separately (for example `ferris serve`).
 
+`npm test` covers both layers: the pure `lib/` suites run in Node, and the
+component suites (`.test.tsx`) run in jsdom, opted in per file with a
+`// @vitest-environment jsdom` docblock. `npm run test:components` narrows the
+run to `src/components` and `src/pages`. The Chromium check
+(`scripts/e2e-cdp.mjs`) is deliberately outside `npm test`: it needs a running
+`ferris serve`, this dev server and a browser on the host.
+
 To build the whole product — the wasm handles above, this bundle and the
 `ferris` binary that serves it — run `sh ./build` from the repository root.
 `ferris dev` builds the same bundle on first use when `dist/` is missing and

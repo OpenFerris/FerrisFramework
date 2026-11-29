@@ -79,6 +79,33 @@ interface RawArtifact {
   [name: string]: unknown;
 }
 
+/**
+ * The exports each feature's artifact must provide after `default()`.
+ *
+ * The two build commands write to the same crate, so a stale or interrupted
+ * `wasm-bindgen` can leave `pkg/desk_form.js` with only the shared rules
+ * exports, or a file copied from the other feature. The module then loads and
+ * initializes fine and fails on the first dispatch with an opaque wasm error.
+ */
+const REQUIRED_EXPORTS: Record<DeskFeature, readonly string[]> = {
+  form: ["form_open", "form_dispatch", "form_view", "form_close"],
+  list: ["list_open", "list_dispatch", "list_view", "list_close"],
+};
+
+/**
+ * The required exports `raw` is missing, in declaration order.
+ *
+ * Pure (no import, no init) so `wasm.test.ts` can cover the contract: a
+ * non-function property is missing just like an absent one, because the page
+ * would call it.
+ */
+export function missingExports(
+  feature: DeskFeature,
+  raw: Record<string, unknown>,
+): string[] {
+  return REQUIRED_EXPORTS[feature].filter((name) => typeof raw[name] !== "function");
+}
+
 const cache = new Map<DeskFeature, Promise<WasmLoad<DeskArtifact>>>();
 
 /**
@@ -130,6 +157,17 @@ async function load(feature: DeskFeature): Promise<WasmLoad<DeskArtifact>> {
       url,
       reason: "init",
       detail: "the module loaded but does not export `version`; is this the Desk artifact?",
+    };
+  }
+
+  const missing = missingExports(feature, raw);
+  if (missing.length > 0) {
+    return {
+      ok: false,
+      feature,
+      url,
+      reason: "init",
+      detail: `the ${feature} artifact does not export ${missing.join(", ")}; run sh scripts/build-wasm.sh`,
     };
   }
 

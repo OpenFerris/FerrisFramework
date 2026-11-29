@@ -361,11 +361,19 @@ export function ListTable(props: ListTableProps) {
 
               <TableHeaderCell class="text-right">
                 <span class="flex items-center justify-end gap-2">
+                  {/* While the envelope is loading, the count would read
+                      "0 of 0" (no rows and no total yet). A neutral label
+                      keeps the header honest until the numbers exist. */}
                   <span class="font-normal tabular-nums text-muted-foreground">
-                    {tOr("components.list.table.shown_of", "{shown} of {total}", [
-                      ["shown", String(props.view.rows.length)],
-                      ["total", String(props.view.total)],
-                    ])}
+                    <Show
+                      when={props.view.loading}
+                      fallback={tOr("components.list.table.shown_of", "{shown} of {total}", [
+                        ["shown", String(props.view.rows.length)],
+                        ["total", String(props.view.total)],
+                      ])}
+                    >
+                      {tOr("common.loading", "Loading…")}
+                    </Show>
                   </span>
                   {/* The "only my favourites" toggle sits where the Desk puts
                       it: in the results header, beside the row count. */}
@@ -456,10 +464,15 @@ export function ListTable(props: ListTableProps) {
             class="text-xs tabular-nums text-muted-foreground"
             aria-live="polite"
           >
-            {tOr("components.list.table.shown_of", "{shown} of {total}", [
-              ["shown", String(props.view.rows.length)],
-              ["total", String(props.view.total)],
-            ])}
+            <Show
+              when={props.view.loading}
+              fallback={tOr("components.list.table.shown_of", "{shown} of {total}", [
+                ["shown", String(props.view.rows.length)],
+                ["total", String(props.view.total)],
+              ])}
+            >
+              {tOr("common.loading", "Loading…")}
+            </Show>
           </span>
           <Show when={props.view.has_more || props.view.loading_more}>
             <Button

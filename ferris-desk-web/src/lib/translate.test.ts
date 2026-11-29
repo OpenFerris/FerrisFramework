@@ -1,6 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { ensureCatalogue, installCatalogue, interpolate, translate } from "./translate";
+import { invalidateLocalePolicy, loadLocalePolicy } from "./locale";
+import {
+  ensureCatalogue,
+  installCatalogue,
+  interpolate,
+  resetCatalogue,
+  translate,
+} from "./translate";
 
 describe("ensureCatalogue", () => {
   it("drops a failed promise so the session's retry fetches again", async () => {
@@ -13,12 +20,58 @@ describe("ensureCatalogue", () => {
       await ensureCatalogue();
       const afterFirst = requests;
       await ensureCatalogue();
-      // The failed promise was not cached: the retry asks the two endpoints
-      // (`/api/i18n` and the catalogue) again instead of reusing the failure.
+      // The failed promise was not cached: the retry asks the policy (and the
+      // catalogue endpoint) again instead of reusing the failure.
       expect(afterFirst).toBeGreaterThan(0);
       expect(requests).toBeGreaterThan(afterFirst);
     } finally {
       vi.unstubAllGlobals();
+    }
+  });
+
+  it("reads /api/i18n once when the catalogue and the policy share a boot", async () => {
+    invalidateLocalePolicy();
+    const paths: string[] = [];
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const path = String(input);
+      paths.push(path);
+      if (path === "/api/i18n") {
+        return new Response(JSON.stringify({ default: "en", supported: ["en"] }), {
+          status: 200,
+        });
+      }
+      if (path.startsWith("/api/i18n/")) {
+        return new Response(JSON.stringify({ "app.title": "Desk" }), { status: 200 });
+      }
+      return new Response("{}", { status: 404 });
+    });
+    try {
+      await Promise.all([ensureCatalogue(), loadLocalePolicy()]);
+      expect(paths.filter((path) => path === "/api/i18n")).toHaveLength(1);
+    } finally {
+      vi.unstubAllGlobals();
+      invalidateLocalePolicy();
+    }
+  });
+
+  it("resetCatalogue forgets the locale policy so the retry re-reads it", async () => {
+    invalidateLocalePolicy();
+    let requests = 0;
+    vi.stubGlobal("fetch", async () => {
+      requests += 1;
+      return new Response(JSON.stringify({ default: "en", supported: ["en"] }), {
+        status: 200,
+      });
+    });
+    try {
+      await loadLocalePolicy();
+      expect(requests).toBe(1);
+      resetCatalogue();
+      await loadLocalePolicy();
+      expect(requests).toBe(2);
+    } finally {
+      vi.unstubAllGlobals();
+      invalidateLocalePolicy();
     }
   });
 });

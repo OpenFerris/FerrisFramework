@@ -17,6 +17,7 @@ import type { MessageKey } from "@bindings/MessageKey";
 import { createSignal } from "solid-js";
 
 import { apiGet } from "./effects";
+import { invalidateLocalePolicy, loadLocalePolicy } from "./locale";
 
 type Catalogue = Record<string, string>;
 
@@ -61,29 +62,29 @@ export function ensureCatalogue(): Promise<void> {
  *
  * A successful catalogue is kept: it is the tab's copy for the rest of the
  * session and only a reload can change the locale. The session's `retry`
- * calls this before re-running the boot probe.
+ * calls this before re-running the boot probe; the locale policy is
+ * invalidated too, so the retry re-reads the public boot data instead of
+ * reusing a policy fetched while the backend was down.
  */
 export function resetCatalogue(): void {
   if (!loaded) {
     loading = null;
   }
+  invalidateLocalePolicy();
 }
 
 async function loadCatalogue(): Promise<boolean> {
-  const policy = await apiGet("/api/i18n");
-  if (!policy.ok) {
+  // Shared with `fetchLocalePolicy()`: one request per tab, not two.
+  const advertised = await loadLocalePolicy();
+  if (advertised === null) {
     return false;
   }
-  const advertised = readPolicy(policy.body);
 
   const requested =
-    preferredLocale() ||
-    (advertised !== null && advertised.default !== "" ? advertised.default : "en");
+    preferredLocale() || (advertised.default !== "" ? advertised.default : "en");
 
   const supported =
-    advertised !== null && advertised.supported.length > 0
-      ? advertised.supported
-      : [requested];
+    advertised.supported.length > 0 ? advertised.supported : [requested];
 
   const tag = chooseLocale(requested, supported);
   if (tag === "") {
@@ -108,25 +109,6 @@ async function loadCatalogue(): Promise<boolean> {
   loaded = true;
   setVersion((current) => current + 1);
   return true;
-}
-
-interface Policy {
-  default: string;
-  supported: string[];
-}
-
-function readPolicy(body: unknown): Policy | null {
-  if (body === null || typeof body !== "object") {
-    return null;
-  }
-  const candidate = body as { default?: unknown; supported?: unknown };
-  if (typeof candidate.default !== "string" || !Array.isArray(candidate.supported)) {
-    return null;
-  }
-  const supported = candidate.supported.filter(
-    (entry): entry is string => typeof entry === "string",
-  );
-  return { default: candidate.default, supported };
 }
 
 /** The `<html lang>` wins; then the browser's preference; then nothing. */

@@ -20,6 +20,7 @@
  */
 
 import { apiRequest, type FetchOutcome } from "./effects";
+import { loadLocalePolicy, type LocalePolicy } from "./locale";
 import { clearUserCache } from "./users";
 import {
   parseOauthProviders,
@@ -39,10 +40,8 @@ export type LoginResult =
   | { kind: "mfa_required"; challenge: string }
   | { kind: "failed"; message: string; status: number };
 
-export interface LocalePolicy {
-  default: string;
-  supported: string[];
-}
+/** The `GET /api/i18n` shape, owned by `lib/locale.ts` and re-exported here. */
+export type { LocalePolicy };
 
 function isSuccess(outcome: FetchOutcome): boolean {
   return outcome.ok && outcome.status >= 200 && outcome.status < 300;
@@ -193,20 +192,14 @@ export async function fetchSiteSettings(): Promise<SiteSettings | null> {
   return parseSiteSettings(outcome.body);
 }
 
-/** `GET /api/i18n` — the locale policy, which is public (the login page needs it). */
-export async function fetchLocalePolicy(): Promise<LocalePolicy | null> {
-  const outcome = await apiRequest({ method: "GET", path: "/api/i18n", body: null });
-  if (!outcome.ok || !isSuccess(outcome) || outcome.body === null || typeof outcome.body !== "object") {
-    return null;
-  }
-  const candidate = outcome.body as { default?: unknown; supported?: unknown };
-  if (typeof candidate.default !== "string" || !Array.isArray(candidate.supported)) {
-    return null;
-  }
-  const supported = candidate.supported.filter(
-    (tag): tag is string => typeof tag === "string" && tag.trim() !== "",
-  );
-  return { default: candidate.default, supported };
+/**
+ * `GET /api/i18n` — the locale policy, which is public (the login page needs it).
+ *
+ * Delegates to `lib/locale.ts`: the catalogue loader reads the same endpoint,
+ * and the two callers share one request per tab instead of asking twice.
+ */
+export function fetchLocalePolicy(): Promise<LocalePolicy | null> {
+  return loadLocalePolicy();
 }
 
 /** One OAuth provider's sign-in URL, carrying the post-login destination. */

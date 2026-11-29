@@ -97,6 +97,11 @@ export default defineConfig({
   // `solid()` must come first: it compiles TSX before anything else sees it.
   plugins: [solid(), tailwindcss(), serveWasmArtifacts()],
   resolve: {
+    // The Desk is a browser bundle; no target here is ever executed by Node.
+    // Naming the condition explicitly is what lets Vitest's module runner pick
+    // `@solidjs/web/dist/web.*` instead of the server build (whose client-only
+    // primitives throw) when it inlines a dependency that imports it.
+    conditions: ["browser"],
     alias: {
       "@bindings": resolve(repoRoot, "bindings"),
       "@": resolve(projectRoot, "src"),
@@ -142,7 +147,25 @@ export default defineConfig({
     },
   },
   test: {
+    // Unit tests of the pure `lib/` modules need no DOM and stay fast in node.
+    // Component tests opt into jsdom with a `// @vitest-environment jsdom`
+    // docblock at the top of the file (Vitest 4 dropped
+    // `environmentMatchGlobs`), so a DOM test never slows the whole suite.
     environment: "node",
-    include: ["src/**/*.test.ts"],
+    include: ["src/**/*.test.{ts,tsx}"],
+    server: {
+      // Component tests run against the browser build of `@solidjs/web`.
+      // Left externalised, Node resolves the `node` condition and the server
+      // build throws "Client-only API called on the server side" on the first
+      // client-only primitive (`@ui-sdk/solid` imports it transitively).
+      deps: {
+        inline: [
+          "@solidjs/web",
+          "@solidjs/testing-library",
+          "@ui-sdk/solid",
+          "@ui-sdk/core",
+        ],
+      },
+    },
   },
 });

@@ -1,6 +1,7 @@
 // Inline SVG icons from Lucide (https://lucide.dev), ISC License, Copyright (c) Lucide Icons and Contributors.
 import { type ComponentProps } from "@solidjs/web"
 
+import { t } from "@/app/text"
 import { cn } from "@/lib/utils"
 
 type SpinnerProps = ComponentProps<"svg">
@@ -16,7 +17,7 @@ const Spinner = (props: SpinnerProps) => (
     stroke-linecap="round"
     stroke-linejoin="round"
     role="status"
-    aria-label="Loading"
+    aria-label={t("ui.spinner.loading")}
     data-slot="spinner"
     {...props}
     class={cn("size-4 animate-spin", props.class)}

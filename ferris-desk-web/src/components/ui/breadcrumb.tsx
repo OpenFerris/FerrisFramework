@@ -13,6 +13,7 @@ import {
   type Accessor
 } from "solid-js"
 
+import { t } from "@/app/text"
 import { cn } from "@/lib/utils"
 
 type PolymorphicProps<T extends ValidComponent, P> = Omit<
@@ -47,7 +48,7 @@ const Breadcrumb = <T extends ValidComponent = "nav">(
   return (
     <SeparatorContext value={separator}>
       <Comp
-        aria-label="breadcrumb"
+        aria-label={t("ui.breadcrumb.label")}
         class={cn("", props.class)}
         data-slot="breadcrumb"
         {...others}
@@ -179,7 +180,7 @@ const BreadcrumbEllipsis = (props: BreadcrumbEllipsisProps) => (
       <circle cx="19" cy="12" r="1" />
       <circle cx="5" cy="12" r="1" />
     </svg>
-    <span class="sr-only">More</span>
+    <span class="sr-only">{t("ui.breadcrumb.more")}</span>
   </span>
 )
 

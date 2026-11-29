@@ -7,8 +7,8 @@
  * route matching the sidebar uses and the workspace/label indexes the
  * breadcrumbs and the global search resolve names through.
  *
- * Everything here except `fetchDeskLayout` is pure, so the "which workspace
- * owns this route" rule is testable without a browser.
+ * Everything here except `fetchDeskLayout`/`fetchNavigation` is pure, so the
+ * "which workspace owns this route" rule is testable without a browser.
  */
 
 import { parseDeskLayout, type DeskIcon, type DeskLayout, type DeskModule } from "@/app/types";
@@ -41,8 +41,58 @@ export interface DeskNavigation {
   icons: DeskIcon[];
 }
 
+/**
+ * The navigation the whole tab shares.
+ *
+ * The shell, the desktop grid and the calendar all ask for the navigation,
+ * sometimes on the same paint and sometimes on a later route: they await one
+ * `GET /api/modules` per tab instead of one per page. The answer is per-user
+ * (permissions filter the workspaces), so the session invalidates it when the
+ * identity changes.
+ */
+let cached: DeskLayout | null = null;
+/** One request in flight, shared by concurrent readers. Cleared on settle. */
+let inFlight: Promise<DeskLayout | null> | null = null;
+
+/**
+ * Forget the cached navigation.
+ *
+ * Call it after a write that changes the layout or a workspace (for example
+ * `PUT /api/desk-layout`) and whenever the signed-in user changes: the next
+ * `fetchNavigation()` must observe the new state instead of reusing the answer
+ * that belongs to the previous one.
+ */
+export function invalidateNavigation(): void {
+  cached = null;
+  inFlight = null;
+}
+
 /** `GET /api/modules`; `null` when the request failed or the body was not a layout. */
 export async function fetchDeskLayout(): Promise<DeskLayout | null> {
+  if (cached !== null) {
+    return cached;
+  }
+  if (inFlight !== null) {
+    return inFlight;
+  }
+  const request = requestDeskLayout().catch(() => null);
+  inFlight = request;
+  try {
+    const layout = await request;
+    // A failed read is not cached: the shell's retry must reach the server
+    // again, exactly as it did when every caller fetched on its own.
+    if (layout !== null && inFlight === request) {
+      cached = layout;
+    }
+    return layout;
+  } finally {
+    if (inFlight === request) {
+      inFlight = null;
+    }
+  }
+}
+
+async function requestDeskLayout(): Promise<DeskLayout | null> {
   const outcome = await apiRequest({ method: "GET", path: "/api/modules", body: null });
   if (!outcome.ok || outcome.status < 200 || outcome.status >= 300) {
     return null;

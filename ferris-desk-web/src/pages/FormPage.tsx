@@ -68,6 +68,7 @@ import {
   type FormHooks,
 } from "@/lib/effects";
 import { downloadJson } from "@/lib/files";
+import { createHandleLease } from "@/lib/handle-lease";
 import {
   actionKind,
   actionLabel,
@@ -151,7 +152,9 @@ export default function FormPage() {
   const [tours, setTours] = createSignal<FormTourData[]>([]);
   const [activeTour, setActiveTour] = createSignal<FormTourData | null>(null);
 
-  let handle: number | null = null;
+  const lease = createHandleLease<FormArtifact>((module, opened) => {
+    module.form_close(opened);
+  });
   let metaValue: unknown = null;
   let disposed = false;
   /** Increments per `load()`; a slower earlier load must not paint over it. */
@@ -165,11 +168,7 @@ export default function FormPage() {
   /* ---------------------------------------------------------------- helpers */
 
   const close = () => {
-    const module = artifact();
-    if (module !== null && handle !== null) {
-      module.form_close(handle);
-    }
-    handle = null;
+    lease.releaseCurrent();
   };
 
   const fetchDocument = async () => {
@@ -229,7 +228,8 @@ export default function FormPage() {
         return;
       }
       const module = artifact();
-      if (module === null || handle === null) {
+      const target = lease.current();
+      if (module === null || target === null) {
         return;
       }
       if (isNew() && !isSingle(metaValue)) {
@@ -237,7 +237,7 @@ export default function FormPage() {
         // resets the form to its declared defaults.
         await formCommand(
           module,
-          handle,
+          target,
           { Loaded: { meta: metaValue, doc: null, is_new: true } },
           hooks,
         );
@@ -247,13 +247,18 @@ export default function FormPage() {
       if (outcome === null) {
         return;
       }
+      // A route change may have opened a newer form while the read was in
+      // flight; its handle must not receive this generation's answer.
+      if (disposed || lease.current() !== target) {
+        return;
+      }
       if (!isOk(outcome) || !outcome.ok) {
         pushToast("error", errorText(outcome, t("components.form.write.error.reload")));
         return;
       }
       await formCommand(
         module,
-        handle,
+        target,
         { Loaded: { meta: metaValue, doc: outcome.body as JsonValue, is_new: false } },
         hooks,
       );
@@ -270,11 +275,17 @@ export default function FormPage() {
   /** Re-read the metadata into the live handle (layout writes). */
   const refreshMeta = async () => {
     const module = artifact();
-    if (module === null || handle === null) {
+    const target = lease.current();
+    if (module === null || target === null) {
       return;
     }
     invalidateMeta(doctype());
     const body = await loadMeta(doctype());
+    // The metadata read is an await: the route may have moved on and released
+    // this handle. Never dispatch into a form the page no longer owns.
+    if (disposed || lease.current() !== target) {
+      return;
+    }
     if (body === null) {
       pushToast(
         "error",
@@ -287,7 +298,7 @@ export default function FormPage() {
     setTitleField(readTitleField(body));
     await formCommand(
       module,
-      handle,
+      target,
       { Loaded: { meta: metaValue, doc: null, is_new: false } },
       hooks,
     );
@@ -380,7 +391,13 @@ export default function FormPage() {
       return;
     }
 
-    handle = envelope.value.handle;
+    const opened = envelope.value.handle;
+    // A newer `load()` (or unmount) may have won while `openForm` ran. The
+    // lease closes this generation's own handle and returns `false`; adopting
+    // it anyway would clobber — and later leak — the newer generation's form.
+    if (!lease.adopt(loaded.module, opened, stale())) {
+      return;
+    }
     setView(envelope.value.view);
     setActiveTab(envelope.value.view.default_tab);
     const scoped: FormHooks = {
@@ -391,15 +408,23 @@ export default function FormPage() {
         }
       },
     };
-    await runFormEffects(loaded.module, envelope.value.handle, envelope.value.effects, scoped);
+    // Still the owner? The effects are the first dispatch into the handle.
+    if (stale()) {
+      lease.release(loaded.module, opened);
+      return;
+    }
+    await runFormEffects(loaded.module, opened, envelope.value.effects, scoped);
 
     // `/<doctype>/new?<field>=<value>`: the calendar's date and the tree's
     // parent links seed the declared field. Only a genuinely new, non-Single
     // document is seeded; a stored document is never rewritten from a URL.
     if (shouldPrefill(isNew(), isSingle(metaValue))) {
       for (const seed of readPrefill(envelope.value.view.fields, search)) {
+        // Each prefill is an awaited command: a route change between two seeds
+        // must stop the loop and release this handle before dispatching again.
         if (stale()) {
-          break;
+          lease.release(loaded.module, opened);
+          return;
         }
         const command: FormCommand =
           seed.checked === null
@@ -410,8 +435,11 @@ export default function FormPage() {
                 },
               }
             : { SetCheck: { field: seed.field, checked: seed.checked } };
-        await formCommand(loaded.module, envelope.value.handle, command, scoped);
+        await formCommand(loaded.module, opened, command, scoped);
       }
+    }
+    if (stale()) {
+      lease.release(loaded.module, opened);
     }
   };
 
@@ -487,10 +515,11 @@ export default function FormPage() {
 
   const send = (command: FormCommand) => {
     const module = artifact();
-    if (module === null || handle === null) {
+    const target = lease.current();
+    if (module === null || target === null) {
       return;
     }
-    void formCommand(module, handle, command, hooks);
+    void formCommand(module, target, command, hooks);
   };
 
   const sendText = (fieldname: string, text: string) => {

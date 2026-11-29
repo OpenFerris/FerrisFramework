@@ -1,7 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { DeskIcon } from "@/app/types";
-import { workspaceGroups, type Workspace } from "./modules";
+import {
+  fetchNavigation,
+  invalidateNavigation,
+  workspaceGroups,
+  type Workspace,
+} from "./modules";
 
 function workspace(name: string): Workspace {
   return { name, label: name, module: name, icon: null, items: [] };
@@ -10,6 +15,66 @@ function workspace(name: string): Workspace {
 function workspaceIcon(name: string): DeskIcon {
   return { id: name, kind: "workspace", label: name, icon: null, items: [] };
 }
+
+function stubModules(status = 200): { calls: string[] } {
+  const calls: string[] = [];
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+    calls.push(String(input));
+    return new Response(
+      JSON.stringify({
+        icons: [],
+        workspaces: [{ name: "Desk", label: "Desk", module: "Desk", items: [] }],
+      }),
+      { status },
+    );
+  });
+  return { calls };
+}
+
+beforeEach(() => {
+  invalidateNavigation();
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  invalidateNavigation();
+});
+
+describe("fetchNavigation", () => {
+  it("shares one /api/modules request between concurrent readers", async () => {
+    const stub = stubModules();
+    const [shell, desktop, calendar] = await Promise.all([
+      fetchNavigation(),
+      fetchNavigation(),
+      fetchNavigation(),
+    ]);
+
+    expect(stub.calls).toEqual(["/api/modules"]);
+    expect(shell?.workspaces[0]?.name).toBe("Desk");
+    expect(desktop).toEqual(shell);
+    expect(calendar).toEqual(shell);
+  });
+
+  it("reuses the answer on a later route until it is invalidated", async () => {
+    const stub = stubModules();
+
+    await fetchNavigation();
+    await fetchNavigation();
+    expect(stub.calls).toHaveLength(1);
+
+    invalidateNavigation();
+    await fetchNavigation();
+    expect(stub.calls).toHaveLength(2);
+  });
+
+  it("does not cache a failure, so the shell's retry reaches the server", async () => {
+    const stub = stubModules(500);
+
+    expect(await fetchNavigation()).toBeNull();
+    expect(await fetchNavigation()).toBeNull();
+    expect(stub.calls).toHaveLength(2);
+  });
+});
 
 describe("workspaceGroups", () => {
   it("follows the arranged folders and their member order", () => {

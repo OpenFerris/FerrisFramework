@@ -30,7 +30,12 @@ import { Spinner } from "@/components/ui/spinner";
 import { Icon } from "@/app/icons";
 import { st, t, tOr } from "@/app/text";
 import type { DeskIcon } from "@/app/types";
-import { firstRoute, fetchNavigation, type Workspace } from "@/lib/modules";
+import {
+  firstRoute,
+  fetchNavigation,
+  invalidateNavigation,
+  type Workspace,
+} from "@/lib/modules";
 import { pushToast } from "@/lib/effects";
 import { DesktopIconGrid, type Seam } from "@/components/dashboard/DesktopTiles";
 import { DeleteFolderDialog, FolderFormDialog } from "@/components/desktop/FolderDialogs";
@@ -141,6 +146,9 @@ export default function DesktopPage() {
         setIcons(result.value);
         confirmed = result.value;
         setNotice(null);
+        // The arrangement just changed server-side: a navigation request that
+        // was already open must not seed the next paint with the old layout.
+        invalidateNavigation();
       } else {
         setIcons(confirmed.length > 0 ? confirmed : previous);
         setNotice(result.message);

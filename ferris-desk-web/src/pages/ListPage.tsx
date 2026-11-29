@@ -42,6 +42,7 @@ import {
   viewKey,
   type ListHooks,
 } from "@/lib/effects";
+import { createHandleLease } from "@/lib/handle-lease";
 import { exportDocuments } from "@/lib/list-actions";
 import { parseSavedView } from "@/lib/list-filters";
 import { loadMeta } from "@/lib/meta-cache";
@@ -85,7 +86,9 @@ export default function ListPage() {
   // A Single has no list: the one document is edited in place (list_view.rs).
   const [single, setSingle] = createSignal(false);
 
-  let handle: number | null = null;
+  const lease = createHandleLease<ListArtifact>((module, opened) => {
+    module.list_close(opened);
+  });
   let disposed = false;
   let fetchingMore = false;
   /** Increments per `load()`; a slower earlier load must not paint over it. */
@@ -115,8 +118,9 @@ export default function ListPage() {
     notify: pushToast,
     reload: () => {
       const module = artifact();
-      if (module !== null && handle !== null) {
-        void listCommand(module, handle, "Reload", hooks);
+      const target = lease.current();
+      if (module !== null && target !== null) {
+        void listCommand(module, target, "Reload", hooks);
       }
     },
     onEnvelope: (envelope) => {
@@ -129,11 +133,7 @@ export default function ListPage() {
   };
 
   const close = () => {
-    const module = artifact();
-    if (module !== null && handle !== null) {
-      module.list_close(handle);
-    }
-    handle = null;
+    lease.releaseCurrent();
   };
 
   /** Seed the editor copies from the entry the core restored. */
@@ -216,7 +216,13 @@ export default function ListPage() {
       return;
     }
 
-    handle = envelope.value.handle;
+    const opened = envelope.value.handle;
+    // The `openList` state exists in wasm even if this generation lost the
+    // race. The lease closes it and leaves a newer load's slot untouched; a
+    // stale generation must not paint or run effects against it.
+    if (!lease.adopt(loaded.module, opened, stale())) {
+      return;
+    }
     setPersistKey(envelope.value.persist_key);
     setView(envelope.value.view);
     seedFromSaved(parseSavedView(savedForUi));
@@ -237,13 +243,21 @@ export default function ListPage() {
         }
       },
     };
+    // Still the owner? The effects are the first dispatch into the handle.
+    if (stale()) {
+      lease.release(loaded.module, opened);
+      return;
+    }
     await runListEffects(
       loaded.module,
-      envelope.value.handle,
+      opened,
       envelope.value.effects,
       envelope.value.generation,
       scoped,
     );
+    if (stale()) {
+      lease.release(loaded.module, opened);
+    }
   };
 
   createTrackedEffect(
@@ -262,10 +276,11 @@ export default function ListPage() {
 
   const send = (command: ListCommand): Promise<void> | undefined => {
     const module = artifact();
-    if (module === null || handle === null) {
+    const target = lease.current();
+    if (module === null || target === null) {
       return undefined;
     }
-    return listCommand(module, handle, command, hooks);
+    return listCommand(module, target, command, hooks);
   };
 
   // ── Selection ───────────────────────────────────────────────────────────

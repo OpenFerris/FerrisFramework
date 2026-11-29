@@ -13,7 +13,18 @@ set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 cd "$root"
 
+# Build in a scratch directory and move the files into `pkg/` only after both
+# features passed the export check: a failed or interrupted build must leave
+# the previous pair intact instead of a form artifact without its exports.
+build=$(mktemp -d "${TMPDIR:-/tmp}/ferris-desk-wasm.XXXXXX")
+trap 'rm -rf -- "$build"' EXIT INT TERM
+
 for feature in form list; do
+    case "$feature" in
+        form) expected="form_open form_dispatch form_view form_close" ;;
+        list) expected="list_open list_dispatch list_view list_close" ;;
+    esac
+
     echo "==> ferris-desk-wasm ($feature)"
     cargo build --locked -p ferris-desk-wasm \
         --target wasm32-unknown-unknown \
@@ -22,10 +33,30 @@ for feature in form list; do
         --features "$feature"
     wasm-bindgen \
         --target web \
-        --out-dir pkg \
+        --out-dir "$build" \
         --out-name "desk_$feature" \
         target/wasm32-unknown-unknown/release/ferris_desk_wasm.wasm
+
+    artifact="$build/desk_$feature.js"
+    if [ ! -f "$artifact" ]; then
+        echo "error: wasm-bindgen did not write $artifact" >&2
+        exit 1
+    fi
+    # The shell calls these by name; a file from the other feature (or from an
+    # older core) would only fail later, inside `run*Effects`, with a JSON
+    # error the missing-artifact screen cannot explain.
+    for name in $expected; do
+        if ! grep -q "export function $name" "$artifact"; then
+            echo "error: $artifact does not export $name" >&2
+            echo "       the '$feature' build of ferris-desk-wasm did not emit it;" >&2
+            echo "       check its feature gate in ferris-desk-wasm/Cargo.toml" >&2
+            exit 1
+        fi
+    done
 done
+
+mkdir -p "$root/pkg"
+mv "$build"/desk_* "$root/pkg/"
 
 echo "==> artifacts in $root/pkg"
 ls -l "$root/pkg"

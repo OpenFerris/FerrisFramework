@@ -14,6 +14,7 @@ import {
 } from "@ui-sdk/solid/command"
 import { omit } from "solid-js"
 
+import { t } from "@/app/text"
 import { cn } from "@/lib/utils"
 import {
   Dialog,
@@ -46,7 +47,7 @@ const CommandInput = (
   <div data-ui="command-input-wrapper" class="p-1 pb-0">
     <InputGroup class="h-8! rounded-lg! border-input/30 bg-input/30 shadow-none! *:data-[slot=input-group-addon]:pl-2!">
       <SdkCommandInput
-        aria-label="Search commands"
+        aria-label={t("ui.command.search_label")}
         data-ui="input-group-control"
         {...props}
         class={cn(
@@ -175,9 +176,9 @@ const CommandDialog = (props: CommandDialogProps) => {
         showCloseButton={props.showCloseButton ?? false}
       >
         <DialogHeader class="sr-only">
-          <DialogTitle>{props.title ?? "Command Palette"}</DialogTitle>
+          <DialogTitle>{props.title ?? t("ui.command.palette_title")}</DialogTitle>
           <DialogDescription>
-            {props.description ?? "Search for a command to run..."}
+            {props.description ?? t("ui.command.palette_description")}
           </DialogDescription>
         </DialogHeader>
         {props.children}

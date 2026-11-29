@@ -69,6 +69,10 @@ let csrfToken: string | null = null;
  * session probe when nobody is signed in, a wrong password and a rejected
  * second factor. `desk/relogin.rs` excludes the login endpoint for the same
  * reason — the form must show its own error instead of an expiry dialog.
+ *
+ * `/api/oauth/providers` is deliberately absent: it is public, the login page
+ * reads it before a session exists, and an install without OAuth answers 404
+ * (the route is not mounted), not 401. Silencing it would hide nothing.
  */
 const UNAUTHORIZED_IS_EXPECTED = new Set([
   "/api/auth/session",
