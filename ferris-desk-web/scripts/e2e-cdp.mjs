@@ -620,22 +620,23 @@ try {
     report.screenshots.solidRowHover = await screenshot(page, "solid-row-hover");
   }
 
-  // 4b. The Solid UI rail collapses to icons and comes back.
+  // 4b. The Solid UI rail collapses to icons and comes back. The handle lives
+  // on the rail's right edge (the top bar no longer owns the toggle).
   const collapse = await evaluate(page, `(() => {
-    const trigger = document.querySelector('[data-slot=sidebar-trigger]');
+    const trigger = document.querySelector('[data-slot=sidebar-rail]');
     if (!trigger) return null;
     trigger.click();
     return true;
   })()`);
   if (collapse) {
-    await sleep(450);
+    await sleep(650);
     const collapsed = await evaluate(page, `(() => {
       const gap = document.querySelector('[data-slot=sidebar-gap]');
       return gap ? Math.round(gap.getBoundingClientRect().width) : null;
     })()`);
     report.screenshots.solidSidebarCollapsed = await screenshot(page, "solid-sidebar-collapsed");
-    await evaluate(page, `document.querySelector('[data-slot=sidebar-trigger]')?.click()`);
-    await sleep(450);
+    await evaluate(page, `document.querySelector('[data-slot=sidebar-rail]')?.click()`);
+    await sleep(650);
     const expanded = await evaluate(page, `(() => {
       const gap = document.querySelector('[data-slot=sidebar-gap]');
       return gap ? Math.round(gap.getBoundingClientRect().width) : null;
@@ -1867,7 +1868,11 @@ try {
     }
     report.screenshots.solidMobileList = await screenshot(page, "solid-mobile-list");
     const mobileTrigger = await evaluate(page, `(() => {
-      const trigger = document.querySelector('[data-slot=sidebar-trigger]');
+      // The drawer opener is the last item of the bottom bar (Desk, search,
+      // notifications, menu); it is the only one carrying aria-expanded.
+      const trigger = [...document.querySelectorAll('.ferris-mobile-nav button')]
+        .filter((button) => button.getAttribute('aria-expanded') !== null)
+        .pop();
       if (!trigger) return false;
       trigger.click();
       return true;

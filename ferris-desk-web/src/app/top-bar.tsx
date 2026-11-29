@@ -42,8 +42,6 @@ import {
   BreadcrumbPage,
   BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb";
-import { SidebarTrigger } from "@/components/ui/sidebar";
-import { Kbd } from "@/components/ui/kbd";
 
 import type { Crumb } from "./crumbs";
 import { Icon } from "./icons";
@@ -63,13 +61,10 @@ export interface TopBarProps {
   site: SiteSettings;
   crumbs: Crumb[];
   unread: number;
-  onOpenSearch: () => void;
   onOpenNotifications: () => void;
   onOpenTheme: () => void;
-  /** The route has a sidebar to toggle. */
-  sidebar: boolean;
-  /** The device allows the mobile sidebar sheet. */
-  sidebarTrigger: boolean;
+  /** The shell is the Desk: the account menu and the bell belong here only. */
+  desk: boolean;
   notificationsOpen: boolean;
 }
 
@@ -141,7 +136,7 @@ export function TopBar(props: TopBarProps) {
 
   return (
     <header class="ferris-topbar sticky top-0 z-30 border-b text-foreground">
-      <div class="grid h-12 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 px-3">
+      <div class="grid h-12 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-3">
         <div class="flex min-w-0 max-w-[45vw] items-center gap-1 md:max-w-none">
           <Show
             when={!fullscreen()}
@@ -153,13 +148,6 @@ export function TopBar(props: TopBarProps) {
               </Show>
             }
           >
-          <Show when={props.sidebar}>
-            <SidebarTrigger
-              aria-label={st("desk.sidebar.toggle")}
-              title={st("desk.sidebar.toggle")}
-              class={props.sidebarTrigger ? "max-md:size-10" : "max-md:hidden"}
-            />
-          </Show>
           <Show when={form() === null || isDeskHome()}>
             <a
               href="/desk"
@@ -215,20 +203,32 @@ export function TopBar(props: TopBarProps) {
                       <Show when={index() > 0}>
                         <BreadcrumbSeparator />
                       </Show>
-                      <Show
-                        when={crumb.href !== undefined && !crumb.current}
-                        fallback={
-                          <BreadcrumbPage class="max-w-[18rem] truncate">
-                            {crumb.current ? (form()?.title ?? crumb.label) : crumb.label}
-                          </BreadcrumbPage>
-                        }
-                      >
+                      <Show when={index() === 0 && crumb.href === "/desk"}>
                         <BreadcrumbLink
-                          href={crumb.href ?? "/"}
-                          class="max-w-[14rem] truncate"
+                          href="/desk"
+                          class="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:size-10"
+                          aria-label={st("desk.topbar.home")}
+                          title={st("desk.topbar.home")}
                         >
-                          {crumb.label}
+                          <Icon name="home" class="size-4" />
                         </BreadcrumbLink>
+                      </Show>
+                      <Show when={index() !== 0 || crumb.href !== "/desk"}>
+                        <Show
+                          when={crumb.href !== undefined && !crumb.current}
+                          fallback={
+                            <BreadcrumbPage class="max-w-[18rem] truncate">
+                              {crumb.current ? (form()?.title ?? crumb.label) : crumb.label}
+                            </BreadcrumbPage>
+                          }
+                        >
+                          <BreadcrumbLink
+                            href={crumb.href ?? "/"}
+                            class="max-w-[14rem] truncate"
+                          >
+                            {crumb.label}
+                          </BreadcrumbLink>
+                        </Show>
                       </Show>
                     </BreadcrumbItem>
                   )}
@@ -266,23 +266,6 @@ export function TopBar(props: TopBarProps) {
           </Show>
         </div>
 
-        <div class="flex min-w-0 justify-center px-1 max-md:hidden">
-          <Show when={(form() === null || isDeskHome()) && !fullscreen()}>
-            <Button
-              variant="outline"
-              class="ferris-topbar-search h-10 w-full max-w-lg justify-start gap-2 rounded-full border-border/70 bg-muted/40 px-4 text-muted-foreground hover:bg-card"
-              aria-label={st("desk.topbar.search")}
-              onClick={props.onOpenSearch}
-            >
-              <Icon name="search" class="size-4 shrink-0" />
-              <span class="min-w-0 flex-1 truncate text-left">
-                {st("desk.topbar.search_placeholder")}
-              </span>
-              <Kbd class="hidden sm:inline-flex">Ctrl / ⌘ K</Kbd>
-            </Button>
-          </Show>
-        </div>
-
         <Show
           when={form()}
           fallback={
@@ -303,32 +286,35 @@ export function TopBar(props: TopBarProps) {
                 </Button>
               </Show>
 
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                class="relative max-md:hidden"
-                title={notificationLabel()}
-                aria-label={notificationLabel()}
-                aria-expanded={props.notificationsOpen ? "true" : "false"}
-                onClick={props.onOpenNotifications}
-              >
-                <Icon name="bell" class="size-4" />
-                <Show when={props.unread > 0}>
-                  <span
-                    class="absolute right-1.5 top-1.5 size-2 rounded-full bg-primary"
-                    aria-hidden="true"
-                  />
+              <Show when={props.desk && !fullscreen()}>
+                <Show when={props.user !== null}>
+                  <span class="max-md:hidden">
+                    <UserMenu
+                      user={props.user as WebUser}
+                      workspaces={props.workspaces}
+                      onOpenTheme={props.onOpenTheme}
+                    />
+                  </span>
                 </Show>
-              </Button>
-
-              <Show when={props.user !== null}>
-                <span class="max-md:hidden">
-                  <UserMenu
-                    user={props.user as WebUser}
-                    workspaces={props.workspaces}
-                    onOpenTheme={props.onOpenTheme}
-                  />
-                </span>
+              </Show>
+              <Show when={props.desk}>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  class="relative max-md:hidden"
+                  title={notificationLabel()}
+                  aria-label={notificationLabel()}
+                  aria-expanded={props.notificationsOpen ? "true" : "false"}
+                  onClick={props.onOpenNotifications}
+                >
+                  <Icon name="bell" class="size-4" />
+                  <Show when={props.unread > 0}>
+                    <span
+                      class="absolute right-1.5 top-1.5 size-2 rounded-full bg-primary"
+                      aria-hidden="true"
+                    />
+                  </Show>
+                </Button>
               </Show>
               </Show>
             </div>
@@ -505,48 +491,35 @@ export function TopBar(props: TopBarProps) {
                 </DropdownMenu>
               </Show>
 
-              {/* The personal actions stay global even when a route owns the
-                  bar: search, notifications and the account menu are not route
-                  actions and a form/collection must not make them disappear.
-                  Search is glyph-only here because the centre field is hidden
-                  while a route replaces the middle of the bar. */}
-              <Show when={!fullscreen()}>
+              <Show when={props.desk && !fullscreen()}>
+                <Show when={props.user !== null}>
+                  <span class="max-md:hidden">
+                    <UserMenu
+                      user={props.user as WebUser}
+                      workspaces={props.workspaces}
+                      onOpenTheme={props.onOpenTheme}
+                    />
+                  </span>
+                </Show>
+              </Show>
+              <Show when={props.desk}>
                 <Button
                   variant="ghost"
                   size="icon-sm"
-                  class="max-md:hidden"
-                  title={st("desk.topbar.search")}
-                  aria-label={st("desk.topbar.search")}
-                  onClick={props.onOpenSearch}
+                  class="relative max-md:hidden"
+                  title={notificationLabel()}
+                  aria-label={notificationLabel()}
+                  aria-expanded={props.notificationsOpen ? "true" : "false"}
+                  onClick={props.onOpenNotifications}
                 >
-                  <Icon name="search" class="size-4" />
+                  <Icon name="bell" class="size-4" />
+                  <Show when={props.unread > 0}>
+                    <span
+                      class="absolute right-1.5 top-1.5 size-2 rounded-full bg-primary"
+                      aria-hidden="true"
+                    />
+                  </Show>
                 </Button>
-              </Show>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                class="relative max-md:hidden"
-                title={notificationLabel()}
-                aria-label={notificationLabel()}
-                aria-expanded={props.notificationsOpen ? "true" : "false"}
-                onClick={props.onOpenNotifications}
-              >
-                <Icon name="bell" class="size-4" />
-                <Show when={props.unread > 0}>
-                  <span
-                    class="absolute right-1.5 top-1.5 size-2 rounded-full bg-primary"
-                    aria-hidden="true"
-                  />
-                </Show>
-              </Button>
-              <Show when={props.user !== null}>
-                <span class="max-md:hidden">
-                  <UserMenu
-                    user={props.user as WebUser}
-                    workspaces={props.workspaces}
-                    onOpenTheme={props.onOpenTheme}
-                  />
-                </span>
               </Show>
               </Show>
             </div>

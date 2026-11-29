@@ -239,7 +239,7 @@ const Sidebar: Component<SidebarProps> = (props) => {
           <div
             data-slot="sidebar-gap"
             class={cn(
-              "transition-[width] duration-200 ease-linear relative w-(--sidebar-width) bg-transparent",
+              "transition-[width] duration-300 ease-out relative w-(--sidebar-width) bg-transparent",
               "group-data-[collapsible=offcanvas]:w-0",
               "group-data-[side=right]:rotate-180",
               local.variant === "floating" || local.variant === "inset"
@@ -250,7 +250,7 @@ const Sidebar: Component<SidebarProps> = (props) => {
           <div
             data-slot="sidebar-container"
             class={cn(
-              "fixed inset-y-0 z-10 hidden h-svh w-(--sidebar-width) transition-[left,right,width] duration-200 ease-linear md:flex",
+              "fixed inset-y-0 z-10 hidden h-svh w-(--sidebar-width) transition-[left,right,width] duration-300 ease-out md:flex",
               local.side === "left"
                 ? "left-0 group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)]"
                 : "right-0 group-data-[collapsible=offcanvas]:right-[calc(var(--sidebar-width)*-1)]",
@@ -320,21 +320,42 @@ const SidebarRail = (props: ComponentProps<"button">) => {
     <button
       data-sidebar="rail"
       data-slot="sidebar-rail"
-      aria-label="Toggle Sidebar"
-      tabindex={-1}
+      aria-label={t("desk.sidebar.toggle")}
+      title={t("desk.sidebar.toggle")}
       onClick={toggleSidebar}
-      title="Toggle Sidebar"
       {...props}
       class={cn(
-        "hover:after:bg-sidebar-border absolute inset-y-0 z-20 hidden w-4 -translate-x-1/2 transition-all ease-linear group-data-[side=left]:-right-4 group-data-[side=right]:left-0 after:absolute after:inset-y-0 after:left-1/2 after:w-[2px] sm:flex",
+        "group/rail absolute inset-y-0 z-20 hidden w-6 items-center justify-center border-0 bg-transparent p-0 transition-colors group-data-[side=left]:-right-3 group-data-[side=right]:-left-3 sm:flex",
+        "focus-visible:outline-none",
         "in-data-[side=left]:cursor-w-resize in-data-[side=right]:cursor-e-resize",
         "[[data-side=left][data-state=collapsed]_&]:cursor-e-resize [[data-side=right][data-state=collapsed]_&]:cursor-w-resize",
-        "group-data-[collapsible=offcanvas]:translate-x-0 group-data-[collapsible=offcanvas]:after:left-full hover:group-data-[collapsible=offcanvas]:bg-sidebar",
-        "[[data-side=left][data-collapsible=offcanvas]_&]:-right-2",
-        "[[data-side=right][data-collapsible=offcanvas]_&]:-left-2",
+        "group-data-[collapsible=offcanvas]:group-data-[side=left]:-right-2 group-data-[collapsible=offcanvas]:group-data-[side=right]:-left-2",
         props.class
       )}
-    />
+    >
+      <span
+        class={cn(
+          "ferris-sidebar-rail__handle pointer-events-none flex size-6 items-center justify-center rounded-full border border-border bg-background text-muted-foreground shadow-sm",
+          "group-hover/rail:text-foreground"
+        )}
+      >
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          width="24"
+          height="24"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+          class="size-3.5 transition-transform duration-300 ease-out group-data-[state=collapsed]:rotate-180"
+        >
+          <path d="m15 18-6-6 6-6" />
+        </svg>
+      </span>
+    </button>
   )
 }
 

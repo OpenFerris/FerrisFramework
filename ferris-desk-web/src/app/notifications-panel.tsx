@@ -17,9 +17,10 @@
  *
  * Focus is managed like a disclosure/dialog: opening the panel remembers the
  * element that opened it and moves focus to the first tab; closing it puts
- * focus back. On desktop the panel is non-modal (no Tab trap, `aria-modal`
- * false); below `md` it covers the viewport as a dialog, so Tab is trapped
- * inside it and Escape closes it.
+ * focus back. The rail's anchored `panel` is non-modal on desktop (no Tab trap,
+ * `aria-modal` false) and a modal below `md`; the Desk-only right `sheet` is
+ * always modal. Tab is trapped whenever the viewport is modal and Escape
+ * closes it.
  */
 
 import { on } from "@/lib/solid-compat";
@@ -43,8 +44,12 @@ import type {
 } from "./types";
 import { fetchEvents, formatAge, formatEventStart } from "@/lib/notifications";
 
+export type NotificationsPanelMode = "panel" | "sheet";
+
 export interface NotificationsPanelProps {
   open: boolean;
+  /** `panel` is the rail's anchored panel; `sheet` is the Desk-only right sheet. */
+  mode?: NotificationsPanelMode;
   onClose: () => void;
   feed: NotificationFeed;
   settings: NotificationSettings;
@@ -63,6 +68,7 @@ export interface NotificationsPanelProps {
 
 export function NotificationsPanel(props: NotificationsPanelProps) {
   const [settingsOpen, setSettingsOpen] = createSignal(false);
+  const [mobile, setMobile] = createSignal(false);
   const [draft, setDraft] = createSignal<NotificationSettings>(props.settings);
   const [saving, setSaving] = createSignal(false);
   const [saveError, setSaveError] = createSignal<string | null>(null);
@@ -76,7 +82,6 @@ export function NotificationsPanel(props: NotificationsPanelProps) {
   // the viewport is narrow enough for the panel to be a modal dialog.
   let panelEl: HTMLElement | undefined;
   let returnFocus: HTMLElement | null = null;
-  const [mobile, setMobile] = createSignal(false);
 
   const loadEvents = async (): Promise<void> => {
     setEventsLoading(true);
@@ -134,8 +139,10 @@ export function NotificationsPanel(props: NotificationsPanelProps) {
     ).filter((element) => element.getClientRects().length > 0);
   };
 
+  const modal = (): boolean => props.mode === "sheet" || mobile();
+
   const trapTab = (event: KeyboardEvent): void => {
-    if (!mobile() || event.key !== "Tab") {
+    if (!modal() || event.key !== "Tab") {
       return;
     }
     const focusable = focusableInPanel();
@@ -190,8 +197,6 @@ export function NotificationsPanel(props: NotificationsPanelProps) {
     };
     window.addEventListener("keydown", onKey);
 
-    // Tailwind's `md` breakpoint: the overlay and the full-width panel are the
-    // `max-md` layout, which is the one that behaves as a dialog.
     const query = window.matchMedia("(max-width: 767px)");
     const syncMobile = (): void => {
       setMobile(query.matches);
@@ -243,12 +248,16 @@ export function NotificationsPanel(props: NotificationsPanelProps) {
       ? "max-md:left-0 md:left-[var(--sidebar-width-icon)]"
       : "max-md:left-0 md:left-[var(--sidebar-width)]";
   };
+  const sheet = (): boolean => props.mode === "sheet";
 
   return (
     <>
       <Show when={props.open}>
         <div
-          class="fixed inset-0 z-40 bg-overlay md:hidden"
+          class={[
+            "fixed inset-0 z-40 bg-overlay",
+            sheet() ? "ferris-sheet-scrim" : "md:hidden",
+          ]}
           aria-hidden="true"
           onClick={close}
         />
@@ -258,10 +267,15 @@ export function NotificationsPanel(props: NotificationsPanelProps) {
           }}
           data-slot="notifications-panel"
           role="dialog"
-          aria-modal={ariaBool(mobile())}
+          aria-modal={ariaBool(modal())}
           aria-label={st("desk.notifications.title")}
           tabindex="-1"
-          class={`fixed bottom-0 right-0 top-12 z-50 flex w-full flex-col border-l border-border bg-background shadow-2xl md:w-96 ${offset()}`}
+          class={[
+            "fixed z-50 flex w-full flex-col border-l border-border bg-background shadow-2xl",
+            sheet()
+              ? "ferris-notification-sheet inset-y-0 right-0 max-w-md"
+              : `bottom-0 right-0 top-12 md:w-96 ${offset()}`,
+          ]}
           onKeyDown={trapTab}
         >
           <Tabs

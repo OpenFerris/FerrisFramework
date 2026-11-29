@@ -1042,3 +1042,81 @@
     }
   }
 }
+
+/* Icon rail: every direct action is centred in the 3.75rem strip. The
+   workspace switcher and account card already did; menu buttons and the new
+   folder dropdowns now share the same axis. */
+@layer components {
+  [data-slot="sidebar"][data-state="collapsed"] [data-slot="sidebar-menu-item"] {
+    display: flex;
+    width: 100%;
+    justify-content: center;
+  }
+  [data-slot="sidebar"][data-state="collapsed"] [data-sidebar="menu-button"] {
+    width: 2rem !important;
+    margin-inline: 0;
+    justify-content: center;
+  }
+  [data-slot="sidebar"][data-collapsible="icon"] [data-sidebar="menu-button"] {
+    width: 2rem !important;
+    justify-content: center;
+  }
+  [data-slot="sidebar"][data-state="collapsed"] [data-sidebar="menu-button"] > span {
+    display: none;
+  }
+  [data-slot="sidebar"][data-state="collapsed"] [data-sidebar="menu-button"] > svg:last-child:not(:first-child) {
+    display: none;
+  }
+  /* The collapse handle lives on the rail's right edge and only materialises
+     on hover/focus, so the rail stays a clean strip until the user reaches for
+     it. Plain CSS, not a hover variant: the pointer can be over the edge while
+     the browser reports no hover capability. */
+  .ferris-sidebar-rail__handle {
+    opacity: 0;
+    scale: 0.9;
+    transition:
+      opacity 260ms var(--motion-ease-out),
+      scale 260ms var(--motion-ease-out),
+      background-color 260ms var(--motion-ease-out),
+      color 260ms var(--motion-ease-out);
+  }
+  [data-slot="sidebar-rail"]:hover .ferris-sidebar-rail__handle,
+  [data-slot="sidebar-rail"]:focus-visible .ferris-sidebar-rail__handle {
+    opacity: 1;
+    scale: 1;
+  }
+}
+
+/* Notifications: a right sheet with a real entry, not a card that appears. */
+@layer components {
+  @keyframes ferris-sheet-slide-in {
+    from {
+      opacity: 0;
+      transform: translateX(24px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+  @keyframes ferris-scrim-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+  .ferris-notification-sheet {
+    animation: ferris-sheet-slide-in 320ms var(--motion-ease-out);
+  }
+  .ferris-sheet-scrim {
+    animation: ferris-scrim-in 260ms var(--motion-ease-out);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .ferris-notification-sheet,
+    .ferris-sheet-scrim {
+      animation: none;
+    }
+  }
+}

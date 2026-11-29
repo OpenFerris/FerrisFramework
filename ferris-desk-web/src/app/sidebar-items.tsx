@@ -1,12 +1,15 @@
 /**
  * The active workspace's links, drawn with Solid UI's sidebar menu.
  *
- * `SidebarMenuButton` owns the active/tooltip/collapsed behaviour; groups use
- * `SidebarMenuSub` and keep their open set here so folding survives a rail
- * toggle. The tree is the same one the workspace switcher shows.
+ * `SidebarMenuButton` owns the active/tooltip/collapsed behaviour. A folder is
+ * an inline disclosure while the rail is expanded (`SidebarMenuSub`, open set
+ * kept here so folding survives a route change) and a dropdown button once the
+ * rail is the icon strip, where there is no room for a submenu. The tree is the
+ * same one the workspace switcher shows.
  */
 
 import { For, Show } from "solid-js";
+import { useNavigate } from "@solidjs/router";
 
 import {
   SidebarMenu,
@@ -16,6 +19,15 @@ import {
   SidebarMenuSubButton,
   SidebarMenuSubItem,
 } from "@/components/ui/sidebar";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown";
 import { routeIsActive, safeHref, type WorkspaceItem } from "@/lib/modules";
 import { sidebarItemId } from "@/lib/sidebar-prefs";
 import { tOr } from "@/app/text";
@@ -33,12 +45,9 @@ export interface ItemListProps {
 }
 
 export function ItemList(props: ItemListProps): import("@solidjs/web").JSX.Element {
-  // Keys are the same stable ids the preference overlay stores, so a reorder
-  // never folds or unfolds a section by accident.
+  const navigate = useNavigate();
   const rows = (): Array<{ item: WorkspaceItem; id: string }> =>
-    props.collapsed
-      ? flatten(props.items, "")
-      : props.items.map((item) => ({ item, id: sidebarItemId("", item) }));
+    props.items.map((item) => ({ item, id: sidebarItemId("", item) }));
 
   return (
     <SidebarMenu class="min-w-0 gap-0.5">
@@ -50,17 +59,28 @@ export function ItemList(props: ItemListProps): import("@solidjs/web").JSX.Eleme
               when={row.item.kind === "group"}
               fallback={<Leaf item={row.item} pathname={props.pathname} depth={props.depth} />}
             >
-              <Group
-                item={row.item}
-                itemId={row.id}
-                groupKey={key}
-                open={props.groups.has(key)}
-                pathname={props.pathname}
-                groups={props.groups}
-                onToggleGroup={props.onToggleGroup}
-                prefix={props.prefix}
-                depth={props.depth}
-              />
+              <Show
+                when={props.collapsed}
+                fallback={
+                  <InlineGroup
+                    item={row.item}
+                    itemId={row.id}
+                    groupKey={key}
+                    open={props.groups.has(key)}
+                    pathname={props.pathname}
+                    groups={props.groups}
+                    onToggleGroup={props.onToggleGroup}
+                    prefix={props.prefix}
+                    depth={props.depth}
+                  />
+                }
+              >
+                <CollapsedGroup
+                  item={row.item}
+                  pathname={props.pathname}
+                  onNavigate={(href) => navigate(href)}
+                />
+              </Show>
             </Show>
           );
         }}
@@ -111,7 +131,7 @@ function Leaf(props: { item: WorkspaceItem; pathname: string; depth: number }) {
   );
 }
 
-function Group(props: {
+function InlineGroup(props: {
   item: WorkspaceItem;
   itemId: string;
   groupKey: string;
@@ -130,6 +150,7 @@ function Group(props: {
         isActive={hasActive()}
         tooltip={props.item.label}
         size={props.depth === 0 ? "default" : "sm"}
+        class={props.depth > 0 ? "pl-2" : undefined}
         aria-expanded={props.open ? "true" : "false"}
         onClick={() => props.onToggleGroup(props.groupKey)}
       >
@@ -207,7 +228,7 @@ function Group(props: {
                     </SidebarMenuSubItem>
                   }
                 >
-                  <Group
+                  <InlineGroup
                     item={child}
                     itemId={childId}
                     groupKey={key}
@@ -229,24 +250,103 @@ function Group(props: {
 }
 
 /**
- * The icon rail has no room for a submenu; flatten the group tree into its
- * leaves so every link keeps an icon button. The workspace switcher still
- * offers the grouped tree with labels.
+ * The icon rail has no room for an inline submenu, so a folder becomes a
+ * dropdown button: its children (and nested folders, as submenus) hang from it
+ * without widening the rail.
  */
-function flatten(
-  items: WorkspaceItem[],
-  parentId: string,
-): Array<{ item: WorkspaceItem; id: string }> {
-  const out: Array<{ item: WorkspaceItem; id: string }> = [];
-  for (const item of items) {
-    const id = sidebarItemId(parentId, item);
-    if (item.kind === "group") {
-      out.push(...flatten(item.children, id));
-    } else {
-      out.push({ item, id });
-    }
-  }
-  return out;
+function CollapsedGroup(props: {
+  item: WorkspaceItem;
+  pathname: string;
+  onNavigate: (href: string) => void;
+}) {
+  const hasActive = (): boolean => itemsHaveActive(props.item.children, props.pathname);
+
+  return (
+    <SidebarMenuItem>
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          data-slot="sidebar-menu-button"
+          data-sidebar="menu-button"
+          data-active={hasActive() ? "true" : undefined}
+          aria-label={props.item.label}
+          title={props.item.label}
+          class={[
+            "peer/menu-button flex size-8 min-w-0 items-center justify-center overflow-hidden rounded-md border-0 bg-transparent p-2 text-sm text-sidebar-foreground shadow-none ring-sidebar-ring transition-[width,height,padding,background-color,color] hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 group-data-[collapsible=icon]:mx-auto",
+            hasActive() ? "bg-sidebar-accent text-sidebar-accent-foreground" : "",
+          ].join(" ")}
+        >
+          <Icon name={props.item.icon || "folder"} class="size-4 shrink-0" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent side="right" align="start" class="w-64">
+          <FolderMenuItems
+            items={props.item.children}
+            pathname={props.pathname}
+            onNavigate={props.onNavigate}
+          />
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </SidebarMenuItem>
+  );
+}
+
+function FolderMenuItems(props: {
+  items: WorkspaceItem[];
+  pathname: string;
+  onNavigate: (href: string) => void;
+}) {
+  return (
+    <For each={props.items}>
+      {(item) => {
+        if (item.kind === "group") {
+          return (
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger
+                class={[
+                  "gap-2",
+                  itemsHaveActive(item.children, props.pathname)
+                    ? "bg-accent text-accent-foreground"
+                    : "",
+                ].join(" ")}
+              >
+                <Icon name={item.icon || "folder"} class="size-4 shrink-0" />
+                <span class="truncate">{item.label}</span>
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent class="w-64">
+                <FolderMenuItems
+                  items={item.children}
+                  pathname={props.pathname}
+                  onNavigate={props.onNavigate}
+                />
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+          );
+        }
+
+        const href = item.kind === "url" ? safeHref(item.href ?? "") : item.route;
+        const external = item.kind === "url" || item.open_in_new_tab;
+        const active = routeIsActive(props.pathname, item.route ?? "");
+        return (
+          <DropdownMenuItem
+            disabled={href === null}
+            onSelect={() => {
+              if (href === null) {
+                return;
+              }
+              if (external) {
+                window.open(href, "_blank", "noopener,noreferrer");
+              } else {
+                props.onNavigate(href);
+              }
+            }}
+            class={active ? "bg-accent text-accent-foreground" : undefined}
+          >
+            <Icon name={item.icon || "file"} class="size-4 shrink-0" />
+            <span class="min-w-0 flex-1 truncate">{item.label}</span>
+          </DropdownMenuItem>
+        );
+      }}
+    </For>
+  );
 }
 
 function itemsHaveActive(items: WorkspaceItem[], pathname: string): boolean {

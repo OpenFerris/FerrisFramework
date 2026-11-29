@@ -32,7 +32,10 @@ import { MobileNav } from "./mobile-shell";
 import { FormBarProvider, useFormBar } from "@/components/form/form-bar";
 import { SidebarInset, SidebarProvider, useSidebar } from "@/components/ui/sidebar";
 import { SearchDialog } from "./search-dialog";
-import { NotificationsPanel } from "./notifications-panel";
+import {
+  NotificationsPanel,
+  type NotificationsPanelMode,
+} from "./notifications-panel";
 import { trail } from "./crumbs";
 import { st, tOr } from "./text";
 import {
@@ -120,6 +123,11 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
   const sidebar = useSidebar();
   const [searchOpen, setSearchOpen] = createSignal(false);
   const [notificationsOpen, setNotificationsOpen] = createSignal(false);
+  // The trigger decides the presentation: the Desk top bar opens the right
+  // sheet, the rail and the mobile bar reopen the anchored panel they always
+  // had. One panel, two ways in.
+  const [notificationsMode, setNotificationsMode] =
+    createSignal<NotificationsPanelMode>("panel");
   const [themeOpen, setThemeOpen] = createSignal(false);
   const [picked, setPicked] = createSignal<string | null>(null);
 
@@ -336,10 +344,11 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
     }
   };
 
-  const toggleNotifications = (): void => {
-    const next = !notificationsOpen();
-    setNotificationsOpen(next);
-    if (next) {
+  const toggleNotifications = (mode: NotificationsPanelMode = "panel"): void => {
+    const reopen = !notificationsOpen() || notificationsMode() !== mode;
+    setNotificationsMode(mode);
+    setNotificationsOpen(reopen);
+    if (reopen) {
       void refreshNotifications();
     }
   };
@@ -422,7 +431,7 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
               onSelectWorkspace={selectWorkspace}
               onPinWorkspace={(name) => setPicked(name)}
               onOpenSearch={() => setSearchOpen(true)}
-              onOpenNotifications={toggleNotifications}
+              onOpenNotifications={() => toggleNotifications("panel")}
               onOpenTheme={() => setThemeOpen(true)}
               unread={unread()}
               loading={modulesLoading()}
@@ -445,11 +454,9 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
               site={session.site()}
               crumbs={crumbs()}
               unread={unread()}
-              onOpenSearch={() => setSearchOpen(true)}
-              onOpenNotifications={toggleNotifications}
+              onOpenNotifications={() => toggleNotifications("sheet")}
               onOpenTheme={() => setThemeOpen(true)}
-              sidebar={!bare()}
-              sidebarTrigger={prefs().sidebar_drawer}
+              desk={!bare()}
               notificationsOpen={notificationsOpen()}
             />
 
@@ -516,7 +523,7 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
           onGoDesk={() => navigate("/desk")}
           onGoSettings={() => navigate("/settings")}
           onOpenSearch={() => setSearchOpen(true)}
-          onOpenNotifications={toggleNotifications}
+          onOpenNotifications={() => toggleNotifications("panel")}
           onOpenMenu={() => sidebar.toggleSidebar()}
           notificationsOpen={notificationsOpen()}
           menuOpen={sidebar.openMobile()}
@@ -532,6 +539,7 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
 
         <NotificationsPanel
           open={notificationsOpen() && !fullscreen()}
+          mode={notificationsMode()}
           onClose={() => setNotificationsOpen(false)}
           feed={feed()}
           settings={notificationSettings()}
