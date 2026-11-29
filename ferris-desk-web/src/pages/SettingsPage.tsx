@@ -13,11 +13,14 @@
  */
 
 import { useLocation, useNavigate } from "@solidjs/router";
-import { createMemo, For, Match, Switch } from "solid-js";
+import { createMemo, For, Match, Show, Switch } from "solid-js";
 
 import { version } from "../../package.json";
+import { useSession } from "@/app/session";
 import { st, tOr } from "@/app/text";
+import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page";
+import { canUseConsole } from "@/lib/console";
 import DocTypeBuilder from "@/components/settings/DocTypeBuilder";
 import GeneralSection from "@/components/settings/GeneralSection";
 import PermissionsSection from "@/components/settings/PermissionsSection";
@@ -122,6 +125,9 @@ export default function SettingsPage() {
 
 /** About: only values that are true by construction. */
 function AboutSection() {
+  const session = useSession();
+  const consoleAllowed = createMemo(() => canUseConsole(session.user()?.roles ?? []));
+
   return (
     <SettingsPanel
       title={tOr("views.settings.about_title", "About Ferris")}
@@ -142,6 +148,22 @@ function AboutSection() {
           "Build data does not describe the server; use «Check server» in General for that.",
         )}
       </p>
+      <Show when={consoleAllowed()}>
+        <div class="flex flex-col gap-2 border-t border-border pt-3">
+          <p class="text-sm font-medium text-foreground">
+            {tOr("views.console.title", "System Console")}
+          </p>
+          <p class="text-sm text-muted-foreground">
+            {tOr(
+              "views.console.description",
+              "Run read-only SQL and inspect the registered server methods. System Manager or Administrator only.",
+            )}
+          </p>
+          <Button as="a" href="/desk/console" variant="outline" size="sm" class="w-fit">
+            {tOr("views.console.open", "Open System Console")}
+          </Button>
+        </div>
+      </Show>
     </SettingsPanel>
   );
 }

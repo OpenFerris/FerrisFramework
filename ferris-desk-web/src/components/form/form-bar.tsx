@@ -78,7 +78,15 @@ export interface FormBarMenuItem {
   label: string;
   disabled?: boolean;
   destructive?: boolean;
-  run: () => void;
+  /**
+   * When present the item is a real link instead of an action. The bar paints
+   * it as `<a href>`; `sameOrigin` documents in prose are kept local by the
+   * caller (see `lib/website.ts::siteRoute`).
+   */
+  href?: string;
+  /** Open the link in a new tab (`target="_blank"`, `rel="noopener"`). */
+  newTab?: boolean;
+  run?: () => void;
 }
 
 export interface FormBarMenuGroup {

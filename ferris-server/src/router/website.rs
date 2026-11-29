@@ -35,7 +35,7 @@ use ferris_auth::middleware::AuthenticatedUser;
 use ferris_core::permissions::SYSTEM_MANAGER_ROLE;
 use ferris_core::{AuthzError, Error, User, Value};
 use ferris_website::website::{
-    delete_submission, get_submission, list_submissions, load_form, route_inventory,
+    WebForm, delete_submission, get_submission, list_submissions, load_form, route_inventory,
     update_submission,
 };
 
@@ -52,6 +52,10 @@ pub(super) fn api_routes() -> axum::Router<AppState> {
             "/api/website/forms/{name}/submissions/{doc}",
             get(get_one).put(update).delete(delete),
         )
+        // Any signed-in caller needs the resolved configuration to use the
+        // portal (flags and target DocType); the administrative preview stays
+        // behind `require_admin` below.
+        .route("/api/website/forms/{name}", get(configuration))
         .route("/api/website/forms/{name}/preview", get(preview))
         .route("/api/website/routes", get(routes))
 }
@@ -115,6 +119,25 @@ async fn delete(
     }
 }
 
+/// `GET /api/website/forms/{name}`: the resolved configuration of a form.
+///
+/// This is the portal's read: a signed-in submitter needs the target `DocType`
+/// and the flags (`allow_edit`, `show_list`, `route`) to use the surface, but
+/// must not reach the administrator-only preview or the route inventory. The
+/// payload is exactly the resolved configuration — never a stored document, a
+/// secret or another caller's submission — and `load_form` is the same reader
+/// the public page uses.
+async fn configuration(
+    State(state): State<AppState>,
+    AuthenticatedUser(_user): AuthenticatedUser,
+    Path(name): Path<String>,
+) -> Response {
+    match load_form(&state.api.pool, &name).await {
+        Ok(form) => Json(form_configuration(&form)).into_response(),
+        Err(error) => failure(error),
+    }
+}
+
 /// `GET /api/website/forms/{name}/preview`: what this form would publish now.
 ///
 /// The payload is the resolved configuration, not a rendered page: the Desk
@@ -129,10 +152,19 @@ async fn preview(
     if let Err(error) = require_admin(&user, "preview") {
         return failure(error);
     }
-    let form = match load_form(&state.api.pool, &name).await {
-        Ok(form) => form,
-        Err(error) => return failure(error),
-    };
+    match load_form(&state.api.pool, &name).await {
+        Ok(form) => Json(form_configuration(&form)).into_response(),
+        Err(error) => failure(error),
+    }
+}
+
+/// The one resolved-configuration payload shared by the portal read and the
+/// administrator preview.
+///
+/// It contains the form's public route and flags, the target `DocType` and the
+/// effective inputs. Nothing administrative (the route inventory, stored rows,
+/// owners) belongs here, so both callers can consume the same projection.
+fn form_configuration(form: &WebForm) -> serde_json::Value {
     let fields: Vec<serde_json::Value> = form
         .fields
         .iter()
@@ -153,7 +185,7 @@ async fn preview(
         .filter(|field| !field.is_supported())
         .map(|field| field.fieldname.as_str())
         .collect();
-    Json(serde_json::json!({
+    serde_json::json!({
         "name": form.name.as_str(),
         "route": form.route.as_str(),
         "doctype": form.doctype.as_str(),
@@ -167,8 +199,7 @@ async fn preview(
         "allow_edit": form.allow_edit,
         "show_list": form.show_list,
         "success_url": form.success_redirect(),
-    }))
-    .into_response()
+    })
 }
 
 /// `GET /api/website/routes`: every stored CMS route and its collisions.

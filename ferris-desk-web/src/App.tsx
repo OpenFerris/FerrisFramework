@@ -52,12 +52,14 @@ import PasswordResetPage from "@/pages/PasswordResetPage";
 import VerifyEmailPage from "@/pages/VerifyEmailPage";
 
 const CalendarPage = lazy(() => import("@/pages/CalendarPage"));
+const ConsolePage = lazy(() => import("@/pages/ConsolePage"));
 const DesktopPage = lazy(() => import("@/pages/DesktopPage"));
 const FormPage = lazy(() => import("@/pages/FormPage"));
 const GanttPage = lazy(() => import("@/pages/GanttPage"));
 const KanbanPage = lazy(() => import("@/pages/KanbanPage"));
 const ListPage = lazy(() => import("@/pages/ListPage"));
 const PluginPage = lazy(() => import("@/pages/PluginPage"));
+const PortalPage = lazy(() => import("@/pages/PortalPage"));
 const ReportPage = lazy(() => import("@/pages/ReportPage"));
 const SettingsPage = lazy(() => import("@/pages/SettingsPage"));
 const TreePage = lazy(() => import("@/pages/TreePage"));
@@ -183,6 +185,8 @@ const Router = createRouter({
     { path: "/", component: DeskRedirect },
     { path: "/desk", component: DesktopPage },
     { path: "/desk/email/inbox", component: InboxRedirect },
+    { path: "/desk/console", component: ConsolePage },
+    { path: "/desk/portal/:form", component: PortalPage },
     { path: "/desk/:module/:doctype", component: ListPage },
     { path: "/desk/:module/:doctype/new", component: FormPage },
     { path: "/desk/:module/:doctype/:name", component: DocRoute },

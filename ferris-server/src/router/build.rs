@@ -346,6 +346,8 @@ pub fn build_router(
         email: email_hub,
         #[cfg(feature = "email")]
         email_limiter: Arc::new(super::email::EmailRateLimiter::new()),
+        #[cfg(feature = "report")]
+        console_limiter: Arc::new(super::console::ConsoleRateLimiter::new()),
     };
 
     // While wiring handlers we keep `Router<AppState>`; at the end we resolve
@@ -531,6 +533,19 @@ pub fn build_router(
                     .route_layer(from_fn_with_state(auth_state.clone(), require_csrf)),
             );
             info!("website portal routes mounted (/api/website/*)");
+        }
+        // The System Console (`/api/console/*`): a role-gated, read-only SQL
+        // surface over the report runner. It is merged after the Core API
+        // router like email/website, so the same session/ambient-user layers
+        // below wrap it; `require_csrf` covers its one mutating method and
+        // exempts the `GET` by HTTP method.
+        #[cfg(feature = "report")]
+        {
+            api_router = api_router.merge(
+                super::console::routes()
+                    .route_layer(from_fn_with_state(auth_state.clone(), require_csrf)),
+            );
+            info!("system console mounted (/api/console/*)");
         }
         let api_router = api_router
             // `bind_client_identity` is outermost so the verified mTLS facts are

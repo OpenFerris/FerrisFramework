@@ -9,7 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Añadido
 
-- **Web Forms y portal público (backend)**: nuevo DocType hijo `Web Form Field`
+- **Workspace pages**: `/workspace/:name` abre la página guardada de un
+  `Workspace` con shortcuts, tarjetas de links, charts, number cards, quick
+  lists y bloques de HTML saneado. Cada bloque lee su propio documento; si falta
+  la configuración se declara y enlaza a donde se edita, y un chart pinta un
+  agregado real en lugar de una serie inventada. `GET /api/workspaces` lista las
+  páginas visibles (ocultas incluidas), `GET /api/workspace/{name}` lee una,
+  `PUT` guarda y regenera `content` desde las columnas, `DELETE` rechaza las
+  `standard` y `POST /api/workspace/{name}/reset` reaplica la declaración.
+  Ajustes → Workspaces gestiona la lista y enlaza al formulario genérico; el
+  rail añade la sección «More in <module>» con los workspaces hermanos. Sin dock
+  v16 ni editor visual.
+- **Web Forms y portal público**: nuevo DocType hijo `Web Form Field`
   (`fieldname`, `label`, `fieldtype`, `options`, `reqd`, `idx`) para seleccionar,
   ordenar y etiquetar los campos publicados; los formularios sin filas siguen
   derivando la meta del DocType destino. Se aplican los flags reales
@@ -18,19 +29,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   El portal autenticado expone `GET` de envíos en
   `/api/website/forms/{name}/submissions` y `GET/PUT/DELETE` en
   `/api/website/forms/{name}/submissions/{doc}` (listar, leer, actualizar y
-  borrar solo lo propio, con `DocStore` y el usuario real) y
-  `GET /api/website/forms/{name}/preview` más `GET /api/website/routes` para
-  administradores (colisiones `Web Page`/`Web Form`). El sitio público inyecta
-  `Website Settings` (`title_prefix`, `head_html` saneado por allowlist,
-  `footer_html`, `favicon`, `meta_image`, `google_analytics_id`) y publica
-  `GET /robots.txt` y `GET /sitemap.xml`. `head_html` pasa por una allowlist de
-  `<meta>`/`<link>` (sin scripts ni `http-equiv`) y el id de analítica se emite
-  como `meta` validada: la CSP no se relaja, así que el colector de terceros no
-  se inyecta. Se cierra el bypass anónimo: escribir
-  como invitado exige `allow_guest` explícito (o una fila anterior sobre los
-  DocTypes públicos `Lead`/`Contact`), y el rate limit suma una cubeta por
-  sesión/email a la de IP. Los adjuntos se declaran no soportados en formularios
-  públicos en lugar de renderizarse como texto.
+  borrar solo lo propio, con `DocStore` y el usuario real), más
+  `GET /api/website/forms/{name}` para cualquier sesión y el preview admin con
+  `GET /api/website/routes` para administradores (colisiones `Web Page`/`Web
+  Form`). El sitio público inyecta `Website Settings` (`title_prefix`,
+  `head_html` saneado por allowlist, `footer_html`, `favicon`, `meta_image`,
+  `google_analytics_id`) y publica `GET /robots.txt` y `GET /sitemap.xml`.
+  `head_html` pasa por una allowlist de `<meta>`/`<link>` (sin scripts ni
+  `http-equiv`) y el id de analítica se emite como `meta` validada: la CSP no se
+  relaja, así que el colector de terceros no se inyecta. Se cierra el bypass
+  anónimo: escribir como invitado exige `allow_guest` explícito (o una fila
+  anterior sobre los DocTypes públicos `Lead`/`Contact`), y el rate limit suma
+  una cubeta por sesión/email a la de IP. Los adjuntos se declaran no
+  soportados en formularios públicos en lugar de renderizarse como texto. En el
+  Desk, `/desk/portal/:form` lista los envíos propios, abre el documento en el
+  formulario genérico y borra con confirmación, respetando
+  `show_list`/`allow_edit`; el menú añade `View on site` para `Web Page`/`Web
+  Form` publicados y el preview para el borrador.
+- **Email en el Desk**: `POST /api/email/send`, `/api/email/inbox/{name}/reply`,
+  `/api/email/inbox/{name}/status` y `/api/email/groups/{name}/send` envían,
+  responden, archivan y escriben a un grupo con CSRF, rol `System Manager`,
+  remitente de la cuenta configurada y límite por usuario. El formulario de
+  `Inbound Email` ofrece Reply con los headers del hilo y el estado `Replied`;
+  las filas de `Email Template` se cargan en el motor de plantillas al arrancar.
+  La UI de redacción/inbox, los adjuntos, el unsubscribe público y las carpetas
+  IMAP siguen fuera de esta ola.
+- **System Console de solo lectura**: `GET /api/console/methods` publica los
+  handlers Rust registrados y `POST /api/console/query` ejecuta una sentencia
+  `SELECT`/`WITH` por el runner de `ferris-report`. Solo `System Manager` o
+  `Administrator`, con CSRF, 100 KiB de SQL, 10 000 filas, 15 s y 10
+  consultas/minuto. `/desk/console` ofrece editor, límite, resultados dinámicos
+  y catálogo de métodos con insertar/copiar, enlazado desde Ajustes. No evalúa
+  JavaScript ni Python y no guarda historial ni exporta.
 - **Ventana de inactividad configurable**: `[auth] session_idle_timeout_minutes`
   (30 por defecto) es la ventana deslizante; `session_timeout_minutes` sigue
   siendo la vida absoluta.
@@ -82,13 +112,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   diálogo de impresión envía `watermark` y `letterhead` y el constructor edita
   ambos. `PrintSettings` deja de ser `Copy` al ganar el campo `letterhead`; usar
   `clone()`.
-- **Sidebar personalizable**: cada usuario puede reordenar, ocultar y restaurar
-  las entradas de su workspace desde el menú de workspaces; el overlay vive en
-  `ferris.sidebar.preferences` y nunca modifica la definición compartida.
-- **Editor de User Permissions**: Ajustes → Permisos lista, crea y elimina las
-  reglas que el motor ya aplica, con el catálogo de usuarios/DocTypes, estados
-  de carga/vacío/error y refresco inmediato del snapshot; API admin
-  `GET/POST/DELETE /api/authz/user-permissions`.
+- **Sidebar personalizable**: cada usuario reordena, oculta y restaura las
+  entradas de su workspace desde el menú de workspaces. La preferencia vive en
+  `User.sidebar_preferences` y viaja por `GET/PUT /api/auth/preferences`;
+  `ferris.sidebar.preferences` es solo la cache local del primer paint y la
+  definición compartida del workspace no se modifica.
 - **Report Builder (List Report)**: panel de informes guardados en la ruta de
   informe con columnas, filtros, orden y límite; la definición versionada vive
   en `Report.query`, se ejecuta por el endpoint de lista y exporta CSV.
@@ -105,28 +133,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   del DocType (o se ignora), con mapping inicial por fieldname/etiqueta y vista
   previa del resultado antes de importar.
 - **Matriz de paridad**: `docs/frappe-parity.md` declara lo implementado, lo
-  parcial y el gap restante frente a Frappe, enlazada desde el README.
+  parcial y el gap restante frente a Frappe, enlaza las ADR 0011/0012 y está
+  enlazada desde el README.
 - **Print Format Builder**: el formulario de `Print Format` abre un editor con
   plantilla, motor, datos de ejemplo, parámetros y geometría; previsualiza el
   borrador o el formato guardado con el renderer del servidor y guarda por el
   mismo endpoint de recursos.
-- **Historial de versiones**: el formulario lista las versiones con actor,
-  fecha, tipo y diff por campo; restaurar aplica el snapshot mediante el motor,
-  registra una versión nueva y avisa de que el formulario debe recargarse.
-- **Preferencias en el DocType User**: tema, sidebar y layout móvil son campos
-  de `User` (`theme`, `sidebar_preferences`, `mobile_preferences`) y se leen y
+- **Preferencias completas en User**: tema, sidebar, layout móvil, vistas
+  guardadas, estado del árbol e historial/búsquedas del palette son campos de
+  `User` (`theme`, `sidebar_preferences`, `mobile_preferences`,
+  `view_preferences`, `tree_preferences`, `search_preferences`) y se leen y
   escriben por `GET/PUT /api/auth/preferences`; el formulario de User las
-  muestra en su pestaña Preferences y `localStorage` queda como cache de
-  arranque, no como fuente de verdad.
+  muestra en su pestaña Preferences. La UI sigue leyendo `localStorage` para el
+  primer paint, pero el servidor es la fuente de verdad y limpia las claves que
+  la cuenta ya no tiene.
 - **User Permissions como DocType**: Ajustes → Permisos ya no mantiene un editor
   paralelo; enlaza a la lista y al formulario del DocType `User Permission`, que
-  usa la validación, los hooks y el refresco de reglas del motor.
+  usa la validación, los hooks y el refresco de reglas del motor. La API admin
+  `GET/POST/DELETE /api/authz/user-permissions` sigue disponible para
+  administración programática, con catálogo de usuarios/DocTypes, estados de
+  carga/vacío/error y refresco inmediato del snapshot.
 - **Un solo editor de Tags**: el campo `tags` deja de pintarse en el cuerpo del
   formulario; el panel del sidebar sigue siendo el único control, con el mismo
   valor y permisos.
 - **Historial y versiones fusionados**: la sección History tiene pestañas
-  Versions/Activity; cada versión se expande en el sitio y muestra el diff por
-  campo, quién la editó, la fecha, el tipo y la acción de restaurar.
+  Versions/Activity; cada versión se expande en el sitio y muestra actor, fecha,
+  tipo y diff por campo, y restaurar aplica el snapshot mediante el motor,
+  registra una versión nueva y avisa de que el formulario debe recargarse.
 - **Telemetría fuera del historial**: `last_login`, `login_count` y cualquier
   campo `read_only`/virtual ya no cuentan como edición ni se restauran desde un
   snapshot; `record_login` escribe el contador con un `UPDATE` atómico, sin
@@ -135,11 +168,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Entrada única en `/desk`**: `/` ya no renderiza un dashboard; redirige a
   `/desk` con `replace`, así que la barra de direcciones y el historial no
   conservan una portada intermedia.
-- **Preferencias completas en User**: además de tema, sidebar y móvil, las
-  vistas guardadas, el estado del árbol y el historial/búsquedas del palette
-  viajan en `view_preferences`, `tree_preferences` y `search_preferences`. La
-  UI sigue leyendo `localStorage` para el primer paint, pero el servidor es la
-  fuente de verdad y limpia las claves que la cuenta ya no tiene.
 - **Identidad Ferris Foundry**: paleta de porcelana, tinta y cobre; rail oscuro,
   top bar translúcido, retícula técnica, tarjetas con sombra de papel y barra
   móvil flotante. Los temas built-in se pintan con los tokens CSS y la paridad
@@ -205,6 +233,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Corregido
 
+- **Contrato del artefacto wasm**: antes de inicializar, cada feature comprueba
+  que su artefacto exporta `form_*`/`list_*`; un build viejo o cruzado falla con
+  un mensaje que pide `sh scripts/build-wasm.sh` en vez de un error opaco en el
+  primer dispatch.
+- **Handles wasm por generación**: un formulario o una lista libera su handle
+  exactamente una vez y una carga obsoleta ya no cierra el estado de la
+  generación nueva al cambiar de ruta.
+- **401 transitorio**: la sesión revalida con `probeSession()` antes de abrir el
+  diálogo de relogin; un 401 de un keep-alive o un proxy no expulsa al usuario,
+  y un cambio de identidad invalida la navegación cacheada.
+- **Etiquetas accesibles i18n**: breadcrumb, combobox, command palette y spinner
+  usan claves en/es, y la cabecera de la lista muestra «Cargando…» en lugar de
+  «0 of 0» mientras carga.
+- **Lecturas de arranque**: la política de idioma y la navegación se comparten
+  por pestaña (una petición, no una por consumidor); un fallo no se cachea.
 - **Columnas desalineadas en móvil**: cada fila y la cabecera resolvían
   `max-content` por separado; ahora reciben los mismos `minmax(<px>, 1fr)`.
 - **Acciones de ruta desaparecían**: notificaciones y cuenta se mantienen en la

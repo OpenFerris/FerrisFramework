@@ -8,6 +8,8 @@
 
 mod auth_layers;
 mod build;
+#[cfg(feature = "report")]
+mod console;
 mod cors;
 mod desk;
 #[cfg(feature = "email")]

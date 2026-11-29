@@ -57,6 +57,10 @@ pub struct AppState {
     /// multiply the budget by choosing a different endpoint.
     #[cfg(feature = "email")]
     pub(crate) email_limiter: Arc<super::email::EmailRateLimiter>,
+    /// Per-user window for `/api/console/query`. One instance so the budget is
+    /// per account, not per request or per route.
+    #[cfg(feature = "report")]
+    pub(crate) console_limiter: Arc<super::console::ConsoleRateLimiter>,
 }
 
 impl FromRef<AppState> for ApiState {

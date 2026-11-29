@@ -20,16 +20,34 @@
  * the sidebar header, exactly when a stored document exists.
  */
 
-import { createTrackedEffect, onCleanup } from "solid-js";
+import {
+  createSignal,
+  createTrackedEffect,
+  onCleanup,
+} from "solid-js";
 import { useNavigate, type Navigator } from "@solidjs/router";
 
-import { useFormBar, type FormBarMenuGroup, type FormBarState } from "./form-bar";
+import {
+  useFormBar,
+  type FormBarMenuGroup,
+  type FormBarMenuItem,
+  type FormBarState,
+} from "./form-bar";
+import { useSession } from "@/app/session";
 import { t, tOr } from "@/app/text";
 import type { DocTypeAction } from "@/lib/form-doctype";
 import { actionLabel } from "@/lib/form-doctype";
 import type { FormNeighbors } from "@/lib/form-projection";
 import type { FormCommand, FormView } from "@/types/bridge";
 import type { FormTour } from "@/lib/form-tours";
+import {
+  canPreviewWebsite,
+  previewWebsiteForm,
+  siteRoute,
+  viewFieldChecked,
+  viewFieldText,
+} from "@/lib/website";
+import { WebPreviewDialog, type WebPreviewState } from "./WebPreviewDialog";
 
 export interface FormTopBarProps {
   view: FormView;
@@ -70,22 +88,100 @@ export interface FormTopBarProps {
 }
 
 /**
- * Publish the form's bar state. The component renders nothing: the shell bar is
- * the only top bar on the route.
+ * Publish the form's bar state. The component renders nothing except the
+ * administrator preview dialog (the bar itself is the shell's).
  */
 export function FormTopBar(props: FormTopBarProps) {
   const registry = useFormBar();
   const navigate = useNavigate();
+  const session = useSession();
+
+  const [previewOpen, setPreviewOpen] = createSignal(false);
+  const [preview, setPreview] = createSignal<WebPreviewState>({ kind: "loading" });
+  let disposed = false;
+  let previewToken = 0;
+
+  const admin = (): boolean => canPreviewWebsite(session.user()?.roles ?? []);
+
+  const openPreview = async (): Promise<void> => {
+    if (!isWebsiteDocument(props.view) || props.view.name === "") {
+      return;
+    }
+    const current = ++previewToken;
+    setPreviewOpen(true);
+    if (props.view.doctype === "Web Page") {
+      // A page has no form endpoint to resolve. Its own route/publication are
+      // the configuration there is; never paint a rendered copy.
+      setPreview({
+        kind: "page",
+        route: siteRoute(viewFieldText(props.view.fields, "route")) ?? "",
+        published: viewFieldChecked(props.view.fields, "published"),
+      });
+      return;
+    }
+    setPreview({ kind: "loading" });
+    const result = await previewWebsiteForm(props.view.name);
+    if (disposed || current !== previewToken) {
+      return;
+    }
+    setPreview(
+      result.ok
+        ? { kind: "form", value: result.value }
+        : { kind: "error", message: result.message },
+    );
+  };
+
+  const siteItem = (): FormBarMenuItem | null =>
+    websiteMenuItem(props.view, admin(), () => void openPreview());
 
   // The effect publishes the bar after render; a write during the render
   // itself is forbidden by Solid 2 (`REACTIVE_WRITE_IN_OWNED_SCOPE`).
   createTrackedEffect(() => {
-    registry?.publish(formBarState(props, navigate));
+    registry?.publish(formBarState(props, navigate, siteItem()));
   });
 
-  onCleanup(() => registry?.publish(null));
+  onCleanup(() => {
+    disposed = true;
+    previewToken += 1;
+    registry?.publish(null);
+  });
 
-  return null;
+  const previewIsPage = (): boolean => props.view.doctype === "Web Page";
+
+  return (
+    <WebPreviewDialog
+      open={previewOpen()}
+      page={previewIsPage()}
+      state={preview()}
+      onClose={() => setPreviewOpen(false)}
+    />
+  );
+}
+
+/** The two built-in CMS documents whose route the bar can open. */
+function isWebsiteDocument(view: FormView): boolean {
+  return view.doctype === "Web Page" || view.doctype === "Web Form";
+}
+
+/**
+ * "View on site" for a published CMS document, or the administrator preview
+ * while it is a draft. A document with neither a route nor a publication flag
+ * gets no item: the menu must not advertise an action the server would refuse.
+ */
+function websiteMenuItem(
+  view: FormView,
+  admin: boolean,
+  onPreview: () => void,
+): FormBarMenuItem | null {
+  if (!isWebsiteDocument(view) || view.is_new || view.name === "") {
+    return null;
+  }
+  const published = viewFieldChecked(view.fields, "published");
+  const route = siteRoute(viewFieldText(view.fields, "route"));
+  if (published && route !== null) {
+    return { label: t("desk.website.view_on_site"), href: route, newTab: true };
+  }
+  return admin ? { label: t("desk.website.preview"), run: onPreview } : null;
 }
 
 /** A save only makes sense on a draft, or on a submitted draft with an edit. */
@@ -138,6 +234,7 @@ function menuGroups(
   view: FormView,
   props: FormTopBarProps,
   navigate: Navigator,
+  site: FormBarMenuItem | null,
 ): FormBarMenuGroup[] {
   const listHref = `/desk/${encodeURIComponent(props.module)}/${encodeURIComponent(view.doctype)}`;
   const busy = view.saving || view.loading;
@@ -193,6 +290,10 @@ function menuGroups(
 
   const tools: FormBarMenuGroup = {
     items: [
+      // A published CMS document opens on its public route (a real link, in a
+      // new tab); a draft offers the administrator the resolved configuration
+      // instead of pretending to render the site.
+      ...(site === null ? [] : [site]),
       // A stored inbound message is the one email document with a reply flow.
       // It stays in the menu (the single top bar) instead of adding a page
       // action row; the dialog owns the compose fields.
@@ -364,7 +465,11 @@ function documentLabel(view: FormView, titleField: string | null): string | null
   return null;
 }
 
-function formBarState(props: FormTopBarProps, navigate: Navigator): FormBarState {
+function formBarState(
+  props: FormTopBarProps,
+  navigate: Navigator,
+  site: FormBarMenuItem | null,
+): FormBarState {
   const view = props.view;
   const primary = primaryAction(view, props);
   const busy = view.saving || view.loading;
@@ -378,7 +483,7 @@ function formBarState(props: FormTopBarProps, navigate: Navigator): FormBarState
       primary === null
         ? null
         : { label: primary.label, disabled: busy, run: primary.run },
-    groups: menuGroups(view, props, navigate),
+    groups: menuGroups(view, props, navigate, site),
   };
 }
 

@@ -362,7 +362,7 @@ export function TopBar(props: TopBarProps) {
                               <DropdownMenuItem
                                 disabled={item.disabled}
                                 class={item.destructive ? "text-destructive" : undefined}
-                                onSelect={() => item.run()}
+                                onSelect={() => item.run?.()}
                               >
                                 {item.label}
                               </DropdownMenuItem>
@@ -448,7 +448,7 @@ export function TopBar(props: TopBarProps) {
                               <DropdownMenuItem
                                 disabled={item.disabled}
                                 class={item.destructive ? "text-destructive" : undefined}
-                                onSelect={() => item.run()}
+                                onSelect={() => item.run?.()}
                               >
                                 {item.label}
                               </DropdownMenuItem>
@@ -479,13 +479,35 @@ export function TopBar(props: TopBarProps) {
                           </Show>
                           <For each={group.items}>
                             {(item) => (
-                              <DropdownMenuItem
-                                disabled={item.disabled}
-                                class={item.destructive ? "text-destructive" : undefined}
-                                onSelect={() => item.run()}
+                              <Show
+                                when={item.href}
+                                fallback={
+                                  <DropdownMenuItem
+                                    disabled={item.disabled}
+                                    class={item.destructive ? "text-destructive" : undefined}
+                                    onSelect={() => item.run?.()}
+                                  >
+                                    {item.label}
+                                  </DropdownMenuItem>
+                                }
                               >
-                                {item.label}
-                              </DropdownMenuItem>
+                                {(href) => (
+                                  <DropdownMenuItem
+                                    disabled={item.disabled}
+                                    class={item.destructive ? "text-destructive" : undefined}
+                                    render={(partProps) => (
+                                      <a
+                                        {...partProps}
+                                        href={href()}
+                                        target={item.newTab === false ? undefined : "_blank"}
+                                        rel={item.newTab === false ? undefined : "noopener noreferrer"}
+                                      >
+                                        {item.label}
+                                      </a>
+                                    )}
+                                  />
+                                )}
+                              </Show>
                             )}
                           </For>
                         </>
