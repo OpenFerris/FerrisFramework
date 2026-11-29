@@ -1,4 +1,4 @@
-//! Report endpoints: run and export a saved `Report` (Query Report).
+//! Report endpoints: run and export a saved `Report` (Query or Script Report).
 //!
 //! A `Report` document holds a parameterised SQL query (`:fieldname`
 //! placeholders) and its source `ref_doctype`. Running one is gated twice:
@@ -22,11 +22,17 @@
 //!
 //! `GET /api/report` and `GET /api/report/{name}` publish that declaration —
 //! name, label, type, default and "required" of each placeholder — so the Desk
-//! can paint the filters before running anything. They never publish the SQL:
-//! the query stays server-side, exactly like `Report.query` is administrator
-//! authored. Only a `Query Report` declares filters; a `List Report` stores its
-//! own JSON definition in `query` and a Script/Custom report is not executable
-//! here, so both answer an empty list.
+//! can paint the filters before running anything. They never publish the SQL or
+//! the script: both stay server-side, exactly like `Report.query` is
+//! administrator authored. Only a `Query Report` declares filters; a
+//! `List Report` stores its own JSON definition in `query`, and a `Script
+//! Report` has no `:placeholders`, so both answer an empty list.
+//!
+//! A `Script Report` is Rhai. It runs on a blocking thread and its `query(sql)`
+//! is routed back through `ReportEngine::run` on a synthetic report with the
+//! saved `ref_doctype`, so the single-read-only-statement rule, the row cap, the
+//! deadline and the `Report` permission all still apply. A Custom Report remains
+//! declared and is not executed.
 //!
 //! There is deliberately **no prepared-report route**: the engine's `prepare`
 //! is synchronous and the async `Prepared Report` state machine does not exist,
@@ -35,7 +41,10 @@
 
 use std::sync::Arc;
 
-use crate::{ExportFormat, QueryReport, ReportEngine, ReportResult, query::declared_filters};
+use crate::{
+    ExportFormat, QueryReport, ReportEngine, ReportResult, export_rows, query::declared_filters,
+    script::run_script_report,
+};
 use axum::{
     Json,
     body::Body,
@@ -152,8 +161,8 @@ pub(crate) async fn run_report(
     name: &str,
     filters: &Value,
 ) -> Result<ReportResult> {
-    let (report, engine) = prepared_report(state, user, name).await?;
-    engine.run(&report, filters).await
+    let (doc, engine) = prepared_report(state, user, name).await?;
+    run_saved(name, &doc, engine, filters).await
 }
 
 /// Export a saved report as `user`.
@@ -168,8 +177,11 @@ pub(crate) async fn export_report(
     filters: &Value,
     format: ExportFormat,
 ) -> Result<Vec<u8>> {
-    let (report, engine) = prepared_report(state, user, name).await?;
-    engine.export(&report, filters, format).await
+    let (doc, engine) = prepared_report(state, user, name).await?;
+    let result = run_saved(name, &doc, engine, filters).await?;
+    // The script path and the query path share the writer, so formula
+    // neutralisation and quoting behave identically.
+    export_rows(&result, format)
 }
 
 /// What `GET /api/report` returns: the definition fields a caller needs to
@@ -223,8 +235,9 @@ fn definition_summary(doc: &Value) -> Value {
 /// Filters a report declares through its SQL placeholders.
 ///
 /// Only a `Query Report` has placeholders: a `List Report` stores a JSON
-/// definition in `query` and Script/Custom reports are not executed here, so
-/// scanning their text would invent filters (`:word` inside JSON is not one).
+/// definition in `query`, and a Script/Custom report has no `:placeholders`, so
+/// scanning their text would invent filters (`:word` inside JSON or Rhai is not
+/// one).
 fn declared_filter_json(doc: &Value) -> serde_json::Value {
     let report_type = doc_str(doc, "report_type");
     if !report_type.trim().is_empty() && !report_type.eq_ignore_ascii_case("Query Report") {
@@ -233,26 +246,35 @@ fn declared_filter_json(doc: &Value) -> serde_json::Value {
     serde_json::to_value(declared_filters(&doc_str(doc, "query"))).unwrap_or_else(|_| json!([]))
 }
 
-/// Load the `Report` row and turn it into the engine's definition + engine.
+/// Load the `Report` row and authorize the caller on its source `DocType`.
+///
+/// The returned `ReportEngine` carries the same `Report` permission as its read
+/// guard, so a Script Report's `query(sql)` goes through the same check before
+/// reaching the database.
+#[allow(clippy::result_large_err)]
 async fn prepared_report(
     state: &ApiState,
     user: &ferris_core::User,
     name: &str,
-) -> Result<(QueryReport, ReportEngine)> {
+) -> Result<(Value, ReportEngine)> {
     let doc = load_report(state, user, name).await?;
-    let report = query_report(name, &doc)?;
+    let ref_doctype = doc_str(&doc, "ref_doctype");
+    if ref_doctype.trim().is_empty() {
+        return Err(Error::Validation(ValidationError::Required(
+            "ref_doctype".to_string(),
+        )));
+    }
     if !check_permission(
         user,
-        &Resource::new(report.doctype.clone(), ""),
+        &Resource::new(ref_doctype.clone(), ""),
         Permission::Report,
     ) {
         return Err(Error::Authz(AuthzError::PermissionDenied {
             action: Permission::Report.as_str().to_string(),
-            resource: report.doctype.clone(),
+            resource: ref_doctype,
         }));
     }
-    let report_engine = report_engine(state, user);
-    Ok((report, report_engine))
+    Ok((doc, report_engine(state, user)))
 }
 
 async fn load_report(state: &ApiState, user: &ferris_core::User, name: &str) -> Result<Value> {
@@ -281,7 +303,7 @@ fn query_report(name: &str, doc: &Value) -> Result<QueryReport> {
     }
     if !doc_str(doc, "script").trim().is_empty() {
         return Err(unsupported(
-            "report `script` (Python scripts are not executed)",
+            "a Query Report cannot also carry a `script`; use Script Report",
         ));
     }
     let query = doc_str(doc, "query");
@@ -308,6 +330,24 @@ fn report_engine(state: &ApiState, user: &ferris_core::User) -> ReportEngine {
         check_permission(&caller, &Resource::new(doctype, ""), Permission::Report)
     });
     ReportEngine::with_read_guard(state.pool.clone(), Some(guard))
+}
+
+/// Run one saved report according to its `report_type`.
+#[allow(clippy::result_large_err)]
+async fn run_saved(
+    name: &str,
+    doc: &Value,
+    engine: ReportEngine,
+    filters: &Value,
+) -> Result<ReportResult> {
+    let report_type = doc_str(doc, "report_type");
+    if report_type.eq_ignore_ascii_case("Script Report") {
+        let ref_doctype = doc_str(doc, "ref_doctype");
+        let script = doc_str(doc, "script");
+        return run_script_report(engine, ref_doctype, script, filters.clone()).await;
+    }
+    let report = query_report(name, doc)?;
+    engine.run(&report, filters).await
 }
 
 fn parse_export_format(raw: Option<&str>) -> Result<ExportFormat> {
@@ -553,7 +593,7 @@ mod tests {
         create_report_of(state, "Query Report", query, "").await
     }
 
-    /// Store a `Report` row of any type; `script` is the Python column.
+    /// Store a `Report` row of any type; `script` is the Rhai column.
     async fn create_report_of(
         state: &ApiState,
         report_type: &str,
@@ -744,14 +784,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn only_query_reports_are_executed() {
+    async fn the_query_path_rejects_a_non_query_type() {
         let doc = Value::from_json(json!({
             "name": "scripted",
             "ref_doctype": FIXTURE,
             "report_type": "Script Report",
             "query": "SELECT 1",
         }));
-        let error = query_report("scripted", &doc).expect_err("script reports are not executed");
+        let error = query_report("scripted", &doc)
+            .expect_err("a Script Report does not go through the query builder");
         assert_eq!(
             ferris_api::router::error_response(error).status(),
             StatusCode::BAD_REQUEST
@@ -855,8 +896,8 @@ mod tests {
         assert!(filters_of(&report).is_empty(), "{report:?}");
     }
 
-    #[tokio::test]
-    async fn the_http_routes_publish_the_definition_and_refuse_script_reports() {
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_http_routes_publish_definitions_and_run_a_script_report() {
         use axum::http::Method;
 
         let (state, name) = fixture_state().await;
@@ -864,7 +905,12 @@ mod tests {
             &state,
             "Script Report",
             "",
-            "def execute(filters=None):\n    return [], []\n",
+            r#"
+            let rows = query(
+                "SELECT name, status FROM report_fixture WHERE status = 'open' ORDER BY name"
+            );
+            #{ columns: ["name", "status"], rows: rows }
+            "#,
         )
         .await;
 
@@ -886,7 +932,7 @@ mod tests {
         assert!(body.contains("\"fieldname\":\"status\""), "{body}");
         assert!(!body.contains("FROM report_fixture"), "{body}");
 
-        // A Script Report is refused by the runner, never executed.
+        // A Script Report runs now; its rows are the script's answer.
         let (status, body) = http(
             app(&state, system()),
             Method::POST,
@@ -894,7 +940,88 @@ mod tests {
             Some(json!({ "filters": {} })),
         )
         .await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-        assert!(body.contains("Script Report"), "{body}");
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(body.contains("\"rows\":[[\"a\",\"open\"]"), "{body}");
+        assert!(body.contains("[\"c\",\"open\"]"), "{body}");
+        assert!(!body.contains("closed"), "{body}");
+
+        // The definition publishes no SQL and no script source.
+        let (status, body) = http(
+            app(&state, system()),
+            Method::GET,
+            &format!("/report/{}", scripted.replace(' ', "%20")),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(body.contains("\"report_type\":\"Script Report\""), "{body}");
+        assert!(body.contains("\"filters\":[]"), "{body}");
+        assert!(!body.contains("SELECT name"), "{body}");
+        assert!(!body.contains("\"script\":"), "{body}");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_script_report_abort_is_a_bad_request() {
+        let (state, _) = fixture_state().await;
+        let name = create_report_of(&state, "Script Report", "", r#"abort("no stock")"#).await;
+        let error = run_report(&state, &system(), &name, &Value::Null)
+            .await
+            .expect_err("abort fails the report");
+        assert!(error.to_string().contains("no stock"), "{error}");
+        assert_eq!(
+            ferris_api::router::error_response(error).status(),
+            StatusCode::BAD_REQUEST
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_script_report_mutating_query_never_reaches_the_database() {
+        let (state, _) = fixture_state().await;
+        let name = create_report_of(
+            &state,
+            "Script Report",
+            "",
+            r#"query("DELETE FROM report_fixture")"#,
+        )
+        .await;
+        let error = run_report(&state, &system(), &name, &Value::Null)
+            .await
+            .expect_err("the engine refuses a mutation");
+        assert!(error.to_string().contains("read-only"), "{error}");
+        assert_eq!(
+            ferris_api::router::error_response(error).status(),
+            StatusCode::BAD_REQUEST
+        );
+
+        let remaining = state
+            .pool
+            .fetch_all(&Stmt::raw("SELECT name FROM report_fixture"))
+            .await
+            .expect("rows still there");
+        assert_eq!(remaining.len(), 3, "the mutation never ran");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_script_report_exports_the_script_rows() {
+        let (state, _) = fixture_state().await;
+        let name = create_report_of(
+            &state,
+            "Script Report",
+            "",
+            r#"
+            let rows = query(
+                "SELECT name, status FROM report_fixture WHERE status = 'open' ORDER BY name"
+            );
+            #{ columns: ["name", "status"], rows: rows }
+            "#,
+        )
+        .await;
+        let csv = export_report(&state, &system(), &name, &Value::Null, ExportFormat::Csv)
+            .await
+            .expect("CSV export");
+        let text = String::from_utf8(csv).unwrap();
+        assert!(text.starts_with("name,status"), "{text}");
+        assert!(text.contains("a,open"), "{text}");
+        assert!(!text.contains("b,closed"), "{text}");
     }
 }

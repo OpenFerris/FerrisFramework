@@ -1,8 +1,10 @@
 //! Ferris Report - query reports, filters and exports.
 //!
-//! Mirrors Frappe's **Query Report** and **Prepared Report** concepts without a
-//! Python scripting layer: a report is a parameterised SQL query plus column and
-//! filter metadata. Values are always bound, never interpolated.
+//! Mirrors Frappe's **Query Report**, **Script Report** and **Prepared Report**
+//! concepts without a Python layer: a Query Report is a parameterised SQL query
+//! plus column and filter metadata, and a Script Report is a sandboxed Rhai
+//! script whose `query(sql)` runs through the same read-only engine. Values are
+//! always bound, never interpolated.
 //!
 //! ```no_run
 //! use ferris_report::{QueryReport, ReportColumn, ReportFilter, ReportEngine, ExportFormat};
@@ -28,6 +30,8 @@ pub mod export;
 #[cfg(feature = "http")]
 pub mod http;
 pub mod query;
+#[cfg(feature = "http")]
+mod script;
 
 pub use export::{ExportFormat, export_rows};
 #[cfg(feature = "http")]

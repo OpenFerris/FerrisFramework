@@ -179,7 +179,6 @@ fn render_format_applies_page_options_and_returns_a_pdf() {
             right: 8.0,
         }),
         scale: Some(0.9),
-        watermark: Some("DRAFT".to_string()),
         ..Default::default()
     };
     let pdf = test_engine()
@@ -217,7 +216,7 @@ fn html_rejects_a_content_scale_instead_of_ignoring_it() {
 }
 
 #[test]
-fn the_page_prelude_carries_paper_margins_orientation_and_watermark() {
+fn the_page_prelude_carries_paper_margins_and_orientation() {
     let resolved = ResolvedPrint::resolve(
         &test_format("x"),
         &PrintOptions {
@@ -229,7 +228,6 @@ fn the_page_prelude_carries_paper_margins_orientation_and_watermark() {
                 left: 7.0,
                 right: 8.0,
             }),
-            watermark: Some("A\"B".to_string()),
             ..Default::default()
         },
     )
@@ -239,7 +237,6 @@ fn the_page_prelude_carries_paper_margins_orientation_and_watermark() {
     assert!(prelude.contains("flipped: true"), "{prelude}");
     assert!(prelude.contains("top: 5mm"), "{prelude}");
     assert!(prelude.contains("right: 8mm"), "{prelude}");
-    assert!(prelude.contains("A\\\"B"), "{prelude}");
 }
 
 /// The generic layout the API prints when a `DocType` has no `Print Format` must
@@ -411,99 +408,6 @@ fn a_jinja_syntax_error_is_a_validation_error() {
         )
         .expect_err("the template does not parse");
     assert!(err.to_string().contains("failed to render"), "{err}");
-}
-
-#[test]
-fn a_letterhead_renders_a_pdf_and_reaches_the_jinja_context() {
-    let letterhead = crate::Letterhead {
-        name: "ACME".to_string(),
-        header: "ACME S.L.".to_string(),
-        footer: "Confidential".to_string(),
-        logo: None,
-    };
-    let mut format = PrintFormatDef::new(
-        "with letterhead".to_string(),
-        "Doc".to_string(),
-        "#text[Body]".to_string(),
-    );
-    format.letterhead = Some(letterhead.clone());
-    let engine = test_engine();
-
-    let pdf = engine
-        .render_format(&format, &sample_data(), &PrintOptions::default())
-        .expect("the letterhead header/footer compile");
-    assert!(pdf.starts_with(b"%PDF"));
-
-    let mut jinja = PrintFormatDef::new_jinja(
-        "letterhead context".to_string(),
-        "Doc".to_string(),
-        "#text[{{ letterhead.header | typst }}]".to_string(),
-    );
-    jinja.letterhead = Some(letterhead);
-    let source = engine
-        .render_source(&jinja, &sample_data(), &PrintOptions::default())
-        .expect("Jinja renders");
-    assert!(source.contains("ACME S.L."), "{source}");
-}
-
-#[test]
-fn a_letterhead_header_cannot_inject_typst_markup() {
-    let mut format = PrintFormatDef::new(
-        "injection".to_string(),
-        "Doc".to_string(),
-        "#text[Body]".to_string(),
-    );
-    format.letterhead = Some(crate::Letterhead {
-        name: "ACME".to_string(),
-        header: "\" + panic(\"x\") + \"".to_string(),
-        footer: String::new(),
-        logo: None,
-    });
-    let pdf = test_engine()
-        .render_format(&format, &sample_data(), &PrintOptions::default())
-        .expect("the header is a string literal and cannot execute");
-    assert!(pdf.starts_with(b"%PDF"));
-}
-
-/// A 1×1 transparent PNG, enough for Typst to decode a real image.
-const ONE_PIXEL_PNG: &[u8] = &[
-    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
-    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
-    0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
-    0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
-    0x42, 0x60, 0x82,
-];
-
-#[test]
-fn a_letterhead_logo_is_read_from_the_template_root() {
-    let root = template_fixture("letterhead-logo");
-    std::fs::create_dir_all(root.join("letterheads")).expect("logo dir");
-    std::fs::write(root.join("letterheads/logo.png"), ONE_PIXEL_PNG).expect("logo file");
-
-    let engine = PrintEngine::new(PrintConfig {
-        font_dir: None,
-        template_dir: Some(root.to_string_lossy().into_owned()),
-        ..Default::default()
-    })
-    .expect("engine");
-    let mut format = PrintFormatDef::new(
-        "logo".to_string(),
-        "Doc".to_string(),
-        "#text[Body]".to_string(),
-    );
-    format.letterhead = Some(crate::Letterhead {
-        name: "ACME".to_string(),
-        header: "ACME S.L.".to_string(),
-        footer: "Confidential".to_string(),
-        logo: Some("letterheads/logo.png".to_string()),
-    });
-
-    let pdf = engine
-        .render_format(&format, &sample_data(), &PrintOptions::default())
-        .expect("the letterhead logo and text compile");
-    assert!(pdf.starts_with(b"%PDF"));
-
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]

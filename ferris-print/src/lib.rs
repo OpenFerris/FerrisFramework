@@ -27,9 +27,9 @@ pub mod templates;
 pub mod workspaces;
 
 pub use engine::{
-    FormatEngine, Letterhead, Margins, Orientation, PaperSize, PrintConfig, PrintEngine,
-    PrintFormat, PrintFormatDef, PrintOptions, PrintSettings, TemplateLimits,
+    FormatEngine, Margins, Orientation, PaperSize, PrintConfig, PrintEngine, PrintFormat,
+    PrintFormatDef, PrintOptions, PrintSettings, TemplateLimits,
 };
 #[cfg(feature = "http")]
 pub use http::PrintModule;
-pub use templates::{BUILTIN_TEMPLATES, GENERIC_TEMPLATE, PRESETS, TemplatePreset};
+pub use templates::{BUILTIN_TEMPLATES, GENERIC_TEMPLATE};

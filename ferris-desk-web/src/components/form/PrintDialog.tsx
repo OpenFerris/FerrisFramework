@@ -1,6 +1,6 @@
 /**
- * The print center: choose a layout and page setup, preview it, then render
- * the real document through `ferris-print`.
+ * The print dialog: choose a saved format, preview it, then render the real
+ * document through `ferris-print`.
  *
  * The backend owns every decision that matters: the format list comes from
  * `GET /api/print/formats/{doctype}` (stored rows plus the builtin layout),
@@ -18,7 +18,7 @@ import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
 import { t } from "@/app/text";
 import { Button } from "@/components/ui/button";
 import { AppDialog as Dialog } from "@/components/ui/dialog";
-import { Input, Select } from "@/components/ui/input";
+import { Select } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { ariaBool } from "@/lib/aria";
 import {
@@ -27,20 +27,15 @@ import {
   defaultFormatName,
   downloadPrintBlob,
   fetchPrintFormats,
-  fetchPrintLetterheads,
   invalidStoredFormats,
   isBuiltinFormat,
   openPrintBlob,
   previewPrint,
   printFilename,
   renderPrint,
-  sortLetterheads,
   usableStoredFormats,
   type PrintFormatSummary,
-  type PrintLetterhead,
-  type PrintOrientation,
   type PrintOutput,
-  type PrintPaperSize,
   type PrintSelection,
 } from "@/lib/print";
 import type { JsonValue } from "@/types/bridge";
@@ -63,10 +58,6 @@ interface PreviewKey {
   name: string;
   format: string;
   output: PrintOutput;
-  paper: PrintPaperSize;
-  orientation: PrintOrientation;
-  watermark: string;
-  letterhead: string;
   tick: number;
 }
 
@@ -76,7 +67,6 @@ function messageOf(failure: unknown): string {
 
 export function PrintDialog(props: PrintDialogProps) {
   const [formats, setFormats] = createSignal<PrintFormatSummary[]>([]);
-  const [letterheads, setLetterheads] = createSignal<PrintLetterhead[]>([]);
   const [loading, setLoading] = createSignal(false);
   const [loadError, setLoadError] = createSignal<string | null>(null);
   const [ready, setReady] = createSignal(false);
@@ -84,10 +74,6 @@ export function PrintDialog(props: PrintDialogProps) {
 
   const [formatName, setFormatName] = createSignal("");
   const [output, setOutput] = createSignal<PrintOutput>("pdf");
-  const [paperSize, setPaperSize] = createSignal<PrintPaperSize>("");
-  const [orientation, setOrientation] = createSignal<PrintOrientation>("");
-  const [watermark, setWatermark] = createSignal("");
-  const [letterhead, setLetterhead] = createSignal("");
 
   const [previewUrl, setPreviewUrl] = createSignal<string | null>(null);
   const [previewLoading, setPreviewLoading] = createSignal(false);
@@ -123,10 +109,6 @@ export function PrintDialog(props: PrintDialogProps) {
   const selection = (): PrintSelection => ({
     format: output(),
     printFormat: formatName(),
-    paperSize: paperSize(),
-    orientation: orientation(),
-    watermark: watermark(),
-    letterhead: letterhead(),
   });
 
   const canRender = (): boolean =>
@@ -147,7 +129,6 @@ export function PrintDialog(props: PrintDialogProps) {
     setLoadError(null);
     setReady(false);
     setFormats([]);
-    setLetterheads([]);
     setFormatName(BUILTIN_PRINT_FORMAT);
     setPreviewError(null);
     setPreviewLoading(false);
@@ -156,15 +137,11 @@ export function PrintDialog(props: PrintDialogProps) {
     revokePreview();
 
     try {
-      const [list, heads] = await Promise.all([
-        fetchPrintFormats(doctype),
-        fetchPrintLetterheads(),
-      ]);
+      const list = await fetchPrintFormats(doctype);
       if (seq !== loadSeq) {
         return;
       }
       setFormats(list);
-      setLetterheads(sortLetterheads(heads));
       setFormatName(defaultFormatName(list));
       setReady(true);
     } catch (failure) {
@@ -174,7 +151,6 @@ export function PrintDialog(props: PrintDialogProps) {
       // The builtin layout is part of the endpoint's contract, so a failed
       // list still leaves a usable print path instead of a dead dialog.
       setFormats([]);
-      setLetterheads([]);
       setFormatName(BUILTIN_PRINT_FORMAT);
       setLoadError(messageOf(failure));
       setReady(true);
@@ -194,7 +170,6 @@ export function PrintDialog(props: PrintDialogProps) {
         setLoading(false);
         setReady(false);
         setFormats([]);
-        setLetterheads([]);
         setFormatName("");
         setLoadError(null);
         setPreviewLoading(false);
@@ -206,14 +181,9 @@ export function PrintDialog(props: PrintDialogProps) {
       }
 
       setOutput("pdf");
-      setPaperSize("");
-      setOrientation("");
-      setWatermark("");
-      setLetterhead("");
       setActionError(null);
       if (doctype.trim() === "") {
         setFormats([]);
-        setLetterheads([]);
         setFormatName(BUILTIN_PRINT_FORMAT);
         setReady(true);
         return;
@@ -229,14 +199,7 @@ export function PrintDialog(props: PrintDialogProps) {
     try {
       const blob = await previewPrint(
         key.doctype,
-        {
-          format: key.output,
-          printFormat: key.format,
-          paperSize: key.paper,
-          orientation: key.orientation,
-          watermark: key.watermark,
-          letterhead: key.letterhead,
-        },
+        { format: key.output, printFormat: key.format },
         previewData(props.doc),
       );
       if (seq !== previewSeq) {
@@ -261,9 +224,7 @@ export function PrintDialog(props: PrintDialogProps) {
   };
 
   // Every option change re-renders the preview. The server is the only
-  // renderer, and the dialog never compiles a format in the browser. The
-  // watermark is free text, so changes are debounced instead of posting one
-  // render per keystroke.
+  // renderer, and the dialog never compiles a format in the browser.
   createEffect(
     () => ({
       open: props.open,
@@ -272,10 +233,6 @@ export function PrintDialog(props: PrintDialogProps) {
       name: props.name,
       format: formatName(),
       output: output(),
-      paper: paperSize(),
-      orientation: orientation(),
-      watermark: watermark(),
-      letterhead: letterhead(),
       tick: previewTick(),
     }),
     (key) => {
@@ -440,88 +397,15 @@ export function PrintDialog(props: PrintDialogProps) {
             )}
           </Show>
 
-          <div class="grid grid-cols-2 gap-3">
-            <label class="flex flex-col gap-1.5 text-sm">
-              <span class="font-medium">{t("components.print.dialog.output")}</span>
-              <Select
-                value={output()}
-                onChange={(event) => setOutput(event.currentTarget.value as PrintOutput)}
-              >
-                <option value="pdf">{t("components.print.dialog.output_pdf")}</option>
-                <option value="html">{t("components.print.dialog.output_html")}</option>
-              </Select>
-            </label>
-
-            <label class="flex flex-col gap-1.5 text-sm">
-              <span class="font-medium">{t("components.print.dialog.paper_size")}</span>
-              <Select
-                value={paperSize()}
-                onChange={(event) =>
-                  setPaperSize(event.currentTarget.value as PrintPaperSize)
-                }
-              >
-                <option value="">{t("components.print.dialog.paper_default")}</option>
-                <option value="a3">{t("components.print.dialog.paper_a3")}</option>
-                <option value="a4">{t("components.print.dialog.paper_a4")}</option>
-                <option value="a5">{t("components.print.dialog.paper_a5")}</option>
-                <option value="letter">{t("components.print.dialog.paper_letter")}</option>
-                <option value="legal">{t("components.print.dialog.paper_legal")}</option>
-                <option value="tabloid">{t("components.print.dialog.paper_tabloid")}</option>
-              </Select>
-            </label>
-          </div>
-
-          <div class="grid grid-cols-2 gap-3">
-            <label class="flex flex-col gap-1.5 text-sm">
-              <span class="font-medium">{t("components.print.dialog.orientation")}</span>
-              <Select
-                value={orientation()}
-                onChange={(event) =>
-                  setOrientation(event.currentTarget.value as PrintOrientation)
-                }
-              >
-                <option value="">{t("components.print.dialog.orientation_default")}</option>
-                <option value="portrait">
-                  {t("components.print.dialog.orientation_portrait")}
-                </option>
-                <option value="landscape">
-                  {t("components.print.dialog.orientation_landscape")}
-                </option>
-              </Select>
-            </label>
-
-            <label class="flex flex-col gap-1.5 text-sm">
-              <span class="font-medium">{t("components.print.dialog.letterhead")}</span>
-              <Select
-                value={letterhead()}
-                onChange={(event) => setLetterhead(event.currentTarget.value)}
-              >
-                <option value="">
-                  {t("components.print.dialog.letterhead_default")}
-                </option>
-                <For each={letterheads()}>
-                  {(head) => (
-                    <option value={head.name}>
-                      {head.isDefault
-                        ? t("components.print.dialog.letterhead_default_named", [
-                            ["name", head.label],
-                          ])
-                        : head.label}
-                    </option>
-                  )}
-                </For>
-              </Select>
-            </label>
-          </div>
-
           <label class="flex flex-col gap-1.5 text-sm">
-            <span class="font-medium">{t("components.print.dialog.watermark")}</span>
-            <Input
-              value={watermark()}
-              autocomplete="off"
-              placeholder={t("components.print.dialog.watermark_placeholder")}
-              onInput={(event) => setWatermark(event.currentTarget.value)}
-            />
+            <span class="font-medium">{t("components.print.dialog.output")}</span>
+            <Select
+              value={output()}
+              onChange={(event) => setOutput(event.currentTarget.value as PrintOutput)}
+            >
+              <option value="pdf">{t("components.print.dialog.output_pdf")}</option>
+              <option value="html">{t("components.print.dialog.output_html")}</option>
+            </Select>
           </label>
         </div>
 

@@ -307,10 +307,16 @@ mod tests {
     async fn test_state() -> AppState {
         let pool = ferris_db::memory_db().await.expect("in-memory db");
         let session = SessionHandlers::without_store(SessionConfig::default(), pool.clone());
+        let api = ApiState::new(pool.clone());
+        let scripts = Arc::new(super::super::scripts::ScriptCatalog::new(
+            pool,
+            api.methods.clone(),
+        ));
         AppState {
             #[cfg(feature = "web")]
             desk: None,
-            api: ApiState::new(pool),
+            api,
+            scripts,
             auth: AuthState::new(SessionConfig::default()),
             oauth: OAuthState::new(OAuthManager::default(), session.clone()),
             session,

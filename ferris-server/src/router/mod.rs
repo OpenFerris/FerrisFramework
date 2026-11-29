@@ -35,6 +35,7 @@ mod plugin_stream;
 mod plugins;
 #[cfg(feature = "realtime")]
 mod realtime;
+mod scripts;
 mod security;
 mod state;
 #[cfg(feature = "api")]

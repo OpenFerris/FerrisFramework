@@ -1,18 +1,16 @@
 /**
- * Print helpers: the format list, the letterheads, the style presets, the
- * render and the preview.
+ * Print helpers: the format list, the render and the preview.
  *
- * `ferris-print` exposes five routes (`ferris-print/src/http/mod.rs`):
+ * `ferris-print` exposes the routes the dialog needs
+ * (`ferris-print/src/http/mod.rs`):
  *
  * - `GET  /api/print/formats/{doctype}` lists the stored `Print Format` rows
  *   plus the builtin layout;
- * - `GET  /api/print/letterheads` lists the enabled `Letterhead` rows;
- * - `GET  /api/print/presets` lists the builtin layouts as style presets;
  * - `POST /api/print/{doctype}/{name}` renders one document;
- * - `POST /api/print/preview/{doctype}` renders a stored or inline format
- *   against sample data.
+ * - `POST /api/print/preview/{doctype}` renders a stored format against
+ *   sample data.
  *
- * The first three are JSON, the last two answer binary bodies, so they share
+ * The first is JSON and the last two answer binary bodies, so they share
  * `effects.ts` (`apiGet`/`rawRequest`) instead of opening a second transport.
  * The pure parsers and option mappers live here so the dialog stays a view and
  * the rules can be pinned by `print.test.ts`.
@@ -20,26 +18,14 @@
 
 import type { JsonValue } from "@/types/bridge";
 
-import { apiGet, apiRequest, errorText, rawRequest } from "./effects";
+import { apiGet, errorText, rawRequest } from "./effects";
 import { responseMessage } from "./files";
 
 /** The name the server gives the generic layout when a DocType has no format. */
 export const BUILTIN_PRINT_FORMAT = "builtin";
 
-/** The DocType the builder reads and writes. */
-export const PRINT_FORMAT_DOCTYPE = "Print Format";
-
-/** The DocType that owns the header, footer and logo. */
-export const LETTERHEAD_DOCTYPE = "Letterhead";
-
 /** The output formats the dialog offers. The server also accepts svg/png. */
 export type PrintOutput = "pdf" | "html";
-
-/** `""` leaves the format's own paper size in charge. */
-export type PrintPaperSize = "" | "a3" | "a4" | "a5" | "letter" | "legal" | "tabloid";
-
-/** `""` leaves the format's own orientation in charge. */
-export type PrintOrientation = "" | "portrait" | "landscape";
 
 /** One entry of `GET /api/print/formats/{doctype}`. */
 export interface PrintFormatSummary {
@@ -52,46 +38,14 @@ export interface PrintFormatSummary {
   enabled: boolean;
   valid: boolean;
   description: string;
-  /** The `Letterhead` the row links, still to be resolved by the server. */
-  letterhead: string;
-  /** The row's default watermark, which the request may override. */
-  watermark: string;
   /** Why the server rejected a stored row, when it did. */
   error: string | null;
-}
-
-/** One entry of `GET /api/print/letterheads`. */
-export interface PrintLetterhead {
-  /** The stored document name, sent back as `letterhead`. */
-  name: string;
-  /** The human label (`letterhead_name`), falling back to `name`. */
-  label: string;
-  /** Image path relative to the print template root. */
-  logo: string;
-  /** Whether the server uses it when nothing else names one. */
-  isDefault: boolean;
-}
-
-/** One entry of `GET /api/print/presets`. */
-export interface PrintPreset {
-  id: string;
-  name: string;
-  description: string;
-  engine: string;
-  /** Typst source copied into the format when the preset is chosen. */
-  source: string;
 }
 
 /** What the dialog sends to the render and preview routes. */
 export interface PrintSelection {
   format: PrintOutput;
   printFormat: string;
-  paperSize: PrintPaperSize;
-  orientation: PrintOrientation;
-  /** `""` leaves the format's own watermark in charge. */
-  watermark?: string;
-  /** `""` leaves the format's letterhead (or the install default) in charge. */
-  letterhead?: string;
 }
 
 const OUTPUTS: readonly PrintOutput[] = ["pdf", "html"];
@@ -141,8 +95,6 @@ export function parsePrintFormats(body: unknown): PrintFormatSummary[] {
       enabled: bool(entry.enabled, true),
       valid: bool(entry.valid, true),
       description: text(entry.description),
-      letterhead: text(entry.letterhead),
-      watermark: text(entry.watermark),
       error: error === "" ? null : error,
     });
   }
@@ -159,78 +111,8 @@ export function builtinPrintFormat(): PrintFormatSummary {
     enabled: true,
     valid: true,
     description: "",
-    letterhead: "",
-    watermark: "",
     error: null,
   };
-}
-
-/**
- * Project the letterhead list, dropping entries that cannot name a row.
- *
- * A letterhead is optional chrome: a malformed body yields an empty list and
- * the dialog simply offers the server-side default.
- */
-export function parsePrintLetterheads(body: unknown): PrintLetterhead[] {
-  if (!Array.isArray(body)) {
-    return [];
-  }
-  const out: PrintLetterhead[] = [];
-  for (const raw of body) {
-    const entry = record(raw);
-    if (entry === null) {
-      continue;
-    }
-    const name = text(entry.name);
-    if (name === "") {
-      continue;
-    }
-    out.push({
-      name,
-      label: text(entry.letterhead_name) || name,
-      logo: text(entry.logo),
-      isDefault: bool(entry.default, false),
-    });
-  }
-  return out;
-}
-
-/** The letterheads in selector order: the install default first, then by label. */
-export function sortLetterheads(
-  letterheads: readonly PrintLetterhead[],
-): PrintLetterhead[] {
-  return [...letterheads].sort((left, right) => {
-    if (left.isDefault !== right.isDefault) {
-      return left.isDefault ? -1 : 1;
-    }
-    return left.label.localeCompare(right.label);
-  });
-}
-
-/** Project the style presets, keeping only entries with a source. */export function parsePrintPresets(body: unknown): PrintPreset[] {
-  if (!Array.isArray(body)) {
-    return [];
-  }
-  const out: PrintPreset[] = [];
-  for (const raw of body) {
-    const entry = record(raw);
-    if (entry === null) {
-      continue;
-    }
-    const id = text(entry.id);
-    const source = typeof entry.source === "string" ? entry.source : "";
-    if (id === "" || source.trim() === "") {
-      continue;
-    }
-    out.push({
-      id,
-      name: text(entry.name) || id,
-      description: text(entry.description),
-      engine: text(entry.engine) || "typst",
-      source,
-    });
-  }
-  return out;
 }
 
 export function isBuiltinFormat(entry: PrintFormatSummary): boolean {
@@ -282,20 +164,6 @@ export function buildPrintRequest(selection: PrintSelection): Record<string, unk
   if (formatName !== "") {
     body.print_format = formatName;
   }
-  if (selection.paperSize !== "") {
-    body.paper_size = selection.paperSize;
-  }
-  if (selection.orientation !== "") {
-    body.orientation = selection.orientation;
-  }
-  const watermark = (selection.watermark ?? "").trim();
-  if (watermark !== "") {
-    body.watermark = watermark;
-  }
-  const letterhead = (selection.letterhead ?? "").trim();
-  if (letterhead !== "") {
-    body.letterhead = letterhead;
-  }
   return body;
 }
 
@@ -338,29 +206,6 @@ export async function fetchPrintFormats(doctype: string): Promise<PrintFormatSum
   return parsePrintFormats(outcome.body);
 }
 
-/**
- * `GET /api/print/letterheads`.
- *
- * A letterhead is optional chrome, so a failure answers an empty list: the
- * server still applies its own default and printing keeps working.
- */
-export async function fetchPrintLetterheads(): Promise<PrintLetterhead[]> {
-  const outcome = await apiGet("/api/print/letterheads");
-  if (!outcome.ok || outcome.status < 200 || outcome.status >= 300) {
-    return [];
-  }
-  return parsePrintLetterheads(outcome.body);
-}
-
-/** `GET /api/print/presets`: the builtin styles the builder can copy. */
-export async function fetchPrintPresets(): Promise<PrintPreset[]> {
-  const outcome = await apiGet("/api/print/presets");
-  if (!outcome.ok || outcome.status < 200 || outcome.status >= 300) {
-    return [];
-  }
-  return parsePrintPresets(outcome.body);
-}
-
 async function printBlob(path: string, body: Record<string, unknown>): Promise<Blob> {
   const response = await rawRequest(path, {
     method: "POST",
@@ -396,44 +241,6 @@ export async function previewPrint(
     `/api/print/preview/${encodeURIComponent(doctype)}`,
     buildPreviewRequest(selection, data),
   );
-}
-
-/**
- * The same preview route with a body the Print Format builder assembled.
- *
- * The builder sends an inline `template`/`engine`/`data` pair (or a stored
- * `print_format`); the shape is `PreviewRequest`, so it shares `printBlob` and
- * the one `rawRequest` transport instead of opening a second renderer.
- */
-export async function previewPrintInline(
-  doctype: string,
-  body: Record<string, JsonValue>,
-): Promise<Blob> {
-  return printBlob(
-    `/api/print/preview/${encodeURIComponent(doctype)}`,
-    body,
-  );
-}
-
-/**
- * `PUT /api/resource/Print Format/{name}`: the builder's only write path.
- *
- * The answer is the stored document (`DocStore::update`). A refusal is thrown
- * with the server's own text, so the dialog can show it verbatim.
- */
-export async function savePrintFormatDocument(
-  name: string,
-  payload: Record<string, JsonValue>,
-): Promise<JsonValue> {
-  const outcome = await apiRequest({
-    method: "PUT",
-    path: `/api/resource/${encodeURIComponent(PRINT_FORMAT_DOCTYPE)}/${encodeURIComponent(name)}`,
-    body: payload,
-  });
-  if (!outcome.ok || outcome.status < 200 || outcome.status >= 300) {
-    throw new Error(errorText(outcome, "Could not save the print format"));
-  }
-  return outcome.body as JsonValue;
 }
 
 /** Blob helpers used by the dialog's Print/Download actions. */

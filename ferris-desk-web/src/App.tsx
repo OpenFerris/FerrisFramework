@@ -59,7 +59,6 @@ const GanttPage = lazy(() => import("@/pages/GanttPage"));
 const KanbanPage = lazy(() => import("@/pages/KanbanPage"));
 const ListPage = lazy(() => import("@/pages/ListPage"));
 const PluginPage = lazy(() => import("@/pages/PluginPage"));
-const PortalPage = lazy(() => import("@/pages/PortalPage"));
 const ReportPage = lazy(() => import("@/pages/ReportPage"));
 const SettingsPage = lazy(() => import("@/pages/SettingsPage"));
 const TreePage = lazy(() => import("@/pages/TreePage"));
@@ -125,22 +124,6 @@ function DeskRedirect() {
   return null;
 }
 
-/**
- * `/desk/email/inbox` is the documented inbox entry point.
- *
- * The generic list/form already renders `Inbound Email` — filters, columns,
- * status and the document form — so the dedicated route is a stable alias that
- * opens that list instead of a second, divergent table. The Reply action lives
- * in the form's own top bar.
- */
-function InboxRedirect() {
-  const navigate = useNavigate();
-  onSettled(() => {
-    void navigate(`/desk/email/${encodeURIComponent("Inbound Email")}`, { replace: true });
-  });
-  return null;
-}
-
 function DocRoute() {
   const params = useParams();
   const segment = createMemo(() => resolveDocSegment(params.name));
@@ -184,9 +167,7 @@ const Router = createRouter({
     { path: "/desk/verify-email", component: VerifyEmailPage },
     { path: "/", component: DeskRedirect },
     { path: "/desk", component: DesktopPage },
-    { path: "/desk/email/inbox", component: InboxRedirect },
     { path: "/desk/console", component: ConsolePage },
-    { path: "/desk/portal/:form", component: PortalPage },
     { path: "/desk/:module/:doctype", component: ListPage },
     { path: "/desk/:module/:doctype/new", component: FormPage },
     { path: "/desk/:module/:doctype/:name", component: DocRoute },

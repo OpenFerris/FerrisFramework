@@ -27,7 +27,6 @@ use crate::{
     http::{
         formats::{PRINT_SETTINGS, load_format},
         host::PrintHost,
-        letterheads,
         request::{PrintOutput, PrintRequest, to_value},
     },
 };
@@ -128,10 +127,7 @@ pub async fn render_document(
     let mut options = request.options()?;
     let output_format = options.format;
     let settings = load_print_settings(host).await?;
-    let mut format = load_format(host, doctype, request.print_format.as_deref(), settings).await?;
-    // A request-level letterhead is an explicit choice and overrides the row's
-    // link, Print Settings and the default.
-    letterheads::apply_override(host, &mut format, request.letterhead.as_deref()).await?;
+    let format = load_format(host, doctype, request.print_format.as_deref(), settings).await?;
 
     let meta = ferris_api::store::effective_meta(&host.api.pool, doctype).await?;
     let mut ctx = EngineContext::new(doctype.to_string(), "");

@@ -75,16 +75,6 @@ pub fn print_format_meta() -> DoctypeMeta {
                 .description("Relative folder under FERRIS_PRINT_TEMPLATE_DIR for Jinja includes/extends and Typst files."),
         )
         .field(
-            FieldMeta::link("letterhead", "Letterhead")
-                .label("Letterhead")
-                .description("Header, footer and logo painted around the page. Empty uses Print Settings or the default Letterhead."),
-        )
-        .field(
-            FieldMeta::data("watermark")
-                .label("Watermark")
-                .description("Default watermark of this layout; a print request may override it."),
-        )
-        .field(
             FieldMeta::json("parameters")
                 .label("Parameters")
                 .default_value("{}"),
@@ -151,69 +141,13 @@ pub fn print_settings_meta() -> DoctypeMeta {
                 .default_value("Portrait"),
         )
         .field(FieldMeta::float("scale").label("Scale").default_value("1"))
-        .field(
-            FieldMeta::link("letterhead", "Letterhead")
-                .label("Letterhead")
-                .description("Letterhead used by every format that does not name its own."),
-        )
         .permission(system_manager_single())
-}
-
-/// The header, footer and logo painted around a printed page.
-#[must_use]
-pub fn letterhead_meta() -> DoctypeMeta {
-    DoctypeMeta::new("Letterhead", MODULE)
-        .description("A header, footer and logo painted around a printed document.")
-        .title_field("letterhead_name")
-        .naming_type(NamingType::Field)
-        .naming_field("letterhead_name")
-        .sort("modified", "desc")
-        .allow_delete()
-        .field(FieldMeta::section_break("section_details").label("Details"))
-        .field(
-            FieldMeta::data("letterhead_name")
-                .label("Letterhead Name")
-                .required()
-                .in_list_view(),
-        )
-        .field(
-            FieldMeta::data("header")
-                .label("Header")
-                .description("Plain text printed at the top of every page."),
-        )
-        .field(
-            FieldMeta::data("footer")
-                .label("Footer")
-                .description("Plain text printed at the bottom of every page."),
-        )
-        .field(
-            FieldMeta::data("logo")
-                .label("Logo")
-                .description("Image path relative to FERRIS_PRINT_TEMPLATE_DIR, e.g. letterheads/logo.png. Absolute paths and `..` are refused."),
-        )
-        .field(
-            FieldMeta::check("default")
-                .label("Default")
-                .description("Used when neither the format nor Print Settings names a letterhead.")
-                .in_list_view(),
-        )
-        .field(
-            FieldMeta::check("enabled")
-                .label("Enabled")
-                .default_value("1")
-                .in_list_view(),
-        )
-        .permission(system_manager())
 }
 
 /// Every DocType this crate declares, in registration order.
 #[must_use]
 pub fn doctype_metas() -> Vec<DoctypeMeta> {
-    vec![
-        print_format_meta(),
-        print_settings_meta(),
-        letterhead_meta(),
-    ]
+    vec![print_format_meta(), print_settings_meta()]
 }
 
 /// Register this crate's DocTypes in the global schema registry.
@@ -282,51 +216,16 @@ mod tests {
         register_doctypes();
         assert!(get_doctype("Print Format").is_some());
         assert!(get_doctype("Print Settings").is_some());
-        assert!(get_doctype("Letterhead").is_some());
     }
 
     #[test]
-    fn letterhead_owns_its_header_footer_and_logo() {
-        let meta = letterhead_meta();
-        assert_eq!(meta.module, MODULE);
-        assert_eq!(meta.title_field.as_deref(), Some("letterhead_name"));
-        let fields: Vec<&str> = meta
+    fn print_settings_keeps_only_the_page_geometry() {
+        let settings = print_settings_meta();
+        let fields: Vec<&str> = settings
             .fields
             .iter()
             .map(|field| field.fieldname.as_str())
             .collect();
-        for expected in [
-            "letterhead_name",
-            "header",
-            "footer",
-            "logo",
-            "default",
-            "enabled",
-        ] {
-            assert!(
-                fields.contains(&expected),
-                "missing `{expected}`: {fields:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_format_can_pick_a_letterhead_and_a_default_watermark() {
-        let fields: Vec<String> = print_format_meta()
-            .fields
-            .iter()
-            .map(|field| field.fieldname.clone())
-            .collect();
-        for expected in ["letterhead", "watermark"] {
-            assert!(fields.iter().any(|field| field == expected), "{expected}");
-        }
-        let settings = print_settings_meta();
-        assert!(
-            settings
-                .fields
-                .iter()
-                .any(|field| field.fieldname == "letterhead" && field.fieldtype == "Link"),
-            "Print Settings offers the install-wide letterhead"
-        );
+        assert_eq!(fields, vec!["paper_size", "orientation", "scale"]);
     }
 }

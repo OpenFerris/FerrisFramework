@@ -57,13 +57,14 @@ La deuda de tamaño del Desk está en [refactor-backlog.md](refactor-backlog.md)
 | Report View básico con filtros, totales, CSV y print | Implementado | `/desk/:module/:doctype/report` |
 | Report Builder (List Report guardable) | Implementado | definición versionada en `Report.query`; columnas, filtros, orden, límite, CSV y borrado |
 | Query Report (SQL guardado) | Implementado | `ferris-report` valida el SQL como una sola sentencia de solo lectura y lo ejecuta con permisos, tope de filas y deadline; el Desk lee la definición por `GET /api/report/{name}`, pinta los `:placeholders` declarados y ejecuta por `/api/report/{name}/run` sin ver el SQL. CSV por `/api/report/{name}/export`. |
-| Script Report / Custom Report (Python) | No | Ferris es Rust; el panel los lista pero los declara no ejecutables. Requeriría un runner de scripts seguro. |
+| Script Report (Rhai) | Implementado | `ferris-script` ejecuta el `script` del `Report` en un sandbox Rhai (sin imports, `eval` ni sistema; límites de operaciones, pila, tamaño y 2 s) en `spawn_blocking`. `query(sql)` pasa por `ReportEngine` con el `ref_doctype` del informe, así que sigue siendo una sola sentencia de solo lectura con tope de filas, deadline y permiso `Report`. `GET /api/report/{name}` no publica ni el SQL ni el script y declara `filters: []`. La exportación reutiliza `export_rows`. |
+| Custom Report | No | el panel lo lista y lo declara no ejecutable; no hay un runner de JavaScript/Python. |
 | Dashboard con widgets y edición de layout | Implementado | dashboards de app, host widgets y grid |
 | Dashboard Chart / Number Card / Quick List como catálogo | Parcial | DocTypes y widgets host; los workspace blocks pintan chart, number card y quick list con datos reales cuando la fila existe. Falta builder visual y series/group-by: el chart muestra un agregado, no una serie. |
 | Print Center (formato, salida, papel, preview) | Implementado | diálogo del formulario sobre `/api/print/formats`, `/api/print/preview` y `/api/print/{doctype}/{name}` |
-| Print Format Builder / editor visual | Implementado | diálogo del formulario de `Print Format` con preview inline del servidor, selector de membrete/estilo, watermark y guardado por `PUT /api/resource/Print Format/{name}` |
-| Impresión HTML/PDF, paper, orientación, watermark | Implementado | `ferris-print` |
-| Letterhead y print styles | Parcial | DocType `Letterhead` (cabecera, pie, logo, `default`, `enabled`) aplicado por `Print Format`/`Print Settings`; `GET /api/print/presets` publica las plantillas integradas y el watermark viaja por el diálogo. Cabecera y pie son texto escapado: falta un letterhead HTML/CSS rico. |
+| Print Format Builder / editor visual | No | sin constructor: el `Print Format` se edita en el formulario genérico (engine, plantilla, parámetros, papel y orientación) |
+| Impresión HTML/PDF, papel y orientación | Implementado | `ferris-print`: engine Jinja/Typst, formatos guardados, preview simple y descarga |
+| Letterhead, watermark y print styles | No | retirados del motor y de la API: sin DocType `Letterhead`, sin cabecera/pie/logo, sin watermark ni presets |
 
 ## Datos y colaboración
 
@@ -98,8 +99,8 @@ La deuda de tamaño del Desk está en [refactor-backlog.md](refactor-backlog.md)
 | Constructor de DocTypes, campos, módulos, borrado seguro | Implementado | Ajustes → DocTypes |
 | Customize Form, Custom Field, Property Setter | Implementado | layout editor + APIs |
 | Workspace / Sidebar editor compartido | Implementado | el `Workspace` DocType es la fuente: su lista/form genéricos editan label, module, links, shortcuts y bloques, y `PUT /api/workspace/{name}` regenera `content` para todos los usuarios admitidos. Ajustes → Workspaces es la lista de gestión, no un segundo editor (ADR 0009/0011). |
-| Client Script | No | el DocType se puede crear/editar como dato, pero no se ejecuta: la CSP prohíbe `unsafe-eval` y `/api/method` es un registro de handlers Rust. Declarado no ejecutable en el Desk. |
-| Server Script | No | igual que Client Script; no hay intérprete Python/JS ni sandbox de scripts en el servidor. |
+| Client Script | Parcial | el DocType se crea/edita como dato y `GET /api/scripts/client/{doctype}` (autenticado) devuelve los `name`/`script` enabled para ese DocType. El servidor no los ejecuta; la carga en el Desk va en otra tanda y la CSP sigue sin `unsafe-eval`. |
+| Server Script | Implementado | Rhai en `ferris-script`: las filas `DocType Event` corren en los hooks Before/After Insert/Save/Submit/Cancel/Delete y las `API` se declaran como `/api/method/script.<script_name>` (owner `server-script:<name>`). El catálogo se lee como sistema y se recarga al guardar/borrar una fila; solo `System Manager` puede crearlo. Sin DB, red, ficheros ni runtime para el script. |
 | System Console | Parcial | `GET /api/console/methods` y `POST /api/console/query` (solo `System Manager`/`Administrator`, solo lectura): una sentencia `SELECT`/`WITH` por el runner de `ferris-report`, 100 KiB, 10 000 filas, 15 s y 10 consultas/minuto por usuario. Pantalla `/desk/console` (editor SQL, límite, resultados dinámicos, catálogo de métodos con insertar/copiar y `Ctrl`/`Cmd`+Enter) enlazada desde Ajustes. No ejecuta JavaScript/Python, no guarda historial y no exporta (ADR 0012). |
 | Settings generales, tema, idioma, notificaciones | Implementado | Ajustes |
 | Sistema de logs / errores / health | Implementado | `/health`, Error Log, logs de cliente |
@@ -118,9 +119,7 @@ Solo queda lo que el producto no ejecuta hoy:
    público y carpetas IMAP.
 4. **Portal y CMS**: subida de adjuntos, formularios multi-paso, editor visual
    de páginas y blog persistente (`Blog Post`).
-5. **Impresión**: letterhead HTML/CSS y estilos, más allá de cabecera/pie en
-   texto.
-6. **Workspace charts**: series/group-by si se busca paridad con Dashboard
+5. **Workspace charts**: series/group-by si se busca paridad con Dashboard
    Chart; hoy cada bloque pinta un agregado real, no una serie inventada.
 
 La regla es la misma en todos: el servidor es el único que valida y escribe;

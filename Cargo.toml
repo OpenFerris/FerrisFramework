@@ -18,6 +18,9 @@ members = [
     "ferris-email",
     "ferris-print",
     "ferris-report",
+    # Rhai sandbox shared by Server Script and Script Report. It is not a
+    # default member: the engine only compiles where a host runs scripts.
+    "ferris-script",
     "ferris-integrations",
     "ferris-wasm",
     "ferris-server",
@@ -121,6 +124,12 @@ serde_json = "1.0"
 # in FerrisCore and cannot derive this crate's types.
 ts-rs = { version = "12.0", features = ["serde-json-impl"] }
 sha2 = "0.10"
+
+# User-editable scripts. Rhai is an embedded, pure-Rust interpreter: scripts
+# are rows, never compiled native code. `sync` makes the engine `Send + Sync`
+# (the server runs one per request/event), and `serde` bridges script values
+# to `ferris_core::Value`. The engine is sandboxed in `ferris-script`.
+rhai = { version = "1.27", features = ["sync", "serde"] }
 
 # User-editable print formats. MiniJinja is a runtime, Jinja2-compatible
 # template engine in pure Rust: templates are rows, not compiled code, so a

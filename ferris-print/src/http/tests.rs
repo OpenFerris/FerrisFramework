@@ -70,10 +70,6 @@ async fn create_format(state: &ApiState, body: serde_json::Value) -> String {
     create_row(state, formats::PRINT_FORMAT, body).await
 }
 
-async fn create_letterhead(state: &ApiState, body: serde_json::Value) -> String {
-    create_row(state, letterheads::LETTERHEAD, body).await
-}
-
 async fn create_row(state: &ApiState, doctype: &str, body: serde_json::Value) -> String {
     let meta = ferris_api::store::effective_meta(&state.pool, doctype)
         .await
@@ -292,233 +288,6 @@ async fn preview_uses_the_stored_sample_data() {
 }
 
 #[tokio::test]
-async fn a_letterhead_link_paints_the_page_and_reaches_the_template() {
-    let (state, name) = fixture_state().await;
-    let host = test_host(&state);
-    let letterhead = create_letterhead(
-        &state,
-        json!({
-            "letterhead_name": "ACME",
-            "header": "ACME S.L.",
-            "footer": "Confidential",
-        }),
-    )
-    .await;
-    let format_name = create_format(
-        &state,
-        json!({
-            "format_name": "With letterhead",
-            "doc_type": FIXTURE,
-            "engine": "Jinja",
-            "template": "#text[{{ letterhead.header | typst }}]",
-            "letterhead": letterhead,
-            "enabled": true,
-        }),
-    )
-    .await;
-
-    let format = load_format(&host, FIXTURE, Some(&format_name), PrintSettings::default())
-        .await
-        .expect("the linked letterhead resolves");
-    let applied = format.letterhead.as_ref().expect("letterhead applied");
-    assert_eq!(applied.name, letterhead);
-    assert_eq!(applied.header, "ACME S.L.");
-    assert_eq!(applied.footer, "Confidential");
-
-    // The paged output paints the header/footer as a Typst page configuration.
-    let request = PrintRequest {
-        print_format: Some(format_name.clone()),
-        ..Default::default()
-    };
-    let pdf = render_document(&host, &system(), FIXTURE, &name, &request)
-        .await
-        .expect("the letterhead prelude compiles");
-    assert!(pdf.bytes.starts_with(b"%PDF"));
-
-    // The same row is exposed to Jinja as plain data.
-    let request = PrintRequest {
-        format: Some("html".to_string()),
-        print_format: Some(format_name),
-        ..Default::default()
-    };
-    let html = render_document(&host, &system(), FIXTURE, &name, &request)
-        .await
-        .expect("the Jinja layout renders");
-    let html = String::from_utf8(html.bytes).expect("utf-8");
-    assert!(html.contains("ACME S.L."), "{html}");
-}
-
-#[tokio::test]
-async fn print_settings_and_the_default_letterhead_are_the_fallback() {
-    let (state, _) = fixture_state().await;
-    let host = test_host(&state);
-    let default = create_letterhead(
-        &state,
-        json!({
-            "letterhead_name": "House style",
-            "header": "House header",
-            "default": true,
-        }),
-    )
-    .await;
-    let other = create_letterhead(
-        &state,
-        json!({
-            "letterhead_name": "Other style",
-            "footer": "Other footer",
-        }),
-    )
-    .await;
-
-    let from_default = load_format(&host, FIXTURE, None, PrintSettings::default())
-        .await
-        .expect("the builtin fallback resolves");
-    assert_eq!(
-        from_default
-            .letterhead
-            .as_ref()
-            .map(|letterhead| letterhead.name.as_str()),
-        Some(default.as_str())
-    );
-
-    let settings = PrintSettings {
-        letterhead: Some(other.clone()),
-        ..PrintSettings::default()
-    };
-    let from_settings = load_format(&host, FIXTURE, None, settings)
-        .await
-        .expect("the settings letterhead resolves");
-    assert_eq!(
-        from_settings
-            .letterhead
-            .as_ref()
-            .map(|letterhead| letterhead.name.as_str()),
-        Some(other.as_str())
-    );
-}
-
-#[tokio::test]
-async fn an_unknown_letterhead_is_an_error() {
-    let (state, _) = fixture_state().await;
-    let host = test_host(&state);
-    let format_name = create_format(
-        &state,
-        json!({
-            "format_name": "Broken letterhead",
-            "doc_type": FIXTURE,
-            "engine": "Typst",
-            "template": "#text[x]",
-            "letterhead": "does-not-exist",
-            "enabled": true,
-        }),
-    )
-    .await;
-    let error = load_format(&host, FIXTURE, Some(&format_name), PrintSettings::default())
-        .await
-        .expect_err("an explicit link must resolve");
-    assert!(matches!(&error, Error::Document(_)), "{error}");
-
-    // A request-level choice is strict in the preview too.
-    let request = PreviewRequest {
-        print: PrintRequest {
-            letterhead: Some("nope".to_string()),
-            ..Default::default()
-        },
-        template: Some("#text[x]".to_string()),
-        engine: Some("typst".to_string()),
-        template_dir: None,
-        data: None,
-    };
-    let error = preview_document(&host, &system(), FIXTURE, &request)
-        .await
-        .expect_err("an unknown request letterhead is refused");
-    assert!(matches!(&error, Error::Document(_)), "{error}");
-}
-
-#[tokio::test]
-async fn the_document_and_preview_routes_accept_a_watermark() {
-    let (state, name) = fixture_state().await;
-    let host = test_host(&state);
-    let request = PrintRequest {
-        watermark: Some("DRAFT".to_string()),
-        ..Default::default()
-    };
-    let pdf = render_document(&host, &system(), FIXTURE, &name, &request)
-        .await
-        .expect("the watermark compiles");
-    assert!(pdf.bytes.starts_with(b"%PDF"));
-
-    let request = PreviewRequest {
-        print: PrintRequest {
-            watermark: Some("PREVIEW".to_string()),
-            ..Default::default()
-        },
-        template: Some("#text[hi]".to_string()),
-        engine: Some("typst".to_string()),
-        template_dir: None,
-        data: None,
-    };
-    let preview = preview_document(&host, &system(), FIXTURE, &request)
-        .await
-        .expect("the preview watermark compiles");
-    assert!(preview.bytes.starts_with(b"%PDF"));
-}
-
-#[tokio::test]
-async fn only_enabled_letterheads_are_listed() {
-    let (state, _) = fixture_state().await;
-    let host = test_host(&state);
-    let enabled = create_letterhead(
-        &state,
-        json!({ "letterhead_name": "Enabled style", "header": "Hi" }),
-    )
-    .await;
-    let disabled = create_letterhead(
-        &state,
-        json!({
-            "letterhead_name": "Disabled style",
-            "header": "Hi",
-            "enabled": false,
-        }),
-    )
-    .await;
-    let empty = create_letterhead(&state, json!({ "letterhead_name": "Empty style" })).await;
-
-    let listed = available_letterheads(&host).await.unwrap();
-    let names: Vec<&str> = listed
-        .iter()
-        .filter_map(|entry| entry.get("name").and_then(Value::as_str))
-        .collect();
-    assert!(names.contains(&enabled.as_str()), "{names:?}");
-    assert!(!names.contains(&disabled.as_str()), "{names:?}");
-    assert!(!names.contains(&empty.as_str()), "{names:?}");
-    let entry = listed
-        .iter()
-        .find(|entry| entry.get("name").and_then(Value::as_str) == Some(enabled.as_str()))
-        .expect("the enabled row is listed");
-    assert_eq!(
-        entry.get("letterhead_name").and_then(Value::as_str),
-        Some("Enabled style")
-    );
-}
-
-#[test]
-fn the_preset_catalog_exposes_the_builtin_layouts() {
-    let catalog = presets::catalog();
-    assert_eq!(catalog.len(), crate::PRESETS.len());
-    let invoice = catalog
-        .iter()
-        .find(|entry| entry.get("id").and_then(Value::as_str) == Some("invoice"))
-        .expect("the invoice preset is offered");
-    let source = invoice
-        .get("source")
-        .and_then(Value::as_str)
-        .expect("the preset carries its source");
-    assert!(source.contains("Invoice"), "{source}");
-    assert_eq!(invoice.get("engine").and_then(Value::as_str), Some("typst"));
-}
-
-#[tokio::test]
 async fn preview_requires_the_doctype_print_right() {
     let (state, _) = fixture_state().await;
     let host = test_host(&state);
@@ -635,11 +404,6 @@ async fn the_print_base_methods_render_and_preview_through_the_registry() {
     let html = String::from_utf8(bytes).expect("utf8");
     assert!(html.contains("Method preview"), "{html}");
 
-    let letterhead = create_letterhead(
-        &state,
-        json!({ "letterhead_name": "Method head", "header": "Method header" }),
-    )
-    .await;
     let saved = with_user(
         Some(system()),
         methods.call(
@@ -651,8 +415,6 @@ async fn the_print_base_methods_render_and_preview_through_the_registry() {
                 "template": "#text[{{ doc.title | typst }}]",
                 "parameters": {},
                 "sample_data": { "title": "Saved sample" },
-                "letterhead": letterhead,
-                "watermark": "BORRADOR",
             })),
         ),
     )
@@ -675,12 +437,10 @@ async fn the_print_base_methods_render_and_preview_through_the_registry() {
     )
     .await
     .expect("the saved format loads");
-    assert_eq!(stored.watermark.as_deref(), Some("BORRADOR"));
+    assert_eq!(stored.template, "#text[{{ doc.title | typst }}]");
+    assert_eq!(stored.engine, FormatEngine::Jinja);
     assert_eq!(
-        stored
-            .letterhead
-            .as_ref()
-            .map(|letterhead| letterhead.name.as_str()),
-        Some(letterhead.as_str())
+        stored.sample_data.get("title").and_then(Value::as_str),
+        Some("Saved sample")
     );
 }

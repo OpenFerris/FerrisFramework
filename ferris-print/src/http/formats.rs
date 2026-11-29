@@ -6,7 +6,7 @@ use serde_json::json;
 
 use crate::{
     FormatEngine, Margins, Orientation, PaperSize, PrintFormatDef, PrintSettings,
-    http::{BUILTIN_FORMAT, host::PrintHost, letterheads},
+    http::{BUILTIN_FORMAT, host::PrintHost},
 };
 
 /// The layout `DocType` read to resolve a `Print Format`.
@@ -29,12 +29,6 @@ pub async fn available_formats(host: &PrintHost, doctype: &str) -> Result<Vec<Va
             Ok(format) => {
                 let mut entry = summary(&format, "db", true, None);
                 set_title(&mut entry, doc);
-                // The configured link, not the resolved row: the list is
-                // metadata and does not read one letterhead per format.
-                entry.set(
-                    "letterhead".to_string(),
-                    Value::string(doc_str(doc, "letterhead")),
-                );
                 entry
             }
             Err(error) => {
@@ -54,10 +48,6 @@ pub async fn available_formats(host: &PrintHost, doctype: &str) -> Result<Vec<Va
                     } else {
                         engine
                     }),
-                );
-                entry.set(
-                    "letterhead".to_string(),
-                    Value::string(doc_str(doc, "letterhead")),
                 );
                 entry
             }
@@ -89,7 +79,6 @@ fn summary(format: &PrintFormatDef, source: &str, valid: bool, error: Option<Str
         "valid": valid,
         "description": format.description.clone(),
         "template_dir": format.template_dir.clone(),
-        "watermark": format.watermark.clone(),
         "parameters": serde_json::Value::Object(
             format.parameters.iter().map(|(k, v)| (k.clone(), v.to_json())).collect()
         ),
@@ -121,8 +110,8 @@ pub async fn load_format(
     requested: Option<&str>,
     settings: PrintSettings,
 ) -> Result<PrintFormatDef> {
-    let (mut format, requested_letterhead) = if requested == Some(BUILTIN_FORMAT) {
-        (builtin_format(doctype, &settings), None)
+    let format = if requested == Some(BUILTIN_FORMAT) {
+        builtin_format(doctype, &settings)
     } else {
         let docs = print_format_docs(host, doctype).await?;
         let chosen = match requested {
@@ -130,10 +119,7 @@ pub async fn load_format(
             None => docs.iter().find(|doc| format_is_enabled(doc)),
         };
         match chosen {
-            Some(doc) => (
-                format_from_doc(doc, doctype, &settings)?,
-                optional_str(doc, "letterhead"),
-            ),
+            Some(doc) => format_from_doc(doc, doctype, &settings)?,
             None => match requested {
                 Some(name) => {
                     return Err(Error::Document(DocumentError::NotFound {
@@ -143,18 +129,10 @@ pub async fn load_format(
                 }
                 // No layout configured is the normal state of a fresh DocType,
                 // not an error: print the generic table instead of refusing.
-                None => (builtin_format(doctype, &settings), None),
+                None => builtin_format(doctype, &settings),
             },
         }
     };
-    // The row's own link wins; otherwise Print Settings, otherwise the default
-    // letterhead. An explicitly linked row that is broken is an error.
-    format.letterhead = letterheads::resolve_letterhead(
-        host,
-        requested_letterhead.as_deref(),
-        settings.letterhead.as_deref(),
-    )
-    .await?;
     Ok(format)
 }
 
@@ -233,7 +211,6 @@ fn format_from_doc(doc: &Value, doctype: &str, settings: &PrintSettings) -> Resu
     format.description = doc_str(doc, "description");
     format.engine = engine;
     format.template_dir = optional_str(doc, "template_dir");
-    format.watermark = optional_str(doc, "watermark");
     format.parameters = parameters;
     format.sample_data = sample_data;
     format.paper_size = paper_size;

@@ -237,61 +237,6 @@ impl std::str::FromStr for Orientation {
     }
 }
 
-/// A letterhead: the header, footer and logo printed around a document.
-///
-/// It is pure data, like the rest of this module: the `Letterhead` row and its
-/// resolution belong to the `http` feature, and the renderer only receives what
-/// it must paint. `header`/`footer` are plain text (escaped before they reach
-/// Typst) and `logo` is a path relative to the print template root, so an
-/// administrator can never turn a letterhead into executable markup.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Letterhead {
-    pub name: String,
-    pub header: String,
-    pub footer: String,
-    /// Image path relative to `FERRIS_PRINT_TEMPLATE_DIR`.
-    pub logo: Option<String>,
-}
-
-impl Letterhead {
-    /// Whether the row would paint anything at all.
-    #[must_use]
-    pub fn is_blank(&self) -> bool {
-        self.header.trim().is_empty()
-            && self.footer.trim().is_empty()
-            && self
-                .logo
-                .as_deref()
-                .is_none_or(|logo| logo.trim().is_empty())
-    }
-
-    /// The logo path when it is a safe relative path inside the template root.
-    ///
-    /// Anything absolute, with `..`, a Windows separator or a URL scheme is
-    /// dropped: the Typst world already refuses to read outside its root, and a
-    /// letterhead must fail closed instead of printing an unexpected file.
-    #[must_use]
-    pub fn safe_logo(&self) -> Option<&str> {
-        let raw = self.logo.as_deref()?.trim();
-        if raw.is_empty() || raw.contains("://") || raw.contains('\\') {
-            return None;
-        }
-        let path = std::path::Path::new(raw);
-        if path.is_absolute() {
-            return None;
-        }
-        let escapes = path.components().any(|component| {
-            matches!(
-                component,
-                std::path::Component::ParentDir
-                    | std::path::Component::RootDir
-                    | std::path::Component::Prefix(_)
-            )
-        });
-        (!escapes).then_some(raw)
-    }
-}
-
 /// Install-wide print defaults, read from the `Print Settings` Single.
 ///
 /// A format's own values win; these are what a format (or the builtin fallback)
@@ -301,8 +246,6 @@ pub struct PrintSettings {
     pub paper_size: PaperSize,
     pub orientation: Orientation,
     pub scale: f32,
-    /// The `Letterhead` the install uses when a format does not name one.
-    pub letterhead: Option<String>,
 }
 
 impl Default for PrintSettings {
@@ -311,7 +254,6 @@ impl Default for PrintSettings {
             paper_size: PaperSize::A4,
             orientation: Orientation::Portrait,
             scale: 1.0,
-            letterhead: None,
         }
     }
 }
@@ -345,12 +287,6 @@ impl PrintSettings {
                 settings.scale = scale as f32;
             }
         }
-        settings.letterhead = value
-            .get("letterhead")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|name| !name.is_empty())
-            .map(str::to_string);
         settings
     }
 }
@@ -377,10 +313,6 @@ pub struct PrintFormatDef {
     pub margins: Margins,
     pub orientation: Orientation,
     pub scale: f32,
-    /// Default watermark of the format; the request's value wins.
-    pub watermark: Option<String>,
-    /// The letterhead painted around the page, already resolved by the host.
-    pub letterhead: Option<Letterhead>,
     pub enabled: bool,
 }
 
@@ -400,8 +332,6 @@ impl PrintFormatDef {
             margins: Margins::default(),
             orientation: Orientation::Portrait,
             scale: 1.0,
-            watermark: None,
-            letterhead: None,
             enabled: true,
         }
     }
@@ -437,20 +367,6 @@ impl PrintFormatDef {
         self.sample_data = sample_data;
         self
     }
-
-    #[must_use]
-    pub fn with_watermark(mut self, watermark: impl Into<String>) -> Self {
-        let watermark = watermark.into();
-        let trimmed = watermark.trim();
-        self.watermark = (!trimmed.is_empty()).then(|| trimmed.to_string());
-        self
-    }
-
-    #[must_use]
-    pub fn with_letterhead(mut self, letterhead: Letterhead) -> Self {
-        self.letterhead = (!letterhead.is_blank()).then_some(letterhead);
-        self
-    }
 }
 
 /// Options for a single render. Values that are `None` fall back to the
@@ -462,7 +378,6 @@ pub struct PrintOptions {
     pub margins: Option<Margins>,
     pub orientation: Option<Orientation>,
     pub scale: Option<f32>,
-    pub watermark: Option<String>,
     /// Request-level overrides for the format's `parameters`.
     #[serde(default)]
     pub params: HashMap<String, Value>,
@@ -485,7 +400,6 @@ impl Default for PrintOptions {
             margins: None,
             orientation: None,
             scale: None,
-            watermark: None,
             params: HashMap::new(),
             meta: None,
             user: None,

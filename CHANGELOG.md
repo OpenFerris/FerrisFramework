@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Añadido
 
+- **Server Script y Script Report con Rhai**: nuevo crate `ferris-script`
+  (sandbox sin imports, `eval`, red, ficheros ni runtime; presupuesto de
+  operaciones, pila, tamaños y 2 s). `Server Script` ejecuta sus filas
+  `DocType Event` en los hooks Before/After Insert/Save/Submit/Cancel/Delete y
+  publica las filas `API` como `/api/method/script.<script_name>`; el catálogo
+  se recarga al guardar/borrar una fila. `GET /api/scripts/client/{doctype}`
+  entrega los `Client Script` enabled (solo lectura, el servidor no los
+  ejecuta). `Report` con `report_type = "Script Report"` ejecuta su Rhai y su
+  `query(sql)` pasa por `ReportEngine`, conservando la sentencia única de solo
+  lectura, el tope de filas, el deadline y el permiso `Report`; la definición
+  no publica ni SQL ni script. Los campos `script` de `Server Script` y
+  `Report` declaran `Rhai`.
 - **Workspace pages**: `/workspace/:name` abre la página guardada de un
   `Workspace` con shortcuts, tarjetas de links, charts, number cards, quick
   lists y bloques de HTML saneado. Cada bloque lee su propio documento; si falta
@@ -189,6 +201,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Cambiado
 
+- **`ferris-print` mínimo**: el crate queda en el motor (Jinja/Typst →
+  PDF/SVG/PNG/HTML) y tres endpoints: `GET /api/print/formats/{doctype}`,
+  `POST /api/print/preview/{doctype}` y `POST /api/print/{doctype}/{name}`. Se
+  retiran el DocType `Letterhead` y su enlace en el workspace Printing, los
+  campos `letterhead`/`watermark` de `Print Format` y `Print Settings`, los
+  endpoints `/api/print/letterheads` y `/api/print/presets`, los
+  `PRESETS`/`TemplatePreset` y el render de cabecera, pie, logo y marca de agua.
+  `Print Format` conserva engine, plantilla, parámetros, datos de ejemplo,
+  papel, márgenes, orientación y escala; `Print Settings` solo papel,
+  orientación y escala. Sin migración destructiva: las columnas existentes
+  dejan de leerse. El constructor visual y sus selectores del Desk se retiran
+  en otra tanda.
 - **Cookie de sesión**: `__Host-ferris_session` con `Secure` cuando hay TLS
   configurado **o** `[server] external_url` es `https://`; en caso contrario,
   `ferris_session` sin `Secure` (solo desarrollo). El borrado usa el mismo

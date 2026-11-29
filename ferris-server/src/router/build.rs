@@ -182,6 +182,31 @@ const fn oauth_config_from_doctypes(_pool: &Db) -> Option<ferris_auth::OAuthConf
     None
 }
 
+/// Fill the Server Script catalogue before the router answers.
+///
+/// `build_router` is synchronous. On the multi-threaded server runtime the load
+/// is driven with `block_in_place` so a document event fired immediately after
+/// boot already sees the rows; a current-thread runtime (unit tests) schedules
+/// the same load instead of parking its only worker.
+fn load_script_catalog(catalog: &Arc<super::scripts::ScriptCatalog>) {
+    let catalog = Arc::clone(catalog);
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+            if let Err(error) = tokio::task::block_in_place(|| handle.block_on(catalog.reload())) {
+                warn!(%error, "server script catalogue could not be loaded at boot");
+            }
+        }
+        Ok(handle) => {
+            handle.spawn(async move {
+                if let Err(error) = catalog.reload().await {
+                    warn!(%error, "server script catalogue could not be loaded at boot");
+                }
+            });
+        }
+        Err(_) => warn!("server script catalogue needs a tokio runtime; the boot load was skipped"),
+    }
+}
+
 /// Fuse REST API, realtime socket.io, the public CMS and the Solid Desk SPA
 /// into a single router.
 pub fn build_router(
@@ -318,21 +343,35 @@ pub fn build_router(
         }
     };
 
+    let base_api = ApiState::with_policy_path(pool.clone(), settings.policy_path.clone())
+        // Same `AuthConfig` as the login gate, so the authenticated MFA
+        // self-service routes agree with the login flow's settings.
+        .with_auth_config(&settings.config.auth)
+        // `[features]` decides which framework-owned routes exist at all.
+        .with_features(settings.config.features.clone())
+        // Native modules contribute their documented paths from the same
+        // registry the router is built from.
+        .with_openapi_fragments(modules.openapi_fragments())
+        // Metadata endpoints project registry labels; they translate
+        // against the same catalogue set the Desk shell negotiates.
+        .with_i18n(settings.i18n.clone());
+
+    // Server Script: one shared catalogue backs the document-event hooks and
+    // the `script.<name>` methods. Hooks are installed before the first load so
+    // a document written during boot already sees them; the snapshot starts
+    // empty and the load below fills it.
+    let scripts = Arc::new(super::scripts::ScriptCatalog::new(
+        pool,
+        base_api.methods.clone(),
+    ));
+    super::scripts::install(&scripts);
+    load_script_catalog(&scripts);
+
     let app_state = AppState {
         #[cfg(feature = "web")]
         desk,
-        api: ApiState::with_policy_path(pool.clone(), settings.policy_path.clone())
-            // Same `AuthConfig` as the login gate, so the authenticated MFA
-            // self-service routes agree with the login flow's settings.
-            .with_auth_config(&settings.config.auth)
-            // `[features]` decides which framework-owned routes exist at all.
-            .with_features(settings.config.features.clone())
-            // Native modules contribute their documented paths from the same
-            // registry the router is built from.
-            .with_openapi_fragments(modules.openapi_fragments())
-            // Metadata endpoints project registry labels; they translate
-            // against the same catalogue set the Desk shell negotiates.
-            .with_i18n(settings.i18n.clone()),
+        api: base_api,
+        scripts: Arc::clone(&scripts),
         auth: auth_state.clone(),
         session: session_handlers.clone(),
         oauth: oauth_state,
@@ -493,6 +532,10 @@ pub fn build_router(
         }
         let mut api_router =
             ferris_api::api_router_with_modules(app_state.clone(), modules.modules()).merge(system);
+        // Browser scripts for one DocType. Read-only `GET`, so it needs no CSRF
+        // layer of its own; the session gate and ambient user are applied to the
+        // fused router below. The server never executes a `Client Script`.
+        api_router = api_router.merge(super::scripts::api_routes());
         // The Desk's email surface. The session gate and the ambient user are
         // applied to the fused router below (`require_auth_or_device` and
         // `bind_ambient_user`), but the CSRF layer belongs to the Core API

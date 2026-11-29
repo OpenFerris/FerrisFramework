@@ -21,7 +21,6 @@
  */
 
 import {
-  createSignal,
   createTrackedEffect,
   onCleanup,
 } from "solid-js";
@@ -33,21 +32,13 @@ import {
   type FormBarMenuItem,
   type FormBarState,
 } from "./form-bar";
-import { useSession } from "@/app/session";
-import { t, tOr } from "@/app/text";
+import { t } from "@/app/text";
 import type { DocTypeAction } from "@/lib/form-doctype";
 import { actionLabel } from "@/lib/form-doctype";
 import type { FormNeighbors } from "@/lib/form-projection";
 import type { FormCommand, FormView } from "@/types/bridge";
 import type { FormTour } from "@/lib/form-tours";
-import {
-  canPreviewWebsite,
-  previewWebsiteForm,
-  siteRoute,
-  viewFieldChecked,
-  viewFieldText,
-} from "@/lib/website";
-import { WebPreviewDialog, type WebPreviewState } from "./WebPreviewDialog";
+import { siteRoute } from "@/lib/website";
 
 export interface FormTopBarProps {
   view: FormView;
@@ -76,63 +67,22 @@ export interface FormTopBarProps {
   onReload: () => void;
   onToggleSidebar: () => void;
   onShortcuts: () => void;
-  /** Present only on a stored `Inbound Email`: opens the reply composer. */
-  onReply?: () => void;
   onLayout: () => void;
   onJump: () => void;
   onLinks: () => void;
   onStartTour: (tour: FormTour) => void;
   onDeclaredAction: (action: DocTypeAction) => void;
-  /** Present only when the page can host the Print Format builder. */
-  onOpenPrintBuilder?: () => void;
 }
 
 /**
- * Publish the form's bar state. The component renders nothing except the
- * administrator preview dialog (the bar itself is the shell's).
+ * Publish the form's bar state. The component renders nothing: the bar itself
+ * is the shell's, and the published items are the only surface.
  */
 export function FormTopBar(props: FormTopBarProps) {
   const registry = useFormBar();
   const navigate = useNavigate();
-  const session = useSession();
 
-  const [previewOpen, setPreviewOpen] = createSignal(false);
-  const [preview, setPreview] = createSignal<WebPreviewState>({ kind: "loading" });
-  let disposed = false;
-  let previewToken = 0;
-
-  const admin = (): boolean => canPreviewWebsite(session.user()?.roles ?? []);
-
-  const openPreview = async (): Promise<void> => {
-    if (!isWebsiteDocument(props.view) || props.view.name === "") {
-      return;
-    }
-    const current = ++previewToken;
-    setPreviewOpen(true);
-    if (props.view.doctype === "Web Page") {
-      // A page has no form endpoint to resolve. Its own route/publication are
-      // the configuration there is; never paint a rendered copy.
-      setPreview({
-        kind: "page",
-        route: siteRoute(viewFieldText(props.view.fields, "route")) ?? "",
-        published: viewFieldChecked(props.view.fields, "published"),
-      });
-      return;
-    }
-    setPreview({ kind: "loading" });
-    const result = await previewWebsiteForm(props.view.name);
-    if (disposed || current !== previewToken) {
-      return;
-    }
-    setPreview(
-      result.ok
-        ? { kind: "form", value: result.value }
-        : { kind: "error", message: result.message },
-    );
-  };
-
-  const siteItem = (): FormBarMenuItem | null =>
-    websiteMenuItem(props.view, admin(), () => void openPreview());
+  const siteItem = (): FormBarMenuItem | null => websiteMenuItem(props.view);
 
   // The effect publishes the bar after render; a write during the render
   // itself is forbidden by Solid 2 (`REACTIVE_WRITE_IN_OWNED_SCOPE`).
@@ -141,21 +91,10 @@ export function FormTopBar(props: FormTopBarProps) {
   });
 
   onCleanup(() => {
-    disposed = true;
-    previewToken += 1;
     registry?.publish(null);
   });
 
-  const previewIsPage = (): boolean => props.view.doctype === "Web Page";
-
-  return (
-    <WebPreviewDialog
-      open={previewOpen()}
-      page={previewIsPage()}
-      state={preview()}
-      onClose={() => setPreviewOpen(false)}
-    />
-  );
+  return null;
 }
 
 /** The two built-in CMS documents whose route the bar can open. */
@@ -164,24 +103,38 @@ function isWebsiteDocument(view: FormView): boolean {
 }
 
 /**
- * "View on site" for a published CMS document, or the administrator preview
- * while it is a draft. A document with neither a route nor a publication flag
- * gets no item: the menu must not advertise an action the server would refuse.
+ * "View on site" for a published CMS document with a local route. A document
+ * with neither a route nor a publication flag gets no item: the menu must not
+ * advertise an action the server would refuse.
  */
-function websiteMenuItem(
-  view: FormView,
-  admin: boolean,
-  onPreview: () => void,
-): FormBarMenuItem | null {
+function websiteMenuItem(view: FormView): FormBarMenuItem | null {
   if (!isWebsiteDocument(view) || view.is_new || view.name === "") {
     return null;
   }
-  const published = viewFieldChecked(view.fields, "published");
-  const route = siteRoute(viewFieldText(view.fields, "route"));
-  if (published && route !== null) {
-    return { label: t("desk.website.view_on_site"), href: route, newTab: true };
+  const published = fieldChecked(view.fields, "published");
+  const route = siteRoute(fieldText(view.fields, "route"));
+  if (!published || route === null) {
+    return null;
   }
-  return admin ? { label: t("desk.website.preview"), run: onPreview } : null;
+  return { label: t("desk.website.view_on_site"), href: route, newTab: true };
+}
+
+/** Read a form field as text; `""` when it is missing. */
+function fieldText(fields: FormView["fields"], fieldname: string): string {
+  const field = fields.find((candidate) => candidate.fieldname === fieldname);
+  return field === undefined ? "" : field.value.text;
+}
+
+/**
+ * Read a check field. The engine stores `Check` as a boolean; a stored row that
+ * serialises it as `1` is accepted as true for compatibility.
+ */
+function fieldChecked(fields: FormView["fields"], fieldname: string): boolean {
+  const field = fields.find((candidate) => candidate.fieldname === fieldname);
+  if (field === undefined) {
+    return false;
+  }
+  return field.value.checked || field.value.text.trim() === "1";
 }
 
 /** A save only makes sense on a draft, or on a submitted draft with an edit. */
@@ -291,24 +244,8 @@ function menuGroups(
   const tools: FormBarMenuGroup = {
     items: [
       // A published CMS document opens on its public route (a real link, in a
-      // new tab); a draft offers the administrator the resolved configuration
-      // instead of pretending to render the site.
+      // new tab). The Desk does not preview the site itself.
       ...(site === null ? [] : [site]),
-      // A stored inbound message is the one email document with a reply flow.
-      // It stays in the menu (the single top bar) instead of adding a page
-      // action row; the dialog owns the compose fields.
-      ...(view.doctype === "Inbound Email" &&
-      !view.is_new &&
-      view.name !== "" &&
-      props.onReply !== undefined
-        ? [
-            {
-              label: t("desk.email.reply"),
-              disabled: busy,
-              run: () => props.onReply?.(),
-            },
-          ]
-        : []),
       {
         label: t("components.form.sidebar.print"),
         disabled: view.is_new || view.name === "" || !props.canPrint,
@@ -336,21 +273,6 @@ function menuGroups(
         disabled: view.is_new,
         run: () => props.onLayout(),
       },
-      ...(view.doctype === "Print Format" &&
-      !view.is_new &&
-      view.name !== "" &&
-      props.onOpenPrintBuilder !== undefined
-        ? [
-            {
-              label: tOr(
-                "components.print.builder.open",
-                "Open print builder",
-              ),
-              disabled: busy || view.dirty,
-              run: () => props.onOpenPrintBuilder?.(),
-            },
-          ]
-        : []),
     ],
   };
 

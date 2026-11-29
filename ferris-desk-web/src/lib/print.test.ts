@@ -17,10 +17,7 @@ import {
   isBuiltinFormat,
   isPrintOutput,
   parsePrintFormats,
-  parsePrintLetterheads,
-  parsePrintPresets,
   printFilename,
-  sortLetterheads,
   usableStoredFormats,
 } from "./print";
 
@@ -75,8 +72,6 @@ describe("parsePrintFormats", () => {
       enabled: true,
       valid: true,
       description: "The official invoice",
-      letterhead: "",
-      watermark: "",
       error: null,
     });
     expect(formats[1]?.valid).toBe(false);
@@ -104,8 +99,6 @@ describe("parsePrintFormats", () => {
         enabled: true,
         valid: true,
         description: "",
-        letterhead: "",
-        watermark: "",
         error: null,
       },
     ]);
@@ -151,55 +144,14 @@ describe("buildPrintRequest", () => {
       buildPrintRequest({
         format: "pdf",
         printFormat: "builtin",
-        paperSize: "",
-        orientation: "",
       }),
     ).toEqual({ format: "pdf", print_format: "builtin" });
   });
 
-  it("maps paper and orientation and omits the format defaults", () => {
-    expect(
-      buildPrintRequest({
-        format: "html",
-        printFormat: "Invoice A",
-        paperSize: "letter",
-        orientation: "landscape",
-      }),
-    ).toEqual({
+  it("omits the format name when it is blank", () => {
+    expect(buildPrintRequest({ format: "html", printFormat: "   " })).toEqual({
       format: "html",
-      print_format: "Invoice A",
-      paper_size: "letter",
-      orientation: "landscape",
     });
-  });
-
-  it("sends the watermark and the letterhead only when they are set", () => {
-    expect(
-      buildPrintRequest({
-        format: "pdf",
-        printFormat: "Invoice A",
-        paperSize: "",
-        orientation: "",
-        watermark: "  DRAFT  ",
-        letterhead: "ACME",
-      }),
-    ).toEqual({
-      format: "pdf",
-      print_format: "Invoice A",
-      watermark: "DRAFT",
-      letterhead: "ACME",
-    });
-
-    expect(
-      buildPrintRequest({
-        format: "pdf",
-        printFormat: "builtin",
-        paperSize: "",
-        orientation: "",
-        watermark: "   ",
-        letterhead: "",
-      }),
-    ).toEqual({ format: "pdf", print_format: "builtin" });
   });
 });
 
@@ -207,8 +159,6 @@ describe("buildPreviewRequest", () => {
   const selection = {
     format: "pdf" as const,
     printFormat: "builtin",
-    paperSize: "" as const,
-    orientation: "" as const,
   };
 
   it("forwards a real document as the sample data", () => {
@@ -247,52 +197,5 @@ describe("isPrintOutput", () => {
     expect(isPrintOutput("html")).toBe(true);
     expect(isPrintOutput("svg")).toBe(false);
     expect(isPrintOutput("docx")).toBe(false);
-  });
-});
-
-describe("parsePrintLetterheads", () => {
-  it("normalizes the optional fields and drops nameless rows", () => {
-    expect(
-      parsePrintLetterheads([
-        { name: "ACME", letterhead_name: "ACME S.L.", logo: "x.png", default: true },
-        { name: "Plain" },
-        { name: "  " },
-        null,
-      ]),
-    ).toEqual([
-      { name: "ACME", label: "ACME S.L.", logo: "x.png", isDefault: true },
-      { name: "Plain", label: "Plain", logo: "", isDefault: false },
-    ]);
-    expect(parsePrintLetterheads(null)).toEqual([]);
-  });
-
-  it("lists the install default first", () => {
-    const sorted = sortLetterheads([
-      { name: "B", label: "Beta", logo: "", isDefault: false },
-      { name: "Z", label: "Zeta", logo: "", isDefault: true },
-      { name: "A", label: "Alpha", logo: "", isDefault: false },
-    ]);
-    expect(sorted.map((head) => head.name)).toEqual(["Z", "A", "B"]);
-  });
-});
-
-describe("parsePrintPresets", () => {
-  it("keeps the entries the builder can copy into a template", () => {
-    expect(
-      parsePrintPresets([
-        { id: "invoice", name: "Invoice", description: "Lines", source: "#text[x]" },
-        { id: "empty", name: "Empty", source: "   " },
-        { id: "", name: "No id", source: "#x" },
-      ]),
-    ).toEqual([
-      {
-        id: "invoice",
-        name: "Invoice",
-        description: "Lines",
-        engine: "typst",
-        source: "#text[x]",
-      },
-    ]);
-    expect(parsePrintPresets({ id: "invoice" })).toEqual([]);
   });
 });

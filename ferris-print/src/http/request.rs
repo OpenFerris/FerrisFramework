@@ -30,12 +30,6 @@ pub struct PrintRequest {
     pub orientation: Option<String>,
     #[serde(default)]
     pub scale: Option<f32>,
-    #[serde(default)]
-    pub watermark: Option<String>,
-    /// Which `Letterhead` to paint. Absent = the format's link, Print Settings,
-    /// or the default Letterhead.
-    #[serde(default)]
-    pub letterhead: Option<String>,
     /// Per-render overrides for the format's `parameters`.
     #[serde(default)]
     pub params: HashMap<String, Value>,
@@ -67,7 +61,6 @@ impl PrintRequest {
                 .map(str::parse::<Orientation>)
                 .transpose()?,
             scale: self.scale,
-            watermark: self.watermark.clone(),
             params: self.params.clone(),
             meta: None,
             user: None,
@@ -79,8 +72,8 @@ impl PrintRequest {
 /// JSON body of `POST /api/print/preview/{doctype}`.
 ///
 /// A preview either names a stored `Print Format` or sends an inline
-/// `template`/`engine` pair (what a visual editor sends before saving). It
-/// never reads a document, so it is gated by the `DocType`'s `print` right.
+/// `template`/`engine` pair (to try a layout before saving it). It never reads a
+/// document, so it is gated by the `DocType`'s `print` right.
 #[derive(Debug, Default, Deserialize)]
 pub struct PreviewRequest {
     #[serde(flatten)]

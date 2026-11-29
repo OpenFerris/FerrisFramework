@@ -43,7 +43,7 @@ cms = ["dep:ferris-website"]
 # nothing is server-rendered and no Leptos dependency is linked.
 web = ["cms"]
 realtime = ["dep:ferris-realtime", "dep:socketioxide"]
-jobs = ["dep:ferris-jobs", "dep:redis", "dep:async-trait"]
+jobs = ["dep:ferris-jobs", "dep:redis"]
 scheduler = ["jobs", "dep:ferris-scheduler"]
 # The Desk email routes parse their request bodies with `serde::Deserialize`.
 email = ["jobs", "dep:ferris-email", "dep:serde"]
@@ -54,7 +54,6 @@ integrations = ["dep:ferris-integrations"]
 wasm = [
     "dep:ferris-wasm",
     "dep:socket2",
-    "dep:async-trait",
     "dep:futures-util",
     "dep:parking_lot",
     "dep:serde",
@@ -97,12 +96,20 @@ ferris-print = { path = "../ferris-print", features = ["http"], optional = true 
 ferris-report = { path = "../ferris-report", features = ["http"], optional = true }
 ferris-integrations = { path = "../ferris-integrations", features = ["runtime", "module"], optional = true }
 ferris-wasm = { path = "../ferris-wasm", optional = true }
+# Server Script and Script Report. Always compiled: the `Server Script` and
+# `Report` DocTypes exist in every build, and the client endpoint is part of the
+# API base. Rhai is pure Rust, so this costs no native stack.
+ferris-script = { path = "../ferris-script" }
 
 # Optional dependencies that exist only for one optional subsystem: keeping them
 # non-optional would either fail `unused_crate_dependencies` in an `api`-only
 # build or link a stack (socketioxide, tungstenite, a second executor) nobody
 # asked for.
-async-trait = { workspace = true, optional = true }
+#
+# `async-trait` is not one of them: the script method implements the
+# `MethodHandler` trait, which is declared with `#[async_trait]`, in every API
+# build.
+async-trait = { workspace = true }
 futures-util = { workspace = true, optional = true }
 parking_lot = { workspace = true, optional = true }
 redis = { workspace = true, optional = true }

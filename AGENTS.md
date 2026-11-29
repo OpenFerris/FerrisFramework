@@ -85,7 +85,7 @@ what you did not verify. Keep it small but lossless.
 
 ## 2. What this repository is
 
-FerrisFramework is the product layer. It contains 15 crates and **depends on
+FerrisFramework is the product layer. It contains 16 crates and **depends on
 FerrisCore by relative path**.
 
 | Crate | Responsibility |
@@ -100,7 +100,8 @@ FerrisCore by relative path**.
 | `ferris-files` | Object storage (S3-compatible), reference `Module` migration. |
 | `ferris-email` | Email vertical (declarations + host-wired mailer). |
 | `ferris-print` | Print vertical (routed module). |
-| `ferris-report` | Report vertical (routed module). |
+| `ferris-report` | Report vertical (routed module). Runs Query Reports and, through `ferris-script`, Rhai Script Reports. |
+| `ferris-script` | Sandboxed Rhai (`sync`, `serde`): document-event mutations, Script Report `query(sql)` and value scripts. No network, files or runtime. |
 | `ferris-integrations` | OAuth/Google/LDAP/webhook DocTypes and runtime adapters. |
 | `ferris-wasm` | Native wasmtime **host** + `wit/ferris.wit` component contract. |
 | `ferris-server` | axum router, server roles, module composition root, feature gate. The `web` role serves the Solid Desk SPA (static files) and the CMS. |
@@ -174,8 +175,9 @@ ferris-core = { path = "../../FerrisCore/ferris-core" }
 `default-members` is deliberately cheap and includes **5 crates**: `ferris-web`,
 `ferris-realtime`, `ferris-jobs`, `ferris-scheduler`,
 `ferris-integrations`. It excludes `ferris-files`, `ferris-email`,
-`ferris-print`, `ferris-report`, `ferris-wasm`, `ferris-server` and
-`ferris-cli`, because wasmtime/cranelift makes the build expensive.
+`ferris-print`, `ferris-report`, `ferris-script`, `ferris-wasm`,
+`ferris-server` and `ferris-cli`, because the script engine and
+wasmtime/cranelift make the build expensive.
 
 ```bash
 cargo check-cli   # check -p ferris-cli -p ferris-server -p ferris-wasm --all-targets
@@ -430,6 +432,7 @@ All commands run inside the dev container via `dx '…'`.
 | Version guard | `cargo test -p ferris-wasm --test wit_version` | always, and on every release |
 | Module contract | `cargo test -p ferris-api --test architecture` (Core) and `cargo test -p ferris-server --lib router::tests::modules` | if you touched the module seam |
 | Vertical HTTP | `cargo test -p ferris-print --features http` and `-p ferris-report --features http` | if you touched a vertical adapter |
+| Script engine | `cargo test -p ferris-script` | if you touched `ferris-script` |
 | Style (reference) | `cd ferris-web && node_modules/.bin/tailwindcss -i style/tailwind.css -o style/desk.css --minify` | if the reference Leptos CSS changed |
 | Diff review | `git diff` | always |
 

@@ -22,6 +22,10 @@ pub struct AppState {
     #[cfg(feature = "web")]
     pub(crate) desk: Option<super::desk::DeskAssets>,
     pub api: ApiState,
+    /// Enabled `Server Script`/`Client Script` rows. The server-script hooks and
+    /// the `/api/method/script.*` handlers read this shared catalogue; a save or
+    /// delete of a `Server Script` replaces its snapshot.
+    pub scripts: std::sync::Arc<super::scripts::ScriptCatalog>,
     pub auth: AuthState,
     /// Public session endpoints (login/logout/session): shares the auth
     /// middleware's session store and the api pool.
