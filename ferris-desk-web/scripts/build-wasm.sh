@@ -19,6 +19,12 @@ cd "$root"
 build=$(mktemp -d "${TMPDIR:-/tmp}/ferris-desk-wasm.XXXXXX")
 trap 'rm -rf -- "$build"' EXIT INT TERM
 
+# Force this crate to recompile. A target directory shared with other
+# containers/toolchains can otherwise serve a stale artifact compiled before a
+# feature module (for example `form.rs`) existed, and the export check below is
+# the first thing that notices.
+touch "$root/ferris-desk-wasm/src/lib.rs"
+
 for feature in form list; do
     case "$feature" in
         form) expected="form_open form_dispatch form_view form_close" ;;
@@ -50,6 +56,8 @@ for feature in form list; do
             echo "error: $artifact does not export $name" >&2
             echo "       the '$feature' build of ferris-desk-wasm did not emit it;" >&2
             echo "       check its feature gate in ferris-desk-wasm/Cargo.toml" >&2
+            echo "       if the checkout is current, remove the stale package" >&2
+            echo "       artifacts and retry: touch ferris-desk-wasm/src/lib.rs" >&2
             exit 1
         fi
     done
