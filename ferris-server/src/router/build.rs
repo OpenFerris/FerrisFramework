@@ -523,6 +523,7 @@ pub fn build_router(
         // Operational endpoints computed on demand, mounted with the rest of
         // the API so they share its session gate. `GET /health` stays the
         // public liveness probe; these three report schema-adjacent data.
+        #[cfg_attr(not(feature = "report"), allow(unused_mut))]
         let mut system = Router::new()
             .route("/api/system/health", get(super::system::health))
             .route("/api/system/storage", get(super::system::storage));

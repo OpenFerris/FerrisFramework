@@ -2,8 +2,8 @@
 //!
 //! [`Plugin::handle_request_as`] now returns a typed `http.response` instead
 //! of a bare `String`; these helpers decide which of its headers reach the
-//! wire. Both hosts (`ferris-server`'s router and `ferris-web`'s SSR twin)
-//! share this policy so a header one drops cannot slip through the other.
+//! wire. `ferris-server`'s router applies this policy before a guest response
+//! reaches the client.
 
 use reqwest::header::{HeaderName, HeaderValue};
 use tracing::warn;

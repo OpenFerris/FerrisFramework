@@ -1,3 +1,5 @@
+#![allow(unused_crate_dependencies)]
+
 //! Empirical proof for the typed `handle-request` boundary (WIT 2.0.0, P1).
 //!
 //! 1.0 passed `(route, body: string)`: method, query, headers and binary
@@ -8,8 +10,8 @@
 //! answers with a status and headers of its own.
 //!
 //! The host-side half (axum request → record, record → axum response) is
-//! covered by `ferris-server`'s and `ferris-web`'s `plugin_request_tests`
-//! and by `ferris_wasm::http::sanitize_response_headers`'s unit tests.
+//! covered by `ferris-server`'s `plugin_request_tests` and by
+//! `ferris_wasm::http::sanitize_response_headers`'s unit tests.
 //!
 //! Build the fixture first (it skips — loudly — when absent):
 //! ```sh

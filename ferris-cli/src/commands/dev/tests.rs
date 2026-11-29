@@ -1,7 +1,6 @@
 use super::artifact::{artifact_covers_sources, artifact_is_current, newest_source_mtime};
 use super::project::{app_core_wasm_path, app_core_wasm_path_in, target_dir, target_dir_from};
-use super::watch::{DEBOUNCE, drain_pending, recv_change, should_rebuild};
-use super::*;
+use super::watch::{DEBOUNCE, drain_pending, recv_change, should_rebuild, watch_and_reload};
 use notify::Event;
 use notify::EventKind;
 use notify::event::{ModifyKind, RemoveKind};

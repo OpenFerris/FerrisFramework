@@ -1,3 +1,5 @@
+#![allow(unused_crate_dependencies)]
+
 //! Regression test for trap recovery in [`PluginStore`].
 //!
 //! A wasm trap leaves the `wasmtime::Store` poisoned — wasmtime refuses to

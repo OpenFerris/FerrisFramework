@@ -25,6 +25,7 @@ fn declared_locales_are_projected_and_absent_ones_stay_silent() {
     assert!(json.get("locales").is_none());
 }
 
+#[test]
 fn descriptor_json_keeps_the_base_shape_when_slots_are_empty() {
     let described = Descriptor {
         locales: None,

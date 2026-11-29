@@ -1,3 +1,5 @@
+#![allow(unused_crate_dependencies)]
+
 //! Empirical proof for the selective WASI linker.
 //!
 //! `plugin::add_selective_wasi` links clocks/random/stdio/environment but no

@@ -1,3 +1,5 @@
+#![allow(unused_crate_dependencies)]
+
 //! The parity corpus (ADR 0002, §5).
 //!
 //! Every JSON file under `tests/fixtures/` is one recorded behaviour: an

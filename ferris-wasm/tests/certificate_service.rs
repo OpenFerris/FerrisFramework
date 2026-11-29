@@ -1,3 +1,5 @@
+#![allow(unused_crate_dependencies)]
+
 //! End-to-end proof of the certificate boundary.
 //!
 //! A verified client certificate is a **device** credential, not a role. The

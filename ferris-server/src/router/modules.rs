@@ -20,6 +20,19 @@ use ferris_core::FeatureFlags;
 
 /// Build the ordered module registry for this process.
 pub fn native_modules(features: &FeatureFlags) -> ModuleRegistry {
+    // `features` is read only by the compiled-in verticals; keep the API-only
+    // build warning-free without changing the public signature.
+    let _ = features;
+    #[cfg_attr(
+        not(any(
+            feature = "files",
+            feature = "print",
+            feature = "report",
+            feature = "email",
+            feature = "integrations"
+        )),
+        allow(unused_mut)
+    )]
     let mut modules: Vec<Arc<dyn Module>> = Vec::new();
 
     #[cfg(feature = "files")]

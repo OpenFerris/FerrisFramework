@@ -1,3 +1,5 @@
+#![allow(unused_crate_dependencies)]
+
 //! Architecture guard for the Desk core (ADR 0002, Fase 0).
 //!
 //! The whole point of `ferris-desk-core` is that it cannot reach the UI, the

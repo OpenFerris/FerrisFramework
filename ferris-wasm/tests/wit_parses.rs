@@ -1,3 +1,5 @@
+#![allow(unused_crate_dependencies)]
+
 //! Diagnostics: parse the framework WIT with `wit-parser` to surface layout
 //! problems fast (the `bindgen!` macro reports them opaquely).
 //!

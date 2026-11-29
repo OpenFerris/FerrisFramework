@@ -187,11 +187,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Cambiado
 
-- **Frontend sobre Bun**: `ferris-desk-web` y `ferris-web` usan Bun 1.4.5 con
-  `bun.lock`; desaparece `package-lock.json`. La imagen de desarrollo, CI,
-  `sh ./build` y `ferris dev` instalan con `bun install --frozen-lockfile` y
-  compilan con `bun run build`; las auditorías, el E2E y la CLI de Tailwind se
-  ejecutan con `bun`/`bunx`. Bun es el único runtime JavaScript de la imagen.
+- **Frontend sobre Bun**: `ferris-desk-web` usa Bun 1.4.5 con `bun.lock`;
+  desaparece `package-lock.json`. La imagen de desarrollo, CI, `sh ./build` y
+  `ferris dev` instalan con `bun install --frozen-lockfile` y compilan con
+  `bun run build`; las auditorías y el E2E se ejecutan con `bun`. Bun es el
+  único runtime JavaScript de la imagen.
+- **Desk Leptos eliminado**: se retira el crate `ferris-web`, su catálogo
+  `style/`, sus scripts y el job de paridad visual. El workspace queda en 16
+  crates y 6 miembros por defecto; la guarda de prefijos del servidor lee ahora
+  la tabla de rutas Solid (`ferris-desk-web/src/App.tsx`). Se eliminan las
+  dependencias de workspace que solo usaba el Desk Leptos (`leptos`,
+  `leptos_config`, `any_spawner`, `validator`, `sqlx`, `axum-macros`,
+  `data-encoding`, `metrics`/OpenTelemetry) y `tower` pasa a ser opcional
+  (`web`). Los builds de `api`, `full` y `check-cli` quedan sin warnings
+  propios; solo permanece el aviso de `async fn` en el trait de Core.
 - **`ferris-print` mínimo**: el crate queda en el motor (Jinja/Typst →
   PDF/SVG/PNG/HTML) y tres endpoints: `GET /api/print/formats/{doctype}`,
   `POST /api/print/preview/{doctype}` y `POST /api/print/{doctype}/{name}`. Se

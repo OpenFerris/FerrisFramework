@@ -20,7 +20,9 @@ use ferris_scheduler::Scheduler;
 use tokio::task::JoinHandle;
 use tracing::warn;
 
-use super::{Mirrors, SNAPSHOT_INTERVAL, Sources, system_ctx, upsert, write_doc, write_row};
+use super::{Mirrors, SNAPSHOT_INTERVAL, Sources, system_ctx, write_doc};
+#[cfg(any(feature = "jobs", feature = "scheduler", feature = "report"))]
+use super::{upsert, write_row};
 
 /// Spawn the state-driven snapshot task.
 ///
@@ -48,6 +50,7 @@ async fn snapshot_once(
     sources: &Sources,
     mirrors: &mut Mirrors,
 ) -> ferris_core::Result<()> {
+    let _ = sources;
     write_version_once(pool, mirrors).await?;
 
     #[cfg(feature = "jobs")]

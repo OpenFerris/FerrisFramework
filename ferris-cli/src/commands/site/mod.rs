@@ -538,6 +538,7 @@ fn migrate_site(manager: &SiteManager, name: &str, target: Option<u32>) -> Resul
 }
 
 fn install_app(manager: &SiteManager, site: &str, app: &str, force: bool) -> Result<()> {
+    #[cfg(feature = "wasm")]
     let catalogue = manager.app_manifest(app)?;
     #[cfg(feature = "wasm")]
     super::app::validate_component(&catalogue.wasm, &catalogue.name)?;

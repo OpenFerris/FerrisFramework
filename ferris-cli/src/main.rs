@@ -1,3 +1,5 @@
+#![allow(unused_crate_dependencies)]
+
 //! Ferris CLI - Command line interface for the Ferris framework
 
 use clap::{CommandFactory, FromArgMatches, Parser};

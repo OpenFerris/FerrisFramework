@@ -25,7 +25,7 @@ fn view_target_only_matches_document_reads() {
 #[test]
 fn asset_prefixes_are_not_logged() {
     assert!(!should_log("/static/desk.css", 200));
-    assert!(!should_log("/pkg/ferris-web.js", 200));
+    assert!(!should_log("/pkg/desk_form.js", 200));
     assert!(!should_log(
         "/plugins/solmecbox/asset/ui/rule-chain/index.js",
         200

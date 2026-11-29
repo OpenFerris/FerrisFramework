@@ -58,9 +58,6 @@ bun.lockb
 npm-debug.log
 yarn-error.log
 
-# Wasm
-ferris-web/pkg/
-
 # Temporary files
 tmp/
 temp/

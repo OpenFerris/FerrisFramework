@@ -24,8 +24,6 @@
 //! only way to keep the rule "the visible rows always belong to the query the
 //! user is looking at" once the fetching stopped being reactive.
 //!
-//! [`Generation`]: https://github.com/OpenFerris/FerrisFramework/blob/develop/ferris-web/src/api/hooks.rs
-
 use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};

@@ -11,6 +11,7 @@ mod build;
 #[cfg(feature = "report")]
 mod console;
 mod cors;
+#[cfg(feature = "web")]
 mod desk;
 #[cfg(feature = "email")]
 mod email;

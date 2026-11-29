@@ -41,7 +41,7 @@ api = []
 cms = ["dep:ferris-website"]
 # The Desk is the Solid SPA: `web` adds its static terminal on top of `cms`,
 # nothing is server-rendered and no Leptos dependency is linked.
-web = ["cms"]
+web = ["cms", "dep:tower"]
 realtime = ["dep:ferris-realtime", "dep:socketioxide"]
 jobs = ["dep:ferris-jobs", "dep:redis"]
 scheduler = ["jobs", "dep:ferris-scheduler"]
@@ -131,7 +131,7 @@ sha2 = { workspace = true }
 time = { workspace = true }
 tokio = { workspace = true }
 tokio-rustls = { workspace = true }
-tower = { workspace = true }
+tower = { workspace = true, optional = true }
 tower-http = { workspace = true }
 tracing = { workspace = true }
 uuid = { workspace = true }

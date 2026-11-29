@@ -46,11 +46,11 @@ pub struct ServerSettings {
     /// Dev mode: enables affordances that are only correct while the desk is
     /// rebuilt in place. Set by `ferris dev`, never by `ferris serve`.
     ///
-    /// Today it drives `Cache-Control: no-store` on `/pkg`. The hydrate bundle
+    /// Today it drives `Cache-Control: no-store` on `/pkg`. The wasm artifact
     /// keeps the same file names across rebuilds, so without it a browser can
-    /// reuse the previous `ferris-web.js` against the freshly built wasm and
-    /// then fail to instantiate with `LinkError: import object field ... is not
-    /// a Function` as soon as a new `web-sys` import enters the hydrate graph:
+    /// reuse the previous `desk_form.js`/`desk_list.js` against the freshly
+    /// built wasm and then fail to instantiate with `LinkError: import object
+    /// field ... is not a Function` as soon as a new import enters the module:
     /// the glue has to be generated from the very wasm it loads.
     pub dev: bool,
     /// Optional policy document loaded on top of the DocType-declared rules.

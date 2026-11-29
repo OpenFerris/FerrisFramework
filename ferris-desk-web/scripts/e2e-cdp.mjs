@@ -2,26 +2,26 @@
 /**
  * Chromium end-to-end check for the Solid Desk against a real Ferris server.
  *
- * This is the visual/functional counterpart of `parity-audit.mjs`. It needs:
+ * It needs:
  *   - a site served by `ferris serve` (SQLite is enough) and a known admin;
  *   - the Vite dev server (`bun run dev`) proxying `/api` to it;
  *   - Chromium on the host (the browser is not in the dev image).
  *
  *   bun scripts/e2e-cdp.mjs --solid http://127.0.0.1:5173 \
- *     --reference http://127.0.0.1:8000   # or `none` --user admin@demo.local \
- *     --password '…' --module Users --doctype Role --edit description
+ *     --user admin@demo.local --password '…' --module Users --doctype Role \
+ *     --edit description
  *
  * It logs in, creates a document over the API (checking the CSRF gate),
- * screenshots the dashboard/list/form in both front ends, measures the named
- * regions, edits and saves the form, deletes the document, and writes
- * `report.json` next to the screenshots.
+ * screenshots the dashboard/list/form, measures the named regions, edits and
+ * saves the form, deletes the document, and writes `report.json` next to the
+ * screenshots.
  */
 
 /**
- * End-to-end harness: real Chromium (CDP), real Ferris server, the Solid app
- * and the Leptos Desk side by side.
+ * End-to-end harness: real Chromium (CDP), real Ferris server and the Solid
+ * Desk.
  *
- *   bun cdp.mjs --solid http://127.0.0.1:5173 --reference http://127.0.0.1:8000   # or `none` \
+ *   bun cdp.mjs --solid http://127.0.0.1:5173 \
  *     --user admin@demo.local --password '…' --module Users --doctype Role \
  *     --edit description --out /tmp/opencode/e2e
  */
@@ -39,10 +39,6 @@ for (let index = 2; index < process.argv.length; index += 1) {
 }
 
 const SOLID = args.get("solid") ?? "http://127.0.0.1:5173";
-// The reference Desk is optional: the product ships the SPA, so the audit can
-// run against the server bundle alone (`--reference none`).
-const REFERENCE = (args.get("reference") ?? args.get("leptos") ?? "none").trim();
-const HAS_REFERENCE = REFERENCE !== "" && REFERENCE !== "none";
 const USER = args.get("user") ?? "admin@demo.local";
 const PASSWORD = args.get("password") ?? "";
 const MODULE = args.get("module") ?? "Users";
@@ -656,15 +652,6 @@ try {
     report.steps.push({ step: "sidebar-collapse", collapsed, expanded });
   }
 
-  if (HAS_REFERENCE) {
-    await navigate(page, `${REFERENCE}${listPath}`);
-    await waitFor(page, "!!document.querySelector('.ferris-table, main')", "reference list");
-    await waitFor(page, "document.querySelectorAll('.ferris-table__row--virtual, .ferris-table tbody tr').length > 0", "list rows", 90_000);
-    await sleep(1200);
-    report.screenshots.leptosList = await screenshot(page, "leptos-list");
-    report.listLeptos = await evaluate(page, REGIONS);
-  }
-
   // 5. Form: Solid, edit and save.
   const formPath = `${listPath}/${encodeURIComponent(name)}`;
   await navigate(page, `${SOLID}${formPath}`);
@@ -784,14 +771,6 @@ try {
   if (!persisted) throw new Error("the save never reached the server");
   report.steps.push({ step: "form-save", ok: true, field: EDIT_FIELD, value: edited });
 
-  // 6. The same form in the Leptos Desk.
-  if (HAS_REFERENCE) {
-    await navigate(page, `${REFERENCE}${formPath}`);
-    await waitFor(page, "!!document.querySelector('[data-name=FormField], .ferris-field, form')", "reference form");
-    report.screenshots.leptosForm = await screenshot(page, "leptos-form");
-    report.formLeptos = await evaluate(page, REGIONS);
-  }
-
   // 7. Clean up.
   const removed = await evaluate(page, `(async () => {
     const session = await fetch('/api/auth/session');
@@ -809,7 +788,7 @@ try {
 
   // 8. Every screen must mount without a runtime error. The list/form above
   //    cover the data path; this sweep covers the chrome, the dashboard bar and
-  //    the collection/report/settings screens that the reference has.
+  //    the collection/report/settings screens the product exposes.
   report.smoke = [];
   const screens = [
     ["/desk", "desk"],

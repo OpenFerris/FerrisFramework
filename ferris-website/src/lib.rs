@@ -1,6 +1,6 @@
 //! The CMS/public-site surface, independent of the Desk UI.
 //!
-//! Extracted from `ferris-web` (ADR 0002): the `Website` DocTypes, their
+//! Extracted from the retired Leptos Desk (ADR 0002): the `Website` DocTypes, their
 //! workspace, the Markdown renderer and the raw page/form renderers.
 //! Nothing here depends on Leptos, so `ferris-server` can serve the public site
 //! (and register the CMS catalogue) without compiling the Desk.

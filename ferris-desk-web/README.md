@@ -80,8 +80,7 @@ is not installed.
 
 ## Routes
 
-The table mirrors the Desk's own (`ferris-web/src/app/routes.rs`), including the
-legacy paths. A screen that has not been migrated yet renders `Placeholder`
+The table mirrors the Desk's own (`src/App.tsx`), including the legacy paths. A screen that has not been migrated yet renders `Placeholder`
 with its name and a pointer to ADR 0003; it never fakes data and never 404s
 silently.
 
@@ -118,7 +117,7 @@ silently.
   logic, and are replaced when the Core types are generated (OpenAPI or ts-rs).
 - `src/styles/components.css` — the `.ferris-*` catalogue ported verbatim.
   There is no scaffold-local stylesheet left: pages use the catalogue or the
-  same Tailwind utilities the Leptos views use.
+  same Tailwind utilities as the UI kit.
 
 ## Component layer
 
@@ -134,27 +133,12 @@ parts; `Table` keeps `virtual`/`selected`/`columns` for the virtualized list;
 `Checkbox`, `Textarea`, `Button` and `Badge` add the small API gaps the Desk
 needs. See ADR 0005.
 
-## Visual parity audit
+## Translation audit
 
-`bun scripts/parity-audit.mjs` measures the claim instead of asserting it:
-
-- `components.css` is compared declaration by declaration against
-  `ferris-web/style/components.css` (comments ignored);
-- the `:root` token names **and values** are compared against
-  `style/tailwind.css`;
-- any `.fd-*` class left in `src/` fails the audit (those were the scaffold's);
-- every `ferris-*` class used must be defined in the catalogue or be a
-  documented hook, and every Leptos route must be present in `App.tsx`.
-
-It exits non-zero on any failure, so CI can gate structural drift. Since ADR
-0005 the rendered theme is Solid UI's Vega, so this is not a pixel diff: the
-catalogue, tokens, class usage and routes are the invariant, while Vega owns
-the colours, radii and type.
-
-`bun scripts/i18n-audit.mjs` covers the other half: it reads the FerrisCore
-catalogues, asserts that `en` and `es` carry the same key set, and fails when a
-literal key used by `t`/`st`/`tOr` is missing from either. Together with the
-parity audit it keeps the two UIs visually and textually in step.
+`bun scripts/i18n-audit.mjs` reads the FerrisCore catalogues, asserts that `en`
+and `es` carry the same key set, and fails when a literal key used by
+`t`/`st`/`tOr` is missing from either. The Solid UI is the only Desk now; the
+audit keeps its labels in step with the server catalogues.
 
 ## The wasm contract
 
@@ -252,12 +236,10 @@ token, and light/dark tokens with no `dark:` colour variants.
 
 ## End-to-end check (Chromium + real server)
 
-`parity-audit.mjs` checks the source. `scripts/e2e-cdp.mjs` checks the running
-product: it drives Chromium over the DevTools protocol (no Playwright), logs in
-against a real `ferris serve` site, creates a document over the API (CSRF
-included), screenshots the dashboard/list/form in the Solid app **and** the
-Leptos Desk, measures the same regions in both, edits and saves the form, and
-deletes the document. It needs Chromium on the host and a bench:
+`scripts/e2e-cdp.mjs` checks the running product: it drives Chromium over the
+DevTools protocol (no Playwright), logs in against a real `ferris serve` site,
+creates a document over the API (CSRF included), screenshots the
+dashboard/list/form, edits and saves the form, and deletes the document. It needs Chromium on the host and a bench:
 
 ```bash
 # in the container: a site + the dev server
@@ -268,15 +250,15 @@ cd /workspace/ferris-desk-web && FERRIS_API=http://127.0.0.1:8000 bun run dev --
 
 # on the host
 bun ferris-desk-web/scripts/e2e-cdp.mjs \
-  --solid http://127.0.0.1:5173 --leptos http://127.0.0.1:8000 \
+  --solid http://127.0.0.1:5173 \
   --user admin@demo.local --password '…' --module Users --doctype Role
 ```
 
 The last measured run (1440×900) was against the SPA served by the binary
-itself (`ferris serve --api --web`, no Vite, no Leptos): login, create 201,
+itself (`ferris serve --api --web`, no Vite, no legacy SSR): login, create 201,
 CSRF 403, form save and delete 204, the eight screens (dashboard, desktop,
 settings, calendar, kanban, tree, gantt, report) with no alert, and zero
-console errors. The form and the shell match exactly (`field 260,113,838×68`,
+console errors. The form and the shell match the measured layout (`field 260,113,838×68`,
 sidebar 240 px, top bar 1200×49) and so does the list (`table
 257,170,1166×713`, head 40, row 39). The dashboard full-screen mode is not
 measured here because the test bench declares no app dashboard. Screenshots

@@ -1,3 +1,5 @@
+#![allow(unused_crate_dependencies)]
+
 //! Ferris WASM — shared component runtime for app plugins.
 //!
 //! A single [`SharedRuntime`] owns one `wasmtime::Engine`, so **every** app
