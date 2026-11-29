@@ -187,6 +187,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Cambiado
 
+- **Documentación en FerrisDocs**: la matriz de paridad, las ADR y el backlog de
+  refactor salen del repositorio y viven en el sitio público, con una página de
+  decisiones que resume las catorce ADR. El README, `VERSIONING.md` y el README
+  del Desk apuntan a las páginas publicadas. `docs/` queda eliminado.
+- **Refactor del Desk cerrado**: los 19 archivos TypeScript/TSX que superaban
+  600 líneas se parten en módulos cohesivos con fachadas compatibles; solo los
+  dos catálogos CSS (`app.css`, `components.css`) siguen por encima del umbral.
 - **Rust 1.100.0**: `rust-toolchain.toml`, la imagen de desarrollo (`rust:1.100.0`),
   CI, `rust-version` del workspace y el scaffold de `ferris new` suben del
   1.98.1 al 1.100.0. Los targets wasm y el resto del toolchain no cambian.
