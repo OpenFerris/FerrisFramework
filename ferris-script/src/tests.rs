@@ -260,3 +260,13 @@ fn params_reach_an_api_script() {
     );
     assert_eq!(outcome.logs, vec!["called".to_string()]);
 }
+
+#[test]
+fn validation_catches_syntax_without_running() {
+    let engine = ScriptEngine::new();
+    // Rhai strings are double-quoted; a single-quoted multi-character literal
+    // is the common authoring mistake and must fail before a document write.
+    assert!(engine.validate("set_value('description', 'x');").is_err());
+    assert!(engine.validate(r#"set_value("description", "x");"#).is_ok());
+    assert!(engine.validate("").is_ok());
+}

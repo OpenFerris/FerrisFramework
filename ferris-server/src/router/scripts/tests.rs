@@ -278,6 +278,9 @@ async fn an_event_abort_fails_the_write() {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let (db, catalog, _methods) = state().await;
+    // Create the row before the abort script exists: "Before Save" now also
+    // runs around a create, so the fixture itself must not be the blocked write.
+    create_document(&db, "row-2").await;
     create_server_script(
         &db,
         "block",
@@ -289,7 +292,6 @@ async fn an_event_abort_fails_the_write() {
     .await;
     catalog.reload().await.expect("reload");
     super::install(&catalog);
-    create_document(&db, "row-2").await;
 
     let meta = ferris_api::store::effective_meta(&db, FIXTURE)
         .await

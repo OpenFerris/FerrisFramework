@@ -4,9 +4,62 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use ferris_core::hooks::HookFn;
-use ferris_core::{Error, Value};
+use ferris_core::{Error, ValidationError, Value};
 
 use super::catalog::ScriptCatalog;
+
+/// Validate the Rhai source when a `Server Script` or a `Script Report` row is
+/// written.
+///
+/// The execution paths compile the same source with the same engine; catching
+/// it at authoring time turns a typo into a `400` on the save instead of a
+/// failed document write or report run. Disabled `Server Script` rows are left
+/// alone, and a `Report` is only checked when it claims the `Script Report`
+/// type.
+pub(super) fn validate_hook(catalog: Arc<ScriptCatalog>) -> HookFn {
+    Box::new(move |_context, doc| {
+        let doctype = doc.doctype().to_string();
+        let enabled = !matches!(doc.get_field("enabled"), Some(Value::Bool(false)));
+        if !enabled {
+            return Box::pin(async { Ok(()) });
+        }
+        let script = match doctype.as_str() {
+            "Server Script" => doc
+                .get_field("script")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            "Report" => {
+                let report_type = doc
+                    .get_field("report_type")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                if !report_type.eq_ignore_ascii_case("Script Report") {
+                    return Box::pin(async { Ok(()) });
+                }
+                doc.get_field("script")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string()
+            }
+            _ => return Box::pin(async { Ok(()) }),
+        };
+        if script.trim().is_empty() {
+            return Box::pin(async {
+                Err(Error::Validation(ValidationError::Required(
+                    "script".to_string(),
+                )))
+            });
+        }
+        match catalog.engine().validate(&script) {
+            Ok(()) => Box::pin(async { Ok(()) }),
+            Err(error) => {
+                let error = Error::from(error);
+                Box::pin(async move { Err(error) })
+            }
+        }
+    })
+}
 
 /// The event hook for one `Server Script.event_type` label.
 ///

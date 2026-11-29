@@ -109,6 +109,20 @@ impl ScriptCatalog {
             .iter()
             .filter(|doc| truthy(doc.get("enabled")))
             .filter_map(server_script)
+            .filter(|script| match self.engine.validate(&script.script) {
+                Ok(()) => true,
+                Err(error) => {
+                    // A row saved before the authoring-time check (or edited
+                    // directly in the database) must not take the hook down:
+                    // skip it, keep the rest of the catalogue, and say why.
+                    tracing::warn!(
+                        script = %script.name,
+                        %error,
+                        "server script skipped: invalid Rhai source"
+                    );
+                    false
+                }
+            })
             .collect::<Vec<_>>();
 
         {

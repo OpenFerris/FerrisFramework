@@ -137,6 +137,26 @@ impl ScriptEngine {
         &self.limits
     }
 
+    /// Parse a script without running it.
+    ///
+    /// The authoring surface calls this when a `Server Script` or a `Script
+    /// Report` row is saved: a syntax error must be a `400` on the write, not a
+    /// failure on the next document save or report run. The checks are the
+    /// same parser and symbol deny-list the execution paths use; unresolved
+    /// function names are runtime errors and are not detected here.
+    ///
+    /// # Errors
+    ///
+    /// [`ScriptError::Syntax`] when Rhai cannot parse the source.
+    pub fn validate(&self, script: &str) -> Result<(), ScriptError> {
+        let state = Arc::new(Mutex::new(RunState::default()));
+        let engine = self.base_engine(&state);
+        engine
+            .compile(script)
+            .map(|_| ())
+            .map_err(|error| ScriptError::Syntax(error.to_string()))
+    }
+
     /// Run a document-event script against `fields`.
     ///
     /// The script sees `doc` (a map), `get_value(field)`,

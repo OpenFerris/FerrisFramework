@@ -54,6 +54,8 @@ pub const CLIENT_SCRIPT: &str = "Client Script";
 const HOOK_TAG: &str = "ferris-server-script";
 /// Owner tag of the one hook that reloads the catalogue after a change.
 const RELOAD_TAG: &str = "ferris-server-script-reload";
+/// Owner tag of the authoring-time Rhai syntax check.
+const VALIDATE_TAG: &str = "ferris-server-script-validate";
 
 /// `Server Script.event_type` labels and the engine point each one means.
 ///
@@ -72,6 +74,15 @@ pub const EVENT_POINTS: [(&str, HookPoint); 10] = [
     ("After Delete", HookPoint::OnTrash),
 ];
 
+/// Frappe treats "Before Save"/"After Save" as surrounding **every** write,
+/// including a create; this engine has distinct insert points instead. Running
+/// the save scripts at the insert point as well keeps the common label honest
+/// without changing the engine's controller order.
+const SAVE_ON_INSERT: [(&str, HookPoint); 2] = [
+    ("Before Save", HookPoint::BeforeInsert),
+    ("After Save", HookPoint::AfterInsert),
+];
+
 /// Register (or replace) every hook the catalogue needs.
 ///
 /// Idempotent: `replace_global` keys on `(tag, doctype, point)`. Called at boot
@@ -86,6 +97,35 @@ pub fn install(catalog: &Arc<ScriptCatalog>) {
                 point,
                 hook::event_hook(Arc::clone(catalog), event),
                 0,
+                None,
+            );
+        }
+        // Same script, also around a create. The tag includes the event so the
+        // extra entry does not replace the "Before Insert"/"After Insert" one
+        // at the same point.
+        for (event, point) in SAVE_ON_INSERT {
+            let tag = format!("{HOOK_TAG}:{event}:insert");
+            HookRegistry::replace_global(
+                &tag,
+                doctype.clone(),
+                point,
+                hook::event_hook(Arc::clone(catalog), event),
+                0,
+                None,
+            );
+        }
+    }
+    // Reject a syntax error when the administrator saves the script, not on
+    // the next document write or report run. `Report` only validates a row
+    // that actually claims to be a Script Report.
+    for doctype in [SERVER_SCRIPT, "Report"] {
+        for point in [HookPoint::BeforeInsert, HookPoint::BeforeSave] {
+            HookRegistry::replace_global(
+                VALIDATE_TAG,
+                doctype.to_string(),
+                point,
+                hook::validate_hook(Arc::clone(catalog)),
+                500,
                 None,
             );
         }
