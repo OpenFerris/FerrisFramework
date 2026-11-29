@@ -51,6 +51,7 @@ import { FormTopBar } from "@/components/form/FormTopBar";
 import { FormTour } from "@/components/form/FormTour";
 import { PrintDialog } from "@/components/form/PrintDialog";
 import { LayoutEditor } from "@/components/form/LayoutEditor";
+import { applyClientScripts } from "@/components/form/useClientScripts";
 import { DocViewHost, useFormViewExtension } from "@/components/ext/DocViewHost";
 import { Empty, EmptyDescription, EmptyTitle } from "@/components/ui/empty";
 import { Notice } from "@/components/ui/page";
@@ -438,6 +439,22 @@ export default function FormPage() {
     }
     if (stale()) {
       lease.release(loaded.module, opened);
+      return;
+    }
+
+    // Client Scripts run once per opening, after the form exists and after the
+    // prefill has been dispatched. A failing script is logged by the loader and
+    // never turns into a form error. The layout editor is not a document form.
+    if (!isLayout()) {
+      await applyClientScripts({
+        doctype: () => type,
+        view,
+        doc,
+        isStale: stale,
+        sendText,
+        sendCheck,
+        reload: () => hooks.reload(),
+      });
     }
   };
 

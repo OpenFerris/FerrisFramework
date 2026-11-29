@@ -43,8 +43,6 @@ mod system;
 #[cfg(feature = "web")]
 #[cfg(test)]
 mod tests;
-#[cfg(feature = "cms")]
-mod website;
 
 pub use build::build_router;
 #[cfg(feature = "wasm")]

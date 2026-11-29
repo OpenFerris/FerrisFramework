@@ -1,7 +1,8 @@
 /**
  * The selected saved report: filters, run state, table and export.
  *
- * Two report types are executable, and each has its own runner:
+ * Three report types are executable, each through the route that owns its
+ * definition:
  *
  * * `List Report` stores a versioned JSON definition in `Report.query`; this
  *   view renders it through the generic DocType list endpoint.
@@ -9,12 +10,14 @@
  *   route publishes the `:placeholders` that SQL declares, so this view paints
  *   one control per filter and posts the values to `/api/report/{name}/run`.
  *   The SQL never leaves the server and the Desk never sees it.
+ * * `Script Report` stores a Rhai script the server runs on the same route with
+ *   no declared filters. The Desk posts `{ filters: {} }` and paints the
+ *   columns and rows the engine answers; the script stays server-side.
  *
- * `Script Report` and `Custom Report` are listed but never executed — Ferris
- * has no Python runner — so this view says so instead of posting a fake
- * request.
+ * `Custom Report` is listed but never executed, so this view says so instead of
+ * posting a fake request.
  *
- * Both executable types render through the same `ReportTable`; only the source
+ * All executable types render through the same `ReportTable`; only the source
  * of the columns, filters and rows differs.
  */
 
@@ -29,6 +32,7 @@ import { ReportTable } from "@/components/collections/report/ReportTable";
 import {
   isExecutableReport,
   isQueryReport,
+  isScriptReport,
   type SavedReport,
 } from "@/lib/report-builder";
 import type { QueryReportField } from "@/lib/query-report";
@@ -66,6 +70,7 @@ function filterLabel(field: QueryReportField): string {
 export function SavedReportResult(props: SavedReportResultProps) {
   const executable = () => isExecutableReport(props.report.reportType);
   const query = () => isQueryReport(props.report.reportType);
+  const script = () => isScriptReport(props.report.reportType);
   const retryable = () => props.failure !== null || props.definitionError !== null;
   const clearable = () =>
     props.queryFields.some((field) => (props.queryValues[field.fieldname] ?? "") !== "");
@@ -95,11 +100,17 @@ export function SavedReportResult(props: SavedReportResultProps) {
                   "Saved query report over {doctype}; the server validates and runs its SQL.",
                   [["doctype", props.doctype]],
                 )
-              : tOr(
-                  "views.report.builder.result_description",
-                  "Saved report over {doctype}.",
-                  [["doctype", props.doctype]],
-                )}
+              : script()
+                ? tOr(
+                    "views.report.builder.result_description",
+                    "Saved Rhai report over {doctype}; the server runs its script.",
+                    [["doctype", props.doctype]],
+                  )
+                : tOr(
+                    "views.report.builder.result_description",
+                    "Saved report over {doctype}.",
+                    [["doctype", props.doctype]],
+                  )}
           </p>
         </div>
         <div class="flex flex-wrap items-center gap-2" data-print-hide>
@@ -143,7 +154,7 @@ export function SavedReportResult(props: SavedReportResultProps) {
           <p class="text-muted-foreground">
             {tOr(
               "views.report.builder.not_executable_body",
-              "Only List and Query reports run here. Script and Custom reports need a Python runner, so this Desk will not pretend to execute them.",
+              "Only List, Query and Script reports run here. Custom reports are declared, not executed.",
             )}
           </p>
         </div>

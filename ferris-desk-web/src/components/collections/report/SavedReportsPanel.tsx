@@ -3,9 +3,8 @@
  *
  * It reads rows through `POST /api/resource/Report/list` (filtered by
  * `ref_doctype`) and never keeps a second store. Every `Report` type is
- * listed, but only `List Report` and `Query Report` are executable; the row
- * keeps that fact visible so a Script/Custom report is never mistaken for a
- * button that runs.
+ * listed; List, Query and Script reports are executable, and a Custom report
+ * keeps that fact visible so it is never mistaken for a button that runs.
  *
  * Deleting always asks first. The action is offered only when the `Report`
  * metadata grants `delete` to one of the caller's roles (the same rule
@@ -66,7 +65,7 @@ export function SavedReportsPanel(props: SavedReportsPanelProps) {
           <p class="text-sm text-muted-foreground">
             {tOr(
               "views.report.builder.description",
-              "Saved report definitions for this DocType. Only List Reports run in this Desk.",
+              "Saved report definitions for this DocType. List, Query and Script reports run here.",
             )}
           </p>
         </div>

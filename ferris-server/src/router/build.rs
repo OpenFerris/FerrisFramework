@@ -565,18 +565,6 @@ pub fn build_router(
                 "email routes mounted (/api/email/*)"
             );
         }
-        // The website portal (`/api/website/*`): submission list/read/update/
-        // delete, the form preview and the route inventory. It is merged after
-        // the Core API router, so its own CSRF layer is mounted here — the
-        // session/ambient-user layers below wrap the whole merged router.
-        #[cfg(feature = "cms")]
-        {
-            api_router = api_router.merge(
-                super::website::api_routes()
-                    .route_layer(from_fn_with_state(auth_state.clone(), require_csrf)),
-            );
-            info!("website portal routes mounted (/api/website/*)");
-        }
         // The System Console (`/api/console/*`): a role-gated, read-only SQL
         // surface over the report runner. It is merged after the Core API
         // router like email/website, so the same session/ambient-user layers

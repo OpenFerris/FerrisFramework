@@ -23,7 +23,6 @@ ferris-web-shared = { path = "../../FerrisCore/ferris-web-shared" }
 chrono = { workspace = true }
 uuid = { workspace = true }
 serde = { workspace = true }
-serde_json = { workspace = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt"] }

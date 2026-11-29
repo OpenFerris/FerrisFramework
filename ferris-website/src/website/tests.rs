@@ -126,40 +126,54 @@ fn test_blog_publish_and_tags() {
 }
 
 #[test]
-fn test_web_form_validation() {
-    let form = WebForm::new(
-        "Contact",
-        "Lead",
-        vec![
-            WebFormField::new("email", "Email", "Email").required(),
-            WebFormField::new("message", "Message", "Data").required(),
-            WebFormField::new("age", "Age", "Int"),
-        ],
+fn test_raw_page_keeps_the_stored_document_and_inserts_code() {
+    let row = ferris_core::value!({
+        "route": "/landing",
+        "title": "Landing",
+        "published": true,
+        "html": "<!doctype html><html><head><title>Landing</title></head>\
+                 <body><h1>Hello</h1><script>boot()</script></body></html>",
+        "css": "h1{color:red}",
+        "javascript": "start()",
+    });
+    let page = WebPage::from_value(&row).expect("published page resolves");
+    assert!(page.is_raw());
+    let rendered = WebsiteRouter::new().render_page_with(&page, &SiteSettings::default(), "n-9");
+    assert!(rendered.html.contains("<style>h1{color:red}</style>"));
+    assert!(
+        rendered
+            .html
+            .contains("<script nonce=\"n-9\">boot()</script>")
     );
+    assert!(
+        rendered
+            .html
+            .contains("<script nonce=\"n-9\">start()</script>")
+    );
+}
 
-    // Missing required field.
-    assert!(
-        form.validate(&ferris_core::value!({ "email": "a@example.com" }))
-            .is_err()
-    );
-    // Invalid email.
-    assert!(
-        form.validate(&ferris_core::value!({ "email": "nope", "message": "hi" }))
-            .is_err()
-    );
-    // Unknown field.
-    assert!(
-        form.validate(&ferris_core::value!({ "email": "a@example.com", "message": "hi", "x": 1 }))
-            .is_err()
-    );
+#[test]
+fn test_a_page_without_html_uses_the_legacy_main_section() {
+    let row = ferris_core::value!({
+        "route": "/about",
+        "title": "About",
+        "main_section": "<p>Legacy</p>",
+        "content_type": "HTML",
+        "published": true,
+    });
+    let page = WebPage::from_value(&row).expect("published page resolves");
+    assert!(!page.is_raw());
+    let rendered = WebsiteRouter::new().render_page(&page);
+    assert!(rendered.html.contains("<p>Legacy</p>"));
+}
 
-    let cleaned = form
-        .validate(&ferris_core::value!({ "email": "a@example.com", "message": "hi" }))
-        .unwrap();
-    assert_eq!(
-        cleaned.get("email").and_then(|v| v.as_str()),
-        Some("a@example.com")
-    );
+#[test]
+fn test_web_form_is_raw_and_has_no_generated_fields() {
+    let form = WebForm::new("Contact", "Lead");
+    assert!(form.html.is_empty());
+    let rendered = form.render_raw("n-1");
+    assert!(rendered.starts_with("<!doctype html><html><head>"));
+    assert!(!rendered.contains("<form"));
 }
 
 #[test]

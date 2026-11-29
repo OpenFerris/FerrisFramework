@@ -53,10 +53,18 @@ export const LIST_REPORT_TYPE = "List Report";
  *
  * Its SQL lives in `Report.query` too, but the Desk never parses it: the
  * definition and the declared filters come from `GET /api/report/{name}`
- * (`lib/query-report.ts`). `Script Report` and `Custom Report` are still not
- * executable here and are declared as such.
+ * (`lib/query-report.ts`).
  */
 export const QUERY_REPORT_TYPE = "Query Report";
+
+/**
+ * The `Report.report_type` whose Rhai `script` runs on the server.
+ *
+ * The Desk never sees the script or builds its result: it posts `{ filters: {} }`
+ * to `POST /api/report/{name}/run` and paints the columns and rows the engine
+ * answers, exactly like a Query Report without declared filters.
+ */
+export const SCRIPT_REPORT_TYPE = "Script Report";
 
 export const REPORT_DEFINITION_VERSION = 1;
 
@@ -149,15 +157,20 @@ export function isQueryReport(reportType: string): boolean {
   return reportType.trim() === QUERY_REPORT_TYPE;
 }
 
+/** Whether the report type runs a Rhai script on the server. */
+export function isScriptReport(reportType: string): boolean {
+  return reportType.trim() === SCRIPT_REPORT_TYPE;
+}
+
 /**
  * Whether this Desk can run the report at all.
  *
- * `Query Report` needs no stored definition of ours — the server owns the SQL
- * and the filters — so it is executable even though `parseReportDefinition`
- * refuses its text. `Script Report`/`Custom Report` stay out.
+ * `Query Report` and `Script Report` need no stored definition of ours — the
+ * server owns the SQL/script and the filters — so they are executable even
+ * though `parseReportDefinition` refuses their text. `Custom Report` stays out.
  */
 export function isExecutableReport(reportType: string): boolean {
-  return isListReport(reportType) || isQueryReport(reportType);
+  return isListReport(reportType) || isQueryReport(reportType) || isScriptReport(reportType);
 }
 
 /** Read one row of `POST /api/resource/Report/list` defensively. */

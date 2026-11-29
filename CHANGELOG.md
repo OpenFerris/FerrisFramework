@@ -201,6 +201,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Cambiado
 
+- **Web Pages y Web Forms crudos**: `Web Page` y `Web Form` ganan `html`,
+  `javascript` y `css`; si hay `html` se sirve el documento tal cual (CSS en
+  `<head>`, JS en `<body>`, nonce CSP en todos los `<script>`) y solo el
+  `main_section` legacy de `Web Page` conserva el render con chrome. `Web Form`
+  deja de generar campos: se elimina `Web Form Field`, `web_form_fields`,
+  `allow_multiple`/`allow_edit`/`show_list`, el portal autenticado, el preview y
+  los endpoints `/api/website/*`. Su `POST` acepta JSON o form-urlencoded, crea
+  un documento en `doc_type`, rechaza columnas del motor y responde
+  `{ "ok": true, "name": … }`; invitados solo con `allow_guest` y destino
+  `Lead`/`Contact`. El JS del sitio usa `/api/resource` con la sesión.
 - **`ferris-print` mínimo**: el crate queda en el motor (Jinja/Typst →
   PDF/SVG/PNG/HTML) y tres endpoints: `GET /api/print/formats/{doctype}`,
   `POST /api/print/preview/{doctype}` y `POST /api/print/{doctype}/{name}`. Se

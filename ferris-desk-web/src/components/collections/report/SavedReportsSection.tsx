@@ -14,8 +14,12 @@
  *   and its declared filters from `GET /api/report/{name}`, paints one control
  *   per filter and posts the values to `POST /api/report/{name}/run`
  *   (`lib/query-report.ts`).
+ * * `Script Report` — the server owns a Rhai script. It has no `:placeholders`,
+ *   so the section posts `{ filters: {} }` to the same run route and paints the
+ *   columns and rows the engine answers; export goes through the server's CSV
+ *   route too. The script never leaves the server.
  *
- * `Script Report` and `Custom Report` are listed and never run.
+ * `Custom Report` is listed and never run.
  */
 
 import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js";
@@ -32,6 +36,7 @@ import { canDelete, readListMeta } from "@/lib/list-meta";
 import {
   isListReport,
   isQueryReport,
+  isScriptReport,
   parseReportDefinition,
   reportDefinitionColumns,
   reportDefinitionFields,
@@ -110,12 +115,16 @@ export function SavedReportsSection(props: SavedReportsSectionProps) {
     const report = selected();
     return report !== null && isQueryReport(report.reportType);
   };
+  const selectedIsScript = () => {
+    const report = selected();
+    return report !== null && isScriptReport(report.reportType);
+  };
   /**
-   * A Query Report's export is the server's own CSV of that report, gated by
-   * `Permission::Report` on its source DocType; the list's `allow_export`
-   * column does not describe it.
+   * A Query/Script Report's export is the server's own CSV of that report,
+   * gated by `Permission::Report` on its source DocType; the list's
+   * `allow_export` column does not describe it.
    */
-  const exportAllowed = () => selectedIsQuery() || allowExport();
+  const exportAllowed = () => selectedIsQuery() || selectedIsScript() || allowExport();
   const queryFields = createMemo(() => {
     const definition = queryDefinition();
     return definition === null ? [] : queryReportFields(definition, fields());
@@ -259,9 +268,44 @@ export function SavedReportsSection(props: SavedReportsSectionProps) {
     setLoading(false);
   };
 
+  /**
+   * Run a Script Report through the server's runner.
+   *
+   * A Script Report declares no `:placeholders` (its filters are the Rhai
+   * script's own business), so the payload is `{ filters: {} }`. The result
+   * shape is the same `{ columns, rows }` a Query Report answers, and the script
+   * itself never reaches the browser.
+   */
+  const runScript = async (report: SavedReport): Promise<void> => {
+    const token = ++runToken;
+    const stale = (): boolean => disposed || token !== runToken;
+    setLoading(true);
+    setFailure(null);
+    setDefinitionError(null);
+    setColumns([]);
+    setRows([]);
+    setTotal(0);
+    const result = await runQueryReport(report.name, {});
+    if (stale()) {
+      return;
+    }
+    if (result.ok) {
+      setColumns(result.value.columns);
+      setRows(result.value.rows);
+      setTotal(result.value.rows.length);
+    } else {
+      setFailure(result.message);
+    }
+    setLoading(false);
+  };
+
   const runSaved = async (report: SavedReport): Promise<void> => {
     if (isQueryReport(report.reportType)) {
       await runQuery(report);
+      return;
+    }
+    if (isScriptReport(report.reportType)) {
+      await runScript(report);
       return;
     }
     const token = ++runToken;
@@ -359,11 +403,11 @@ export function SavedReportsSection(props: SavedReportsSectionProps) {
         void loadQuery(report);
         return;
       }
-      if (!isListReport(report.reportType)) {
-        setLoading(false);
+      if (isListReport(report.reportType) || isScriptReport(report.reportType)) {
+        void runSaved(report);
         return;
       }
-      void runSaved(report);
+      setLoading(false);
     },
   );
 
@@ -388,7 +432,7 @@ export function SavedReportsSection(props: SavedReportsSectionProps) {
         }
         return;
       }
-      if (isListReport(report.reportType)) {
+      if (isListReport(report.reportType) || isScriptReport(report.reportType)) {
         void runSaved(report);
       }
     },
@@ -428,22 +472,12 @@ export function SavedReportsSection(props: SavedReportsSectionProps) {
     void refresh(props.doctype);
   };
 
-  /** Query Report export: the server's own CSV, so it re-runs its SQL safely. */
-  const exportQuery = async (report: SavedReport): Promise<void> => {
-    const definition = queryDefinition();
-    if (definition === null) {
-      return;
-    }
-    const resolved = queryReportFields(definition, fields());
-    const missing = missingQueryFilters(resolved, queryValues());
-    if (missing.length > 0) {
-      pushToast("error", requiredFilterText(missing));
-      return;
-    }
-    const result = await exportQueryReport(
-      report.name,
-      queryReportPayload(resolved, queryValues()),
-    );
+  /** Server-side export: the same CSV writer for Query and Script reports. */
+  const downloadServerExport = async (
+    report: SavedReport,
+    filters: Record<string, JsonValue>,
+  ): Promise<void> => {
+    const result = await exportQueryReport(report.name, filters);
     if (!result.ok) {
       pushToast("error", result.message);
       return;
@@ -467,6 +501,26 @@ export function SavedReportsSection(props: SavedReportsSectionProps) {
     }
   };
 
+  /** Query Report export: the server re-runs its SQL safely. */
+  const exportQuery = async (report: SavedReport): Promise<void> => {
+    const definition = queryDefinition();
+    if (definition === null) {
+      return;
+    }
+    const resolved = queryReportFields(definition, fields());
+    const missing = missingQueryFilters(resolved, queryValues());
+    if (missing.length > 0) {
+      pushToast("error", requiredFilterText(missing));
+      return;
+    }
+    await downloadServerExport(report, queryReportPayload(resolved, queryValues()));
+  };
+
+  /** Script Report export: no declared filters, so the payload is empty. */
+  const exportScript = async (report: SavedReport): Promise<void> => {
+    await downloadServerExport(report, {});
+  };
+
   const exportReport = (): void => {
     const report = selected();
     if (report === null) {
@@ -474,6 +528,10 @@ export function SavedReportsSection(props: SavedReportsSectionProps) {
     }
     if (isQueryReport(report.reportType)) {
       void exportQuery(report);
+      return;
+    }
+    if (isScriptReport(report.reportType)) {
+      void exportScript(report);
       return;
     }
     if (!allowExport()) {

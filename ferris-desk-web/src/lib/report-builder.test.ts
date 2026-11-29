@@ -7,6 +7,7 @@ import {
   isExecutableReport,
   isListReport,
   isQueryReport,
+  isScriptReport,
   parseReportDefinition,
   parseSavedReport,
   reportDefinitionColumns,
@@ -171,12 +172,14 @@ describe("request mapping", () => {
     expect(isListReport("Custom Report")).toBe(false);
   });
 
-  it("runs List and Query reports, and only those", () => {
+  it("runs List, Query and Script reports, and only those", () => {
     expect(isQueryReport("Query Report")).toBe(true);
     expect(isQueryReport("List Report")).toBe(false);
+    expect(isScriptReport("Script Report")).toBe(true);
+    expect(isScriptReport(" Query Report ")).toBe(false);
     expect(isExecutableReport("List Report")).toBe(true);
     expect(isExecutableReport("Query Report")).toBe(true);
-    expect(isExecutableReport("Script Report")).toBe(false);
+    expect(isExecutableReport(" Script Report ")).toBe(true);
     expect(isExecutableReport("Custom Report")).toBe(false);
     expect(isExecutableReport("")).toBe(false);
   });

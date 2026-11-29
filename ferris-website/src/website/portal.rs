@@ -5,14 +5,20 @@
 //! the publication rule and the cache live with the models they serve. It is
 //! deliberately HTTP-free: the caller decides how a [`PublicRoute`] becomes a
 //! response, which is what keeps the lookup testable without a server.
+//!
+//! A `Web Form` is a raw HTML page too: the GET answer is the stored document,
+//! never a form generated from metadata. Its POST is handled by the host.
 
 use std::collections::HashMap;
 use std::sync::{LazyLock, RwLock};
 use std::time::{Duration, Instant};
 
+use ferris_api::DocStore;
 use ferris_core::{Error, Value};
 use ferris_db::Db;
+use ferris_document::ListQuery;
 
+use super::settings::SiteSettings;
 use super::{WebForm, WebPage, normalize_route};
 
 /// How long a stored route is trusted before the database is consulted again.
@@ -33,12 +39,15 @@ const ROUTE_CACHE_MAX: usize = 512;
 /// `like` from loading the whole table.
 const ROUTE_MATCH_LIMIT: u32 = 25;
 
+/// Upper bound on the routes a sitemap scan materialises.
+const MAX_ROUTE_ROWS: u32 = 2_000;
+
 /// What a stored route serves.
 #[derive(Clone)]
 pub enum PublicRoute {
     /// A published `Web Page`, rendered server-side.
     Page(WebPage),
-    /// A published `Web Form`, rendered on GET and submitted on POST.
+    /// A published `Web Form`: its raw HTML on GET, its submission on POST.
     Form(WebForm),
     /// A Desk dashboard document: the client resolves it from the UI feed, so
     /// serving the SSR shell is enough to make a direct load work.
@@ -87,13 +96,7 @@ async fn lookup_stored(pool: &Db, route: &str) -> Result<PublicRoute, Error> {
     if let Some(row) = stored_row(pool, "Web Form", route, RouteMatch::Normalized).await?
         && let Some(form) = WebForm::from_value(&row)
     {
-        // The resolved inputs come from the declared `web_form_fields` rows
-        // when there are any, and from the target metadata otherwise. A
-        // declared field whose target disappeared is a configuration error, so
-        // the lookup fails instead of serving a form that writes less than its
-        // author published.
-        let meta = ferris_api::effective_meta(pool, &form.doctype).await?;
-        return Ok(PublicRoute::Form(form.resolve_fields(meta.as_ref())?));
+        return Ok(PublicRoute::Form(form));
     }
     // A Desk dashboard document: `Dashboard` rows are read as site-wide UI by
     // the feed, so their route only needs the shell to be server-rendered.
@@ -194,6 +197,74 @@ fn normalized_route_matches(stored: &str, route: &str) -> bool {
     normalize_route(stored) == route
 }
 
+/// The install-wide `Website Settings`, read as the service principal.
+///
+/// The Single is public site configuration, not caller data; the read bypasses
+/// the `Read` grant (only `System Manager` has one) without bypassing the write,
+/// which stays on the normal API path.
+///
+/// # Errors
+///
+/// The storage/metadata error of the read. A missing row is an empty object.
+#[allow(clippy::result_large_err)] // `Error` is the crate-wide type; boxing it would leak into every caller.
+pub async fn site_settings(pool: &Db) -> Result<SiteSettings, Error> {
+    let value = DocStore::read_single_system(pool, "Website Settings").await?;
+    Ok(SiteSettings::from_value(&value))
+}
+
+/// Every route the built-in `Web Page`/`Web Form` catalogues publish.
+///
+/// Used by `/sitemap.xml`. Routes are normalised, de-duplicated and sorted so
+/// two callers agree on the order.
+///
+/// # Errors
+///
+/// The storage/metadata error of either list.
+#[allow(clippy::result_large_err)] // `Error` is the crate-wide type; boxing it would leak into every caller.
+pub async fn published_routes(pool: &Db) -> Result<Vec<String>, Error> {
+    let mut routes = Vec::new();
+    for row in list_rows(pool, "Web Page").await? {
+        if let Some(page) = WebPage::from_value(&row) {
+            routes.push(page.route);
+        }
+    }
+    for row in list_rows(pool, "Web Form").await? {
+        if let Some(form) = WebForm::from_value(&row) {
+            routes.push(form.route);
+        }
+    }
+    routes.sort();
+    routes.dedup();
+    Ok(routes)
+}
+
+/// Read every row of `doctype` as the public site principal.
+///
+/// The CMS catalogues are small and are read to build a sitemap, not to serve
+/// caller data; the engine's read scope is bypassed explicitly, the same way
+/// the route resolver reads a published page.
+#[allow(clippy::result_large_err)] // `Error` is the crate-wide type; boxing it would leak into every caller.
+async fn list_rows(pool: &Db, doctype: &str) -> Result<Vec<Value>, Error> {
+    let meta = ferris_api::effective_meta(pool, doctype).await?;
+    let series = meta
+        .as_ref()
+        .map(|meta| meta.naming_series.clone())
+        .unwrap_or_default();
+    let mut context = ferris_document::EngineContext::new(doctype, series).allow_anonymous(true);
+    if let Some(meta) = &meta {
+        context = context.with_meta(meta);
+    }
+    let query = ListQuery {
+        limit: Some(MAX_ROUTE_ROWS),
+        order_by: Some("route asc".to_string()),
+        ..Default::default()
+    };
+    let (rows, _) = ferris_document::DocumentEngine::new(pool.clone())
+        .list(&context, &query)
+        .await?;
+    Ok(rows)
+}
+
 fn cached_route(key: &str) -> Option<PublicRoute> {
     let cache = ROUTE_CACHE
         .read()
@@ -241,7 +312,7 @@ mod tests {
     }
 
     /// The documented precedence: a `Web Page` wins over a `Web Form` on the
-    /// same route, which is why the Desk exposes the inventory endpoint.
+    /// same route.
     #[tokio::test]
     async fn a_web_page_wins_over_a_web_form_on_the_same_route() {
         crate::doctypes::register_doctypes();
