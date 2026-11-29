@@ -9,7 +9,7 @@
 //! it, so `ferris-core` and the registry are always available here.
 //!
 //! The sidebar lists the public-site DocTypes first, then the Customize group
-//! (`Website Settings` and `Portal Settings` are Singles). `Webpage` from the
+//! (`Website Settings` is a Single). `Webpage` from the
 //! catalogue is declared and linked as the canonical
 //! `Web Page` (Frappe spelling).
 #![allow(clippy::doc_markdown)]
@@ -32,7 +32,6 @@ pub fn website_workspace() -> WorkspaceSpec {
         .item(Item::doctype("Web Page"))
         .item(Item::doctype("Web Form"))
         .item(Item::doctype("Website Settings"))
-        .item(Item::doctype("Portal Settings"))
         .group(
             "Customize",
             vec![

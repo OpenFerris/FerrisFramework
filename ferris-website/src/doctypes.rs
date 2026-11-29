@@ -8,10 +8,10 @@
 //! are served as the page itself. There is no form builder and no field list
 //! derived from metadata; the generic Desk form for the `DocType` is the editor.
 //!
-//! Two of them are **Singles** (`is_single`): `Website Settings` and
-//! `Portal Settings`. A Single is one fixed row named after its DocType, read
-//! and written through `get_single`/`save_single`; it has no list view and
-//! its row is created lazily.
+//! `Website Settings` is a **Single** (`is_single`): one fixed row named after
+//! its DocType, read and written through `get_single`/`save_single`; it has no
+//! list view and its row is created lazily. The portal itself is raw code, so
+//! there is no second portal-settings document to keep.
 //!
 //! Native: this crate is server-side only. The wasm `hydrate` build does not
 //! depend on it, so the API stays out of the browser bundle.
@@ -186,28 +186,6 @@ pub fn website_settings_meta() -> DoctypeMeta {
         .permission(system_manager_single())
 }
 
-/// Single: how the logged-in portal is presented.
-#[must_use]
-pub fn portal_settings_meta() -> DoctypeMeta {
-    DoctypeMeta::new("Portal Settings", MODULE)
-        .description("Presentation of the logged-in user portal.")
-        .single()
-        .sort("modified", "desc")
-        .field(FieldMeta::link("default_role", "Role").label("Default Role"))
-        .field(FieldMeta::data("home_page").label("Home Page"))
-        .field(
-            FieldMeta::check("hide_standard_sidebar")
-                .label("Hide Standard Sidebar")
-                .default_value("0"),
-        )
-        .field(
-            FieldMeta::check("show_my_workspaces")
-                .label("Show My Workspaces")
-                .default_value("1"),
-        )
-        .permission(system_manager_single())
-}
-
 /// A custom JavaScript fragment injected into the public site.
 #[must_use]
 pub fn website_script_meta() -> DoctypeMeta {
@@ -264,7 +242,6 @@ pub fn doctype_metas() -> Vec<DoctypeMeta> {
         web_page_meta(),
         web_form_meta(),
         website_settings_meta(),
-        portal_settings_meta(),
         // Customize
         website_script_meta(),
         website_theme_meta(),
@@ -348,13 +325,13 @@ mod tests {
     }
 
     #[test]
-    fn only_website_and_portal_settings_are_singles() {
+    fn only_website_settings_is_a_single() {
         let singles: Vec<_> = doctype_metas()
             .into_iter()
             .filter(|m| m.is_single)
             .map(|m| m.name)
             .collect();
-        assert_eq!(singles, vec!["Website Settings", "Portal Settings"]);
+        assert_eq!(singles, vec!["Website Settings"]);
     }
 
     #[test]
