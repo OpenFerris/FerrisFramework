@@ -41,23 +41,20 @@ import {
   markWorkspacesWithPages,
   workspaceOpenRoute,
 } from "@/lib/workspaces";
-import { DesktopIconGrid, type Seam } from "@/components/dashboard/DesktopTiles";
+import { DesktopIconGrid } from "@/components/dashboard/DesktopTiles";
 import { DeleteFolderDialog, FolderFormDialog } from "@/components/desktop/FolderDialogs";
 import {
   addFolder,
-  closestAttr,
   deleteFolder,
   editFolder,
   fetchDeskIcons,
   folderOf,
-  hideIcon,
-  moveIcon,
-  moveRelative,
   moveToFolder,
   saveDeskIcons,
   seededIcons,
-  type IconDrop,
 } from "@/lib/desktop";
+import { createArrangeController } from "./desktop/arrange";
+import { createFolderController } from "./desktop/use-folders";
 
 type State = "loading" | "ready" | "error";
 
@@ -84,11 +81,8 @@ export default function DesktopPage() {
   const [canArrange, setCanArrange] = createSignal(false);
   const [editing, setEditing] = createSignal(false);
   const [selectedId, setSelectedId] = createSignal<string | null>(null);
-  const [dragging, setDragging] = createSignal<string | null>(null);
-  const [over, setOver] = createSignal<Seam | null>(null);
 
-  const [folderOpen, setFolderOpen] = createSignal(false);
-  const [folderId, setFolderId] = createSignal<string | null>(null);
+  const folderDialog = createFolderController(icons);
   const [formOpen, setFormOpen] = createSignal(false);
   const [formId, setFormId] = createSignal<string | null>(null);
   const [formLabel, setFormLabel] = createSignal("");
@@ -168,22 +162,10 @@ export default function DesktopPage() {
     });
   };
 
-  const folderLabel = createMemo(() => {
-    const id = folderId();
-    return id === null ? "" : (folderOf(icons(), id)?.label ?? "");
-  });
-  const folderMembers = createMemo(() => {
-    const id = folderId();
-    if (id === null) {
-      return [];
-    }
-    return (folderOf(icons(), id)?.items ?? []).filter((item) => !item.hidden);
-  });
-
   const openWorkspace = (name: string): void => {
     const workspace = workspaces().find((entry) => entry.name === name);
     const route = workspace === undefined ? null : workspaceOpenRoute(workspace);
-    setFolderOpen(false);
+    folderDialog.close();
     if (route === null) {
       pushToast("info", tOr("desk.desktop.no_route", "This workspace has no page yet."));
       return;
@@ -200,17 +182,6 @@ export default function DesktopPage() {
     setFormIcon(folder?.icon ?? "Folder");
     setFormColor(folder?.color ?? "");
     setFormOpen(true);
-  };
-
-  /** Enter or leave arrange mode; a half-finished drag is abandoned. */
-  const toggleEdit = (): void => {
-    if (!editing()) {
-      setOver(null);
-      setDragging(null);
-    } else {
-      setSelectedId(null);
-    }
-    setEditing((current) => !current);
   };
 
   const startEditFolder = (id: string): void => {
@@ -234,30 +205,25 @@ export default function DesktopPage() {
     setFormOpen(false);
   };
 
-  const runAction = (action: string, id: string): void => {
-    switch (action) {
-      case "edit-folder":
-        startEditFolder(id);
-        return;
-      case "delete-folder":
-        setDeleteId(id);
-        setDeleteOpen(true);
-        return;
-      case "hide":
-        save(hideIcon(icons(), id, true));
-        return;
-      case "unhide":
-        save(hideIcon(icons(), id, false));
-        return;
-      case "move-left":
-        save(moveRelative(icons(), id, -1));
-        return;
-      case "move-right":
-        save(moveRelative(icons(), id, 1));
-        return;
-      default:
-        return;
+  const arrange = createArrangeController({
+    icons,
+    editing,
+    save,
+    onEditFolder: startEditFolder,
+    onDeleteFolder: (id) => {
+      setDeleteId(id);
+      setDeleteOpen(true);
+    },
+  });
+
+  /** Enter or leave arrange mode; a half-finished drag is abandoned. */
+  const toggleEdit = (): void => {
+    if (!editing()) {
+      arrange.reset();
+    } else {
+      setSelectedId(null);
     }
+    setEditing((current) => !current);
   };
 
   const onClick = (event: MouseEvent): void => {
@@ -270,8 +236,7 @@ export default function DesktopPage() {
     }
     const folderButton = target.closest("[data-folder]");
     if (folderButton !== null) {
-      setFolderId(folderButton.getAttribute("data-folder") ?? "");
-      setFolderOpen(true);
+      folderDialog.openFolder(folderButton.getAttribute("data-folder") ?? "");
       return;
     }
     const workspace = target.closest("[data-workspace]");
@@ -282,85 +247,6 @@ export default function DesktopPage() {
     if (editing()) {
       setSelectedId(null);
     }
-  };
-
-  const onDragStart = (event: DragEvent): void => {
-    if (!editing()) {
-      return;
-    }
-    const target = event.target;
-    if (!(target instanceof Element)) {
-      return;
-    }
-    const id = closestAttr(target, "data-icon");
-    if (id !== "") {
-      setDragging(id);
-    }
-  };
-
-  const onDragOver = (event: DragEvent): void => {
-    if (!editing() || dragging() === null) {
-      return;
-    }
-    event.preventDefault();
-    const target = event.target;
-    if (!(target instanceof Element)) {
-      return;
-    }
-    const id = closestAttr(target, "data-icon");
-    if (id === "") {
-      if (over() !== null) {
-        setOver(null);
-      }
-      return;
-    }
-    const tile = target.closest("[data-icon]");
-    const after =
-      tile === null
-        ? false
-        : (() => {
-            const rect = tile.getBoundingClientRect();
-            return event.clientX > rect.left + rect.width / 2;
-          })();
-    const current = over();
-    if (current === null || current.id !== id || current.after !== after) {
-      setOver({ id, after });
-    }
-  };
-
-  const onDrop = (event: DragEvent): void => {
-    if (!editing()) {
-      return;
-    }
-    event.preventDefault();
-    const source = dragging();
-    setDragging(null);
-    setOver(null);
-    if (source === null) {
-      return;
-    }
-    const target = event.target;
-    if (!(target instanceof Element)) {
-      save(moveIcon(icons(), source, { after: false }));
-      return;
-    }
-    const inside = closestAttr(target, "data-folder-scope");
-    const targetId = closestAttr(target, "data-icon");
-    const tile = target.closest("[data-icon]");
-    const after =
-      tile === null
-        ? false
-        : event.clientX > tile.getBoundingClientRect().left + tile.getBoundingClientRect().width / 2;
-    const drop: IconDrop =
-      inside === ""
-        ? { target: targetId === "" ? undefined : targetId, after }
-        : { inside, target: targetId === "" ? undefined : targetId, after };
-    save(moveIcon(icons(), source, drop));
-  };
-
-  const onDragEnd = (): void => {
-    setDragging(null);
-    setOver(null);
   };
 
   const shown = createMemo(() => icons().filter((icon) => !icon.hidden));
@@ -424,10 +310,10 @@ export default function DesktopPage() {
       class="flex h-full flex-col"
       data-name="Desktop"
       onClick={onClick}
-      onDragStart={onDragStart}
-      onDragOver={onDragOver}
-      onDrop={onDrop}
-      onDragEnd={onDragEnd}
+      onDragStart={arrange.onDragStart}
+      onDragOver={arrange.onDragOver}
+      onDrop={arrange.onDrop}
+      onDragEnd={arrange.onDragEnd}
     >
       <div class="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-5 p-4 sm:p-6">
         <PageHeader
@@ -519,14 +405,14 @@ export default function DesktopPage() {
                 <DesktopIconGrid
                   icons={shown()}
                   editing={editing}
-                  over={over}
+                  over={arrange.over}
                   selectedId={selectedId}
                   folders={folders()}
                   onOpen={openWorkspace}
                   onFile={(id, folder) =>
                     save(moveToFolder(icons(), id, folder === "" ? null : folder))
                   }
-                  onAction={runAction}
+                  onAction={arrange.runAction}
                 />
               </section>
 
@@ -611,7 +497,7 @@ export default function DesktopPage() {
                     onFile={(id, folder) =>
                       save(moveToFolder(icons(), id, folder === "" ? null : folder))
                     }
-                    onAction={runAction}
+                    onAction={arrange.runAction}
                   />
                 </section>
               </Show>
@@ -621,32 +507,32 @@ export default function DesktopPage() {
       </div>
 
       <Dialog
-        open={folderOpen()}
-        title={folderLabel()}
-        onClose={() => setFolderOpen(false)}
+        open={folderDialog.open()}
+        title={folderDialog.label()}
+        onClose={folderDialog.close}
         class="w-[30rem] max-w-[calc(100vw-2rem)]"
       >
         <div
-          data-folder-scope={folderId() ?? ""}
+          data-folder-scope={folderDialog.id() ?? ""}
           class="max-h-[22rem] overflow-y-auto overscroll-contain"
         >
           <Show
-            when={folderMembers().length > 0}
+            when={folderDialog.members().length > 0}
             fallback={
               <Empty class="border-0 p-6">
                 <EmptyMedia variant="icon">
                   <Icon name="folder" class="size-5" />
                 </EmptyMedia>
                 <EmptyTitle class="text-base">
-                  {t("desk.folder.empty_caption", [["label", folderLabel()]])}
+                  {t("desk.folder.empty_caption", [["label", folderDialog.label()]])}
                 </EmptyTitle>
               </Empty>
             }
           >
             <DesktopIconGrid
-              icons={folderMembers()}
+              icons={folderDialog.members()}
               editing={editing}
-              over={over}
+              over={arrange.over}
               selectedId={selectedId}
               folders={folders()}
               compact
@@ -654,7 +540,7 @@ export default function DesktopPage() {
               onFile={(id, folder) =>
                 save(moveToFolder(icons(), id, folder === "" ? null : folder))
               }
-              onAction={runAction}
+              onAction={arrange.runAction}
             />
           </Show>
         </div>

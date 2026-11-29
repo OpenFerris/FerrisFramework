@@ -19,11 +19,7 @@
 import { For, Show } from "solid-js";
 import { useLocation, useNavigate } from "@solidjs/router";
 
-import {
-  useFormBar,
-  type FormBarMenuItem,
-  type FormBarSwitcher,
-} from "@/components/form/form-bar";
+import { useFormBar, type FormBarMenuItem } from "@/components/form/form-bar";
 import { ListIcon } from "@/components/list/icons";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -47,7 +43,16 @@ import { safeHref, type Workspace } from "@/lib/modules";
 import type { Crumb } from "./crumbs";
 import { Icon } from "./icons";
 import { isDeskHome, isDeskPath } from "./routing";
+import { SwitcherMenu } from "./switcher-menu";
 import { st } from "./text";
+import {
+  backCrumb,
+  currentCrumbLabel,
+  isFullscreen,
+  parentCrumb,
+  visibleActions,
+  visibleButtons,
+} from "./top-bar-nav";
 import type { SiteSettings, WebUser } from "./types";
 import { UserMenu } from "./user-menu";
 
@@ -76,57 +81,10 @@ export function TopBar(props: TopBarProps) {
   // search and the personal shortcuts, exactly as the Leptos shared top bar
   // does (the search palette and the user menu stay in the rail).
   const form = () => formBar?.state() ?? null;
-  /** The dashboard-style full-screen mode (`TopBarChromeSpec`). */
-  const fullscreen = () => form()?.chrome?.fullscreen === true;
-  /** Actions the route keeps on screen while full-screen is active. */
-  const visibleActions = () =>
-    fullscreen()
-      ? (form()?.actions ?? []).filter((action) => action.keepInFullscreen === true)
-      : (form()?.actions ?? []);
-  const visibleButtons = () =>
-    fullscreen()
-      ? (form()?.buttons ?? []).filter((button) => button.keepInFullscreen === true)
-      : (form()?.buttons ?? []);
+  const fullscreen = () => isFullscreen(form());
   const helpLink = () => safeHref(props.site.help_link);
   const siteLogo = () => safeHref(props.site.logo);
-  const currentCrumb = (): string => {
-    const crumbs = props.crumbs;
-    for (let index = crumbs.length - 1; index >= 0; index -= 1) {
-      const crumb = crumbs[index];
-      if (crumb !== undefined && crumb.current) {
-        return form()?.title ?? crumb.label;
-      }
-    }
-    return form()?.title ?? crumbs[crumbs.length - 1]?.label ?? "";
-  };
-  const currentIndex = (): number => {
-    for (let index = props.crumbs.length - 1; index >= 0; index -= 1) {
-      if (props.crumbs[index]?.current === true) {
-        return index;
-      }
-    }
-    return props.crumbs.length - 1;
-  };
-  // The phone trail: the nearest ancestor with a real page is the way back, and
-  // the immediate parent (the DocType list of a form) names the document's
-  // home above its own id — `desk/top_bar` in the Leptos `TopBar`.
-  const backCrumb = (): Crumb | null => {
-    for (let index = currentIndex() - 1; index >= 0; index -= 1) {
-      const crumb = props.crumbs[index];
-      if (crumb?.href !== undefined) {
-        return crumb;
-      }
-    }
-    return null;
-  };
-  const parentCrumb = (): Crumb | null => {
-    const index = currentIndex();
-    if (index < 2) {
-      return null;
-    }
-    const previous = props.crumbs[index - 1];
-    return previous?.href !== undefined ? previous : null;
-  };
+  const currentCrumb = () => currentCrumbLabel(props.crumbs, form()?.title ?? null);
 
   return (
     <header class="ferris-topbar sticky top-0 z-30 border-b text-foreground">
@@ -163,7 +121,7 @@ export function TopBar(props: TopBarProps) {
           </Show>
           <Show when={!isDeskHome(location.pathname) && props.crumbs.length > 0}>
             <div class="flex min-w-0 flex-1 items-center gap-1.5 md:hidden">
-              <Show when={backCrumb()}>
+              <Show when={backCrumb(props.crumbs)}>
                 {(crumb) => (
                   <a
                     href={crumb().href ?? "/"}
@@ -175,7 +133,7 @@ export function TopBar(props: TopBarProps) {
                 )}
               </Show>
               <span class="flex min-w-0 flex-1 flex-col justify-center leading-tight">
-                <Show when={form() === null && parentCrumb()}>
+                <Show when={form() === null && parentCrumb(props.crumbs)}>
                   {(parent) => (
                     <span class="truncate text-xs text-muted-foreground">
                       {parent().label}
@@ -301,7 +259,7 @@ export function TopBar(props: TopBarProps) {
                   the Desk paints them: between the breadcrumbs and the primary
                   action, never a second toolbar inside the page. An action with
                   a menu (the export) opens a dropdown from the same glyph. */}
-              <For each={visibleActions()}>
+              <For each={visibleActions(form())}>
                 {(action) => (
                   <Show
                     when={action.menu}
@@ -349,7 +307,7 @@ export function TopBar(props: TopBarProps) {
               {/* The dashboard's labelled actions (Save/Cancel/Add/…), in the
                   reference order: buttons first, then the switcher and the
                   primary. In full screen only a button marked for it survives. */}
-              <For each={visibleButtons()}>
+              <For each={visibleButtons(form())}>
                 {(button) => (
                   <Button
                     variant={button.variant ?? "outline"}
@@ -505,50 +463,6 @@ export function TopBar(props: TopBarProps) {
         </Show>
       </div>
     </header>
-  );
-}
-
-/**
- * The switcher as a dropdown.
- *
- * The current mode is the trigger (not a menu item): `view_switcher` filters
- * it out of the items, so choosing the mode already on screen is not offered.
- */
-function SwitcherMenu(props: {
-  switcher: FormBarSwitcher;
-  onNavigate: (href: string) => void;
-}) {
-  const others = () =>
-    props.switcher.options.filter((option) => option.href !== props.switcher.current.href);
-
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        class="inline-flex h-8 items-center gap-1.5 rounded-md border border-input bg-background px-3 text-sm font-medium shadow-xs transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 max-md:h-10"
-        aria-label={props.switcher.label}
-        title={props.switcher.label}
-      >
-        <Show when={props.switcher.current.icon}>
-          {(icon) => <Icon name={icon()} class="size-4 shrink-0" />}
-        </Show>
-        <span class="max-md:sr-only">{props.switcher.current.label}</span>
-        <Icon name="chevron-down" class="size-3.5" />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        <For each={others()}>
-          {(option) => (
-            <DropdownMenuItem onSelect={() => props.onNavigate(option.href)}>
-              <Show when={option.icon}>
-                {(icon) => (
-                  <Icon name={icon()} class="size-4 shrink-0 text-muted-foreground" />
-                )}
-              </Show>
-              {option.label}
-            </DropdownMenuItem>
-          )}
-        </For>
-      </DropdownMenuContent>
-    </DropdownMenu>
   );
 }
 

@@ -18,145 +18,30 @@
  * the gaps named at the bottom of the inspector.
  */
 
-import { ariaBool, boolAttr } from "@/lib/aria";
+import { createTrackedEffect, createSignal, createEffect, onSettled, Show } from "solid-js";
+
 import { on } from "@/lib/solid-compat";
-
-
-import { createTrackedEffect, createSignal, For, onCleanup, onSettled, Show, createEffect } from "solid-js";
-
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Checkbox, Input, Select, Textarea } from "@/components/ui/input";
 import { t } from "@/app/text";
 import { apiGet, apiRequest, errorText } from "@/lib/effects";
 import { metaText } from "@/lib/form-doctype";
-import { dropAnchor, fieldLabel, isRecord, itemIndex } from "@/lib/form-layout";
+import { dropAnchor, isRecord } from "@/lib/form-layout";
 import type { FieldState, FormView } from "@/types/bridge";
 
 import {
   jsonBody,
   parseCustomization,
-  type CustomFieldSpec,
   type Customization,
 } from "./api-types";
+import { LayoutCanvas } from "./LayoutCanvas";
+import { LayoutCustomFields } from "./LayoutCustomFields";
 import { LayoutExport } from "./LayoutExport";
+import { createFieldEditing } from "./layout-field-editing";
+import { EMPTY_DRAFT, type Draft } from "./layout-fields";
+import { LayoutInspector } from "./LayoutInspector";
 import { LayoutSettings } from "./LayoutSettings";
-
-const FIELD_TYPES = [
-  "Data",
-  "Text",
-  "Small Text",
-  "Long Text",
-  "Text Editor",
-  "Markdown Editor",
-  "Code",
-  "HTML Editor",
-  "Int",
-  "Float",
-  "Currency",
-  "Percent",
-  "Check",
-  "Select",
-  "Date",
-  "Datetime",
-  "Time",
-  "Week",
-  "Color",
-  "Password",
-  "Email",
-  "Phone",
-  "URL",
-  "JSON",
-  "Attach",
-  "Attach Image",
-  "Attachment Gallery",
-  "Geolocation",
-  "Signature",
-  "Barcode",
-  "Rating",
-  "Duration",
-  "Table MultiSelect",
-  "Link",
-  "Dynamic Link",
-  "Table",
-  "HTML",
-  "Heading",
-  "Button",
-  "Widget",
-  "Read Only",
-  "Tab Break",
-  "Section Break",
-  "Column Break",
-] as const;
-
-type HistoryOp =
-  | {
-      kind: "property";
-      fieldname: string;
-      property: string;
-      before: string | null;
-      after: string | null;
-    }
-  | { kind: "field-create"; spec: CustomFieldSpec }
-  | { kind: "field-delete"; spec: CustomFieldSpec };
-
-interface Draft {
-  label: string;
-  fieldtype: string;
-  options: string;
-  defaultValue: string;
-  description: string;
-  dependsOn: string;
-  placeholder: string;
-  reqd: boolean;
-  hidden: boolean;
-  readOnly: boolean;
-  bold: boolean;
-  allowOnSubmit: boolean;
-  fetchFrom: string;
-  fetchIfEmpty: boolean;
-  precision: string;
-  maxLength: string;
-  minValue: string;
-  maxValue: string;
-  /** Listing properties, seeded from the effective metadata. */
-  inListView: boolean;
-  inStandardFilter: boolean;
-  unique: boolean;
-  /** Advanced properties the engine applies but the first section omits. */
-  inGlobalSearch: boolean;
-  ignoreUserPermissions: boolean;
-  permlevel: string;
-  mask: boolean;
-}
-
-const EMPTY_DRAFT: Draft = {
-  label: "",
-  fieldtype: "Data",
-  options: "",
-  defaultValue: "",
-  description: "",
-  dependsOn: "",
-  placeholder: "",
-  reqd: false,
-  hidden: false,
-  readOnly: false,
-  bold: false,
-  allowOnSubmit: false,
-  fetchFrom: "",
-  fetchIfEmpty: false,
-  precision: "",
-  maxLength: "",
-  minValue: "",
-  maxValue: "",
-  inListView: false,
-  inStandardFilter: false,
-  unique: false,
-  inGlobalSearch: false,
-  ignoreUserPermissions: false,
-  permlevel: "",
-  mask: false,
-};
+import { LayoutToolbar } from "./LayoutToolbar";
+import { createFieldDrag, moveDownTarget, moveEndTarget, moveUpTarget } from "./layout-drag";
+import { createLayoutHistory, type HistoryOp } from "./layout-history";
 
 export interface LayoutEditorProps {
   view: FormView;
@@ -171,14 +56,12 @@ export function LayoutEditor(props: LayoutEditorProps) {
   const [draft, setDraft] = createSignal<Draft>({ ...EMPTY_DRAFT });
   const [error, setError] = createSignal<string | null>(null);
   const [saving, setSaving] = createSignal(false);
-  const [undoStack, setUndoStack] = createSignal<HistoryOp[]>([]);
-  const [redoStack, setRedoStack] = createSignal<HistoryOp[]>([]);
   const [moveBefore, setMoveBefore] = createSignal("");
-  const [creating, setCreating] = createSignal<CustomFieldSpec | null>(null);
   const [meta, setMeta] = createSignal<unknown>(null);
   const [settingsOpen, setSettingsOpen] = createSignal(false);
   const [exportOpen, setExportOpen] = createSignal(false);
-  const [dragging, setDragging] = createSignal<string | null>(null);
+
+  const history = createLayoutHistory();
 
   const base = () => `/api/customization/${encodeURIComponent(props.view.doctype)}`;
   const flatFields = () => props.view.fields;
@@ -327,11 +210,6 @@ export function LayoutEditor(props: LayoutEditorProps) {
     return true;
   };
 
-  const record = (op: HistoryOp) => {
-    setUndoStack((current) => [...current, op]);
-    setRedoStack([]);
-  };
-
   const saveDraft = async () => {
     const field = selectedField();
     if (field === undefined) {
@@ -411,7 +289,7 @@ export function LayoutEditor(props: LayoutEditorProps) {
     for (const change of changes) {
       if (await writeProperty(field.fieldname, change.property, change.after)) {
         written += 1;
-        record({
+        history.record({
           kind: "property",
           fieldname: field.fieldname,
           property: change.property,
@@ -480,8 +358,7 @@ export function LayoutEditor(props: LayoutEditorProps) {
   };
 
   const step = async (redo: boolean) => {
-    const stack = redo ? redoStack() : undoStack();
-    const op = stack[stack.length - 1];
+    const op = history.top(redo);
     if (op === undefined) {
       return;
     }
@@ -491,13 +368,7 @@ export function LayoutEditor(props: LayoutEditorProps) {
       setSaving(false);
       return;
     }
-    if (redo) {
-      setRedoStack((current) => current.slice(0, -1));
-      setUndoStack((current) => [...current, op]);
-    } else {
-      setUndoStack((current) => current.slice(0, -1));
-      setRedoStack((current) => [...current, op]);
-    }
+    history.commit(op, redo);
     setSaving(false);
     await props.onRefresh();
     await loadCustom();
@@ -525,10 +396,8 @@ export function LayoutEditor(props: LayoutEditorProps) {
     };
     window.addEventListener("keydown", handler);
 
-
     return () => window.removeEventListener("keydown", handler);
   });
-
 
   /* ---------------------------------------------------------------- moves */
 
@@ -548,7 +417,7 @@ export function LayoutEditor(props: LayoutEditorProps) {
     if (!(await writeProperty(fieldname, "insert_after", anchor))) {
       return;
     }
-    record({
+    history.record({
       kind: "property",
       fieldname,
       property: "insert_after",
@@ -561,26 +430,21 @@ export function LayoutEditor(props: LayoutEditorProps) {
   };
 
   const moveToEnd = async (fieldname: string) => {
-    const names = flatNames().filter((name) => name !== fieldname);
-    const last = names[names.length - 1];
+    const last = moveEndTarget(flatNames(), fieldname);
     if (last !== undefined) {
       await moveWithAnchor(fieldname, last);
     }
   };
 
   const moveUp = (fieldname: string) => {
-    const names = flatNames();
-    const index = names.indexOf(fieldname);
-    const before = index > 0 ? names[index - 1] : undefined;
+    const before = moveUpTarget(flatNames(), fieldname);
     if (before !== undefined) {
       void moveField(fieldname, before);
     }
   };
 
   const moveDown = (fieldname: string) => {
-    const names = flatNames();
-    const index = names.indexOf(fieldname);
-    const before = index >= 0 ? names[index + 2] : undefined;
+    const before = moveDownTarget(flatNames(), fieldname);
     if (before !== undefined) {
       void moveField(fieldname, before);
     } else {
@@ -588,223 +452,45 @@ export function LayoutEditor(props: LayoutEditorProps) {
     }
   };
 
+  const drag = createFieldDrag((fieldname, before) => {
+    void moveField(fieldname, before);
+  });
+
   /* --------------------------------------------------------------- create */
 
-  const beginCreate = () => {
-    setCreating({
-      fieldname: "",
-      fieldtype: "Data",
-      label: "",
-      reqd: false,
-      hidden: false,
-      read_only: false,
-    });
-  };
-
-  const patchCreate = (patchValue: Partial<CustomFieldSpec>) => {
-    setCreating((current) => (current === null ? null : { ...current, ...patchValue }));
-  };
-
-  const commitCreate = async () => {
-    const spec = creating();
-    if (spec === null) {
-      return;
-    }
-    if (!/^[a-z][a-z0-9_]*$/.test(spec.fieldname)) {
-      setError(t("components.form.layout.fieldname_invalid"));
-      return;
-    }
-    setSaving(true);
-    const outcome = await apiRequest({
-      method: "POST",
-      path: `${base()}/fields`,
-      body: jsonBody(spec),
-    });
-    setSaving(false);
-    if (!outcome.ok || outcome.status < 200 || outcome.status >= 300) {
-      setError(errorText(outcome, t("components.form.layout.create_failed")));
-      return;
-    }
-    record({ kind: "field-create", spec });
-    setCreating(null);
-    setSelected(spec.fieldname);
-    props.onNotify(
-      "success",
-      t("components.form.layout.field_created", [["field", spec.fieldname]]),
-    );
-    await props.onRefresh();
-    await loadCustom();
-  };
-
-  const deleteCustomField = async (spec: CustomFieldSpec) => {
-    if (
-      typeof window !== "undefined" &&
-      !window.confirm(
-        t("components.form.layout.delete_confirm", [["field", spec.fieldname]]),
-      )
-    ) {
-      return;
-    }
-    setSaving(true);
-    const outcome = await apiRequest({
-      method: "DELETE",
-      path: `${base()}/fields/${encodeURIComponent(spec.fieldname)}`,
-      body: null,
-    });
-    setSaving(false);
-    if (!outcome.ok || outcome.status < 200 || outcome.status >= 300) {
-      setError(errorText(outcome, t("components.form.layout.delete_failed")));
-      return;
-    }
-    record({ kind: "field-delete", spec });
-    if (selected() === spec.fieldname) {
-      setSelected(null);
-    }
-    props.onNotify(
-      "success",
-      t("components.form.layout.field_deleted", [["field", spec.fieldname]]),
-    );
-    await props.onRefresh();
-    await loadCustom();
-  };
+  const editing = createFieldEditing({
+    base,
+    setSaving: (value) => setSaving(value),
+    setError: (message) => setError(message),
+    record: (op) => history.record(op),
+    selected,
+    setSelected: (fieldname) => setSelected(fieldname),
+    onRefresh: () => props.onRefresh(),
+    onNotify: (level, text) => props.onNotify(level, text),
+    reload: () => loadCustom(),
+  });
 
   /* ---------------------------------------------------------------- render */
 
-  const sectionBreakFor = (tab: string, heading: string): FieldState | undefined => {
-    const fields = flatFields();
-    const sectionIndex = props.view.sections.findIndex(
-      (section) => section.tab === tab && section.heading === heading,
-    );
-    if (sectionIndex < 0) {
-      return undefined;
-    }
-    const section = props.view.sections[sectionIndex];
-    const first = section?.items[0];
-    if (first === undefined) {
-      return undefined;
-    }
-    for (let index = itemIndex(first) - 1; index >= 0; index -= 1) {
-      const field = fields[index];
-      if (field === undefined) {
-        break;
-      }
-      if (field.fieldtype === "Section Break") {
-        return field;
-      }
-      if (field.fieldtype === "Tab Break") {
-        break;
-      }
-    }
-    return undefined;
-  };
-
-  const tabBreakFor = (tab: string): FieldState | undefined =>
-    flatFields().find(
-      (field) => field.fieldtype === "Tab Break" && field.fieldname.trim() === tab,
-    );
-
-  /** The column breaks of one section, in reading order, for direct selection. */
-  const columnBreaksFor = (tab: string, heading: string): FieldState[] => {
-    const fields = flatFields();
-    const breakField = sectionBreakFor(tab, heading);
-    const start = breakField === undefined ? 0 : fields.indexOf(breakField) + 1;
-    if (start < 0) {
-      return [];
-    }
-    const out: FieldState[] = [];
-    for (let index = start; index < fields.length; index += 1) {
-      const field = fields[index];
-      if (field === undefined) {
-        break;
-      }
-      // The next section or tab closes the run: a column break there belongs
-      // to the following section.
-      if (field.fieldtype === "Section Break" || field.fieldtype === "Tab Break") {
-        break;
-      }
-      if (field.fieldtype === "Column Break") {
-        out.push(field);
-      }
-    }
-    return out;
-  };
-
-  const isBreak = (field: FieldState) =>
-    field.fieldtype === "Tab Break" ||
-    field.fieldtype === "Section Break" ||
-    field.fieldtype === "Column Break";
-
-  const exitHref = () =>
-    `/desk/${encodeURIComponent(props.module)}/${encodeURIComponent(props.view.doctype)}`;
-
   return (
     <section class="flex min-w-0 flex-col gap-3" aria-labelledby="layout-title">
-      <header class="flex flex-col gap-2 rounded-xl border bg-card px-3 py-2">
-        <div class="flex min-w-0 flex-wrap items-center gap-2">
-          <Button as="a" variant="ghost" size="sm" href={exitHref()}>
-            <span aria-hidden="true">←</span> {t("components.form.menu.back_to_list")}
-          </Button>
-          <div class="min-w-0 flex-1">
-            <h1 id="layout-title" class="truncate text-base font-semibold">
-              {t("components.form.layout.title", [["doctype", props.view.doctype]])}
-            </h1>
-            <p class="truncate text-xs text-muted-foreground">
-              {t("components.form.layout.subtitle")}
-            </p>
-          </div>
-        </div>
-        <div class="flex flex-wrap items-center gap-2 sm:justify-end">
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-label={t("components.form.layout.undo")}
-            disabled={saving() || undoStack().length === 0}
-            onClick={() => void step(false)}
-          >
-            <span aria-hidden="true">↶</span> {t("components.form.layout.undo_short")}
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-label={t("components.form.layout.redo")}
-            disabled={saving() || redoStack().length === 0}
-            onClick={() => void step(true)}
-          >
-            <span aria-hidden="true">↷</span> {t("components.form.layout.redo_short")}
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={saving()}
-            onClick={() => {
-              void props.onRefresh();
-              void loadCustom();
-              void loadMeta();
-            }}
-          >
-            {t("components.form.menu.reload")}
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={saving() || meta() === null}
-            onClick={() => setSettingsOpen(true)}
-          >
-            {t("components.form.menu.doctype_settings")}
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={saving()}
-            onClick={() => setExportOpen(true)}
-          >
-            {t("components.form.menu.export_fixtures")}
-          </Button>
-          <Button as="a" variant="outline" size="sm" href={exitHref()}>
-            {t("components.form.menu.exit_layout")}
-          </Button>
-        </div>
-      </header>
+      <LayoutToolbar
+        doctype={props.view.doctype}
+        module={props.module}
+        saving={saving()}
+        canUndo={history.undoStack().length > 0}
+        canRedo={history.redoStack().length > 0}
+        metaLoaded={meta() !== null}
+        onUndo={() => void step(false)}
+        onRedo={() => void step(true)}
+        onReload={() => {
+          void props.onRefresh();
+          void loadCustom();
+          void loadMeta();
+        }}
+        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenExport={() => setExportOpen(true)}
+      />
 
       <Show when={error()}>
         {(message) => (
@@ -816,616 +502,48 @@ export function LayoutEditor(props: LayoutEditorProps) {
 
       <div class="grid min-w-0 gap-3 lg:grid-cols-[minmax(0,1fr)_20rem]">
         <div class="flex min-w-0 flex-col gap-4">
-          <For each={props.view.tabs}>
-            {(tab) => {
-              const tabValue = () => tab[0];
-              const tabLabel = () => tab[1];
-              const tabBreak = () => tabBreakFor(tabValue());
-              return (
-                <div class="flex min-w-0 flex-col gap-2">
-                  <div class="flex flex-wrap items-center gap-2">
-                    <h2 class="text-sm font-semibold text-foreground">
-                      {tabLabel() === "" ? t("components.form.general") : tabLabel()}
-                    </h2>
-                    <Show when={tabBreak()}>
-                      {(field) => (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          class="h-6 px-2 text-xs text-muted-foreground"
-                          onClick={() => setSelected(field().fieldname)}
-                        >
-                          {t("components.form.layout.tab_properties")}
-                        </Button>
-                      )}
-                    </Show>
-                  </div>
-
-                  <For
-                    each={props.view.sections.filter((section) => section.tab === tabValue())}
-                  >
-                    {(section) => {
-                      const breakField = () => sectionBreakFor(section.tab, section.heading);
-                      return (
-                        <section class="rounded-xl border bg-card p-3">
-                          <div class="mb-2 flex flex-wrap items-center gap-2">
-                            <h3 class="text-sm font-medium">
-                              {section.heading === ""
-                                ? t("components.form.layout.general_section")
-                                : section.heading}
-                            </h3>
-                            <Badge variant="secondary" size="sm">
-                              {t(
-                                section.cols === 1
-                                  ? "components.form.layout.column"
-                                  : "components.form.layout.columns",
-                                [["count", String(section.cols)]],
-                              )}
-                            </Badge>
-                            <Show when={breakField()}>
-                              {(field) => (
-                                <Button
-                                  variant="ghost"
-                                  size="sm"
-                                  class="h-6 px-2 text-xs text-muted-foreground"
-                                  onClick={() => setSelected(field().fieldname)}
-                                >
-                                  {t("components.form.layout.section_properties")}
-                                </Button>
-                              )}
-                            </Show>
-                            <For each={columnBreaksFor(section.tab, section.heading)}>
-                              {(field, index) => (
-                                <Button
-                                  variant="ghost"
-                                  size="sm"
-                                  class="h-6 px-2 text-xs text-muted-foreground"
-                                  onClick={() => setSelected(field.fieldname)}
-                                >
-                                  {t("components.form.layout.column_properties", [
-                                    ["index", String(index() + 1)],
-                                  ])}
-                                </Button>
-                              )}
-                            </For>
-                          </div>
-
-                          <ul class="flex flex-col divide-y divide-border">
-                            <For each={section.items}>
-                              {(item) => {
-                                const field = () => flatFields()[itemIndex(item)];
-                                return (
-                                  <Show when={field()}>
-                                    {(current) => (
-                                      <li
-                                        class={`flex min-w-0 items-center gap-2 py-1.5 ${
-                                          dragging() === current().fieldname
-                                            ? "opacity-60"
-                                            : ""
-                                        }`}
-                                        draggable={boolAttr(!saving())}
-                                        onDragStart={(event) => {
-                                          setDragging(current().fieldname);
-                                          if (event.dataTransfer !== null) {
-                                            event.dataTransfer.effectAllowed = "move";
-                                            event.dataTransfer.setData(
-                                              "text/plain",
-                                              current().fieldname,
-                                            );
-                                          }
-                                        }}
-                                        onDragEnd={() => setDragging(null)}
-                                        onDragOver={(event) => {
-                                          const from = dragging();
-                                          if (from !== null && from !== current().fieldname) {
-                                            event.preventDefault();
-                                            if (event.dataTransfer !== null) {
-                                              event.dataTransfer.dropEffect = "move";
-                                            }
-                                          }
-                                        }}
-                                        onDrop={(event) => {
-                                          event.preventDefault();
-                                          const from = dragging();
-                                          setDragging(null);
-                                          if (from !== null && from !== current().fieldname) {
-                                            void moveField(from, current().fieldname);
-                                          }
-                                        }}
-                                      >
-                                        <button
-                                          type="button"
-                                          class="shrink-0 cursor-grab text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none active:cursor-grabbing"
-                                          aria-label={t("components.form.layout.drag_field", [
-                                            ["field", current().fieldname],
-                                          ])}
-                                          title={t("components.form.edit_mode.drag_hint")}
-                                        >
-                                          <span aria-hidden="true">⠿</span>
-                                        </button>
-                                        <button
-                                          type="button"
-                                          class={`flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1 text-left text-sm hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none ${
-                                            selected() === current().fieldname
-                                              ? "bg-accent text-accent-foreground"
-                                              : ""
-                                          }`}
-                                          aria-pressed={ariaBool(selected() === current().fieldname)}
-                                          onClick={() => setSelected(current().fieldname)}
-                                        >
-                                          <span class="min-w-0 truncate font-medium">
-                                            {fieldLabel(current())}
-                                          </span>
-                                          <span class="min-w-0 truncate font-mono text-xs text-muted-foreground">
-                                            {current().fieldname}
-                                          </span>
-                                          <Badge variant="outline" size="sm">
-                                            {current().fieldtype}
-                                          </Badge>
-                                          <Show when={current().reqd}>
-                                            <Badge variant="warning" size="sm">
-                                              {t("components.form.edit_mode.required")}
-                                            </Badge>
-                                          </Show>
-                                          <Show when={current().read_only}>
-                                            <Badge variant="muted" size="sm">
-                                              {t("components.form.edit_mode.read_only")}
-                                            </Badge>
-                                          </Show>
-                                          <Show when={isBreak(current())}>
-                                            <Badge variant="secondary" size="sm">
-                                              {t("components.form.layout.marker")}
-                                            </Badge>
-                                          </Show>
-                                        </button>
-                                        <Button
-                                          variant="ghost"
-                                          size="icon-xs"
-                                          aria-label={t("components.form.layout.move_up", [
-                                            ["field", current().fieldname],
-                                          ])}
-                                          disabled={saving()}
-                                          onClick={() => moveUp(current().fieldname)}
-                                        >
-                                          <span aria-hidden="true">↑</span>
-                                        </Button>
-                                        <Button
-                                          variant="ghost"
-                                          size="icon-xs"
-                                          aria-label={t("components.form.layout.move_down", [
-                                            ["field", current().fieldname],
-                                          ])}
-                                          disabled={saving()}
-                                          onClick={() => moveDown(current().fieldname)}
-                                        >
-                                          <span aria-hidden="true">↓</span>
-                                        </Button>
-                                      </li>
-                                    )}
-                                  </Show>
-                                );
-                              }}
-                            </For>
-                          </ul>
-                        </section>
-                      );
-                    }}
-                  </For>
-                </div>
-              );
-            }}
-          </For>
-
-          <section class="rounded-xl border bg-card p-3">
-            <div class="flex items-center justify-between gap-2">
-              <h2 class="text-sm font-semibold">
-                {t("components.form.export.custom_fields")}
-              </h2>
-              <Button variant="outline" size="sm" disabled={saving()} onClick={beginCreate}>
-                {t("components.form.edit_mode.new_field")}
-              </Button>
-            </div>
-            <Show
-              when={(custom()?.fields.length ?? 0) > 0}
-              fallback={
-                <p class="mt-2 text-xs text-muted-foreground">
-                  {t("components.form.layout.no_custom_fields")}
-                </p>
-              }
-            >
-              <ul class="mt-2 flex flex-col divide-y divide-border">
-                <For each={custom()?.fields ?? []}>
-                  {(spec) => (
-                    <li class="flex items-center justify-between gap-2 py-1.5 text-sm">
-                      <span class="min-w-0 truncate">
-                        <span class="font-medium">{spec.fieldname}</span>
-                        <span class="text-xs text-muted-foreground"> · {spec.fieldtype}</span>
-                      </span>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        class="text-destructive"
-                        disabled={saving()}
-                        onClick={() => void deleteCustomField(spec)}
-                      >
-                        {t("components.form.edit_mode.delete_field")}
-                      </Button>
-                    </li>
-                  )}
-                </For>
-              </ul>
-            </Show>
-
-            <Show when={creating()}>
-              {(spec) => (
-                <div class="mt-3 flex flex-col gap-2 rounded-lg border border-dashed p-3">
-                  <div class="grid gap-2 sm:grid-cols-2">
-                    <label class="flex flex-col gap-1 text-xs font-medium">
-                      {t("components.form.edit_mode.field_name")}
-                      <Input
-                        value={spec().fieldname}
-                        placeholder={t("components.form.layout.fieldname_placeholder")}
-                        onInput={(event) => patchCreate({ fieldname: event.currentTarget.value })}
-                      />
-                    </label>
-                    <label class="flex flex-col gap-1 text-xs font-medium">
-                      {t("components.form.edit_mode.type")}
-                      <Select
-                        value={spec().fieldtype}
-                        onChange={(event) => patchCreate({ fieldtype: event.currentTarget.value })}
-                      >
-                        <For each={FIELD_TYPES}>
-                          {(type) => <option value={type}>{type}</option>}
-                        </For>
-                      </Select>
-                    </label>
-                    <label class="flex flex-col gap-1 text-xs font-medium">
-                      {t("components.form.edit_mode.label")}
-                      <Input
-                        value={spec().label ?? ""}
-                        onInput={(event) => patchCreate({ label: event.currentTarget.value })}
-                      />
-                    </label>
-                    <label class="flex flex-col gap-1 text-xs font-medium">
-                      {t("components.form.edit_mode.options")}
-                      <Input
-                        value={spec().options ?? ""}
-                        onInput={(event) => patchCreate({ options: event.currentTarget.value })}
-                      />
-                    </label>
-                    <label class="flex flex-col gap-1 text-xs font-medium">
-                      {t("components.form.edit_mode.insert_after")}
-                      <Select
-                        value={spec().insert_after ?? ""}
-                        onChange={(event) =>
-                          patchCreate({ insert_after: event.currentTarget.value || undefined })
-                        }
-                      >
-                        <option value="">{t("components.form.layout.append")}</option>
-                        <For each={flatNames()}>
-                          {(name) => <option value={name}>{name}</option>}
-                        </For>
-                      </Select>
-                    </label>
-                    <label class="flex items-center gap-2 self-end text-xs font-medium">
-                      <Checkbox
-                        checked={spec().reqd}
-                        onCheckedChange={(checked) => patchCreate({ reqd: checked })}
-                      />
-                      {t("components.form.edit_mode.required")}
-                    </label>
-                  </div>
-                  <div class="flex justify-end gap-2">
-                    <Button variant="ghost" size="sm" onClick={() => setCreating(null)}>
-                      {t("common.cancel")}
-                    </Button>
-                    <Button variant="default" size="sm" disabled={saving()} onClick={() => void commitCreate()}>
-                      {t("components.form.layout.create_field")}
-                    </Button>
-                  </div>
-                </div>
-              )}
-            </Show>
-          </section>
+          <LayoutCanvas
+            view={props.view}
+            fields={flatFields()}
+            selected={selected()}
+            saving={saving()}
+            drag={drag}
+            onSelect={(fieldname) => setSelected(fieldname)}
+            onMoveUp={moveUp}
+            onMoveDown={moveDown}
+          />
+          <LayoutCustomFields
+            specs={custom()?.fields ?? []}
+            names={flatNames()}
+            creating={editing.creating()}
+            saving={saving()}
+            onBeginCreate={editing.beginCreate}
+            onPatchCreate={editing.patchCreate}
+            onCancelCreate={editing.cancelCreate}
+            onCommitCreate={() => void editing.commitCreate()}
+            onDelete={(spec) => void editing.deleteCustomField(spec)}
+          />
         </div>
 
-        <aside
-          class="flex min-w-0 flex-col gap-2 rounded-xl border bg-card p-3"
-          aria-label={t("components.form.edit_mode.field_properties")}
-        >
-          <h2 class="text-sm font-semibold">
-            {t("components.form.edit_mode.field_properties")}
-          </h2>
-          <Show
-            when={selectedField()}
-            fallback={
-              <p class="text-xs text-muted-foreground">
-                {t("components.form.layout.select_hint")}
-              </p>
+        <LayoutInspector
+          field={selectedField()}
+          draft={draft()}
+          names={flatNames()}
+          saving={saving()}
+          dirty={isDirty()}
+          moveBefore={moveBefore()}
+          onPatch={patch}
+          onReset={() => {
+            const field = selectedField();
+            if (field !== undefined) {
+              setDraft(seed(field));
             }
-          >
-            {(field) => (
-              <div class="flex flex-col gap-2">
-                <p class="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
-                  <span class="font-mono">{field().fieldname}</span>
-                  <span>·</span>
-                  <span>{field().fieldtype}</span>
-                </p>
-
-                <label class="flex flex-col gap-1 text-xs font-medium">
-                  {t("components.form.edit_mode.label")}
-                  <Input
-                    value={draft().label}
-                    onInput={(event) => patch("label", event.currentTarget.value)}
-                  />
-                </label>
-
-                <label class="flex flex-col gap-1 text-xs font-medium">
-                  {t("components.form.edit_mode.type")}
-                  <Select
-                    value={draft().fieldtype}
-                    disabled={isBreak(field())}
-                    onChange={(event) => patch("fieldtype", event.currentTarget.value)}
-                  >
-                    <For each={FIELD_TYPES}>
-                      {(type) => <option value={type}>{type}</option>}
-                    </For>
-                    <Show
-                      when={!(FIELD_TYPES as readonly string[]).includes(draft().fieldtype)}
-                    >
-                      <option value={draft().fieldtype}>{draft().fieldtype}</option>
-                    </Show>
-                  </Select>
-                </label>
-
-                <label class="flex flex-col gap-1 text-xs font-medium">
-                  {t("components.form.layout.options_newline")}
-                  <Textarea
-                    rows={2}
-                    value={draft().options}
-                    onInput={(event) => patch("options", event.currentTarget.value)}
-                  />
-                </label>
-
-                <label class="flex flex-col gap-1 text-xs font-medium">
-                  {t("components.form.edit_mode.default_value")}
-                  <Input
-                    value={draft().defaultValue}
-                    onInput={(event) => patch("defaultValue", event.currentTarget.value)}
-                  />
-                </label>
-
-                <label class="flex flex-col gap-1 text-xs font-medium">
-                  {t("components.form.edit_mode.description")}
-                  <Textarea
-                    rows={2}
-                    value={draft().description}
-                    onInput={(event) => patch("description", event.currentTarget.value)}
-                  />
-                </label>
-
-                <label class="flex flex-col gap-1 text-xs font-medium">
-                  {t("components.form.edit_mode.placeholder_field")}
-                  <Input
-                    value={draft().placeholder}
-                    onInput={(event) => patch("placeholder", event.currentTarget.value)}
-                  />
-                </label>
-
-                <label class="flex flex-col gap-1 text-xs font-medium">
-                  {t("components.form.edit_mode.visibility_condition")}
-                  <Input
-                    value={draft().dependsOn}
-                    placeholder={t("components.form.edit_mode.depends_example")}
-                    onInput={(event) => patch("dependsOn", event.currentTarget.value)}
-                  />
-                </label>
-
-                <label class="flex flex-col gap-1 text-xs font-medium">
-                  {t("components.form.edit_mode.prop.fetch_from")}
-                  <Input
-                    value={draft().fetchFrom}
-                    placeholder={t("components.form.layout.fetch_from_placeholder")}
-                    onInput={(event) => patch("fetchFrom", event.currentTarget.value)}
-                  />
-                </label>
-
-                <div class="grid grid-cols-2 gap-2">
-                  <label class="flex flex-col gap-1 text-xs font-medium">
-                    {t("components.form.edit_mode.prop.precision")}
-                    <Input
-                      value={draft().precision}
-                      inputmode="numeric"
-                      onInput={(event) => patch("precision", event.currentTarget.value)}
-                    />
-                  </label>
-                  <label class="flex flex-col gap-1 text-xs font-medium">
-                    {t("components.form.edit_mode.prop.max_length")}
-                    <Input
-                      value={draft().maxLength}
-                      inputmode="numeric"
-                      onInput={(event) => patch("maxLength", event.currentTarget.value)}
-                    />
-                  </label>
-                  <label class="flex flex-col gap-1 text-xs font-medium">
-                    {t("components.form.edit_mode.prop.min_value")}
-                    <Input
-                      value={draft().minValue}
-                      onInput={(event) => patch("minValue", event.currentTarget.value)}
-                    />
-                  </label>
-                  <label class="flex flex-col gap-1 text-xs font-medium">
-                    {t("components.form.edit_mode.prop.max_value")}
-                    <Input
-                      value={draft().maxValue}
-                      onInput={(event) => patch("maxValue", event.currentTarget.value)}
-                    />
-                  </label>
-                </div>
-
-                <div class="flex flex-col gap-1">
-                  <label class="flex items-center gap-2 text-xs font-medium">
-                    <Checkbox
-                      checked={draft().reqd}
-                      onCheckedChange={(checked) => patch("reqd", checked)}
-                    />
-                    {t("components.form.edit_mode.required")}
-                  </label>
-                  <label class="flex items-center gap-2 text-xs font-medium">
-                    <Checkbox
-                      checked={draft().readOnly}
-                      onCheckedChange={(checked) => patch("readOnly", checked)}
-                    />
-                    {t("components.form.edit_mode.read_only")}
-                  </label>
-                  <label class="flex items-center gap-2 text-xs font-medium">
-                    <Checkbox
-                      checked={draft().hidden}
-                      onCheckedChange={(checked) => patch("hidden", checked)}
-                    />
-                    {t("components.form.edit_mode.hidden")}
-                  </label>
-                  <label class="flex items-center gap-2 text-xs font-medium">
-                    <Checkbox
-                      checked={draft().bold}
-                      onCheckedChange={(checked) => patch("bold", checked)}
-                    />
-                    {t("components.form.edit_mode.prop.bold")}
-                  </label>
-                  <label class="flex items-center gap-2 text-xs font-medium">
-                    <Checkbox
-                      checked={draft().allowOnSubmit}
-                      onCheckedChange={(checked) => patch("allowOnSubmit", checked)}
-                    />
-                    {t("components.form.edit_mode.prop.allow_on_submit")}
-                  </label>
-                  <label class="flex items-center gap-2 text-xs font-medium">
-                    <Checkbox
-                      checked={draft().fetchIfEmpty}
-                      onCheckedChange={(checked) => patch("fetchIfEmpty", checked)}
-                    />
-                    {t("components.form.edit_mode.prop.fetch_if_empty")}
-                  </label>
-                  <div class="mt-2 border-t pt-2">
-                    <p class="mb-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-                      {t("components.form.edit_mode.section_listing")}
-                    </p>
-                    <label class="flex items-center gap-2 text-xs font-medium">
-                      <Checkbox
-                        checked={draft().inListView}
-                        onCheckedChange={(checked) => patch("inListView", checked)}
-                      />
-                      {t("components.form.edit_mode.in_list_view")}
-                    </label>
-                    <label class="flex items-center gap-2 text-xs font-medium">
-                      <Checkbox
-                        checked={draft().inStandardFilter}
-                        onCheckedChange={(checked) => patch("inStandardFilter", checked)
-                        }
-                      />
-                      {t("components.form.edit_mode.in_filters")}
-                    </label>
-                    <label class="flex items-center gap-2 text-xs font-medium">
-                      <Checkbox
-                        checked={draft().unique}
-                        onCheckedChange={(checked) => patch("unique", checked)}
-                      />
-                      {t("components.form.edit_mode.unique")}
-                    </label>
-                  </div>
-                  <div class="mt-2 border-t pt-2">
-                    <p class="mb-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-                      {t("components.form.edit_mode.section_advanced")}
-                    </p>
-                    <label class="flex items-center gap-2 text-xs font-medium">
-                      <Checkbox
-                        checked={draft().inGlobalSearch}
-                        onCheckedChange={(checked) => patch("inGlobalSearch", checked)
-                        }
-                      />
-                      {t("components.form.edit_mode.prop.in_global_search")}
-                    </label>
-                    <label class="flex items-center gap-2 text-xs font-medium">
-                      <Checkbox
-                        checked={draft().ignoreUserPermissions}
-                        onCheckedChange={(checked) => patch("ignoreUserPermissions", checked)
-                        }
-                      />
-                      {t("components.form.edit_mode.prop.ignore_user_permissions")}
-                    </label>
-                    <label class="flex items-center gap-2 text-xs font-medium">
-                      <Checkbox
-                        checked={draft().mask}
-                        onCheckedChange={(checked) => patch("mask", checked)}
-                      />
-                      {t("components.form.edit_mode.prop.mask")}
-                    </label>
-                    <label class="mt-1 flex flex-col gap-1 text-xs font-medium">
-                      {t("components.form.edit_mode.prop.permlevel")}
-                      <Input
-                        value={draft().permlevel}
-                        inputmode="numeric"
-                        onInput={(event) => patch("permlevel", event.currentTarget.value)}
-                      />
-                    </label>
-                  </div>
-                </div>
-
-                <label class="flex flex-col gap-1 text-xs font-medium">
-                  {t("components.form.layout.move_before")}
-                  <Select
-                    value={moveBefore()}
-                    onChange={(event) => {
-                      const target = event.currentTarget.value;
-                      setMoveBefore("");
-                      if (target !== "") {
-                        void moveField(field().fieldname, target);
-                      }
-                    }}
-                  >
-                    <option value="">—</option>
-                    <For each={flatNames().filter((name) => name !== field().fieldname)}>
-                      {(name) => <option value={name}>{name}</option>}
-                    </For>
-                  </Select>
-                </label>
-
-                <div class="flex flex-wrap justify-end gap-2">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={saving()}
-                    onClick={() => void moveToEnd(field().fieldname)}
-                  >
-                    {t("components.form.layout.move_to_end")}
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={saving() || !isDirty()}
-                    onClick={() => setDraft(seed(field()))}
-                  >
-                    {t("components.form.edit_mode.reset")}
-                  </Button>
-                  <Button
-                    variant="default"
-                    size="sm"
-                    disabled={saving() || !isDirty()}
-                    onClick={() => void saveDraft()}
-                  >
-                    {saving()
-                      ? t("components.form.layout.saving")
-                      : t("components.form.edit_mode.save_properties")}
-                  </Button>
-                </div>
-              </div>
-            )}
-          </Show>
-
-          <p class="mt-2 border-t pt-2 text-xs text-muted-foreground">
-            {t("components.form.layout.drag_help")}
-          </p>
-        </aside>
+          }}
+          onSave={() => void saveDraft()}
+          onMove={(fieldname, before) => void moveField(fieldname, before)}
+          onMoveEnd={(fieldname) => void moveToEnd(fieldname)}
+          onMoveBeforeChange={(value) => setMoveBefore(value)}
+        />
       </div>
 
       <LayoutSettings

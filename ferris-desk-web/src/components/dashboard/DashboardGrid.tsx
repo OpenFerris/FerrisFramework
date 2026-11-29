@@ -1,22 +1,18 @@
 /**
- * The dashboard engine: load the effective layout, draw the board, and own the
- * builder (edit mode, undo/cancel, palette, per-instance settings and board
- * appearance).
+ * The dashboard surface: draw the board, publish its route actions and host
+ * the builder panels.
  *
  * This is the Solid counterpart of `views/dashboard/view.rs` and it is mounted
  * by both the home page (`/`) and a document dashboard
  * (`/desk/:module/:doctype/:name`), so there is one grid, one save path and one
  * normalizer — never a second dashboard renderer.
  *
- * Saving is a `PUT` of the complete state (widgets + configuration); the
- * server's answer is what gets drawn, because it re-runs the same
- * `contract::layout::normalize` and clamps the style numbers. What is seen is
- * therefore what the next load reproduces.
+ * The state and every mutation live in `use-layout.ts`; what stays here is the
+ * effective appearance, the top bar, the full-screen mode and the panels
+ * (`DashboardBoard`, `WidgetPalette`, `WidgetSettings`, `BoardSettings`).
  */
 
-import { on } from "@/lib/solid-compat";
-
-import { createTrackedEffect, createMemo, createSignal, onCleanup, onSettled, Show } from "solid-js";
+import { createTrackedEffect, createSignal, onCleanup, onSettled, Show } from "solid-js";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -31,105 +27,68 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Icon } from "@/app/icons";
 import { t, tOr } from "@/app/text";
 import { useFormBar, type FormBarButton } from "@/components/form/form-bar";
-import {
-  boardGap,
-  boardStyle,
-  boardVars,
-  catalogByCategory,
-  newInstance,
-  normalizeForCatalog,
-  type AppUi,
-  type DashboardConfig,
-  type DashboardStyle,
-  type Placement,
-  type WidgetDef,
-  type WidgetInstance,
-} from "@/lib/dashboard";
-import {
-  fetchLayout,
-  fetchSettings,
-  restoreLayout,
-  saveLayout,
-  saveSettings,
-  type LayoutTarget,
-} from "./data";
+import { boardGap, boardStyle, boardVars, type DashboardStyle } from "@/lib/dashboard";
 import { DashboardBoard } from "./DashboardBoard";
 import { WidgetPalette } from "./WidgetPalette";
 import { WidgetSettings } from "./WidgetSettings";
 import { BoardSettings } from "./BoardSettings";
+import { useDashboardLayout, type DashboardLayoutProps } from "./use-layout";
 
-export interface DashboardGridProps {
-  apps: AppUi[];
-  owner: string;
-  dashboardId: string;
+export interface DashboardGridProps extends DashboardLayoutProps {
   label: string;
-  seed: WidgetInstance[];
-  /** Set when the document itself is the dashboard (`document` binding). */
-  document?: { doctype: string; name: string } | null;
   declaredStyle?: DashboardStyle | null;
 }
 
-interface Snapshot {
-  widgets: WidgetInstance[];
-  config: DashboardConfig;
-}
-
-function cloneWidgets(widgets: WidgetInstance[]): WidgetInstance[] {
-  return widgets.map((widget) => ({
-    ...widget,
-    params: widget.params.map(([name, value]) => [name, value] as [string, string]),
-    style: widget.style === undefined ? undefined : { ...widget.style },
-  }));
-}
-
-function cloneConfig(config: DashboardConfig): DashboardConfig {
-  return { dashboard_id: config.dashboard_id, style: { ...config.style } };
-}
-
-function emptyConfig(): DashboardConfig {
-  return { style: {} };
-}
-
 export function DashboardGrid(props: DashboardGridProps) {
-  const documentTarget = (): boolean =>
-    props.document !== undefined && props.document !== null;
-  const target = (): LayoutTarget => {
-    const document = props.document;
-    return document === undefined || document === null
-      ? { kind: "app", owner: props.owner, id: props.dashboardId }
-      : { kind: "document", doctype: document.doctype, name: document.name };
-  };
+  const {
+    instances,
+    config,
+    globalStyle,
+    editable,
+    customized,
+    editing,
+    loading,
+    saving,
+    failure,
+    notice,
+    setNotice,
+    selected,
+    setSelected,
+    paletteOpen,
+    setPaletteOpen,
+    settingsOpen,
+    setSettingsOpen,
+    styleDraft,
+    setStyleDraft,
+    globalDraft,
+    setGlobalDraft,
+    globalEditable,
+    scope,
+    setScope,
+    selectedInstance,
+    paletteGroups,
+    documentTarget,
+    load,
+    save,
+    restore,
+    startEdit,
+    cancelEdit,
+    addWidget,
+    removeWidget,
+    applyWidget,
+    placeWidget,
+    openSettings,
+    closeSettings,
+    applyStyle,
+    saveGlobal,
+    restoreScope,
+  } = useDashboardLayout(props);
 
-  const [instances, setInstances] = createSignal<WidgetInstance[]>(
-    normalizeForCatalog(props.apps, props.owner, props.seed),
-  );
-  const [snapshot, setSnapshot] = createSignal<WidgetInstance[]>(instances());
-  const [config, setConfig] = createSignal<DashboardConfig>(emptyConfig());
-  const [snapshotConfig, setSnapshotConfig] = createSignal<DashboardConfig>(emptyConfig());
-  const [globalStyle, setGlobalStyle] = createSignal<DashboardStyle>({});
-  const [globalEditable, setGlobalEditable] = createSignal(false);
-  const [editable, setEditable] = createSignal(false);
-  const [customized, setCustomized] = createSignal(false);
-  const [editing, setEditing] = createSignal(false);
-  const [loading, setLoading] = createSignal(true);
-  const [saving, setSaving] = createSignal(false);
-  const [failure, setFailure] = createSignal<string | null>(null);
-  const [notice, setNotice] = createSignal<string | null>(null);
-  const [selected, setSelected] = createSignal<string | null>(null);
-  const [paletteOpen, setPaletteOpen] = createSignal(false);
-  const [settingsOpen, setSettingsOpen] = createSignal(false);
-  const [styleDraft, setStyleDraft] = createSignal<DashboardStyle>({});
-  const [globalDraft, setGlobalDraft] = createSignal<DashboardStyle>({});
-  const [scope, setScope] = createSignal<"board" | "global">("board");
-  const [history, setHistory] = createSignal<Snapshot[]>([]);
   const [refresh, setRefresh] = createSignal(0);
   // Full screen is a mode of this visit, not part of the board's style
   // (`views/dashboard/view.rs:152-158`): leaving the page drops it.
   const [fullscreen, setFullscreen] = createSignal(false);
   const bar = useFormBar();
-
-  let loadToken = 0;
-  let disposed = false;
 
   /**
    * The resolved appearance every consumer reads. While the configuration
@@ -152,79 +111,6 @@ export function DashboardGrid(props: DashboardGridProps) {
   const variables = () => boardVars(effective());
 
   const title = () => (props.label.trim() === "" ? props.dashboardId : props.label);
-  const selectedInstance = createMemo(() => {
-    const id = selected();
-    return id === null ? undefined : instances().find((widget) => widget.id === id);
-  });
-
-  createTrackedEffect(() => {
-    const id = selected();
-    if (id !== null && !instances().some((widget) => widget.id === id)) {
-      setSelected(null);
-    }
-  });
-
-  const load = async (): Promise<void> => {
-    const token = ++loadToken;
-    setLoading(true);
-    setFailure(null);
-    const [layout, settings] = await Promise.all([fetchLayout(target()), fetchSettings()]);
-    if (disposed || token !== loadToken) {
-      return;
-    }
-    // An app-declared dashboard may have no stored layout before `ferris
-    // migrate` seeds it, or after the operator restored the defaults. The
-    // declaration is the source of truth in that case: an empty, uncustomized
-    // board uses `seed` instead of claiming to be empty. A genuine fetch
-    // failure on an app dashboard also falls back to the declaration; a host
-    // board keeps its error because it has no seed to show.
-    const seeded =
-      props.seed.length > 0 &&
-      (!layout.ok ||
-        (layout.value.widgets.length === 0 && !layout.value.customized));
-    if (layout.ok) {
-      const widgets = normalizeForCatalog(
-        props.apps,
-        props.owner,
-        seeded ? props.seed : layout.value.widgets,
-      );
-      setInstances(widgets);
-      setSnapshot(widgets);
-      setConfig(layout.value.config);
-      setSnapshotConfig(cloneConfig(layout.value.config));
-      setEditable(layout.value.editable);
-      setCustomized(seeded ? false : layout.value.customized);
-    } else if (seeded) {
-      const widgets = normalizeForCatalog(props.apps, props.owner, props.seed);
-      setInstances(widgets);
-      setSnapshot(widgets);
-      setConfig(emptyConfig());
-      setSnapshotConfig(emptyConfig());
-      setEditable(false);
-      setCustomized(false);
-    } else {
-      setFailure(layout.message);
-    }
-    if (settings.ok) {
-      setGlobalStyle(settings.value.style);
-      setGlobalEditable(settings.value.editable);
-      // A drawer opened before the answer arrived seeded its global draft from
-      // the previous value; refresh it unless the user is editing that scope.
-      if (!settingsOpen() || scope() !== "global") {
-        setGlobalDraft(settings.value.style);
-      }
-    }
-    setLoading(false);
-  };
-
-  createTrackedEffect(
-    on(
-      () => [props.owner, props.dashboardId, props.document?.doctype, props.document?.name] as const,
-      () => {
-        void load();
-      },
-    ),
-  );
 
   // Native widgets follow a slow heartbeat outside edit mode, like the Leptos
   // board: editing does not repaint data under the user's hands.
@@ -240,198 +126,8 @@ export function DashboardGrid(props: DashboardGridProps) {
       }
     }, 15_000);
 
-
     return () => window.clearInterval(handle);
   });
-
-  onCleanup(() => {
-    disposed = true;
-  });
-
-  const pushHistory = (): void => {
-    setHistory((current) =>
-      [...current, { widgets: cloneWidgets(instances()), config: cloneConfig(config()) }].slice(-25),
-    );
-  };
-
-  const mutate = (widgets: WidgetInstance[], nextConfig?: DashboardConfig): void => {
-    pushHistory();
-    setInstances(normalizeForCatalog(props.apps, props.owner, widgets));
-    if (nextConfig !== undefined) {
-      setConfig(nextConfig);
-    }
-  };
-
-  const startEdit = (): void => {
-    setInstances((current) => normalizeForCatalog(props.apps, props.owner, current));
-    setSnapshot(cloneWidgets(instances()));
-    setSnapshotConfig(cloneConfig(config()));
-    setHistory([]);
-    setEditing(true);
-    setNotice(null);
-  };
-
-  const cancelEdit = (): void => {
-    setInstances(cloneWidgets(snapshot()));
-    setConfig(cloneConfig(snapshotConfig()));
-    setEditing(false);
-    setSelected(null);
-    setPaletteOpen(false);
-    setSettingsOpen(false);
-    setHistory([]);
-    setNotice(null);
-  };
-
-  const undo = (): void => {
-    const current = history();
-    const previous = current[current.length - 1];
-    if (previous === undefined) {
-      return;
-    }
-    setHistory(current.slice(0, -1));
-    setInstances(previous.widgets);
-    setConfig(previous.config);
-  };
-
-  const save = async (): Promise<void> => {
-    setSaving(true);
-    setNotice(null);
-    const result = await saveLayout(target(), instances(), config());
-    if (disposed) {
-      return;
-    }
-    setSaving(false);
-    if (!result.ok) {
-      setNotice(result.message);
-      return;
-    }
-    const widgets = normalizeForCatalog(props.apps, props.owner, result.value.widgets);
-    setInstances(widgets);
-    setSnapshot(cloneWidgets(widgets));
-    setConfig(result.value.config);
-    setSnapshotConfig(cloneConfig(result.value.config));
-    setCustomized(result.value.customized);
-    setEditing(false);
-    setSelected(null);
-    setPaletteOpen(false);
-    setSettingsOpen(false);
-    setHistory([]);
-    setNotice(null);
-  };
-
-  const restore = async (): Promise<void> => {
-    // A document dashboard has no app seed to restore: `restoreLayout` only
-    // deletes an app override, so the action is not offered for one below.
-    if (documentTarget()) {
-      return;
-    }
-    setSaving(true);
-    const result = await restoreLayout(target());
-    if (disposed) {
-      return;
-    }
-    setSaving(false);
-    if (!result.ok) {
-      setNotice(result.message);
-      return;
-    }
-    const widgets = normalizeForCatalog(props.apps, props.owner, result.value.widgets);
-    setInstances(widgets);
-    setSnapshot(cloneWidgets(widgets));
-    setConfig(result.value.config);
-    setSnapshotConfig(cloneConfig(result.value.config));
-    setCustomized(false);
-    setEditing(false);
-    setSelected(null);
-    setSettingsOpen(false);
-    setHistory([]);
-    setNotice(null);
-  };
-
-  const addWidget = (owner: string, def: WidgetDef): void => {
-    const instance = newInstance(instances(), owner, def);
-    mutate([...instances(), instance]);
-    setPaletteOpen(false);
-    setSelected(instance.id);
-  };
-
-  const removeWidget = (id: string): void => {
-    mutate(instances().filter((widget) => widget.id !== id));
-    setSelected(null);
-    setSettingsOpen(false);
-  };
-
-  const applyWidget = (next: WidgetInstance): void => {
-    mutate(instances().map((widget) => (widget.id === next.id ? next : widget)));
-    setSelected(null);
-    setSettingsOpen(false);
-  };
-
-  const placeWidget = (id: string, placement: Placement): void => {
-    const next = instances().map((widget) =>
-      widget.id === id
-        ? {
-            ...widget,
-            col: placement.col,
-            row: placement.row,
-            span: placement.span,
-            rows: placement.rows,
-          }
-        : widget,
-    );
-    // The moved widget goes first: `normalize` places in order, so the box the
-    // user chose keeps its cell and the ones it overlapped move aside.
-    const moved = next.find((widget) => widget.id === id);
-    const ordered =
-      moved === undefined ? next : [moved, ...next.filter((widget) => widget.id !== id)];
-    mutate(ordered);
-  };
-
-  const openSettings = (): void => {
-    setSelected(null);
-    setStyleDraft({ ...config().style });
-    setGlobalDraft({ ...globalStyle() });
-    setScope("board");
-    setSettingsOpen(true);
-  };
-
-  const closeSettings = (): void => {
-    setSettingsOpen(false);
-    setScope("board");
-  };
-
-  const applyStyle = (): void => {
-    mutate(instances(), { ...config(), style: { ...styleDraft() } });
-    closeSettings();
-  };
-
-  const saveGlobal = async (): Promise<void> => {
-    setSaving(true);
-    const result = await saveSettings(globalDraft());
-    if (disposed) {
-      return;
-    }
-    setSaving(false);
-    if (!result.ok) {
-      setNotice(result.message);
-      return;
-    }
-    setGlobalStyle(result.value.style);
-    setGlobalEditable(result.value.editable);
-    setGlobalDraft(result.value.style);
-    setNotice(null);
-    closeSettings();
-  };
-
-  const restoreScope = (scope: "board" | "global"): void => {
-    if (scope === "global") {
-      setGlobalDraft({});
-    } else {
-      setStyleDraft({});
-    }
-  };
-
-  const paletteGroups = createMemo(() => catalogByCategory(props.apps));
 
   // The board publishes its title, badge and actions into the shared bar
   // (`views/dashboard/view.rs:419-509`): one bar for the route, no in-page
@@ -521,7 +217,6 @@ export function DashboardGrid(props: DashboardGridProps) {
 
   return (
     <section class="flex h-full min-h-0 flex-col gap-3">
-
       <Show when={failure()}>
         {(message) => (
           <Notice

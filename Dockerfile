@@ -72,7 +72,10 @@ RUN groupadd -g "${GROUP_ID}" "${USER_NAME}" 2>/dev/null || true \
     && useradd --create-home --uid "${USER_ID}" --gid "${GROUP_ID}" \
         --shell /bin/bash "${USER_NAME}" \
     && mkdir -p /workspace \
-    && chown -R "${USER_ID}:${GROUP_ID}" /workspace
+    && chown -R "${USER_ID}:${GROUP_ID}" /workspace \
+    # Cargo writes the registry cache while building the workspace. The tools
+    # above are installed as root, so hand the cache to the unprivileged user.
+    && chown -R "${USER_ID}:${GROUP_ID}" /usr/local/cargo
 
 USER ${USER_NAME}
 WORKDIR /workspace

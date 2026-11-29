@@ -6,7 +6,8 @@
  * list query filtered to the visible window on the server — the same
  * disjunctive range filter `range_filters` sends in the Leptos view — so a
  * period of 500 rows is a period, not "the first 500 documents, most of them
- * off screen".
+ * off screen". The loading controller (lease, metadata, window query and the
+ * `byDay` map) lives in `calendar/use-calendar.ts`.
  *
  * Navigation is real paging (prev, next, today) plus the two scales the Desk
  * offers: month and week. On phones the grid collapses to an agenda built from
@@ -20,10 +21,9 @@
  */
 
 import { ariaBool } from "@/lib/aria";
-import { on } from "@/lib/solid-compat";
 
 import { useLocation, useNavigate, useParams } from "@solidjs/router";
-import { createTrackedEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from "solid-js";
+import { createMemo, createSignal, createTrackedEffect, For, onCleanup, Show } from "solid-js";
 
 import { t, tOr } from "@/app/text";
 import { Icon } from "@/app/icons";
@@ -43,49 +43,24 @@ import {
 } from "@/components/ui/empty";
 import { Notice, PageHeader } from "@/components/ui/page";
 import { Select } from "@/components/ui/input";
-import { Skeleton } from "@/components/ui/skeleton";
 import {
-  calendarEntries,
   dayParts,
   MONTH_ABBR,
   MONTH_NAMES,
   monthKey,
   monthShortKey,
-  periodCells,
-  periodWindow,
-  rangeFilters,
-  readCalendarMeta,
   shiftPeriod,
   shortDay,
   staleCalendarFields,
   todayDay,
-  WEEKDAY_NAMES,
-  weekdayKey,
-  windowKey,
-  type CalendarEntry,
-  type CalendarMeta,
   type CalendarScale,
 } from "@/lib/collection-calendar";
-import { closeCollection, CALENDAR_PAGE, CALENDAR_VIEW, openCollection } from "@/lib/collection-list";
+import { CALENDAR_PAGE } from "@/lib/collection-list";
 import { useCollectionActions } from "@/lib/collection-actions";
-import {
-  apiGet,
-  errorText,
-  listCommand,
-  pushToast,
-  type FetchOutcome,
-  type FetchSuccess,
-  type ListHooks,
-} from "@/lib/effects";
 import { doctypeRoute, fetchNavigation, type Workspace } from "@/lib/modules";
-import { asRow, documentPath } from "@/lib/rows";
-import { translate } from "@/lib/translate";
-import { loadDesk, type ListArtifact, type WasmFailure } from "@/lib/wasm";
-import type { ListView } from "@/types/bridge";
-
-function succeeded(outcome: FetchOutcome): outcome is FetchSuccess {
-  return outcome.ok && outcome.status >= 200 && outcome.status < 300;
-}
+import { documentPath } from "@/lib/rows";
+import { CalendarSkeleton } from "./calendar/CalendarSkeleton";
+import { useCalendar } from "./calendar/use-calendar";
 
 function queryValue(search: string, key: string): string {
   return new URLSearchParams(search).get(key) ?? "";
@@ -106,25 +81,14 @@ export default function CalendarPage() {
   const [anchor, setAnchor] = createSignal(todayDay());
   const [scale, setScale] = createSignal<CalendarScale>("month");
 
-  const cells = createMemo(() => periodCells(anchor(), scale()));
-  const gridWindow = createMemo(() => periodWindow(cells()));
+  const { view, meta, metaRaw, missing, failure, cells, gridWindow, byDay, load, reload } =
+    useCalendar({ routeModule, doctype, dateFieldOverride, anchor, scale });
 
-  const [view, setView] = createSignal<ListView | null>(null);
-  /** The raw `DynMeta` payload: the collection bar reads it, see below. */
-  const [metaRaw, setMetaRaw] = createSignal<unknown>(null);
-  const [meta, setMeta] = createSignal<CalendarMeta | null>(null);
-  const [missing, setMissing] = createSignal<WasmFailure | null>(null);
-  const [failure, setFailure] = createSignal<string | null>(null);
-  /** The window key the open list is filtered by; "" before any load. */
-  const [applied, setApplied] = createSignal("");
   const [doctypes, setDoctypes] = createSignal<Array<{ value: string; label: string }>>([]);
   const [doctypesError, setDoctypesError] = createSignal<string | null>(null);
   const [workspaces, setWorkspaces] = createSignal<Workspace[]>([]);
 
-  let artifact: ListArtifact | null = null;
-  let handle: number | null = null;
   let disposed = false;
-  let loadToken = 0;
 
   const module = () => {
     const declared = meta()?.module ?? "";
@@ -151,25 +115,6 @@ export default function CalendarPage() {
       ]);
     }
     return `${shortDay(range.from, monthShort)} – ${shortDay(range.to, monthShort)}`;
-  });
-
-  const byDay = createMemo(() => {
-    const current = meta();
-    const loaded = view();
-    const range = gridWindow();
-    if (current === null || loaded === null || range === null) {
-      return new Map<string, CalendarEntry[]>();
-    }
-    return calendarEntries(
-      loaded.rows.map(asRow),
-      {
-        startField: current.dateField,
-        endField: current.endField,
-        titleField: current.titleField,
-      },
-      range.from,
-      range.to,
-    );
   });
 
   /** The declared `date_field`/`end`/`title` settings when they no longer resolve. */
@@ -216,135 +161,6 @@ export default function CalendarPage() {
     return current !== null && current.loading && current.rows.length === 0;
   };
 
-  const close = () => {
-    closeCollection(artifact, handle);
-    handle = null;
-  };
-
-  const makeHooks = (stale: () => boolean): ListHooks => ({
-    translate,
-    navigate: (to, replace) => {
-      void navigate(to, { replace });
-    },
-    notify: pushToast,
-    reload: () => {
-      if (artifact !== null && handle !== null) {
-        void listCommand(artifact, handle, "Reload", hooks);
-      }
-    },
-    onEnvelope: (envelope) => {
-      if (!stale()) {
-        setView(envelope.view);
-      }
-    },
-  });
-  let hooks: ListHooks = makeHooks(() => disposed);
-
-  const load = async () => {
-    const token = ++loadToken;
-    const stale = () => disposed || token !== loadToken;
-    const type = doctype();
-
-    close();
-    setView(null);
-    setMetaRaw(null);
-    setMeta(null);
-    setFailure(null);
-    setMissing(null);
-    setApplied("");
-
-    if (type === "") {
-      return;
-    }
-
-    const loaded = await loadDesk("list");
-    if (stale()) {
-      return;
-    }
-    if (!loaded.ok) {
-      setMissing(loaded);
-      return;
-    }
-    artifact = loaded.module;
-
-    const metaOutcome = await apiGet(`/api/doctype/meta/${encodeURIComponent(type)}`);
-    if (stale()) {
-      return;
-    }
-    if (!succeeded(metaOutcome)) {
-      setFailure(errorText(metaOutcome, t("views.common.metadata_failed", [["doctype", type]])));
-      return;
-    }
-    const read = readCalendarMeta(metaOutcome.body, dateFieldOverride());
-    setMetaRaw(metaOutcome.body);
-    setMeta(read);
-
-    const range = untrack(gridWindow);
-    if (range === null) {
-      return;
-    }
-    const deskModule = read.module !== "" ? read.module : routeModule() !== "" ? routeModule() : type;
-    hooks = makeHooks(stale);
-    const opened = await openCollection({
-      artifact: loaded.module,
-      doctype: type,
-      module: deskModule,
-      viewId: CALENDAR_VIEW,
-      metaJson: JSON.stringify(metaOutcome.body),
-      filters: rangeFilters(read.dateField, read.endField, range.from, range.to),
-      pageSize: CALENDAR_PAGE,
-      hooks,
-    });
-    if (stale()) {
-      if (opened.ok) {
-        loaded.module.list_close(opened.handle);
-      }
-      return;
-    }
-    if (!opened.ok) {
-      setFailure(opened.message);
-      return;
-    }
-    handle = opened.handle;
-    setApplied(windowKey(range.from, range.to, read.dateField, read.endField));
-  };
-
-  createTrackedEffect(
-    on(
-      () => [routeModule(), doctype(), dateFieldOverride()] as const,
-      () => {
-        void load();
-      },
-    ),
-  );
-
-  /**
-   * A different window is a different server query, not a client-side trim of
-   * the previous page. The list reducer keeps the loaded rows on screen until
-   * the answer lands, which is what keeps paging from flashing an empty grid.
-   */
-  createTrackedEffect(() => {
-    const range = gridWindow();
-    const current = meta();
-    if (range === null || current === null) {
-      return;
-    }
-    const key = windowKey(range.from, range.to, current.dateField, current.endField);
-    if (key === applied()) {
-      return;
-    }
-    if (artifact === null || handle === null) {
-      return;
-    }
-    setApplied(key);
-    void listCommand(
-      artifact,
-      handle,
-      { SetFilters: rangeFilters(current.dateField, current.endField, range.from, range.to) },
-      hooks,
-    );
-  });
-
   createTrackedEffect(() => {
     if (doctype() !== "" || doctypes().length > 0) {
       return;
@@ -389,7 +205,6 @@ export default function CalendarPage() {
 
   onCleanup(() => {
     disposed = true;
-    close();
   });
 
   // The shared collection bar: switcher, reload and "New". The period, scale
@@ -444,11 +259,7 @@ export default function CalendarPage() {
           <Notice
             message={message()}
             actionLabel={tOr("views.common.retry", "Retry")}
-            onAction={() => {
-              if (artifact !== null && handle !== null) {
-                void listCommand(artifact, handle, "Reload", hooks);
-              }
-            }}
+            onAction={reload}
           />
         )}
       </Show>
@@ -588,36 +399,5 @@ export default function CalendarPage() {
         )}
       </Show>
     </section>
-  );
-}
-
-/** A skeleton that keeps the grid's shape while the first window loads. */
-function CalendarSkeleton() {
-  return (
-    <div role="status" aria-busy="true" aria-live="polite">
-      <span class="sr-only">{t("views.common.loading")}</span>
-      <div
-        class="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-border bg-border sm:grid-cols-7"
-        aria-hidden="true"
-      >
-        <For each={WEEKDAY_NAMES}>
-          {(name, index) => (
-            <div class="bg-muted px-2 py-1.5 text-xs font-medium text-muted-foreground">
-              {tOr(weekdayKey(index()), name.slice(0, 1))}
-            </div>
-          )}
-        </For>
-        <For each={Array.from({ length: 42 }, (_, index) => index)}>
-          {(index) => (
-            <div class="min-h-16 bg-card p-2 sm:min-h-20">
-              <Skeleton class="mb-2 h-3 w-6" />
-              <Show when={index % 4 === 1}>
-                <Skeleton class="h-4 w-full" />
-              </Show>
-            </div>
-          )}
-        </For>
-      </div>
-    </div>
   );
 }

@@ -1,219 +1,43 @@
 /**
- * Dashboard wire shapes, grid placement and appearance rules.
+ * Dashboard readers and the model's public facade.
  *
- * The contracts live in `FerrisCore/ferris-schema/src/contract/{layout,ui,
- * style}.rs` and the desktop renders them the same way `ferris-web/src/views/
- * dashboard` does. ts-rs does not export those structs yet (the known M1
- * exception, see `src/app/types.ts`), so the interfaces below are field-for-
- * field mirrors and every reader is defensive: a malformed payload degrades to
- * "declares nothing" instead of throwing.
+ * The wire shapes live in `./types`, the grid contract (columns, row caps,
+ * placement/sizing shapes) in `./layout`; both are re-exported here so
+ * `@/components/dashboard/model` keeps working as the one import path. The
+ * reading side stays in this file: ts-rs does not export the contract structs
+ * yet (the known M1 exception, see `src/app/types.ts`), so every reader is
+ * defensive — a malformed payload degrades to "declares nothing" instead of
+ * throwing.
  *
  * The grid functions are a direct port of `contract::layout` (same constants,
  * same clamp order, same `normalize` semantics) because the server runs that
  * function again on `PUT`: a clamp only one side knows is exactly how a saved
- * layout comes back shifted. Everything here is pure and unit-tested without a
- * browser; network I/O lives in `components/dashboard/data.ts`.
+ * layout comes back shifted. That port lives in `grid.ts`; the pure readers
+ * below are unit-tested without a browser, and network I/O lives in
+ * `components/dashboard/data.ts`.
  */
 
-/** Grid columns of the `grid-12` layout. */
-export const COLUMN = 12;
-/** Rows a widget occupies when neither the instance nor its definition says. */
-export const DEFAULT_ROWS = 3;
-/** Instances one dashboard may hold; anything past it is dropped. */
-export const MAX_ITEMS = 64;
-/** Row height, in CSS pixels, of the layout's `grid-auto-rows`. */
-export const CELL_HEIGHT_PX = 72;
-/** Upper bound on a widget's height, in rows. */
-export const MAX_ROWS = 64;
-/** Default separation between two tiles, in CSS pixels. */
-export const DEFAULT_GAP_PX = 12;
-/** Ceilings of the appearance contract (`style.rs`). */
-export const MAX_BORDER_WIDTH = 8;
-export const MAX_RADIUS = 32;
-export const MAX_PADDING = 64;
-export const MAX_GAP = 64;
+export * from "./layout";
+export * from "./types";
 
-/** The owner tag the native `Dashboard` documents ride under. */
-export const NATIVE_OWNER = "db";
-/** Catalogue key of the palette's ungrouped shelf. */
-export const UNGROUPED = "views.dashboard.palette.others";
-
-export interface GridSize {
-  span: number;
-  rows: number;
-}
-
-export interface Sizing {
-  size: GridSize;
-  min: GridSize;
-}
-
-export interface Placement {
-  col: number;
-  row: number;
-  span: number;
-  rows: number;
-}
-
-export interface WidgetParam {
-  name: string;
-  label?: string;
-  /** Wire name is `value-type`. */
-  "value-type": string;
-  default?: string;
-  options: string[];
-  required: boolean;
-  description?: string;
-  group?: string;
-  placeholder?: string;
-  depends_on?: string;
-  read_only: boolean;
-  hidden: boolean;
-}
-
-export interface StyleSpec {
-  background?: string;
-  background_custom?: string;
-  border_color?: string;
-  border_width?: number;
-  border_radius?: number;
-  padding?: number;
-  shadow?: string;
-}
-
-export interface WidgetDef {
-  name: string;
-  label: string;
-  component: string;
-  type: string;
-  params: WidgetParam[];
-  description?: string;
-  requires?: string;
-  events: string[];
-  icon?: string;
-  category?: string;
-  preview?: string;
-  code_url?: string;
-  style_url?: string;
-  size?: GridSize;
-  min?: GridSize;
-  style?: StyleSpec;
-}
-
-export interface WidgetInstance {
-  id: string;
-  widget: string;
-  label?: string;
-  show_title?: boolean;
-  subtitle?: string;
-  show_subtitle?: boolean;
-  params: Array<[string, string]>;
-  span?: number;
-  col?: number;
-  row?: number;
-  rows?: number;
-  style?: StyleSpec;
-}
-
-export interface DashboardStyle {
-  background?: string;
-  background_custom?: string;
-  gap_px?: number;
-  padding_px?: number;
-  border_radius?: number;
-  title_full_screen?: boolean;
-}
-
-export interface DashboardConfig {
-  dashboard_id?: string;
-  style: DashboardStyle;
-}
-
-export interface Dashboard {
-  id: string;
-  label: string;
-  route: string;
-  default: boolean;
-  style?: DashboardStyle;
-  widgets: WidgetInstance[];
-}
-
-/**
- * One `ui_extensions` declaration: a custom element an app publishes for a
- * host surface (`ferris-web/src/ext/mod.rs` on the reference side). The Desk
- * mounts only the whole-view `form.view` declaration.
- *
- * `component: "iframe"` is the documented escape hatch: the Desk mounts a
- * same-origin `<iframe>` instead of `<ferris-iframe>`.
- */
-export interface UiExtension {
-  /** Declared surface; `form.view` is the one the Desk mounts. */
-  slot: string;
-  /** DocType this declaration is scoped to; absent applies to every one. */
-  doctype?: string;
-  /** Custom element (without the `ferris-` prefix), or `"iframe"`. */
-  component: string;
-  label?: string;
-  /** Initial props; a `$field` value is projected from the row document. */
-  props: Array<[string, string]>;
-  /** Role/capability required to see the extension (client-side visibility). */
-  requires?: string;
-}
-
-/** One website route an app publishes (`contract::WebsiteRoute`). */
-export interface WebsiteRoute {
-  path: string;
-  component: string;
-  /** `"page"` (default) or `"bare"` (no desk chrome). */
-  type: string;
-}
-
-export interface Website {
-  routes: WebsiteRoute[];
-}
-
-export interface AppUi {
-  owner: string;
-  /**
-   * Declared extensions. Optional in TypeScript only so hand-written fixtures
-   * written before M7 keep compiling; `parseUiFeed` always fills it in.
-   */
-  extensions?: UiExtension[];
-  dashboards: Dashboard[];
-  widgets: WidgetDef[];
-  website?: Website;
-  /** UI asset paths (scripts/stylesheets), served at `/plugins/{owner}/asset/…`. */
-  assets?: string[];
-}
-
-export interface UiFeed {
-  revision: string;
-  apps: AppUi[];
-}
-
-export interface DashboardLayout {
-  editable: boolean;
-  customized: boolean;
-  widgets: WidgetInstance[];
-  config: DashboardConfig;
-}
-
-export interface DashboardSettings {
-  style: DashboardStyle;
-  editable: boolean;
-}
-
-export interface DocumentFormat {
-  widgets?: string;
-  layout?: string;
-  label?: string;
-  config?: string;
-}
-
-export type DashboardBinding =
-  | { kind: "direct"; id: string; native: boolean }
-  | { kind: "link"; field: string }
-  | { kind: "document"; format: DocumentFormat };
+import type { GridSize } from "./layout";
+import type {
+  AppUi,
+  Dashboard,
+  DashboardBinding,
+  DashboardLayout,
+  DashboardSettings,
+  DashboardStyle,
+  DocumentFormat,
+  StyleSpec,
+  UiExtension,
+  UiFeed,
+  Website,
+  WebsiteRoute,
+  WidgetDef,
+  WidgetInstance,
+  WidgetParam,
+} from "./types";
 
 /* -------------------------------------------------------------------------- */
 /* Readers                                                                    */
@@ -620,12 +444,6 @@ export function documentStyle(value: unknown): DashboardStyle | undefined {
     }
   }
   return isRecord(value) ? parseDashboardStyle(value) : undefined;
-}
-
-/** One declaration paired with the app that made it. */
-export interface SlotExtension {
-  owner: string;
-  extension: UiExtension;
 }
 
 /**
