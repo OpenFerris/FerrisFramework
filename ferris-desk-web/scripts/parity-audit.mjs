@@ -156,6 +156,7 @@ const IDENTIFIERS = new Set([
   "ferris-server",
   "ferris-auth",
   "ferris-print",
+  "ferris-report",
   "ferris-web-shared",
   "ferris-desk-core",
   "ferris-desk-wasm",

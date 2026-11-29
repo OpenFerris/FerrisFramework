@@ -19,7 +19,7 @@
 
 import type { JsonValue } from "@/types/bridge";
 
-import type { PrintOutput } from "./print";
+import type { PrintOutput, PrintPreset } from "./print";
 
 /** The engines the `Print Format` metadata offers. */
 export const PRINT_FORMAT_ENGINES = ["Jinja", "Typst"] as const;
@@ -45,6 +45,10 @@ export interface PrintFormatDraft {
   engine: string;
   template: string;
   templateDir: string;
+  /** `Letterhead` link; empty = Print Settings or the default letterhead. */
+  letterhead: string;
+  /** Default watermark of the layout; empty = none. */
+  watermark: string;
   /** JSON text; `parameters` is a JSON object. */
   parameters: string;
   /** JSON text; a sample document (object or array). */
@@ -200,6 +204,8 @@ export function readPrintFormatDraft(doc: unknown): PrintFormatDraft {
     engine: engineOf(legacyEngine),
     template: textOf(record.template),
     templateDir: textOf(record.template_dir),
+    letterhead: textOf(record.letterhead),
+    watermark: textOf(record.watermark),
     parameters: jsonText(record.parameters, "{}"),
     sampleData: jsonText(record.sample_data, "{}"),
     paperSize: optionOf(
@@ -358,6 +364,15 @@ export function buildPrintFormatPreviewPayload(
     body.template_dir = templateDir;
   }
 
+  const watermark = draft.watermark.trim();
+  if (watermark !== "") {
+    body.watermark = watermark;
+  }
+  const letterhead = draft.letterhead.trim();
+  if (letterhead !== "") {
+    body.letterhead = letterhead;
+  }
+
   body.params = parsedParameters(draft) ?? {};
   body.data = parsedSample(draft) ?? {};
 
@@ -415,6 +430,8 @@ export function buildPrintFormatSavePayload(
       engine: engineOf(draft.engine),
       template: draft.template,
       template_dir: draft.templateDir.trim(),
+      letterhead: draft.letterhead.trim(),
+      watermark: draft.watermark.trim(),
       parameters: parsedParameters(draft) ?? {},
       sample_data: parsedSample(draft) ?? {},
       paper_size: draft.paperSize,
@@ -426,6 +443,24 @@ export function buildPrintFormatSavePayload(
       scale: parseNumber(draft.scale) ?? 1,
       enabled: draft.enabled,
     },
+  };
+}
+
+/**
+ * Copy a preset's source and engine into the draft.
+ *
+ * The catalogue is metadata: choosing a style writes its Typst source into the
+ * `template` field, which is the only thing the server renders. Editing it
+ * afterwards is expected.
+ */
+export function applyPrintPreset(
+  draft: PrintFormatDraft,
+  preset: PrintPreset,
+): PrintFormatDraft {
+  return {
+    ...draft,
+    engine: engineOf(preset.engine),
+    template: preset.source,
   };
 }
 

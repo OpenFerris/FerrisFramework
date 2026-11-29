@@ -6,7 +6,7 @@ use serde_json::json;
 
 use crate::{
     FormatEngine, Margins, Orientation, PaperSize, PrintFormatDef, PrintSettings,
-    http::{BUILTIN_FORMAT, host::PrintHost},
+    http::{BUILTIN_FORMAT, host::PrintHost, letterheads},
 };
 
 /// The layout `DocType` read to resolve a `Print Format`.
@@ -25,10 +25,16 @@ pub async fn available_formats(host: &PrintHost, doctype: &str) -> Result<Vec<Va
     let docs = print_format_docs(host, doctype).await?;
     let mut out: Vec<Value> = docs
         .iter()
-        .map(|doc| match format_from_doc(doc, doctype, settings) {
+        .map(|doc| match format_from_doc(doc, doctype, &settings) {
             Ok(format) => {
                 let mut entry = summary(&format, "db", true, None);
                 set_title(&mut entry, doc);
+                // The configured link, not the resolved row: the list is
+                // metadata and does not read one letterhead per format.
+                entry.set(
+                    "letterhead".to_string(),
+                    Value::string(doc_str(doc, "letterhead")),
+                );
                 entry
             }
             Err(error) => {
@@ -48,6 +54,10 @@ pub async fn available_formats(host: &PrintHost, doctype: &str) -> Result<Vec<Va
                     } else {
                         engine
                     }),
+                );
+                entry.set(
+                    "letterhead".to_string(),
+                    Value::string(doc_str(doc, "letterhead")),
                 );
                 entry
             }
@@ -79,6 +89,7 @@ fn summary(format: &PrintFormatDef, source: &str, valid: bool, error: Option<Str
         "valid": valid,
         "description": format.description.clone(),
         "template_dir": format.template_dir.clone(),
+        "watermark": format.watermark.clone(),
         "parameters": serde_json::Value::Object(
             format.parameters.iter().map(|(k, v)| (k.clone(), v.to_json())).collect()
         ),
@@ -110,26 +121,41 @@ pub async fn load_format(
     requested: Option<&str>,
     settings: PrintSettings,
 ) -> Result<PrintFormatDef> {
-    if requested == Some(BUILTIN_FORMAT) {
-        return Ok(builtin_format(doctype, settings));
-    }
-    let docs = print_format_docs(host, doctype).await?;
-    let chosen = match requested {
-        Some(name) => docs.iter().find(|doc| doc_str(doc, "name") == name),
-        None => docs.iter().find(|doc| format_is_enabled(doc)),
+    let (mut format, requested_letterhead) = if requested == Some(BUILTIN_FORMAT) {
+        (builtin_format(doctype, &settings), None)
+    } else {
+        let docs = print_format_docs(host, doctype).await?;
+        let chosen = match requested {
+            Some(name) => docs.iter().find(|doc| doc_str(doc, "name") == name),
+            None => docs.iter().find(|doc| format_is_enabled(doc)),
+        };
+        match chosen {
+            Some(doc) => (
+                format_from_doc(doc, doctype, &settings)?,
+                optional_str(doc, "letterhead"),
+            ),
+            None => match requested {
+                Some(name) => {
+                    return Err(Error::Document(DocumentError::NotFound {
+                        doctype: PRINT_FORMAT.to_string(),
+                        name: name.to_string(),
+                    }));
+                }
+                // No layout configured is the normal state of a fresh DocType,
+                // not an error: print the generic table instead of refusing.
+                None => (builtin_format(doctype, &settings), None),
+            },
+        }
     };
-    match chosen {
-        Some(doc) => format_from_doc(doc, doctype, settings),
-        None => match requested {
-            Some(name) => Err(Error::Document(DocumentError::NotFound {
-                doctype: PRINT_FORMAT.to_string(),
-                name: name.to_string(),
-            })),
-            // No layout configured is the normal state of a fresh DocType, not
-            // an error: print the generic table instead of refusing.
-            None => Ok(builtin_format(doctype, settings)),
-        },
-    }
+    // The row's own link wins; otherwise Print Settings, otherwise the default
+    // letterhead. An explicitly linked row that is broken is an error.
+    format.letterhead = letterheads::resolve_letterhead(
+        host,
+        requested_letterhead.as_deref(),
+        settings.letterhead.as_deref(),
+    )
+    .await?;
+    Ok(format)
 }
 
 /// Every `Print Format` row whose `doc_type` is `doctype`, newest first.
@@ -164,7 +190,7 @@ fn format_is_enabled(doc: &Value) -> bool {
 }
 
 /// Map a stored `Print Format` row onto the engine's definition.
-fn format_from_doc(doc: &Value, doctype: &str, settings: PrintSettings) -> Result<PrintFormatDef> {
+fn format_from_doc(doc: &Value, doctype: &str, settings: &PrintSettings) -> Result<PrintFormatDef> {
     let name = doc_str(doc, "name");
     if !format_is_enabled(doc) {
         return Err(unsupported(format!("print format `{name}` is disabled")));
@@ -207,6 +233,7 @@ fn format_from_doc(doc: &Value, doctype: &str, settings: PrintSettings) -> Resul
     format.description = doc_str(doc, "description");
     format.engine = engine;
     format.template_dir = optional_str(doc, "template_dir");
+    format.watermark = optional_str(doc, "watermark");
     format.parameters = parameters;
     format.sample_data = sample_data;
     format.paper_size = paper_size;
@@ -237,7 +264,7 @@ fn resolve_engine(doc: &Value, template: &str) -> Result<FormatEngine> {
 }
 
 /// The generic layout used when the `DocType` has no `Print Format`.
-fn builtin_format(doctype: &str, settings: PrintSettings) -> PrintFormatDef {
+fn builtin_format(doctype: &str, settings: &PrintSettings) -> PrintFormatDef {
     let mut format = PrintFormatDef::new(
         BUILTIN_FORMAT.to_string(),
         doctype.to_string(),

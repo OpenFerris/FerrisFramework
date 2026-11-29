@@ -45,8 +45,18 @@ import {
   type ListMetaField,
 } from "./list-meta";
 
-/** The `Report.report_type` this Desk can actually run. */
+/** The `Report.report_type` whose definition is stored in `Report.query`. */
 export const LIST_REPORT_TYPE = "List Report";
+
+/**
+ * The `Report.report_type` the server's SQL runner executes.
+ *
+ * Its SQL lives in `Report.query` too, but the Desk never parses it: the
+ * definition and the declared filters come from `GET /api/report/{name}`
+ * (`lib/query-report.ts`). `Script Report` and `Custom Report` are still not
+ * executable here and are declared as such.
+ */
+export const QUERY_REPORT_TYPE = "Query Report";
 
 export const REPORT_DEFINITION_VERSION = 1;
 
@@ -129,9 +139,25 @@ function isDirection(value: unknown): value is ReportSortDirection {
   return value === "asc" || value === "desc";
 }
 
-/** Whether the report type is the one this Desk can run. */
+/** Whether the report type is the one whose definition this module parses. */
 export function isListReport(reportType: string): boolean {
   return reportType.trim() === LIST_REPORT_TYPE;
+}
+
+/** Whether the report type runs through `ferris-report`'s SQL runner. */
+export function isQueryReport(reportType: string): boolean {
+  return reportType.trim() === QUERY_REPORT_TYPE;
+}
+
+/**
+ * Whether this Desk can run the report at all.
+ *
+ * `Query Report` needs no stored definition of ours — the server owns the SQL
+ * and the filters — so it is executable even though `parseReportDefinition`
+ * refuses its text. `Script Report`/`Custom Report` stay out.
+ */
+export function isExecutableReport(reportType: string): boolean {
+  return isListReport(reportType) || isQueryReport(reportType);
 }
 
 /** Read one row of `POST /api/resource/Report/list` defensively. */

@@ -43,4 +43,4 @@ pub use queue::{
     QueuedEmailJob,
 };
 pub use smtp::{Attachment, Email, SmtpClient, SmtpConfig};
-pub use templates::{EmailTemplate, TemplateEngine};
+pub use templates::{EmailRender, EmailTemplate, TemplateEngine};

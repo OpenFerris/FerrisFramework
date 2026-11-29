@@ -7,6 +7,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  applyPrintPreset,
   buildPrintFormatPreviewPayload,
   buildPrintFormatSavePayload,
   buildStoredPrintFormatPreviewPayload,
@@ -15,6 +16,7 @@ import {
   validatePrintFormatDraft,
   type PrintFormatDraft,
 } from "./print-format-builder";
+import type { PrintPreset } from "./print";
 
 const stored = {
   name: "Invoice A",
@@ -24,6 +26,8 @@ const stored = {
   engine: "Jinja",
   template: "{{ doc.name }}",
   template_dir: "invoices",
+  letterhead: "ACME",
+  watermark: "DRAFT",
   parameters: { accent: "#000", compact: true },
   sample_data: { name: "INV-001", grand_total: 42 },
   paper_size: "Letter",
@@ -43,6 +47,8 @@ const draft: PrintFormatDraft = {
   engine: "Jinja",
   template: "{{ doc.name }}",
   templateDir: "invoices",
+  letterhead: "ACME",
+  watermark: "DRAFT",
   parameters: '{\n  "accent": "#000",\n  "compact": true\n}',
   sampleData: '{\n  "name": "INV-001",\n  "grand_total": 42\n}',
   paperSize: "Letter",
@@ -68,6 +74,8 @@ describe("readPrintFormatDraft", () => {
       engine: "Jinja",
       template: "",
       templateDir: "",
+      letterhead: "",
+      watermark: "",
       parameters: "{}",
       sampleData: "{}",
       paperSize: "A4",
@@ -174,6 +182,8 @@ describe("buildPrintFormatPreviewPayload", () => {
       engine: "jinja",
       template: "{{ doc.name }}",
       template_dir: "invoices",
+      watermark: "DRAFT",
+      letterhead: "ACME",
       paper_size: "Letter",
       orientation: "Landscape",
       params: { accent: "#000", compact: true },
@@ -188,6 +198,8 @@ describe("buildPrintFormatPreviewPayload", () => {
       ...draft,
       engine: "Typst",
       templateDir: "  ",
+      letterhead: "",
+      watermark: " ",
       parameters: "",
       sampleData: "",
       marginTop: "not a number",
@@ -236,6 +248,8 @@ describe("buildPrintFormatSavePayload", () => {
         engine: "Jinja",
         template: "{{ doc.name }}",
         template_dir: "invoices",
+        letterhead: "ACME",
+        watermark: "DRAFT",
         parameters: { accent: "#000", compact: true },
         sample_data: { name: "INV-001", grand_total: 42 },
         paper_size: "Letter",
@@ -255,6 +269,8 @@ describe("buildPrintFormatSavePayload", () => {
       ...draft,
       description: "",
       templateDir: "",
+      letterhead: "",
+      watermark: "",
       parameters: "",
       sampleData: "",
     });
@@ -263,6 +279,8 @@ describe("buildPrintFormatSavePayload", () => {
     if (built.ok) {
       expect(built.payload.description).toBe("");
       expect(built.payload.template_dir).toBe("");
+      expect(built.payload.letterhead).toBe("");
+      expect(built.payload.watermark).toBe("");
       expect(built.payload.parameters).toEqual({});
       expect(built.payload.sample_data).toEqual({});
     }
@@ -281,8 +299,25 @@ describe("buildPrintFormatSavePayload", () => {
   });
 });
 
-describe("hasPrintFormatChanges", () => {
-  it("is false after reading the stored row back into a draft", () => {
+describe("applyPrintPreset", () => {
+  const preset: PrintPreset = {
+    id: "invoice",
+    name: "Invoice",
+    description: "Invoice layout",
+    engine: "typst",
+    source: "#text[Invoice]",
+  };
+
+  it("copies the source and the engine without touching the rest", () => {
+    const applied = applyPrintPreset(draft, preset);
+    expect(applied.template).toBe("#text[Invoice]");
+    expect(applied.engine).toBe("Typst");
+    expect(applied.formatName).toBe(draft.formatName);
+    expect(applied.letterhead).toBe("ACME");
+  });
+});
+
+describe("hasPrintFormatChanges", () => {  it("is false after reading the stored row back into a draft", () => {
     expect(hasPrintFormatChanges(readPrintFormatDraft(stored), draft)).toBe(
       false,
     );
@@ -292,6 +327,12 @@ describe("hasPrintFormatChanges", () => {
     expect(hasPrintFormatChanges({ ...draft, scale: "1" }, draft)).toBe(true);
     expect(
       hasPrintFormatChanges({ ...draft, enabled: true }, draft),
+    ).toBe(true);
+    expect(
+      hasPrintFormatChanges({ ...draft, watermark: "COPY" }, draft),
+    ).toBe(true);
+    expect(
+      hasPrintFormatChanges({ ...draft, letterhead: "Other" }, draft),
     ).toBe(true);
   });
 

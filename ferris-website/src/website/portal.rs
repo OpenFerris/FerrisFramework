@@ -85,15 +85,15 @@ async fn lookup_stored(pool: &Db, route: &str) -> Result<PublicRoute, Error> {
         return Ok(PublicRoute::Page(page));
     }
     if let Some(row) = stored_row(pool, "Web Form", route, RouteMatch::Normalized).await?
-        && let Some(mut form) = WebForm::from_value(&row)
+        && let Some(form) = WebForm::from_value(&row)
     {
-        // The form's inputs come from the target `DocType`: `Web Form` has no
-        // field list of its own, and the declared metadata is the only source
-        // that stays correct when a field is customized.
-        if let Some(meta) = ferris_api::effective_meta(pool, &form.doctype).await? {
-            form = form.with_fields_from_meta(&meta);
-        }
-        return Ok(PublicRoute::Form(form));
+        // The resolved inputs come from the declared `web_form_fields` rows
+        // when there are any, and from the target metadata otherwise. A
+        // declared field whose target disappeared is a configuration error, so
+        // the lookup fails instead of serving a form that writes less than its
+        // author published.
+        let meta = ferris_api::effective_meta(pool, &form.doctype).await?;
+        return Ok(PublicRoute::Form(form.resolve_fields(meta.as_ref())?));
     }
     // A Desk dashboard document: `Dashboard` rows are read as site-wide UI by
     // the feed, so their route only needs the shell to be server-rendered.
@@ -238,6 +238,54 @@ mod tests {
     #[test]
     fn a_stored_route_without_a_slash_names_the_same_page() {
         assert!(normalized_route_matches("about", "/about"));
+    }
+
+    /// The documented precedence: a `Web Page` wins over a `Web Form` on the
+    /// same route, which is why the Desk exposes the inventory endpoint.
+    #[tokio::test]
+    async fn a_web_page_wins_over_a_web_form_on_the_same_route() {
+        crate::doctypes::register_doctypes();
+        let db = ferris_db::memory_db().await.unwrap();
+        let engine = ferris_document::DocumentEngine::new(db.clone());
+        let page_meta = crate::doctypes::web_page_meta();
+        let page_ctx =
+            ferris_document::EngineContext::new("Web Page", page_meta.naming_series.clone())
+                .with_meta(&page_meta)
+                .allow_anonymous(true);
+        engine
+            .create(
+                &page_ctx,
+                ferris_core::value!({
+                    "title": "Page",
+                    "route": "portal-precedence",
+                    "published": true,
+                    "content_type": "HTML",
+                    "main_section": "<p>Page</p>"
+                }),
+            )
+            .await
+            .expect("the page is stored");
+        let form_meta = crate::doctypes::web_form_meta();
+        let form_ctx =
+            ferris_document::EngineContext::new("Web Form", form_meta.naming_series.clone())
+                .with_meta(&form_meta)
+                .allow_anonymous(true);
+        engine
+            .create(
+                &form_ctx,
+                ferris_core::value!({
+                    "title": "Form",
+                    "route": "portal-precedence",
+                    "doc_type": "Lead",
+                    "published": true
+                }),
+            )
+            .await
+            .expect("the form is stored");
+        let route = resolve_public_route(&db, "/portal-precedence")
+            .await
+            .expect("the lookup answers");
+        assert!(matches!(route, PublicRoute::Page(_)));
     }
 
     /// The SQL prefilter must not exclude the row the Rust check accepts: a

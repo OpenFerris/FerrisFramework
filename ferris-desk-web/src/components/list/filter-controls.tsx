@@ -105,6 +105,8 @@ export interface FilterValueInputProps {
   value: string;
   /** Visible label; also the control's accessible name. */
   label: string;
+  /** Control id, so a `<label for>` can point at it. */
+  id?: string;
   /** Placeholder; the Desk shows "Value of <field>". */
   placeholder?: string;
   /** Extra classes (a quick row joins the control into its group). */
@@ -137,6 +139,7 @@ export function FilterValueInput(props: FilterValueInputProps) {
       when={props.field.fieldtype === "Select" || props.field.fieldtype === "Check"}
       fallback={
         <Input
+          id={props.id}
           type={
             props.field.fieldtype === "Date"
               ? "date"
@@ -154,6 +157,7 @@ export function FilterValueInput(props: FilterValueInputProps) {
       }
     >
       <Select
+        id={props.id}
         aria-label={props.label}
         class={props.class}
         selectClass={props.class}

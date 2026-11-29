@@ -31,6 +31,7 @@ pub fn website_workspace() -> WorkspaceSpec {
         .folder(FERRIS_FOLDER)
         .item(Item::doctype("Web Page"))
         .item(Item::doctype("Web Form"))
+        .item(Item::doctype("Web Form Field"))
         .item(Item::doctype("Website Settings"))
         .item(Item::doctype("Portal Settings"))
         .group(

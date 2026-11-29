@@ -3,8 +3,9 @@
  *
  * It reads rows through `POST /api/resource/Report/list` (filtered by
  * `ref_doctype`) and never keeps a second store. Every `Report` type is
- * listed, but only `List Report` is executable; the row keeps that fact
- * visible so a Query/Script report is never mistaken for a button that runs.
+ * listed, but only `List Report` and `Query Report` are executable; the row
+ * keeps that fact visible so a Script/Custom report is never mistaken for a
+ * button that runs.
  *
  * Deleting always asks first. The action is offered only when the `Report`
  * metadata grants `delete` to one of the caller's roles (the same rule
@@ -20,7 +21,7 @@ import { Button } from "@/components/ui/button";
 import { AppDialog as Dialog } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ListIcon } from "@/components/list/icons";
-import { isListReport, type SavedReport } from "@/lib/report-builder";
+import { isExecutableReport, type SavedReport } from "@/lib/report-builder";
 
 export interface SavedReportsPanelProps {
   reports: readonly SavedReport[];
@@ -135,7 +136,7 @@ export function SavedReportsPanel(props: SavedReportsPanelProps) {
         <ul class="flex flex-col gap-2">
           <For each={props.reports}>
             {(report) => {
-              const executable = isListReport(report.reportType);
+              const executable = isExecutableReport(report.reportType);
               const selected = () => props.selectedName === report.name;
               return (
                 <li class="flex items-center gap-1 rounded-lg border border-border/70 bg-background p-1">

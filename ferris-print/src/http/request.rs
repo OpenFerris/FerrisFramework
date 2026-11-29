@@ -32,6 +32,10 @@ pub struct PrintRequest {
     pub scale: Option<f32>,
     #[serde(default)]
     pub watermark: Option<String>,
+    /// Which `Letterhead` to paint. Absent = the format's link, Print Settings,
+    /// or the default Letterhead.
+    #[serde(default)]
+    pub letterhead: Option<String>,
     /// Per-render overrides for the format's `parameters`.
     #[serde(default)]
     pub params: HashMap<String, Value>,

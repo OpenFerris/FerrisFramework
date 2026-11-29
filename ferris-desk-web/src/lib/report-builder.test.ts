@@ -4,7 +4,9 @@ import type { ListFilter } from "@bindings/ListFilter";
 
 import {
   DEFAULT_REPORT_LIMIT,
+  isExecutableReport,
   isListReport,
+  isQueryReport,
   parseReportDefinition,
   parseSavedReport,
   reportDefinitionColumns,
@@ -162,11 +164,21 @@ describe("request mapping", () => {
     });
   });
 
-  it("recognises only List Report as executable", () => {
+  it("recognises only List Report as the JSON definition it parses", () => {
     expect(isListReport("List Report")).toBe(true);
     expect(isListReport(" Query Report ")).toBe(false);
     expect(isListReport("Script Report")).toBe(false);
     expect(isListReport("Custom Report")).toBe(false);
+  });
+
+  it("runs List and Query reports, and only those", () => {
+    expect(isQueryReport("Query Report")).toBe(true);
+    expect(isQueryReport("List Report")).toBe(false);
+    expect(isExecutableReport("List Report")).toBe(true);
+    expect(isExecutableReport("Query Report")).toBe(true);
+    expect(isExecutableReport("Script Report")).toBe(false);
+    expect(isExecutableReport("Custom Report")).toBe(false);
+    expect(isExecutableReport("")).toBe(false);
   });
 });
 

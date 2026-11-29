@@ -12,10 +12,17 @@
 //! * **Formats live in one place.** A `Print Format` row references its
 //!   `doc_type`, chooses `jinja` or `typst`, carries the template, default
 //!   parameters and sample data, and owns its paper/margins/orientation/scale.
-//!   There is no second registry.
+//!   There is no second registry. The builtin layouts are offered as a
+//!   *catalogue* (`GET /api/print/presets`) whose source is copied into a row,
+//!   never rendered from a second place.
+//! * **Letterheads are data.** A `Letterhead` row carries a header, a footer and
+//!   a logo path relative to the print template root; the engine paints them as
+//!   a Typst page header/footer (plain text, escaped) and exposes them to
+//!   `MiniJinja` as `letterhead`. The row never injects markup.
 //! * **Every option is honoured or rejected.** `paper_size`, `margins`,
-//!   `orientation`, `scale`, `watermark` and the output `format` reach the Typst
-//!   source; an unusable value is a typed error instead of a silent no-op.
+//!   `orientation`, `scale`, `watermark`, `letterhead` and the output `format`
+//!   reach the Typst source; an unusable value is a typed error instead of a
+//!   silent no-op.
 
 use std::sync::{Arc, OnceLock};
 
@@ -31,13 +38,17 @@ use serde_json::json;
 
 mod formats;
 mod host;
+mod letterheads;
 mod methods;
+mod presets;
 mod preview;
 mod render;
 mod request;
 
 #[cfg(test)]
 pub(crate) use formats::{available_formats, load_format};
+#[cfg(test)]
+pub(crate) use letterheads::available_letterheads;
 #[cfg(test)]
 pub(crate) use preview::preview_document;
 #[cfg(test)]
@@ -78,6 +89,29 @@ pub async fn formats(
         Ok(formats) => Json(formats).into_response(),
         Err(error) => ferris_api::router::error_response(error),
     }
+}
+
+/// `GET /api/print/letterheads`.
+pub async fn letterheads_catalog(
+    State(state): State<Arc<ApiState>>,
+    _user: AuthenticatedUser,
+) -> Response {
+    let host = match host::host_from_api(state) {
+        Ok(host) => host,
+        Err(error) => return ferris_api::router::error_response(error),
+    };
+    match letterheads::available_letterheads(&host).await {
+        Ok(letterheads) => Json(letterheads).into_response(),
+        Err(error) => ferris_api::router::error_response(error),
+    }
+}
+
+/// `GET /api/print/presets`.
+pub async fn presets_catalog(
+    State(_state): State<Arc<ApiState>>,
+    _user: AuthenticatedUser,
+) -> Response {
+    Json(presets::catalog()).into_response()
 }
 
 /// `POST /api/print/preview/{doctype}`.
@@ -153,6 +187,11 @@ impl ferris_api::Module for PrintModule {
     fn routes(&self) -> axum::Router<ModuleState> {
         axum::Router::new()
             .route("/print/formats/{doctype}", axum::routing::get(formats))
+            .route(
+                "/print/letterheads",
+                axum::routing::get(letterheads_catalog),
+            )
+            .route("/print/presets", axum::routing::get(presets_catalog))
             .route("/print/preview/{doctype}", axum::routing::post(preview))
             .route(
                 "/print/{doctype}/{name}",
@@ -160,6 +199,9 @@ impl ferris_api::Module for PrintModule {
             )
     }
 
+    // The fragment is one literal per path: keeping it in one place is easier
+    // to audit than splitting it into five helpers.
+    #[allow(clippy::too_many_lines)]
     fn openapi(&self) -> OpenApiFragment {
         OpenApiFragment {
             paths: vec![
@@ -177,6 +219,32 @@ impl ferris_api::Module for PrintModule {
                             }],
                             "responses": {
                                 "200": { "description": "Formats and the builtin layout" }
+                            }
+                        }
+                    }),
+                ),
+                (
+                    "/api/print/letterheads".to_string(),
+                    json!({
+                        "get": {
+                            "summary": "List the letterheads a format can use",
+                            "description": "Name, human label, logo path and whether the row is the default letterhead. Disabled or empty rows are left out.",
+                            "tags": ["print"],
+                            "responses": {
+                                "200": { "description": "Enabled letterheads" }
+                            }
+                        }
+                    }),
+                ),
+                (
+                    "/api/print/presets".to_string(),
+                    json!({
+                        "get": {
+                            "summary": "List the builtin style presets",
+                            "description": "The shipped Typst layouts; choosing one copies its source into a Print Format.",
+                            "tags": ["print"],
+                            "responses": {
+                                "200": { "description": "Style presets with their source" }
                             }
                         }
                     }),

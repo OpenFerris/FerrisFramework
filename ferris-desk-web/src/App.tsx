@@ -12,6 +12,7 @@
  *   /desk/:module/:doctype/new    new document (compat route, see below)
  *   /desk/:module/:doctype/:name  DocRoute: layout / collection / document
  *   /report/:name                 legacy section routes
+ *   /workspace/:name              a stored workspace page
  *   /kanban/:doctype
  *   /calendar[/:doctype]
  *   /tree/:doctype
@@ -60,6 +61,7 @@ const PluginPage = lazy(() => import("@/pages/PluginPage"));
 const ReportPage = lazy(() => import("@/pages/ReportPage"));
 const SettingsPage = lazy(() => import("@/pages/SettingsPage"));
 const TreePage = lazy(() => import("@/pages/TreePage"));
+const WorkspacePage = lazy(() => import("@/pages/WorkspacePage"));
 
 function Root(props: { children?: JSX.Element }) {
   return (
@@ -121,6 +123,22 @@ function DeskRedirect() {
   return null;
 }
 
+/**
+ * `/desk/email/inbox` is the documented inbox entry point.
+ *
+ * The generic list/form already renders `Inbound Email` — filters, columns,
+ * status and the document form — so the dedicated route is a stable alias that
+ * opens that list instead of a second, divergent table. The Reply action lives
+ * in the form's own top bar.
+ */
+function InboxRedirect() {
+  const navigate = useNavigate();
+  onSettled(() => {
+    void navigate(`/desk/email/${encodeURIComponent("Inbound Email")}`, { replace: true });
+  });
+  return null;
+}
+
 function DocRoute() {
   const params = useParams();
   const segment = createMemo(() => resolveDocSegment(params.name));
@@ -164,10 +182,12 @@ const Router = createRouter({
     { path: "/desk/verify-email", component: VerifyEmailPage },
     { path: "/", component: DeskRedirect },
     { path: "/desk", component: DesktopPage },
+    { path: "/desk/email/inbox", component: InboxRedirect },
     { path: "/desk/:module/:doctype", component: ListPage },
     { path: "/desk/:module/:doctype/new", component: FormPage },
     { path: "/desk/:module/:doctype/:name", component: DocRoute },
     { path: "/report/:name", component: ReportPage },
+    { path: "/workspace/:name", component: WorkspacePage },
     { path: "/kanban/:doctype", component: KanbanPage },
     { path: "/calendar", component: CalendarPage },
     { path: "/calendar/:doctype", component: CalendarPage },

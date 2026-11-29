@@ -58,7 +58,7 @@ use super::desk::DeskAssets;
 use super::fallback::{health, not_found_fallback};
 use super::oauth::oauth_config_from_settings;
 #[cfg(any(feature = "web", feature = "cms"))]
-use super::pages::{cms_page, public_page_guard, website_form_submit};
+use super::pages::{cms_page, public_page_guard, robots_txt, sitemap_xml, website_form_submit};
 #[cfg(feature = "wasm")]
 use super::plugin_http::{
     bind_plugin_user, plugin_describe, plugin_handle_request, plugin_ui_asset, plugin_ui_widget,
@@ -192,6 +192,7 @@ pub fn build_router(
     backend: Backend,
     session_store: DbSessionStore,
     modules: &ferris_api::ModuleRegistry,
+    #[cfg(feature = "email")] email_hub: Option<Arc<crate::background::EmailHub>>,
 ) -> Router {
     // Framework-owned DocTypes are registered on every boot, independent of any
     // loaded app: each crate declares its own, the host calls them all in
@@ -341,6 +342,10 @@ pub fn build_router(
         #[cfg(feature = "wasm")]
         plugins: settings.plugins.clone(),
         i18n: settings.i18n.clone(),
+        #[cfg(feature = "email")]
+        email: email_hub,
+        #[cfg(feature = "email")]
+        email_limiter: Arc::new(super::email::EmailRateLimiter::new()),
     };
 
     // While wiring handlers we keep `Router<AppState>`; at the end we resolve
@@ -484,8 +489,50 @@ pub fn build_router(
         {
             system = system.route("/api/report/prepared", get(super::system::prepared));
         }
-        let api_router = ferris_api::api_router_with_modules(app_state.clone(), modules.modules())
-            .merge(system)
+        let mut api_router =
+            ferris_api::api_router_with_modules(app_state.clone(), modules.modules()).merge(system);
+        // The Desk's email surface. The session gate and the ambient user are
+        // applied to the fused router below (`require_auth_or_device` and
+        // `bind_ambient_user`), but the CSRF layer belongs to the Core API
+        // router and does not cover a router merged after it. Re-use that same
+        // middleware here rather than writing a second CSRF check.
+        #[cfg(feature = "email")]
+        {
+            api_router = api_router.merge(
+                Router::new()
+                    .route("/api/email/send", axum::routing::post(super::email::send))
+                    .route(
+                        "/api/email/inbox/{name}/reply",
+                        axum::routing::post(super::email::reply),
+                    )
+                    .route(
+                        "/api/email/inbox/{name}/status",
+                        axum::routing::post(super::email::set_status),
+                    )
+                    .route(
+                        "/api/email/groups/{name}/send",
+                        axum::routing::post(super::email::send_group),
+                    )
+                    .route_layer(from_fn_with_state(auth_state.clone(), require_csrf)),
+            );
+            info!(
+                hub = app_state.email.is_some(),
+                "email routes mounted (/api/email/*)"
+            );
+        }
+        // The website portal (`/api/website/*`): submission list/read/update/
+        // delete, the form preview and the route inventory. It is merged after
+        // the Core API router, so its own CSRF layer is mounted here — the
+        // session/ambient-user layers below wrap the whole merged router.
+        #[cfg(feature = "cms")]
+        {
+            api_router = api_router.merge(
+                super::website::api_routes()
+                    .route_layer(from_fn_with_state(auth_state.clone(), require_csrf)),
+            );
+            info!("website portal routes mounted (/api/website/*)");
+        }
+        let api_router = api_router
             // `bind_client_identity` is outermost so the verified mTLS facts are
             // in request extensions *before* `require_auth_or_device` decides:
             // a device certificate is accepted as the credential for
@@ -592,6 +639,10 @@ pub fn build_router(
         // `/{*rest}` does not match the bare root, and `/` is the Desk home:
         // it needs the SPA entry point like any other client route.
         let cms_surface: Router<AppState> = Router::new()
+            // Public discovery files. They are not stored routes, so the guard
+            // lets them through to these handlers.
+            .route("/robots.txt", get(robots_txt))
+            .route("/sitemap.xml", get(sitemap_xml))
             .route("/", get(cms_page))
             .route("/{*rest}", get(cms_page).post(website_form_submit))
             .route_layer(from_fn_with_state(app_state.clone(), public_page_guard));

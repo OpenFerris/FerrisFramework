@@ -29,6 +29,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown";
 import { routeIsActive, safeHref, type WorkspaceItem } from "@/lib/modules";
+import type { SidebarSharedEntry } from "@/lib/sidebar-shared";
 import { sidebarItemId } from "@/lib/sidebar-prefs";
 import { tOr } from "@/app/text";
 
@@ -82,6 +83,42 @@ export function ItemList(props: ItemListProps): import("@solidjs/web").JSX.Eleme
                 />
               </Show>
             </Show>
+          );
+        }}
+      </For>
+    </SidebarMenu>
+  );
+}
+
+/**
+ * The shared sidebar layer: the other workspaces of the active page's module.
+ *
+ * It is navigation, not customization: the user's overlay (`sidebar-prefs`)
+ * still applies to the active workspace's own links only, so these rows carry
+ * no preference id and cannot collide with one.
+ */
+export function SharedWorkspaceList(props: {
+  entries: SidebarSharedEntry[];
+  pathname: string;
+}): import("@solidjs/web").JSX.Element {
+  return (
+    <SidebarMenu class="min-w-0 gap-0.5">
+      <For each={props.entries}>
+        {(entry) => {
+          const active = (): boolean => routeIsActive(props.pathname, entry.href);
+          return (
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                as="a"
+                href={entry.href}
+                isActive={active()}
+                aria-current={active() ? "page" : undefined}
+                tooltip={entry.label}
+              >
+                <Icon name={entry.icon || "grid"} class="size-4 shrink-0" />
+                <span class="truncate">{entry.label}</span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
           );
         }}
       </For>

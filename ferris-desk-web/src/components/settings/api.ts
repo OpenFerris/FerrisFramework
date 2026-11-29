@@ -11,6 +11,9 @@
  * and `ferris-api/src/mfa.rs`):
  *
  *   GET    /api/desk-layout                            the signed-in Desk catalogue
+ *   GET    /api/workspaces                             workspace page list (hidden included)
+ *   POST   /api/workspace/{name}/reset                 reapply a standard declaration
+ *   DELETE /api/workspace/{name}                       delete a non-standard page
  *   GET    /api/resource/DocType/{name}                custom flag + meta_json
  *   POST   /api/doctype                                create a custom DocType
  *   PUT    /api/doctype/{name}                         edit a custom DocType
@@ -30,7 +33,11 @@
 
 import { pathSegment } from "@/app/routing";
 import { t } from "@/app/text";
-import { parseNotificationSettings, type NotificationSettings } from "@/app/types";
+import {
+  parseDeskLayout,
+  parseNotificationSettings,
+  type NotificationSettings,
+} from "@/app/types";
 import type { JsonValue } from "@/types/bridge";
 
 import { apiGet, apiRequest, errorText, type FetchOutcome, type FetchSuccess } from "@/lib/effects";
@@ -46,6 +53,11 @@ import {
   type DocPermRow,
   type PermissionMatrix,
 } from "./permissions-model";
+import {
+  parseWorkspacePages,
+  workspaceFormBase,
+  type WorkspacePageRow,
+} from "./workspaces-model";
 
 /** A settings read/write: the parsed value, or the server's refusal verbatim. */
 export type Outcome<T> = { ok: true; value: T } | { ok: false; message: string };
@@ -159,6 +171,64 @@ export async function fetchHealthStatus(): Promise<Outcome<string>> {
   }
   const status = isRecord(result.value) ? text(result.value.status) : "";
   return { ok: true, value: status === "" ? "ok" : status };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Workspace pages                                                             */
+/* -------------------------------------------------------------------------- */
+
+/** The Workspaces tab's one read: the rows plus where the generic form lives. */
+export interface WorkspaceCatalogue {
+  rows: WorkspacePageRow[];
+  /** The list route of the generic `Workspace` form (`/desk/Build/Workspace`). */
+  formBase: string;
+}
+
+/**
+ * `GET /api/workspaces` — every page the caller may see, hidden ones included.
+ *
+ * The body is the `DeskModule[]` shape, so the same parser the navigation uses
+ * (`parseDeskLayout`) reads it; the form route is taken from the `Workspace`
+ * DocType link the feed itself carries, with a constant fallback.
+ */
+export async function fetchWorkspacePages(): Promise<Outcome<WorkspaceCatalogue>> {
+  const result = await getJson(
+    "/api/workspaces",
+    t("views.settings.workspaces.error_load"),
+  );
+  if (!result.ok) {
+    return result;
+  }
+  const modules = parseDeskLayout({ workspaces: result.value }).workspaces ?? [];
+  return {
+    ok: true,
+    value: {
+      rows: parseWorkspacePages(result.value),
+      formBase: workspaceFormBase(modules),
+    },
+  };
+}
+
+/** `POST /api/workspace/{name}/reset` — reapply the app's declaration. */
+export async function resetWorkspacePage(name: string): Promise<Outcome<null>> {
+  const result = await mutate(
+    "POST",
+    `/api/workspace/${pathSegment(name)}/reset`,
+    null,
+    t("views.settings.workspaces.error_reset", [["name", name]]),
+  );
+  return result.ok ? { ok: true, value: null } : result;
+}
+
+/** `DELETE /api/workspace/{name}` — the server refuses a `standard` page. */
+export async function deleteWorkspacePage(name: string): Promise<Outcome<null>> {
+  const result = await mutate(
+    "DELETE",
+    `/api/workspace/${pathSegment(name)}`,
+    null,
+    t("views.settings.workspaces.error_delete", [["name", name]]),
+  );
+  return result.ok ? { ok: true, value: null } : result;
 }
 
 /* -------------------------------------------------------------------------- */

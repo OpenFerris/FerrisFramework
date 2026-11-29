@@ -13,6 +13,7 @@
 //! | `params` | format defaults merged with the request's overrides |
 //! | `meta` | the Document Type metadata, when the caller has it |
 //! | `user` | the asking user, when the caller has it |
+//! | `letterhead` | `name`, `header`, `footer` and `logo` of the format's letterhead |
 //! | `now`, `today`, `now_unix` | render time |
 //! | `format` | name/doctype/engine/description of the format |
 //!
@@ -118,6 +119,19 @@ fn build_context(
     }
     if let Some(user) = &options.user {
         context.insert("user".to_string(), user.to_json());
+    }
+    if let Some(letterhead) = &format.letterhead {
+        // Plain data so a template can place the letterhead where it wants
+        // (the page prelude already paints header/footer for paged outputs).
+        context.insert(
+            "letterhead".to_string(),
+            serde_json::json!({
+                "name": letterhead.name.clone(),
+                "header": letterhead.header.clone(),
+                "footer": letterhead.footer.clone(),
+                "logo": letterhead.logo.clone(),
+            }),
+        );
     }
     context.insert(
         "now".to_string(),

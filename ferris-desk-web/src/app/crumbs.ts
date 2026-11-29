@@ -73,6 +73,12 @@ export function trail(pathname: string, labels: NavLabels): Crumb[] {
   const home = st("nav.desk");
 
   if (segments[0] !== "desk") {
+    if (segments.length === 2 && segments[0] === "workspace") {
+      return [
+        link(home, "/desk"),
+        current(labels.workspace(percentDecode(segments[1] ?? ""))),
+      ];
+    }
     if (segments.length === 2 && segments[0] === "report") {
       return [plain(st("desk.breadcrumb.report")), current(segments[1] ?? "")];
     }

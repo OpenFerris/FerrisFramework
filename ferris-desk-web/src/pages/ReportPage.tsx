@@ -23,11 +23,12 @@
  * works when it is mounted there.
  *
  * Above the generic body this route hosts the Reports panel
- * (`SavedReportsSection`): saved `Report` documents for the same DocType. Only
- * `List Report` definitions run, through this page's list endpoint and
- * `ReportTable`; Query/Script/Custom reports are listed with an explicit
- * "not executable" state. When no saved report is selected, the generic report
- * below is exactly the one this page always rendered.
+ * (`SavedReportsSection`): saved `Report` documents for the same DocType.
+ * `List Report` and `Query Report` definitions run — the first through this
+ * page's list endpoint, the second through `ferris-report`'s SQL runner — and
+ * both render through `ReportTable`; Script/Custom reports are listed with an
+ * explicit "not executable" state. When no saved report is selected, the
+ * generic report below is exactly the one this page always rendered.
  */
 
 import { on } from "@/lib/solid-compat";

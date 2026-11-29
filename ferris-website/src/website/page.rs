@@ -2,11 +2,12 @@
 //! renderer.
 
 use std::collections::HashMap;
-use std::fmt::Write as _;
 use std::sync::RwLock;
 
 use ferris_core::{Error, Result, ValidationError, Value};
 use ferris_web_shared::html::{escape_html, sanitize_html};
+
+use super::settings::SiteSettings;
 
 /// A CMS page.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -207,21 +208,25 @@ impl WebsiteRouter {
     /// emitted — a CMS row must not inject executable code into the public site
     /// (VIEW-22).
     pub fn render_page(&self, page: &WebPage) -> RenderedPage {
-        let mut head = String::new();
-        let _ = write!(head, "<title>{}</title>", escape_html(&page.title));
-        for (name, value) in &page.meta_tags {
-            let _ = write!(
-                head,
-                "<meta name=\"{}\" content=\"{}\">",
-                escape_html(name),
-                escape_html(value)
-            );
-        }
+        self.render_page_with(page, &SiteSettings::default())
+    }
 
+    /// Render a page with the install-wide `Website Settings` chrome.
+    ///
+    /// The settings only contribute the title prefix, icons, the sanitised
+    /// `head_html`/`footer_html` and the analytics id; the page body keeps the
+    /// same allowlist as [`Self::render_page`].
+    pub fn render_page_with(&self, page: &WebPage, settings: &SiteSettings) -> RenderedPage {
+        let mut meta: Vec<(String, String)> = page
+            .meta_tags
+            .iter()
+            .map(|(name, value)| (name.clone(), value.clone()))
+            .collect();
+        meta.sort_by(|left, right| left.0.cmp(&right.0));
         let body = sanitize_html(&page.content);
-        let html = format!("<!DOCTYPE html><html><head>{head}</head><body>{body}</body></html>");
+        let html = settings.render_document(&page.title, &meta, "en", "", &body);
         RenderedPage {
-            title: page.title.clone(),
+            title: settings.title(&page.title),
             html,
         }
     }

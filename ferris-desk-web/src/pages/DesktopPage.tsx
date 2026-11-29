@@ -31,12 +31,16 @@ import { Icon } from "@/app/icons";
 import { st, t, tOr } from "@/app/text";
 import type { DeskIcon } from "@/app/types";
 import {
-  firstRoute,
   fetchNavigation,
   invalidateNavigation,
   type Workspace,
 } from "@/lib/modules";
 import { pushToast } from "@/lib/effects";
+import {
+  fetchWorkspacePages,
+  markWorkspacesWithPages,
+  workspaceOpenRoute,
+} from "@/lib/workspaces";
 import { DesktopIconGrid, type Seam } from "@/components/dashboard/DesktopTiles";
 import { DeleteFolderDialog, FolderFormDialog } from "@/components/desktop/FolderDialogs";
 import {
@@ -102,7 +106,11 @@ export default function DesktopPage() {
     const stale = (): boolean => disposed || token !== loadToken;
     setState("loading");
     setFailure(null);
-    const [navigation, layout] = await Promise.all([fetchNavigation(), fetchDeskIcons()]);
+    const [navigation, layout, pages] = await Promise.all([
+      fetchNavigation(),
+      fetchDeskIcons(),
+      fetchWorkspacePages(),
+    ]);
     if (stale()) {
       return;
     }
@@ -111,7 +119,11 @@ export default function DesktopPage() {
       setState("error");
       return;
     }
-    setWorkspaces(navigation.workspaces);
+    // A workspace with stored blocks opens its page; a failed page read leaves
+    // every tile on its first link, exactly the pre-page behaviour.
+    setWorkspaces(
+      pages.ok ? markWorkspacesWithPages(navigation.workspaces, pages.value) : navigation.workspaces,
+    );
     if (layout.ok) {
       setIcons(layout.value);
       confirmed = layout.value;
@@ -170,7 +182,7 @@ export default function DesktopPage() {
 
   const openWorkspace = (name: string): void => {
     const workspace = workspaces().find((entry) => entry.name === name);
-    const route = workspace === undefined ? null : firstRoute(workspace);
+    const route = workspace === undefined ? null : workspaceOpenRoute(workspace);
     setFolderOpen(false);
     if (route === null) {
       pushToast("info", tOr("desk.desktop.no_route", "This workspace has no page yet."));

@@ -38,3 +38,6 @@ uuid = { workspace = true }
 tokio = { workspace = true }
 # The HTTP adapter tests build fixture DocTypes.
 ferris-schema = { path = "../../FerrisCore/ferris-schema" }
+# `oneshot` drives the real module router once, so the tests assert the routes,
+# extractors and response bodies instead of calling handlers directly.
+tower = { workspace = true, features = ["util"] }

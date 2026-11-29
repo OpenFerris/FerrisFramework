@@ -9,6 +9,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Añadido
 
+- **Web Forms y portal público (backend)**: nuevo DocType hijo `Web Form Field`
+  (`fieldname`, `label`, `fieldtype`, `options`, `reqd`, `idx`) para seleccionar,
+  ordenar y etiquetar los campos publicados; los formularios sin filas siguen
+  derivando la meta del DocType destino. Se aplican los flags reales
+  `allow_multiple` (un envío por usuario/email), `allow_edit`, `show_list` y
+  `success_url` (solo ruta same-origin, redirección `303`; nunca open redirect).
+  El portal autenticado expone `GET` de envíos en
+  `/api/website/forms/{name}/submissions` y `GET/PUT/DELETE` en
+  `/api/website/forms/{name}/submissions/{doc}` (listar, leer, actualizar y
+  borrar solo lo propio, con `DocStore` y el usuario real) y
+  `GET /api/website/forms/{name}/preview` más `GET /api/website/routes` para
+  administradores (colisiones `Web Page`/`Web Form`). El sitio público inyecta
+  `Website Settings` (`title_prefix`, `head_html` saneado por allowlist,
+  `footer_html`, `favicon`, `meta_image`, `google_analytics_id`) y publica
+  `GET /robots.txt` y `GET /sitemap.xml`. `head_html` pasa por una allowlist de
+  `<meta>`/`<link>` (sin scripts ni `http-equiv`) y el id de analítica se emite
+  como `meta` validada: la CSP no se relaja, así que el colector de terceros no
+  se inyecta. Se cierra el bypass anónimo: escribir
+  como invitado exige `allow_guest` explícito (o una fila anterior sobre los
+  DocTypes públicos `Lead`/`Contact`), y el rate limit suma una cubeta por
+  sesión/email a la de IP. Los adjuntos se declaran no soportados en formularios
+  públicos en lugar de renderizarse como texto.
 - **Ventana de inactividad configurable**: `[auth] session_idle_timeout_minutes`
   (30 por defecto) es la ventana deslizante; `session_timeout_minutes` sigue
   siendo la vida absoluta.
@@ -49,6 +71,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Print Center**: el formulario elige Print Format guardado o el builtin,
   salida PDF/HTML, tamaño y orientación, previsualiza contra el servidor y
   descarga/imprime el render real desde `/api/print/*`.
+- **Membretes y estilos de impresión**: nuevo DocType `Letterhead` (cabecera,
+  pie, logo, `default`, `enabled`) en el workspace Printing, `letterhead` en
+  `Print Format` y `Print Settings`, y `watermark` por defecto en la fila. El
+  render pinta cabecera/pie como texto escapado y el logo como ruta validada
+  dentro de la raíz de plantillas, y expone `letterhead` al contexto MiniJinja;
+  `GET /api/print/letterheads` lista los habilitados y
+  `GET /api/print/presets` publica las plantillas integradas como presets
+  seleccionables (el builder copia su fuente, no hay un segundo render). El
+  diálogo de impresión envía `watermark` y `letterhead` y el constructor edita
+  ambos. `PrintSettings` deja de ser `Copy` al ganar el campo `letterhead`; usar
+  `clone()`.
 - **Sidebar personalizable**: cada usuario puede reordenar, ocultar y restaurar
   las entradas de su workspace desde el menú de workspaces; el overlay vive en
   `ferris.sidebar.preferences` y nunca modifica la definición compartida.
@@ -58,8 +91,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `GET/POST/DELETE /api/authz/user-permissions`.
 - **Report Builder (List Report)**: panel de informes guardados en la ruta de
   informe con columnas, filtros, orden y límite; la definición versionada vive
-  en `Report.query`, se ejecuta por el endpoint de lista y exporta CSV. Los
-  tipos Query/Script se muestran como no ejecutables en este Desk.
+  en `Report.query`, se ejecuta por el endpoint de lista y exporta CSV.
+  Script se muestra como no ejecutable en este Desk.
+- **Query Report en el Desk**: `GET /api/report` y `GET /api/report/{name}`
+  publican la definición de un `Report` sin su SQL, incluidos los filtros
+  `:placeholder` que declara; el panel pinta un control por filtro (tipo y
+  opciones tomados del DocType) y ejecuta por `POST /api/report/{name}/run`,
+  con export CSV por `/api/report/{name}/export`. El motor de `ferris-report`
+  sigue siendo el único que valida (solo lectura, permisos, tope de filas y
+  deadline). Script Report y Custom Report siguen declarados como no
+  ejecutables.
 - **Importación con mapping visual**: cada columna del CSV se asigna a un campo
   del DocType (o se ignora), con mapping inicial por fieldname/etiqueta y vista
   previa del resultado antes de importar.

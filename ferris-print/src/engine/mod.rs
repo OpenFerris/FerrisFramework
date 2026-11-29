@@ -14,8 +14,8 @@ mod template;
 mod world;
 
 pub use config::{
-    FormatEngine, Margins, Orientation, PaperSize, PrintConfig, PrintFormat, PrintFormatDef,
-    PrintOptions, PrintSettings, TemplateLimits,
+    FormatEngine, Letterhead, Margins, Orientation, PaperSize, PrintConfig, PrintFormat,
+    PrintFormatDef, PrintOptions, PrintSettings, TemplateLimits,
 };
 pub use print_engine::PrintEngine;
 

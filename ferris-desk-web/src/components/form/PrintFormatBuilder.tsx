@@ -20,6 +20,7 @@ import { tOr } from "@/app/text";
 import { Button } from "@/components/ui/button";
 import { AppDialog as Dialog } from "@/components/ui/dialog";
 import {
+  applyPrintPreset,
   buildPrintFormatPreviewPayload,
   buildPrintFormatSavePayload,
   buildStoredPrintFormatPreviewPayload,
@@ -31,9 +32,14 @@ import {
   type PrintFormatIssue,
 } from "@/lib/print-format-builder";
 import {
+  fetchPrintLetterheads,
+  fetchPrintPresets,
   previewPrintInline,
   savePrintFormatDocument,
+  sortLetterheads,
+  type PrintLetterhead,
   type PrintOutput,
+  type PrintPreset,
 } from "@/lib/print";
 import type { JsonValue } from "@/types/bridge";
 
@@ -76,6 +82,8 @@ export function PrintFormatBuilder(props: PrintFormatBuilderProps) {
   const [saveError, setSaveError] = createSignal<string | null>(null);
   const [saved, setSaved] = createSignal(false);
   const [saveAttempted, setSaveAttempted] = createSignal(false);
+  const [letterheads, setLetterheads] = createSignal<PrintLetterhead[]>([]);
+  const [presets, setPresets] = createSignal<PrintPreset[]>([]);
 
   let previewSeq = 0;
   let previewTimer: number | undefined;
@@ -100,6 +108,12 @@ export function PrintFormatBuilder(props: PrintFormatBuilderProps) {
     value: PrintFormatDraft[K],
   ): void => {
     setDraft((current) => ({ ...current, [field]: value }));
+    setSaved(false);
+  };
+
+  /** Copy a builtin style into the draft's template and engine. */
+  const applyPreset = (preset: PrintPreset): void => {
+    setDraft((current) => applyPrintPreset(current, preset));
     setSaved(false);
   };
 
@@ -166,6 +180,14 @@ export function PrintFormatBuilder(props: PrintFormatBuilderProps) {
       const initial = readPrintFormatDraft(state.doc);
       setDraft(initial);
       setBaseline(initial);
+      // The two catalogues are metadata: a failed request leaves the selects
+      // empty and the format still saves with its own values.
+      if (state.open) {
+        void fetchPrintLetterheads().then((list) =>
+          setLetterheads(sortLetterheads(list)),
+        );
+        void fetchPrintPresets().then((list) => setPresets(list));
+      }
     },
   );
 
@@ -346,7 +368,10 @@ export function PrintFormatBuilder(props: PrintFormatBuilderProps) {
             issues={issues()}
             saveAttempted={saveAttempted()}
             saveError={saveError()}
+            letterheads={letterheads()}
+            presets={presets()}
             onUpdate={update}
+            onPreset={applyPreset}
           />
           <PrintFormatBuilderPreview
             source={previewSource()}

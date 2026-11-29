@@ -20,6 +20,14 @@
 //! declaration yet. That means a client may pass exactly the placeholders the
 //! stored SQL declares and nothing else; an undeclared key is a 400.
 //!
+//! `GET /api/report` and `GET /api/report/{name}` publish that declaration —
+//! name, label, type, default and "required" of each placeholder — so the Desk
+//! can paint the filters before running anything. They never publish the SQL:
+//! the query stays server-side, exactly like `Report.query` is administrator
+//! authored. Only a `Query Report` declares filters; a `List Report` stores its
+//! own JSON definition in `query` and a Script/Custom report is not executable
+//! here, so both answer an empty list.
+//!
 //! There is deliberately **no prepared-report route**: the engine's `prepare`
 //! is synchronous and the async `Prepared Report` state machine does not exist,
 //! so the endpoint is not mounted (404) instead of pretending a background job
@@ -119,6 +127,18 @@ pub async fn list(State(state): State<Arc<ApiState>>, user: AuthenticatedUser) -
     }
 }
 
+/// `GET /api/report/{name}` — one saved definition the caller may read.
+pub async fn definition(
+    State(state): State<Arc<ApiState>>,
+    user: AuthenticatedUser,
+    Path(name): Path<String>,
+) -> Response {
+    match report_definition(&state, &user.0, &name).await {
+        Ok(report) => Json(report).into_response(),
+        Err(error) => ferris_api::router::error_response(error),
+    }
+}
+
 /// Run a saved report as `user`.
 ///
 /// # Errors
@@ -170,17 +190,47 @@ pub(crate) async fn available_reports(
     let (docs, _) = DocumentEngine::new(state.pool.clone())
         .list(&ctx, &query)
         .await?;
-    Ok(docs
-        .iter()
-        .map(|doc| {
-            Value::from_json(json!({
-                "name": doc_str(doc, "name"),
-                "report_name": doc_str(doc, "report_name"),
-                "ref_doctype": doc_str(doc, "ref_doctype"),
-                "report_type": doc_str(doc, "report_type"),
-            }))
-        })
-        .collect())
+    Ok(docs.iter().map(definition_summary).collect())
+}
+
+/// One report definition the caller may read, without its SQL.
+///
+/// # Errors
+///
+/// A permission error when the caller cannot read the `Report` row, or the
+/// database error of the read.
+pub(crate) async fn report_definition(
+    state: &ApiState,
+    user: &ferris_core::User,
+    name: &str,
+) -> Result<Value> {
+    let doc = load_report(state, user, name).await?;
+    Ok(definition_summary(&doc))
+}
+
+/// The public half of a `Report` row: what the Desk needs to list the report
+/// and paint its filters. `query` and `script` stay on the server.
+fn definition_summary(doc: &Value) -> Value {
+    Value::from_json(json!({
+        "name": doc_str(doc, "name"),
+        "report_name": doc_str(doc, "report_name"),
+        "ref_doctype": doc_str(doc, "ref_doctype"),
+        "report_type": doc_str(doc, "report_type"),
+        "filters": declared_filter_json(doc),
+    }))
+}
+
+/// Filters a report declares through its SQL placeholders.
+///
+/// Only a `Query Report` has placeholders: a `List Report` stores a JSON
+/// definition in `query` and Script/Custom reports are not executed here, so
+/// scanning their text would invent filters (`:word` inside JSON is not one).
+fn declared_filter_json(doc: &Value) -> serde_json::Value {
+    let report_type = doc_str(doc, "report_type");
+    if !report_type.trim().is_empty() && !report_type.eq_ignore_ascii_case("Query Report") {
+        return json!([]);
+    }
+    serde_json::to_value(declared_filters(&doc_str(doc, "query"))).unwrap_or_else(|_| json!([]))
 }
 
 /// Load the `Report` row and turn it into the engine's definition + engine.
@@ -344,6 +394,7 @@ impl ferris_api::Module for ReportModule {
     fn routes(&self) -> axum::Router<ModuleState> {
         axum::Router::new()
             .route("/report", axum::routing::get(list))
+            .route("/report/{name}", axum::routing::get(definition))
             .route("/report/{name}/run", axum::routing::post(run))
             .route("/report/{name}/export", axum::routing::get(export))
     }
@@ -358,7 +409,20 @@ impl ferris_api::Module for ReportModule {
                             "summary": "List the reports the caller may read",
                             "tags": ["report"],
                             "responses": {
-                                "200": { "description": "Report definitions" }
+                                "200": { "description": "Report definitions and their filters" }
+                            }
+                        }
+                    }),
+                ),
+                (
+                    "/api/report/{name}".to_string(),
+                    json!({
+                        "get": {
+                            "summary": "Read one report definition and its filters",
+                            "tags": ["report"],
+                            "parameters": [path_param("name")],
+                            "responses": {
+                                "200": { "description": "Report definition and its filters" }
                             }
                         }
                     }),
@@ -428,7 +492,6 @@ fn path_param(name: &str) -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::extract::Path;
     use ferris_core::User;
     use ferris_db::Stmt;
     use ferris_schema::{DoctypeMeta, FieldMeta};
@@ -487,6 +550,16 @@ mod tests {
 
     /// Store a saved `Report` row with `query` as its SQL.
     async fn create_report(state: &ApiState, query: &str) -> String {
+        create_report_of(state, "Query Report", query, "").await
+    }
+
+    /// Store a `Report` row of any type; `script` is the Python column.
+    async fn create_report_of(
+        state: &ApiState,
+        report_type: &str,
+        query: &str,
+        script: &str,
+    ) -> String {
         let meta = ferris_api::store::effective_meta(&state.pool, REPORT)
             .await
             .unwrap()
@@ -500,8 +573,9 @@ mod tests {
                 Value::from_json(json!({
                     "report_name": "Open Items",
                     "ref_doctype": FIXTURE,
-                    "report_type": "Query Report",
+                    "report_type": report_type,
                     "query": query,
+                    "script": script,
                 })),
             )
             .await
@@ -510,6 +584,47 @@ mod tests {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string()
+    }
+
+    /// The module's own router with the caller pre-authenticated.
+    ///
+    /// The host installs the auth layer; here an `Extension` short-circuits
+    /// `AuthenticatedUser`'s extractor, so the test exercises the real routes,
+    /// extractors and response bodies of `ReportModule`.
+    fn app(state: &ApiState, caller: User) -> axum::Router {
+        use ferris_api::Module as _;
+        ReportModule
+            .routes()
+            .layer(axum::Extension(AuthenticatedUser(caller)))
+            .with_state(ModuleState {
+                api: Arc::new(state.clone()),
+                auth: ferris_auth::AuthState::new(ferris_auth::SessionConfig::default()),
+            })
+    }
+
+    async fn http(
+        app: axum::Router,
+        method: axum::http::Method,
+        uri: &str,
+        body: Option<serde_json::Value>,
+    ) -> (StatusCode, String) {
+        use tower::ServiceExt as _;
+        let mut request = axum::http::Request::builder().method(method).uri(uri);
+        if body.is_some() {
+            request = request.header(header::CONTENT_TYPE, "application/json");
+        }
+        let payload = body.map_or_else(Body::empty, |value| {
+            Body::from(serde_json::to_vec(&value).unwrap())
+        });
+        let response = app
+            .oneshot(request.body(payload).expect("request"))
+            .await
+            .expect("response");
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body");
+        (status, String::from_utf8_lossy(&bytes).to_string())
     }
 
     #[tokio::test]
@@ -657,5 +772,129 @@ mod tests {
             reports[0].get("ref_doctype").and_then(Value::as_str),
             Some(FIXTURE)
         );
+    }
+
+    /// The `filters` array of a published definition.
+    fn filters_of(report: &Value) -> &Vec<Value> {
+        report
+            .get("filters")
+            .and_then(Value::as_array)
+            .expect("every definition carries a filters array")
+    }
+
+    #[tokio::test]
+    async fn the_available_reports_list_declares_the_query_filters() {
+        let (state, name) = fixture_state().await;
+        let reports = available_reports(&state, &system()).await.unwrap();
+        let report = reports
+            .iter()
+            .find(|report| report.get("name").and_then(Value::as_str) == Some(name.as_str()))
+            .expect("the fixture report is listed");
+
+        let filters = filters_of(report);
+        assert_eq!(filters.len(), 1, "{filters:?}");
+        assert_eq!(
+            filters[0].get("fieldname").and_then(Value::as_str),
+            Some("status")
+        );
+        assert_eq!(
+            filters[0].get("label").and_then(Value::as_str),
+            Some("status")
+        );
+        assert_eq!(
+            filters[0].get("fieldtype").and_then(Value::as_str),
+            Some("Data")
+        );
+        assert_eq!(filters[0].get("reqd").and_then(Value::as_bool), Some(false));
+        assert!(
+            report.get("query").is_none(),
+            "the SQL must never be published: {report:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn one_report_definition_publishes_its_filters_and_not_its_sql() {
+        let (state, name) = fixture_state().await;
+        let report = report_definition(&state, &system(), &name).await.unwrap();
+
+        assert_eq!(
+            report.get("name").and_then(Value::as_str),
+            Some(name.as_str())
+        );
+        assert_eq!(
+            report.get("report_name").and_then(Value::as_str),
+            Some("Open Items")
+        );
+        assert_eq!(
+            report.get("report_type").and_then(Value::as_str),
+            Some("Query Report")
+        );
+        let filters = filters_of(&report);
+        assert_eq!(filters.len(), 1, "{filters:?}");
+        assert_eq!(
+            filters[0].get("fieldname").and_then(Value::as_str),
+            Some("status")
+        );
+        assert!(report.get("query").is_none(), "{report:?}");
+        assert!(report.get("script").is_none(), "{report:?}");
+    }
+
+    #[tokio::test]
+    async fn a_list_report_definition_declares_no_query_filters() {
+        let (state, _) = fixture_state().await;
+        let name = create_report_of(
+            &state,
+            "List Report",
+            // A List Report keeps its definition as JSON in `query`; the
+            // colons in there are JSON punctuation, not placeholders.
+            r#"{"version":1,"columns":["name"],"filters":[],"sort":null,"limit":null}"#,
+            "",
+        )
+        .await;
+        let report = report_definition(&state, &system(), &name).await.unwrap();
+        assert!(filters_of(&report).is_empty(), "{report:?}");
+    }
+
+    #[tokio::test]
+    async fn the_http_routes_publish_the_definition_and_refuse_script_reports() {
+        use axum::http::Method;
+
+        let (state, name) = fixture_state().await;
+        let scripted = create_report_of(
+            &state,
+            "Script Report",
+            "",
+            "def execute(filters=None):\n    return [], []\n",
+        )
+        .await;
+
+        let (status, body) = http(app(&state, system()), Method::GET, "/report", None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(body.contains("\"filters\":[{"), "{body}");
+        assert!(body.contains("\"fieldname\":\"status\""), "{body}");
+        assert!(!body.contains("SELECT name, status"), "{body}");
+
+        let (status, body) = http(
+            app(&state, system()),
+            Method::GET,
+            &format!("/report/{}", name.replace(' ', "%20")),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(body.contains("\"report_type\":\"Query Report\""), "{body}");
+        assert!(body.contains("\"fieldname\":\"status\""), "{body}");
+        assert!(!body.contains("FROM report_fixture"), "{body}");
+
+        // A Script Report is refused by the runner, never executed.
+        let (status, body) = http(
+            app(&state, system()),
+            Method::POST,
+            &format!("/report/{}/run", scripted.replace(' ', "%20")),
+            Some(json!({ "filters": {} })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(body.contains("Script Report"), "{body}");
     }
 }

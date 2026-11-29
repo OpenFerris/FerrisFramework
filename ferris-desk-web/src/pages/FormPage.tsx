@@ -46,6 +46,7 @@ import {
 } from "@/components/form/FormDialogs";
 import { FormEngagement } from "@/components/form/FormEngagement";
 import { FormField } from "@/components/form/FormField";
+import { ReplyDialog } from "@/components/form/ReplyDialog";
 import { FormSidebar } from "@/components/form/FormSidebar";
 import { FormTopBar } from "@/components/form/FormTopBar";
 import { FormTour } from "@/components/form/FormTour";
@@ -149,8 +150,13 @@ export default function FormPage() {
   const [printOpen, setPrintOpen] = createSignal(false);
   const [builderOpen, setBuilderOpen] = createSignal(false);
   const [leaveOpen, setLeaveOpen] = createSignal(false);
+  const [replyOpen, setReplyOpen] = createSignal(false);
   const [tours, setTours] = createSignal<FormTourData[]>([]);
   const [activeTour, setActiveTour] = createSignal<FormTourData | null>(null);
+
+  /** The stored sender of an `Inbound Email`, pre-filled into the reply dialog. */
+  const inboundSender = (): string =>
+    (view()?.fields.find((field) => field.fieldname === "from")?.value.text ?? "").trim();
 
   const lease = createHandleLease<FormArtifact>((module, opened) => {
     module.form_close(opened);
@@ -1172,6 +1178,7 @@ export default function FormPage() {
               tours={tours()}
               onStartTour={startTour}
               onDeclaredAction={(action) => void runDeclaredAction(action)}
+              onReply={current().doctype === "Inbound Email" ? () => setReplyOpen(true) : undefined}
               onOpenPrintBuilder={() => setBuilderOpen(true)}
               onLayout={() => {
                 // The leave guard owns the "you have unsaved edits" question;
@@ -1425,6 +1432,13 @@ export default function FormPage() {
         doc={doc()}
         onClose={() => setBuilderOpen(false)}
         onSaved={() => void hooks.reload()}
+      />
+      <ReplyDialog
+        open={replyOpen() && view()?.doctype === "Inbound Email" && !view()?.is_new}
+        name={view()?.name ?? ""}
+        recipient={inboundSender()}
+        onClose={() => setReplyOpen(false)}
+        onSent={() => void hooks.reload()}
       />
       <DeleteDialog
         open={

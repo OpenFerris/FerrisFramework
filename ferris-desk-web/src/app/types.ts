@@ -4,9 +4,10 @@
  * Every interface below is a field-for-field copy of a `#[derive(Serialize,
  * Deserialize)]` struct in `FerrisCore/ferris-schema/src/contract/`:
  *
- *   - `desk.rs`   -> DeskModule, DeskSidebarEntry, DeskLayout, DeskIcon,
- *                    Notification, NotificationFeed, NotificationSettings,
- *                    DeskEvent, EventFeed, DeskSearchHit
+ *   - `desk.rs`   -> DeskModule, DeskSidebarEntry, WorkspaceBlock,
+ *                    WorkspaceBlocks, DeskLayout, DeskIcon, Notification,
+ *                    NotificationFeed, NotificationSettings, DeskEvent,
+ *                    EventFeed, DeskSearchHit
  *   - `identity.rs` -> WebUser
  *   - `site.rs`   -> SiteSettings
  *   - `theme.rs`  -> ThemeSpec
@@ -58,12 +59,84 @@ export interface DeskSidebarEntry {
   items?: DeskSidebarEntry[];
 }
 
+/**
+ * One child-table row of a workspace page (`WorkspaceBlock` in
+ * `contract/desk.rs`).
+ *
+ * The six child tables overlap and the Desk paints one card from one row, so
+ * the wire shape is flat. `type` is the table's `type` column; the API emits it
+ * under that name and accepts `kind` on the way in, which this mirror keeps as
+ * an alias when reading a body that was written in process.
+ */
+export interface WorkspaceBlock {
+  idx: number;
+  /** The row's `type` column (`Link`, `Card Break`, `DocType`, `URL`, …). */
+  type: string;
+  label: string;
+  icon: string | null;
+  link_type: string | null;
+  link_to: string | null;
+  url: string | null;
+  document_type: string | null;
+  /** `quick_list_filter`, kept as the stored JSON string. */
+  filter: string | null;
+  stats_filter: string | null;
+  color: string | null;
+  format: string | null;
+  doc_view: string | null;
+  chart_name: string | null;
+  number_card_name: string | null;
+  custom_block_name: string | null;
+  description: string | null;
+  hidden: boolean;
+}
+
+/** The six block lists of a workspace page, each in `idx` order. */
+export interface WorkspaceBlocks {
+  links: WorkspaceBlock[];
+  shortcuts: WorkspaceBlock[];
+  charts: WorkspaceBlock[];
+  number_cards: WorkspaceBlock[];
+  quick_lists: WorkspaceBlock[];
+  custom_blocks: WorkspaceBlock[];
+}
+
 export interface DeskModule {
   name: string;
   label?: string;
   module?: string;
   icon?: string | null;
   items?: DeskSidebarEntry[];
+  /**
+   * Flags and blocks past `items` are additive (`contract/desk.rs`): a
+   * `/api/modules` response from before the workspace page shipped carries
+   * none of them, and a page read answers all of them.
+   */
+  standard?: boolean;
+  public?: boolean;
+  for_user?: string | null;
+  sequence_id?: number;
+  hidden?: boolean;
+  /** `Workspace.type`: `Workspace`, `Link` or `URL`. */
+  kind?: string;
+  parent_page?: string | null;
+  roles?: string[];
+  blocks?: WorkspaceBlocks;
+}
+
+/** Whether a module carries any block a workspace page can paint. */
+export function hasWorkspaceBlocks(blocks: WorkspaceBlocks | undefined): boolean {
+  if (blocks === undefined) {
+    return false;
+  }
+  return (
+    blocks.links.length > 0 ||
+    blocks.shortcuts.length > 0 ||
+    blocks.charts.length > 0 ||
+    blocks.number_cards.length > 0 ||
+    blocks.quick_lists.length > 0 ||
+    blocks.custom_blocks.length > 0
+  );
 }
 
 export interface DeskIcon {
@@ -230,7 +303,80 @@ function parseEntry(value: unknown): DeskSidebarEntry | null {
   };
 }
 
-function parseModule(value: unknown): DeskModule | null {
+function parseBlock(value: unknown): WorkspaceBlock | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const type = text(value.type, text(value.kind));
+  const label = text(value.label);
+  const target =
+    optionalText(value.link_to) ??
+    optionalText(value.url) ??
+    optionalText(value.document_type) ??
+    optionalText(value.chart_name) ??
+    optionalText(value.number_card_name) ??
+    optionalText(value.custom_block_name);
+  if (type === "" && label === "" && (target === null || target.trim() === "")) {
+    return null;
+  }
+  return {
+    idx: Math.trunc(number(value.idx)),
+    type,
+    label,
+    icon: optionalText(value.icon),
+    link_type: optionalText(value.link_type),
+    link_to: optionalText(value.link_to),
+    url: optionalText(value.url),
+    document_type: optionalText(value.document_type),
+    filter: optionalText(value.filter),
+    stats_filter: optionalText(value.stats_filter),
+    color: optionalText(value.color),
+    format: optionalText(value.format),
+    doc_view: optionalText(value.doc_view),
+    chart_name: optionalText(value.chart_name),
+    number_card_name: optionalText(value.number_card_name),
+    custom_block_name: optionalText(value.custom_block_name),
+    description: optionalText(value.description),
+    hidden: bool(value.hidden, false),
+  };
+}
+
+function parseBlockList(value: unknown): WorkspaceBlock[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value
+    .map(parseBlock)
+    .filter((block): block is WorkspaceBlock => block !== null);
+}
+
+/**
+ * A page's block tables. A pre-page body has no `blocks` key at all, which is
+ * an empty page, not an error.
+ */
+export function parseWorkspaceBlocks(value: unknown): WorkspaceBlocks {
+  if (!isRecord(value)) {
+    return {
+      links: [],
+      shortcuts: [],
+      charts: [],
+      number_cards: [],
+      quick_lists: [],
+      custom_blocks: [],
+    };
+  }
+  return {
+    links: parseBlockList(value.links),
+    shortcuts: parseBlockList(value.shortcuts),
+    charts: parseBlockList(value.charts),
+    number_cards: parseBlockList(value.number_cards),
+    quick_lists: parseBlockList(value.quick_lists),
+    custom_blocks: parseBlockList(value.custom_blocks),
+  };
+}
+
+/** One workspace module (the `/api/modules` entry or one page), or `null`. */
+export function parseDeskModule(value: unknown): DeskModule | null {
   if (!isRecord(value)) {
     return null;
   }
@@ -243,13 +389,35 @@ function parseModule(value: unknown): DeskModule | null {
         .map(parseEntry)
         .filter((entry): entry is DeskSidebarEntry => entry !== null)
     : [];
+  const roles = Array.isArray(value.roles)
+    ? value.roles.filter((role): role is string => typeof role === "string")
+    : [];
   return {
     name,
     label: text(value.label),
     module: text(value.module, name),
     icon: optionalText(value.icon),
     items,
+    standard: bool(value.standard, false),
+    public: bool(value.public, false),
+    for_user: optionalText(value.for_user),
+    sequence_id: Math.trunc(number(value.sequence_id)),
+    hidden: bool(value.hidden, false),
+    kind: text(value.kind),
+    parent_page: optionalText(value.parent_page),
+    roles,
+    blocks: parseWorkspaceBlocks(value.blocks),
   };
+}
+
+/** `GET /api/workspaces`: every page the caller may see, hidden ones included. */
+export function parseWorkspacePages(value: unknown): DeskModule[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value
+    .map(parseDeskModule)
+    .filter((module): module is DeskModule => module !== null);
 }
 
 export function parseDeskLayout(value: unknown): DeskLayout {
@@ -263,7 +431,7 @@ export function parseDeskLayout(value: unknown): DeskLayout {
     : [];
   const workspaces = Array.isArray(value.workspaces)
     ? value.workspaces
-        .map(parseModule)
+        .map(parseDeskModule)
         .filter((module): module is DeskModule => module !== null)
     : [];
   return { icons, workspaces };

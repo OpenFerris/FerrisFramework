@@ -10,7 +10,7 @@
  * with no links pins itself; the website/reload/help rows follow the Desk.
  */
 
-import { createMemo, For, Show } from "solid-js";
+import { createMemo, createSignal, For, onSettled, Show } from "solid-js";
 import { useNavigate } from "@solidjs/router";
 
 import {
@@ -28,9 +28,11 @@ import {
   firstRoute,
   safeHref,
   workspaceGroups,
+  workspacePageRoute,
   type Workspace,
   type WorkspaceItem,
 } from "@/lib/modules";
+import { fetchWorkspacePages, pageNamesWithBlocks } from "@/lib/workspaces";
 
 import { Icon } from "./icons";
 import { st } from "./text";
@@ -55,6 +57,21 @@ export function WorkspaceSwitcher(props: WorkspaceSwitcherProps) {
   const active = (): Workspace | undefined => props.workspaces[props.activeIndex];
   const groups = createMemo(() => workspaceGroups(props.icons, props.workspaces));
   const website = () => safeHref(props.site?.home_page ?? "");
+
+  // The page list is the one feed that carries blocks; a workspace with one
+  // opens `/workspace/{name}`, anything else keeps its first-link behaviour.
+  // The fetch is shared with the desk grid (and cached per tab).
+  const [pages, setPages] = createSignal<Set<string>>(new Set());
+  onSettled(() => {
+    void (async () => {
+      const result = await fetchWorkspacePages();
+      if (result.ok) {
+        setPages(pageNamesWithBlocks(result.value));
+      }
+    })();
+  });
+  const routeOf = (workspace: Workspace): string | null =>
+    pages().has(workspace.name) ? workspacePageRoute(workspace.name) : firstRoute(workspace);
 
   const pinAndSelect = (workspace: Workspace, route: string | null) => {
     props.onPin(workspace.name);
@@ -119,6 +136,7 @@ export function WorkspaceSwitcher(props: WorkspaceSwitcherProps) {
                           active={workspace.name === active()?.name}
                           onPin={props.onPin}
                           onSelect={pinAndSelect}
+                          routeOf={routeOf}
                           navigate={navigate}
                         />
                       )}
@@ -139,6 +157,7 @@ export function WorkspaceSwitcher(props: WorkspaceSwitcherProps) {
                               active={workspace.name === active()?.name}
                               onPin={props.onPin}
                               onSelect={pinAndSelect}
+                              routeOf={routeOf}
                               navigate={navigate}
                             />
                           )}
@@ -215,9 +234,10 @@ function WorkspaceRow(props: {
   active: boolean;
   onPin: (name: string) => void;
   onSelect: (workspace: Workspace, route: string | null) => void;
+  routeOf: (workspace: Workspace) => string | null;
   navigate: (to: string) => void;
 }) {
-  const route = (): string | null => firstRoute(props.workspace);
+  const route = (): string | null => props.routeOf(props.workspace);
 
   return (
     <Show

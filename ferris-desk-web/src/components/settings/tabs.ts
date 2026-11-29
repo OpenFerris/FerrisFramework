@@ -7,7 +7,13 @@
  * Leptos one.
  */
 
-export type SettingsTabId = "general" | "permissions" | "doctypes" | "security" | "about";
+export type SettingsTabId =
+  | "general"
+  | "permissions"
+  | "doctypes"
+  | "workspaces"
+  | "security"
+  | "about";
 
 export interface SettingsTabDefinition {
   id: SettingsTabId;
@@ -20,8 +26,8 @@ export interface SettingsTabDefinition {
 
 /**
  * The settings sections, in `settings_view.rs`'s order: General, Permissions,
- * DocTypes, Security, About. `/settings` *is* General (`general` has no path of
- * its own, exactly like the Leptos tab).
+ * DocTypes, Workspaces, Security, About. `/settings` *is* General (`general`
+ * has no path of its own, exactly like the Leptos tab).
  */
 export const SETTINGS_TABS: readonly SettingsTabDefinition[] = [
   {
@@ -44,6 +50,12 @@ export const SETTINGS_TABS: readonly SettingsTabDefinition[] = [
     labelFallback: "DocTypes",
   },
   {
+    id: "workspaces",
+    path: "/settings/workspaces",
+    labelKey: "views.settings.tab_workspaces",
+    labelFallback: "Workspaces",
+  },
+  {
     id: "security",
     path: "/settings/security",
     labelKey: "views.settings.tab_security",
@@ -61,6 +73,7 @@ const TAB_BY_SECTION: Record<string, SettingsTabId> = {
   general: "general",
   permissions: "permissions",
   doctypes: "doctypes",
+  workspaces: "workspaces",
   security: "security",
   about: "about",
 };
@@ -86,8 +99,8 @@ export function settingsSection(pathname: string): string {
  * Which tab the URL opens, mirroring `settings_view.rs::is`.
  *
  * `""`, `general` and every unrecognised section (an old bookmark such as
- * `/settings/profile`) land on General; the four real sections match only
- * exactly, so a typo never opens a half-empty permissions screen.
+ * `/settings/profile`) land on General; the real sections match only exactly,
+ * so a typo never opens a half-empty permissions screen.
  */
 export function resolveSettingsTab(section: string | null | undefined): SettingsTabId {
   const value = (section ?? "").replace(/\/+$/, "");

@@ -220,6 +220,12 @@ async fn the_engine_store_persists_the_document_notification_and_thread() {
         notifications[0].get("title").and_then(Value::as_str),
         Some("Quarterly report")
     );
+    // The notification opens the message in the Desk's Email module. The old
+    // `/app/Inbound Email/{name}` route does not exist in the Solid Desk.
+    assert_eq!(
+        notifications[0].get("route").and_then(Value::as_str),
+        Some(format!("/desk/email/Inbound Email/{}", processed.name).as_str())
+    );
     {
         let live = sink.lock().expect("sink");
         assert_eq!(live.len(), 1);

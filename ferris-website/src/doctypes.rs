@@ -1,9 +1,9 @@
 //! DocTypes declared by `ferris-website` (the Website section).
 //!
-//! The CMS/public-site surface: the pages, the public forms, the two Settings
-//! Singles and the Customize scripts/themes. The
-//! registry lives in `ferris-schema`; this module only declares the metas and
-//! registers them.
+//! The CMS/public-site surface: the pages, the public forms (and the
+//! `Web Form Field` child that selects their inputs), the two Settings Singles
+//! and the Customize scripts/themes. The registry lives in `ferris-schema`; this
+//! module only declares the metas and registers them.
 //!
 //! Two of them are **Singles** (`is_single`): `Website Settings` and
 //! `Portal Settings`. A Single is one fixed row named after its DocType, read
@@ -142,8 +142,64 @@ pub fn web_form_meta() -> DoctypeMeta {
                 .label("Show List")
                 .default_value("0"),
         )
+        .field(
+            FieldMeta::check("allow_guest")
+                .label("Allow Guest")
+                .default_value("0")
+                .description(
+                    "Explicit opt-in for anonymous submissions. Without it only a signed-in \
+                     caller may write; the built-in public DocTypes keep working for rows \
+                     saved before this flag existed.",
+                ),
+        )
         .field(FieldMeta::text("success_message").label("Success Message"))
         .field(FieldMeta::data("success_url").label("Success URL"))
+        .field(
+            FieldMeta::table("web_form_fields", "Web Form Field")
+                .label("Fields")
+                .description(
+                    "Selects, orders and labels the inputs. Empty means every editable \
+                     field of the target DocType, as before.",
+                ),
+        )
+        .permission(system_manager())
+}
+
+/// One input of a [`web_form_meta`] form.
+///
+/// A child table so a site owner can publish a subset of the target `DocType`,
+/// in their own order and with their own labels, without publishing the whole
+/// document — the field list used to be derived from the target metadata only.
+#[must_use]
+pub fn web_form_field_meta() -> DoctypeMeta {
+    DoctypeMeta::new("Web Form Field", MODULE)
+        .description("One input of a Web Form.")
+        .child_table()
+        .field(
+            FieldMeta::data("fieldname")
+                .label("Fieldname")
+                .required()
+                .in_list_view(),
+        )
+        .field(FieldMeta::data("label").label("Label").in_list_view())
+        .field(
+            FieldMeta::select(
+                "fieldtype",
+                "Data\nSmall Text\nText\nLong Text\nSelect\nCheck\nInt\nFloat\nCurrency\n\
+                 Percent\nDate\nDatetime\nTime\nEmail\nPhone\nURL\nPassword\nAttach\nAttach Image",
+            )
+            .label("Field Type")
+            .default_value("Data")
+            .in_list_view(),
+        )
+        .field(FieldMeta::small_text("options").label("Options"))
+        .field(
+            FieldMeta::check("reqd")
+                .label("Mandatory")
+                .default_value("0")
+                .in_list_view(),
+        )
+        .field(FieldMeta::int("idx").label("Index").default_value("0"))
         .permission(system_manager())
 }
 
@@ -159,6 +215,7 @@ pub fn website_settings_meta() -> DoctypeMeta {
         .field(FieldMeta::data("title_prefix").label("Title Prefix"))
         .field(FieldMeta::small_text("brand_html").label("Brand HTML"))
         .field(FieldMeta::attach_image("favicon").label("Favicon"))
+        .field(FieldMeta::attach_image("meta_image").label("Meta Image"))
         .field(
             FieldMeta::check("enable_google_indexing")
                 .label("Enable Google Indexing")
@@ -248,6 +305,7 @@ pub fn doctype_metas() -> Vec<DoctypeMeta> {
         // Direct
         web_page_meta(),
         web_form_meta(),
+        web_form_field_meta(),
         website_settings_meta(),
         portal_settings_meta(),
         // Customize
@@ -280,6 +338,34 @@ mod tests {
             assert_eq!(got.module, MODULE, "{}", meta.name);
             assert!(!got.fields.is_empty(), "{} needs fields", meta.name);
         }
+    }
+
+    #[test]
+    fn web_form_fields_is_a_child_table_linked_from_the_form() {
+        register_doctypes();
+        let child = get_doctype("Web Form Field").expect("registered");
+        assert!(child.is_child_table);
+        assert!(child.fields.iter().any(|field| field.fieldname == "idx"));
+        let form = get_doctype("Web Form").expect("registered");
+        assert!(
+            form.fields.iter().any(|field| {
+                field.fieldname == "web_form_fields" && field.fieldtype == "Table"
+            })
+        );
+        assert!(
+            form.fields
+                .iter()
+                .any(|field| field.fieldname == "allow_guest"),
+            "the anonymous opt-in is part of the schema"
+        );
+        let settings = get_doctype("Website Settings").expect("registered");
+        assert!(
+            settings
+                .fields
+                .iter()
+                .any(|field| field.fieldname == "meta_image"),
+            "the social image is part of the settings"
+        );
     }
 
     #[test]

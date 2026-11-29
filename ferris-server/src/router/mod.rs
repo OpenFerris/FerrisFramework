@@ -10,6 +10,8 @@ mod auth_layers;
 mod build;
 mod cors;
 mod desk;
+#[cfg(feature = "email")]
+mod email;
 mod fallback;
 mod i18n;
 #[cfg(feature = "wasm")]
@@ -38,6 +40,8 @@ mod system;
 #[cfg(feature = "web")]
 #[cfg(test)]
 mod tests;
+#[cfg(feature = "cms")]
+mod website;
 
 pub use build::build_router;
 #[cfg(feature = "wasm")]

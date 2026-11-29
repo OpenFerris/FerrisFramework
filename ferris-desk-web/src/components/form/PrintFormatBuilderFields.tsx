@@ -20,6 +20,7 @@ import {
   type PrintFormatField,
   type PrintFormatIssue,
 } from "@/lib/print-format-builder";
+import type { PrintLetterhead, PrintPreset } from "@/lib/print";
 
 export interface PrintFormatBuilderFieldsProps {
   draft: PrintFormatDraft;
@@ -27,10 +28,13 @@ export interface PrintFormatBuilderFieldsProps {
   issues: readonly PrintFormatIssue[];
   saveAttempted: boolean;
   saveError: string | null;
+  letterheads: readonly PrintLetterhead[];
+  presets: readonly PrintPreset[];
   onUpdate: <K extends keyof PrintFormatDraft>(
     field: K,
     value: PrintFormatDraft[K],
   ) => void;
+  onPreset: (preset: PrintPreset) => void;
 }
 
 function fieldLabel(field: PrintFormatField): string {
@@ -240,6 +244,62 @@ export function PrintFormatBuilderFields(props: PrintFormatBuilderFieldsProps) {
             </For>
           </Select>
         </Field>
+        <Field
+          label={tOr("components.print.builder.field.letterhead", "Letterhead")}
+          hint={tOr(
+            "components.print.builder.hint.letterhead",
+            "Header, footer and logo painted around the page. Empty uses Print Settings or the default Letterhead.",
+          )}
+        >
+          <Select
+            class="w-full"
+            value={props.draft.letterhead}
+            onChange={(event) =>
+              props.onUpdate("letterhead", event.currentTarget.value)
+            }
+          >
+            <option value="">
+              {tOr(
+                "components.print.builder.letterhead.default",
+                "Install default",
+              )}
+            </option>
+            <For each={props.letterheads}>
+              {(head) => <option value={head.name}>{head.label}</option>}
+            </For>
+            <Show
+              when={
+                props.draft.letterhead !== "" &&
+                !props.letterheads.some(
+                  (head) => head.name === props.draft.letterhead,
+                )
+              }
+            >
+              <option value={props.draft.letterhead}>
+                {props.draft.letterhead}
+              </option>
+            </Show>
+          </Select>
+        </Field>
+        <Field
+          label={tOr("components.print.builder.field.watermark", "Watermark")}
+          hint={tOr(
+            "components.print.builder.hint.watermark",
+            "Default watermark of this layout. A print request may override it.",
+          )}
+        >
+          <Input
+            value={props.draft.watermark}
+            autocomplete="off"
+            placeholder={tOr(
+              "components.print.builder.placeholder.watermark",
+              "No watermark",
+            )}
+            onInput={(event) =>
+              props.onUpdate("watermark", event.currentTarget.value)
+            }
+          />
+        </Field>
       </section>
 
       <section class="flex min-w-0 flex-col gap-4">
@@ -249,6 +309,40 @@ export function PrintFormatBuilderFields(props: PrintFormatBuilderFieldsProps) {
             "Template and data",
           )}
         </h3>
+        <Field
+          label={tOr("components.print.builder.field.preset", "Style preset")}
+          hint={tOr(
+            "components.print.builder.hint.preset",
+            "Copies a builtin layout into the template. Edit it afterwards.",
+          )}
+        >
+          <Select
+            class="w-full"
+            value=""
+            disabled={props.presets.length === 0}
+            onChange={(event) => {
+              const preset = props.presets.find(
+                (entry) => entry.id === event.currentTarget.value,
+              );
+              if (preset !== undefined) {
+                props.onPreset(preset);
+              }
+              // The control is a catalogue picker, not a stored field: after
+              // applying a preset it goes back to its placeholder.
+              event.currentTarget.value = "";
+            }}
+          >
+            <option value="">
+              {tOr(
+                "components.print.builder.preset.none",
+                "Choose a style…",
+              )}
+            </option>
+            <For each={props.presets}>
+              {(preset) => <option value={preset.id}>{preset.name}</option>}
+            </For>
+          </Select>
+        </Field>
         <Field
           label={fieldLabel("template")}
           hint={tOr(

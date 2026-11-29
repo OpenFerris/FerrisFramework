@@ -17,8 +17,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use ferris_core::{Result, User, Value};
 use ferris_db::Db;
-use ferris_document::{DocumentEngine, EngineContext};
-use ferris_email::{EmailJob, MailLog, QueuedEmailJob};
+use ferris_document::{DocumentEngine, EngineContext, ListQuery};
+use ferris_email::{EmailJob, EmailTemplate, MailLog, QueuedEmailJob, TemplateEngine};
 use ferris_jobs::{JobContext, JobHandler, JobPriority};
 use ferris_schema::DoctypeMeta;
 use serde_json::json;
@@ -28,6 +28,7 @@ use tracing::warn;
 const EMAIL_QUEUE: &str = "Email Queue";
 const COMMUNICATION: &str = "Communication";
 const EMAIL_GROUP: &str = "Email Group";
+const EMAIL_TEMPLATE: &str = "Email Template";
 /// Install-wide email defaults (a Single).
 pub const EMAIL_SETTINGS: &str = "Email Settings";
 
@@ -342,6 +343,52 @@ pub async fn settings_default_account(pool: &Db) -> Option<String> {
         .map(str::trim)
         .filter(|name| !name.is_empty())
         .map(str::to_string)
+}
+
+/// Load every stored `Email Template` into `engine`, under the keys the job
+/// handler looks up (`<template_name>.html`, `<template_name>.txt`).
+///
+/// The subject travels as `<template_name>.subject`, which is what lets a Desk
+/// send reuse a stored template without a second registry. Reading happens as
+/// the same `System Manager` principal the rest of this module uses; nothing
+/// from the row is returned to the caller, so no secret can leak this way.
+///
+/// A missing table is not fatal: the engine keeps its built-ins and the caller
+/// logs the warning. Returns the number of templates registered.
+///
+/// # Errors
+///
+/// The metadata is absent or the engine cannot list the rows.
+pub async fn load_email_templates(pool: &Db, engine: &TemplateEngine) -> Result<usize> {
+    ferris_email::doctypes::register_doctypes();
+    let Some(meta) = ferris_schema::get_doctype(EMAIL_TEMPLATE) else {
+        return Ok(0);
+    };
+    let mut ctx = EngineContext::new(EMAIL_TEMPLATE, "");
+    ctx.meta = Some(&meta);
+    ctx.user = Some(service_user());
+    let (rows, _total) = DocumentEngine::new(pool.clone())
+        .list(
+            &ctx,
+            &ListQuery {
+                limit: Some(500),
+                ..Default::default()
+            },
+        )
+        .await?;
+    let mut registered = 0;
+    for row in &rows {
+        let Some(template) = EmailTemplate::from_value(row) else {
+            continue;
+        };
+        engine.register_template(&template);
+        engine.add_template(
+            format!("{}.subject", template.name),
+            template.subject.clone(),
+        );
+        registered += 1;
+    }
+    Ok(registered)
 }
 
 /// The `email` queue handler: delegates the delivery and settles its row.

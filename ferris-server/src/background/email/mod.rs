@@ -32,6 +32,9 @@ mod log;
 pub use log::{DbMailLog, LoggedEmailHandler, settings_default_account};
 
 const EMAIL_QUEUE: &str = "email";
+/// A group send is one message per member; unbounded, a single request could
+/// enqueue an arbitrary number of jobs. The route reports the refusal.
+const MAX_GROUP_RECIPIENTS: usize = 500;
 
 /// The email transport bits the server wires together once and shares.
 ///
@@ -48,6 +51,10 @@ pub struct EmailHub {
     /// configured account, else the first one.
     default_account: String,
     log: Arc<DbMailLog>,
+    /// Built-ins plus the rows stored in `Email Template`, loaded once at boot.
+    /// The worker and the Desk send share this registry, so a templated email
+    /// renders the same way whichever path queued it.
+    templates: Arc<TemplateEngine>,
     /// Per-account inbound pollers. Drop aborts them; each also stops on the
     /// process shutdown signal.
     _pollers: ImapPollers,
@@ -143,12 +150,22 @@ pub async fn build_email_hub(settings: &ServerSettings, pool: &Db) -> Result<Ema
     if accounts.list_accounts().is_empty() {
         warn!("no email accounts configured; queued send jobs will fail until one is added");
     }
+    // Stored templates join the compiled built-ins. A read failure is logged and
+    // leaves the built-ins working: a deployment without the row (or before the
+    // table exists) must still be able to send its password reset.
+    let templates = Arc::new(TemplateEngine::new());
+    match log::load_email_templates(pool, &templates).await {
+        Ok(0) => {}
+        Ok(count) => info!("loaded {count} stored email template(s)"),
+        Err(error) => warn!(%error, "could not load Email Template rows; using the built-ins only"),
+    }
     let pollers = start_imap_pollers(settings, pool);
     Ok(EmailHub {
         queue: Arc::new(queue),
         accounts: Arc::new(accounts),
         default_account,
         log: Arc::new(DbMailLog::new(pool.clone())),
+        templates,
         _pollers: pollers,
     })
 }
@@ -166,6 +183,100 @@ impl EmailHub {
         .with_log(self.log.clone())
     }
 
+    /// Queue one message on the shared `email` queue.
+    ///
+    /// # Errors
+    ///
+    /// No configured account, or a queue/storage failure.
+    pub async fn queue_email(&self, email: ferris_email::Email) -> Result<String> {
+        Ok(self.email_queue().queue_email(email).await?)
+    }
+
+    /// Queue one message from `account` when it is configured, else from the
+    /// default.
+    ///
+    /// A reply uses this: the mailbox that received the message is the right
+    /// `From`, but an inbound account may come from configuration alone or be
+    /// gone by the time the user answers. Falling back to the default keeps the
+    /// answer deliverable instead of failing on a stale name.
+    ///
+    /// # Errors
+    ///
+    /// No configured account, or a queue/storage failure.
+    pub async fn queue_email_from(
+        &self,
+        email: ferris_email::Email,
+        account: &str,
+    ) -> Result<String> {
+        let account = self
+            .accounts
+            .list_accounts()
+            .iter()
+            .any(|candidate| candidate.config.name == account)
+            .then_some(account)
+            .unwrap_or(self.default_account.as_str());
+        Ok(self
+            .email_queue()
+            .queue_email_with_account(email, account)
+            .await?)
+    }
+
+    /// Render a stored or built-in template by name.
+    ///
+    /// The body keys are the ones the worker looks up (`.html`/`.txt`); the
+    /// subject is the row's own when it was loaded from `Email Template`, so a
+    /// caller that leaves `subject` empty still gets the stored one.
+    ///
+    /// # Errors
+    ///
+    /// The template has no registered body, or a substitution fails.
+    pub fn render_template(
+        &self,
+        name: &str,
+        context: &ferris_core::Value,
+    ) -> ferris_core::Result<ferris_email::EmailRender> {
+        let html = self
+            .templates
+            .get_template(&format!("{name}.html"))
+            .map(|template| self.templates.render_str(&template, context, true))
+            .transpose()?;
+        let text = self
+            .templates
+            .get_template(&format!("{name}.txt"))
+            .map(|template| self.templates.render_str(&template, context, false))
+            .transpose()?;
+        if html.is_none() && text.is_none() {
+            return Err(ferris_core::Error::Email(
+                ferris_core::EmailError::NotFound(format!(
+                    "email template `{name}` has no html or text body"
+                )),
+            ));
+        }
+        let subject = self
+            .templates
+            .get_template(&format!("{name}.subject"))
+            .map(|template| self.templates.render_str(&template, context, false))
+            .transpose()?
+            .unwrap_or_default();
+        Ok(ferris_email::EmailRender {
+            subject,
+            html,
+            text,
+        })
+    }
+
+    /// Whether this hub can resolve `name` to a template body.
+    #[must_use]
+    pub fn has_template(&self, name: &str) -> bool {
+        self.templates
+            .get_template(&format!("{name}.html"))
+            .is_some()
+            || self
+                .templates
+                .get_template(&format!("{name}.txt"))
+                .is_some()
+    }
+
     /// Queue `email` to every member of `group`, skipping the opt-outs, and
     /// return how many messages were queued.
     ///
@@ -180,6 +291,12 @@ impl EmailHub {
             anyhow::bail!("no email account configured: cannot send to `{group}`");
         }
         let recipients = self.log.group_recipients(group).await?;
+        if recipients.len() > MAX_GROUP_RECIPIENTS {
+            anyhow::bail!(
+                "email group `{group}` has {} recipients; the limit is {MAX_GROUP_RECIPIENTS}",
+                recipients.len()
+            );
+        }
         let queue = self.email_queue();
         let mut queued = 0;
         for recipient in recipients {
@@ -228,8 +345,10 @@ pub fn start_email_worker(settings: &ServerSettings, hub: &EmailHub) -> WorkerPo
     let email_cfg = &settings.config.email;
     let jobs_cfg = &settings.config.jobs;
 
+    // The worker renders from the same registry the Desk send uses: built-ins
+    // plus the `Email Template` rows loaded when the hub was built.
     let handler = LoggedEmailHandler::new(
-        EmailJobHandler::new(hub.accounts.clone(), Arc::new(TemplateEngine::new())),
+        EmailJobHandler::new(hub.accounts.clone(), hub.templates.clone()),
         hub.log.clone(),
     );
 

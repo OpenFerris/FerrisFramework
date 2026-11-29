@@ -308,6 +308,7 @@ async fn a_group_send_reaches_members_and_skips_the_opt_outs() {
         accounts: Arc::new(accounts),
         default_account: "soporte".to_string(),
         log: Arc::new(DbMailLog::new(db.clone())),
+        templates: Arc::new(TemplateEngine::new()),
         _pollers: ImapPollers::default(),
     };
 
@@ -355,6 +356,62 @@ async fn a_group_send_reaches_members_and_skips_the_opt_outs() {
     );
     assert_eq!(hub.send_to_group(&group, message).await.expect("send"), 1);
     assert_eq!(rows(&db, "Email Queue").await.len(), 3);
+}
+
+/// A reply asks for the mailbox that received the message; a name that is no
+/// longer configured (or came from configuration only) falls back to the
+/// default account instead of failing the send.
+#[tokio::test]
+async fn an_unknown_reply_account_falls_back_to_the_default() {
+    let db = ferris_db::memory_db().await.expect("db");
+    let settings = settings_with_account(account(None), true);
+    let hub = build_email_hub(&settings, &db).await.expect("hub");
+    let email = Email::new(
+        String::new(),
+        vec!["ada@example.com".to_string()],
+        "Re: Hello".to_string(),
+    )
+    .with_text("Body".to_string());
+    hub.queue_email_from(email.clone(), "gone")
+        .await
+        .expect("falls back to `soporte`");
+    hub.queue_email_from(email, "soporte")
+        .await
+        .expect("uses the named account");
+    assert_eq!(rows(&db, "Email Queue").await.len(), 2);
+}
+
+/// Stored `Email Template` rows join the hub's engine, so a Desk send by
+/// template and a queued templated job render the same body. Before this the
+/// worker only knew the compiled built-ins.
+#[tokio::test]
+async fn stored_email_templates_reach_the_hub_engine() {
+    let db = ferris_db::memory_db().await.expect("db");
+    ferris_email::doctypes::register_doctypes();
+    DocumentEngine::new(db.clone())
+        .create(
+            &engine_ctx("Email Template"),
+            Value::from_json(serde_json::json!({
+                "template_name": "Desk Welcome",
+                "subject": "Welcome {{ name }}",
+                "html_template": "<p>Hello {{ name }}</p>",
+                "text_template": "Hello {{ name }}",
+            })),
+        )
+        .await
+        .expect("template");
+
+    let settings = settings_with_account(account(None), true);
+    let hub = build_email_hub(&settings, &db).await.expect("hub");
+    assert!(hub.has_template("Desk Welcome"));
+    let rendered = hub
+        .render_template("Desk Welcome", &ferris_core::value!({ "name": "Ada" }))
+        .expect("renders");
+    assert_eq!(rendered.subject, "Welcome Ada");
+    assert_eq!(rendered.text.as_deref(), Some("Hello Ada"));
+    assert_eq!(rendered.html.as_deref(), Some("<p>Hello Ada</p>"));
+    // The built-ins stay registered next to the stored rows.
+    assert!(hub.has_template("welcome"));
 }
 
 /// `Email Settings.default_outgoing_account` decides which account sends; an

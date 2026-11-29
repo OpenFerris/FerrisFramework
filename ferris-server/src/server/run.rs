@@ -367,7 +367,11 @@ impl Server {
                 );
             }
             if has_background_role && settings.config.features.email {
-                Some(crate::background::build_email_hub(settings, &pool).await?)
+                // Shared with `build_router`: the Desk's email routes use the
+                // one hub the worker drains, never a second queue.
+                Some(Arc::new(
+                    crate::background::build_email_hub(settings, &pool).await?,
+                ))
             } else {
                 None
             }
@@ -406,7 +410,7 @@ impl Server {
         let integrations_state =
             ferris_integrations::runtime::IntegrationsContext::new(pool.clone())
                 .with_features(settings.config.features.clone())
-                .with_mailer(crate::background::integrations_mailer(email_hub.as_ref()));
+                .with_mailer(crate::background::integrations_mailer(email_hub.as_deref()));
         // The dispatcher takes its own copy of the context: `install` consumes
         // one, the worker registers handlers from the other. Both exist only when
         // both features do, so a build without a background role consumes the
@@ -477,6 +481,8 @@ impl Server {
             backend,
             session_store,
             &modules,
+            #[cfg(feature = "email")]
+            email_hub.clone(),
         );
 
         // The sockets an app declared. Registered before the listener

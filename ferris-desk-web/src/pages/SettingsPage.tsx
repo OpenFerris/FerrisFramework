@@ -6,7 +6,7 @@
  * bookmarked and survives a reload, an unknown section lands on General, and a
  * section with no ported screen says so inside the content rather than drawing
  * an empty panel. Tab order is the Leptos order: General, Permissions,
- * DocTypes, Security, About.
+ * DocTypes, Workspaces, Security, About.
  *
  * The tab list and the section rule live in `components/settings/tabs.ts`
  * (pure, tested).
@@ -22,6 +22,7 @@ import DocTypeBuilder from "@/components/settings/DocTypeBuilder";
 import GeneralSection from "@/components/settings/GeneralSection";
 import PermissionsSection from "@/components/settings/PermissionsSection";
 import SecuritySection from "@/components/settings/SecuritySection";
+import WorkspacesSection from "@/components/settings/WorkspacesSection";
 import { NotMigrated, SettingsPanel } from "@/components/settings/Section";
 import { SETTINGS_TABS, settingsTabForPath, type SettingsTabId } from "@/components/settings/tabs";
 
@@ -104,6 +105,9 @@ export default function SettingsPage() {
         </Match>
         <Match when={tab() === "doctypes"}>
           <DocTypeBuilder />
+        </Match>
+        <Match when={tab() === "workspaces"}>
+          <WorkspacesSection />
         </Match>
         <Match when={tab() === "security"}>
           <SecuritySection />

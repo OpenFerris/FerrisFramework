@@ -10,6 +10,7 @@ use crate::{
     FormatEngine, Margins, PrintFormatDef,
     http::formats::load_format,
     http::host::PrintHost,
+    http::letterheads::resolve_letterhead,
     http::render::{can_print_doctype, deny_print, load_print_settings},
 };
 
@@ -39,7 +40,7 @@ pub async fn preview_document(
     }
 
     let settings = load_print_settings(host).await?;
-    let format = match &request.template {
+    let mut format = match &request.template {
         Some(template) => {
             if template.trim().is_empty() {
                 return Err(Error::Validation(ValidationError::Invalid(
@@ -68,11 +69,24 @@ pub async fn preview_document(
                 host,
                 doctype,
                 request.print.print_format.as_deref(),
-                settings,
+                settings.clone(),
             )
             .await?
         }
     };
+    // An inline template has no stored row, so it starts from Print Settings /
+    // the default letterhead; an explicit `letterhead` wins in both cases.
+    if request.template.is_some() {
+        format.letterhead = resolve_letterhead(
+            host,
+            request.print.letterhead.as_deref(),
+            settings.letterhead.as_deref(),
+        )
+        .await?;
+    } else {
+        super::letterheads::apply_override(host, &mut format, request.print.letterhead.as_deref())
+            .await?;
+    }
 
     let data = match request.data.clone() {
         Some(Value::Null) => Value::object(std::collections::HashMap::new()),

@@ -24,6 +24,7 @@ pub fn printing_workspace() -> WorkspaceSpec {
         .folder(FERRIS_FOLDER)
         .item(Item::doctype("Print Format"))
         .item(Item::doctype("Print Settings"))
+        .item(Item::doctype("Letterhead"))
 }
 
 /// Register this crate's Desk workspace, returning the names and any validation

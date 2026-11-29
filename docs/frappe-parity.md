@@ -24,7 +24,7 @@ una parte, pero falta el flujo completo. «No» es un gap declarado.
 | REST de recursos, list, single, method | Implementado | `/api/resource`, `/api/single`, `/api/method` |
 | Realtime, jobs y scheduler | Implementado | `ferris-realtime`, `ferris-jobs`, `ferris-scheduler` |
 | Email transaccional y plantillas | Parcial | vertical `ferris-email`; falta inbox/gestión en el Desk |
-| Web Forms y portal público | Parcial | CMS/website y formularios; falta paridad completa de portal |
+| Web Forms y portal público | Parcial | backend completo: `Web Form Field` (selección/orden/label/`reqd`), flags `allow_multiple`/`allow_edit`/`show_list`/`success_url` (303 same-origin), `allow_guest` explícito, portal autenticado `GET/PUT/DELETE /api/website/forms/{name}/submissions[/{doc}]`, preview admin y `robots.txt`/`sitemap.xml`; falta la UI del portal en el Desk y la subida de adjuntos |
 
 ## Desk y navegación
 
@@ -50,13 +50,14 @@ una parte, pero falta el flujo completo. «No» es un gap declarado.
 | Kanban, Calendar, Tree, Gantt | Implementado | vistas de colección |
 | Report View básico con filtros, totales, CSV y print | Implementado | `/desk/:module/:doctype/report` |
 | Report Builder (List Report guardable) | Implementado | definición versionada en `Report.query`; columnas, filtros, orden, límite, CSV y borrado |
-| Query Report / Script Report (Python) | No | Ferris es Rust; requeriría un runner de expresiones/consultas seguro |
+| Query Report (SQL guardado) | Implementado | `ferris-report` valida el SQL como una sola sentencia de solo lectura y lo ejecuta con permisos, tope de filas y deadline; el Desk lee la definición por `GET /api/report/{name}`, pinta los `:placeholders` declarados y ejecuta por `/api/report/{name}/run` (sin ver el SQL) |
+| Script Report / Custom Report (Python) | No | Ferris es Rust; requeriría un runner de scripts seguro |
 | Dashboard con widgets y edición de layout | Implementado | dashboards de app, host widgets y grid |
 | Dashboard Chart / Number Card / Quick List como catálogo | Parcial | DocTypes y widgets host; falta builder visual dedicado |
 | Print Center (formato, salida, papel, preview) | Implementado | diálogo del formulario sobre `/api/print/formats`, `/api/print/preview` y `/api/print/{doctype}/{name}` |
-| Print Format Builder / editor visual | Implementado | diálogo del formulario de `Print Format` con preview inline del servidor y guardado por `PUT /api/resource/Print Format/{name}`; falta letterhead |
+| Print Format Builder / editor visual | Implementado | diálogo del formulario de `Print Format` con preview inline del servidor, selector de membrete/estilo, watermark y guardado por `PUT /api/resource/Print Format/{name}` |
 | Impresión HTML/PDF, paper, orientación, watermark | Implementado | `ferris-print` |
-| Letterhead y print styles | Parcial | estilos de impresión; falta catálogo completo |
+| Letterhead y print styles | Implementado | DocType `Letterhead` (cabecera, pie, logo, `default`) aplicado por `Print Format`/`Print Settings`; `GET /api/print/presets` publica las plantillas integradas como estilos |
 
 ## Datos y colaboración
 
@@ -91,13 +92,13 @@ una parte, pero falta el flujo completo. «No» es un gap declarado.
 ## Prioridad siguiente
 
 1. Workspace pages + Manage Workspaces + capa compartida de Sidebar.
-2. Query/Script runner seguro (o declarar explícitamente que Ferris solo
-   ejecuta List Report).
-3. Letterhead y catálogo de estilos de impresión.
-4. Editor/ejecución de Client Script y Server Script + consola.
-5. Inbox de email y Email Groups.
-6. Portal/Web Forms completo.
-7. Workspace pages con charts/shortcuts y capa compartida de sidebar.
+2. Runner de Script Report (el motor SQL ya existe; falta un ejecutor de
+   scripts seguro) o mantenerlo declarado como no ejecutable.
+3. Editor/ejecución de Client Script y Server Script + consola.
+4. Inbox de email y Email Groups.
+5. UI del portal/Web Forms en el Desk (el backend ya expone las rutas) y
+   subida de adjuntos para formularios públicos.
+6. Workspace pages con charts/shortcuts y capa compartida de sidebar.
 
 La regla es la misma en todos: el servidor es el único que valida y escribe;
 la UI no simula una feature que el backend no pueda ejecutar.

@@ -58,6 +58,8 @@ export interface FormTopBarProps {
   onReload: () => void;
   onToggleSidebar: () => void;
   onShortcuts: () => void;
+  /** Present only on a stored `Inbound Email`: opens the reply composer. */
+  onReply?: () => void;
   onLayout: () => void;
   onJump: () => void;
   onLinks: () => void;
@@ -191,6 +193,21 @@ function menuGroups(
 
   const tools: FormBarMenuGroup = {
     items: [
+      // A stored inbound message is the one email document with a reply flow.
+      // It stays in the menu (the single top bar) instead of adding a page
+      // action row; the dialog owns the compose fields.
+      ...(view.doctype === "Inbound Email" &&
+      !view.is_new &&
+      view.name !== "" &&
+      props.onReply !== undefined
+        ? [
+            {
+              label: t("desk.email.reply"),
+              disabled: busy,
+              run: () => props.onReply?.(),
+            },
+          ]
+        : []),
       {
         label: t("components.form.sidebar.print"),
         disabled: view.is_new || view.name === "" || !props.canPrint,

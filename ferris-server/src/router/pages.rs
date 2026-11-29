@@ -20,6 +20,21 @@
 //! taken without the splat route (JSON for API-shaped callers, the small HTML
 //! page for browsers). A published page is server-rendered HTML with its stored
 //! content sanitised; a draft is a 404, never a preview.
+//!
+//! # Public form abuse controls
+//!
+//! A submission is limited twice: by the TCP peer (before the body is read) and
+//! by the caller identity (the session user, or the submitted `Email` for a
+//! guest). Forwarding headers are **not** trusted — they are caller-controlled
+//! — so a deployment behind a reverse proxy sees the proxy's address in the IP
+//! bucket and every client shares it. The identity bucket still separates
+//! accounts and addresses; an operator that needs a real per-client IP must
+//! terminate the proxy in a layer that provides `ConnectInfo` with the client
+//! address (or add a trusted-proxy extractor here).
+//!
+//! `success_url` is a `Location` header target, so it is re-validated on every
+//! read: only a local path (`/thanks`) redirects. `//host`, a scheme and a
+//! backslash are refused.
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -27,11 +42,12 @@ use std::net::SocketAddr;
 use axum::extract::{ConnectInfo, Form, FromRequest, Request, State};
 use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::middleware::Next;
-use axum::response::{IntoResponse, Response};
+use axum::response::{IntoResponse, Redirect, Response};
 use ferris_auth::RateLimiter;
 use ferris_core::{DocumentError, Error};
 use ferris_website::website::{
-    PublicRoute, WebForm, WebPage, normalize_route, resolve_public_route,
+    PublicRoute, SiteSettings, WebForm, WebPage, normalize_route, published_routes,
+    resolve_public_route, site_settings,
 };
 use tracing::warn;
 
@@ -61,7 +77,7 @@ pub(super) async fn public_page_guard(
         match resolve_public_route(&state.api.pool, &path).await {
             Ok(PublicRoute::Page(page)) => {
                 return match *request.method() {
-                    Method::GET | Method::HEAD => page_response(&page),
+                    Method::GET | Method::HEAD => page_response(&state, &page).await,
                     _ => method_not_allowed(),
                 };
             }
@@ -106,28 +122,25 @@ fn method_not_allowed() -> Response {
         .into_response()
 }
 
-/// The stored page as a complete HTML document.
-fn page_response(page: &WebPage) -> Response {
-    let rendered = ferris_website::website::WebsiteRouter::new().render_page(page);
+/// The stored page as a complete HTML document with the site chrome.
+async fn page_response(state: &AppState, page: &WebPage) -> Response {
+    let settings = site_settings_or_default(&state.api.pool).await;
+    let rendered = ferris_website::website::WebsiteRouter::new().render_page_with(page, &settings);
     html_response(StatusCode::OK, rendered.html)
 }
 
 /// GET renders the form; POST is the submission handler; anything else is a
 /// 405 with the methods the route supports. A form is never served on a method
 /// that could create a document without going through the submission gate.
-async fn form_response(
-    _state: &AppState,
-    request: Request,
-    form: &WebForm,
-    next: Next,
-) -> Response {
+async fn form_response(state: &AppState, request: Request, form: &WebForm, next: Next) -> Response {
     match *request.method() {
         Method::GET | Method::HEAD => {
             let token = ferris_auth::login::csrf_from_extensions(request.extensions()).await;
             let action = request.uri().path().to_string();
+            let settings = site_settings_or_default(&state.api.pool).await;
             html_response(
                 StatusCode::OK,
-                form.render_html(&action, token.as_deref(), None),
+                form.render_page(&action, token.as_deref(), None, &settings),
             )
         }
         Method::POST => next.run(request).await,
@@ -160,6 +173,10 @@ pub(super) async fn cms_page(State(state): State<AppState>, request: Request) ->
 /// validation (400, with the message rendered back). Every rejection is an
 /// HTML response the person can read, because this endpoint is reached by a
 /// plain `<form>` and never by the Desk's JSON client.
+// The submission handler is a long, ordered gate: route, rate limit, body,
+// honeypot, CSRF, login, validation and redirect. Splitting it would hide the
+// order the security decisions are applied in.
+#[allow(clippy::too_many_lines, clippy::large_futures)]
 pub(super) async fn website_form_submit(
     State(state): State<AppState>,
     request: Request,
@@ -168,6 +185,7 @@ pub(super) async fn website_form_submit(
     let Ok(PublicRoute::Form(form)) = resolve_public_route(&state.api.pool, &path).await else {
         return not_found_fallback(request).await;
     };
+    let settings = site_settings_or_default(&state.api.pool).await;
     // Resolve the caller and the session's CSRF proof before the request is
     // split: both live in request extensions, and `Form::from_request`
     // consumes the reconstructed request below.
@@ -184,14 +202,18 @@ pub(super) async fn website_form_submit(
         .extensions
         .get::<ConnectInfo<SocketAddr>>()
         .map(|info| info.0);
-    let limiter_key = format!("website-form:{path}:{}", caller_key(peer));
-    if FORM_LIMITER.is_blocked(&limiter_key) {
+    // Two buckets: the TCP peer (cheap flood guard before the body is read) and
+    // the caller identity once the body is available. A signed-in user or a
+    // submitted e-mail cannot multiply the budget by rotating an IP.
+    let ip_key = format!("website-form:{path}:ip:{}", caller_key(peer));
+    if FORM_LIMITER.is_blocked(&ip_key) {
         return html_response(
             StatusCode::TOO_MANY_REQUESTS,
-            form.render_html(
+            form.render_page(
                 &path,
                 None,
                 Some("Too many submissions; try again in a few minutes."),
+                &settings,
             ),
         );
     }
@@ -201,7 +223,12 @@ pub(super) async fn website_form_submit(
     else {
         return html_response(
             StatusCode::BAD_REQUEST,
-            form.render_html(&path, None, Some("The form data could not be read.")),
+            form.render_page(
+                &path,
+                None,
+                Some("The form data could not be read."),
+                &settings,
+            ),
         );
     };
     // Honeypot: a bot fills the hidden field. Acknowledge without writing so it
@@ -210,44 +237,76 @@ pub(super) async fn website_form_submit(
         .get("_website")
         .is_some_and(|value| !value.trim().is_empty())
     {
-        return html_response(StatusCode::OK, form.render_success());
+        return html_response(StatusCode::OK, form.render_success_page(&settings));
+    }
+    let submission = form.submission_from_fields(&fields);
+    let identity_key = form
+        .rate_limit_identity(user.as_ref(), &submission)
+        .map(|identity| format!("website-form:{path}:{identity}"));
+    if let Some(key) = &identity_key
+        && FORM_LIMITER.is_blocked(key)
+    {
+        return html_response(
+            StatusCode::TOO_MANY_REQUESTS,
+            form.render_page(
+                &path,
+                None,
+                Some("Too many submissions from this account or address."),
+                &settings,
+            ),
+        );
     }
     if !csrf_ok(
         &state,
         &headers,
         session_csrf.as_deref(),
         fields.get("_csrf").map(String::as_str),
-    )
-    .await
-    {
-        FORM_LIMITER.record_failure(&limiter_key);
+    ) {
+        FORM_LIMITER.record_failure(&ip_key);
+        if let Some(key) = &identity_key {
+            FORM_LIMITER.record_failure(key);
+        }
         return html_response(
             StatusCode::FORBIDDEN,
-            form.render_html(
+            form.render_page(
                 &path,
                 None,
                 Some("The security token is missing or invalid. Reload the page and try again."),
+                &settings,
             ),
         );
     }
     if !form.can_submit(user.as_ref()) {
-        FORM_LIMITER.record_failure(&limiter_key);
+        FORM_LIMITER.record_failure(&ip_key);
+        if let Some(key) = &identity_key {
+            FORM_LIMITER.record_failure(key);
+        }
         return html_response(
             StatusCode::FORBIDDEN,
-            form.render_html(&path, None, Some("Sign in to submit this form.")),
+            form.render_page(&path, None, Some("Sign in to submit this form."), &settings),
         );
     }
-    let submission = form.submission_from_fields(&fields);
     match form
         .submit(&state.api.pool, user.as_ref(), &submission)
         .await
     {
         Ok(_) => {
-            FORM_LIMITER.record_success(&limiter_key);
-            html_response(StatusCode::OK, form.render_success())
+            FORM_LIMITER.record_success(&ip_key);
+            if let Some(key) = &identity_key {
+                FORM_LIMITER.record_success(key);
+            }
+            // A 303 turns the POST into a GET of the author's thank-you page;
+            // `success_redirect` already guaranteed it is a local path.
+            if let Some(url) = form.success_redirect() {
+                return Redirect::to(&url).into_response();
+            }
+            html_response(StatusCode::OK, form.render_success_page(&settings))
         }
         Err(error) => {
-            FORM_LIMITER.record_failure(&limiter_key);
+            FORM_LIMITER.record_failure(&ip_key);
+            if let Some(key) = &identity_key {
+                FORM_LIMITER.record_failure(key);
+            }
             let message = match &error {
                 // A validation problem belongs to the caller and is safe to
                 // show; a storage/permission error is not.
@@ -262,10 +321,136 @@ pub(super) async fn website_form_submit(
             };
             html_response(
                 StatusCode::BAD_REQUEST,
-                form.render_html(&path, None, Some(&message)),
+                form.render_page(&path, None, Some(&message), &settings),
             )
         }
     }
+}
+
+/// The install-wide site chrome, or its defaults when the Single cannot be
+/// read. A settings failure must not turn a public page into a 500.
+async fn site_settings_or_default(pool: &ferris_db::Db) -> SiteSettings {
+    match site_settings(pool).await {
+        Ok(settings) => settings,
+        Err(error) => {
+            warn!(%error, "Website Settings could not be read; using defaults");
+            SiteSettings::default()
+        }
+    }
+}
+
+/// `GET /robots.txt`, built from `Website Settings`.
+///
+/// A stored `robots.txt` wins verbatim (the operator owns the file); without
+/// one the response disallows the API/Desk and advertises the sitemap. Turning
+/// `enable_google_indexing` off short-circuits to a full disallow, which is the
+/// only interpretation that honours the flag.
+pub(super) async fn robots_txt(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let settings = site_settings_or_default(&state.api.pool).await;
+    let base = public_base_url(&state, &headers);
+    let body = match robots_body(&settings) {
+        RobotsBody::Custom(text) => text,
+        RobotsBody::DisallowAll => "User-agent: *\nDisallow: /\n".to_string(),
+        RobotsBody::Default => format!(
+            "User-agent: *\nDisallow: /api/\nDisallow: /desk/\nSitemap: {base}/sitemap.xml\n"
+        ),
+    };
+    text_response(StatusCode::OK, "text/plain; charset=utf-8", body)
+}
+
+/// `GET /sitemap.xml` over the published `Web Page`/`Web Form` routes.
+///
+/// The base URL is the configured `[server] external_url` when present,
+/// otherwise the request `Host` over `http`. A reverse proxy that terminates
+/// TLS and does not set `external_url` therefore advertises `http://` URLs; the
+/// forwarded scheme is not trusted (it is caller-controlled unless the proxy is
+/// listed in `trusted_proxies`).
+pub(super) async fn sitemap_xml(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let routes = published_routes(&state.api.pool)
+        .await
+        .unwrap_or_else(|error| {
+            warn!(%error, "sitemap routes could not be read");
+            Vec::new()
+        });
+    let base = public_base_url(&state, &headers);
+    text_response(
+        StatusCode::OK,
+        "application/xml; charset=utf-8",
+        sitemap_body(&routes, &base),
+    )
+}
+
+enum RobotsBody {
+    Custom(String),
+    DisallowAll,
+    Default,
+}
+
+fn robots_body(settings: &SiteSettings) -> RobotsBody {
+    if !settings.enable_google_indexing {
+        return RobotsBody::DisallowAll;
+    }
+    if !settings.robots_txt.trim().is_empty() {
+        let mut text = settings.robots_txt.trim_end().to_string();
+        text.push('\n');
+        return RobotsBody::Custom(text);
+    }
+    RobotsBody::Default
+}
+
+/// The base URL a sitemap entry is absolute against.
+fn public_base_url(state: &AppState, headers: &HeaderMap) -> String {
+    if let Some(origin) = state
+        .api_log_base_origin
+        .as_deref()
+        .map(str::trim)
+        .filter(|origin| !origin.is_empty())
+    {
+        return origin.trim_end_matches('/').to_string();
+    }
+    let host = headers
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|host| !host.is_empty() && !host.chars().any(char::is_control))
+        .unwrap_or("localhost");
+    format!("http://{host}")
+}
+
+/// The `sitemap.xml` document for `routes`.
+fn sitemap_body(routes: &[String], base_url: &str) -> String {
+    let base = base_url.trim_end_matches('/');
+    let mut xml = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+    xml.push_str("<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n");
+    for route in routes {
+        xml.push_str("  <url><loc>");
+        xml.push_str(&escape_xml(&format!("{base}{route}")));
+        xml.push_str("</loc></url>\n");
+    }
+    xml.push_str("</urlset>\n");
+    xml
+}
+
+fn escape_xml(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
+/// A complete text response with an explicit media type.
+fn text_response(status: StatusCode, content_type: &'static str, body: String) -> Response {
+    (
+        status,
+        [
+            (header::CONTENT_TYPE, content_type),
+            (header::CACHE_CONTROL, "public, max-age=300"),
+        ],
+        body,
+    )
+        .into_response()
 }
 
 /// Whether the submission carries a valid anti-CSRF proof.
@@ -275,7 +460,7 @@ pub(super) async fn website_form_submit(
 /// credential to ride, so there is nothing a forged cross-site request could
 /// gain — but the browser `Origin` is still compared with `Host` when present,
 /// which is the cheap check that catches a cross-origin form post.
-async fn csrf_ok(
+fn csrf_ok(
     state: &AppState,
     headers: &HeaderMap,
     session_csrf: Option<&str>,
@@ -370,8 +555,10 @@ mod tests {
     #[test]
     fn a_published_page_is_served_and_a_draft_is_absent() {
         let page = WebPage::from_value(&stored_page(true)).expect("published page resolves");
-        let response = page_response(&page);
-        assert_eq!(response.status(), StatusCode::OK);
+        let html = ferris_website::website::WebsiteRouter::new()
+            .render_page(&page)
+            .html;
+        assert!(html.contains("<p>Hello</p>"));
         assert!(WebPage::from_value(&stored_page(false)).is_none());
     }
 
@@ -432,5 +619,37 @@ mod tests {
         assert!(!could_be_stored_route("/static/desk.css"));
         assert!(!could_be_stored_route("/favicon.ico"));
         assert!(!could_be_stored_route("/"));
+    }
+
+    /// `robots.txt` follows the Single: a stored body wins, the flag can
+    /// disallow everything, and the generated default advertises the sitemap.
+    #[test]
+    fn robots_follows_the_website_settings() {
+        let mut settings = SiteSettings {
+            enable_google_indexing: true,
+            ..SiteSettings::default()
+        };
+        assert!(matches!(robots_body(&settings), RobotsBody::Default));
+        settings.robots_txt = "User-agent: GPTBot\nDisallow: /".to_string();
+        match robots_body(&settings) {
+            RobotsBody::Custom(text) => {
+                assert!(text.starts_with("User-agent: GPTBot"));
+                assert!(text.ends_with('\n'));
+            }
+            _ => panic!("a stored body must win"),
+        }
+        settings.enable_google_indexing = false;
+        assert!(matches!(robots_body(&settings), RobotsBody::DisallowAll));
+    }
+
+    #[test]
+    fn the_sitemap_is_absolute_and_escaped() {
+        let xml = sitemap_body(
+            &["/".to_string(), "/about?a=1&b=2".to_string()],
+            "https://example.test/",
+        );
+        assert!(xml.contains("<loc>https://example.test/</loc>"));
+        assert!(xml.contains("<loc>https://example.test/about?a=1&amp;b=2</loc>"));
+        assert!(!xml.contains("https://example.test//about"));
     }
 }

@@ -48,6 +48,15 @@ pub struct AppState {
     pub plugins: Option<Arc<ferris_wasm::PluginStore>>,
     /// Locale policy and embedded catalogues.
     pub i18n: I18n,
+    /// The outbound/inbound email transport, when the `email` feature built it.
+    /// `None` in a serve-only process (no worker/scheduler role), where the
+    /// email routes answer `503` instead of pretending a queue will drain.
+    #[cfg(feature = "email")]
+    pub(crate) email: Option<Arc<crate::background::EmailHub>>,
+    /// Per-user send window. Shared by every email route so a caller cannot
+    /// multiply the budget by choosing a different endpoint.
+    #[cfg(feature = "email")]
+    pub(crate) email_limiter: Arc<super::email::EmailRateLimiter>,
 }
 
 impl FromRef<AppState> for ApiState {

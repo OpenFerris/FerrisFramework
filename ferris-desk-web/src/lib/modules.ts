@@ -34,6 +34,12 @@ export interface Workspace {
   module: string;
   icon: string | null;
   items: WorkspaceItem[];
+  /**
+   * `/api/workspaces` found block rows for this workspace, so it has a page at
+   * `/workspace/{name}`. The `/api/modules` feed is the sidebar and carries no
+   * blocks, so this flag comes from the page list (see `lib/workspaces.ts`).
+   */
+  hasPage?: boolean;
 }
 
 export interface DeskNavigation {
@@ -215,8 +221,17 @@ export function workspaceGroups(icons: DeskIcon[], workspaces: Workspace[]): Wor
   return groups;
 }
 
-/** Whether a route names this workspace (group children included). */
+/**
+ * Whether a route names this workspace (group children included).
+ *
+ * A `/workspace/{name}` page names its workspace outright: the page is the
+ * workspace, not one of its links, so the sidebar keeps highlighting it.
+ */
 export function workspaceMatches(workspace: Workspace, route: string): boolean {
+  const pageName = workspacePageName(route);
+  if (pageName !== null) {
+    return pageName === workspace.name;
+  }
   const walk = (items: WorkspaceItem[]): boolean =>
     items.some((item) => {
       if (item.kind === "group") {
@@ -228,6 +243,30 @@ export function workspaceMatches(workspace: Workspace, route: string): boolean {
       return item.route !== null && routeIsActive(route, item.route);
     });
   return walk(workspace.items);
+}
+
+/** The page route of a workspace: `/workspace/{name}`. */
+export function workspacePageRoute(name: string): string {
+  return `/workspace/${encodeURIComponent(name)}`;
+}
+
+/**
+ * The decoded name of a `/workspace/{name}` route, or `null`.
+ *
+ * A trailing segment (a future sub-route) is ignored, so `/workspace/ops/x`
+ * still names `ops` for the sidebar highlight.
+ */
+export function workspacePageName(pathname: string): string | null {
+  const segments = pathname.split("/").filter((segment) => segment !== "");
+  if (segments.length < 2 || segments[0] !== "workspace") {
+    return null;
+  }
+  const raw = segments[1] ?? "";
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
 }
 
 /**
@@ -314,12 +353,14 @@ export function userFormRoute(workspaces: Workspace[], user: { id: string; email
  * name the navigation does not list falls back to the raw segment.
  */
 export interface NavLabels {
+  workspace(name: string): string;
   module(name: string): string;
   doctype(name: string): string;
 }
 
 export function navLabels(workspaces: Workspace[]): NavLabels {
   const modules: Array<[string, string]> = [];
+  const workspacesByName: Array<[string, string]> = [];
   const doctypes: Array<[string, string]> = [];
 
   const collect = (items: WorkspaceItem[]): void => {
@@ -336,11 +377,13 @@ export function navLabels(workspaces: Workspace[]): NavLabels {
   };
 
   for (const workspace of workspaces) {
+    pushOnce(workspacesByName, workspace.name, workspace.label);
     pushOnce(modules, workspace.module, workspace.label);
     collect(workspace.items);
   }
 
   return {
+    workspace: (name) => lookup(workspacesByName, name) ?? name,
     module: (name) => lookup(modules, name) ?? name,
     doctype: (name) => lookup(doctypes, name) ?? name,
   };

@@ -18,7 +18,7 @@ import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
 import { t } from "@/app/text";
 import { Button } from "@/components/ui/button";
 import { AppDialog as Dialog } from "@/components/ui/dialog";
-import { Select } from "@/components/ui/input";
+import { Input, Select } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { ariaBool } from "@/lib/aria";
 import {
@@ -27,14 +27,17 @@ import {
   defaultFormatName,
   downloadPrintBlob,
   fetchPrintFormats,
+  fetchPrintLetterheads,
   invalidStoredFormats,
   isBuiltinFormat,
   openPrintBlob,
   previewPrint,
   printFilename,
   renderPrint,
+  sortLetterheads,
   usableStoredFormats,
   type PrintFormatSummary,
+  type PrintLetterhead,
   type PrintOrientation,
   type PrintOutput,
   type PrintPaperSize,
@@ -62,6 +65,8 @@ interface PreviewKey {
   output: PrintOutput;
   paper: PrintPaperSize;
   orientation: PrintOrientation;
+  watermark: string;
+  letterhead: string;
   tick: number;
 }
 
@@ -71,6 +76,7 @@ function messageOf(failure: unknown): string {
 
 export function PrintDialog(props: PrintDialogProps) {
   const [formats, setFormats] = createSignal<PrintFormatSummary[]>([]);
+  const [letterheads, setLetterheads] = createSignal<PrintLetterhead[]>([]);
   const [loading, setLoading] = createSignal(false);
   const [loadError, setLoadError] = createSignal<string | null>(null);
   const [ready, setReady] = createSignal(false);
@@ -80,6 +86,8 @@ export function PrintDialog(props: PrintDialogProps) {
   const [output, setOutput] = createSignal<PrintOutput>("pdf");
   const [paperSize, setPaperSize] = createSignal<PrintPaperSize>("");
   const [orientation, setOrientation] = createSignal<PrintOrientation>("");
+  const [watermark, setWatermark] = createSignal("");
+  const [letterhead, setLetterhead] = createSignal("");
 
   const [previewUrl, setPreviewUrl] = createSignal<string | null>(null);
   const [previewLoading, setPreviewLoading] = createSignal(false);
@@ -92,6 +100,7 @@ export function PrintDialog(props: PrintDialogProps) {
   let loadSeq = 0;
   let previewSeq = 0;
   let previewObjectUrl: string | null = null;
+  let previewTimer: number | undefined;
 
   const usable = (): PrintFormatSummary[] => usableStoredFormats(formats());
   const invalid = (): PrintFormatSummary[] => invalidStoredFormats(formats());
@@ -116,6 +125,8 @@ export function PrintDialog(props: PrintDialogProps) {
     printFormat: formatName(),
     paperSize: paperSize(),
     orientation: orientation(),
+    watermark: watermark(),
+    letterhead: letterhead(),
   });
 
   const canRender = (): boolean =>
@@ -136,6 +147,7 @@ export function PrintDialog(props: PrintDialogProps) {
     setLoadError(null);
     setReady(false);
     setFormats([]);
+    setLetterheads([]);
     setFormatName(BUILTIN_PRINT_FORMAT);
     setPreviewError(null);
     setPreviewLoading(false);
@@ -144,11 +156,15 @@ export function PrintDialog(props: PrintDialogProps) {
     revokePreview();
 
     try {
-      const list = await fetchPrintFormats(doctype);
+      const [list, heads] = await Promise.all([
+        fetchPrintFormats(doctype),
+        fetchPrintLetterheads(),
+      ]);
       if (seq !== loadSeq) {
         return;
       }
       setFormats(list);
+      setLetterheads(sortLetterheads(heads));
       setFormatName(defaultFormatName(list));
       setReady(true);
     } catch (failure) {
@@ -158,6 +174,7 @@ export function PrintDialog(props: PrintDialogProps) {
       // The builtin layout is part of the endpoint's contract, so a failed
       // list still leaves a usable print path instead of a dead dialog.
       setFormats([]);
+      setLetterheads([]);
       setFormatName(BUILTIN_PRINT_FORMAT);
       setLoadError(messageOf(failure));
       setReady(true);
@@ -177,6 +194,7 @@ export function PrintDialog(props: PrintDialogProps) {
         setLoading(false);
         setReady(false);
         setFormats([]);
+        setLetterheads([]);
         setFormatName("");
         setLoadError(null);
         setPreviewLoading(false);
@@ -190,9 +208,12 @@ export function PrintDialog(props: PrintDialogProps) {
       setOutput("pdf");
       setPaperSize("");
       setOrientation("");
+      setWatermark("");
+      setLetterhead("");
       setActionError(null);
       if (doctype.trim() === "") {
         setFormats([]);
+        setLetterheads([]);
         setFormatName(BUILTIN_PRINT_FORMAT);
         setReady(true);
         return;
@@ -213,6 +234,8 @@ export function PrintDialog(props: PrintDialogProps) {
           printFormat: key.format,
           paperSize: key.paper,
           orientation: key.orientation,
+          watermark: key.watermark,
+          letterhead: key.letterhead,
         },
         previewData(props.doc),
       );
@@ -238,7 +261,9 @@ export function PrintDialog(props: PrintDialogProps) {
   };
 
   // Every option change re-renders the preview. The server is the only
-  // renderer, and the dialog never compiles a format in the browser.
+  // renderer, and the dialog never compiles a format in the browser. The
+  // watermark is free text, so changes are debounced instead of posting one
+  // render per keystroke.
   createEffect(
     () => ({
       open: props.open,
@@ -249,22 +274,34 @@ export function PrintDialog(props: PrintDialogProps) {
       output: output(),
       paper: paperSize(),
       orientation: orientation(),
+      watermark: watermark(),
+      letterhead: letterhead(),
       tick: previewTick(),
     }),
     (key) => {
+      if (previewTimer !== undefined) {
+        window.clearTimeout(previewTimer);
+        previewTimer = undefined;
+      }
       if (!key.open || !key.ready || key.doctype.trim() === "" || key.name.trim() === "") {
         return;
       }
       if (key.format === "") {
         return;
       }
-      void runPreview(key);
+      previewTimer = window.setTimeout(() => {
+        previewTimer = undefined;
+        void runPreview(key);
+      }, 300);
     },
   );
 
   onCleanup(() => {
     loadSeq += 1;
     previewSeq += 1;
+    if (previewTimer !== undefined) {
+      window.clearTimeout(previewTimer);
+    }
     revokePreview();
   });
 
@@ -434,22 +471,57 @@ export function PrintDialog(props: PrintDialogProps) {
             </label>
           </div>
 
+          <div class="grid grid-cols-2 gap-3">
+            <label class="flex flex-col gap-1.5 text-sm">
+              <span class="font-medium">{t("components.print.dialog.orientation")}</span>
+              <Select
+                value={orientation()}
+                onChange={(event) =>
+                  setOrientation(event.currentTarget.value as PrintOrientation)
+                }
+              >
+                <option value="">{t("components.print.dialog.orientation_default")}</option>
+                <option value="portrait">
+                  {t("components.print.dialog.orientation_portrait")}
+                </option>
+                <option value="landscape">
+                  {t("components.print.dialog.orientation_landscape")}
+                </option>
+              </Select>
+            </label>
+
+            <label class="flex flex-col gap-1.5 text-sm">
+              <span class="font-medium">{t("components.print.dialog.letterhead")}</span>
+              <Select
+                value={letterhead()}
+                onChange={(event) => setLetterhead(event.currentTarget.value)}
+              >
+                <option value="">
+                  {t("components.print.dialog.letterhead_default")}
+                </option>
+                <For each={letterheads()}>
+                  {(head) => (
+                    <option value={head.name}>
+                      {head.isDefault
+                        ? t("components.print.dialog.letterhead_default_named", [
+                            ["name", head.label],
+                          ])
+                        : head.label}
+                    </option>
+                  )}
+                </For>
+              </Select>
+            </label>
+          </div>
+
           <label class="flex flex-col gap-1.5 text-sm">
-            <span class="font-medium">{t("components.print.dialog.orientation")}</span>
-            <Select
-              value={orientation()}
-              onChange={(event) =>
-                setOrientation(event.currentTarget.value as PrintOrientation)
-              }
-            >
-              <option value="">{t("components.print.dialog.orientation_default")}</option>
-              <option value="portrait">
-                {t("components.print.dialog.orientation_portrait")}
-              </option>
-              <option value="landscape">
-                {t("components.print.dialog.orientation_landscape")}
-              </option>
-            </Select>
+            <span class="font-medium">{t("components.print.dialog.watermark")}</span>
+            <Input
+              value={watermark()}
+              autocomplete="off"
+              placeholder={t("components.print.dialog.watermark_placeholder")}
+              onInput={(event) => setWatermark(event.currentTarget.value)}
+            />
           </label>
         </div>
 

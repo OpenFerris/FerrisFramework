@@ -29,6 +29,7 @@ import {
 } from "@/components/ui/sidebar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { firstRoute, type Workspace } from "@/lib/modules";
+import { moduleLabel, sharedModuleSection } from "@/lib/sidebar-shared";
 import {
   applySidebarPrefs,
   resetSidebarWorkspace,
@@ -42,9 +43,9 @@ import {
 
 import { Icon } from "./icons";
 import { usePreferences } from "./preferences";
-import { st } from "./text";
+import { st, tOr } from "./text";
 import { UserMenu } from "./top-bar";
-import { ItemList } from "./sidebar-items";
+import { ItemList, SharedWorkspaceList } from "./sidebar-items";
 import { SidebarCustomizeDialog } from "./sidebar-customize";
 import { WorkspaceSwitcher } from "./workspace-switcher";
 import type { DeskIcon, SiteSettings, WebUser } from "./types";
@@ -121,6 +122,10 @@ export function Sidebar(props: SidebarProps) {
     workspaceSidebarPrefs(prefs(), activeName()),
   );
   const view = createMemo(() => applySidebarPrefs(active()?.items ?? [], activePrefs()));
+  // The sibling pages of the same module, painted under the active tree. The
+  // overlay above is deliberately not applied: it keys the active workspace's
+  // own links, and a shared row is navigation, not a customizable entry.
+  const shared = createMemo(() => sharedModuleSection(props.workspaces, activeName()));
 
   const saveEntry = (entry: SidebarWorkspacePrefs): void => {
     const name = activeName();
@@ -261,6 +266,21 @@ export function Sidebar(props: SidebarProps) {
                     prefix={workspace().name}
                     depth={0}
                   />
+                )}
+              </Show>
+              <Show when={!props.loading && props.error === null && shared()}>
+                {(section) => (
+                  <div class="mt-3 border-t border-sidebar-border pt-2">
+                    <SidebarGroupLabel class="px-2">
+                      {tOr("desk.sidebar.more_in_module", "More in {module}", [
+                        ["module", moduleLabel(section().module)],
+                      ])}
+                    </SidebarGroupLabel>
+                    <SharedWorkspaceList
+                      entries={section().entries}
+                      pathname={props.pathname}
+                    />
+                  </div>
                 )}
               </Show>
             </SidebarGroupContent>

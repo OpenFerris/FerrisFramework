@@ -4,7 +4,9 @@ use std::fmt::Write as _;
 
 use ferris_core::{Error, Result, ValidationError};
 
-use super::config::{Margins, Orientation, PaperSize, PrintFormat, PrintFormatDef, PrintOptions};
+use super::config::{
+    Letterhead, Margins, Orientation, PaperSize, PrintFormat, PrintFormatDef, PrintOptions,
+};
 
 /// Lowest `scale` the renderer accepts. Below it a page is unreadable and a PNG
 /// is a thumbnail, so the value is almost always a mistake.
@@ -45,6 +47,7 @@ pub(super) struct ResolvedPrint {
     /// Output scale: a pixel ratio for PNG, a content scale for paged exports.
     pub(super) scale: f32,
     pub(super) watermark: Option<String>,
+    pub(super) letterhead: Option<Letterhead>,
 }
 
 impl ResolvedPrint {
@@ -97,8 +100,13 @@ impl ResolvedPrint {
         let watermark = options
             .watermark
             .clone()
+            .or_else(|| format.watermark.clone())
             .map(|text| text.trim().to_string())
             .filter(|text| !text.is_empty());
+        let letterhead = format
+            .letterhead
+            .clone()
+            .filter(|letterhead| !letterhead.is_blank());
 
         Ok(Self {
             format: options.format,
@@ -107,6 +115,7 @@ impl ResolvedPrint {
             orientation,
             scale,
             watermark,
+            letterhead,
         })
     }
 
@@ -131,6 +140,14 @@ impl ResolvedPrint {
             "#set page(paper: {paper}, margin: (top: {}mm, bottom: {}mm, left: {}mm, right: {}mm), flipped: {flipped}",
             self.margins.top, self.margins.bottom, self.margins.left, self.margins.right
         );
+        if let Some(letterhead) = &self.letterhead {
+            if let Some(header) = letterhead_content(letterhead, Side::Header) {
+                let _ = write!(prelude, ", header: {header}");
+            }
+            if let Some(footer) = letterhead_content(letterhead, Side::Footer) {
+                let _ = write!(prelude, ", footer: {footer}");
+            }
+        }
         if let Some(watermark) = &self.watermark {
             let _ = write!(
                 prelude,
@@ -157,6 +174,40 @@ fn unsupported(what: &str) -> Error {
     Error::Validation(ValidationError::Invalid(format!(
         "unsupported print option: {what}"
     )))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Side {
+    Header,
+    Footer,
+}
+
+/// The Typst content of one edge of the letterhead, or `None` when the row
+/// leaves that edge empty.
+///
+/// Both the text and the logo are values, never markup: the text becomes a
+/// Typst string literal and the logo a validated relative path, so the
+/// administrator's content cannot execute anything.
+fn letterhead_content(letterhead: &Letterhead, side: Side) -> Option<String> {
+    let text = match side {
+        Side::Header => letterhead.header.trim(),
+        Side::Footer => letterhead.footer.trim(),
+    };
+    let logo = letterhead
+        .safe_logo()
+        .filter(|_| side == Side::Header)
+        .map(|path| format!("image(\"{}\", height: 10mm)", escape_typst_string(path)));
+    let text =
+        (!text.is_empty()).then(|| format!("text(size: 8pt, \"{}\")", escape_typst_string(text)));
+    let parts: Vec<String> = logo.into_iter().chain(text).collect();
+    match parts.len() {
+        0 => None,
+        1 => Some(format!("align(center, {})", parts[0])),
+        _ => Some(format!(
+            "align(center, stack(dir: ttb, spacing: 3pt, {}))",
+            parts.join(", ")
+        )),
+    }
 }
 
 /// Escape a value for a Typst string literal (`"..."`).
@@ -215,5 +266,86 @@ mod tests {
         // of allocating a raster, so it has no pixel ceiling.
         assert!(ResolvedPrint::resolve(&tabloid, &options(PrintFormat::Png, 1.0)).is_ok());
         assert!(ResolvedPrint::resolve(&tabloid, &options(PrintFormat::Pdf, 4.0)).is_ok());
+    }
+
+    #[test]
+    fn the_format_watermark_applies_when_the_request_has_none() {
+        let mut format = format();
+        format.watermark = Some("  COPY  ".to_string());
+        let resolved =
+            ResolvedPrint::resolve(&format, &PrintOptions::default()).expect("options resolve");
+        assert_eq!(resolved.watermark.as_deref(), Some("COPY"));
+        assert!(resolved.page_prelude().contains("COPY"));
+
+        let overridden = ResolvedPrint::resolve(
+            &format,
+            &PrintOptions {
+                watermark: Some("FINAL".to_string()),
+                ..Default::default()
+            },
+        )
+        .expect("options resolve");
+        assert_eq!(overridden.watermark.as_deref(), Some("FINAL"));
+        assert!(overridden.page_prelude().contains("FINAL"));
+        assert!(!overridden.page_prelude().contains("COPY"));
+    }
+
+    #[test]
+    fn the_letterhead_becomes_a_page_header_and_footer() {
+        let mut format = format();
+        format.letterhead = Some(Letterhead {
+            name: "ACME".to_string(),
+            header: "ACME \"S.L.\"".to_string(),
+            footer: "Confidential".to_string(),
+            logo: Some("letterheads/logo.png".to_string()),
+        });
+        let resolved =
+            ResolvedPrint::resolve(&format, &PrintOptions::default()).expect("options resolve");
+        let prelude = resolved.page_prelude();
+        assert!(
+            prelude.contains("header: align(center, stack("),
+            "{prelude}"
+        );
+        assert!(
+            prelude.contains("image(\"letterheads/logo.png\", height: 10mm)"),
+            "{prelude}"
+        );
+        // The administrator's text is a Typst string literal, never markup.
+        assert!(prelude.contains("ACME \\\"S.L.\\\""), "{prelude}");
+        assert!(
+            prelude.contains("footer: align(center, text(size: 8pt, \"Confidential\"))"),
+            "{prelude}"
+        );
+    }
+
+    #[test]
+    fn an_unsafe_logo_is_left_out_of_the_prelude() {
+        let mut format = format();
+        format.letterhead = Some(Letterhead {
+            name: "ACME".to_string(),
+            header: "ACME".to_string(),
+            footer: String::new(),
+            logo: Some("../../etc/passwd".to_string()),
+        });
+        let resolved =
+            ResolvedPrint::resolve(&format, &PrintOptions::default()).expect("options resolve");
+        let prelude = resolved.page_prelude();
+        assert!(!prelude.contains("image("), "{prelude}");
+        assert!(prelude.contains("\"ACME\""), "{prelude}");
+    }
+
+    #[test]
+    fn a_blank_letterhead_paints_nothing() {
+        let mut format = format();
+        format.letterhead = Some(Letterhead {
+            name: "Blank".to_string(),
+            ..Letterhead::default()
+        });
+        let resolved =
+            ResolvedPrint::resolve(&format, &PrintOptions::default()).expect("options resolve");
+        assert!(resolved.letterhead.is_none());
+        let prelude = resolved.page_prelude();
+        assert!(!prelude.contains("header:"), "{prelude}");
+        assert!(!prelude.contains("footer:"), "{prelude}");
     }
 }

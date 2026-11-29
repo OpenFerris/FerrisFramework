@@ -1,23 +1,37 @@
 /**
- * The selected saved report: blocked state, run state, table and export.
+ * The selected saved report: filters, run state, table and export.
  *
- * `Query Report`, `Script Report` and `Custom Report` are listed by the panel
- * but never executed here — there is no server runner for them in this Desk —
- * so this view says so instead of posting a fake request.
+ * Two report types are executable, and each has its own runner:
  *
- * A `List Report` renders through the same `ReportTable` and `buildCsv` helper
- * as the DocType report; the only difference is the columns, filters, order
- * and limit, which come from the stored definition.
+ * * `List Report` stores a versioned JSON definition in `Report.query`; this
+ *   view renders it through the generic DocType list endpoint.
+ * * `Query Report` stores SQL that only the server executes. The definition
+ *   route publishes the `:placeholders` that SQL declares, so this view paints
+ *   one control per filter and posts the values to `/api/report/{name}/run`.
+ *   The SQL never leaves the server and the Desk never sees it.
+ *
+ * `Script Report` and `Custom Report` are listed but never executed — Ferris
+ * has no Python runner — so this view says so instead of posting a fake
+ * request.
+ *
+ * Both executable types render through the same `ReportTable`; only the source
+ * of the columns, filters and rows differs.
  */
 
-import { Show } from "solid-js";
+import { For, Show } from "solid-js";
 
 import { tOr } from "@/app/text";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { FilterValueInput } from "@/components/list/filter-controls";
 import { ReportTable } from "@/components/collections/report/ReportTable";
-import { isListReport, type SavedReport } from "@/lib/report-builder";
+import {
+  isExecutableReport,
+  isQueryReport,
+  type SavedReport,
+} from "@/lib/report-builder";
+import type { QueryReportField } from "@/lib/query-report";
 import type { ReportColumn } from "@/lib/report";
 import type { JsonValue } from "@/types/bridge";
 
@@ -32,14 +46,30 @@ export interface SavedReportResultProps {
   /** The stored definition could not be read. */
   definitionError: string | null;
   allowExport: boolean;
+  /** The query's declared filters, resolved against the DocType metadata. */
+  queryFields: readonly QueryReportField[];
+  /** One control value per declared filter. */
+  queryValues: Readonly<Record<string, string>>;
+  /** The current filter values have been sent to the runner at least once. */
+  queryHasRun: boolean;
+  onQueryFilter: (fieldname: string, value: string) => void;
+  onQueryClear: () => void;
   onRun: () => void;
   onExport: () => void;
   onBack: () => void;
 }
 
+function filterLabel(field: QueryReportField): string {
+  return field.label ?? field.fieldname;
+}
+
 export function SavedReportResult(props: SavedReportResultProps) {
-  const executable = () => isListReport(props.report.reportType);
+  const executable = () => isExecutableReport(props.report.reportType);
+  const query = () => isQueryReport(props.report.reportType);
   const retryable = () => props.failure !== null || props.definitionError !== null;
+  const clearable = () =>
+    props.queryFields.some((field) => (props.queryValues[field.fieldname] ?? "") !== "");
+  const showTable = () => props.queryFields.length > 0 || props.columns.length > 0;
 
   return (
     <section class="flex flex-col gap-4" aria-labelledby="saved-report-title">
@@ -59,11 +89,17 @@ export function SavedReportResult(props: SavedReportResultProps) {
             </Badge>
           </div>
           <p class="max-w-2xl break-words text-sm text-muted-foreground">
-            {tOr(
-              "views.report.builder.result_description",
-              "Saved report over {doctype}, run through the DocType list endpoint.",
-              [["doctype", props.doctype]],
-            )}
+            {query()
+              ? tOr(
+                  "views.report.builder.query_result_description",
+                  "Saved query report over {doctype}; the server validates and runs its SQL.",
+                  [["doctype", props.doctype]],
+                )
+              : tOr(
+                  "views.report.builder.result_description",
+                  "Saved report over {doctype}.",
+                  [["doctype", props.doctype]],
+                )}
           </p>
         </div>
         <div class="flex flex-wrap items-center gap-2" data-print-hide>
@@ -107,13 +143,67 @@ export function SavedReportResult(props: SavedReportResultProps) {
           <p class="text-muted-foreground">
             {tOr(
               "views.report.builder.not_executable_body",
-              "Only List Reports run here. Query, Script and Custom reports need a server runner, so this Desk will not pretend to execute them.",
+              "Only List and Query reports run here. Script and Custom reports need a Python runner, so this Desk will not pretend to execute them.",
             )}
           </p>
         </div>
       </Show>
 
       <Show when={executable()}>
+        <Show when={query() && props.queryFields.length > 0}>
+          <div
+            class="flex flex-col gap-3 rounded-xl border bg-card p-4 text-card-foreground"
+            data-print-hide
+          >
+            <div class="flex flex-wrap items-start justify-between gap-2">
+              <div class="min-w-0">
+                <h3 class="text-sm font-semibold text-foreground">
+                  {tOr("views.report.builder.query_filters", "Report filters")}
+                </h3>
+                <p class="text-xs text-muted-foreground">
+                  {tOr(
+                    "views.report.builder.query_filters_help",
+                    "Values for the filters the report's SQL declares, then run the report.",
+                  )}
+                </p>
+              </div>
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={props.loading || !clearable()}
+                onClick={props.onQueryClear}
+              >
+                {tOr("views.report.builder.query_clear", "Clear filters")}
+              </Button>
+            </div>
+            <div class="flex flex-wrap items-start gap-2">
+              <For each={props.queryFields}>
+                {(field) => (
+                  <div class="flex w-full min-w-0 flex-col gap-1 sm:w-auto sm:min-w-40">
+                    <label
+                      for={`query_filter_${field.fieldname}`}
+                      class="text-xs font-medium text-muted-foreground"
+                    >
+                      {filterLabel(field)}
+                      <Show when={field.required}>
+                        <span aria-hidden="true"> *</span>
+                      </Show>
+                    </label>
+                    <FilterValueInput
+                      id={`query_filter_${field.fieldname}`}
+                      field={field}
+                      value={props.queryValues[field.fieldname] ?? ""}
+                      label={filterLabel(field)}
+                      class="h-8 max-md:h-10"
+                      onInput={(value) => props.onQueryFilter(field.fieldname, value)}
+                    />
+                  </div>
+                )}
+              </For>
+            </div>
+          </div>
+        </Show>
+
         <Show when={props.definitionError}>
           {(message) => (
             <div
@@ -168,14 +258,25 @@ export function SavedReportResult(props: SavedReportResultProps) {
           </div>
         </Show>
 
-        <Show when={!props.loading && !retryable()}>
-          <ReportTable
-            doctype={props.doctype}
-            title={props.report.reportName}
-            columns={props.columns}
-            rows={props.rows}
-            loading={props.loading}
-          />
+        <Show when={!props.loading && !retryable() && query() && !props.queryHasRun}>
+          <p class="rounded-lg border border-dashed px-3 py-5 text-center text-sm text-muted-foreground">
+            {tOr(
+              "views.report.builder.query_run_hint",
+              "Set the report filters and run it to see rows.",
+            )}
+          </p>
+        </Show>
+
+        <Show when={!props.loading && !retryable() && (!query() || props.queryHasRun)}>
+          <Show when={showTable()}>
+            <ReportTable
+              doctype={props.doctype}
+              title={props.report.reportName}
+              columns={props.columns}
+              rows={props.rows}
+              loading={props.loading}
+            />
+          </Show>
           <div class="flex flex-wrap items-center gap-2">
             <Badge variant="secondary">
               {tOr("views.report.builder.saved_rows", "{count} rows", [

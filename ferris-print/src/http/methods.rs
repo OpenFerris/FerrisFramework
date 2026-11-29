@@ -228,6 +228,10 @@ struct SaveFormatParams {
     #[serde(default)]
     template_dir: Option<String>,
     #[serde(default)]
+    letterhead: Option<String>,
+    #[serde(default)]
+    watermark: Option<String>,
+    #[serde(default)]
     parameters: Option<Value>,
     #[serde(default)]
     sample_data: Option<Value>,
@@ -314,6 +318,20 @@ async fn save_format(host: &PrintHost, user: &User, params: SaveFormatParams) ->
     if let Some(template_dir) = params.template_dir {
         validate_relative_dir(&template_dir)?;
         body.set("template_dir".to_string(), Value::string(template_dir));
+    }
+    if let Some(letterhead) = params.letterhead {
+        // An empty value clears the link; the document engine validates that a
+        // non-empty one names an existing `Letterhead`.
+        body.set(
+            "letterhead".to_string(),
+            Value::string(letterhead.trim().to_string()),
+        );
+    }
+    if let Some(watermark) = params.watermark {
+        body.set(
+            "watermark".to_string(),
+            Value::string(watermark.trim().to_string()),
+        );
     }
     if let Some(parameters) = params.parameters {
         require_object(&parameters, "parameters")?;
