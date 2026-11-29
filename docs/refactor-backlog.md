@@ -26,7 +26,7 @@ actuales como red.
 
 | Archivo | Líneas | Qué contiene hoy | Extracción propuesta |
 |---|---:|---|---|
-| `src/pages/FormPage.tsx` | 1537 | Orquestación del formulario genérico, barra superior, guardado, skeleton y helpers de layout | `FormSkeleton`, los banners de error/aviso que hoy son `Show` inline (1122–1214) y los helpers de layout (`sectionGridClass`, `isDesktop`, `readTitleField`) a `components/form/`; la página queda como cableado de estado y efectos |
+| `src/pages/FormPage.tsx` | 1526 | Orquestación del formulario genérico, barra superior, guardado, skeleton y helpers de layout | `FormSkeleton`, los banners de error/aviso que hoy son `Show`/`Notice` inline y los helpers de layout (`sectionGridClass`, `isDesktop`, `readTitleField`) a `components/form/`; la página queda como cableado de estado y efectos |
 | `src/components/form/LayoutEditor.tsx` | 1451 | Editor de layout con historial, arrastre y edición de secciones/columnas | `layout-history.ts` (pila undo/redo y `HistoryOp`), `layout-drag.ts` (drop, indicadores) y el editor visual como componente de pintado |
 | `src/components/form/FormSidebar.tsx` | 982 | Panel lateral con cuatro secciones: asignar, adjuntos, etiquetas y compartir | Una carpeta `form/sidebar/` con un componente por sección y los helpers de fecha/iniciales en un módulo compartido |
 | `src/components/form/fields/special.tsx` | 905 | Diez controles especiales: color, geolocalización, firma, barcode, adjunto, galería, HTML, heading, botón y widget | Un archivo por control (`fields/color.tsx`, `fields/geolocation.tsx`, `fields/signature.tsx`, `fields/attach.tsx`, `fields/barcode.tsx`, `fields/static.tsx`); `special.tsx` queda como barrel |
@@ -42,14 +42,17 @@ actuales como red.
 | `src/components/dashboard/DashboardGrid.tsx` | 637 | Controlador del dashboard: snapshot, añadir/quitar widget, paleta, ajustes y guardar/restaurar layout | `dashboard/use-layout.ts` (snapshot, add/remove, `save`/`restoreLayout`); la vista y los paneles ya están extraídos (`DashboardBoard`, `WidgetPalette`, `WidgetSettings`, `BoardSettings`, `data.ts`), así que solo queda mover el estado |
 | `src/pages/ListPage.tsx` | 624 | Cableado de la lista: carga de metadatos y `list_open`, comandos, filtros y vista guardada; la UI ya está en `components/list/` | `list/use-list-view.ts` (carga, comandos y `persist_key`/`saved.filters`); `parseSavedView` ya vive en `lib/list-filters`, así que el cambio es mover estado, no pintado |
 | `src/pages/CalendarPage.tsx` | 623 | Calendario: carga de eventos, agrupación por día, ventana de la rejilla y diálogo de día | `calendar/use-calendar.ts` (carga, `byDay` y `gridWindow`) + `CalendarSkeleton`; `periodCells`/`periodWindow` ya son de `lib/` |
-| `src/components/form/PrintDialog.tsx` | 604 | Diálogo de impresión: preview, print y descarga | `print/preview.ts` (fetch y `PreviewKey`) + el diálogo con las acciones |
+| `src/components/collections/report/SavedReportsSection.tsx` | 618 | Sección de informes guardados: lista, selección, ejecución de List/Query/Script Report, exportación, alta y borrado, con el estado de filtros y resultados | `report/use-saved-reports.ts` (carga, selección, `run`/`export` y errores) y dejar la sección como cableado de presentación; los parsers ya viven en `lib/report-builder.ts` y `lib/query-report.ts` |
+| `src/app/top-bar.tsx` | 601 | Barra superior global: breadcrumb, buscador, notificaciones, cuenta, acciones de ruta y menú móvil | `app/top-bar-nav.ts` (crumbs, `backCrumb`/`parentCrumb` y estado de ruta) y mover `SwitcherMenu` a su componente; el archivo conserva el pintado de la barra |
 
 ## Notas
 
 - Quedan fuera de la tabla `src/styles/app.css` (1175) y
   `src/styles/components.css` (801): son catálogos de tokens y clases, sin
-  lógica, y el límite de líneas no aporta ahí. `src/app/top-bar.tsx` (601) acaba
-  de cruzar el umbral y entra en la siguiente medición.
+  lógica, y el límite de líneas no aporta ahí. `src/components/dashboard/WidgetHost.tsx`
+  (600) está justo en el umbral y entra en la siguiente medición;
+  `src/components/form/PrintDialog.tsx` (488) salió al reducirse el diálogo de
+  impresión.
 - El orden de la tabla es el de tamaño actual, no el de prioridad. La prioridad
   la decide el siguiente cambio funcional que toque cada archivo: extraer justo
   antes de modificarlo es más barato que extraer a ciegas.

@@ -1,5 +1,6 @@
-//! The Desk's email surface: send, reply to an inbound message, file it and
-//! mail a group.
+//! The email API: send, reply to an inbound message, file it and mail a group.
+//! The native Desk has no bespoke inbox or composer; the generic DocType
+//! list/form is the surface, and an app that wants richer UI calls these routes.
 //!
 //! The transport already exists (`ferris-email` builds the `email` queue, the
 //! worker drains it and the hub owns the accounts, the templates and the
@@ -48,8 +49,8 @@ use serde::Deserialize;
 use crate::background::EmailHub;
 use crate::router::AppState;
 
-/// Recipients one `/send` request may address. The UI composes one at a time;
-/// the cap is what keeps a paste from turning into a mailing.
+/// Recipients one `/send` request may address. The native API sends one at a
+/// time; the cap is what keeps a paste from turning into a mailing.
 const MAX_RECIPIENTS: usize = 20;
 /// Header values are bounded by RFC 5322; stay well below the hard limit.
 const MAX_HEADER_BYTES: usize = 900;
@@ -80,8 +81,8 @@ pub struct SendRequest {
     /// if the request did not provide one.
     pub template: Option<String>,
     pub template_context: Option<Value>,
-    /// Explicit opt-in: the body is HTML. The Desk's compose dialog sends
-    /// plain text; an API caller has to say so to get an HTML part.
+    /// Explicit opt-in: the body is HTML. The native surface sends plain text;
+    /// an API caller has to say so to get an HTML part.
     #[serde(default)]
     pub html: bool,
 }

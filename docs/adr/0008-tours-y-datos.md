@@ -2,7 +2,13 @@
 
 - Estado: aceptado
 - Fecha: 2026-11-28
-- Relacionado: ADR 0003, ADR 0007
+- Relacionado: ADR 0003, ADR 0007, ADR 0014
+
+> **Nota (ADR 0014).** El builder visual de Print, el Letterhead y la UI
+> propia de correo se retiraron después de esta ADR. Print queda en engine,
+> formatos y visor simple; Email en la API `/api/email/*` sobre los DocTypes;
+> Web Forms es HTML/JS/CSS crudo. Las referencias de esta ADR a esas
+> superficies son históricas.
 
 ## Contexto
 

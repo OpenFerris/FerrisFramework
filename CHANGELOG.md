@@ -12,15 +12,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Server Script y Script Report con Rhai**: nuevo crate `ferris-script`
   (sandbox sin imports, `eval`, red, ficheros ni runtime; presupuesto de
   operaciones, pila, tamaños y 2 s). `Server Script` ejecuta sus filas
-  `DocType Event` en los hooks Before/After Insert/Save/Submit/Cancel/Delete y
-  publica las filas `API` como `/api/method/script.<script_name>`; el catálogo
-  se recarga al guardar/borrar una fila. `GET /api/scripts/client/{doctype}`
-  entrega los `Client Script` enabled (solo lectura, el servidor no los
-  ejecuta). `Report` con `report_type = "Script Report"` ejecuta su Rhai y su
-  `query(sql)` pasa por `ReportEngine`, conservando la sentencia única de solo
-  lectura, el tope de filas, el deadline y el permiso `Report`; la definición
-  no publica ni SQL ni script. Los campos `script` de `Server Script` y
-  `Report` declaran `Rhai`.
+  `DocType Event` en los hooks Before/After Insert/Save/Submit/Cancel/Delete;
+  `Before Save`/`After Save` también rodean el alta, porque el motor emite
+  puntos de inserción distintos. Las filas `API` se publican como
+  `/api/method/script.<script_name>`; el catálogo se recarga al guardar/borrar
+  una fila. La sintaxis se valida al guardar el `Server Script` o el `Report`
+  (un error es `400`), y una fila inválida heredada se omite con aviso en vez
+  de tumbar el hook. `Report` con `report_type = "Script Report"` ejecuta su
+  Rhai y su `query(sql)` pasa por `ReportEngine`, conservando la sentencia
+  única de solo lectura, el tope de filas, el deadline y el permiso `Report`;
+  la definición no publica ni SQL ni script. Los campos `script` de
+  `Server Script` y `Report` declaran `Rhai`.
+- **Client Script cargado por el Desk**: `GET /api/scripts/client/{doctype}`
+  (autenticado) entrega los `name`/`script` enabled para el DocType. `FormPage`
+  los ejecuta una vez por apertura como módulo blob con `import()`, nunca con
+  `eval`/`new Function`, y expone la API mínima `ferris`: `doc`, `get_value`,
+  `set_value`, `refresh`, `call`, `notify` y `log`. Cada escritura pasa por los
+  comandos del core del formulario; un script que falla se registra y se salta
+  sin tumbar el documento. El servidor no ejecuta el JavaScript.
 - **Workspace pages**: `/workspace/:name` abre la página guardada de un
   `Workspace` con shortcuts, tarjetas de links, charts, number cards, quick
   lists y bloques de HTML saneado. Cada bloque lee su propio documento; si falta
@@ -32,40 +41,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Ajustes → Workspaces gestiona la lista y enlaza al formulario genérico; el
   rail añade la sección «More in <module>» con los workspaces hermanos. Sin dock
   v16 ni editor visual.
-- **Web Forms y portal público**: nuevo DocType hijo `Web Form Field`
-  (`fieldname`, `label`, `fieldtype`, `options`, `reqd`, `idx`) para seleccionar,
-  ordenar y etiquetar los campos publicados; los formularios sin filas siguen
-  derivando la meta del DocType destino. Se aplican los flags reales
-  `allow_multiple` (un envío por usuario/email), `allow_edit`, `show_list` y
-  `success_url` (solo ruta same-origin, redirección `303`; nunca open redirect).
-  El portal autenticado expone `GET` de envíos en
-  `/api/website/forms/{name}/submissions` y `GET/PUT/DELETE` en
-  `/api/website/forms/{name}/submissions/{doc}` (listar, leer, actualizar y
-  borrar solo lo propio, con `DocStore` y el usuario real), más
-  `GET /api/website/forms/{name}` para cualquier sesión y el preview admin con
-  `GET /api/website/routes` para administradores (colisiones `Web Page`/`Web
-  Form`). El sitio público inyecta `Website Settings` (`title_prefix`,
-  `head_html` saneado por allowlist, `footer_html`, `favicon`, `meta_image`,
-  `google_analytics_id`) y publica `GET /robots.txt` y `GET /sitemap.xml`.
-  `head_html` pasa por una allowlist de `<meta>`/`<link>` (sin scripts ni
-  `http-equiv`) y el id de analítica se emite como `meta` validada: la CSP no se
-  relaja, así que el colector de terceros no se inyecta. Se cierra el bypass
-  anónimo: escribir como invitado exige `allow_guest` explícito (o una fila
-  anterior sobre los DocTypes públicos `Lead`/`Contact`), y el rate limit suma
-  una cubeta por sesión/email a la de IP. Los adjuntos se declaran no
-  soportados en formularios públicos en lugar de renderizarse como texto. En el
-  Desk, `/desk/portal/:form` lista los envíos propios, abre el documento en el
-  formulario genérico y borra con confirmación, respetando
-  `show_list`/`allow_edit`; el menú añade `View on site` para `Web Page`/`Web
-  Form` publicados y el preview para el borrador.
-- **Email en el Desk**: `POST /api/email/send`, `/api/email/inbox/{name}/reply`,
-  `/api/email/inbox/{name}/status` y `/api/email/groups/{name}/send` envían,
-  responden, archivan y escriben a un grupo con CSRF, rol `System Manager`,
-  remitente de la cuenta configurada y límite por usuario. El formulario de
-  `Inbound Email` ofrece Reply con los headers del hilo y el estado `Replied`;
-  las filas de `Email Template` se cargan en el motor de plantillas al arrancar.
-  La UI de redacción/inbox, los adjuntos, el unsubscribe público y las carpetas
-  IMAP siguen fuera de esta ola.
+- **Portal raw con `Web Page` y `Web Form`**: ambos DocTypes guardan `html`,
+  `javascript` y `css`; una ruta publicada sirve ese HTML como documento propio,
+  con el CSS en `<head>`, el JS en `<body>` y el nonce CSP en **todos** los
+  `<script>`. No hay `Web Form Field`, constructor de campos ni render desde
+  metadata: el editor es el formulario genérico del DocType. El `POST` de la
+  ruta de un `Web Form` acepta JSON o form-urlencoded, crea **un** documento en
+  `doc_type`, rechaza columnas del motor (`owner`, `name`, `docstatus`, …) y
+  responde `{ "ok": true, "name": … }`; un invitado solo escribe si
+  `allow_guest` está activo, la fila no exige login y el destino es
+  `Lead`/`Contact`. El sitio mantiene `robots.txt`/`sitemap.xml`, y sus scripts
+  usan `/api/resource` con la sesión. El portal autenticado, los endpoints
+  `/api/website/*` y la página `/desk/portal/:form` se retiran. Faltan adjuntos,
+  formularios multi-paso y un editor visual de HTML.
+- **API de email mínima**: `POST /api/email/send`,
+  `/api/email/inbox/{name}/reply`, `/api/email/inbox/{name}/status` y
+  `/api/email/groups/{name}/send` envían, responden, archivan y escriben a un
+  grupo con CSRF, rol `System Manager`, remitente de la cuenta configurada y
+  límite por usuario. La UI es el listado/formulario genérico de los DocTypes
+  (`Inbound Email`, `Email Template`, …): no hay `ReplyDialog`, composer, inbox
+  propio ni alias `/desk/email/inbox`. Las filas de `Email Template` se cargan
+  en el motor de plantillas al arrancar. Siguen fuera los adjuntos salientes y
+  entrantes, el unsubscribe público firmado, las carpetas IMAP y un
+  composer/bandeja dedicados.
 - **System Console de solo lectura**: `GET /api/console/methods` publica los
   handlers Rust registrados y `POST /api/console/query` ejecuta una sentencia
   `SELECT`/`WITH` por el runner de `ferris-report`. Solo `System Manager` o
@@ -110,20 +108,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   global, campos de layout/rol y borrado seguro (`DELETE` con comprobaciones).
 - **Rendimiento de entrega**: Brotli/gzip en el router y `Cache-Control`
   inmutable para los assets con hash; `index.html` sigue `no-cache`.
-- **Print Center**: el formulario elige Print Format guardado o el builtin,
-  salida PDF/HTML, tamaño y orientación, previsualiza contra el servidor y
-  descarga/imprime el render real desde `/api/print/*`.
-- **Membretes y estilos de impresión**: nuevo DocType `Letterhead` (cabecera,
-  pie, logo, `default`, `enabled`) en el workspace Printing, `letterhead` en
-  `Print Format` y `Print Settings`, y `watermark` por defecto en la fila. El
-  render pinta cabecera/pie como texto escapado y el logo como ruta validada
-  dentro de la raíz de plantillas, y expone `letterhead` al contexto MiniJinja;
-  `GET /api/print/letterheads` lista los habilitados y
-  `GET /api/print/presets` publica las plantillas integradas como presets
-  seleccionables (el builder copia su fuente, no hay un segundo render). El
-  diálogo de impresión envía `watermark` y `letterhead` y el constructor edita
-  ambos. `PrintSettings` deja de ser `Copy` al ganar el campo `letterhead`; usar
-  `clone()`.
+- **Print Center mínimo**: el formulario elige Print Format guardado o el
+  builtin, salida PDF/HTML, previsualiza contra `POST /api/print/preview/{doctype}`
+  y descarga/imprime el render real de `POST /api/print/{doctype}/{name}`. La
+  geometría (papel, márgenes, orientación y escala) se edita en el `Print
+  Format` genérico; el diálogo no la duplica.
 - **Sidebar personalizable**: cada usuario reordena, oculta y restaura las
   entradas de su workspace desde el menú de workspaces. La preferencia vive en
   `User.sidebar_preferences` y viaja por `GET/PUT /api/auth/preferences`;
@@ -132,25 +121,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Report Builder (List Report)**: panel de informes guardados en la ruta de
   informe con columnas, filtros, orden y límite; la definición versionada vive
   en `Report.query`, se ejecuta por el endpoint de lista y exporta CSV.
-  Script se muestra como no ejecutable en este Desk.
+  Script Report se ejecuta por su propio camino Rhai; Custom Report se lista y
+  se declara no ejecutable.
 - **Query Report en el Desk**: `GET /api/report` y `GET /api/report/{name}`
   publican la definición de un `Report` sin su SQL, incluidos los filtros
   `:placeholder` que declara; el panel pinta un control por filtro (tipo y
   opciones tomados del DocType) y ejecuta por `POST /api/report/{name}/run`,
   con export CSV por `/api/report/{name}/export`. El motor de `ferris-report`
   sigue siendo el único que valida (solo lectura, permisos, tope de filas y
-  deadline). Script Report y Custom Report siguen declarados como no
-  ejecutables.
+  deadline). Script Report tiene su propio runner Rhai; Custom Report sigue
+  declarado como no ejecutable.
 - **Importación con mapping visual**: cada columna del CSV se asigna a un campo
   del DocType (o se ignora), con mapping inicial por fieldname/etiqueta y vista
   previa del resultado antes de importar.
 - **Matriz de paridad**: `docs/frappe-parity.md` declara lo implementado, lo
-  parcial y el gap restante frente a Frappe, enlaza las ADR 0011/0012 y está
-  enlazada desde el README.
-- **Print Format Builder**: el formulario de `Print Format` abre un editor con
-  plantilla, motor, datos de ejemplo, parámetros y geometría; previsualiza el
-  borrador o el formato guardado con el renderer del servidor y guarda por el
-  mismo endpoint de recursos.
+  parcial y el gap restante frente a Frappe, enlaza las ADR 0011/0012/0013/0014
+  y está enlazada desde el README.
 - **Preferencias completas en User**: tema, sidebar, layout móvil, vistas
   guardadas, estado del árbol e historial/búsquedas del palette son campos de
   `User` (`theme`, `sidebar_preferences`, `mobile_preferences`,
@@ -201,28 +187,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Cambiado
 
-- **Web Pages y Web Forms crudos**: `Web Page` y `Web Form` ganan `html`,
-  `javascript` y `css`; si hay `html` se sirve el documento tal cual (CSS en
-  `<head>`, JS en `<body>`, nonce CSP en todos los `<script>`) y solo el
-  `main_section` legacy de `Web Page` conserva el render con chrome. `Web Form`
-  deja de generar campos: se elimina `Web Form Field`, `web_form_fields`,
-  `allow_multiple`/`allow_edit`/`show_list`, el portal autenticado, el preview y
-  los endpoints `/api/website/*`. Su `POST` acepta JSON o form-urlencoded, crea
-  un documento en `doc_type`, rechaza columnas del motor y responde
-  `{ "ok": true, "name": … }`; invitados solo con `allow_guest` y destino
-  `Lead`/`Contact`. El JS del sitio usa `/api/resource` con la sesión.
 - **`ferris-print` mínimo**: el crate queda en el motor (Jinja/Typst →
   PDF/SVG/PNG/HTML) y tres endpoints: `GET /api/print/formats/{doctype}`,
   `POST /api/print/preview/{doctype}` y `POST /api/print/{doctype}/{name}`. Se
   retiran el DocType `Letterhead` y su enlace en el workspace Printing, los
   campos `letterhead`/`watermark` de `Print Format` y `Print Settings`, los
   endpoints `/api/print/letterheads` y `/api/print/presets`, los
-  `PRESETS`/`TemplatePreset` y el render de cabecera, pie, logo y marca de agua.
+  `PRESETS`/`TemplatePreset`, el render de cabecera, pie, logo y marca de agua,
+  y el constructor visual del Desk (`PrintFormatBuilder*`) con sus selectores.
   `Print Format` conserva engine, plantilla, parámetros, datos de ejemplo,
-  papel, márgenes, orientación y escala; `Print Settings` solo papel,
-  orientación y escala. Sin migración destructiva: las columnas existentes
-  dejan de leerse. El constructor visual y sus selectores del Desk se retiran
-  en otra tanda.
+  papel, márgenes, orientación y escala; se edita con el formulario genérico.
+  `Print Settings` solo papel, orientación y escala. Sin migración destructiva:
+  las columnas existentes dejan de leerse.
 - **Cookie de sesión**: `__Host-ferris_session` con `Secure` cuando hay TLS
   configurado **o** `[server] external_url` es `https://`; en caso contrario,
   `ferris_session` sin `Secure` (solo desarrollo). El borrado usa el mismo

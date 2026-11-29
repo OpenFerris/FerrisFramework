@@ -1,6 +1,6 @@
 # FerrisFramework
 
-Fachada pública de Ferris: **15 crates** con el Desk, el núcleo puro del Desk,
+Fachada pública de Ferris: **17 crates** con el Desk, el núcleo puro del Desk,
 el CMS público, las verticales
 opcionales, el host WASM, el servidor y la CLI.
 
@@ -32,6 +32,8 @@ docker compose run --rm ferris cargo test --workspace -j 2 -- --test-threads=1
 - Política de versiones: [`VERSIONING.md`](VERSIONING.md)
 - Paridad con Frappe y gap declarado: [`docs/frappe-parity.md`](docs/frappe-parity.md)
 - Decisiones de arquitectura: [`docs/adr/`](docs/adr/)
+- Scripts Rhai y Client Script: [`ADR 0013`](docs/adr/0013-scripts-rhai.md)
+- Superficies nativas mínimas (portal, print, email): [`ADR 0014`](docs/adr/0014-superficies-nativas-minimas.md)
 
 ## Ramas
 

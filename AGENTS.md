@@ -85,7 +85,7 @@ what you did not verify. Keep it small but lossless.
 
 ## 2. What this repository is
 
-FerrisFramework is the product layer. It contains 16 crates and **depends on
+FerrisFramework is the product layer. It contains 17 crates and **depends on
 FerrisCore by relative path**.
 
 | Crate | Responsibility |
@@ -93,6 +93,7 @@ FerrisCore by relative path**.
 | `ferris-web` | **Reference** Leptos Desk (routes, state, `DocStore`, CSS). Retired from serving by ADR 0003; it stays in the tree until the Solid parity is signed off and receives no new UI. |
 | `ferris-desk-core` | Pure Desk state machine: metadata rules, form/list reducers and effects. No UI, no I/O, no runtime (ADR 0002). |
 | `ferris-desk-ports` | Infrastructure traits the Desk adapters implement: HTTP, local store, realtime, clock, messages. |
+| `ferris-desk-wasm` | wasm-bindgen facade for the Desk core, one artifact per form/list feature. |
 | `ferris-website` | CMS/public-site surface: `Website` DocTypes, its workspace, Markdown and page rendering. No Leptos, so the server serves the public site without the Desk UI. |
 | `ferris-realtime` | WebSocket/events. |
 | `ferris-jobs` | Redis-backed queue and worker. |
@@ -277,6 +278,16 @@ the API routes inside the shared layers.
   or a second SQL runner beside it.
 - `ferris-api/tests/architecture.rs` fails if the API manifest regains a direct
   vertical dependency.
+- **Native surfaces are deliberately minimal.** `Web Page`/`Web Form` are raw
+  `html`/`javascript`/`css` with one submission endpoint; Print is the engine
+  plus `GET /api/print/formats/{doctype}`, `POST /api/print/preview/{doctype}`
+  and `POST /api/print/{doctype}/{name}` with a simple dialog; Email is the
+  `/api/email/*` API over the DocTypes with no inbox or composer of its own. Do
+  not add a visual portal/print/email builder to a native feature: a builder is
+  an app that reads and writes the same DocTypes and endpoints.
+- **A WASM app extends by published methods.** To replace a host capability it
+  declares `descriptor.method.overrides` and resolves the chain with
+  `data::call-method`; it does not duplicate or patch the native surfaces.
 
 ---
 
@@ -371,6 +382,14 @@ Rules for the product UI (`ferris-desk-web`), on **SolidJS 2** (`solid-js`
   control as enforcement.
 - **Unmigrated views are declared**, never filled with fake data or a silent
   404.
+- **Native surfaces have no bespoke UI.** The portal is raw
+  `html`/`javascript`/`css` (the generic DocType form is the editor), Print has
+  no builder (only the simple format/preview/print dialog), and Email has no
+  inbox/composer/Reply UI (the generic DocType list/form is the surface).
+  `Client Script` is the one loader: `/api/scripts/client/{doctype}` imported
+  as a blob module, never `eval` or `new Function`. A new feature that needs a
+  visual constructor extends through a WASM app's published methods, not
+  through a second native surface.
 
 The Leptos rules below apply only to the reference `ferris-web` and to
 `ferris-web-ui` / `ferris-web-shared` in Core; do not extend them.

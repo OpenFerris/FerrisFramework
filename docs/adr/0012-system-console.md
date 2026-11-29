@@ -2,7 +2,12 @@
 
 - Estado: aceptado
 - Fecha: 2026-11-29
-- Relacionado: ADR 0002, ADR 0009, ADR 0011
+- Relacionado: ADR 0002, ADR 0009, ADR 0011, ADR 0013
+
+> **Nota (ADR 0013).** Client/Server Script ya se ejecutan (JS en el navegador,
+> Rhai en servidor) y Script Report está implementado. La frase de esta ADR
+> sobre que «no se ejecutan» describe el estado anterior; la System Console
+> sigue siendo SQL de solo lectura y no evalúa scripts.
 
 ## Contexto
 
