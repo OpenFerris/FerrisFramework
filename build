@@ -21,6 +21,20 @@ PROFILE="${PROFILE:-debug}"
 CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target}"
 desk="ferris-desk-web"
 
+# El script usa el toolchain de la imagen de desarrollo, no el del host. Fallar
+# aquí evita compilar el wasm y morir después en el paso de Bun.
+missing=""
+command -v cargo >/dev/null 2>&1 || missing="cargo"
+command -v bun >/dev/null 2>&1 || missing="${missing:+$missing, }bun"
+command -v wasm-bindgen >/dev/null 2>&1 || missing="${missing:+$missing, }wasm-bindgen"
+if [ -n "$missing" ]; then
+    echo "Error: falta el toolchain del proyecto ($missing)." >&2
+    echo "Ejecuta el script dentro del contenedor de desarrollo:" >&2
+    echo "  docker compose run --rm ferris sh ./build" >&2
+    echo "Si la imagen es antigua, reconstruyela antes: docker compose build" >&2
+    exit 1
+fi
+
 PROFILE_ARGS=""
 if [ "$PROFILE" = "release" ]; then
     PROFILE_ARGS="--release"
