@@ -2,7 +2,7 @@
 #
 # Ferris development environment.
 #
-# The image is the contract: Rust, Node, the WebAssembly targets and the
+# The image is the contract: Rust, Bun, the WebAssembly targets and the
 # component tooling are installed here, so a checkout builds the same way on
 # Linux, macOS or Windows (with Docker) without touching the host toolchain.
 #
@@ -17,7 +17,7 @@
 # intent, the digest is what makes two builds a year apart produce the same
 # image. The digests are the OCI image index of each tag, so amd64 and arm64
 # both resolve. Bump the tag and the digest together.
-FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS node
+FROM docker.io/oven/bun:1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643 AS bun
 
 FROM rust:1.98.1-bookworm@sha256:93ce27a88655056a51dbdd8f5f2d7ddc071c7b0070fb288a37b5a285fc83971e
 
@@ -46,12 +46,10 @@ RUN apt-get update \
         sqlite3 \
     && rm -rf /var/lib/apt/lists/*
 
-# Node 24 is copied from the official image instead of Debian's older package:
-# the Desk, the documentation site and cargo-leptos expect a current Node.
-COPY --from=node /usr/local/bin/node /usr/local/bin/node
-COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
-RUN ln -sf ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
-    && ln -sf ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
+# Bun is the one JavaScript runtime and package manager: it builds and tests
+# the Desk, runs the audit scripts and provides `bunx` for the Tailwind CLI.
+COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
+RUN ln -sf /usr/local/bin/bun /usr/local/bin/bunx
 
 # The two targets the repository uses: the Desk's browser bundle and the app
 # component target. rust-toolchain.toml pins the same versions for editors.

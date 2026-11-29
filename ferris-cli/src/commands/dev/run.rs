@@ -60,7 +60,7 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
     build_app_wasm(&project_dir, &package_name, !verbose)?;
 
     // 3b. The Desk is the Solid SPA: make sure its bundle exists (build it with
-    // npm on the first run). The server serves it at `/`, so the URL printed
+    // Bun on the first run). The server serves it at `/`, so the URL printed
     // below is the Desk itself.
     ensure_desk_bundle()?;
 

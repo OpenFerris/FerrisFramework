@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 /**
  * Catalogue coverage for the Solid Desk.
  *
@@ -15,7 +15,7 @@
  * It is static on purpose: keys built at runtime (a document field's label, a
  * server `MessageKey`) are not chrome and never come from this catalogue.
  *
- * Usage: node scripts/i18n-audit.mjs
+ * Usage: bun scripts/i18n-audit.mjs
  * Exit code 0 when both catalogues cover every literal key, 1 otherwise.
  */
 

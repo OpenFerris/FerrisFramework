@@ -20,7 +20,7 @@ FerrisFramework builds inside the **pinned image** defined by this repository.
 | Workspace | this repository at `/workspace`; **FerrisCore at `/FerrisCore`** |
 | Toolchain | `rust-toolchain.toml` pins **1.98.1** |
 | Targets | `wasm32-unknown-unknown`, `wasm32-wasip2` |
-| Also inside | Node 24, `wasm-bindgen-cli` 0.2.130, `cargo-leptos`, `wasm-tools` |
+| Also inside | Bun 1.4.5, `wasm-bindgen-cli` 0.2.130, `cargo-leptos`, `wasm-tools` |
 | User | non-root `ferris`; `USER_ID`/`GROUP_ID` are build args (default 1000) |
 
 ### Canonical way to run a command
@@ -42,17 +42,17 @@ directly; the workspace and toolchain are the same.
 ### Session sanity check (run first)
 
 ```bash
-docker compose run --rm ferris sh -lc 'rustc -V && cargo -V && node -v && rustup target list --installed'
+docker compose run --rm ferris sh -lc 'rustc -V && cargo -V && bun --version && rustup target list --installed'
 ```
 
-Must print `1.98.1` for both `rustc` and `cargo`, a Node 24 version and both
+Must print `1.98.1` for both `rustc` and `cargo`, a Bun 1.4.5 version and both
 WASM targets. If the image is stale, rebuild it (`docker compose build --no-cache`);
 do not install a second toolchain on the host.
 
 ### Forbidden
 
 - **Never** run `cargo`, `rustc`, `rustup`, `cargo-leptos`, `trunk`,
-  `wasm-bindgen`, `node`, `npm`, `npx`, `tailwindcss` or `ferris` on the host.
+  `wasm-bindgen`, `bun`, `bunx`, `tailwindcss` or `ferris` on the host.
 - **Never** run them in another checkout or container with a different toolchain.
 - **Never** hand-edit `target/` or copy build artifacts between host and
   container.
@@ -118,7 +118,7 @@ The product Desk is `ferris-desk-web/` (SolidJS 2 + Vite, CSR) over
 **not** server-render it: the `web` role serves the built bundle and one
 `index.html`, and the browser resolves the route and calls `/api`.
 
-- Build: `cd ferris-desk-web && npm ci && npm run build` (or `sh ./build`, which
+- Build: `cd ferris-desk-web && bun install --frozen-lockfile && bun run build` (or `sh ./build`, which
   builds the wasm handles, the SPA and the `ferris` binary). Output: `dist/`
   with `index.html`, hashed `assets/` and `pkg/*.wasm`.
 - Serve: the bundle is resolved from `FERRIS_DESK_DIR`, then `./desk`, then the
@@ -416,7 +416,7 @@ The Leptos rules below apply only to the reference `ferris-web` and to
   already switches.
 - **CSS pipeline**: source `ferris-web/style/tailwind.css`, output
   `ferris-web/style/desk.css`,
-  `cd ferris-web && node_modules/.bin/tailwindcss -i style/tailwind.css -o style/desk.css --minify`.
+  `cd ferris-web && bun x tailwindcss -i style/tailwind.css -o style/desk.css --minify`.
   Commit the regenerated `desk.css`. `@source "../../ferris-web-ui/src";` must
   stay in `tailwind.css`.
 - **Metadata-driven, never hardcoded**: views read `DynMeta`/`DynField` from the
@@ -442,9 +442,9 @@ All commands run inside the dev container via `dx '…'`.
 | Typecheck | `cargo check --all-targets` | always |
 | Heavy crates | `cargo check-cli` | if you touched `ferris-cli`, `ferris-server` or `ferris-wasm` |
 | Feature matrix | `cargo check -p ferris-cli --no-default-features --features api` and `--features full` | if you touched `features.rs` or a `[features]` table |
-| Desk SPA | `cd ferris-desk-web && npm run typecheck && npm test && npm run build` | if you touched the product UI |
-| Desk parity | `node ferris-desk-web/scripts/parity-audit.mjs` | if classes, tokens, routes or the reference catalogue changed |
-| Desk i18n | `node ferris-desk-web/scripts/i18n-audit.mjs` | always when a UI string or a Core catalogue changed |
+| Desk SPA | `cd ferris-desk-web && bun run typecheck && bun run test && bun run build` | if you touched the product UI |
+| Desk parity | `bun ferris-desk-web/scripts/parity-audit.mjs` | if classes, tokens, routes or the reference catalogue changed |
+| Desk i18n | `bun ferris-desk-web/scripts/i18n-audit.mjs` | always when a UI string or a Core catalogue changed |
 | Hydrate (reference) | `cargo check -p ferris-web --features hydrate --target wasm32-unknown-unknown` | only if you touched the reference Leptos Desk |
 | SSR (reference) | `cargo check -p ferris-web --features ssr` / `--bin ferris-web-ssr --features ssr,wasm-runtime` | only if you touched the reference Leptos Desk |
 | Tests | `cargo test --workspace -j 2 -- --test-threads=1` (add `--lib` for a fast loop) | always |
@@ -452,7 +452,7 @@ All commands run inside the dev container via `dx '…'`.
 | Module contract | `cargo test -p ferris-api --test architecture` (Core) and `cargo test -p ferris-server --lib router::tests::modules` | if you touched the module seam |
 | Vertical HTTP | `cargo test -p ferris-print --features http` and `-p ferris-report --features http` | if you touched a vertical adapter |
 | Script engine | `cargo test -p ferris-script` | if you touched `ferris-script` |
-| Style (reference) | `cd ferris-web && node_modules/.bin/tailwindcss -i style/tailwind.css -o style/desk.css --minify` | if the reference Leptos CSS changed |
+| Style (reference) | `cd ferris-web && bun x tailwindcss -i style/tailwind.css -o style/desk.css --minify` | if the reference Leptos CSS changed |
 | Diff review | `git diff` | always |
 
 Notes:
@@ -484,6 +484,8 @@ Notes:
 - Commit subjects: `feat(scope): …`, `fix(scope): …`, `refactor(…): …`,
   `docs(…): …`, `wip: …`. The body states what changed and why.
 - `Cargo.lock` is **tracked** and updated by `cargo`, never by hand.
+- `bun.lock` (in `ferris-desk-web` and `ferris-web`) is **tracked** and
+  updated by `bun install`, never by hand; `package-lock.json` is gone.
 - Never commit `target/`, `ferris-web/pkg/`, `node_modules/`, `plugins/`,
   `ferris-files/tus_uploads/` or `test.db`.
 - `vendor/serde`, `vendor/serde_core` are `[patch.crates-io]` overrides: keep
@@ -561,7 +563,7 @@ result, and anything left unverified or knowingly skipped.
       changed; `wit_version` green when the version moved.
 - [ ] Front end: reused global components; `Button`/`variants!`; only semantic
       tokens; `desk.css` rebuilt; no hardcoded doctypes; data via `DocStore`.
-- [ ] Desk i18n: `node ferris-desk-web/scripts/i18n-audit.mjs` clean (en/es key
+- [ ] Desk i18n: `bun ferris-desk-web/scripts/i18n-audit.mjs` clean (en/es key
       parity and every literal key present).
 - [ ] No new `unwrap`/`expect`/panic on request paths; errors go through the
       `ferris-core` taxonomy.

@@ -1,11 +1,11 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 // Copies the pinned third-party browser libraries from `node_modules` into
 // `static/vendor/`, which is what the Desk ships and the server embeds into
-// the binary (`ferris-web/src/vendor_assets.rs`). Run as `npm run vendor`
+// the binary (`ferris-web/src/vendor_assets.rs`). Run as `bun run vendor`
 // after changing the pinned versions in `package.json`.
 //
 // Only the minified runtime files are copied (plus the leaflet image assets
-// their CSS/JS reference with relative `images/…` paths) — not the npm
+// their CSS/JS reference with relative `images/…` paths) — not the published
 // packages' tests, TypeScript sources or source maps. The layout is flattened
 // (no `dist/` level) so the output does not trip the repo's `dist/` gitignore
 // rule; keep `images/` next to each CSS, whose `url(images/…)` is relative.
@@ -59,7 +59,7 @@ function copyDir(from, to) {
 for (const [pkg, { files }] of Object.entries(FILES)) {
 	const pkgRoot = join(nm, pkg);
 	if (!existsSync(pkgRoot)) {
-		console.error(`missing node_modules/${pkg} — run \`npm ci\` first`);
+		console.error(`missing node_modules/${pkg} — run \`bun install --frozen-lockfile\` first`);
 		process.exit(1);
 	}
 	const destRoot = join(out, pkg);

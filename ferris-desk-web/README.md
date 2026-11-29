@@ -22,7 +22,7 @@ ferris-desk-web/
 
 ## Requirements
 
-- Node 24 / npm 11.
+- Bun 1.4.5 (`bun --version`).
 - The wasm artifacts are **not required to typecheck or build**. Without them the
   pages render the exact cargo/wasm-bindgen commands needed.
 - A running Ferris server for real data (`/api/*`), same origin in production.
@@ -55,21 +55,21 @@ runtime crash.
 ## Run it
 
 ```bash
-npm install
-npm run dev        # http://localhost:5173
-npm run typecheck
-npm run build
-npm test
+bun install --frozen-lockfile
+bun run dev        # http://localhost:5173
+bun run typecheck
+bun run build
+bun run test
 ```
 
 The dev server proxies `/api` to `FERRIS_API` (`http://127.0.0.1:8000` by
 default). Start the backend separately (for example `ferris serve`).
 
-`npm test` covers both layers: the pure `lib/` suites run in Node, and the
+`bun run test` (Vitest) covers both layers: the pure `lib/` suites run in Bun, and the
 component suites (`.test.tsx`) run in jsdom, opted in per file with a
-`// @vitest-environment jsdom` docblock. `npm run test:components` narrows the
+`// @vitest-environment jsdom` docblock. `bun run test:components` narrows the
 run to `src/components` and `src/pages`. The Chromium check
-(`scripts/e2e-cdp.mjs`) is deliberately outside `npm test`: it needs a running
+(`scripts/e2e-cdp.mjs`) is deliberately outside `bun run test`: it needs a running
 `ferris serve`, this dev server and a browser on the host.
 
 To build the whole product — the wasm handles above, this bundle and the
@@ -136,7 +136,7 @@ needs. See ADR 0005.
 
 ## Visual parity audit
 
-`node scripts/parity-audit.mjs` measures the claim instead of asserting it:
+`bun scripts/parity-audit.mjs` measures the claim instead of asserting it:
 
 - `components.css` is compared declaration by declaration against
   `ferris-web/style/components.css` (comments ignored);
@@ -151,7 +151,7 @@ It exits non-zero on any failure, so CI can gate structural drift. Since ADR
 catalogue, tokens, class usage and routes are the invariant, while Vega owns
 the colours, radii and type.
 
-`node scripts/i18n-audit.mjs` covers the other half: it reads the FerrisCore
+`bun scripts/i18n-audit.mjs` covers the other half: it reads the FerrisCore
 catalogues, asserts that `en` and `es` carry the same key set, and fails when a
 literal key used by `t`/`st`/`tOr` is missing from either. Together with the
 parity audit it keeps the two UIs visually and textually in step.
@@ -264,10 +264,10 @@ deletes the document. It needs Chromium on the host and a bench:
 ferris init /tmp/bench && cd /tmp/bench
 ferris site new demo --db-type sqlite --admin-email admin@demo.local --admin-password '…'
 ferris site migrate demo && ferris serve --site demo --port 8000 --all
-cd /workspace/ferris-desk-web && FERRIS_API=http://127.0.0.1:8000 npm run dev -- --host 0.0.0.0
+cd /workspace/ferris-desk-web && FERRIS_API=http://127.0.0.1:8000 bun run dev -- --host 0.0.0.0
 
 # on the host
-node ferris-desk-web/scripts/e2e-cdp.mjs \
+bun ferris-desk-web/scripts/e2e-cdp.mjs \
   --solid http://127.0.0.1:5173 --leptos http://127.0.0.1:8000 \
   --user admin@demo.local --password '…' --module Users --doctype Role
 ```

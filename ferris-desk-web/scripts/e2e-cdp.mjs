@@ -1,13 +1,13 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 /**
  * Chromium end-to-end check for the Solid Desk against a real Ferris server.
  *
  * This is the visual/functional counterpart of `parity-audit.mjs`. It needs:
  *   - a site served by `ferris serve` (SQLite is enough) and a known admin;
- *   - the Vite dev server (`npm run dev`) proxying `/api` to it;
+ *   - the Vite dev server (`bun run dev`) proxying `/api` to it;
  *   - Chromium on the host (the browser is not in the dev image).
  *
- *   node scripts/e2e-cdp.mjs --solid http://127.0.0.1:5173 \
+ *   bun scripts/e2e-cdp.mjs --solid http://127.0.0.1:5173 \
  *     --reference http://127.0.0.1:8000   # or `none` --user admin@demo.local \
  *     --password '…' --module Users --doctype Role --edit description
  *
@@ -21,7 +21,7 @@
  * End-to-end harness: real Chromium (CDP), real Ferris server, the Solid app
  * and the Leptos Desk side by side.
  *
- *   node cdp.mjs --solid http://127.0.0.1:5173 --reference http://127.0.0.1:8000   # or `none` \
+ *   bun cdp.mjs --solid http://127.0.0.1:5173 --reference http://127.0.0.1:8000   # or `none` \
  *     --user admin@demo.local --password '…' --module Users --doctype Role \
  *     --edit description --out /tmp/opencode/e2e
  */

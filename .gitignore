@@ -51,8 +51,10 @@ test.db
 # Local test app (independent git repo, excluded from the workspace)
 test/
 
-# Node.js (for frontend)
+# JavaScript (for the frontend)
 node_modules/
+.bun/
+bun.lockb
 npm-debug.log
 yarn-error.log
 

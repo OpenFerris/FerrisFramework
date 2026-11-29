@@ -17,7 +17,7 @@
   "workspaceFolder": "/workspace",
   "workspaceMount": "source=${localWorkspaceFolder},target=/workspace,type=bind,consistency=cached",
   "remoteUser": "ferris",
-  "postCreateCommand": "cargo --version && rustc --version && node --version && ( [ \"$(stat -c %u /workspace)\" = \"$(id -u)\" ] || echo \"WARNING: /workspace is owned by UID $(stat -c %u /workspace) but the remote user is UID $(id -u); writes to target/ will fail. Rebuild with --build-arg USER_ID=$(stat -c %u /workspace) --build-arg GROUP_ID=$(stat -c %g /workspace), or export USER_ID/GROUP_ID first.\" )",
+  "postCreateCommand": "cargo --version && rustc --version && bun --version && ( [ \"$(stat -c %u /workspace)\" = \"$(id -u)\" ] || echo \"WARNING: /workspace is owned by UID $(stat -c %u /workspace) but the remote user is UID $(id -u); writes to target/ will fail. Rebuild with --build-arg USER_ID=$(stat -c %u /workspace) --build-arg GROUP_ID=$(stat -c %g /workspace), or export USER_ID/GROUP_ID first.\" )",
   "customizations": {
     "vscode": {
       "extensions": [

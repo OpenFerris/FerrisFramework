@@ -3,8 +3,8 @@
 //! The Desk is a static Vite build (`ferris-desk-web/dist`). In development the
 //! binary built from this checkout finds that directory through the same
 //! compile-time fallback the server uses, so the only work here is to make sure
-//! it exists: build it once with npm when it is missing. A frontend developer
-//! who wants hot reload runs `npm run dev` in `ferris-desk-web` (Vite proxies
+//! it exists: build it once with Bun when it is missing. A frontend developer
+//! who wants hot reload runs `bun run dev` in `ferris-desk-web` (Vite proxies
 //! `/api` to this server, `FERRIS_API` overrides the target) and opens its URL;
 //! this command stays a single server process.
 
@@ -17,7 +17,7 @@ use tracing::{info, warn};
 /// reads at boot).
 const DESK_DIR_ENV: &str = "FERRIS_DESK_DIR";
 
-/// Resolve the bundle, building it with npm when this checkout has no `dist`.
+/// Resolve the bundle, building it with Bun when this checkout has no `dist`.
 ///
 /// A production deployment does not run this (only `ferris dev` does): it ships
 /// `desk/index.html` beside the binary or sets `FERRIS_DESK_DIR`.
@@ -29,7 +29,7 @@ pub(super) fn ensure_desk_bundle() -> Result<PathBuf> {
         }
         bail!(
             "{} points at {}, which has no index.html; build the Desk \
-             (`npm ci && npm run build` in ferris-desk-web) or unset it",
+             (`bun install --frozen-lockfile && bun run build` in ferris-desk-web) or unset it",
             DESK_DIR_ENV,
             dir.display()
         );
@@ -50,7 +50,7 @@ pub(super) fn ensure_desk_bundle() -> Result<PathBuf> {
         );
     };
     build_desk_wasm(&web);
-    build_with_npm(&web)?;
+    build_with_bun(&web)?;
     let dist = web.join("dist");
     if !dist.join("index.html").is_file() {
         bail!(
@@ -90,34 +90,34 @@ fn framework_desk() -> PathBuf {
     )
 }
 
-/// `npm ci` once, then `npm run build`.
-fn build_with_npm(web: &Path) -> Result<()> {
-    if Command::new("npm").arg("--version").output().is_err() {
+/// `bun install --frozen-lockfile` once, then `bun run build`.
+fn build_with_bun(web: &Path) -> Result<()> {
+    if Command::new("bun").arg("--version").output().is_err() {
         bail!(
-            "the Desk bundle is missing and npm is not installed; build \
+            "the Desk bundle is missing and Bun is not installed; build \
              {}/dist elsewhere or set FERRIS_DESK_DIR",
             web.display()
         );
     }
     if !web.join("node_modules").is_dir() {
-        info!(dir = %web.display(), "installing the Desk dependencies (npm ci)");
-        let status = Command::new("npm")
-            .args(["ci", "--no-audit", "--no-fund"])
+        info!(dir = %web.display(), "installing the Desk dependencies (bun install)");
+        let status = Command::new("bun")
+            .args(["install", "--frozen-lockfile"])
             .current_dir(web)
             .status()
-            .with_context(|| format!("running npm ci in {}", web.display()))?;
+            .with_context(|| format!("running bun install in {}", web.display()))?;
         if !status.success() {
-            bail!("npm ci failed in {}", web.display());
+            bail!("bun install failed in {}", web.display());
         }
     }
-    info!(dir = %web.display(), "building the Desk (npm run build)");
-    let status = Command::new("npm")
+    info!(dir = %web.display(), "building the Desk (bun run build)");
+    let status = Command::new("bun")
         .args(["run", "build"])
         .current_dir(web)
         .status()
-        .with_context(|| format!("running npm run build in {}", web.display()))?;
+        .with_context(|| format!("running bun run build in {}", web.display()))?;
     if !status.success() {
-        warn!(dir = %web.display(), "npm run build failed");
+        warn!(dir = %web.display(), "bun run build failed");
         bail!("the Desk build failed");
     }
     Ok(())

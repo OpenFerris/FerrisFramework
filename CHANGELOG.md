@@ -187,6 +187,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Cambiado
 
+- **Frontend sobre Bun**: `ferris-desk-web` y `ferris-web` usan Bun 1.4.5 con
+  `bun.lock`; desaparece `package-lock.json`. La imagen de desarrollo, CI,
+  `sh ./build` y `ferris dev` instalan con `bun install --frozen-lockfile` y
+  compilan con `bun run build`; las auditorías, el E2E y la CLI de Tailwind se
+  ejecutan con `bun`/`bunx`. Bun es el único runtime JavaScript de la imagen.
 - **`ferris-print` mínimo**: el crate queda en el motor (Jinja/Typst →
   PDF/SVG/PNG/HTML) y tres endpoints: `GET /api/print/formats/{doctype}`,
   `POST /api/print/preview/{doctype}` y `POST /api/print/{doctype}/{name}`. Se

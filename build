@@ -11,7 +11,7 @@
 set -eu
 
 # Un lanzamiento accidental con sudo deja artefactos root en target/ y en el
-# caché de npm.
+# caché de Bun.
 if [ "$(id -u)" -eq 0 ]; then
     echo "Error: no ejecutes este script como root; usa tu usuario normal." >&2
     exit 1
@@ -35,9 +35,9 @@ sh "$desk/scripts/build-wasm.sh"
 
 echo "==> Construyendo el Desk (Solid + Vite, perfil de producción)"
 if [ ! -d "$desk/node_modules" ]; then
-    (cd "$desk" && npm ci --no-audit --no-fund)
+    (cd "$desk" && bun install --frozen-lockfile)
 fi
-(cd "$desk" && npm run build)
+(cd "$desk" && bun run build)
 
 echo "==> Compilando el binario ferris ($PROFILE)"
 # shellcheck disable=SC2086

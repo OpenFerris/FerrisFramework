@@ -175,7 +175,7 @@ pub(super) async fn run() -> Result<()> {
         .nest("/plugins", plugin_routes)
         .route("/static/desk.css", get(desk_css))
         // Committed third-party libraries, compiled into this binary
-        // (`include_bytes!` — cargo rebuilds on change, so `npm run vendor`
+        // (`include_bytes!` — cargo rebuilds on change, so `bun run vendor`
         // hot-reloads like an edited Rust file).
         .route("/static/vendor/{*path}", get(vendor_asset))
         // Widget-catalog previews, same embedded-table treatment.

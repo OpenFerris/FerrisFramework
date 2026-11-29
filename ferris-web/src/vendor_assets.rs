@@ -7,7 +7,7 @@
 //! [`crate::DESK_CSS`], so a deployment needs no `node_modules` and no
 //! directory layout next to the binary.
 //!
-//! The files themselves are generated (`npm run vendor` — see
+//! The files themselves are generated (`bun run vendor` — see
 //! `scripts/vendor.mjs`) and committed; this table decides which of them the
 //! wire serves. Gated on `not(wasm32)` because the browser fetches them
 //! over HTTP: the bytes must never be linked into the wasm bundle, the same
@@ -163,14 +163,14 @@ mod tests {
 
     /// Every file committed under `static/vendor/` (except the README) must be
     /// in the table — a vendor file nobody serves is a silent 404 waiting to
-    /// break a widget on the next `npm run vendor`.
+    /// break a widget on the next `bun run vendor`.
     #[test]
     fn every_committed_vendor_file_is_embedded() {
         let mut on_disk = Vec::new();
         collect_files(Path::new("static/vendor"), &mut on_disk);
         assert!(
             !on_disk.is_empty(),
-            "static/vendor/ is empty — npm run vendor?"
+            "static/vendor/ is empty — bun run vendor?"
         );
 
         let embedded: HashSet<&str> = FILES.iter().map(|(name, _)| *name).collect();
@@ -238,7 +238,7 @@ mod tests {
     /// Walk `static/vendor/` collecting every path relative to it.
     fn collect_files(dir: &Path, out: &mut Vec<String>) {
         let Ok(entries) = std::fs::read_dir(dir) else {
-            panic!("cannot read {} — run `npm run vendor`", dir.display());
+            panic!("cannot read {} — run `bun run vendor`", dir.display());
         };
         for entry in entries {
             let entry = entry.expect("read_dir entry");

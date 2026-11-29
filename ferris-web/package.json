@@ -1,7 +1,7 @@
 {
 	"type": "module",
 	"scripts": {
-		"vendor": "node scripts/vendor.mjs"
+		"vendor": "bun scripts/vendor.mjs"
 	},
 	"dependencies": {
 		"@tailwindcss/cli": "^4.3.3",
@@ -14,5 +14,9 @@
 		"leaflet-draw": "1.0.4",
 		"marked": "15.0.12",
 		"quill": "2.0.3"
-	}
+	},
+	"engines": {
+		"bun": ">=1.4.5"
+	},
+	"packageManager": "bun@1.4.5"
 }

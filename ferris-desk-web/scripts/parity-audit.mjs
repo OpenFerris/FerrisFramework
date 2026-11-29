@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 /**
  * Visual-parity audit between the Leptos Desk and the Solid port (ADR 0003).
  *
@@ -11,7 +11,7 @@
  *   4. Which `ferris-*` classes does the Solid app use that the catalogue does
  *      not define, and which routes differ?
  *
- * Usage: node scripts/parity-audit.mjs
+ * Usage: bun scripts/parity-audit.mjs
  * Exit code 0 when the hard checks pass, 1 otherwise.
  */
 
