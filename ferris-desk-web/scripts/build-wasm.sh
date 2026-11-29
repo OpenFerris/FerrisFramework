@@ -19,6 +19,16 @@ cd "$root"
 build=$(mktemp -d "${TMPDIR:-/tmp}/ferris-desk-wasm.XXXXXX")
 trap 'rm -rf -- "$build"' EXIT INT TERM
 
+# Cargo may be pointed at another target directory through `CARGO_TARGET_DIR`
+# or `.cargo/config.toml`. Ask Cargo for the resolved path and use it for both
+# the build and wasm-bindgen; a hard-coded `target/` fails as soon as the
+# environment changes.
+target_dir=$(cargo metadata --format-version 1 --no-deps 2>/dev/null \
+    | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p' | head -n 1)
+if [ -z "$target_dir" ]; then
+    target_dir="$root/target"
+fi
+
 # Force this crate to recompile. A target directory shared with other
 # containers/toolchains can otherwise serve a stale artifact compiled before a
 # feature module (for example `form.rs`) existed, and the export check below is
@@ -34,6 +44,7 @@ for feature in form list; do
     echo "==> ferris-desk-wasm ($feature)"
     cargo build --locked -p ferris-desk-wasm \
         --target wasm32-unknown-unknown \
+        --target-dir "$target_dir" \
         --release \
         --no-default-features \
         --features "$feature"
@@ -41,7 +52,7 @@ for feature in form list; do
         --target web \
         --out-dir "$build" \
         --out-name "desk_$feature" \
-        target/wasm32-unknown-unknown/release/ferris_desk_wasm.wasm
+        "$target_dir/wasm32-unknown-unknown/release/ferris_desk_wasm.wasm"
 
     artifact="$build/desk_$feature.js"
     if [ ! -f "$artifact" ]; then
