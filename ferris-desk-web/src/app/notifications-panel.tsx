@@ -23,8 +23,6 @@
  * closes it.
  */
 
-import { on } from "@/lib/solid-compat";
-
 import { createEffect, createSignal, For, onCleanup, onSettled, Show } from "solid-js";
 
 import { ariaBool } from "@/lib/aria";
@@ -72,7 +70,7 @@ export function NotificationsPanel(props: NotificationsPanelProps) {
   // The shell flips `open` immediately; the overlay stays mounted long enough
   // to play the exit animation instead of vanishing. `mounted` gates the DOM,
   // `closing` selects the out animation.
-  const [mounted, setMounted] = createSignal(false);
+  const [mounted, setMounted] = createSignal(props.open);
   const [closing, setClosing] = createSignal(false);
   let closeTimer: number | undefined;
   const [draft, setDraft] = createSignal<NotificationSettings>(props.settings);
@@ -662,3 +660,5 @@ function SettingsToggle(props: {
     </div>
   );
 }
+
+export default NotificationsPanel;

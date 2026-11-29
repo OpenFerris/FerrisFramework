@@ -32,7 +32,17 @@
 import { on } from "@/lib/solid-compat";
 
 import { useBeforeLeave, useNavigate, useParams, useSearchParams } from "@solidjs/router";
-import { createTrackedEffect, createMemo, createSignal, For, onCleanup, onSettled, Show } from "solid-js";
+import {
+  createTrackedEffect,
+  createMemo,
+  createSignal,
+  For,
+  lazy,
+  Loading,
+  onCleanup,
+  onSettled,
+  Show,
+} from "solid-js";
 
 import { MissingArtifact } from "@/components/MissingArtifact";
 import {
@@ -49,8 +59,6 @@ import { FormField } from "@/components/form/FormField";
 import { FormSidebar } from "@/components/form/FormSidebar";
 import { FormTopBar } from "@/components/form/FormTopBar";
 import { FormTour } from "@/components/form/FormTour";
-import { PrintDialog } from "@/components/form/PrintDialog";
-import { LayoutEditor } from "@/components/form/LayoutEditor";
 import { applyClientScripts } from "@/components/form/useClientScripts";
 import { DocViewHost, useFormViewExtension } from "@/components/ext/DocViewHost";
 import { Empty, EmptyDescription, EmptyTitle } from "@/components/ui/empty";
@@ -102,6 +110,15 @@ import type {
   FormView,
   JsonValue,
 } from "@/types/bridge";
+
+// The layout editor and the print dialog are separate screens inside the form.
+// Both are lazy so opening a document does not download either until used.
+const LayoutEditor = lazy(async () => ({
+  default: (await import("@/components/form/LayoutEditor")).LayoutEditor,
+}));
+const PrintDialog = lazy(async () => ({
+  default: (await import("@/components/form/PrintDialog")).PrintDialog,
+}));
 
 const LAYOUT_SEGMENT = "layout";
 
@@ -1145,12 +1162,14 @@ export default function FormPage() {
           <Show
             when={!isLayout()}
             fallback={
-              <LayoutEditor
-                view={current()}
-                module={moduleName()}
-                onRefresh={refreshMeta}
-                onNotify={pushToast}
-              />
+              <Loading fallback={null}>
+                <LayoutEditor
+                  view={current()}
+                  module={moduleName()}
+                  onRefresh={refreshMeta}
+                  onNotify={pushToast}
+                />
+              </Loading>
             }
           >
             {/* The page has no visible title row: the breadcrumb in the shell
@@ -1422,13 +1441,17 @@ export default function FormPage() {
         )}
       </Show>
 
-      <PrintDialog
-        open={printOpen() && hasStoredDocument() && canPrint()}
-        doctype={view()?.doctype ?? ""}
-        name={view()?.name ?? ""}
-        doc={doc()}
-        onClose={() => setPrintOpen(false)}
-      />
+      <Show when={printOpen() && hasStoredDocument() && canPrint()}>
+        <Loading fallback={null}>
+          <PrintDialog
+            open={true}
+            doctype={view()?.doctype ?? ""}
+            name={view()?.name ?? ""}
+            doc={doc()}
+            onClose={() => setPrintOpen(false)}
+          />
+        </Loading>
+      </Show>
       <DeleteDialog
         open={
           deleteOpen() &&

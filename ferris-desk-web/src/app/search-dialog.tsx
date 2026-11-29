@@ -14,7 +14,7 @@
  * request renders `desk.search.unavailable` instead of an empty result list.
  */
 
-import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
 import { useNavigate } from "@solidjs/router";
 
 import { navLabels, type Workspace } from "@/lib/modules";
@@ -478,3 +478,5 @@ export function SearchDialog(props: SearchDialogProps) {
     </Show>
   );
 }
+
+export default SearchDialog;

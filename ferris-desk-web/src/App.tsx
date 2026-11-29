@@ -28,12 +28,11 @@
  * form treats a blank name as an unsaved document.
  */
 
-import { createRouter, useNavigate, useParams } from "@solidjs/router";
+import { createRouter, intentPreload, useNavigate, useParams } from "@solidjs/router";
 import { createMemo, lazy, Loading, Match, onSettled, Switch } from "solid-js";
 import { Errored } from "@solidjs/web";
 import type { JSX } from "@solidjs/web";
 
-import DocumentRoute from "@/app/document-route";
 import { SessionProvider } from "@/app/session";
 import { PreferencesProvider } from "@/app/preferences";
 import { AppFrame } from "@/app/shell";
@@ -54,6 +53,7 @@ import VerifyEmailPage from "@/pages/VerifyEmailPage";
 const CalendarPage = lazy(() => import("@/pages/CalendarPage"));
 const ConsolePage = lazy(() => import("@/pages/ConsolePage"));
 const DesktopPage = lazy(() => import("@/pages/DesktopPage"));
+const DocumentRoute = lazy(() => import("@/app/document-route"));
 const FormPage = lazy(() => import("@/pages/FormPage"));
 const GanttPage = lazy(() => import("@/pages/GanttPage"));
 const KanbanPage = lazy(() => import("@/pages/KanbanPage"));
@@ -161,6 +161,9 @@ function DocRoute() {
 
 /** A path no Desk route claimed: an app-declared page (`/pages/PluginPage`). */
 const Router = createRouter({
+  // Hovering or focusing a link warms the route chunk before the click, so a
+  // lazy page paints from cache instead of downloading on navigation.
+  preloadLinks: intentPreload(),
   routes: [
     { path: "/login", component: LoginPage },
     { path: "/desk/reset", component: PasswordResetPage },

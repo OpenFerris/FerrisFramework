@@ -19,40 +19,22 @@
 
 import { on } from "@/lib/solid-compat";
 
-import { createEffect, createTrackedEffect, createMemo, createSignal, Match, onCleanup, onSettled, Show, Switch } from "solid-js";
+import {
+  createEffect,
+  createTrackedEffect,
+  createMemo,
+  createSignal,
+  Match,
+  onSettled,
+  Show,
+  Switch,
+} from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { useLocation, useNavigate } from "@solidjs/router";
 
-import { useSession } from "./session";
-import { usePreferences } from "./preferences";
-import { ThemeDialog } from "./theme";
-import { TopBar } from "./top-bar";
-import { Sidebar, workspaceTarget } from "./sidebar";
-import { MobileNav } from "./mobile-shell";
 import { FormBarProvider, useFormBar } from "@/components/form/form-bar";
 import { SidebarInset, SidebarProvider, useSidebar } from "@/components/ui/sidebar";
-import { SearchDialog } from "./search-dialog";
-import {
-  NotificationsPanel,
-  type NotificationsPanelMode,
-} from "./notifications-panel";
-import { trail } from "./crumbs";
-import { st, tOr } from "./text";
-import {
-  currentTarget,
-  isBareChrome,
-  isPublicAuthPath,
-  loginRedirect,
-} from "./routing";
-import {
-  DEFAULT_NOTIFICATION_SETTINGS,
-  EMPTY_FEED,
-  type DeskIcon,
-  type Notification,
-  type NotificationFeed,
-  type NotificationSettings,
-} from "./types";
-import type { MobilePrefs } from "./mobile";
+import { pushToast } from "@/lib/effects";
 import {
   activeWorkspaceIndex,
   fetchNavigation,
@@ -73,10 +55,34 @@ import {
   markReadLocally,
   saveNotificationSettings,
 } from "@/lib/notifications";
-import { pushToast } from "@/lib/effects";
 import { declaredBarePath } from "@/lib/plugin-routes";
 import { useUiFeed } from "@/lib/ui-feed";
 import ReloginDialog from "@/pages/ReloginDialog";
+
+import { trail } from "./crumbs";
+import { MobileNav } from "./mobile-shell";
+import type { MobilePrefs } from "./mobile";
+import type { NotificationsPanelMode } from "./notifications-panel";
+import { GlobalOverlays } from "./overlays";
+import { usePreferences } from "./preferences";
+import {
+  currentTarget,
+  isBareChrome,
+  isPublicAuthPath,
+  loginRedirect,
+} from "./routing";
+import { useSession } from "./session";
+import { Sidebar, workspaceTarget } from "./sidebar";
+import { st, tOr } from "./text";
+import { TopBar } from "./top-bar";
+import {
+  DEFAULT_NOTIFICATION_SETTINGS,
+  EMPTY_FEED,
+  type DeskIcon,
+  type Notification,
+  type NotificationFeed,
+  type NotificationSettings,
+} from "./types";
 
 /**
  * Declarative redirect for router v2, which has no `<Navigate>`.
@@ -530,30 +536,27 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
         </Show>
 
         <Show when={!fullscreen()}>
-        <SearchDialog
-          open={searchOpen() && !fullscreen()}
-          onClose={() => setSearchOpen(false)}
-          workspaces={workspaces()}
-        />
-
-        <NotificationsPanel
-          open={notificationsOpen() && !fullscreen()}
-          mode={notificationsMode()}
-          onClose={() => setNotificationsOpen(false)}
-          feed={feed()}
-          settings={notificationSettings()}
-          loading={notificationsLoading()}
-          error={notificationsError()}
-          onRefresh={() => void refreshNotifications()}
-          onMarkAllRead={markAll}
-          onDismiss={dismiss}
-          onOpen={openNotification}
-          onSaveSettings={saveNotifications}
-          rail={!bare()}
-          sidebarExpanded={sidebar.state() === "expanded"}
-        />
-
-        <ThemeDialog open={themeOpen()} onClose={() => setThemeOpen(false)} />
+          <GlobalOverlays
+            searchOpen={searchOpen()}
+            onCloseSearch={() => setSearchOpen(false)}
+            workspaces={workspaces()}
+            notificationsOpen={notificationsOpen()}
+            notificationsMode={notificationsMode()}
+            onCloseNotifications={() => setNotificationsOpen(false)}
+            feed={feed()}
+            settings={notificationSettings()}
+            loading={notificationsLoading()}
+            error={notificationsError()}
+            onRefresh={() => void refreshNotifications()}
+            onMarkAllRead={markAll}
+            onDismiss={dismiss}
+            onOpenNotification={openNotification}
+            onSaveSettings={saveNotifications}
+            rail={!bare()}
+            sidebarExpanded={sidebar.state() === "expanded"}
+            themeOpen={themeOpen()}
+            onCloseTheme={() => setThemeOpen(false)}
+          />
         </Show>
 
         {/* A 401 can happen while a full-screen route owns the viewport (a

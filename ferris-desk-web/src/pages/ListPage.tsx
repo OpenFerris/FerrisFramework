@@ -18,22 +18,25 @@
 import { on } from "@/lib/solid-compat";
 
 import { useNavigate, useParams } from "@solidjs/router";
-import { createTrackedEffect, createMemo, createSignal, onCleanup, Show } from "solid-js";
+import {
+  createTrackedEffect,
+  createMemo,
+  createSignal,
+  lazy,
+  Loading,
+  onCleanup,
+  Show,
+} from "solid-js";
 
 import { useSession } from "@/app/session";
 import { t, tOr } from "@/app/text";
 import { MissingArtifact } from "@/components/MissingArtifact";
+import { useFormBar, type FormBarSwitcher } from "@/components/form/form-bar";
 import { BulkFailureBanner, BulkRunningBanner, ErrorBanner } from "@/components/list/ListBanners";
-import { BulkDeleteDialog } from "@/components/list/ListDialogs";
-import { BulkUpdateDialog } from "@/components/list/BulkUpdateDialog";
-import { DataImportDialog } from "@/components/list/DataImportDialog";
 import { ListSkeleton, ListTable } from "@/components/list/ListTable";
 import { ListToolbar } from "@/components/list/ListToolbar";
 import { createListEngagement } from "@/components/list/use-engagement";
-import { Button } from "@/components/ui/button";
 import {
-  apiGet,
-  errorText,
   listCommand,
   pushToast,
   readPersisted,
@@ -43,7 +46,6 @@ import {
   type ListHooks,
 } from "@/lib/effects";
 import { createHandleLease } from "@/lib/handle-lease";
-import { exportDocuments } from "@/lib/list-actions";
 import { parseSavedView } from "@/lib/list-filters";
 import { loadMeta } from "@/lib/meta-cache";
 import { listProjection } from "@/lib/list-projection";
@@ -56,12 +58,27 @@ import {
 } from "@/lib/list-meta";
 import { viewModes } from "@/lib/list-views";
 import { isSingle } from "@/lib/meta";
-import FormPage from "@/pages/FormPage";
-import { useFormBar, type FormBarSwitcher } from "@/components/form/form-bar";
 import { asRow, documentPath, rowName, type Row } from "@/lib/rows";
 import { translate } from "@/lib/translate";
 import { loadDesk, openList, type ListArtifact, type WasmFailure } from "@/lib/wasm";
 import type { ListCommand, ListFilter, ListView, SavedViewState } from "@/types/bridge";
+
+// A Single opens the document form in place. Loading it only when a
+// Single is actually rendered keeps the form bundle out of every list.
+const FormPage = lazy(() => import("@/pages/FormPage"));
+
+// Import, bulk update and bulk delete are one-off operations from the list
+// toolbar. Their dialogs (and the field editors they mount) stay out of the
+// list chunk until the action is actually chosen.
+const DataImportDialog = lazy(async () => ({
+  default: (await import("@/components/list/DataImportDialog")).DataImportDialog,
+}));
+const BulkUpdateDialog = lazy(async () => ({
+  default: (await import("@/components/list/BulkUpdateDialog")).BulkUpdateDialog,
+}));
+const BulkDeleteDialog = lazy(async () => ({
+  default: (await import("@/components/list/ListDialogs")).BulkDeleteDialog,
+}));
 
 export default function ListPage() {
   const params = useParams();
@@ -349,11 +366,12 @@ export default function ListPage() {
     return current.rows.map(asRow).filter((row) => isSelected(rowName(row)));
   };
 
-  const exportRows = (rows: readonly Row[]): void => {
+  const exportRows = async (rows: readonly Row[]): Promise<void> => {
     const current = view();
     if (current === null) {
       return;
     }
+    const { exportDocuments } = await import("@/lib/list-actions");
     const outcome = exportDocuments(doctype(), current.columns, rows);
     if (!outcome.ok) {
       pushToast(
@@ -451,12 +469,12 @@ export default function ListPage() {
                 menu: [
                   {
                     label: tOr("views.list.export_page", "Export page"),
-                    run: () => exportRows(pageRows()),
+                    run: () => void exportRows(pageRows()),
                   },
                   {
                     label: tOr("views.list.export_selection", "Export selection"),
                     disabled: selected === 0,
-                    run: () => exportRows(selectedRows()),
+                    run: () => void exportRows(selectedRows()),
                   },
                 ],
               },
@@ -590,34 +608,42 @@ export default function ListPage() {
         )}
       </Show>
 
-      <Show when={meta()}>
-        {(current) => (
-          <>
-            <DataImportDialog
-              open={importOpen()}
-              doctype={doctype()}
-              meta={current()}
-              onClose={() => setImportOpen(false)}
-              onImported={() => void send("Reload")}
-            />
-            <BulkUpdateDialog
-              open={bulkUpdateOpen()}
-              doctype={doctype()}
-              names={view()?.selected ?? []}
-              meta={current()}
-              onClose={() => setBulkUpdateOpen(false)}
-              onUpdated={() => void send("Reload")}
-            />
-          </>
-        )}
-      </Show>
+      <Loading fallback={null}>
+        <Show when={meta()}>
+          {(current) => (
+            <>
+              <Show when={importOpen()}>
+                <DataImportDialog
+                  open={importOpen()}
+                  doctype={doctype()}
+                  meta={current()}
+                  onClose={() => setImportOpen(false)}
+                  onImported={() => void send("Reload")}
+                />
+              </Show>
+              <Show when={bulkUpdateOpen()}>
+                <BulkUpdateDialog
+                  open={bulkUpdateOpen()}
+                  doctype={doctype()}
+                  names={view()?.selected ?? []}
+                  meta={current()}
+                  onClose={() => setBulkUpdateOpen(false)}
+                  onUpdated={() => void send("Reload")}
+                />
+              </Show>
+            </>
+          )}
+        </Show>
 
-      <BulkDeleteDialog
-        open={view()?.bulk_confirm ?? false}
-        count={view()?.selection_count ?? 0}
-        onCancel={() => void send("CancelBulk")}
-        onConfirm={() => void send("ConfirmBulk")}
-      />
+        <Show when={view()?.bulk_confirm === true}>
+          <BulkDeleteDialog
+            open={true}
+            count={view()?.selection_count ?? 0}
+            onCancel={() => void send("CancelBulk")}
+            onConfirm={() => void send("ConfirmBulk")}
+          />
+        </Show>
+      </Loading>
     </section>
     </Show>
   );

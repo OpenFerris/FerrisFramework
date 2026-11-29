@@ -26,14 +26,6 @@ import {
 } from "@/components/form/form-bar";
 import { ListIcon } from "@/components/list/icons";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown";
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -42,13 +34,22 @@ import {
   BreadcrumbPage,
   BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown";
+import { safeHref, type Workspace } from "@/lib/modules";
 
 import type { Crumb } from "./crumbs";
 import { Icon } from "./icons";
+import { isDeskHome, isDeskPath } from "./routing";
 import { st } from "./text";
 import type { SiteSettings, WebUser } from "./types";
 import { UserMenu } from "./user-menu";
-import { safeHref, type Workspace } from "@/lib/modules";
 
 // The account menu and its language picker live beside the shell chrome; the
 // sidebar imports them from this module.
@@ -77,12 +78,6 @@ export function TopBar(props: TopBarProps) {
   const form = () => formBar?.state() ?? null;
   /** The dashboard-style full-screen mode (`TopBarChromeSpec`). */
   const fullscreen = () => form()?.chrome?.fullscreen === true;
-  // The account menu and the bell are Desk chrome: they belong to `/desk` and
-  // its workspaces, never to the website or the sibling client routes.
-  const onDesk = (): boolean => {
-    const path = location.pathname.replace(/\/+$/, "");
-    return path === "/desk" || path.startsWith("/desk/");
-  };
   /** Actions the route keeps on screen while full-screen is active. */
   const visibleActions = () =>
     fullscreen()
@@ -92,11 +87,6 @@ export function TopBar(props: TopBarProps) {
     fullscreen()
       ? (form()?.buttons ?? []).filter((button) => button.keepInFullscreen === true)
       : (form()?.buttons ?? []);
-  const isDeskHome = () => location.pathname.replace(/\/+$/, "") === "/desk";
-  const notificationLabel = () =>
-    props.unread > 0
-      ? st("desk.notifications.label_unread", [["count", String(props.unread)]])
-      : st("desk.notifications.title");
   const helpLink = () => safeHref(props.site.help_link);
   const siteLogo = () => safeHref(props.site.logo);
   const currentCrumb = (): string => {
@@ -152,7 +142,7 @@ export function TopBar(props: TopBarProps) {
               </Show>
             }
           >
-          <Show when={form() === null || isDeskHome()}>
+          <Show when={form() === null || isDeskHome(location.pathname)}>
             <a
               href="/desk"
               class="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-primary text-sm font-bold text-primary-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 max-md:size-10"
@@ -171,7 +161,7 @@ export function TopBar(props: TopBarProps) {
               </Show>
             </a>
           </Show>
-          <Show when={!isDeskHome() && props.crumbs.length > 0}>
+          <Show when={!isDeskHome(location.pathname) && props.crumbs.length > 0}>
             <div class="flex min-w-0 flex-1 items-center gap-1.5 md:hidden">
               <Show when={backCrumb()}>
                 {(crumb) => (
@@ -198,7 +188,7 @@ export function TopBar(props: TopBarProps) {
               </span>
             </div>
           </Show>
-          <Show when={!isDeskHome() && props.crumbs.length > 0}>
+          <Show when={!isDeskHome(location.pathname) && props.crumbs.length > 0}>
             <Breadcrumb class="hidden min-w-0 pl-1 md:block" aria-label={st("nav.desk")}>
               <BreadcrumbList>
                 <For each={props.crumbs}>
@@ -290,35 +280,16 @@ export function TopBar(props: TopBarProps) {
                 </Button>
               </Show>
 
-              <Show when={onDesk() && !fullscreen()}>
-                <Show when={props.user !== null}>
-                  <span class="max-md:hidden">
-                    <UserMenu
-                      user={props.user as WebUser}
-                      workspaces={props.workspaces}
-                      onOpenTheme={props.onOpenTheme}
-                    />
-                  </span>
-                </Show>
-              </Show>
-              <Show when={onDesk()}>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  class="relative max-md:hidden"
-                  title={notificationLabel()}
-                  aria-label={notificationLabel()}
-                  aria-expanded={props.notificationsOpen ? "true" : "false"}
-                  onClick={props.onOpenNotifications}
-                >
-                  <Icon name="bell" class="size-4" />
-                  <Show when={props.unread > 0}>
-                    <span
-                      class="absolute right-1.5 top-1.5 size-2 rounded-full bg-primary"
-                      aria-hidden="true"
-                    />
-                  </Show>
-                </Button>
+              <Show when={isDeskPath(location.pathname)}>
+                <DeskAccountActions
+                  user={props.user}
+                  workspaces={props.workspaces}
+                  unread={props.unread}
+                  notificationsOpen={props.notificationsOpen}
+                  onOpenNotifications={props.onOpenNotifications}
+                  onOpenTheme={props.onOpenTheme}
+                  fullscreen={fullscreen()}
+                />
               </Show>
               </Show>
             </div>
@@ -517,35 +488,16 @@ export function TopBar(props: TopBarProps) {
                 </DropdownMenu>
               </Show>
 
-              <Show when={onDesk() && !fullscreen()}>
-                <Show when={props.user !== null}>
-                  <span class="max-md:hidden">
-                    <UserMenu
-                      user={props.user as WebUser}
-                      workspaces={props.workspaces}
-                      onOpenTheme={props.onOpenTheme}
-                    />
-                  </span>
-                </Show>
-              </Show>
-              <Show when={onDesk()}>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  class="relative max-md:hidden"
-                  title={notificationLabel()}
-                  aria-label={notificationLabel()}
-                  aria-expanded={props.notificationsOpen ? "true" : "false"}
-                  onClick={props.onOpenNotifications}
-                >
-                  <Icon name="bell" class="size-4" />
-                  <Show when={props.unread > 0}>
-                    <span
-                      class="absolute right-1.5 top-1.5 size-2 rounded-full bg-primary"
-                      aria-hidden="true"
-                    />
-                  </Show>
-                </Button>
+              <Show when={isDeskPath(location.pathname)}>
+                <DeskAccountActions
+                  user={props.user}
+                  workspaces={props.workspaces}
+                  unread={props.unread}
+                  notificationsOpen={props.notificationsOpen}
+                  onOpenNotifications={props.onOpenNotifications}
+                  onOpenTheme={props.onOpenTheme}
+                  fullscreen={fullscreen()}
+                />
               </Show>
               </Show>
             </div>
@@ -597,5 +549,56 @@ function SwitcherMenu(props: {
         </For>
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+/**
+ * The personal actions shared by the default and the route-owned bar: the
+ * account menu and the bell. They are Desk chrome (the caller scopes them with
+ * `isDeskPath`) and only the avatar leaves when a dashboard owns the viewport.
+ */
+function DeskAccountActions(props: {
+  user: WebUser | null;
+  workspaces: Workspace[];
+  unread: number;
+  notificationsOpen: boolean;
+  onOpenNotifications: () => void;
+  onOpenTheme: () => void;
+  fullscreen: boolean;
+}) {
+  const label = () =>
+    props.unread > 0
+      ? st("desk.notifications.label_unread", [["count", String(props.unread)]])
+      : st("desk.notifications.title");
+
+  return (
+    <>
+      <Show when={!props.fullscreen && props.user !== null}>
+        <span class="max-md:hidden">
+          <UserMenu
+            user={props.user as WebUser}
+            workspaces={props.workspaces}
+            onOpenTheme={props.onOpenTheme}
+          />
+        </span>
+      </Show>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        class="relative max-md:hidden"
+        title={label()}
+        aria-label={label()}
+        aria-expanded={props.notificationsOpen ? "true" : "false"}
+        onClick={props.onOpenNotifications}
+      >
+        <Icon name="bell" class="size-4" />
+        <Show when={props.unread > 0}>
+          <span
+            class="absolute right-1.5 top-1.5 size-2 rounded-full bg-primary"
+            aria-hidden="true"
+          />
+        </Show>
+      </Button>
+    </>
   );
 }
