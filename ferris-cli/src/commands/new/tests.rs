@@ -156,7 +156,7 @@ fn a_standalone_app_keeps_the_plugins_layout() {
 fn toolchain_pins_the_component_target() {
     let toml = render_toolchain_toml();
     assert!(toml.contains("targets = [\"wasm32-wasip2\"]"));
-    assert!(toml.contains("channel = \"1.98.1\""));
+    assert!(toml.contains("channel = \"1.100.0\""));
 }
 
 #[test]

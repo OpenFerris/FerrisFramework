@@ -187,6 +187,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Cambiado
 
+- **Rust 1.100.0**: `rust-toolchain.toml`, la imagen de desarrollo (`rust:1.100.0`),
+  CI, `rust-version` del workspace y el scaffold de `ferris new` suben del
+  1.98.1 al 1.100.0. Los targets wasm y el resto del toolchain no cambian.
 - **Frontend sobre Bun**: `ferris-desk-web` usa Bun 1.4.5 con `bun.lock`;
   desaparece `package-lock.json`. La imagen de desarrollo, CI, `sh ./build` y
   `ferris dev` instalan con `bun install --frozen-lockfile` y compilan con

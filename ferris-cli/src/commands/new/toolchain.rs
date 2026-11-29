@@ -17,7 +17,7 @@ pub(super) fn render_toolchain_toml() -> &'static str {
      # component with; keep `channel` in sync with the framework's\n\
      # rust-toolchain.toml.\n\
      [toolchain]\n\
-     channel = \"1.98.1\"\n\
+     channel = \"1.100.0\"\n\
      components = [\"rust-analyzer\", \"clippy\", \"rustfmt\"]\n\
      targets = [\"wasm32-wasip2\"]\n\
      profile = \"minimal\"\n"

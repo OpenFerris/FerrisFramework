@@ -18,7 +18,7 @@ FerrisFramework builds inside the **pinned image** defined by this repository.
 | Image | `ferris-dev`, built from `Dockerfile` |
 | Orchestration | `compose.yaml` (service `ferris`, PostgreSQL, Redis) |
 | Workspace | this repository at `/workspace`; **FerrisCore at `/FerrisCore`** |
-| Toolchain | `rust-toolchain.toml` pins **1.98.1** |
+| Toolchain | `rust-toolchain.toml` pins **1.100.0** |
 | Targets | `wasm32-unknown-unknown`, `wasm32-wasip2` |
 | Also inside | Bun 1.4.5, `wasm-bindgen-cli` 0.2.130, `cargo-leptos`, `wasm-tools` |
 | User | non-root `ferris`; `USER_ID`/`GROUP_ID` are build args (default 1000) |
@@ -45,7 +45,7 @@ directly; the workspace and toolchain are the same.
 docker compose run --rm ferris sh -lc 'rustc -V && cargo -V && bun --version && rustup target list --installed'
 ```
 
-Must print `1.98.1` for both `rustc` and `cargo`, a Bun 1.4.5 version and both
+Must print `1.100.0` for both `rustc` and `cargo`, a Bun 1.4.5 version and both
 WASM targets. If the image is stale, rebuild it (`docker compose build --no-cache`);
 do not install a second toolchain on the host.
 
@@ -107,7 +107,7 @@ FerrisCore by relative path**.
 | `ferris-server` | axum router, server roles, module composition root, feature gate. The `web` role serves the Solid Desk SPA (static files) and the CMS. |
 | `ferris-cli` | `ferris init/new/dev/serve/run/build/app/migrate/generate/deploy/tenant/shell/benchmark/info/doctor/config/role-permissions`, with the available commands selected by the working directory (bench root, site, app or none). |
 
-Workspace: `resolver = "2"`, edition 2024, version **0.4.0**, Rust **1.98.1**,
+Workspace: `resolver = "2"`, edition 2024, version **0.4.0**, Rust **1.100.0**,
 MIT.
 
 ### The Desk is the Solid SPA
@@ -500,7 +500,7 @@ result, and anything left unverified or knowingly skipped.
 ## 9. One-page checklist
 
 - [ ] Everything ran inside the dev container (or was read-only on the host).
-- [ ] Sanity check printed `1.98.1`; the sibling `../FerrisCore` is present.
+- [ ] Sanity check printed `1.100.0`; the sibling `../FerrisCore` is present.
 - [ ] `cargo fmt --all -- --check` clean.
 - [ ] `cargo clippy --all-targets` adds no new warnings; `cargo check-cli` if the
       heavy crates were touched.
