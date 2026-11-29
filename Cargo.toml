@@ -48,11 +48,6 @@ rust-version = "1.100"
 license = "MIT"
 authors = ["Stdg001 <holasoybarbiequetal1090@gmail.com>"]
 repository = "https://github.com/OpenFerris/FerrisFramework"
-homepage = "https://github.com/OpenFerris/FerrisFramework"
-readme = "README.md"
-keywords = ["web-framework", "metadata", "frappe", "solidjs", "wasm"]
-categories = ["web-programming", "web-programming::http-server", "database", "wasm"]
-description = "Metadata-driven, full-stack web framework in Rust"
 
 [workspace.dependencies]
 # Core
