@@ -39,7 +39,7 @@ pub use null::NullHost;
 pub use state::HostState;
 pub use types::{
     CertUsage, DnsRecord, DnsRecordType, DnsSoa, DnsZone, DocAggregateRow, DocAggregateSpec,
-    DocFilter, DocOp, DocRecord, ExecutionContext, ListDocsQuery, ListenerTransport,
+    DocFilter, DocOp, DocRecord, ExecutionContext, JobState, ListDocsQuery, ListenerTransport,
     OutboundHttpRequest, OutboundHttpResponse, OutboundPolicy, OutboundStreamSpec, OutboundTls,
     ProcessOutput, ProcessSpec, RawSpec, RawTransport, RequestContext, ScheduleInfo,
     SchemaDoctypeMeta, SchemaFieldMeta, StreamInfo, StreamListenerSpec, TlsProtocol,

@@ -1,7 +1,7 @@
 //! `scheduler` interface of [`HostApi`](crate::host::HostApi).
 
 use super::RealHostApi;
-use crate::host::ScheduleInfo;
+use crate::host::{BridgeError, JobState, ScheduleInfo};
 use anyhow::Result;
 use ferris_core::Value;
 use ferris_jobs::{Job, JobPriority};
@@ -214,7 +214,26 @@ impl RealHostApi {
         }
     }
 
-    /// Enqueue one job **as `plugin`**, refusing a type that app does not own.
+    /// Validate `job_type` against `plugin` and build the job it names.
+    ///
+    /// # Errors
+    ///
+    /// Fails for an empty or foreign job type, before anything reaches the
+    /// queue.
+    fn build_job(plugin: &str, job_type: &str, payload: &str) -> Result<Job> {
+        if job_type.trim().is_empty() || !Self::owns_job_type(plugin, job_type.trim()) {
+            anyhow::bail!(
+                "app `{plugin}` may not enqueue job type `{job_type}`; \
+                 name app jobs `<app>.<job>` (`{plugin}.<job>`)"
+            );
+        }
+        let payload_value: Value =
+            serde_json::from_str(payload).unwrap_or_else(|_| Value::String(payload.to_string()));
+        Ok(Job::new(job_type.to_string(), payload_value))
+    }
+
+    /// Enqueue one job **as `plugin`**, refusing a type that app does not own
+    /// (`platform::enqueue-job`, which discards the id).
     ///
     /// # Errors
     ///
@@ -226,15 +245,7 @@ impl RealHostApi {
         job_type: &str,
         payload: &str,
     ) -> Result<()> {
-        if job_type.trim().is_empty() || !Self::owns_job_type(plugin, job_type.trim()) {
-            anyhow::bail!(
-                "app `{plugin}` may not enqueue job type `{job_type}`; \
-                 name app jobs `<app>.<job>` (`{plugin}.<job>`)"
-            );
-        }
-        let payload_value: Value =
-            serde_json::from_str(payload).unwrap_or_else(|_| Value::String(payload.to_string()));
-        let job = Job::new(job_type.to_string(), payload_value);
+        let job = Self::build_job(plugin, job_type, payload)?;
         match &self.job_queue {
             Some(queue) => {
                 queue
@@ -250,6 +261,88 @@ impl RealHostApi {
             }
         }
         Ok(())
+    }
+
+    /// Enqueue one job **as `plugin`** and return the queue-assigned id
+    /// (`platform::enqueue-job-id`).
+    ///
+    /// # Errors
+    ///
+    /// Fails for a foreign or malformed job type, when the queue rejects the
+    /// job, and with [`BridgeError::unsupported`] when no queue backend exists:
+    /// an id that names no queued job is not a success.
+    pub(super) async fn scheduler_enqueue_id_for(
+        &self,
+        plugin: &str,
+        job_type: &str,
+        payload: &str,
+    ) -> Result<String> {
+        let job = Self::build_job(plugin, job_type, payload)?;
+        let Some(queue) = &self.job_queue else {
+            return Err(BridgeError::unsupported(
+                "platform::enqueue-job-id (no job queue backend in this runtime)",
+            ));
+        };
+        queue
+            .enqueue(job)
+            .await
+            .map_err(|e| anyhow::anyhow!(e.to_string()))
+    }
+
+    /// Whether `plugin` owns a job of `job_type` for **observation**.
+    ///
+    /// Status is stricter than enqueue: only a clearly attributable
+    /// `<app>.<job>` type is queryable. A bare type (accepted by `enqueue-job`
+    /// on a single-app install) belongs to no app, and letting any app read it
+    /// would expose framework or installation jobs.
+    #[must_use]
+    fn owns_job_status(plugin: &str, job_type: &str) -> bool {
+        match job_type.split_once('.') {
+            Some((prefix, rest)) => !rest.is_empty() && prefix == plugin,
+            None => false,
+        }
+    }
+
+    /// The state of a job `plugin` owns (`platform::job-status`).
+    ///
+    /// # Errors
+    ///
+    /// `not-found` for an unknown id, `permission-denied` for a job of another
+    /// app (or a bare type), and `unsupported` when no queue backend exists.
+    pub(super) async fn scheduler_job_status(
+        &self,
+        plugin: &str,
+        job_id: &str,
+    ) -> Result<JobState> {
+        let Some(queue) = &self.job_queue else {
+            return Err(BridgeError::unsupported(
+                "platform::job-status (no job queue backend in this runtime)",
+            ));
+        };
+        let Some(job) = queue
+            .get_job(job_id)
+            .await
+            .map_err(|e| anyhow::anyhow!(e.to_string()))?
+        else {
+            return Err(ferris_core::Error::Job(ferris_core::JobError::NotFound(
+                job_id.to_string(),
+            ))
+            .into());
+        };
+        if !Self::owns_job_status(plugin, &job.name) {
+            return Err(
+                ferris_core::Error::Authz(ferris_core::AuthzError::PermissionDenied {
+                    action: "platform::job-status".to_string(),
+                    resource: format!("job `{job_id}` of type `{}`", job.name),
+                })
+                .into(),
+            );
+        }
+        Ok(JobState {
+            id: job.id,
+            status: job.status.as_db_str().to_string(),
+            error: job.result.as_ref().and_then(|result| result.error.clone()),
+        })
     }
 }
 
@@ -279,6 +372,7 @@ fn parse_priority(value: &str) -> Option<JobPriority> {
 #[cfg(test)]
 mod tests {
     use super::RealHostApi;
+    use crate::host::{HostError, classify_host_error};
 
     /// WASM-007/SEC-11: an app may only enqueue `<app>.<job>` (or a bare type,
     /// which belongs to a lone install).
@@ -335,5 +429,138 @@ mod tests {
         // The app's own type passes the ownership check (the queue may still
         // report that it has no backend, which is not a refusal).
         let _ = host.scheduler_enqueue_for("a", "a.nightly", "{}").await;
+    }
+
+    /// `enqueue-job-id` returns the real queue id and `job-status` follows the
+    /// job from `pending` to `running` to `success`.
+    #[tokio::test]
+    async fn job_status_reports_the_queued_id_and_lifecycle() {
+        let host = host().await;
+        let id = host
+            .scheduler_enqueue_id_for("a", "a.nightly", "{}")
+            .await
+            .expect("the own type enqueues");
+        assert!(!id.is_empty(), "the queue-assigned id must not be empty");
+
+        let state = host
+            .scheduler_job_status("a", &id)
+            .await
+            .expect("the owner may read its job");
+        assert_eq!(state.id, id);
+        assert_eq!(state.status, "pending");
+        assert_eq!(state.error, None);
+
+        let queue = host.job_queue.as_ref().expect("memory queue");
+        let claimed = queue
+            .pop_job("worker-1", Some("default"))
+            .await
+            .expect("claim")
+            .expect("one pending job");
+        assert_eq!(claimed.id, id);
+        let state = host.scheduler_job_status("a", &id).await.expect("running");
+        assert_eq!(state.status, "running");
+        assert_eq!(state.error, None);
+
+        queue
+            .complete_job(
+                &id,
+                ferris_jobs::JobResult::success(ferris_core::Value::Null),
+            )
+            .await
+            .expect("complete");
+        let state = host.scheduler_job_status("a", &id).await.expect("success");
+        assert_eq!(state.status, "success");
+        assert_eq!(state.error, None);
+    }
+
+    /// A failed job reports its `result.error`; the status is the queue's own
+    /// snake_case value (`retrying` while retries remain).
+    #[tokio::test]
+    async fn job_status_reports_the_failure_text() {
+        let host = host().await;
+        let id = host
+            .scheduler_enqueue_id_for("a", "a.nightly", "{}")
+            .await
+            .expect("enqueue");
+        host.job_queue
+            .as_ref()
+            .expect("memory queue")
+            .fail_job(&id, "boom".to_string())
+            .await
+            .expect("fail");
+
+        let state = host
+            .scheduler_job_status("a", &id)
+            .await
+            .expect("owner read");
+        assert_eq!(state.error.as_deref(), Some("boom"));
+        assert_eq!(state.status, "retrying");
+    }
+
+    /// Another app's job is `permission-denied`, an unknown id is `not-found`,
+    /// and a bare type belongs to no app so it is not queryable either.
+    #[tokio::test]
+    async fn job_status_refuses_foreign_unknown_and_unowned_jobs() {
+        let host = host().await;
+        let foreign = host
+            .scheduler_enqueue_id_for("b", "b.nightly", "{}")
+            .await
+            .expect("b may enqueue its own type");
+        let err = host
+            .scheduler_job_status("a", &foreign)
+            .await
+            .expect_err("another app's job must not be readable");
+        assert!(
+            matches!(classify_host_error(&err), HostError::PermissionDenied(_)),
+            "unexpected error: {err}"
+        );
+
+        let err = host
+            .scheduler_job_status("a", "does-not-exist")
+            .await
+            .expect_err("an unknown id is not-found");
+        assert!(
+            matches!(classify_host_error(&err), HostError::NotFound(_)),
+            "unexpected error: {err}"
+        );
+
+        let bare = host
+            .scheduler_enqueue_id_for("a", "nightly", "{}")
+            .await
+            .expect("a bare type still enqueues on a lone install");
+        let err = host
+            .scheduler_job_status("a", &bare)
+            .await
+            .expect_err("a job with no owning app prefix is not queryable");
+        assert!(
+            matches!(classify_host_error(&err), HostError::PermissionDenied(_)),
+            "unexpected error: {err}"
+        );
+    }
+
+    /// Without a queue there is no id to return and no state to read: both
+    /// calls are the typed `unsupported` failure, not a fabricated id.
+    #[tokio::test]
+    async fn job_id_and_status_without_a_backend_are_unsupported() {
+        let mut host = host().await;
+        host.job_queue = None;
+
+        let err = host
+            .scheduler_enqueue_id_for("a", "a.nightly", "{}")
+            .await
+            .expect_err("no queue means no real id");
+        assert!(
+            matches!(classify_host_error(&err), HostError::Unsupported(_)),
+            "unexpected error: {err}"
+        );
+
+        let err = host
+            .scheduler_job_status("a", "anything")
+            .await
+            .expect_err("no queue means no state");
+        assert!(
+            matches!(classify_host_error(&err), HostError::Unsupported(_)),
+            "unexpected error: {err}"
+        );
     }
 }

@@ -214,6 +214,9 @@ impl Guest for MyComponent {{
             locales: Some(vec!["en".to_string()]),
             plugin_version: Some("0.1.0".to_string()),
             requires: None,
+            // Other apps this one needs at boot, by name. The loader loads them
+            // first and fails the boot when one is not installed/enabled.
+            requires_apps: None,
         }})
     }}
 

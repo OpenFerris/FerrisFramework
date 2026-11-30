@@ -15,7 +15,7 @@ ergonomía del contrato y facilidad para escribir apps.
 | `data` | **15** | docs, list, list-json, get, write, apply, count, aggregate, naming, rename, docstatus, metadata, fieldtypes, métodos |
 | `schema` | **1** | `declare-doctype` con el `DoctypeMeta` completo |
 | `io` | **20** | HTTP, TLS, streams, UDP, raw, DNS, publish, notify |
-| `platform` | **26** | usuario, permisos, grants, features, config, caché, contexto, log, scheduler, jobs, PKI, procesos |
+| `platform` | **28** | usuario, permisos, grants, features, config, caché, contexto, log, scheduler, jobs, PKI, procesos |
 | `descriptor` | — | rutas, DocTypes, campos, índices, temas, workspaces, métodos, UI, dashboards, widgets, website, assets, config, locales, versión, requisitos |
 | **Mundo** | **9 exports** | `describe`, `handle-request`, `doctype-event`, `handle-stream`, `handle-stream-event`, `handle-datagram`, `handle-job`, `ui-asset`, `ui-widget` |
 
@@ -44,10 +44,13 @@ host no tiene tabla de grants aparte.
 | Red: HTTP, TLS, streams, UDP, raw, DNS | **Sí** | `io.*` + capacidades específicas |
 | Procesos, PKI, mTLS | **Sí** | `platform.process-*`, `sign-csr`, `ca-cert`, `revoke-cert` |
 | Instalación, migración, desinstalación | **Sí** (añadido) | route-ids reservados `app-install`/`app-migrate`/`app-uninstall` sobre `handle-request` |
-| Errores tipados | **Parcial** | variantes de dominio sí; `unsupported`/`unimplemented` se pliegan a `internal` con prefijo (ver §5) |
+| Errores tipados | **Sí** | `unsupported`/`unimplemented` tipados; el sentido guest→host aún los pliega a `internal` (nota §5) |
 | Versiones/actividad | **Sí** | Métodos base `data.versions`, `data.restore`, `data.activity` vía `data.call-method` |
-| Informes desde WIT | **Parcial** | REST; no hay `report.run` base (recomendación §5) |
-| Estado de un job | **Parcial** | `enqueue-job` no devuelve id; no hay `job-status` (recomendación §5) |
+| Informes desde WIT | **Sí** | métodos base `report.list`/`report.run` |
+| Estado de un job | **Sí** | `enqueue-job-id` + `job-status` con propiedad por app |
+| Consulta tipada OR/search | **Sí** | `query.search` y `query.or-groups`; `list-docs-json` para lo avanzado |
+| Dependencias entre apps | **Sí** | `descriptor.requires-apps`, orden topológico, ciclos/ausencias fatales |
+| Contexto en `/api/method` | **Sí** | cabeceras de contexto propagadas, sin cookies/authorization |
 
 **Veredicto:** el contrato es **suficiente para construir una app completa** que
 declare datos, API, UI, trabajos, red y ciclo de vida. Los huecos restantes son
@@ -115,18 +118,26 @@ Puntos ásperos:
 | Sin caché | `platform.cache-*` (memoria por app, TTL/topes) |
 | Sin virtuales desde apps | `virtual-call`/`virtual-field` + `count` real |
 
-### Recomendaciones para 0.5.0 (cambios de contrato)
+### Implementado en esta revisión (0.4.0)
 
-1. **`types.error`**: añadir `unsupported(string)` y `unimplemented(string)`; hoy se responde `internal("unsupported: …")`. Es un cambio de enum, por eso requiere 0.5.0.
-2. **Jobs**: `enqueue-job-id` que devuelva id y `job-status(id)`; el actual `enqueue-job` no permite seguimiento.
-3. ~~Versiones/actividad~~: **hecho** con los métodos base `data.versions`, `data.restore` y `data.activity`, invocables con `data.call-method`.
-4. **Informes**: `report.list`/`report.run` como base methods o WIT directo.
-5. **Dependencias de apps**: `descriptor.requires-apps`/orden de carga; hoy solo `requires` de capacidades y `plugin-version`.
-6. **`query` tipado**: añadir `search`/`or-groups`/`having` (o mantener `list-docs-json` como la vía avanzada y documentarlo como tal).
-7. **Contexto en `/api/method`**: propagar `request-id`/locale a las llamadas de método; hoy puede llegar `none`.
-8. **Traducción runtime**: `platform.locale` ya existe; si se quiere `t(key)`, el host debe cargar los catálogos del app y exponer una función; hoy la app traduce con sus propios medios.
+| Recomendación | Estado |
+|---|---|
+| `types.error` con `unsupported`/`unimplemented` | **Hecho** (host→guest tipado; guest→host aún se pliega a `internal`) |
+| `enqueue-job-id` + `job-status` | **Hecho**, con ownership `<app>.<job>` |
+| `report.list`/`report.run` | **Hecho** como métodos base |
+| Dependencias/orden entre apps | **Hecho**: `requires-apps`, orden topológico, ciclos y ausencias fatales |
+| `request-id`/locale en `/api/method` | **Hecho**: allowlist de cabeceras de contexto |
+| `query` tipado con OR/search | **Hecho**: `search` + `or-groups`; `list-docs-json` para lo avanzado |
+| Versiones/restauración/actividad | **Hecho**: métodos base |
 
-Ninguna de estas recomendaciones bloquea la expansión actual; son mejoras de contrato mayor.
+### Pendiente / opcional
+
+1. **Traducción runtime**: `platform.locale` ya existe y los catálogos de la app viven en `locales/`; una función `t(key)` del host es opcional y no bloquea la expansión. La app puede traducir con su propio catálogo.
+2. **Guest→host 501**: el host tipa `unsupported`/`unimplemented` hacia el guest; en sentido inverso el bridge aún los pliega a `internal`. No hay una variante en `ferris_core::Error` que renderice 501.
+3. **Export de informes**: `report.run` cubre ejecución; la exportación sigue en REST.
+4. **`enqueue-job`**: se conserva por compatibilidad; la vía nueva es `enqueue-job-id`.
+
+Las capacidades de expansión están cubiertas; lo que queda es una mejora opcional de traducción/errores guest→host.
 
 ---
 

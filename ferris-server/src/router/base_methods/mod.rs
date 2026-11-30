@@ -1,8 +1,8 @@
 //! Framework base methods reachable from `/api/method` and `data::call-method`.
 //!
 //! The WIT `data` interface deliberately stays small: an app reaches print,
-//! email, collaboration, search, workspaces, import/export and form tours
-//! through the **same method chain** that already backs `/api/method` and app
+//! email, collaboration, search, workspaces, reports, import/export and form
+//! tours through the **same method chain** that already backs `/api/method` and app
 //! overrides. This module registers those framework bases once at boot; an app
 //! that wants to replace one declares it with `overrides` and reaches this
 //! implementation with `data::call-method`.
@@ -24,6 +24,8 @@ mod collab;
 mod data;
 #[cfg(feature = "email")]
 mod email;
+#[cfg(feature = "report")]
+mod report;
 mod search;
 mod tour;
 mod workspace;
@@ -59,6 +61,12 @@ pub const COLLAB_ATTACHMENTS_METHOD: &str = "collab.attachments";
 /// Queue one outbound message through the shared email hub.
 #[cfg(feature = "email")]
 pub const EMAIL_SEND_METHOD: &str = "email.send";
+/// The saved reports the caller may read.
+#[cfg(feature = "report")]
+pub const REPORT_LIST_METHOD: &str = "report.list";
+/// Run one saved report through the shared report engine.
+#[cfg(feature = "report")]
+pub const REPORT_RUN_METHOD: &str = "report.run";
 
 /// The server-side base methods, as one native module.
 ///
@@ -131,6 +139,10 @@ pub(crate) fn install_core(methods: &MethodRegistry, api: &ApiState) {
         COLLAB_ATTACHMENTS_METHOD,
         collab::attachments_handler(api),
     );
+    #[cfg(feature = "report")]
+    register(methods, REPORT_LIST_METHOD, report::list_handler(api));
+    #[cfg(feature = "report")]
+    register(methods, REPORT_RUN_METHOD, report::run_handler(api));
 }
 
 #[cfg(feature = "email")]

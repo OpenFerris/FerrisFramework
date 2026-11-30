@@ -13,7 +13,9 @@ use crate::ferris::framework::platform as wit_platform;
 use crate::ferris::framework::types::Error as WitError;
 use crate::ferris::framework::types::GrantSet;
 use crate::host::conversions::cert_usage_from_wit;
-use crate::host::{Capability, CertUsage, HostState, ProcessSpec, ScheduleInfo, UserContext};
+use crate::host::{
+    Capability, CertUsage, HostState, JobState, ProcessSpec, ScheduleInfo, UserContext,
+};
 
 use super::block_on;
 
@@ -173,6 +175,27 @@ impl crate::ferris::framework::platform::Host for HostState {
         })
     }
 
+    fn enqueue_job_id(&mut self, job_type: String, payload: String) -> Result<String, WitError> {
+        self.require(Capability::Scheduler)?;
+        let plugin = self.plugin_name.clone();
+        block_on(async {
+            self.api()
+                .scheduler_enqueue_id(&plugin, &job_type, &payload)
+                .await
+        })
+    }
+
+    fn job_status(&mut self, job_id: String) -> Result<wit_platform::JobState, WitError> {
+        self.require(Capability::Scheduler)?;
+        let plugin = self.plugin_name.clone();
+        block_on(async {
+            self.api()
+                .scheduler_job_status(&plugin, &job_id)
+                .await
+                .map(JobState::into_wit)
+        })
+    }
+
     fn cancel_schedule(&mut self, schedule_id: String) -> Result<(), WitError> {
         self.require(Capability::Scheduler)?;
         let plugin = self.plugin_name.clone();
@@ -286,6 +309,16 @@ impl ScheduleInfo {
             job_name: self.job_name,
             cron: self.cron,
             enabled: self.enabled,
+        }
+    }
+}
+
+impl JobState {
+    fn into_wit(self) -> wit_platform::JobState {
+        wit_platform::JobState {
+            id: self.id,
+            status: self.status,
+            error: self.error,
         }
     }
 }

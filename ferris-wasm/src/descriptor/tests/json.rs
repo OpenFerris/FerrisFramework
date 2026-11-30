@@ -64,6 +64,7 @@ fn descriptor_json_keeps_the_base_shape_when_slots_are_empty() {
         config: None,
         plugin_version: None,
         requires: None,
+        requires_apps: None,
     };
     let json = serde_json::to_value(DescriptorJson::from(&described)).unwrap();
     let obj = json.as_object().expect("projection must be a JSON object");
@@ -88,6 +89,7 @@ fn descriptor_json_keeps_the_base_shape_when_slots_are_empty() {
     assert!(!obj.contains_key("subscriptions"));
     assert!(!obj.contains_key("plugin_version"));
     assert!(!obj.contains_key("requires"));
+    assert!(!obj.contains_key("requires_apps"));
 }
 
 /// A `Descriptor` with every optional section filled: capabilities, routes of
@@ -266,6 +268,7 @@ fn filled_extension_fixture() -> Descriptor {
         config: None,
         plugin_version: Some("0.1.0".into()),
         requires: Some(vec!["print".to_string()]),
+        requires_apps: Some(vec!["invoicing".to_string()]),
     }
 }
 
@@ -321,6 +324,7 @@ fn descriptor_json_emits_filled_extension_slots() {
     assert_eq!(obj["subscriptions"][0]["channel"], "sensor:east");
     assert_eq!(obj["plugin_version"], "0.1.0");
     assert_eq!(obj["requires"][0], "print");
+    assert_eq!(obj["requires_apps"][0], "invoicing");
 }
 
 /// A private key declared inline is **redacted** from the projection: the WIT

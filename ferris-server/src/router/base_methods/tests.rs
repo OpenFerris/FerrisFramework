@@ -156,6 +156,16 @@ async fn every_base_method_is_registered() {
             "{name} is not a base"
         );
     }
+
+    #[cfg(feature = "report")]
+    for name in [REPORT_LIST_METHOD, REPORT_RUN_METHOD] {
+        assert!(methods.contains(name), "{name} was not registered");
+        assert_eq!(
+            methods.owners(name),
+            vec!["base".to_string()],
+            "{name} is not a base"
+        );
+    }
 }
 
 #[tokio::test]
@@ -732,6 +742,8 @@ async fn collaboration_methods_use_the_document_permissions() {
 
 #[cfg(feature = "email")]
 mod email;
+#[cfg(feature = "report")]
+mod report;
 
 /// `data::call-method` is an explicit `super`: the guest must override the
 /// name, and the bridge then runs the framework base below its own entry. This

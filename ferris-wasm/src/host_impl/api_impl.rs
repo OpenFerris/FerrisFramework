@@ -8,9 +8,9 @@
 use super::RealHostApi;
 use crate::host::{
     DnsZone, DocAggregateRow, DocAggregateSpec, DocOp, DocRecord, ExecutionContext, HostApi,
-    ListDocsQuery, OutboundHttpRequest, OutboundHttpResponse, OutboundStreamSpec, ProcessOutput,
-    ProcessSpec, RawSpec, RequestContext, ScheduleInfo, SchemaDoctypeMeta, StreamInfo,
-    StreamListenerSpec, UdpListenerSpec, UdpSpec, UserContext,
+    JobState, ListDocsQuery, OutboundHttpRequest, OutboundHttpResponse, OutboundStreamSpec,
+    ProcessOutput, ProcessSpec, RawSpec, RequestContext, ScheduleInfo, SchemaDoctypeMeta,
+    StreamInfo, StreamListenerSpec, UdpListenerSpec, UdpSpec, UserContext,
 };
 use anyhow::Result;
 
@@ -192,6 +192,19 @@ impl HostApi for RealHostApi {
 
     async fn scheduler_enqueue(&self, plugin: &str, job_type: &str, payload: &str) -> Result<()> {
         RealHostApi::scheduler_enqueue_for(self, plugin, job_type, payload).await
+    }
+
+    async fn scheduler_enqueue_id(
+        &self,
+        plugin: &str,
+        job_type: &str,
+        payload: &str,
+    ) -> Result<String> {
+        RealHostApi::scheduler_enqueue_id_for(self, plugin, job_type, payload).await
+    }
+
+    async fn scheduler_job_status(&self, plugin: &str, job_id: &str) -> Result<JobState> {
+        RealHostApi::scheduler_job_status(self, plugin, job_id).await
     }
 
     async fn scheduler_cancel(&self, plugin: &str, schedule_id: &str) -> Result<()> {

@@ -115,6 +115,74 @@ async fn request_crosses_and_response_passes_back() {
     );
 }
 
+/// The request's context headers reach `platform.context`: correlation id,
+/// locale and timezone are the guest-visible facts, so the host must hand
+/// `HttpRequest.headers` through untouched. This is the half the server's
+/// `/api/method` forwarder relies on — it now forwards those headers instead of
+/// only `content-type` (see `ferris-server`'s `request_context`).
+#[tokio::test(flavor = "multi_thread")]
+async fn context_headers_reach_the_guest() {
+    let Some(store) = loaded_store().await else {
+        return;
+    };
+    // `platform.context` blocks on the host runtime through the import bridge,
+    // so this needs the production shape: a multi-thread runtime plus
+    // `block_in_place` (what `run_plugin` does around the guest).
+    let resp = tokio::task::block_in_place(|| {
+        store.handle_request(
+            "probe",
+            &HttpRequest {
+                method: "POST".to_string(),
+                path: "/context".to_string(),
+                query: String::new(),
+                headers: vec![
+                    ("x-request-id".to_string(), "req-42".to_string()),
+                    ("accept-language".to_string(), "es-ES,es;q=0.9".to_string()),
+                    ("x-timezone".to_string(), "Europe/Madrid".to_string()),
+                ],
+                body: vec![],
+                client_identity: None,
+            },
+        )
+    })
+    .expect("/context answers");
+
+    assert_eq!(
+        String::from_utf8_lossy(&resp.body),
+        "es-ES|Europe/Madrid|req-42|false",
+        "the request id, locale and timezone must reach `platform.context`"
+    );
+}
+
+/// Off an HTTP request (no context header) the guest reports the host defaults
+/// and no correlation id, never a stale one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_without_context_headers_has_no_request_id() {
+    let Some(store) = loaded_store().await else {
+        return;
+    };
+    let resp = tokio::task::block_in_place(|| {
+        store.handle_request(
+            "probe",
+            &HttpRequest {
+                method: "GET".to_string(),
+                path: "/context".to_string(),
+                query: String::new(),
+                headers: vec![],
+                body: vec![],
+                client_identity: None,
+            },
+        )
+    })
+    .expect("/context answers");
+
+    assert_eq!(
+        String::from_utf8_lossy(&resp.body),
+        "en|UTC|-|false",
+        "no header, no request id; locale/timezone fall back to the host defaults"
+    );
+}
+
 /// The guest owns the response: an unusual status, its own content-type and
 /// a binary body survive the host boundary (1.x could only ever answer
 /// 200/text-plain).

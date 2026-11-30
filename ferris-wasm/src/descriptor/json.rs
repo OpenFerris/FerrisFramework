@@ -157,6 +157,11 @@ pub struct DescriptorJson {
     pub plugin_version: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub requires: Option<Vec<String>>,
+    /// Apps this app needs at boot (`descriptor.requires-apps`). The boot
+    /// loader orders by these and fails when one is absent, so the projection
+    /// exposes them for diagnosis.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub requires_apps: Option<Vec<String>>,
 }
 
 impl From<&Descriptor> for DescriptorJson {
@@ -214,6 +219,7 @@ impl From<&Descriptor> for DescriptorJson {
             locales: described.locales.clone(),
             plugin_version: described.plugin_version.clone(),
             requires: described.requires.clone(),
+            requires_apps: described.requires_apps.clone(),
         }
     }
 }

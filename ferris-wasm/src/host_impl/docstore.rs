@@ -10,6 +10,7 @@ use crate::host::{
 use anyhow::Result;
 use ferris_core::Value;
 use ferris_document::engine::{ApplyKind, ApplyOp};
+use ferris_schema::contract::ListRequest;
 use std::collections::HashMap;
 
 impl RealHostApi {
@@ -73,11 +74,47 @@ impl RealHostApi {
         doctype: &str,
         query: &ListDocsQuery,
     ) -> Result<Vec<DocRecord>> {
+        // The advanced fields have one implementation: the structural
+        // `ListRequest` runner the REST route and the Desk already use. A query
+        // with neither keeps the historical engine path, unchanged for existing
+        // guests (`ne`/`between` included).
+        if query.has_advanced_list() {
+            let request = query.to_list_request()?;
+            let response = self.list_requested_ambient(doctype, &request).await?;
+            return Ok(response
+                .data
+                .iter()
+                .map(|value| Self::doc_record(value, doctype, query.fields.as_deref()))
+                .collect());
+        }
         let (documents, _) = self.query_documents(doctype, query, true, false).await?;
         Ok(documents
             .iter()
             .map(|value| Self::doc_record(value, doctype, query.fields.as_deref()))
             .collect())
+    }
+
+    /// `DocStore::list_requested` bound to the ambient plugin identity.
+    ///
+    /// The store reads the task's user, so the bridge binds exactly the identity
+    /// the guest sees (`User::guest` when the operation is anonymous): an outer
+    /// request scope must never widen a plugin call.
+    async fn list_requested_ambient(
+        &self,
+        doctype: &str,
+        request: &ListRequest,
+    ) -> Result<ferris_api::ListResponse<Value>> {
+        let current = self.current_user();
+        let user_id = current.as_ref().map(|user| user.id.clone());
+        let ambient = current.unwrap_or_else(ferris_auth::user::User::guest);
+        // The list runner owns a large future (metadata, planning, engine);
+        // box it so it does not sit on the bridge's stack for the whole call.
+        Box::pin(ferris_document::with_user(Some(ambient), async {
+            ferris_api::DocStore::list_requested(&self.pool, doctype, request, user_id.as_deref())
+                .await
+        }))
+        .await
+        .map_err(anyhow::Error::from)
     }
 
     /// Advanced list: the JSON body of `POST /api/resource/{doctype}/list` in,
@@ -86,28 +123,16 @@ impl RealHostApi {
     /// The call is delegated to [`ferris_api::DocStore::list_requested`], the
     /// one list runner the REST route and the Desk use, so OR groups, `search`,
     /// ordering and pagination have one implementation and one permission
-    /// policy. The store reads the **ambient** task user, so the bridge binds
-    /// exactly the identity the guest sees (`User::guest` when the operation is
-    /// anonymous): an outer request scope must never widen a plugin call.
+    /// policy.
     pub(super) async fn docstore_list_json(&self, doctype: &str, request: &str) -> Result<String> {
-        let request: ferris_schema::contract::ListRequest =
-            serde_json::from_str(request).map_err(|error| {
-                anyhow::Error::new(ferris_core::Error::Validation(
-                    ferris_core::ValidationError::Invalid(format!(
-                        "invalid list request JSON: {error}"
-                    )),
-                ))
-            })?;
-        let current = self.current_user();
-        let user_id = current.as_ref().map(|user| user.id.clone());
-        let ambient = current.unwrap_or_else(ferris_auth::user::User::guest);
-        // The list runner owns a large future (metadata, planning, engine);
-        // box it so it does not sit on the bridge's stack for the whole call.
-        let response = Box::pin(ferris_document::with_user(Some(ambient), async {
-            ferris_api::DocStore::list_requested(&self.pool, doctype, &request, user_id.as_deref())
-                .await
-        }))
-        .await?;
+        let request: ListRequest = serde_json::from_str(request).map_err(|error| {
+            anyhow::Error::new(ferris_core::Error::Validation(
+                ferris_core::ValidationError::Invalid(format!(
+                    "invalid list request JSON: {error}"
+                )),
+            ))
+        })?;
+        let response = self.list_requested_ambient(doctype, &request).await?;
         // One serialization of the whole envelope: the rows inside `data` are
         // not re-encoded individually, and the wire shape is the route's.
         Ok(serde_json::to_string(&response)?)
@@ -223,6 +248,16 @@ impl RealHostApi {
     /// the page, so column-backed predicates become a single `COUNT(*)` and
     /// large telemetry windows never cross the plugin boundary.
     pub(super) async fn docstore_count(&self, doctype: &str, query: &ListDocsQuery) -> Result<u64> {
+        // Advanced filters go through the same `ListRequest` runner as the
+        // list: its `total` is the real count over what the caller may read,
+        // not the size of a page.
+        if query.has_advanced_list() {
+            let mut request = query.to_list_request()?;
+            request.limit_start = 0;
+            request.limit_page_length = 1;
+            let response = self.list_requested_ambient(doctype, &request).await?;
+            return Ok(response.total);
+        }
         let (_, total) = self.query_documents(doctype, query, false, false).await?;
         Ok(total)
     }

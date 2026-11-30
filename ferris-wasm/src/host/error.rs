@@ -34,8 +34,8 @@ impl From<anyhow::Error> for HostError {
 /// listeners, TLS termination, stream writes). The runtime refuses them with
 /// this typed error instead of answering `Ok` and pretending: a guest that
 /// branches on the failure gets the truth, and the day the server wires the
-/// surface the error disappears. It maps to the WIT `internal` variant because
-/// `types.error` has no `unimplemented` case — the prefix keeps it greppable.
+/// surface the error disappears. It maps onto the WIT `unimplemented`/
+/// `unsupported` cases, which the contract documents as `501`.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum BridgeError {
     /// No implementation exists in this runtime at all.
@@ -136,10 +136,8 @@ pub(crate) fn to_wit_error(err: &anyhow::Error) -> crate::ferris::framework::typ
         HostError::ValidationFailed(msg) => WitError::ValidationFailed(msg),
         HostError::Conflict(msg) => WitError::Conflict(msg),
         HostError::RateLimited(retry_after) => WitError::RateLimited(retry_after),
-        // `types.error` has no unimplemented/unsupported case; the message keeps
-        // the distinction legible for an operator and greppable in a log.
-        HostError::Unimplemented(msg) => WitError::Internal(format!("unimplemented: {msg}")),
-        HostError::Unsupported(msg) => WitError::Internal(format!("unsupported: {msg}")),
+        HostError::Unimplemented(msg) => WitError::Unimplemented(msg),
+        HostError::Unsupported(msg) => WitError::Unsupported(msg),
         HostError::Internal(msg) => WitError::Internal(msg),
     }
 }

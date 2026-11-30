@@ -58,6 +58,7 @@ impl Guest for ProbeTrap {
             config: None,
             plugin_version: None,
             requires: None,
+            requires_apps: None,
         })
     }
 

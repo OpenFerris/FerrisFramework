@@ -6,9 +6,9 @@ use async_trait::async_trait;
 use super::error::BridgeError;
 use super::types::{
     CertUsage, DnsZone, DocAggregateRow, DocAggregateSpec, DocOp, DocRecord, ExecutionContext,
-    ListDocsQuery, OutboundHttpRequest, OutboundHttpResponse, OutboundStreamSpec, ProcessOutput,
-    ProcessSpec, RawSpec, RequestContext, ScheduleInfo, SchemaDoctypeMeta, StreamInfo,
-    StreamListenerSpec, UdpListenerSpec, UdpSpec, UserContext,
+    JobState, ListDocsQuery, OutboundHttpRequest, OutboundHttpResponse, OutboundStreamSpec,
+    ProcessOutput, ProcessSpec, RawSpec, RequestContext, ScheduleInfo, SchemaDoctypeMeta,
+    StreamInfo, StreamListenerSpec, UdpListenerSpec, UdpSpec, UserContext,
 };
 
 /// The services the framework offers to plugins. This is the host side of the
@@ -160,7 +160,29 @@ pub trait HostApi: Send + Sync + 'static {
     // -- scheduler ----------------------------------------------------------
     /// Register the calling plugin's cron schedule; returns its id.
     async fn scheduler_schedule(&self, plugin: &str, record: &str) -> Result<String>;
+    /// Enqueue a one-shot job and discard its id (`platform::enqueue-job`).
+    ///
+    /// Kept for compatibility; `scheduler_enqueue_id` is the call that reveals
+    /// the queue-assigned id so `scheduler_job_status` can observe it.
     async fn scheduler_enqueue(&self, plugin: &str, job_type: &str, payload: &str) -> Result<()>;
+    /// Enqueue a one-shot job and return the queue-assigned id
+    /// (`platform::enqueue-job-id`).
+    ///
+    /// A runtime with no queue backend must fail with
+    /// [`BridgeError::unsupported`](super::BridgeError): returning an id that
+    /// names no job would be a fabricated success.
+    async fn scheduler_enqueue_id(
+        &self,
+        plugin: &str,
+        job_type: &str,
+        payload: &str,
+    ) -> Result<String>;
+    /// The state of a job the calling plugin owns (`platform::job-status`).
+    ///
+    /// A job whose type belongs to another app is `permission-denied`; an
+    /// unknown id is `not-found`; a bare (unprefixed) type belongs to no app
+    /// and is not queryable.
+    async fn scheduler_job_status(&self, plugin: &str, job_id: &str) -> Result<JobState>;
     /// Remove one of the calling plugin's schedules.
     async fn scheduler_cancel(&self, plugin: &str, schedule_id: &str) -> Result<()>;
     /// The calling plugin's schedules, as `(id, job_name, cron, enabled)`.

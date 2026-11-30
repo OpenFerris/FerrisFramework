@@ -71,6 +71,13 @@ impl From<wit_data::Filter> for DocFilter {
 pub(super) fn list_query_from_wit(query: wit_data::Query) -> ListDocsQuery {
     ListDocsQuery {
         filters: query.filters.into_iter().map(DocFilter::from).collect(),
+        or_groups: query
+            .or_groups
+            .unwrap_or_default()
+            .into_iter()
+            .map(|group| group.into_iter().map(DocFilter::from).collect())
+            .collect(),
+        search: query.search,
         order_by: query
             .order_by
             .into_iter()
@@ -494,6 +501,11 @@ mod tests {
                 filter("status", wit::FilterOp::Eq),
                 filter("n", wit::FilterOp::Gte),
             ],
+            or_groups: Some(vec![
+                vec![filter("region", wit::FilterOp::Eq)],
+                vec![filter("tag", wit::FilterOp::Like)],
+            ]),
+            search: Some("alpha".into()),
             order_by: vec![
                 wit::Sort {
                     field: "creation".into(),
@@ -527,6 +539,20 @@ mod tests {
         assert_eq!(mapped.limit, Some(10));
         assert_eq!(mapped.offset, Some(20));
         assert_eq!(mapped.fields, Some(vec!["name".to_string()]));
+        assert_eq!(mapped.search.as_deref(), Some("alpha"));
+        assert_eq!(
+            mapped
+                .or_groups
+                .iter()
+                .map(|group| {
+                    group
+                        .iter()
+                        .map(|f| (f.field.as_str(), f.op.as_str()))
+                        .collect::<Vec<_>>()
+                })
+                .collect::<Vec<_>>(),
+            vec![vec![("region", "eq")], vec![("tag", "like")]]
+        );
     }
 
     /// `write` flattens `name` and carries the disposition the engine needs to

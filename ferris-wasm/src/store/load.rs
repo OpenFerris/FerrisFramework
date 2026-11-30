@@ -58,6 +58,39 @@ impl PluginStore {
         Ok(plugin)
     }
 
+    /// Compile + instantiate a component without publishing it.
+    ///
+    /// The boot loader uses this to read every app's `describe()` (and its
+    /// `requires-apps`) before deciding the load order: the component exists in
+    /// memory but is not in the registry, not wired and not serving, so an app
+    /// can never observe a dependency that has not been published first. Pair it
+    /// with [`Self::publish_component`] in dependency order.
+    ///
+    /// # Errors
+    ///
+    /// The component fails to compile or instantiate.
+    pub fn preload_component(&self, bytes: &[u8], name: &str) -> Result<Arc<Plugin>> {
+        self.remember(bytes, name);
+        self.compile(bytes, name)
+    }
+
+    /// Wire and publish a component already built by
+    /// [`Self::preload_component`].
+    ///
+    /// Wiring registers the app's `DocType`s and lifecycle events **before** the
+    /// swap, so no request reaches a plugin whose schema is not registered. A
+    /// failure leaves every previously published app serving.
+    ///
+    /// # Errors
+    ///
+    /// Wiring fails (a `DocType` is refused, or `describe()` traps).
+    pub fn publish_component(self: &Arc<Self>, plugin: &Arc<Plugin>) -> Result<()> {
+        self.start_drainer();
+        self.wire_events_of(plugin)?;
+        self.swap(plugin.clone());
+        Ok(())
+    }
+
     /// Compile a component, wire what it declares, and only then publish it.
     ///
     /// On any failure the previously loaded plugin stays in place and is the one

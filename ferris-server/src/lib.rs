@@ -43,6 +43,7 @@ pub mod pki;
 pub mod plugin_net;
 #[cfg(feature = "wasm")]
 pub mod plugin_process;
+pub mod request_context;
 pub mod roles;
 pub mod router;
 pub mod server;
@@ -54,6 +55,7 @@ pub mod workspaces;
 
 pub use client_identity::{PluginClientIdentity, current_client_identity, with_client_identity};
 pub use ferris_core::host_features::HostFeatures;
+pub use request_context::{bind_request_context, current_request_headers, with_request_headers};
 pub use roles::{ServerRole, ServerRoles};
 pub use router::build_router;
 pub use server::{Server, ServerSettings};

@@ -27,6 +27,41 @@ fn text(body: String) -> Response {
     }
 }
 
+/// `locale|timezone|request-id|credential-seen` for the current call, read
+/// from `platform.context`. The last field proves the host never forwards
+/// cookies or `authorization` on the `/api/method` path.
+fn context_answer(req: &HttpRequest) -> String {
+    match ferris::framework::platform::context() {
+        Ok(context) => {
+            let credential = req.headers.iter().any(|(name, _)| {
+                name.eq_ignore_ascii_case("cookie") || name.eq_ignore_ascii_case("authorization")
+            });
+            format!(
+                "{}|{}|{}|{credential}",
+                context.locale,
+                context.timezone,
+                context.request_id.unwrap_or_else(|| "-".to_string()),
+            )
+        }
+        Err(_) => "error|error|-|false".to_string(),
+    }
+}
+
+/// A JSON string literal for `value` (quotes and backslashes escaped).
+fn json_string(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for c in value.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            _ => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
 struct Probe;
 
 /// The typed descriptor: capabilities, one catch-all route, and no doctypes,
@@ -78,7 +113,15 @@ impl Guest for Probe {
             themes: Vec::new(),
             folders: Vec::new(),
             workspaces: Vec::new(),
-            methods: Vec::new(),
+            // One method, so a host test can drive `/api/method/probe.context`
+            // end to end: the guest answers with its `platform.context`.
+            methods: vec![ferris::framework::descriptor::Method {
+                name: "probe.context".to_string(),
+                params: Vec::new(),
+                returns: "string".to_string(),
+                description: "Echoes the platform context of the call".to_string(),
+                overrides: false,
+            }],
             ui_extensions: None,
             dashboards: None,
             widgets: None,
@@ -88,6 +131,7 @@ impl Guest for Probe {
             config: None,
             plugin_version: None,
             requires: None,
+            requires_apps: None,
         })
     }
 
@@ -182,6 +226,13 @@ impl Guest for Probe {
                 }
                 Ok(text(format!("{}|{}", req.path, body)))
             }
+            // The request's `platform.context`: locale, timezone, correlation
+            // id and whether a credential header ever crossed. `/context` is
+            // the host-level probe; `/api/method/probe.context` is the same
+            // answer for the synthetic `/api/method` forward, wrapped as a JSON
+            // string because the RPC path hands the reply back as a `Value`.
+            "/context" => Ok(text(context_answer(&req))),
+            "/api/method/probe.context" => Ok(text(json_string(&context_answer(&req)))),
             // A status and headers of the guest's own choosing.
             "/teapot" => Ok(Response {
                 status: 418,

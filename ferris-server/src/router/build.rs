@@ -46,6 +46,7 @@ use tower_http::{
 use tracing::{info, warn};
 
 use crate::client_identity::bind_client_identity;
+use crate::request_context::bind_request_context;
 use crate::roles::ServerRole;
 use crate::server::ServerSettings;
 #[cfg(feature = "wasm")]
@@ -579,7 +580,12 @@ pub fn build_router(
                 auth_state.clone(),
                 require_auth_or_device,
             ))
-            .layer(from_fn(bind_client_identity));
+            .layer(from_fn(bind_client_identity))
+            // Outermost: capture the allowlisted context headers (`x-request-id`,
+            // `accept-language`, `x-timezone`, …) before the handler runs, so a
+            // `/api/method` forwarder can carry them into the guest's
+            // `platform.context`. Credentials are never copied.
+            .layer(from_fn(bind_request_context));
         router = router.merge(api_router);
         info!("api role mounted (with auth middleware)");
     }

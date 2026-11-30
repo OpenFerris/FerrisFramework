@@ -412,6 +412,8 @@ fn framework_wit_parses() {
             "cache-clear",
             "schedule",
             "enqueue-job",
+            "enqueue-job-id",
+            "job-status",
             "cancel-schedule",
             "list-schedules",
             "sign-csr",
@@ -530,6 +532,8 @@ fn handle_request_is_typed() {
             ("conflict", Some("string".to_string())),
             ("rate-limited", Some("u32".to_string())),
             ("timeout", Some("string".to_string())),
+            ("unsupported", Some("string".to_string())),
+            ("unimplemented", Some("string".to_string())),
             ("internal", Some("string".to_string())),
         ],
         "error taxonomy"
@@ -602,6 +606,7 @@ fn describe_is_typed() {
             ("locales", "option<list<string>>".to_string()),
             ("plugin-version", "option<string>".to_string()),
             ("requires", "option<list<string>>".to_string()),
+            ("requires-apps", "option<list<string>>".to_string()),
         ],
         "descriptor record fields"
     );
@@ -874,6 +879,8 @@ fn data_surface_has_one_write_and_one_batch() {
         record_fields(&ctx, data, "query"),
         vec![
             ("filters", "list<filter>".to_string()),
+            ("or-groups", "option<list<list<filter>>>".to_string()),
+            ("search", "option<string>".to_string()),
             ("order-by", "list<sort>".to_string()),
             ("limit", "option<u32>".to_string()),
             ("offset", "option<u32>".to_string()),
@@ -1081,6 +1088,36 @@ fn io_and_platform_are_the_network_surface() {
             ("job-type", "string".to_string()),
             ("payload", "string".to_string()),
         ]
+    );
+    assert_eq!(
+        param_strs(&ctx, func(platform, "enqueue-job-id")),
+        vec![
+            ("job-type", "string".to_string()),
+            ("payload", "string".to_string()),
+        ]
+    );
+    assert_eq!(
+        result_types(&ctx, func(platform, "enqueue-job-id")),
+        (Some("string".to_string()), Some("error".to_string()))
+    );
+
+    // A job's observable state is a typed record, and the app may only ask
+    // about an id that names one of its own jobs.
+    assert_eq!(
+        record_fields(&ctx, platform, "job-state"),
+        vec![
+            ("id", "string".to_string()),
+            ("status", "string".to_string()),
+            ("error", "option<string>".to_string()),
+        ]
+    );
+    assert_eq!(
+        param_strs(&ctx, func(platform, "job-status")),
+        vec![("job-id", "string".to_string())]
+    );
+    assert_eq!(
+        result_types(&ctx, func(platform, "job-status")),
+        (Some("job-state".to_string()), Some("error".to_string()))
     );
 
     // Scheduler: `schedule` returns the new id, `cancel-schedule` and

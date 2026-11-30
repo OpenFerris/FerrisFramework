@@ -289,6 +289,7 @@ impl Guest for Probe {
             config: None,
             plugin_version: None,
             requires: None,
+            requires_apps: None,
         })
     }
 

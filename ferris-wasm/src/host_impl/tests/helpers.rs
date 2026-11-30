@@ -20,6 +20,7 @@ fn register_fixtures() {
             FieldMeta::data("title"),
             FieldMeta::data("region"),
             FieldMeta::data("amount"),
+            FieldMeta::data("status"),
         ],
         ..Default::default()
     });

@@ -151,12 +151,19 @@ pub async fn definition(
 
 /// Run a saved report as `user`.
 ///
+/// This is the shared entry point behind `POST /api/report/{name}/run` and the
+/// `report.run` base method: the `Report` row, its `allowed_roles`, the
+/// `ref_doctype` permission and the single read-only statement rule are decided
+/// here once, not per surface.
+///
 /// # Errors
 ///
 /// A permission error when the caller cannot read the `Report` row or lacks
-/// `Report` on its source DocType, a validation error for an unsupported report
-/// type or a malformed/undeclared filter, or the database error of the query.
-pub(crate) async fn run_report(
+/// `Report` on its source `DocType`, a validation error for an unsupported
+/// report type or a malformed/undeclared filter, or the database error of the
+/// query.
+#[allow(clippy::result_large_err)]
+pub async fn run_report(
     state: &ApiState,
     user: &ferris_core::User,
     name: &str,
@@ -224,10 +231,17 @@ fn report_roles_allow(doc: &Value, user: &ferris_core::User) -> bool {
 
 /// What `GET /api/report` returns: the definition fields a caller needs to
 /// choose a report, not the SQL.
-pub(crate) async fn available_reports(
-    state: &ApiState,
-    user: &ferris_core::User,
-) -> Result<Vec<Value>> {
+///
+/// This is the public entry point for a host surface (the `report.list` base
+/// method) that must apply the same `allowed_roles` filter as the HTTP route;
+/// it never publishes `query` or `script`.
+///
+/// # Errors
+///
+/// The database error of listing the `Report` rows, or of reading their
+/// effective metadata.
+#[allow(clippy::result_large_err)]
+pub async fn available_reports(state: &ApiState, user: &ferris_core::User) -> Result<Vec<Value>> {
     let meta = ferris_api::store::effective_meta(&state.pool, REPORT).await?;
     let mut ctx = EngineContext::new(REPORT.to_string(), "");
     ctx.meta = meta.as_ref();

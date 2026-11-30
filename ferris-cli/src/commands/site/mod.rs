@@ -640,6 +640,18 @@ fn install_app(manager: &SiteManager, site: &str, app: &str, force: bool) -> Res
     if applied > 0 {
         info!("Applied {applied} permission row(s) from the app package");
     }
+    // The app is now in the site: validate its `requires-apps` against what the
+    // site has installed and enabled. An absent dependency or a cycle fails the
+    // install here instead of leaving a site that cannot boot.
+    #[cfg(feature = "wasm")]
+    {
+        let site_config = manager.get(site)?;
+        let plugins = manager.plugins_root(site)?;
+        let components = super::plugin_boot::discover(&plugins, &site_config.apps)?;
+        let rt = crate::runtime::block_on_runtime(Some(2))?;
+        let pool = rt.block_on(ferris_db::memory_db())?;
+        super::plugin_boot::validate_dependencies(&rt, pool, &plugins, &components)?;
+    }
     // The world and the component are now in the site and the permissions are
     // applied: let the app prepare its own data/schema before the command
     // reports success. An app with no `app-install` hook answers 404 and is

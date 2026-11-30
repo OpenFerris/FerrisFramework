@@ -316,6 +316,17 @@ pub struct ScheduleInfo {
     pub enabled: bool,
 }
 
+/// The observable state of one enqueued job — the host side of the WIT
+/// `platform/job-state` record.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JobState {
+    pub id: String,
+    /// The queue's `snake_case` status (`pending`, `running`, `success`, …).
+    pub status: String,
+    /// The failure text when the job ran and failed; `None` otherwise.
+    pub error: Option<String>,
+}
+
 /// One operator filter bound to a document field's string value — the host
 /// side of the WIT `docstore/filter` record, so [`HostApi`] stays free of the
 /// generated WIT types.
@@ -338,6 +349,13 @@ pub struct ListDocsQuery {
     /// does not push down) are applied by the host after the engine match,
     /// which keeps pagination honest.
     pub filters: Vec<DocFilter>,
+    /// Advanced OR: every inner list is a conjunction (its filters are ANDed),
+    /// the groups are ORed with each other, and the result is ANDed with
+    /// `filters`. An empty outer list means no advanced groups.
+    pub or_groups: Vec<Vec<DocFilter>>,
+    /// The Desk's full-text term (case-insensitive substring over the
+    /// document). A blank term is no filter.
+    pub search: Option<String>,
     /// (field, "asc"|"desc") sort keys, applied in order.
     pub order_by: Vec<(String, String)>,
     /// Page size; the host caps a missing limit at 1000 rows.

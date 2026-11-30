@@ -162,6 +162,7 @@ mod tests {
             config: None,
             plugin_version: None,
             requires: None,
+            requires_apps: None,
         };
 
         let network = NetworkSpec::from(&described);

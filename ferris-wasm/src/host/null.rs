@@ -6,9 +6,9 @@ use async_trait::async_trait;
 use super::api::HostApi;
 use super::error::BridgeError;
 use super::types::{
-    DnsZone, DocAggregateRow, DocAggregateSpec, DocOp, DocRecord, ExecutionContext, ListDocsQuery,
-    OutboundHttpRequest, OutboundHttpResponse, ProcessOutput, ProcessSpec, RawSpec, ScheduleInfo,
-    SchemaDoctypeMeta, StreamInfo, UdpListenerSpec, UdpSpec, UserContext,
+    DnsZone, DocAggregateRow, DocAggregateSpec, DocOp, DocRecord, ExecutionContext, JobState,
+    ListDocsQuery, OutboundHttpRequest, OutboundHttpResponse, ProcessOutput, ProcessSpec, RawSpec,
+    ScheduleInfo, SchemaDoctypeMeta, StreamInfo, UdpListenerSpec, UdpSpec, UserContext,
 };
 
 /// A host service that rejects every call.
@@ -177,6 +177,21 @@ impl HostApi for NullHost {
         _payload: &str,
     ) -> Result<()> {
         anyhow::bail!("scheduler service is not enabled in this runtime")
+    }
+    async fn scheduler_enqueue_id(
+        &self,
+        _plugin: &str,
+        _job_type: &str,
+        _payload: &str,
+    ) -> Result<String> {
+        Err(BridgeError::unsupported(
+            "platform::enqueue-job-id (the null host owns no job queue)",
+        ))
+    }
+    async fn scheduler_job_status(&self, _plugin: &str, _job_id: &str) -> Result<JobState> {
+        Err(BridgeError::unsupported(
+            "platform::job-status (the null host owns no job queue)",
+        ))
     }
     async fn scheduler_cancel(&self, _plugin: &str, _schedule_id: &str) -> Result<()> {
         anyhow::bail!("scheduler service is not enabled in this runtime")

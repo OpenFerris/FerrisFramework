@@ -160,6 +160,190 @@ async fn list_docs_json_rejects_invalid_json() {
     );
 }
 
+/// The typed `query` gained `search` and `or-groups`: they are mapped onto the
+/// same `ListRequest` runner, so `filters AND (g1 OR g2)` is evaluated by the
+/// one list implementation and the page stays honest.
+#[tokio::test]
+#[allow(clippy::large_futures)] // the list runner is deliberately a full store call
+async fn typed_list_supports_and_or_search_and_pagination() {
+    let host = test_host(memory_pool().await);
+    for (name, title, region, status) in [
+        ("P-1", "alpha", "east", "open"),
+        ("P-2", "beta", "east", "open"),
+        ("P-3", "alpha", "west", "closed"),
+        ("P-4", "gamma", "west", "open"),
+    ] {
+        host.docstore_create(
+            "Probe",
+            &format!(
+                r#"{{"name":"{name}","title":"{title}","region":"{region}","status":"{status}"}}"#
+            ),
+        )
+        .await
+        .expect("seed row");
+    }
+
+    let and_or = ListDocsQuery {
+        filters: vec![DocFilter {
+            field: "status".into(),
+            op: "eq".into(),
+            value: "open".into(),
+        }],
+        or_groups: vec![
+            vec![DocFilter {
+                field: "title".into(),
+                op: "eq".into(),
+                value: "alpha".into(),
+            }],
+            vec![DocFilter {
+                field: "region".into(),
+                op: "eq".into(),
+                value: "west".into(),
+            }],
+        ],
+        ..Default::default()
+    };
+    let mut rows = host
+        .docstore_list("Probe", &and_or)
+        .await
+        .expect("AND + OR list");
+    rows.sort_by(|a, b| a.name.cmp(&b.name));
+    assert_eq!(
+        rows.iter().map(|row| row.name.as_str()).collect::<Vec<_>>(),
+        vec!["P-1", "P-4"],
+        "status=open AND (title=alpha OR region=west)"
+    );
+    assert_eq!(
+        host.docstore_count("Probe", &and_or).await.expect("count"),
+        2,
+        "the count uses the same filters as the list"
+    );
+
+    // Inside one OR group the filters are ANDed: east AND alpha is P-1 only,
+    // not every east row plus every alpha row.
+    let conjunction = ListDocsQuery {
+        or_groups: vec![vec![
+            DocFilter {
+                field: "region".into(),
+                op: "eq".into(),
+                value: "east".into(),
+            },
+            DocFilter {
+                field: "title".into(),
+                op: "eq".into(),
+                value: "alpha".into(),
+            },
+        ]],
+        ..Default::default()
+    };
+    let rows = host
+        .docstore_list("Probe", &conjunction)
+        .await
+        .expect("inner conjunction");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].name, "P-1");
+
+    // Search is the Desk term: case-insensitive over the document.
+    let search = ListDocsQuery {
+        search: Some("ALPHA".into()),
+        ..Default::default()
+    };
+    let rows = host.docstore_list("Probe", &search).await.expect("search");
+    assert_eq!(rows.len(), 2, "both alpha rows, regardless of case");
+    assert_eq!(
+        host.docstore_count("Probe", &search).await.expect("count"),
+        2
+    );
+
+    // Pagination is applied to the filtered set, not before it.
+    let page = ListDocsQuery {
+        filters: vec![DocFilter {
+            field: "status".into(),
+            op: "eq".into(),
+            value: "open".into(),
+        }],
+        order_by: vec![("name".into(), "asc".into())],
+        limit: Some(1),
+        offset: Some(1),
+        ..Default::default()
+    };
+    let rows = host.docstore_list("Probe", &page).await.expect("page");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].name, "P-2");
+}
+
+/// The advanced typed list cannot express `ne`/`between` through the structural
+/// grammar, so the combination is refused with `validation-failed` and points
+/// at the complete escape hatch instead of silently dropping the predicate.
+#[tokio::test]
+async fn typed_list_rejects_serial_ops_with_advanced_fields() {
+    let host = test_host(memory_pool().await);
+    let query = ListDocsQuery {
+        filters: vec![DocFilter {
+            field: "title".into(),
+            op: "ne".into(),
+            value: "drop".into(),
+        }],
+        search: Some("keep".into()),
+        ..Default::default()
+    };
+    let error = host
+        .docstore_list("Probe", &query)
+        .await
+        .expect_err("ne + search is not representable in ListRequest");
+    assert!(
+        matches!(
+            crate::host::classify_host_error(&error),
+            crate::host::HostError::ValidationFailed(_)
+        ),
+        "expected validation-failed, got {error:?}"
+    );
+}
+
+/// An empty OR group is a malformed query: it would otherwise mean "match
+/// everything" by accident.
+#[tokio::test]
+async fn typed_list_rejects_an_empty_or_group() {
+    let host = test_host(memory_pool().await);
+    let query = ListDocsQuery {
+        or_groups: vec![Vec::new()],
+        ..Default::default()
+    };
+    let error = host
+        .docstore_list("Probe", &query)
+        .await
+        .expect_err("an empty group is invalid");
+    assert!(
+        matches!(
+            crate::host::classify_host_error(&error),
+            crate::host::HostError::ValidationFailed(_)
+        ),
+        "expected validation-failed, got {error:?}"
+    );
+}
+
+/// Advanced typed filters run with the caller's permissions, exactly like the
+/// JSON list and the typed simple list.
+#[tokio::test]
+#[allow(clippy::large_futures)]
+async fn typed_list_advanced_is_filtered_by_the_caller_permissions() {
+    let host = test_host(memory_pool().await);
+    host.docstore_create("Probe", r#"{"name":"P-1","title":"secret"}"#)
+        .await
+        .expect("seed row");
+
+    host.set_current_user(Some(plain_user("stranger@local")));
+    let query = ListDocsQuery {
+        search: Some("secret".into()),
+        ..Default::default()
+    };
+    let rows = host
+        .docstore_list("Probe", &query)
+        .await
+        .expect("the query itself is allowed");
+    assert!(rows.is_empty(), "no DocPerm means no row");
+}
+
 /// R-4: `upsert` creates on the first call and updates the same row on a
 /// retry, so an ingest replay never forks a second document.
 #[tokio::test]

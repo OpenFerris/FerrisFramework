@@ -54,7 +54,7 @@ package ferris:framework@0.4.0;
 /// Wire types and the policy vocabulary every other interface shares.
 interface types {
     /// A classified failure; the host maps the kind to a status without parsing text: 404, 403,
-    /// 422, 409, 429, 504, 500.
+    /// 422, 409, 429, 504, 501, 500.
     variant error {
         not-found(string),
         /// An ungranted capability always reports this variant, naming it (403).
@@ -64,6 +64,13 @@ interface types {
         /// Payload is the retry-after delay in seconds (429).
         rate-limited(u32),
         timeout(string),
+        /// The host understands the request but cannot honour this shape or lacks the
+        /// surface it needs (501). Reported when the running binary did not compile the
+        /// subsystem or a declaration cannot be served, never as a fabricated success.
+        unsupported(string),
+        /// The host has no implementation of the surface at all (501). Distinct from
+        /// `unsupported`: nothing exists to widen or configure.
+        unimplemented(string),
         internal(string),
     }
 
@@ -367,12 +374,24 @@ interface data {
         desc: bool,
     }
 
-    /// Filters are ANDed. `eq` is answered by the host's index; the rest run through the query
-    /// engine after the equality match, so pagination stays honest. Post-processing is bounded
-    /// by the host's scan cap: exceeding it is `validation-failed`, never a truncated total.
-    /// `fields` projects `doc.data` (system fields always present).
+    /// The typed list. `filters` are ANDed. `or-groups` adds advanced OR: each
+    /// inner list is a conjunction (its filters are ANDed), the groups are ORed
+    /// with each other, and the whole result is ANDed with `filters` —
+    /// `filters AND (g1 OR g2 OR …)`. `search` is the Desk's full-text term over
+    /// the document (case-insensitive substring); a blank term is no filter.
+    /// `eq` is answered by the host's index; the rest run through the query
+    /// engine after the equality match, so pagination stays honest.
+    /// Post-processing is bounded by the host's scan cap: exceeding it is
+    /// `validation-failed`, never a truncated total. `fields` projects
+    /// `doc.data` (system fields always present).
+    ///
+    /// The pair (`ne`, `between`) is answered in Rust and cannot be combined
+    /// with `or-groups`/`search` in the typed call; use `list-docs-json`, which
+    /// accepts the Desk's full structural filter grammar, for that case.
     record query {
         filters: list<filter>,
+        or-groups: option<list<list<filter>>>,
+        search: option<string>,
         order-by: list<sort>,
         limit: option<u32>,
         offset: option<u32>,
@@ -451,10 +470,12 @@ interface data {
         is-single: bool,
     }
 
-    /// The typed, simple list: filters are ANDed and the result is one `doc`
-    /// per row. For OR groups, full-text `search`, the Desk's structural
-    /// `filters` grammar or any advanced list parameter, use `list-docs-json`.
-    /// Both read through the same engine with the same user permissions.
+    /// The typed list: `filters` are ANDed, `or-groups` adds OR groups and
+    /// `search` the Desk's full-text term (see `query`). The result is one
+    /// `doc` per row. The Rust-only `ne`/`between` predicates cannot be
+    /// combined with `or-groups`/`search` here; for the Desk's full structural
+    /// filter grammar, use `list-docs-json`. Both read through the same engine
+    /// with the same user permissions.
     list-docs: func(doctype: string, query: query) -> result<list<doc>, error>;
 
     /// Advanced list: `request` is the exact JSON body `POST
@@ -464,12 +485,12 @@ interface data {
     /// route's JSON response envelope: `data`, `total`, `page`, `page_size`,
     /// `limit`, `offset`.
     ///
-    /// This is the way to express an OR group or a `search` term from an app,
-    /// and the only list entry point that accepts the Desk's filter grammar.
-    /// It runs through the same store, engine and permission policy as the
-    /// route, so it is not a second query runner: `total` is the real count
+    /// This is the complete escape hatch: any structural filter combination
+    /// (including `ne`/`between` alongside `search`) and the Desk's filter
+    /// grammar. It runs through the same store, engine and permission policy as
+    /// the route, so it is not a second query runner: `total` is the real count
     /// over what the caller may read, and rows are serialized once, inside the
-    /// envelope. `list-docs` remains the typed simple path.
+    /// envelope. `list-docs` remains the typed path.
     ///
     /// A `request` that is not valid `ListRequest` JSON is `validation-failed`.
     /// Requires `docstore-read`; the engine still authorizes every row as the
@@ -881,6 +902,17 @@ interface platform {
         enabled: bool,
     }
 
+    /// The observable state of one enqueued job. `status` is the queue's own
+    /// snake_case value (`pending`, `queued`, `running`, `success`, `failed`,
+    /// `retrying`, `cancelled`, `dead_letter`); `error` is the failure text when
+    /// the job ran and failed, and `none` while it is pending/running or after a
+    /// success. Only the app that owns the job's `<app>.*` type may read it.
+    record job-state {
+        id: string,
+        status: string,
+        error: option<string>,
+    }
+
     /// What a certificate is for; `server` additionally needs `tls-server`.
     enum cert-usage {
         client,
@@ -1016,8 +1048,20 @@ interface platform {
     schedule: func(payload: string) -> result<string, error>;
 
     /// Enqueue a one-shot job; the worker re-enters the app through `handle-job` with this
-    /// `job-type` and payload.
+    /// `job-type` and payload. Kept for compatibility: the id is discarded, so use
+    /// `enqueue-job-id` when the app needs to observe the job afterwards.
     enqueue-job: func(job-type: string, payload: string) -> result<_, error>;
+
+    /// Enqueue a one-shot job and return the queue-assigned id, which `job-status` accepts.
+    /// The type must be the app's own `<app>.<job>` (or a bare name on a single-app
+    /// install, like `enqueue-job`). Without a job backend the call fails with `unsupported`:
+    /// an id that names no queued job would be a fabricated success.
+    enqueue-job-id: func(job-type: string, payload: string) -> result<string, error>;
+
+    /// The state of one job this app enqueued. A job of another app is `permission-denied`
+    /// and an unknown id is `not-found`, so the call never reveals another app's queue.
+    /// A bare (unprefixed) job type belongs to no app and is not queryable.
+    job-status: func(job-id: string) -> result<job-state, error>;
 
     /// Remove one of this app's schedules. Succeeds when it is already gone; rejects an id that
     /// belongs to another app.
@@ -1442,6 +1486,12 @@ interface descriptor {
         locales: option<list<string>>,
         plugin-version: option<string>,
         requires: option<list<string>>,
+        /// Apps this one needs at boot, as `<app>` names. The loader refuses to
+        /// start when a required app is not installed/enabled and loads the
+        /// dependencies before the app that names them; cycles and duplicates
+        /// are errors. These are app dependencies, not capabilities (`requires`)
+        /// or a replacement for a runtime check.
+        requires-apps: option<list<string>>,
     }
 }
 
