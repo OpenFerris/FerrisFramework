@@ -231,6 +231,18 @@ opt-level = 2
 [profile.dev.package.wasm-bindgen]
 opt-level = 1
 
+# Password hashing is CPU/memory-bound; an unoptimised Argon2 turns a login
+# into an 8-second request in a debug build. Keep the app debuggable, but build
+# the hashing stack at full speed.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.password-hash]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
+
 # Vendored serde
 [patch.crates-io]
 serde = { path = "vendor/serde" }
