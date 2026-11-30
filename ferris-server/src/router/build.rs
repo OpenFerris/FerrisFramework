@@ -926,6 +926,8 @@ pub fn build_router(
     #[cfg(feature = "web")]
     if let Some(desk) = static_desk {
         let static_assets = Router::new()
+            .route("/desk", get(serve_desk_asset))
+            .route("/desk/", get(serve_desk_asset))
             .route("/assets/{*path}", get(serve_desk_asset))
             .route("/pkg/{*path}", get(serve_desk_asset))
             .route("/favicon.svg", get(serve_desk_asset))
