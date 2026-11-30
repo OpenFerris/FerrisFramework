@@ -1,7 +1,7 @@
 # Cierre de paridad — Frappe «basics»
 
 **Fecha:** 2026-11-30
-**Base:** `FerrisFramework@a5d788b`, `FerrisCore@cf01c25`,
+**Base:** `FerrisFramework@a29d215`, `FerrisCore@cf01c25`,
 `FerrisDocs@d69678a` (ramas `feature/desk-solid-2`, `feature/desk-solid-i18n`
 y `develop`).
 **Referencia:** [`frappe-basics-audit.md`](frappe-basics-audit.md) y sus anexos.
