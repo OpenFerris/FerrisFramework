@@ -267,6 +267,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Corregido
 
+- **Memoria de arranque del servidor**: `Router::layer` clona su estado por
+  cada ruta; el logger de peticiones y el guard de páginas públicas recibían
+  `AppState` por valor y multiplicaban el registro de métodos, i18n y OpenAPI
+  por el número de rutas. Ahora comparten `Arc<AppState>`: un servidor
+  `api+web+realtime` idle baja de ~1,15 GB a ~0,52 GB de RSS.
+- **Sesión anónima**: `principal_from_extensions` ya no hace `flush()` de una
+  sesión sin id, que hacía que `tower-sessions` avisara en cada petición sin
+  cookie.
 - **Contrato del artefacto wasm**: antes de inicializar, cada feature comprueba
   que su artefacto exporta `form_*`/`list_*`; un build viejo o cruzado falla con
   un mensaje que pide `sh scripts/build-wasm.sh` en vez de un error opaco en el
