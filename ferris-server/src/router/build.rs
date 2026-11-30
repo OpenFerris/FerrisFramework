@@ -255,6 +255,9 @@ pub fn build_router(
         None
     };
 
+    #[cfg(feature = "web")]
+    let static_desk = desk.clone();
+
     // Process-wide pubsub bus: the registered broadcaster feeds it and the
     // `/events` SSE endpoint subscribes. Created before `AppState` so the route
     // and the broadcaster share one instance.
@@ -391,7 +394,7 @@ pub fn build_router(
 
     // While wiring handlers we keep `Router<AppState>`; at the end we resolve
     // the state to `Router<()>` (the type `axum::serve` needs).
-    let mut router: Router<AppState> = Router::new().route("/health", get(health));
+    let mut router: Router<AppState> = Router::new();
 
     // Public module routes are mounted before the auth layers: a module that
     // exposes a signed URL owns its own authorization (the HMAC check) and must
@@ -900,7 +903,56 @@ pub fn build_router(
 
     // ✅ Aquí se resuelve el estado: `Router<AppState>` → `Router<()>`.
     // Esta es la conversión que `axum::serve` + `into_make_service()` necesitan.
-    router.with_state(app_state)
+    let mut app = router.with_state(app_state);
+
+    // Public, session-free endpoints. `Router::layer` clones its state per
+    // route, and the auth/session stack is the expensive part of every routed
+    // request. Static hashed assets and the liveness probe do not read a
+    // session, so mounting them after the auth layer keeps the Desk download
+    // and `/health` on the fast path.
+    let public = Router::new()
+        .route("/health", get(health))
+        .layer(CompressionLayer::new().br(true).gzip(true))
+        .layer(from_fn_with_state(
+            SecurityPolicy::new(settings.config.server.tls.is_some()),
+            security_headers_with_policy,
+        ))
+        .layer(from_fn_with_state(
+            configured_allowed_hosts(settings),
+            require_allowed_host,
+        ));
+    app = app.merge(public);
+
+    #[cfg(feature = "web")]
+    if let Some(desk) = static_desk {
+        let static_assets = Router::new()
+            .route("/assets/{*path}", get(serve_desk_asset))
+            .route("/pkg/{*path}", get(serve_desk_asset))
+            .route("/favicon.svg", get(serve_desk_asset))
+            .route("/favicon.ico", get(serve_desk_asset))
+            .with_state(desk)
+            .layer(CompressionLayer::new().br(true).gzip(true))
+            .layer(from_fn_with_state(
+                SecurityPolicy::new(settings.config.server.tls.is_some()),
+                security_headers_with_policy,
+            ))
+            .layer(from_fn_with_state(
+                configured_allowed_hosts(settings),
+                require_allowed_host,
+            ));
+        app = app.merge(static_assets);
+    }
+
+    app
+}
+
+/// Serve one hashed asset from the Desk bundle outside the auth/session stack.
+#[cfg(feature = "web")]
+async fn serve_desk_asset(
+    axum::extract::State(assets): axum::extract::State<DeskAssets>,
+    request: axum::extract::Request,
+) -> Response {
+    assets.serve(request).await
 }
 
 #[cfg(test)]
