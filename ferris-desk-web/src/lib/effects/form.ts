@@ -159,9 +159,20 @@ async function answerFormRequest(
   const outcome = await apiRequest(request);
 
   if (intent.kind === "write") {
-    const command: FormCommand = isSuccess(outcome)
+    const ok = isSuccess(outcome);
+    const message = ok ? undefined : errorText(outcome);
+    // A successful create moves the route; run the observer before the
+    // command's effects, so `after_save` still sees the opening that saved and
+    // its handlers are not disposed by the next form's load.
+    await hooks.onWrite?.({
+      verb: intent.verb,
+      ok,
+      doc: ok ? (outcome.body as JsonValue) : null,
+      message,
+    });
+    const command: FormCommand = ok
       ? { WriteSucceeded: { verb: intent.verb, doc: outcome.body as JsonValue } }
-      : { WriteFailed: { verb: intent.verb, message: errorText(outcome) } };
+      : { WriteFailed: { verb: intent.verb, message: message ?? "" } };
     await formCommand(module, handle, command, hooks);
     return;
   }

@@ -1,10 +1,11 @@
 /**
  * Export of the list, in the browser.
  *
- * Export is the current page (or the selected rows) as CSV, built client-side
- * exactly like `ferris-web/src/api/export.rs::build_csv`. The server also
- * mounts `/api/data/export/{doctype}`, but the Desk exports what is on screen
- * (the reference behaviour) instead of starting a second query.
+ * The page and the selected rows are CSV built client-side exactly like
+ * `ferris-web/src/api/export.rs::build_csv`. `filteredExportPath` is the other
+ * half: the whole matching set, in CSV or JSON, is exported by
+ * `GET /api/data/export/{doctype}` with the list's own filters, search and
+ * order.
  * Quoting and the formula guard are part of that contract — a field starting
  * with `=`, `+`, `-` or `@` is prefixed with `'` so a spreadsheet does not run
  * it.
@@ -16,12 +17,25 @@
  */
 
 import type { JsonValue } from "@/types/bridge";
-import type { ListColumn } from "@/types/bridge";
+import type { ListColumn, ListFilter } from "@/types/bridge";
 
 import { tOr } from "@/app/text";
 import { displayValue } from "./list-meta";
 
 type Row = Record<string, JsonValue>;
+
+/** The formats the server's `/api/data/export/{doctype}` understands. */
+export type ExportFormat = "csv" | "json";
+
+/** The server export inputs; the same query the visible list runs. */
+export interface FilteredExportInput {
+  format: ExportFormat;
+  filters: readonly ListFilter[];
+  search: string;
+  orderBy: string | null;
+  /** Row cap; the server clamps it to its own maximum. */
+  limit?: number;
+}
 
 /**
  * The text of one cell.
@@ -82,6 +96,46 @@ export function buildCsv(columns: readonly ListColumn[], rows: readonly Row[]): 
 export function csvFilename(doctype: string): string {
   const clean = doctype.trim().replaceAll("/", "-").replaceAll("\\", "-");
   return `${clean === "" ? "documents" : clean}.csv`;
+}
+
+/** The file name for a full, filtered export in either format. */
+export function exportFilename(doctype: string, format: ExportFormat): string {
+  const clean = doctype.trim().replaceAll("/", "-").replaceAll("\\", "-");
+  return `${clean === "" ? "documents" : clean}.${format}`;
+}
+
+/**
+ * The URL of the filtered server export.
+ *
+ * The filters are the list's structural tuples — `[field, op, value, or]` — so
+ * the endpoint applies exactly the rows `POST /api/resource/{doctype}/list`
+ * applies, with the same order and search. Everything is URL-encoded; the
+ * server parses and validates the expression with the engine.
+ */
+export function filteredExportPath(
+  doctype: string,
+  input: FilteredExportInput,
+): string {
+  const params = new URLSearchParams();
+  params.set("format", input.format);
+  if (input.filters.length > 0) {
+    params.set(
+      "filters",
+      JSON.stringify(
+        input.filters.map((filter) => [filter.field, filter.op, filter.value, filter.or]),
+      ),
+    );
+  }
+  const search = input.search.trim();
+  if (search !== "") {
+    params.set("search", search);
+  }
+  const order = (input.orderBy ?? "").trim();
+  if (order !== "") {
+    params.set("order_by", order);
+  }
+  params.set("limit", String(input.limit ?? 10_000));
+  return `/api/data/export/${encodeURIComponent(doctype)}?${params.toString()}`;
 }
 
 /**

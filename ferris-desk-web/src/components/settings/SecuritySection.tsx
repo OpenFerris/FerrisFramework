@@ -1,8 +1,9 @@
 /**
  * Settings -> Security: the account's own controls.
  *
- * Four independent cards share one page: live sessions, password, API keys and
- * two-factor authentication. Each owns its read, its writes and its failure
+ * Five independent cards share one page: live sessions, password, the
+ * read-only policy, API keys and two-factor authentication. Each owns its read,
+ * its writes and its failure
  * state, so a refused endpoint never blanks a neighbouring card. A password
  * change invalidates the other sessions, so that card tells the session list to
  * re-read through `version`.
@@ -16,6 +17,7 @@ import { createSignal } from "solid-js";
 import ApiKeysCard from "./ApiKeysCard";
 import MfaCard from "./MfaCard";
 import PasswordCard from "./PasswordCard";
+import PasswordPolicyCard from "./PasswordPolicyCard";
 import SessionsCard from "./SessionsCard";
 
 export default function SecuritySection() {
@@ -29,6 +31,7 @@ export default function SecuritySection() {
     <div class="flex flex-col gap-4">
       <SessionsCard version={sessionsVersion()} />
       <PasswordCard onChanged={reloadSessions} />
+      <PasswordPolicyCard />
       <ApiKeysCard />
       <MfaCard />
     </div>

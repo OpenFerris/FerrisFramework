@@ -13,11 +13,18 @@ import {
   assembleDocPermState,
   blankDocPermRow,
   docPermChanges,
+  docPermKey,
   isDocPermDirty,
+  isRowRemoved,
   parseDocPermRows,
+  removeDocPermRow,
   restoreDocPermDraft,
+  restoreDocPermRow,
   rowHasRights,
+  savedRowsAtLevel,
+  setDocPermRow,
   setRight,
+  storedPermlevels,
 } from "../components/settings/permissions-model";
 import {
   resolveSettingsTab,
@@ -117,8 +124,8 @@ describe("DocType draft validation", () => {
     expect(validateDoctypeDraft(child)).toContain("link column");
   });
 
-  it("requires options for Select, Link and Table only", () => {
-    for (const fieldtype of ["Select", "Link", "Table"]) {
+  it("requires options for Select, Link, Table and Image", () => {
+    for (const fieldtype of ["Select", "Link", "Table", "Image"]) {
       const draft = draftWith([["target", fieldtype]]);
       const field = draft.fields[0];
       expect(field).toBeDefined();
@@ -346,33 +353,89 @@ describe("Role permission matrix state", () => {
     editable: true,
   };
 
-  it("unions the role list with stored rows and keeps hidden levels", () => {
+  it("unions the role list with stored rows and groups them by level", () => {
     const stored = { ...blankDocPermRow("Task", "Legacy"), read: true };
-    const hidden = { ...blankDocPermRow("Task", "Auditor"), permlevel: 2, read: true };
+    const hidden = { ...blankDocPermRow("Task", "Auditor", 2), read: true };
     const state = assembleDocPermState("Task", matrix, [stored, hidden]);
-    expect(state.roles).toEqual(["Approver", "Legacy", "System Manager"]);
-    expect(state.saved.Legacy?.read).toBe(true);
-    expect(state.fieldLevelRows).toBe(1);
-    expect(state.fieldLevelRoles).toEqual(["Auditor"]);
-    expect(state.roles).not.toContain("Auditor");
+    expect(state.roles).toEqual(["Approver", "Auditor", "Legacy", "System Manager"]);
+    expect(state.saved[docPermKey("Legacy", 0)]?.read).toBe(true);
+    expect(state.saved[docPermKey("Auditor", 2)]?.read).toBe(true);
+    expect(storedPermlevels(state)).toEqual([0, 2]);
+    expect(savedRowsAtLevel(state, 2).map((row) => row.role)).toEqual(["Auditor"]);
+    expect(savedRowsAtLevel(state, 1)).toEqual([]);
     expect(isDocPermDirty(state)).toBe(false);
   });
 
   it("turns a toggle into one change and a cleared saved row into a delete", () => {
     const stored = { ...blankDocPermRow("Task", "Approver"), read: true };
     const loaded = assembleDocPermState("Task", matrix, [stored]);
-    const changed = setRight(loaded.draft.Approver ?? blankDocPermRow("Task", "Approver"), "write", true);
-    const dirty = { ...loaded, draft: { ...loaded.draft, Approver: changed } };
-    const change = docPermChanges(dirty)[0];
+    const toggled = setDocPermRow(loaded, "Approver", 0, (row) =>
+      setRight(row, "write", true),
+    );
+    const change = docPermChanges(toggled)[0];
     expect(change?.role).toBe("Approver");
+    expect(change?.permlevel).toBe(0);
     expect(change?.hadSavedRow).toBe(true);
+    expect(change?.delete).toBe(false);
     expect(change === undefined ? false : rowHasRights(change.row)).toBe(true);
 
-    const cleared = setRight(setRight(changed, "read", false), "write", false);
-    const empty = { ...dirty, draft: { ...dirty.draft, Approver: cleared } };
-    const clearedChange = docPermChanges(empty)[0];
+    const cleared = setDocPermRow(toggled, "Approver", 0, (row) =>
+      setRight(setRight(row, "read", false), "write", false),
+    );
+    const clearedChange = docPermChanges(cleared)[0];
+    expect(clearedChange?.delete).toBe(true);
     expect(clearedChange === undefined ? true : rowHasRights(clearedChange.row)).toBe(false);
-    expect(restoreDocPermDraft(empty).draft.Approver?.read).toBe(true);
+    expect(
+      restoreDocPermDraft(cleared).draft[docPermKey("Approver", 0)]?.read,
+    ).toBeUndefined();
+  });
+
+  it("editing one level never loses or rewrites another level", () => {
+    const levelZero = { ...blankDocPermRow("Task", "Approver"), read: true };
+    const levelTwo = { ...blankDocPermRow("Task", "Approver", 2), report: true };
+    const loaded = assembleDocPermState("Task", matrix, [levelZero, levelTwo]);
+    const edited = setDocPermRow(loaded, "Approver", 2, (row) =>
+      setRight(row, "write", true),
+    );
+
+    const changes = docPermChanges(edited);
+    expect(changes).toHaveLength(1);
+    expect(changes[0]?.permlevel).toBe(2);
+    expect(changes[0]?.row.report).toBe(true);
+    expect(changes[0]?.row.write).toBe(true);
+    expect(edited.saved[docPermKey("Approver", 0)]).toEqual(levelZero);
+    expect(edited.saved[docPermKey("Approver", 2)]).toEqual(levelTwo);
+  });
+
+  it("removes exactly the chosen level and leaves the role's other rows", () => {
+    const levelZero = { ...blankDocPermRow("Task", "Approver"), read: true };
+    const levelTwo = { ...blankDocPermRow("Task", "Approver", 2), report: true };
+    const loaded = assembleDocPermState("Task", matrix, [levelZero, levelTwo]);
+    const removed = removeDocPermRow(loaded, "Approver", 2);
+
+    expect(isDocPermDirty(removed)).toBe(true);
+    expect(isRowRemoved(removed, "Approver", 2)).toBe(true);
+    expect(isRowRemoved(removed, "Approver", 0)).toBe(false);
+
+    const changes = docPermChanges(removed);
+    expect(changes).toHaveLength(1);
+    expect(changes[0]?.permlevel).toBe(2);
+    expect(changes[0]?.delete).toBe(true);
+    expect(changes[0]?.hadSavedRow).toBe(true);
+
+    const kept = restoreDocPermRow(removed, "Approver", 2);
+    expect(isDocPermDirty(kept)).toBe(false);
+    expect(docPermChanges(kept)).toEqual([]);
+  });
+
+  it("deletes an explicitly removed row even when it stored no rights", () => {
+    const empty = blankDocPermRow("Task", "Approver", 1);
+    const loaded = assembleDocPermState("Task", matrix, [empty]);
+    const removed = removeDocPermRow(loaded, "Approver", 1);
+    const changes = docPermChanges(removed);
+    expect(changes).toHaveLength(1);
+    expect(changes[0]?.delete).toBe(true);
+    expect(changes[0]?.permlevel).toBe(1);
   });
 
   it("parses only rows with a role and every right defaults to false", () => {

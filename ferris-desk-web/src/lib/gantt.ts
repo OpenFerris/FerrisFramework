@@ -184,9 +184,17 @@ export function addDays(day: DayNumber, amount: number): DayNumber {
 export interface GanttBar {
   name: string;
   label: string;
-  /** Day offsets from the timeline origin, inclusive. */
+  /** Day offsets from the timeline origin, inclusive. `end` is clipped. */
   start: number;
   end: number;
+  /**
+   * The document's own dates as absolute days, before the window clip.
+   *
+   * Editing reads these, never `start`/`end`: a bar cut at
+   * [`GANTT_MAX_DAYS`] would otherwise write the clip as its end date.
+   */
+  firstDay: DayNumber;
+  lastDay: DayNumber;
   /** 0–100, or `null` when the doctype declares no progress field. */
   progress: number | null;
   /** The predecessor's title, when the dependency points at a loaded row. */
@@ -292,6 +300,8 @@ export function barsAndTimeline(
       label: titleOf(entry.row),
       start: entry.start - min,
       end: Math.min(entry.end - min, days - 1),
+      firstDay: entry.start,
+      lastDay: entry.end,
       progress: progressOf(entry.row, progressField),
       after: dependency,
     };
@@ -302,12 +312,103 @@ export function barsAndTimeline(
 
 /** The day range a bar covers, clipped to the window; `null` when outside. */
 export function coveredDays(
-  bar: GanttBar,
+  bar: Pick<GanttBar, "start" | "end">,
   days: number,
 ): { start: number; end: number } | null {
   const start = Math.max(0, bar.start);
   const end = Math.min(days - 1, bar.end);
   return end < start ? null : { start, end };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Editing dates                                                              */
+/* -------------------------------------------------------------------------- */
+
+/** A document's dates, as absolute days. */
+export interface GanttRange {
+  start: DayNumber;
+  end: DayNumber;
+}
+
+/**
+ * A range that never runs backwards.
+ *
+ * An end before the start collapses to a one-day task, the same rule
+ * `barsAndTimeline` applies when it reads a document: a negative bar is not a
+ * thing to draw, and a write must not store one either.
+ */
+export function normalizeRange(range: GanttRange): GanttRange {
+  return range.end < range.start ? { start: range.start, end: range.start } : { ...range };
+}
+
+/** Both ends shifted by `days`: the "move the whole bar" drag. */
+export function moveRange(range: GanttRange, days: number): GanttRange {
+  return normalizeRange({ start: range.start + days, end: range.end + days });
+}
+
+/**
+ * One end moved to `day`: the resize drags.
+ *
+ * The opposite end wins when the pointer crosses it: the moving edge stops on
+ * it, so the range clamps to a single day instead of inverting.
+ */
+export function resizeRange(
+  range: GanttRange,
+  edge: "start" | "end",
+  day: DayNumber,
+): GanttRange {
+  if (edge === "start") {
+    return normalizeRange({ start: Math.min(day, range.end), end: range.end });
+  }
+  return normalizeRange({ start: range.start, end: Math.max(day, range.start) });
+}
+
+/** True when both ranges name the same days. */
+export function sameRange(left: GanttRange, right: GanttRange): boolean {
+  return left.start === right.start && left.end === right.end;
+}
+
+/**
+ * The value to store in a date-ish field for `day`.
+ *
+ * A `Date` column takes `YYYY-MM-DD`; a `Datetime` column keeps its time and
+ * offset, because replacing the whole value with a day would silently discard
+ * them. Anything that does not look like an ISO day keeps the plain date.
+ */
+export function dateValueFor(previous: unknown, day: DayNumber): string {
+  const iso = formatDay(day);
+  if (typeof previous !== "string" || previous.length <= 10) {
+    return iso;
+  }
+  const tail = previous.slice(10);
+  return /^[T ]\d{2}:\d{2}/.test(tail) ? `${iso}${tail}` : iso;
+}
+
+/**
+ * The `PATCH` body that writes the two date fields.
+ *
+ * `previous` keeps each field's declared shape (a `Datetime`'s time part); the
+ * body is the partial update the resource endpoint expects.
+ */
+export function rangeBody(
+  startField: string,
+  endField: string,
+  range: GanttRange,
+  previous: { start?: unknown; end?: unknown } = {},
+): Record<string, string> {
+  const dates = normalizeRange(range);
+  return {
+    [startField]: dateValueFor(previous.start, dates.start),
+    [endField]: dateValueFor(previous.end, dates.end),
+  };
+}
+
+/** The window offsets of a range, for drawing a drag preview. */
+export function offsetsIn(
+  range: GanttRange,
+  timeline: GanttTimeline,
+): { start: number; end: number } {
+  return { start: range.start - timeline.origin, end: range.end - timeline.origin };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -393,7 +494,7 @@ export function cellAt(scale: GanttScale, day: number): number | null {
 
 /** The first and last column a bar touches, clipped to the window. */
 export function barSpan(
-  bar: GanttBar,
+  bar: Pick<GanttBar, "start" | "end">,
   scale: GanttScale,
 ): { from: number; to: number } | null {
   const lastCell = scale.cells[scale.cells.length - 1];

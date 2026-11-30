@@ -15,11 +15,20 @@ import { ariaBool } from "@/lib/aria";
  * typed text, which is the reference's raw-name fallback.
  */
 
-import { Show } from "solid-js";
+import { createMemo, createSignal, For, onSettled, Show } from "solid-js";
 
 import { DocPicker } from "../DocPicker";
 import { t } from "@/app/text";
-import { encodeNameList, joinTags, parseNameList, splitTags } from "@/lib/form-layout";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  encodeJsonNameList,
+  encodeNameList,
+  joinTags,
+  parseJsonNameList,
+  parseNameList,
+  splitTags,
+} from "@/lib/form-layout";
+import { fetchModuleNames } from "@/lib/module-catalogue";
 
 import type { ControlProps } from "./types";
 
@@ -114,6 +123,130 @@ export function RolesControl(props: ControlProps) {
       onChange={(next) => props.onText(encodeNameList(next))}
       onSelect={() => props.onBlur()}
     />
+  );
+}
+
+/**
+ * `User.allow_modules`: a JSON array of module names, edited as a readable
+ * checkbox list over the schema catalogue instead of a raw JSON textarea.
+ *
+ * Empty means "every module", which the hint states explicitly. Names already
+ * in the document stay visible when the catalogue read fails or no longer
+ * declares one, so opening and saving the form never silently drops a value.
+ */
+export function ModuleListControl(props: ControlProps) {
+  const [catalogue, setCatalogue] = createSignal<string[]>([]);
+  const [loading, setLoading] = createSignal(true);
+  const [failed, setFailed] = createSignal(false);
+  const selected = createMemo(() => parseJsonNameList(props.field.value.text));
+  const options = createMemo(() => {
+    const names = new Set([...catalogue(), ...selected()]);
+    return [...names].sort((left, right) => left.localeCompare(right));
+  });
+
+  onSettled(() => {
+    void (async () => {
+      const names = await fetchModuleNames();
+      setCatalogue(names ?? []);
+      setFailed(names === null);
+      setLoading(false);
+    })();
+  });
+
+  const toggle = (name: string, checked: boolean): void => {
+    const next = checked
+      ? [...selected(), name]
+      : selected().filter((entry) => entry !== name);
+    props.onText(encodeJsonNameList([...new Set(next)]));
+    props.onBlur();
+  };
+
+  return (
+    <div class="flex min-w-0 flex-col gap-2" role="group" aria-describedby={props.describedBy}>
+      <div class="max-h-64 min-w-0 overflow-y-auto rounded-lg border border-input bg-background p-1.5">
+        <For each={options()}>
+          {(name) => (
+            <div class="flex items-center gap-2 rounded-md px-1.5 py-1 text-sm hover:bg-accent">
+              <Checkbox
+                checked={selected().includes(name)}
+                disabled={props.readOnly}
+                aria-label={name}
+                onCheckedChange={(checked) => toggle(name, checked)}
+              />
+              <span class="min-w-0 truncate">{name}</span>
+            </div>
+          )}
+        </For>
+        <Show when={options().length === 0}>
+          <p class="px-1.5 py-1 text-sm text-muted-foreground">
+            {loading()
+              ? t("components.form.field.allow_modules_loading")
+              : t("components.form.field.allow_modules_empty")}
+          </p>
+        </Show>
+      </div>
+      <Show when={failed() && !loading()}>
+        <p class="text-xs text-warning" role="status">
+          {t("components.form.field.allow_modules_catalogue_error")}
+        </p>
+      </Show>
+      <p class="text-xs text-muted-foreground">
+        {selected().length === 0
+          ? t("components.form.field.allow_modules_all")
+          : t("components.form.field.allow_modules_selected", [
+              ["count", String(selected().length)],
+            ])}
+      </p>
+    </div>
+  );
+}
+
+/**
+ * `Report.allowed_roles`: a JSON array of Role names on the wire, edited as a
+ * role multi-select. `All` is a real value in the array (every authenticated
+ * user) rather than a role, so it gets its own checkbox.
+ */
+export function ReportRolesControl(props: ControlProps) {
+  const ALL = "All";
+  const selected = createMemo(() => parseJsonNameList(props.field.value.text));
+  const all = createMemo(() => selected().includes(ALL));
+  const roles = createMemo(() => selected().filter((entry) => entry !== ALL));
+
+  const setRoles = (next: string[]): void => {
+    props.onText(encodeJsonNameList(all() ? [ALL, ...next] : next));
+  };
+  const toggleAll = (checked: boolean): void => {
+    // Keep the explicit role choices: `All` widens the report, and unchecking
+    // it must return the operator to the roles they had picked.
+    props.onText(encodeJsonNameList(checked ? [ALL, ...roles()] : roles()));
+    props.onBlur();
+  };
+
+  return (
+    <div class="flex min-w-0 flex-col gap-2">
+      <DocPicker
+        id={props.id}
+        target="Role"
+        values={roles()}
+        mode="multiple"
+        resolveLabels={false}
+        readOnly={props.readOnly}
+        aria-invalid={ariaBool(props.field.error !== null)}
+        aria-required={ariaBool(props.required)}
+        aria-describedby={props.describedBy}
+        onChange={setRoles}
+        onSelect={() => props.onBlur()}
+      />
+      <div class="flex items-center gap-2 text-sm text-foreground">
+        <Checkbox
+          checked={all()}
+          disabled={props.readOnly}
+          aria-label={t("components.form.field.allowed_roles_all")}
+          onCheckedChange={toggleAll}
+        />
+        <span>{t("components.form.field.allowed_roles_all")}</span>
+      </div>
+    </div>
   );
 }
 

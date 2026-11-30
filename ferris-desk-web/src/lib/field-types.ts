@@ -26,7 +26,12 @@ export interface FieldTypeOption {
 
 /** The field kinds that cannot be saved without an `options` value. */
 export function needsOptions(fieldtype: string): boolean {
-  return fieldtype === "Select" || fieldtype === "Link" || fieldtype === "Table";
+  return (
+    fieldtype === "Select" ||
+    fieldtype === "Link" ||
+    fieldtype === "Table" ||
+    fieldtype === "Image"
+  );
 }
 
 /** The field-role/placement keys the builder edits as first-class properties. */

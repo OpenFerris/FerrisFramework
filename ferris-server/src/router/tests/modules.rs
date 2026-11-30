@@ -98,6 +98,87 @@ async fn request(
     (status, String::from_utf8(bytes.to_vec()).expect("utf8"))
 }
 
+/// Every compiled vertical reaches the same registry, and none is listed twice.
+#[test]
+fn every_compiled_feature_is_registered_once() {
+    let modules = native_modules(&FeatureFlags::default());
+    let names: Vec<&str> = modules
+        .modules()
+        .iter()
+        .map(|module| module.name())
+        .collect();
+    for expected in [
+        "files",
+        "print",
+        "report",
+        "email",
+        "integrations",
+        "website",
+        "realtime",
+        "jobs",
+        "scheduler",
+        "script",
+    ] {
+        #[cfg(feature = "files")]
+        if expected == "files" {
+            assert!(names.contains(&expected), "{names:?}");
+        }
+        #[cfg(feature = "print")]
+        if expected == "print" {
+            assert!(names.contains(&expected), "{names:?}");
+        }
+        #[cfg(feature = "report")]
+        if expected == "report" {
+            assert!(names.contains(&expected), "{names:?}");
+        }
+        #[cfg(feature = "email")]
+        if expected == "email" {
+            assert!(names.contains(&expected), "{names:?}");
+        }
+        #[cfg(feature = "integrations")]
+        if expected == "integrations" {
+            assert!(names.contains(&expected), "{names:?}");
+        }
+        #[cfg(feature = "cms")]
+        if expected == "website" {
+            assert!(names.contains(&expected), "{names:?}");
+        }
+        #[cfg(feature = "realtime")]
+        if expected == "realtime" {
+            assert!(names.contains(&expected), "{names:?}");
+        }
+        #[cfg(feature = "jobs")]
+        if expected == "jobs" {
+            assert!(names.contains(&expected), "{names:?}");
+        }
+        #[cfg(feature = "scheduler")]
+        if expected == "scheduler" {
+            assert!(names.contains(&expected), "{names:?}");
+        }
+        if expected == "script" {
+            assert!(names.contains(&expected), "{names:?}");
+        }
+    }
+    let unique: std::collections::HashSet<_> = names.iter().copied().collect();
+    assert_eq!(unique.len(), names.len(), "{names:?}");
+}
+
+/// No two modules document the same path: the fused router would reject the
+/// merge, and `/api/openapi.json` would advertise one route twice.
+#[test]
+fn no_module_documents_another_modules_path() {
+    let modules = native_modules(&FeatureFlags::default());
+    let mut seen = std::collections::HashSet::new();
+    for module in modules.modules() {
+        for (path, _) in module.openapi().paths {
+            assert!(
+                seen.insert(path.clone()),
+                "`{path}` is documented by more than one module"
+            );
+        }
+    }
+}
+
 #[tokio::test]
 async fn the_registered_modules_are_mounted_and_documented() {
     let features = FeatureFlags::default();
@@ -154,4 +235,44 @@ async fn the_registered_modules_are_mounted_and_documented() {
         .await
         .expect("response");
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}
+
+/// The email module is mounted by the same registry and documented by the same
+/// fragment table. Without a running hub the handler answers `503`; the point
+/// here is that it is not a `404`.
+#[cfg(feature = "email")]
+#[tokio::test]
+async fn the_email_module_is_mounted_and_documented() {
+    let features = FeatureFlags::default();
+    let modules = native_modules(&features);
+    let state = state(features).await;
+    let api = Arc::new(
+        (*state.api)
+            .clone()
+            .with_openapi_fragments(modules.openapi_fragments()),
+    );
+    let state = TestState { api, ..state };
+
+    let (status, body) = request(
+        app(&state, modules.modules()),
+        Method::POST,
+        "/api/email/send",
+        &state,
+    )
+    .await;
+    assert_ne!(
+        status,
+        StatusCode::NOT_FOUND,
+        "the email module route must be mounted: {body}"
+    );
+
+    let (status, body) = request(
+        app(&state, modules.modules()),
+        Method::GET,
+        "/api/openapi.json",
+        &state,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("/api/email/send"), "{body}");
 }

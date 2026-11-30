@@ -192,7 +192,12 @@ export interface EventFeed {
   items: DeskEvent[];
 }
 
+/** The buckets the global palette groups a hit under. */
+export type DeskSearchKind = "document" | "page" | "report" | "command";
+
 export interface DeskSearchHit {
+  /** The hit's bucket; a server that predates `kind` infers it from `doctype`. */
+  kind: DeskSearchKind;
   doctype: string;
   name: string;
   title: string;
@@ -507,6 +512,20 @@ export function parseEventFeed(value: unknown): EventFeed {
   };
 }
 
+/** The bucket for a hit: the server's `kind`, or the one its doctype implies. */
+export function searchKind(doctype: string, value?: unknown): DeskSearchKind {
+  if (value === "page" || value === "report" || value === "command" || value === "document") {
+    return value;
+  }
+  if (doctype === "Page" || doctype === "Web Page") {
+    return "page";
+  }
+  if (doctype === "Report") {
+    return "report";
+  }
+  return "document";
+}
+
 export function parseSearchHits(value: unknown): DeskSearchHit[] {
   if (!Array.isArray(value)) {
     return [];
@@ -522,6 +541,7 @@ export function parseSearchHits(value: unknown): DeskSearchHit[] {
       continue;
     }
     hits.push({
+      kind: searchKind(doctype, entry.kind),
       doctype,
       name,
       title: text(entry.title),

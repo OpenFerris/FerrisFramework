@@ -110,6 +110,7 @@ fn main() -> Result<()> {
         Commands::Deploy(args) => commands::deploy::run(args, &config),
         Commands::Tenant(args) => commands::tenant::run(args, &config),
         Commands::Site(args) => commands::site::run(args, &config),
+        Commands::Use(args) => commands::site::use_current(&config, &args.site),
         Commands::Shell(args) => commands::shell::run(args, &config),
         Commands::Benchmark(args) => commands::benchmark::run(args, &config),
         Commands::Info => commands::info::run(&config),

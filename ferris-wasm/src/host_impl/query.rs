@@ -182,7 +182,11 @@ impl RealHostApi {
             }
         }
 
-        let (documents, engine_total) = self.engine.list(&self.ctx(doctype), &engine_query).await?;
+        // The declaration travels with the context: a Virtual DocType has no
+        // `tab…` shape, and its provider (not SQL) answers the query (A9).
+        let meta = ferris_schema::registry::get_doctype(doctype);
+        let ctx = self.doc_context(doctype, meta.as_deref());
+        let (documents, engine_total) = self.engine.list(&ctx, &engine_query).await?;
 
         if !in_memory {
             // The engine owned the predicates, the page and the count.

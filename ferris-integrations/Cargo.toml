@@ -15,8 +15,10 @@ workspace = true
 # Default: declarations only — DocTypes and the Desk workspace, no database and
 # no network. An install that never runs integrations pays no runtime cost.
 default = []
-# Declarative native module: DocTypes + Desk workspace.
-module = ["dep:ferris-api"]
+# Declarative native module: DocTypes + Desk workspace. The integrations
+# runtime is driven by document hooks, not an HTTP route table, so `routes()`
+# is deliberately empty; `openapi()` advertises nothing.
+module = ["dep:ferris-api", "dep:axum"]
 # Full runtime: document-event hooks (webhooks, automation, assignment,
 # milestone), scheduled jobs (auto repeat, reminders, auto email reports), push
 # delivery, and the OAuth/Google adapters. `ferris-server` enables this when the
@@ -36,16 +38,22 @@ runtime = [
   "dep:tokio",
   "dep:tracing",
 ]
+# Real LDAP bind/search for the `LDAP Settings` login provider. Separate from
+# `runtime` because the directory client (and its rustls edge) is only paid for
+# by an install that authenticates against LDAP.
+ldap = ["runtime", "dep:ldap3"]
 
 [dependencies]
 ferris-core = { path = "../../FerrisCore/ferris-core" }
 ferris-schema = { path = "../../FerrisCore/ferris-schema", features = ["native"] }
 ferris-api = { path = "../../FerrisCore/ferris-api", optional = true }
+axum = { workspace = true, optional = true }
 # Runtime (feature-gated): nothing below is compiled without `runtime`.
 ferris-auth = { path = "../../FerrisCore/ferris-auth", optional = true }
 ferris-db = { path = "../../FerrisCore/ferris-db", optional = true }
 ferris-document = { path = "../../FerrisCore/ferris-document", optional = true }
 ferris-jobs = { path = "../ferris-jobs", optional = true }
+ldap3 = { workspace = true, optional = true }
 async-trait = { workspace = true, optional = true }
 chrono = { workspace = true, optional = true }
 hmac = { workspace = true, optional = true }

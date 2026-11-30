@@ -28,6 +28,12 @@ export interface RulesArtifact {
   /** wasm-bindgen's initializer for `--target web`. */
   default: () => Promise<unknown>;
   eval_rule: (expression: string, fieldsJson: string) => boolean;
+  /**
+   * Same evaluator, but `undefined` when the expression cannot be parsed.
+   * Optional so a stale artifact still loads; callers fall back to
+   * `eval_rule` (fail-open) when it is absent.
+   */
+  eval_rule_strict?: (expression: string, fieldsJson: string) => boolean | undefined;
   version: () => string;
 }
 

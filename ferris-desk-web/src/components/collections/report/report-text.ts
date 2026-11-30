@@ -86,6 +86,56 @@ export function definitionErrorText(error: ReportDefinitionError): string {
         "The saved report uses fields this DocType no longer has: {fields}.",
         [["fields", error.fields.join(", ")]],
       );
+    case "group_by_invalid":
+      return tOr(
+        "views.report.builder.error_group_by",
+        "The saved grouping is invalid: {field}.",
+        [["field", error.field]],
+      );
+    case "aggregates_invalid":
+      return tOr(
+        "views.report.builder.error_aggregates",
+        "The saved report's aggregates are not a list.",
+      );
+    case "aggregate_invalid":
+      return tOr(
+        "views.report.builder.error_aggregate",
+        "Aggregate {index} is incomplete or malformed.",
+        [["index", String(error.index + 1)]],
+      );
+    case "aggregate_function":
+      return tOr(
+        "views.report.builder.error_aggregate_function",
+        "Aggregate {index} uses an unknown function: {func}.",
+        [
+          ["index", String(error.index + 1)],
+          ["func", error.func],
+        ],
+      );
+    case "aggregate_field":
+      return tOr(
+        "views.report.builder.error_aggregate_field",
+        "Aggregate {index} needs a valid numeric field: {field}.",
+        [
+          ["index", String(error.index + 1)],
+          ["field", error.field === "" ? "—" : error.field],
+        ],
+      );
+    case "aggregate_alias":
+      return tOr(
+        "views.report.builder.error_aggregate_alias",
+        "Aggregate {index} has an invalid or duplicate alias: {alias}.",
+        [
+          ["index", String(error.index + 1)],
+          ["alias", error.alias],
+        ],
+      );
+    case "unknown_group_fields":
+      return tOr(
+        "views.report.builder.error_unknown_group_fields",
+        "The saved grouping uses fields this DocType no longer has: {fields}.",
+        [["fields", error.fields.join(", ")]],
+      );
   }
 }
 

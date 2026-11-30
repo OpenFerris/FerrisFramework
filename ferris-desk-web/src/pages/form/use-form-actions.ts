@@ -27,6 +27,11 @@ import {
 } from "@/lib/effects";
 import { downloadJson } from "@/lib/files";
 import {
+  guardedSave,
+  type ClientScriptEvent,
+  type ClientScriptEventResult,
+} from "@/lib/client-scripts";
+import {
   actionKind,
   actionLabel,
   type DocTypeAction,
@@ -54,6 +59,11 @@ export interface FormActionsDeps {
   hooks: FormHooks;
   /** `FormHooks.reload`, re-read after a declared action wrote something. */
   reload: () => void | Promise<void>;
+  /** Run a Client Script lifecycle guard (`validate`, `before_save`). */
+  runClientScriptEvent: (
+    event: ClientScriptEvent,
+    doc: JsonValue,
+  ) => Promise<ClientScriptEventResult>;
   isDisposed: () => boolean;
 }
 
@@ -66,13 +76,62 @@ export function useFormActions(deps: FormActionsDeps) {
 
   /* --------------------------------------------------------------- commands */
 
-  const send = (command: FormCommand) => {
+  /** Plain dispatch: no guard, no wait. The Client Script events wrap `Save`. */
+  const dispatch = (command: FormCommand) => {
     const module = deps.artifact();
     const target = deps.lease.current();
     if (module === null || target === null) {
       return;
     }
     void formCommand(module, target, command, deps.hooks);
+  };
+
+  /** One save at a time: a second click waits for the first guard to answer. */
+  let savePending = false;
+
+  /**
+   * Save through the browser-side lifecycle.
+   *
+   * `validate` and `before_save` run before the reducer is asked to write; a
+   * `false`, a `ferris.abort(message)` or any throw stops here and only the
+   * toast is raised. The server still authorizes and validates every write: the
+   * guard is an early answer, never a replacement for the authority.
+   */
+  const save = async (): Promise<void> => {
+    if (savePending) {
+      return;
+    }
+    savePending = true;
+    try {
+      const gate = await guardedSave(
+        { emit: (event, doc) => deps.runClientScriptEvent(event, doc) },
+        deps.doc(),
+        () => {
+          if (deps.isDisposed()) {
+            return;
+          }
+          const module = deps.artifact();
+          const target = deps.lease.current();
+          if (module === null || target === null) {
+            return;
+          }
+          return formCommand(module, target, "Save", deps.hooks);
+        },
+      );
+      if (!gate.ok && !deps.isDisposed()) {
+        pushToast("error", gate.message ?? t("components.form.write.error.save"));
+      }
+    } finally {
+      savePending = false;
+    }
+  };
+
+  const send = (command: FormCommand) => {
+    if (command === "Save") {
+      void save();
+      return;
+    }
+    dispatch(command);
   };
 
   const sendText = (fieldname: string, text: string) => {
@@ -240,6 +299,27 @@ export function useFormActions(deps: FormActionsDeps) {
     }
   };
 
+  /**
+   * The same evaluator with the parse failure kept apart: `null` means the
+   * expression could not be understood. A guarded form tour uses this so a
+   * typo blocks the step instead of silently advancing (unlike visibility,
+   * where fail-open is the right policy).
+   */
+  const evalRuleChecked = (expression: string | null | undefined): boolean | null => {
+    const module = deps.artifact();
+    if (module === null || expression === null || expression === undefined || expression === "") {
+      return true;
+    }
+    try {
+      if (typeof module.eval_rule_strict === "function") {
+        return module.eval_rule_strict(expression, fieldsJson()) ?? null;
+      }
+      return module.eval_rule(expression, fieldsJson());
+    } catch {
+      return null;
+    }
+  };
+
   const isVisible = (field: FieldState) => evalRule(field.depends_on);
   const isReadOnly = (field: FieldState) =>
     field.read_only ||
@@ -384,6 +464,7 @@ export function useFormActions(deps: FormActionsDeps) {
     isVisible,
     isReadOnly,
     isRequired,
+    evalRuleChecked,
     invokeMethod,
     runDeclaredAction,
     doExport,

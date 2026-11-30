@@ -29,6 +29,13 @@ import { createMemo, createSignal, For, Show } from "solid-js";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown";
+import { Icon } from "@/app/icons";
 import { tOr } from "@/app/text";
 import { nodeLabel, type FlatTreeRow, type TreeNode } from "@/lib/tree";
 import { documentPath } from "@/lib/rows";
@@ -43,7 +50,17 @@ export interface TreeRowsProps {
   labelField: string;
   /** The field "add child" pre-fills; `null` disables the action. */
   parentField: string | null;
+  /** The metadata grants `write`: the row offers "Move to…". */
+  canWrite: boolean;
+  /** The metadata grants `delete`: the row offers "Delete". */
+  canDelete: boolean;
+  /** The document a request is in flight for; its actions are disabled. */
+  busy: string | null;
   onToggle: (name: string) => void;
+  /** Open the reparent dialog for this node. */
+  onMove: (node: TreeNode) => void;
+  /** Open the delete confirmation for this node. */
+  onDelete: (node: TreeNode) => void;
 }
 
 /** Index of the parent of `index`, read from the flat `level`s; `-1` at a root. */
@@ -276,6 +293,37 @@ export function TreeRows(props: TreeRowsProps) {
                 >
                   {tOr("views.tree.add_child", "Add child")}
                 </a>
+              </Show>
+
+              <Show when={props.canWrite || props.canDelete}>
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    class="inline-flex size-7 shrink-0 items-center justify-center rounded-md border-0 bg-transparent px-0 text-muted-foreground shadow-none hover:bg-muted hover:text-foreground max-md:size-10"
+                    aria-label={tOr("views.tree.actions_aria", "Actions for “{label}”", [
+                      ["label", label()],
+                    ])}
+                    disabled={props.busy === entry().node.name}
+                  >
+                    <Icon name="more" class="size-4" />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" class="w-44">
+                    <Show when={props.canWrite}>
+                      <DropdownMenuItem onSelect={() => props.onMove(entry().node)}>
+                        <Icon name="corner-down-right" class="size-4 shrink-0" />
+                        <span class="truncate">{tOr("views.tree.move", "Move to…")}</span>
+                      </DropdownMenuItem>
+                    </Show>
+                    <Show when={props.canDelete}>
+                      <DropdownMenuItem
+                        class="text-destructive data-highlighted:text-destructive"
+                        onSelect={() => props.onDelete(entry().node)}
+                      >
+                        <Icon name="trash" class="size-4 shrink-0" />
+                        <span class="truncate">{tOr("views.common.delete", "Delete")}</span>
+                      </DropdownMenuItem>
+                    </Show>
+                  </DropdownMenuContent>
+                </DropdownMenu>
               </Show>
             </div>
           );

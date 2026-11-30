@@ -10,14 +10,14 @@ import type { JsonValue } from "./serde_json/JsonValue";
  * (`{ "SetFilters": […] }`), which is the shape the wasm facade parses: the
  * tags, their payloads and the `serde` encoding must not drift from it.
  */
-export type ListCommand = { "Initialise": { 
+export type ListCommand = { "Initialise": {
 /**
  * Metadata as raw JSON: `DynMeta` belongs to Core and has no `TS`
  * derive, so the binding declares it `unknown` and the generated
  * union stays self-contained. The adapter passes the same object it
  * received from `load_meta`, unmodified.
  */
-meta: unknown, saved: SavedViewState | null, } } | { "SetFilters": Array<ListFilter> } | { "SetQuickFilters": Array<ListFilter> } | { "SetSearch": string } | { "SetOrder": string } | { "SortBy": { field: string, desc: boolean, } } | { "ToggleSort": { field: string, } } | { "SetOnlyLiked": boolean } | "ClearFiltering" | { "ToggleColumn": { fieldname: string, visible: boolean, } } | "ResetColumns" | { "SetPageSize": number } | "NextPage" | "Reload" | { "Loaded": { rows: Array<JsonValue>, total: number, 
+meta: unknown, saved: SavedViewState | null, } } | { "SetFilters": Array<ListFilter> } | { "SetQuickFilters": Array<ListFilter> } | { "SetSearch": string } | { "SetOrder": string } | { "SortBy": { field: string, desc: boolean, } } | { "ToggleSort": { field: string, } } | { "SetOnlyLiked": boolean } | "ClearFiltering" | { "ToggleColumn": { fieldname: string, visible: boolean, } } | "ResetColumns" | { "SetPageSize": number } | { "SetPage": number } | "NextPage" | "Reload" | { "Loaded": { rows: Array<JsonValue>, total: number,
 /**
  * Whether the request that produced this response was a reset
  * (`Intent::ListPage { reset: true }`).

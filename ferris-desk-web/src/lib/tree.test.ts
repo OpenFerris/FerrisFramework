@@ -7,13 +7,19 @@ import {
   conventionalParent,
   countNodes,
   defaultExpanded,
+  descendantNames,
   effectiveExpansion,
   filterTree,
   flattenTree,
   parseTreeState,
   readTreeConfig,
+  reparentBody,
+  reparentOptions,
+  reparentRefusal,
   serializeTreeState,
   staleTreeFields,
+  withParent,
+  withoutRow,
 } from "./tree";
 
 function row(name: string, parent: string): JsonValue {
@@ -169,6 +175,95 @@ describe("metadata", () => {
     expect(staleTreeFields(config)).toEqual([
       { labelKey: "views.tree.parent_field", field: "parent_task" },
     ]);
+  });
+});
+
+describe("moving a node", () => {
+  const rows: JsonValue[] = [
+    row("A", ""),
+    row("B", "A"),
+    row("C", "B"),
+    row("D", "A"),
+    row("E", ""),
+  ];
+  const tree = buildTree(rows, "parent_task");
+
+  it("lists every descendant, the node itself excluded", () => {
+    const a = tree.find((node) => node.name === "A");
+    expect(a).toBeDefined();
+    expect([...(a === undefined ? [] : descendantNames(a))].sort()).toEqual(["B", "C", "D"]);
+  });
+
+  it("refuses to move a node inside itself or its own subtree", () => {
+    expect(reparentRefusal(tree, "A", "A")).toBe("self");
+    expect(reparentRefusal(tree, "A", "B")).toBe("descendant");
+    expect(reparentRefusal(tree, "A", "C")).toBe("descendant");
+  });
+
+  it("accepts a sibling, an ancestor and the top level", () => {
+    expect(reparentRefusal(tree, "C", "A")).toBeNull();
+    expect(reparentRefusal(tree, "C", "D")).toBeNull();
+    expect(reparentRefusal(tree, "C", "")).toBeNull();
+  });
+
+  it("reports a document the tree does not carry", () => {
+    expect(reparentRefusal(tree, "missing", "A")).toBe("unknown");
+    expect(reparentRefusal(tree, "A", "missing")).toBe("unknown");
+  });
+
+  it("offers every legal target and no illegal one", () => {
+    expect(reparentOptions(tree, "name", "A").map((option) => option.name)).toEqual(["E"]);
+    expect(reparentOptions(tree, "name", "B").map((option) => option.name)).toEqual([
+      "A",
+      "D",
+      "E",
+    ]);
+    expect(reparentOptions(tree, "name", "B").map((option) => option.level)).toEqual([1, 2, 1]);
+  });
+
+  it("rebuilds the hierarchy under the accepted parent without mutating the rows", () => {
+    const moved = withParent(rows, "C", "parent_task", "D");
+    expect(rows[2]).toEqual(row("C", "B"));
+    const rebuilt = buildTree(moved, "parent_task");
+    const d = rebuilt.find((node) => node.name === "A")?.children.find((n) => n.name === "D");
+    expect(d?.children.map((node) => node.name)).toEqual(["C"]);
+  });
+
+  it("promotes a node to the top level with an empty parent", () => {
+    const rebuilt = buildTree(withParent(rows, "C", "parent_task", ""), "parent_task");
+    expect(rebuilt.map((node) => node.name)).toEqual(["A", "C", "E"]);
+  });
+
+  it("writes the parent field alone, as the partial update expects", () => {
+    expect(reparentBody("parent_task", "B")).toEqual({ parent_task: "B" });
+    expect(reparentBody("parent_task", "")).toEqual({ parent_task: "" });
+  });
+});
+
+describe("deleting a node", () => {
+  const rows: JsonValue[] = [
+    row("A", ""),
+    row("B", "A"),
+    row("C", "B"),
+    row("D", "A"),
+    row("E", ""),
+  ];
+
+  it("drops the document and leaves the rest untouched", () => {
+    const left = withoutRow(rows, "A");
+    expect(left.map((value) => (value as { name: string }).name)).toEqual(["B", "C", "D", "E"]);
+    expect(rows).toHaveLength(5);
+  });
+
+  it("keeps the children in the tree as roots instead of hiding them", () => {
+    const rebuilt = buildTree(withoutRow(rows, "A"), "parent_task");
+    expect(rebuilt.map((node) => node.name)).toEqual(["B", "D", "E"]);
+    expect(rebuilt[0]?.children.map((node) => node.name)).toEqual(["C"]);
+    expect(countNodes(rebuilt)).toBe(4);
+  });
+
+  it("is a no-op for a name the rows do not carry", () => {
+    expect(withoutRow(rows, "missing")).toHaveLength(5);
   });
 });
 

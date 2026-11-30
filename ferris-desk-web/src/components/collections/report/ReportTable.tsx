@@ -26,6 +26,8 @@ export interface ReportTableProps {
   columns: readonly ReportColumn[];
   rows: readonly JsonValue[];
   loading: boolean;
+  /** Aggregates over the whole grouped scan; renders a totals footer. */
+  totals?: Record<string, JsonValue> | null;
 }
 
 function cellValue(row: JsonValue, fieldname: string): JsonValue {
@@ -112,6 +114,25 @@ export function ReportTable(props: ReportTableProps) {
             </For>
           </Show>
         </tbody>
+        <Show when={props.totals}>
+          {(totals) => (
+            <tfoot>
+              <tr class="border-t border-border bg-muted/40 font-medium">
+                <For each={props.columns}>
+                  {(column, index) => (
+                    <td class="max-w-sm truncate px-3 py-2 align-top text-foreground">
+                      {index() === 0 && column.kind === "group"
+                        ? tOr("views.report.builder.totals", "Total")
+                        : totals()[column.fieldname] === undefined
+                          ? ""
+                          : cellText(column, totals()[column.fieldname] ?? null)}
+                    </td>
+                  )}
+                </For>
+              </tr>
+            </tfoot>
+          )}
+        </Show>
       </table>
     </div>
   );

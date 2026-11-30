@@ -76,7 +76,19 @@ const MAX_DEPTH: usize = 8;
 /// before the guard was made task-local, emit a warning per row under load.
 /// Integrations are for application documents, not for the framework's own
 /// request log.
-const OBSERVABILITY_DOCTYPES: &[&str] = &["Path Log", "API Request Log", "View Log", "Error Log"];
+const OBSERVABILITY_DOCTYPES: &[&str] = &[
+    "Path Log",
+    "API Request Log",
+    "View Log",
+    "Error Log",
+    // Integration output must not re-enter the integration hooks: a
+    // Notification written by an automation flow would otherwise schedule the
+    // same flow again (and each nested write copies a large async state
+    // machine onto the test's 2 MiB stack).
+    crate::runtime::names::NOTIFICATION,
+    crate::runtime::names::AUTOMATION_TRIGGER_QUEUE,
+    crate::runtime::names::PUSH_NOTIFICATION,
+];
 
 /// Install the document-event hooks for every registered DocType.
 ///

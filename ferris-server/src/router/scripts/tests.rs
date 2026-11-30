@@ -76,10 +76,6 @@ async fn app_state(db: Db) -> super::super::state::AppState {
         #[cfg(feature = "wasm")]
         plugins: None,
         i18n: I18n::default(),
-        #[cfg(feature = "email")]
-        email: None,
-        #[cfg(feature = "email")]
-        email_limiter: Arc::new(super::super::email::EmailRateLimiter::new()),
         #[cfg(feature = "report")]
         console_limiter: Arc::new(super::super::console::ConsoleRateLimiter::new()),
     }

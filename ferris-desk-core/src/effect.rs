@@ -165,6 +165,12 @@ pub enum Intent {
     Write { verb: WriteVerb },
     /// Fetch one list page.
     ListPage { reset: bool },
+    /// Delete a whole selection through `POST /api/data/bulk-delete/{doctype}`.
+    ///
+    /// The names travel with the intent because the single response reports
+    /// per-document successes and failures, and the adapter needs the original
+    /// order to attribute a failure that the server echoes by name.
+    BulkDelete { names: Vec<String> },
     /// Read a document's neighbours (prev/next in the list).
     Neighbours,
     /// Read engagement (likes/comments) for a page of rows.

@@ -71,9 +71,15 @@ impl crate::ferris::framework::data::Host for HostState {
             match op.kind.as_str() {
                 "create" => {
                     let data = require_data(&op)?;
-                    Ok(Some(
-                        api.docstore_create(&op.doctype, data).await?.into_wit(),
-                    ))
+                    let stored = match op.disposition {
+                        WriteDisposition::Silent => {
+                            api.docstore_create_no_events(&op.doctype, data).await?
+                        }
+                        WriteDisposition::EmitEvents => {
+                            api.docstore_create(&op.doctype, data).await?
+                        }
+                    };
+                    Ok(Some(stored.into_wit()))
                 }
                 "upsert" => {
                     let data = require_data(&op)?;
@@ -90,15 +96,27 @@ impl crate::ferris::framework::data::Host for HostState {
                 "update" => {
                     let name = require_name(&op)?;
                     let data = require_data(&op)?;
-                    Ok(Some(
-                        api.docstore_update(&op.doctype, name, data)
-                            .await?
-                            .into_wit(),
-                    ))
+                    let stored = match op.disposition {
+                        WriteDisposition::Silent => {
+                            api.docstore_update_no_events(&op.doctype, name, data)
+                                .await?
+                        }
+                        WriteDisposition::EmitEvents => {
+                            api.docstore_update(&op.doctype, name, data).await?
+                        }
+                    };
+                    Ok(Some(stored.into_wit()))
                 }
                 "delete" => {
                     let name = require_name(&op)?;
-                    api.docstore_delete(&op.doctype, name).await?;
+                    match op.disposition {
+                        WriteDisposition::Silent => {
+                            api.docstore_delete_no_events(&op.doctype, name).await?;
+                        }
+                        WriteDisposition::EmitEvents => {
+                            api.docstore_delete(&op.doctype, name).await?;
+                        }
+                    }
                     Ok(None)
                 }
                 other => Err(BridgeError::unsupported(format!(
@@ -292,11 +310,33 @@ async fn create_batch(
             "data.apply-ops with creates spanning more than one DocType",
         ));
     }
+    let all_silent = ops
+        .iter()
+        .all(|op| op.disposition == WriteDisposition::Silent);
+    if !all_silent
+        && ops
+            .iter()
+            .any(|op| op.disposition == WriteDisposition::Silent)
+    {
+        // A create-only batch is one `create_bulk` with one context; mixing
+        // dispositions would either leak events the caller silenced or
+        // suppress events it asked for. Refuse the ambiguity instead of
+        // silently picking one.
+        return Err(BridgeError::unsupported(
+            "data.apply-ops cannot mix `write-disposition.silent` and \
+             `emit-events` in a create-only batch",
+        ));
+    }
     let records: Vec<String> = ops
         .iter()
         .map(|op| require_data(op).map(str::to_string))
         .collect::<Result<_, BridgeError>>()?;
-    let stored = api.docstore_bulk_create(&first.doctype, &records).await?;
+    let stored = if all_silent {
+        api.docstore_bulk_create_no_events(&first.doctype, &records)
+            .await?
+    } else {
+        api.docstore_bulk_create(&first.doctype, &records).await?
+    };
     Ok(stored.into_iter().map(|doc| Some(doc.into_wit())).collect())
 }
 

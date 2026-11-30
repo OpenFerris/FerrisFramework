@@ -1,6 +1,6 @@
 //! `platform` import bridge: who is calling,
-//! what the app may configure, the host services it may schedule or sign, and
-//! which verticals this host binary was actually compiled with.
+//! what the app may configure or cache, the host services it may schedule or
+//! sign, and which verticals this host binary was actually compiled with.
 //!
 //! The two identity questions — `current-user` and `can` — are deliberately
 //! **ungated**: the WIT contract says reading the caller's own identity needs
@@ -102,6 +102,38 @@ impl crate::ferris::framework::platform::Host for HostState {
         }
         let plugin = self.plugin_name.clone();
         block_on(async { self.api().config_delete(&plugin, &key).await })
+    }
+
+    // -- cache --------------------------------------------------------------
+    //
+    // The cache is ungated on purpose: it is primordial in the sense that every
+    // app has it, but it is not in the `capability` enum (adding a wire variant
+    // would break guests that match it exhaustively). Its boundary is the app
+    // namespace plus the store's hard limits, not an operator grant.
+
+    fn cache_get(&mut self, key: String) -> Result<Option<String>, WitError> {
+        let app = self.plugin_name.clone();
+        block_on(async { self.api().cache_get(&app, &key).await })
+    }
+
+    fn cache_set(
+        &mut self,
+        key: String,
+        value: String,
+        ttl_seconds: Option<u32>,
+    ) -> Result<(), WitError> {
+        let app = self.plugin_name.clone();
+        block_on(async { self.api().cache_set(&app, &key, &value, ttl_seconds).await })
+    }
+
+    fn cache_delete(&mut self, key: String) -> Result<bool, WitError> {
+        let app = self.plugin_name.clone();
+        block_on(async { self.api().cache_delete(&app, &key).await })
+    }
+
+    fn cache_clear(&mut self) -> Result<(), WitError> {
+        let app = self.plugin_name.clone();
+        block_on(async { self.api().cache_clear(&app).await })
     }
 
     fn schedule(&mut self, payload: String) -> Result<String, WitError> {

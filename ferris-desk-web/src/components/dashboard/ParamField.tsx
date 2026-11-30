@@ -122,6 +122,9 @@ export function paramFieldState(param: WidgetParam, value: string): FieldState {
     mandatory_depends_on: null,
     read_only_depends_on: null,
     collapsible_depends_on: null,
+    collapsible: false,
+    no_copy: false,
+    set_only_once: false,
     value: fieldValue(value),
     error: null,
   };

@@ -27,6 +27,11 @@ pub struct EmailJob {
     pub attachments: Vec<AttachmentRef>,
     pub priority: JobPriority,
     pub scheduled_at: Option<DateTime<Utc>>,
+    /// Document the message is about, copied onto the `Communication` row.
+    #[serde(default)]
+    pub reference_doctype: Option<String>,
+    #[serde(default)]
+    pub reference_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -238,6 +243,8 @@ impl EmailQueue {
             attachments: vec![],
             priority: JobPriority::Normal,
             scheduled_at: None,
+            reference_doctype: None,
+            reference_name: None,
         };
 
         self.enqueue_job(job, "send_templated_email", |_| {}).await
@@ -285,6 +292,8 @@ impl EmailQueue {
                 .collect(),
             priority: JobPriority::Normal,
             scheduled_at: None,
+            reference_doctype: email.reference_doctype,
+            reference_name: email.reference_name,
         }
     }
 
@@ -457,6 +466,8 @@ mod tests {
             attachments: vec![],
             priority: JobPriority::Normal,
             scheduled_at: None,
+            reference_doctype: None,
+            reference_name: None,
         };
 
         let json = serde_json::to_string(&job).unwrap();
@@ -510,6 +521,8 @@ mod tests {
             attachments,
             priority: JobPriority::Normal,
             scheduled_at: None,
+            reference_doctype: None,
+            reference_name: None,
         };
 
         let json = serde_json::to_string(&job).unwrap();
@@ -543,6 +556,8 @@ mod tests {
             attachments: vec![],
             priority: JobPriority::Normal,
             scheduled_at: None,
+            reference_doctype: None,
+            reference_name: None,
         };
         let mut payload = serde_json::to_value(&job).expect("payload");
         payload["queue_row"] = serde_json::json!("EQ-1");

@@ -237,6 +237,138 @@ export function countNodes(nodes: readonly TreeNode[]): number {
 }
 
 /* -------------------------------------------------------------------------- */
+/* Editing                                                                    */
+/* -------------------------------------------------------------------------- */
+
+/** Why a move is refused. `null` means the target is legal. */
+export type ReparentRefusal = "unknown" | "self" | "descendant";
+
+/** The node named `name`, or `null` when the tree does not carry it. */
+export function findNode(nodes: readonly TreeNode[], name: string): TreeNode | null {
+  for (const node of nodes) {
+    if (node.name === name) {
+      return node;
+    }
+    const found = findNode(node.children, name);
+    if (found !== null) {
+      return found;
+    }
+  }
+  return null;
+}
+
+/** Every document name below `node`, `node` itself excluded. */
+export function descendantNames(node: TreeNode): Set<string> {
+  const out = new Set<string>();
+  const walk = (current: TreeNode): void => {
+    for (const child of current.children) {
+      out.add(child.name);
+      walk(child);
+    }
+  };
+  walk(node);
+  return out;
+}
+
+/**
+ * Whether a document may be moved under `target`.
+ *
+ * `""` means "top level" and is always legal. A node cannot be its own parent,
+ * and it cannot be moved inside its own subtree: that write would build the
+ * cycle `buildTree` has to break, hiding the branch instead of moving it. The
+ * rule is an affordance — the server still authorizes the write — but a legal
+ * client never proposes the cycle in the first place.
+ */
+export function reparentRefusal(
+  roots: readonly TreeNode[],
+  name: string,
+  target: string,
+): ReparentRefusal | null {
+  const node = findNode(roots, name);
+  if (node === null) {
+    return "unknown";
+  }
+  if (target === "") {
+    return null;
+  }
+  if (target === name) {
+    return "self";
+  }
+  if (descendantNames(node).has(target)) {
+    return "descendant";
+  }
+  return findNode(roots, target) === null ? "unknown" : null;
+}
+
+/** One entry of the "move to" picker: a legal target and its depth. */
+export interface ReparentOption {
+  name: string;
+  label: string;
+  /** 1 for a root, 2 for its children, … (the indentation the picker paints). */
+  level: number;
+}
+
+/**
+ * The legal parents for `name`, depth first, root excluded.
+ *
+ * The document itself and its whole subtree are left out: the picker must not
+ * offer a target the write would have to refuse. The root is not an entry; the
+ * dialog renders it as its own "top level" choice.
+ */
+export function reparentOptions(
+  roots: readonly TreeNode[],
+  labelField: string,
+  name: string,
+): ReparentOption[] {
+  const node = findNode(roots, name);
+  if (node === null) {
+    return [];
+  }
+  const blocked = descendantNames(node);
+  blocked.add(name);
+  const out: ReparentOption[] = [];
+  const walk = (nodes: readonly TreeNode[], level: number): void => {
+    for (const current of nodes) {
+      if (blocked.has(current.name)) {
+        continue;
+      }
+      out.push({ name: current.name, label: nodeLabel(current, labelField), level });
+      walk(current.children, level + 1);
+    }
+  };
+  walk(roots, 1);
+  return out;
+}
+
+/** The `PATCH` body that reparents a document; `""` clears the link. */
+export function reparentBody(parentField: string, parent: string): Record<string, string> {
+  return { [parentField]: parent };
+}
+
+/** `rows` with one document's parent changed. The input is never mutated. */
+export function withParent(
+  rows: readonly JsonValue[],
+  name: string,
+  parentField: string,
+  parent: string,
+): JsonValue[] {
+  return rows.map((value) => {
+    const row = asRow(value);
+    return rowName(row) === name ? { ...row, [parentField]: parent } : value;
+  });
+}
+
+/**
+ * `rows` without the named document.
+ *
+ * The children keep their now-dangling parent link; `buildTree` promotes each
+ * of them to a root, so deleting a branch never hides the documents under it.
+ */
+export function withoutRow(rows: readonly JsonValue[], name: string): JsonValue[] {
+  return rows.filter((value) => rowName(asRow(value)) !== name);
+}
+
+/* -------------------------------------------------------------------------- */
 /* Search                                                                     */
 /* -------------------------------------------------------------------------- */
 

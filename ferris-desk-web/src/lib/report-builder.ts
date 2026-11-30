@@ -19,7 +19,12 @@
  *   "columns": ["name", "status"],
  *   "filters": [{ "field": "status", "op": "equals", "value": "Open", "or": false }],
  *   "sort": { "field": "modified", "direction": "desc" },
- *   "limit": 200
+ *   "limit": 200,
+ *   "group_by": ["status"],
+ *   "aggregates": [
+ *     { "func": "count", "field": null, "alias": "count" },
+ *     { "func": "sum", "field": "amount", "alias": "sum_amount" }
+ *   ]
  * }
  * ```
  *
@@ -27,7 +32,11 @@
  * engine's seven operators. `sort` is `null` for the server default
  * (`creation desc`). `limit` is `null` for [`DEFAULT_REPORT_LIMIT`]; the server
  * clamps any page length to 1..1000, so the reader rejects anything outside
- * that range instead of silently changing the saved meaning.
+ * that range instead of silently changing the saved meaning. `group_by` and
+ * `aggregates` are additive in version 1: a stored definition without them is
+ * an ungrouped report. When `group_by` is non-empty the run goes through
+ * `POST /api/resource/{doctype}/aggregate` and the server answers grouped
+ * `columns`/`rows`/`totals`.
  *
  * The reader rejects a malformed definition with a typed error; it never
  * guesses a configuration and never turns broken JSON into "all rows".
@@ -36,14 +45,18 @@
 import type { ListFilter } from "@bindings/ListFilter";
 import type { ListFilterOp } from "@bindings/ListFilterOp";
 
-import { filtersJson, type ReportColumn } from "./report";
+import { filtersJson } from "./report";
+import type { ListMetaField } from "./list-meta";
+import { MAX_REPORT_LIMIT, reportPageLength } from "./report-limits";
 import { FILTER_OPERATORS } from "./list-filters";
-import {
-  filterFields,
-  labelOf,
-  readListMeta,
-  type ListMetaField,
-} from "./list-meta";
+
+export {
+  parseReportAggregateResult,
+  reportAggregateRequest,
+  reportResultJson,
+  type ReportAggregateRequest,
+  type ReportAggregateResult,
+} from "./report-aggregate";
 
 /** The `Report.report_type` whose definition is stored in `Report.query`. */
 export const LIST_REPORT_TYPE = "List Report";
@@ -68,17 +81,36 @@ export const SCRIPT_REPORT_TYPE = "Script Report";
 
 export const REPORT_DEFINITION_VERSION = 1;
 
-/** Rows read when the definition leaves the page limit blank. */
-export const DEFAULT_REPORT_LIMIT = 500;
-
-/** The server clamps `limit_page_length` to this range (see `DocStore::list`). */
-export const MAX_REPORT_LIMIT = 1000;
+export { DEFAULT_REPORT_LIMIT, MAX_REPORT_LIMIT, reportPageLength } from "./report-limits";
 
 export type ReportSortDirection = "asc" | "desc";
+
+/** The two export formats the saved-report view offers. */
+export type ReportExportFormat = "csv" | "json";
 
 export interface ReportSort {
   field: string;
   direction: ReportSortDirection;
+}
+
+/** The aggregate functions the server's `aggregate` endpoint accepts. */
+export const REPORT_AGGREGATE_FUNCTIONS = [
+  "count",
+  "sum",
+  "avg",
+  "min",
+  "max",
+] as const;
+
+export type ReportAggregateFunc = (typeof REPORT_AGGREGATE_FUNCTIONS)[number];
+
+/** One aggregate computed per group. */
+export interface ReportAggregate {
+  func: ReportAggregateFunc;
+  /** `null` for `count`. */
+  field: string | null;
+  /** The result column key; unique within a definition. */
+  alias: string;
 }
 
 /** The definition stored as JSON in `Report.query`. */
@@ -88,6 +120,10 @@ export interface ReportDefinition {
   filters: ListFilter[];
   sort: ReportSort | null;
   limit: number | null;
+  /** Grouping keys, in result order. Empty means an ungrouped list. */
+  groupBy: string[];
+  /** Aggregates computed per group. Empty means a single `count` server-side. */
+  aggregates: ReportAggregate[];
 }
 
 /** A `Report` document as the Reports panel reads it. */
@@ -121,14 +157,17 @@ export type ReportDefinitionError =
   | { code: "filter_operator"; index: number; op: string }
   | { code: "sort_invalid"; field: string }
   | { code: "limit_invalid"; value: string }
-  | { code: "unknown_columns"; fields: string[] };
+  | { code: "unknown_columns"; fields: string[] }
+  | { code: "group_by_invalid"; field: string }
+  | { code: "aggregates_invalid" }
+  | { code: "aggregate_invalid"; index: number }
+  | { code: "aggregate_function"; index: number; func: string }
+  | { code: "aggregate_field"; index: number; field: string }
+  | { code: "aggregate_alias"; index: number; alias: string }
+  | { code: "unknown_group_fields"; fields: string[] };
 
 export type ReportDefinitionResult =
   | { ok: true; definition: ReportDefinition }
-  | { ok: false; error: ReportDefinitionError };
-
-export type ReportColumnResult =
-  | { ok: true; columns: ReportColumn[] }
   | { ok: false; error: ReportDefinitionError };
 
 /**
@@ -145,6 +184,38 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 
 function isDirection(value: unknown): value is ReportSortDirection {
   return value === "asc" || value === "desc";
+}
+
+/** Field types `sum`/`avg`/`min`/`max` accept, matching the server. */
+export const NUMERIC_REPORT_FIELDTYPES: readonly string[] = [
+  "Int",
+  "Float",
+  "Currency",
+  "Percent",
+];
+
+/** Whether a field may be the target of a numeric aggregate. */
+export function isNumericReportField(field: ListMetaField): boolean {
+  return NUMERIC_REPORT_FIELDTYPES.includes(field.fieldtype);
+}
+
+/** Whether a string is one of the aggregate functions the server accepts. */
+export function isReportAggregateFunc(value: unknown): value is ReportAggregateFunc {
+  return (
+    typeof value === "string" &&
+    (REPORT_AGGREGATE_FUNCTIONS as readonly string[]).includes(value)
+  );
+}
+
+/** The result key an aggregate has when the user did not type one. */
+export function defaultAggregateAlias(
+  func: ReportAggregateFunc,
+  field: string | null,
+): string {
+  if (func === "count") {
+    return "count";
+  }
+  return field === null || field === "" ? func : `${func}_${field}`;
 }
 
 /** Whether the report type is the one whose definition this module parses. */
@@ -240,6 +311,93 @@ function readFilters(value: unknown): ListFilter[] | ReportDefinitionError {
   return filters;
 }
 
+/** Read the grouping keys of a definition, or answer why they are not keys. */
+function readGroupBy(value: unknown): string[] | ReportDefinitionError {
+  if (value === undefined || value === null) {
+    return [];
+  }
+  if (!Array.isArray(value)) {
+    return {
+      code: "group_by_invalid",
+      field: typeof value === "string" ? value : String(value),
+    };
+  }
+  const fields: string[] = [];
+  for (const entry of value) {
+    if (typeof entry !== "string" || !FIELD_NAME.test(entry)) {
+      return {
+        code: "group_by_invalid",
+        field: typeof entry === "string" ? entry : String(entry),
+      };
+    }
+    if (!fields.includes(entry)) {
+      fields.push(entry);
+    }
+  }
+  return fields;
+}
+
+/** Read the aggregate specs of a definition, or answer why they are invalid. */
+function readAggregates(value: unknown): ReportAggregate[] | ReportDefinitionError {
+  if (value === undefined || value === null) {
+    return [];
+  }
+  if (!Array.isArray(value)) {
+    return { code: "aggregates_invalid" };
+  }
+  const aggregates: ReportAggregate[] = [];
+  const aliases = new Set<string>();
+  for (let index = 0; index < value.length; index += 1) {
+    const record = asRecord(value[index]);
+    if (record === null) {
+      return { code: "aggregate_invalid", index };
+    }
+    if (!isReportAggregateFunc(record.func)) {
+      return {
+        code: "aggregate_function",
+        index,
+        func: typeof record.func === "string" ? record.func : String(record.func),
+      };
+    }
+    const func = record.func;
+    let field: string | null = null;
+    if (record.field !== undefined && record.field !== null) {
+      if (typeof record.field !== "string" || !FIELD_NAME.test(record.field)) {
+        return {
+          code: "aggregate_field",
+          index,
+          field:
+            typeof record.field === "string" ? record.field : String(record.field),
+        };
+      }
+      field = record.field;
+    }
+    if (func !== "count" && field === null) {
+      return { code: "aggregate_field", index, field: "" };
+    }
+    const rawAlias = record.alias;
+    if (
+      rawAlias !== undefined &&
+      rawAlias !== null &&
+      (typeof rawAlias !== "string" || !FIELD_NAME.test(rawAlias))
+    ) {
+      return {
+        code: "aggregate_alias",
+        index,
+        alias: typeof rawAlias === "string" ? rawAlias : String(rawAlias),
+      };
+    }
+    const alias =
+      typeof rawAlias === "string" ? rawAlias : defaultAggregateAlias(func, field);
+    if (aliases.has(alias)) {
+      return { code: "aggregate_alias", index, alias };
+    }
+    aliases.add(alias);
+    aggregates.push({ func, field, alias });
+  }
+  return aggregates;
+}
+
 /**
  * Parse and validate the JSON stored in `Report.query`.
  *
@@ -247,8 +405,7 @@ function readFilters(value: unknown): ListFilter[] | ReportDefinitionError {
  * column list, an invalid operator, a malformed sort or a limit the server
  * would clamp is an error, not a default.
  */
-export function parseReportDefinition(text: string): ReportDefinitionResult {
-  if (text.trim() === "") {
+export function parseReportDefinition(text: string): ReportDefinitionResult {  if (text.trim() === "") {
     return { ok: false, error: { code: "empty" } };
   }
   let raw: unknown;
@@ -345,6 +502,15 @@ export function parseReportDefinition(text: string): ReportDefinitionResult {
     limit = value;
   }
 
+  const groupBy = readGroupBy(record.group_by);
+  if (!Array.isArray(groupBy)) {
+    return { ok: false, error: groupBy };
+  }
+  const aggregates = readAggregates(record.aggregates);
+  if (!Array.isArray(aggregates)) {
+    return { ok: false, error: aggregates };
+  }
+
   return {
     ok: true,
     definition: {
@@ -353,6 +519,8 @@ export function parseReportDefinition(text: string): ReportDefinitionResult {
       filters,
       sort,
       limit,
+      groupBy,
+      aggregates,
     },
   };
 }
@@ -373,7 +541,18 @@ export function serializeReportDefinition(definition: ReportDefinition): string 
         ? null
         : { field: definition.sort.field, direction: definition.sort.direction },
     limit: definition.limit,
+    group_by: [...definition.groupBy],
+    aggregates: definition.aggregates.map((aggregate) => ({
+      func: aggregate.func,
+      field: aggregate.field,
+      alias: aggregate.alias,
+    })),
   });
+}
+
+/** Whether the definition's run must go through the grouped endpoint. */
+export function isGroupedReport(definition: ReportDefinition): boolean {
+  return definition.groupBy.length > 0;
 }
 
 /** `order_by` for the list endpoint; the Desk's default is newest first. */
@@ -382,11 +561,6 @@ export function reportOrderBy(definition: ReportDefinition): string {
     return "creation desc";
   }
   return `${definition.sort.field} ${definition.sort.direction}`;
-}
-
-/** Rows one run reads; an absent definition limit keeps the Desk's 500 cap. */
-export function reportPageLength(definition: ReportDefinition): number {
-  return definition.limit ?? DEFAULT_REPORT_LIMIT;
 }
 
 /** The three arguments the existing list endpoint consumes. */
@@ -409,46 +583,5 @@ export function reportListRequest(definition: ReportDefinition): ReportListReque
     filters: filtersJson(definition.filters),
     orderBy: reportOrderBy(definition),
     limit: reportPageLength(definition),
-  };
-}
-
-/**
- * Fields the builder may offer as columns.
- *
- * `filterFields` already drops layout breaks and adds the engine-stamped
- * `name`/`owner`/`docstatus`/`creation`/`modified`; a List Report can project
- * any value field, not only the list's visible columns.
- */
-export function reportDefinitionFields(meta: unknown): ListMetaField[] {
-  return filterFields(readListMeta(meta));
-}
-
-/**
- * Resolve saved column names into the table's columns.
- *
- * A column the DocType no longer declares is a stale definition: it is
- * reported instead of silently rendered with an invented type or dropped.
- */
-export function reportDefinitionColumns(
-  meta: unknown,
-  definition: ReportDefinition,
-): ReportColumnResult {
-  const available = reportDefinitionFields(meta);
-  const byName = new Map(available.map((field) => [field.fieldname, field]));
-  const missing = definition.columns.filter((fieldname) => !byName.has(fieldname));
-  if (missing.length > 0) {
-    return { ok: false, error: { code: "unknown_columns", fields: missing } };
-  }
-  return {
-    ok: true,
-    columns: definition.columns.map((fieldname) => {
-      // `missing` is empty, so the lookup cannot be absent.
-      const field = byName.get(fieldname) as ListMetaField;
-      return {
-        fieldname,
-        label: labelOf(field),
-        fieldtype: field.fieldtype,
-      };
-    }),
   };
 }

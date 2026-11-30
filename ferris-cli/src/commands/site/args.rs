@@ -39,6 +39,11 @@ pub enum SiteCommand {
     },
     /// List the sites of this project
     List,
+    /// Select the site a bare `ferris serve` uses (`sites/currentsite.txt`)
+    Use {
+        /// Site name; it must exist and be enabled
+        site: String,
+    },
     /// Show one site's configuration
     Info {
         /// Site name (default: the enclosing site)

@@ -13,14 +13,17 @@ workspace = true
 
 [features]
 default = []
-# Declarative native module: DocTypes + Desk workspace. The transport stays in
-# this crate; the host composes the module.
-module = ["dep:ferris-api"]
+# Declarative native module: DocTypes + Desk workspace + the `/api/email/*`
+# router. The transport itself stays in the host, which installs it through
+# `EmailTransport` at boot.
+module = ["dep:ferris-api", "dep:ferris-auth", "dep:axum"]
 
 [dependencies]
 ferris-core = { path = "../../FerrisCore/ferris-core" }
 ferris-schema = { path = "../../FerrisCore/ferris-schema" }
 ferris-api = { path = "../../FerrisCore/ferris-api", optional = true }
+ferris-auth = { path = "../../FerrisCore/ferris-auth", optional = true }
+axum = { workspace = true, optional = true }
 # Inbound mail writes the `Inbound Email` and `Notification` rows through the
 # same document engine every other producer uses (permissions, ownership,
 # hook fan-out), instead of a private SQL path.

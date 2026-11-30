@@ -15,6 +15,7 @@ mod load;
 mod recovery;
 mod registry;
 mod requests;
+mod virtual_provider;
 
 pub use registry::PluginStore;
 

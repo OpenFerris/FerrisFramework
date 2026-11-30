@@ -17,6 +17,7 @@ use anyhow::Result;
 use ferris_auth::user::User;
 use ferris_core::Value;
 use ferris_document::engine::EngineContext;
+use ferris_schema::DoctypeMeta;
 
 impl RealHostApi {
     /// The host user behind the current operation (plugin ambient identity).
@@ -96,6 +97,24 @@ impl RealHostApi {
                  the engine will deny"
             );
         }
+        ctx
+    }
+
+    /// [`Self::ctx`] carrying the registered declaration of `doctype`.
+    ///
+    /// The engine needs the metadata to recognize a **Virtual `DocType`** (it
+    /// has no `tab…` shape to read, so without it the engine would query an
+    /// empty table instead of calling the provider — audit A9) and to apply
+    /// field level read policy to the rows the provider answers. `meta` is the
+    /// registry handle and must outlive the context, which every caller gets by
+    /// declaring the lookup before the context.
+    pub(super) fn doc_context<'a>(
+        &'a self,
+        doctype: &str,
+        meta: Option<&'a DoctypeMeta>,
+    ) -> EngineContext<'a> {
+        let mut ctx = self.ctx(doctype);
+        ctx.meta = meta;
         ctx
     }
 

@@ -489,6 +489,61 @@ fn next_page_is_a_no_op_without_more_rows_or_with_an_error() {
 }
 
 #[test]
+fn set_page_requests_the_page_offset_and_clamps_to_the_total() {
+    let mut state = initialised();
+    loaded(&mut state, &["TASK-1", "TASK-2"], 6);
+
+    reduce(&mut state, ListCommand::SetPageSize(2));
+    assert_eq!(state.page, 0, "a new page size starts at the first page");
+    assert_eq!(state.query.limit_start, 0);
+
+    let effects = reduce(&mut state, ListCommand::SetPage(2));
+    assert_eq!(state.page, 2);
+    match &effects[0] {
+        Effect::Request { request, intent } => {
+            assert_eq!(intent, &Intent::ListPage { reset: true });
+            assert_eq!(
+                request.body.as_ref().expect("body")["limit_start"],
+                serde_json::json!(4),
+                "page 2 of two rows starts at row 4: {request:?}"
+            );
+        }
+        other => panic!("expected a page request, got {other:?}"),
+    }
+
+    let generation = state.generation;
+    reduce(
+        &mut state,
+        ListCommand::Loaded {
+            rows: page_of(&["TASK-5", "TASK-6"]),
+            total: 6,
+            reset: true,
+            generation,
+        },
+    );
+    assert_eq!(state.view().page, 2);
+    assert_eq!(state.view().page_count, 3);
+
+    // Beyond the last page is clamped, not requested: an offset past the total
+    // would only answer an empty page.
+    reduce(&mut state, ListCommand::SetPage(99));
+    assert_eq!(state.page, 2);
+}
+
+#[test]
+fn a_query_change_returns_the_list_to_the_first_page() {
+    let mut state = initialised();
+    loaded(&mut state, &["TASK-1", "TASK-2"], 6);
+    reduce(&mut state, ListCommand::SetPageSize(2));
+    reduce(&mut state, ListCommand::SetPage(2));
+
+    reduce(&mut state, ListCommand::SetSearch("invoice".to_string()));
+    assert_eq!(state.page, 0);
+    assert_eq!(state.query.limit_start, 0);
+    assert_eq!(state.query.search, "invoice");
+}
+
+#[test]
 fn a_small_json_response_sets_total_and_has_more() {
     let mut state = initialised();
 
@@ -752,7 +807,7 @@ fn resetting_the_columns_restores_every_declared_one() {
 }
 
 #[test]
-fn initialise_applies_the_saved_extras_and_drops_the_restored_search() {
+fn initialise_applies_the_saved_extras_and_keeps_the_restored_search() {
     let saved = SavedViewState {
         filters: vec![filter("status", FilterOp::Equals, "Open")],
         search: "invoice".to_string(),
@@ -777,8 +832,8 @@ fn initialise_applies_the_saved_extras_and_drops_the_restored_search() {
     assert_eq!(state.query.quick_filters.len(), 1);
     assert!(!state.query.only_liked);
     assert_eq!(
-        state.query.search, "",
-        "the list has no search box, so a restored term would filter invisibly"
+        state.query.search, "invoice",
+        "the list search box shows and clears the restored term"
     );
     assert_eq!(
         state.visible_columns,
@@ -795,7 +850,7 @@ fn initialise_applies_the_saved_extras_and_drops_the_restored_search() {
         })
     );
 
-    // The persisted entry is written (with the search cleared) and then the
+    // The persisted entry is written (now carrying the search) and then the
     // first page is requested.
     assert!(matches!(effects[0], Effect::Persist { .. }));
     assert!(matches!(

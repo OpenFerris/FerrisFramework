@@ -5,8 +5,9 @@
  * Deleting is irreversible, and a menu row reached quickly is not consent, so
  * the bulk action always asks first. The dialog owns no state: the page opens
  * it from `view.bulk_confirm`, cancelling dispatches `CancelBulk`, and
- * confirming dispatches `ConfirmBulk`. The adapter then runs one `DELETE` per
- * selected document, in sorted order, reporting `BulkProgressed`/`BulkFinished`.
+ * confirming dispatches `ConfirmBulk`. The adapter then sends one
+ * `POST /api/data/bulk-delete/{doctype}` for the whole batch and reports the
+ * per-document result through `BulkProgressed`/`BulkFinished`.
  */
 
 import { tOr } from "@/app/text";

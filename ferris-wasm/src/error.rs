@@ -76,6 +76,29 @@ pub enum WasmError {
         kind: PluginErrorKind,
         message: String,
     },
+
+    #[error(
+        "virtual DocType `{doctype}` was re-entered from inside its own `virtual-call` on this instance"
+    )]
+    VirtualReentry { doctype: String },
+
+    #[error("the virtual-call envelope for `{doctype}` is not valid JSON: {message}")]
+    VirtualPayload { doctype: String, message: String },
+
+    #[error(
+        "virtual field `{doctype}.{field}` was re-entered from inside its own `virtual-field` on this instance"
+    )]
+    VirtualFieldReentry { doctype: String, field: String },
+
+    #[error("the virtual-field envelope for `{doctype}.{field}` is not valid JSON: {message}")]
+    VirtualFieldPayload {
+        doctype: String,
+        field: String,
+        message: String,
+    },
+
+    #[error("plugin `{name}` stayed busy for {seconds}s; the call was not started")]
+    PluginBusy { name: String, seconds: u64 },
 }
 
 impl WasmError {
@@ -89,6 +112,23 @@ impl WasmError {
             Self::PluginError { kind, .. } => Some(kind.status()),
             Self::Trap { .. } => Some(500),
             _ => None,
+        }
+    }
+
+    /// Whether a trap is the host's epoch deadline interrupting a runaway or
+    /// slow guest call, as opposed to a genuine guest fault.
+    ///
+    /// The distinction matters at the HTTP boundary: a timeout is a `504` the
+    /// caller may retry, a trap is a `500`. It is read from the typed trap, not
+    /// from the message text.
+    #[must_use]
+    pub fn is_timeout(&self) -> bool {
+        match self {
+            Self::Trap { source, .. } => matches!(
+                source.downcast_ref::<wasmtime::Trap>(),
+                Some(wasmtime::Trap::Interrupt)
+            ),
+            _ => false,
         }
     }
 }

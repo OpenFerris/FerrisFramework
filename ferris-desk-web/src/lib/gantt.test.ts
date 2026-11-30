@@ -9,8 +9,14 @@ import {
   dayParts,
   formatDay,
   ganttScale,
+  moveRange,
+  normalizeRange,
+  offsetsIn,
   parseDay,
   progressOf,
+  rangeBody,
+  resizeRange,
+  sameRange,
   type GanttTimeline,
 } from "./gantt";
 
@@ -175,15 +181,135 @@ describe("ganttScale", () => {
 
   it("maps a bar to its first and last column", () => {
     const scale = ganttScale(timeline, "week");
-    const bar = { name: "A", label: "A", start: 6, end: 8, progress: null, after: null };
+    const bar = {
+      name: "A",
+      label: "A",
+      start: 6,
+      end: 8,
+      firstDay: 0,
+      lastDay: 0,
+      progress: null,
+      after: null,
+    };
     expect(barSpan(bar, scale)).toEqual({ from: 0, to: 1 });
   });
 
   it("clips a bar to the window and drops one entirely outside it", () => {
     const scale = ganttScale(timeline, "day");
-    const clipped = { name: "A", label: "A", start: 8, end: 40, progress: null, after: null };
+    const clipped = {
+      name: "A",
+      label: "A",
+      start: 8,
+      end: 40,
+      firstDay: 0,
+      lastDay: 0,
+      progress: null,
+      after: null,
+    };
     expect(barSpan(clipped, scale)).toEqual({ from: 8, to: 9 });
-    const outside = { name: "B", label: "B", start: 11, end: 12, progress: null, after: null };
+    const outside = {
+      name: "B",
+      label: "B",
+      start: 11,
+      end: 12,
+      firstDay: 0,
+      lastDay: 0,
+      progress: null,
+      after: null,
+    };
     expect(barSpan(outside, scale)).toBeNull();
+  });
+});
+
+describe("editing dates", () => {
+  const origin = parseDay("2026-11-01") ?? 0;
+
+  it("keeps the document's own end when the window clips the bar", () => {
+    const { bars } = barsAndTimeline(
+      [row("A", "2026-01-01", "2026-06-30")],
+      "start_date",
+      "end_date",
+      "title",
+      null,
+      null,
+    );
+    expect(bars[0]?.start).toBe(0);
+    // The drawn bar stops at the window; the dates it would write do not.
+    expect(bars[0]?.end).toBe(GANTT_MAX_DAYS - 1);
+    expect(bars[0]?.firstDay).toBe(parseDay("2026-01-01"));
+    expect(bars[0]?.lastDay).toBe(parseDay("2026-06-30"));
+  });
+
+  it("shifts both ends when the bar is dragged", () => {
+    expect(moveRange({ start: origin, end: origin + 4 }, 3)).toEqual({
+      start: origin + 3,
+      end: origin + 7,
+    });
+    expect(moveRange({ start: origin, end: origin + 4 }, -2)).toEqual({
+      start: origin - 2,
+      end: origin + 2,
+    });
+  });
+
+  it("moves one end when an edge is dragged", () => {
+    expect(resizeRange({ start: origin, end: origin + 4 }, "end", origin + 9)).toEqual({
+      start: origin,
+      end: origin + 9,
+    });
+    expect(resizeRange({ start: origin, end: origin + 4 }, "start", origin - 3)).toEqual({
+      start: origin - 3,
+      end: origin + 4,
+    });
+  });
+
+  it("never stores an inverted range", () => {
+    expect(resizeRange({ start: origin, end: origin + 4 }, "end", origin - 6)).toEqual({
+      start: origin,
+      end: origin,
+    });
+    expect(resizeRange({ start: origin, end: origin + 4 }, "start", origin + 10)).toEqual({
+      start: origin + 4,
+      end: origin + 4,
+    });
+    expect(normalizeRange({ start: origin + 5, end: origin })).toEqual({
+      start: origin + 5,
+      end: origin + 5,
+    });
+  });
+
+  it("writes the two date fields as ISO days", () => {
+    expect(rangeBody("start_date", "end_date", { start: origin, end: origin + 2 })).toEqual({
+      start_date: "2026-11-01",
+      end_date: "2026-11-03",
+    });
+    expect(rangeBody("from", "to", { start: origin, end: origin - 3 })).toEqual({
+      from: "2026-11-01",
+      to: "2026-11-01",
+    });
+  });
+
+  it("keeps a datetime field's time part when one was declared", () => {
+    expect(
+      rangeBody("starts_at", "ends_at", { start: origin + 1, end: origin + 1 }, {
+        start: "2026-10-31T09:30:00+00:00",
+        end: "2026-10-31 18:00:00Z",
+      }),
+    ).toEqual({
+      starts_at: "2026-11-02T09:30:00+00:00",
+      ends_at: "2026-11-02 18:00:00Z",
+    });
+    expect(
+      rangeBody("starts_at", "ends_at", { start: origin, end: origin }, {
+        start: "not a date",
+        end: null,
+      }),
+    ).toEqual({ starts_at: "2026-11-01", ends_at: "2026-11-01" });
+  });
+
+  it("compares and offsets ranges against the timeline", () => {
+    expect(sameRange({ start: origin, end: origin }, { start: origin, end: origin })).toBe(true);
+    expect(sameRange({ start: origin, end: origin }, { start: origin, end: origin + 1 })).toBe(false);
+    const timeline: GanttTimeline = { origin, days: 10, truncated: false };
+    expect(offsetsIn({ start: origin + 2, end: origin + 3 }, timeline)).toEqual({ start: 2, end: 3 });
   });
 });

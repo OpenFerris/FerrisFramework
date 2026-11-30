@@ -4,3 +4,5 @@ mod docstore;
 mod helpers;
 mod policy;
 mod streams;
+
+mod cache;

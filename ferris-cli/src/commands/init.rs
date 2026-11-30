@@ -56,17 +56,42 @@ pub fn run(args: InitArgs, config: &CliConfig) -> Result<()> {
         }
         return Err(error.into());
     }
+    std::fs::create_dir_all(root.join("logs"))?;
+    write_procfile(&root)?;
     super::new::write_bench_gitignore(&root)?;
 
     info!("Bench initialised at {}", root.display());
     info!("  config/ferris.toml      one config for every app and site");
     info!("  apps/                   the app catalogue (`ferris new <name>`)");
     info!("  sites/                  deployments (`ferris site new <name> --admin-email ...`)");
+    info!("  logs/                   a place for supervisor/systemd log files");
+    info!("  Procfile                documented web/worker/scheduler commands");
     info!("Next steps:");
     info!("  cd {}", root.display());
     info!("  ferris new myapp");
     info!("  ferris site new myapp.local --admin-email admin@myapp.local --admin-password ...");
     info!("  ferris serve --all-sites");
+    Ok(())
+}
+
+/// Document the process split in a standard `Procfile`.
+///
+/// Ferris does not ship a process manager: `logs/`, `supervisord.conf` and a
+/// Procfile are operator material. The file is created only when absent, so
+/// running `ferris init` over a directory that already has one never
+/// overwrites it. Roles are kept separate because two schedulers would run the
+/// same cron twice.
+fn write_procfile(root: &std::path::Path) -> Result<()> {
+    let path = root.join("Procfile");
+    if path.exists() {
+        return Ok(());
+    }
+    // `--api --web --realtime` is the request path; worker and scheduler are
+    // separate long-running processes, like Frappe's bench.
+    let body = "web: ferris serve --api --web --realtime\n\
+                worker: ferris serve --worker\n\
+                scheduler: ferris serve --scheduler\n";
+    std::fs::write(path, body)?;
     Ok(())
 }
 
@@ -106,6 +131,11 @@ mod tests {
         assert!(root.join("apps").is_dir());
         assert!(root.join("sites").is_dir());
         assert!(root.join("sites/common_site_config.json").is_file());
+        assert!(root.join("logs").is_dir());
+        let procfile = std::fs::read_to_string(root.join("Procfile")).expect("Procfile");
+        for role in ["web:", "worker:", "scheduler:"] {
+            assert!(procfile.contains(role), "missing {role} in {procfile}");
+        }
         assert!(root.join(".gitignore").is_file());
 
         let error = run(InitArgs { path: None }, &config).expect_err("a bench exists");

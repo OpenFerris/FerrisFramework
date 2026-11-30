@@ -7,14 +7,14 @@
 //! `oauth`, `security` and `state` are part of the API base and always compile.
 
 mod auth_layers;
+mod backups;
+pub(crate) mod base_methods;
 mod build;
 #[cfg(feature = "report")]
 mod console;
 mod cors;
 #[cfg(feature = "web")]
 mod desk;
-#[cfg(feature = "email")]
-mod email;
 mod fallback;
 mod i18n;
 #[cfg(feature = "wasm")]

@@ -1,3 +1,5 @@
+> **Verificación de la auditoría base** (antes de las correcciones). Los probes de cierre y la matriz final están en [`../parity-closure.md`](../parity-closure.md).
+
 # Verificación ejecutada
 
 **Fecha:** 2026-11-30

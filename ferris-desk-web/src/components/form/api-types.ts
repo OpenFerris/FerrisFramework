@@ -29,7 +29,8 @@ export type ActivityKind =
   | "delete"
   | "comment"
   | "reply"
-  | "like";
+  | "like"
+  | "email";
 
 export interface ActivityEntry {
   kind: ActivityKind;
@@ -116,6 +117,7 @@ export function parseActivity(body: unknown): ActivityEntry[] {
     "comment",
     "reply",
     "like",
+    "email",
   ]);
   return list(body).flatMap((entry) => {
     const item = record(entry);

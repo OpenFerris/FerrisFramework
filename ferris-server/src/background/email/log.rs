@@ -173,6 +173,22 @@ impl DbMailLog {
             })
             .collect::<Vec<_>>()
             .join("\n");
+        // A message sent from a document's form names that document: the
+        // `Communication` is what the timeline reads, so filing it under the
+        // `Email Queue` row (the transport record) would hide every email from
+        // the form. Without an explicit reference the historical queue link is
+        // kept.
+        let (reference_doctype, reference_name) = match (
+            job.reference_doctype.as_deref(),
+            job.reference_name.as_deref(),
+        ) {
+            (Some(doctype), Some(name))
+                if !doctype.trim().is_empty() && !name.trim().is_empty() =>
+            {
+                (doctype.trim().to_string(), name.trim().to_string())
+            }
+            _ => (EMAIL_QUEUE.to_string(), queue_row.to_string()),
+        };
         self.create(
             COMMUNICATION,
             json!({
@@ -187,8 +203,8 @@ impl DbMailLog {
                 "message_id": message_id,
                 "in_reply_to": job.in_reply_to.clone().unwrap_or_default(),
                 "attachments": attachments,
-                "reference_doctype": EMAIL_QUEUE,
-                "reference_name": queue_row,
+                "reference_doctype": reference_doctype,
+                "reference_name": reference_name,
             }),
         )
         .await
@@ -266,6 +282,8 @@ impl MailLog for DbMailLog {
                 "message": body(job),
                 "status": "Queued",
                 "attempts": 0,
+                "reference_doctype": job.reference_doctype.clone().unwrap_or_default(),
+                "reference_name": job.reference_name.clone().unwrap_or_default(),
             }),
         )
         .await

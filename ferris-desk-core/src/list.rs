@@ -483,6 +483,9 @@ pub struct ListState {
     pub order: String,
     /// Rows per request. Mirrored into [`ListQuery::limit_page_length`].
     pub page_size: u64,
+    /// The visible page, zero-based. Mirrored into [`ListQuery::limit_start`]
+    /// as `page * page_size` when a page is requested.
+    pub page: u64,
     /// The loaded rows, in server order.
     pub rows: Vec<Value>,
     /// The server's total for the current query, beyond the loaded prefix.
@@ -540,6 +543,7 @@ impl ListState {
             },
             order: DEFAULT_ORDER.to_string(),
             page_size: u64::from(LIST_PAGE_SIZE),
+            page: 0,
             rows: Vec::new(),
             total: 0,
             loading: false,
@@ -564,6 +568,22 @@ impl ListState {
     #[must_use]
     pub const fn has_more(&self) -> bool {
         !self.end_reached && (self.rows.len() as u64) < self.total
+    }
+
+    /// Number of pages the last server total covers. An empty list is one page,
+    /// not zero, so the pager never renders "page 1 of 0".
+    #[must_use]
+    pub const fn page_count(&self) -> u64 {
+        let size = if self.page_size == 0 {
+            1
+        } else {
+            self.page_size
+        };
+        if self.total == 0 {
+            1
+        } else {
+            self.total.div_ceil(size)
+        }
     }
 
     /// The document names of the loaded rows, in order, skipping rows with no
@@ -634,6 +654,8 @@ impl ListState {
             all_page_checked: self.all_page_checked(),
             has_more: self.has_more(),
             page_size: self.page_size,
+            page: self.page,
+            page_count: self.page_count(),
             only_liked: self.query.only_liked,
             order: self.order.clone(),
             sort: split_order(&self.order),
@@ -707,6 +729,10 @@ pub struct ListView {
     pub has_more: bool,
     /// Rows per request, as [`ListState::page_size`] holds it.
     pub page_size: u64,
+    /// The visible page, zero-based. The pager paints `page + 1`.
+    pub page: u64,
+    /// Pages covered by [`Self::total`]; an empty list is one page.
+    pub page_count: u64,
     /// Only the documents the user liked are shown.
     pub only_liked: bool,
     /// `"<field> <asc|desc>"`.

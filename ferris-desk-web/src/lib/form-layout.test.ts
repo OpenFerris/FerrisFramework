@@ -6,8 +6,10 @@ import {
   childCellText,
   childColumns,
   dropAnchor,
+  encodeJsonNameList,
   exportPayload,
   parseChildRows,
+  parseJsonNameList,
   parseLatLon,
   projectSections,
   sanitizeNumber,
@@ -44,6 +46,9 @@ function field(
     mandatory_depends_on: null,
     read_only_depends_on: null,
     collapsible_depends_on: null,
+    collapsible: false,
+    no_copy: false,
+    set_only_once: false,
     value: { text, checked: false },
     error: null,
     ...extra,
@@ -55,6 +60,8 @@ function section(tab: string, indices: number[], cols = 2): FormSection {
     tab,
     heading: tab,
     cols,
+    collapsible: false,
+    collapsed: false,
     items: indices.map((index) => ({ Field: index })),
   };
 }
@@ -90,7 +97,16 @@ describe("projectSections", () => {
 
   it("marks a Table item so the renderer can give it the full row", () => {
     const projected = projectSections(
-      [{ tab: "", heading: "", cols: 2, items: [{ Table: 2 }] }],
+      [
+        {
+          tab: "",
+          heading: "",
+          cols: 2,
+          collapsible: false,
+          collapsed: false,
+          items: [{ Table: 2 }],
+        },
+      ],
       fields,
       () => true,
     );
@@ -104,6 +120,7 @@ describe("exportPayload", () => {
       field("title", "Data", "Quarterly"),
       field("done", "Check", "", { value: { text: "", checked: true } }),
       field("qty", "Int", "7"),
+      field("elapsed", "Duration", "3661"),
       field("price", "Currency", "10,5"),
       field("when", "Datetime", "2026-11-25T09:30"),
       field("meta", "JSON", '{"a":1}'),
@@ -113,6 +130,7 @@ describe("exportPayload", () => {
       field("broken", "JSON", "not json"),
       field("html", "HTML", "<p>note</p>"),
       field("gallery", "Attachment Gallery", ""),
+      field("photo", "Image", "/api/files/abc#photo.png"),
       field("heading", "Heading", "Title"),
       field("widget", "Widget", ""),
     ]);
@@ -120,6 +138,7 @@ describe("exportPayload", () => {
       title: "Quarterly",
       done: true,
       qty: 7,
+      elapsed: 3661,
       price: 10.5,
       when: "2026-11-25 09:30:00",
       meta: { a: 1 },
@@ -199,6 +218,25 @@ describe("number and datetime formatting", () => {
     expect(parseLatLon("41.38, 2.17")).toEqual({ lat: 41.38, lon: 2.17 });
     expect(parseLatLon("91, 2")).toBeNull();
     expect(parseLatLon("41.38")).toBeNull();
+  });
+});
+
+describe("JSON name lists", () => {
+  it("reads only a JSON string array, trimming blanks and duplicates", () => {
+    expect(parseJsonNameList('["Sales", " HR ", "Sales", "", 3, null]')).toEqual([
+      "Sales",
+      "HR",
+    ]);
+    expect(parseJsonNameList("Sales")).toEqual([]);
+    expect(parseJsonNameList('{"module":"Sales"}')).toEqual([]);
+    expect(parseJsonNameList("not json")).toEqual([]);
+    expect(parseJsonNameList("")).toEqual([]);
+  });
+
+  it("always writes an array, including the empty one", () => {
+    expect(encodeJsonNameList([])).toBe("[]");
+    expect(encodeJsonNameList(["Sales", "HR"])).toBe('["Sales","HR"]');
+    expect(parseJsonNameList(encodeJsonNameList(["Sales"]))).toEqual(["Sales"]);
   });
 });
 

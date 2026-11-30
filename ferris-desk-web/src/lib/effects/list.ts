@@ -6,7 +6,7 @@
  * claiming fresh generations.
  *
  *   request  (intent = list_page)         -> Loaded / Failed with `generation`
- *   request  (intent = write, in a list)  -> BulkProgressed … BulkFinished
+ *   request  (intent = bulk_delete)       -> BulkProgressed … BulkFinished
  *   persist / forget                      -> localStorage
  *   navigate                              -> the router
  *   notify                                -> toast, translated by the caller
@@ -75,21 +75,20 @@ export async function runListEffects(
           continue;
         }
         if (effect.intent.kind === "write") {
-          // `ConfirmBulk` answers with one `DELETE` per selected document, in
-          // sorted order. They are consecutive by construction; gather them so
-          // the loop can report progress once per document and close the batch
-          // with `BulkFinished`.
-          const batch: ApiRequest[] = [effect.request];
-          while (index < effects.length) {
-            const next = effects[index];
-            if (next?.type === "request" && next.intent.kind === "write") {
-              batch.push(next.request);
-              index += 1;
-            } else {
-              break;
-            }
-          }
-          await runBulkDelete(module, handle, batch, hooks);
+          // No list command writes directly any more: the bulk delete is one
+          // `bulk_delete` request. Keep the log honest if an older core sends
+          // one, instead of silently dropping it.
+          report("warning", "A direct list write has no executor; use bulk_delete");
+          break;
+        }
+        if (effect.intent.kind === "bulk_delete") {
+          await answerBulkDelete(
+            module,
+            handle,
+            effect.request,
+            effect.intent.names,
+            hooks,
+          );
           continue;
         }
         report("warning", `Unhandled list request intent: ${effect.intent.kind}`);
@@ -157,39 +156,54 @@ function isListBody(body: unknown): body is ListBody {
 }
 
 /**
- * Run one bulk-delete batch.
+ * Run the one bulk-delete request and feed its per-document result back.
  *
- * The core's contract: report each answer with `BulkProgressed { done }`, then
- * close the loop with `BulkFinished { failed }`. `BulkFailed` is reserved for
- * "there was no runtime to delete against", which cannot happen in a browser
- * where this code is running at all.
+ * The server answers `{ deleted: [...], errors: [{ name, error }] }` or a
+ * non-2xx body. Either way the batch closes: every name the server did not
+ * delete stays selected through `BulkFinished`, so a retry targets exactly the
+ * documents that remain.
  */
-async function runBulkDelete(
+async function answerBulkDelete(
   module: ListArtifact,
   handle: number,
-  requests: ApiRequest[],
+  request: ApiRequest,
+  names: string[],
   hooks: ListHooks,
 ): Promise<void> {
+  const total = names.length;
+  const outcome = await apiRequest(request);
+  if (!isSuccess(outcome)) {
+    const reason = errorText(outcome, "Could not delete");
+    await listCommand(module, handle, { BulkProgressed: { done: total } }, hooks);
+    await listCommand(
+      module,
+      handle,
+      { BulkFinished: { failed: names.map((name) => [name, reason]) } },
+      hooks,
+    );
+    return;
+  }
   const failed: [string, string][] = [];
-  let done = 0;
-  for (const request of requests) {
-    const outcome = await apiRequest(request);
-    done += 1;
-    if (!isSuccess(outcome)) {
-      failed.push([documentName(request.path), errorText(outcome, "Could not delete")]);
+  const body = outcome.body;
+  if (body !== null && typeof body === "object" && Array.isArray((body as { errors?: unknown }).errors)) {
+    for (const entry of (body as { errors: unknown[] }).errors) {
+      if (entry === null || typeof entry !== "object") {
+        continue;
+      }
+      const name = (entry as { name?: unknown }).name;
+      const reason = (entry as { error?: unknown }).error;
+      if (typeof name === "string" && name !== "") {
+        failed.push([name, typeof reason === "string" ? reason : "Could not delete"]);
+      }
     }
-    await listCommand(module, handle, { BulkProgressed: { done } }, hooks);
+  } else {
+    // A 2xx without the documented report is a contract failure: keeping every
+    // name selected is safer than claiming a deletion the server did not show.
+    const reason = "The server returned an unexpected delete report";
+    for (const name of names) {
+      failed.push([name, reason]);
+    }
   }
+  await listCommand(module, handle, { BulkProgressed: { done: total } }, hooks);
   await listCommand(module, handle, { BulkFinished: { failed } }, hooks);
-}
-
-function documentName(path: string): string {
-  const clean = path.split("?")[0] ?? "";
-  const segments = clean.split("/");
-  const last = segments[segments.length - 1] ?? "";
-  try {
-    return decodeURIComponent(last);
-  } catch {
-    return last;
-  }
 }

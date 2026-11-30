@@ -385,7 +385,7 @@ export async function runQueryReport(
 }
 
 /**
- * Download the report as CSV from the server's export route.
+ * Download the report as CSV/JSON from the server's export route.
  *
  * The export re-runs the report through the same engine (read-only check, row
  * cap and deadline), so a large CSV cannot take a path the table does not.
@@ -393,15 +393,16 @@ export async function runQueryReport(
 export async function exportQueryReport(
   name: string,
   filters: Record<string, JsonValue>,
+  format: "csv" | "json" = "csv",
 ): Promise<ReportLoad<string>> {
   const query = new URLSearchParams({
-    format: "csv",
+    format,
     filters: JSON.stringify(filters),
   });
   try {
     const response = await rawRequest(
       `/api/report/${encodeURIComponent(name)}/export?${query.toString()}`,
-      { accept: "text/csv" },
+      { accept: format === "json" ? "application/json" : "text/csv" },
     );
     const body = await response.text();
     if (response.status < 200 || response.status >= 300) {

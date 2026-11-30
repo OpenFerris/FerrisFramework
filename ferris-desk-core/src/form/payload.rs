@@ -55,8 +55,9 @@ pub fn build_payload(fields: &[FieldState]) -> Value {
         match f.fieldtype.as_str() {
             "Check" => map.insert(f.fieldname.clone(), Value::Bool(f.value.checked)),
             // An `Int` is an integer on the wire. Sending the parsed `f64` wrote
-            // `7.0`, which the engine rejects ("must be an integer").
-            "Int" => number_text(&f.value.text)
+            // `7.0`, which the engine rejects ("must be an integer"). A
+            // `Duration` keeps the same canonical unit: integer seconds.
+            "Int" | "Duration" => number_text(&f.value.text)
                 .filter(|n| n.fract() == 0.0)
                 .map(truncate)
                 .and_then(|n| map.insert(f.fieldname.clone(), Value::from(n))),
@@ -175,9 +176,18 @@ pub fn strip_virtual_fields(payload: Value, meta: Option<&DynMeta>) -> Value {
 /// place in the workflow. `owner`, `creation`, `modified`, `modified_by`, `idx`
 /// and `_user_tags` need no explicit strip: none of them is a form field, so
 /// [`build_payload`] never emits them.
+///
+/// Fields declared `no_copy` are omitted entirely: a serial number, a hash or a
+/// one-off approval token describes *that* record, and carrying it into a new
+/// document is a data-integrity bug, not a convenience.
 #[must_use]
 pub fn duplicate_payload(fields: &[FieldState]) -> Value {
-    let mut payload = build_payload(fields);
+    let copyable: Vec<FieldState> = fields
+        .iter()
+        .filter(|field| !field.no_copy)
+        .cloned()
+        .collect();
+    let mut payload = build_payload(&copyable);
     if let Value::Object(map) = &mut payload {
         map.remove("name");
         map.remove("docstatus");
@@ -255,6 +265,18 @@ mod tests {
         ] {
             assert!(!map.contains_key(key), "{key} must not travel in the copy");
         }
+        assert_eq!(map.get("subject").and_then(Value::as_str), Some("Tarea"));
+    }
+
+    /// A `no_copy` field describes the source record (a serial number, a
+    /// one-off token); the duplicate must not inherit it.
+    #[test]
+    fn duplicate_payload_omits_no_copy_fields() {
+        let mut serial = field("serial", "Data", "SN-0001");
+        serial.no_copy = true;
+        let fields = vec![field("subject", "Data", "Tarea"), serial];
+        let map = objects(&duplicate_payload(&fields)).clone();
+        assert!(!map.contains_key("serial"), "no_copy must not be copied");
         assert_eq!(map.get("subject").and_then(Value::as_str), Some("Tarea"));
     }
 
@@ -354,6 +376,16 @@ mod tests {
         assert_eq!(float.get("ratio").and_then(Value::as_f64), Some(2.5));
         let comma = build_payload(&[field("ratio", "Float", "2,5")]);
         assert_eq!(comma.get("ratio").and_then(Value::as_f64), Some(2.5));
+
+        let duration = build_payload(&[field("elapsed", "Duration", "3661")]);
+        let seconds = duration
+            .get("elapsed")
+            .expect("the duration is in the payload");
+        assert!(
+            seconds.is_i64(),
+            "expected seconds as an integer, got {seconds}"
+        );
+        assert_eq!(seconds.as_i64(), Some(3661));
     }
 
     #[test]
@@ -361,6 +393,7 @@ mod tests {
         let fields = vec![
             field("accion", "Button", ""),
             field("galeria", "Attachment Gallery", ""),
+            field("foto", "Image", "/api/files/abc#photo.png"),
             field("titulo", "Heading", "Encabezado"),
             field("tablero", "Widget", ""),
             field("nota", "Data", "valor"),

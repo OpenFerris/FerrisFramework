@@ -26,8 +26,11 @@ import {
 } from "@/lib/effects";
 import {
   LIST_REPORT_TYPE,
+  parseReportAggregateResult,
   parseSavedReport,
   serializeReportDefinition,
+  type ReportAggregateRequest,
+  type ReportAggregateResult,
   type ReportDefinition,
   type ReportListRequest,
   type SavedReport,
@@ -181,6 +184,55 @@ export async function createListReport(
   return { ok: true, value: saved };
 }
 
+export interface UpdateListReportInput {
+  /** The `Report` document name. */
+  name: string;
+  /** The user-visible `report_name`. */
+  reportName: string;
+  doctype: string;
+  definition: ReportDefinition;
+}
+
+/**
+ * Update one saved `List Report` in place.
+ *
+ * The route is the generic resource update; the server authorizes the
+ * individual document. The body repeats the DocType/type so an
+ * administrator-authored row cannot be retyped by a partial update.
+ */
+export async function updateListReport(
+  input: UpdateListReportInput,
+): Promise<ReportLoad<SavedReport>> {
+  const body = {
+    report_name: input.reportName.trim(),
+    ref_doctype: input.doctype,
+    report_type: LIST_REPORT_TYPE,
+    query: serializeReportDefinition(input.definition),
+  } as unknown as JsonValue;
+  const outcome = await apiRequest({
+    method: "PUT",
+    path: `/api/resource/Report/${encodeURIComponent(input.name)}`,
+    body,
+  });
+  if (!succeeded(outcome)) {
+    return failure(
+      outcome,
+      tOr("views.report.builder.update_failed", "Could not update the report."),
+    );
+  }
+  const saved = parseSavedReport(outcome.body);
+  if (saved === null) {
+    return {
+      ok: false,
+      message: tOr(
+        "views.report.builder.save_invalid",
+        "The server saved the report but returned an unexpected document.",
+      ),
+    };
+  }
+  return { ok: true, value: saved };
+}
+
 /** Delete one saved report; the server authorizes the document. */
 export async function deleteSavedReport(name: string): Promise<ReportLoad<null>> {
   const outcome = await apiRequest({
@@ -245,4 +297,51 @@ export async function fetchReportRows(
     };
   }
   return { ok: true, value: outcome.body };
+}
+
+/**
+ * Run a grouped definition through `POST /api/resource/{doctype}/aggregate`.
+ *
+ * The body carries `group_by`/`aggregates` and the same filters/limit the list
+ * path uses. The response is parsed into columns + rows + totals; the server
+ * remains the only authority for permission, field validation and the scan
+ * bound.
+ */
+export async function fetchReportAggregate(
+  doctype: string,
+  request: ReportAggregateRequest,
+): Promise<ReportLoad<ReportAggregateResult>> {
+  const body = {
+    group_by: request.groupBy,
+    aggregates: request.aggregates.map((aggregate) => ({
+      func: aggregate.func,
+      field: aggregate.field,
+      alias: aggregate.alias,
+    })),
+    filters: request.filters,
+    limit: request.limit,
+    search: null,
+  } as unknown as JsonValue;
+  const outcome = await apiRequest({
+    method: "POST",
+    path: `/api/resource/${encodeURIComponent(doctype)}/aggregate`,
+    body,
+  });
+  if (!succeeded(outcome)) {
+    return failure(
+      outcome,
+      tOr("views.report.builder.run_failed", "Could not run the saved report."),
+    );
+  }
+  const result = parseReportAggregateResult(outcome.body);
+  if (result === null) {
+    return {
+      ok: false,
+      message: tOr(
+        "views.report.builder.rows_invalid",
+        "The server returned an unexpected report result.",
+      ),
+    };
+  }
+  return { ok: true, value: result };
 }

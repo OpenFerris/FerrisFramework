@@ -27,6 +27,11 @@ import {
   runFormEffects,
   type FormHooks,
 } from "@/lib/effects";
+import {
+  createClientScriptEventRegistry,
+  type ClientScriptEvent,
+  type ClientScriptEventResult,
+} from "@/lib/client-scripts";
 import { createHandleLease } from "@/lib/handle-lease";
 import { readPrefill, shouldPrefill } from "@/lib/form-query";
 import { isSingle } from "@/lib/meta";
@@ -72,6 +77,12 @@ export function useFormLoader(deps: FormLoaderDeps) {
   });
   let metaValue: unknown = null;
   let disposed = false;
+  /**
+   * Handlers registered by the open form's Client Scripts. A new opening gets
+   * a fresh registry: disposed ones ignore late registrations from a script
+   * whose load already lost the race.
+   */
+  let scriptEvents = createClientScriptEventRegistry();
   /** Increments per `load()`; a slower earlier load must not paint over it. */
   let loadToken = 0;
 
@@ -104,7 +115,10 @@ export function useFormLoader(deps: FormLoaderDeps) {
     }
     const outcome = await fetchDocument();
     if (!disposed && outcome !== null && isOk(outcome) && outcome.ok) {
-      setDoc(outcome.body as JsonValue);
+      const body = outcome.body as JsonValue;
+      setDoc(body);
+      // A Client Script's `refresh` sees the same document the form now shows.
+      await scriptEvents.emit("refresh", body);
     }
   }
 
@@ -197,6 +211,14 @@ export function useFormLoader(deps: FormLoaderDeps) {
       }
       setView(envelope.view);
     },
+    onWrite: async (result) => {
+      // Only a successful Save runs `after_save`; submit/cancel/delete keep
+      // their server-side lifecycle and the other events are the script's own.
+      if (disposed || !result.ok || result.verb !== "save" || result.doc === null) {
+        return;
+      }
+      await scriptEvents.emit("after_save", result.doc);
+    },
   };
 
   const load = async (ports: FormScriptPorts) => {
@@ -207,6 +229,13 @@ export function useFormLoader(deps: FormLoaderDeps) {
       setFailure(t("components.form.load.no_doctype"));
       return;
     }
+
+    // Every opening owns its handlers. The old registry is disposed before the
+    // first await, so a slow script from the previous route cannot register
+    // into the new form.
+    scriptEvents.dispose();
+    const events = createClientScriptEventRegistry();
+    scriptEvents = events;
 
     close();
     setFailure(null);
@@ -345,12 +374,30 @@ export function useFormLoader(deps: FormLoaderDeps) {
         sendText: ports.sendText,
         sendCheck: ports.sendCheck,
         reload: () => hooks.reload(),
+        events,
       });
     }
   };
 
+  /**
+   * Run one lifecycle event for the form the page currently owns.
+   *
+   * A disposed page answers `ok` so a navigation mid-save does not paint a
+   * toast on the next screen; the registry itself already refuses new handlers.
+   */
+  const runClientScriptEvent = async (
+    event: ClientScriptEvent,
+    doc: JsonValue,
+  ): Promise<ClientScriptEventResult> => {
+    if (disposed) {
+      return { ok: true, message: null };
+    }
+    return scriptEvents.emit(event, doc);
+  };
+
   const dispose = (): void => {
     disposed = true;
+    scriptEvents.dispose();
     close();
   };
 
@@ -371,6 +418,7 @@ export function useFormLoader(deps: FormLoaderDeps) {
     reload: () => hooks.reload(),
     refreshMeta,
     refreshDoc,
+    runClientScriptEvent,
     close,
     isDisposed: () => disposed,
     dispose,

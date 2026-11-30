@@ -9,9 +9,11 @@
 
 pub mod doctypes;
 pub mod markdown;
+pub mod module;
 pub mod website;
 pub mod workspaces;
 
+pub use module::WebsiteModule;
 pub use website::{
     Blog, BlogPost, Comment, Discussion, PUBLIC_SUBMISSION_DOCTYPES, RenderedPage, SiteSettings,
     WebForm, WebPage, WebsiteRouter, normalize_route, render_raw_document,

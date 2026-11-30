@@ -20,13 +20,15 @@ import { Button } from "@/components/ui/button";
 import { AppDialog as Dialog } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ListIcon } from "@/components/list/icons";
-import { isExecutableReport, type SavedReport } from "@/lib/report-builder";
+import { isExecutableReport, isListReport, type SavedReport } from "@/lib/report-builder";
 
 export interface SavedReportsPanelProps {
   reports: readonly SavedReport[];
   loading: boolean;
   failure: string | null;
   selectedName: string | null;
+  /** The `Report` metadata grants write to the caller. */
+  canEdit: boolean;
   /** The `Report` metadata grants delete to the caller. */
   canDelete: boolean;
   /** A delete request is in flight for this document. */
@@ -36,6 +38,7 @@ export interface SavedReportsPanelProps {
   onSelect: (report: SavedReport) => void;
   onRefresh: () => void;
   onNew: () => void;
+  onEdit: (report: SavedReport) => void;
   onDelete: (report: SavedReport) => void;
 }
 
@@ -165,6 +168,25 @@ export function SavedReportsPanel(props: SavedReportsPanelProps) {
                       </Badge>
                     </Show>
                   </button>
+                  <Show when={isListReport(report.reportType)}>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={tOr("views.report.builder.edit", "Edit report")}
+                      title={
+                        props.canEdit
+                          ? tOr("views.report.builder.edit", "Edit report")
+                          : tOr(
+                              "views.report.builder.edit_forbidden",
+                              "You may not edit this report.",
+                            )
+                      }
+                      disabled={!props.canEdit}
+                      onClick={() => props.onEdit(report)}
+                    >
+                      <ListIcon name="pencil" class="size-4" />
+                    </Button>
+                  </Show>
                   <Button
                     variant="ghost"
                     size="icon-sm"

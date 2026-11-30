@@ -14,6 +14,7 @@ import { describe, expect, it } from "vitest";
 import {
   canCreate,
   canDelete,
+  canWrite,
   filterFields,
   labelOf,
   listColumns,
@@ -51,8 +52,25 @@ describe("metadata mirrors", () => {
     const meta = readListMeta(metaPayload);
     expect(meta.name).toBe("Task");
     expect(meta.titleField).toBe("subject");
+    // No `show_title_field_in_link` in the payload means the historical
+    // behaviour (Core's serde default is true).
+    expect(meta.linkLabelField).toBe("subject");
     expect(meta.allowPrint).toBe(true);
     expect(labelOf(meta.fields[1]!)).toBe("Status");
+  });
+
+  it("shows `name` in a Link when show_title_field_in_link is false", () => {
+    const hidden = readListMeta({
+      ...metaPayload,
+      show_title_field_in_link: false,
+    });
+    expect(hidden.titleField).toBe("subject");
+    expect(hidden.linkLabelField).toBe("name");
+    // No title field declared is also `name`, whatever the toggle says.
+    expect(
+      readListMeta({ ...metaPayload, title_field: "", show_title_field_in_link: true })
+        .linkLabelField,
+    ).toBe("name");
   });
 
   it("derives the column universe: in_list_view, creation, indexed extras and name", () => {
@@ -94,10 +112,24 @@ describe("metadata mirrors", () => {
     expect(canDelete(null, ["Administrator"])).toBe(false);
   });
 
+  it("offers a write only to a role the metadata grants it", () => {
+    const writer = readListMeta({
+      ...metaPayload,
+      permissions: [{ role: "Task User", write: true }],
+    });
+    expect(canWrite(writer, ["Task User"])).toBe(true);
+    expect(canWrite(writer, ["Guest"])).toBe(false);
+    expect(canWrite(writer, ["Administrator"])).toBe(true);
+    expect(canWrite(readListMeta(metaPayload), ["Task User"])).toBe(false);
+    expect(canWrite(readListMeta({ ...metaPayload, read_only: true }), ["Administrator"])).toBe(false);
+    expect(canWrite(null, ["Administrator"])).toBe(false);
+  });
+
   it("degrades a malformed payload to empty values instead of throwing", () => {
     const meta = readListMeta(null);
     expect(meta.fields).toEqual([]);
     expect(meta.titleField).toBe("name");
+    expect(meta.linkLabelField).toBe("name");
     // `listColumns` still answers the two stamped columns, exactly as the Rust
     // helper does for a doctype that declares no field; the page passes `null`
     // until metadata exists and gets nothing.

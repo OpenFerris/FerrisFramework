@@ -81,6 +81,8 @@ function listView(overrides: Partial<ListView> = {}): ListView {
     all_page_checked: false,
     has_more: false,
     page_size: 20,
+    page: 0,
+    page_count: 1,
     only_liked: false,
     order: "modified desc",
     sort: ["modified", true],
@@ -113,7 +115,8 @@ function renderTable(view: ListView, filtered = false) {
       filtered={filtered}
       onlyLiked={false}
       canCreate
-      onNearEnd={noop}
+      onPage={noop}
+      onPageSize={noop}
       onSort={noop}
       onSelectAll={noop}
       onSelectRow={noop}
@@ -122,7 +125,6 @@ function renderTable(view: ListView, filtered = false) {
       onOpen={noop}
       onCreate={noop}
       onClearFilters={noop}
-      onLoadMore={noop}
     />
   ));
 }

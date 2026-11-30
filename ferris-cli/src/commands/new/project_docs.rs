@@ -23,7 +23,7 @@ pub(in crate::commands) fn write_bench_gitignore(root: &Path) -> Result<()> {
     }
     fs::write(
         path,
-        "/target\n/apps/*/target\n*.db\n.env\n\n# Deployments: credentials, data, files and secrets\n/sites/\n\n# App dev worlds (the exported template lives in apps/<app>/world)\n/apps/*/data/\n/apps/*/files/\n/apps/*/secrets/\n/apps/*/world/data/\n/apps/*/world/files/\n/apps/*/world/secrets/\n",
+        "/target\n/apps/*/target\n*.db\n.env\n\n# Runtime logs\n/logs/\n\n# Deployments: credentials, data, files and secrets\n/sites/\n\n# App dev worlds (the exported template lives in apps/<app>/world)\n/apps/*/data/\n/apps/*/files/\n/apps/*/secrets/\n/apps/*/world/data/\n/apps/*/world/files/\n/apps/*/world/secrets/\n",
     )?;
     Ok(())
 }

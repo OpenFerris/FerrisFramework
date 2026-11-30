@@ -27,17 +27,13 @@ import { createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import { useSession } from "@/app/session";
 import { tOr } from "@/app/text";
 import {
-  csvColumns,
   definitionErrorText,
-  recordsOf,
   requiredFilterText,
 } from "@/components/collections/report/report-text";
 import type { JsonValue } from "@/types/bridge";
 import { pushToast } from "@/lib/effects";
-import { buildCsv, csvFilename, downloadText } from "@/lib/list-export";
-import { canDelete, readListMeta } from "@/lib/list-meta";
+import { canDelete, canWrite, readListMeta } from "@/lib/list-meta";
 import {
-  exportQueryReport,
   fetchQueryReport,
   missingQueryFilters,
   queryReportDefaults,
@@ -46,20 +42,28 @@ import {
   runQueryReport,
   type QueryReportDefinition,
 } from "@/lib/query-report";
+import { exportSavedReport } from "@/lib/report-export";
 import type { ReportColumn } from "@/lib/report";
 import {
+  isGroupedReport,
   isListReport,
   isQueryReport,
   isScriptReport,
   parseReportDefinition,
-  reportDefinitionColumns,
-  reportDefinitionFields,
+  reportAggregateRequest,
   reportListRequest,
+  type ReportExportFormat,
   type SavedReport,
 } from "@/lib/report-builder";
 import {
+  reportDefinitionColumns,
+  reportDefinitionFields,
+  reportDefinitionGroupFields,
+} from "@/lib/report-columns";
+import {
   deleteSavedReport,
   fetchDocTypeMeta,
+  fetchReportAggregate,
   fetchReportMeta,
   fetchReportRows,
   fetchSavedReports,
@@ -87,10 +91,20 @@ export function useSavedReports(props: SavedReportsSectionProps) {
   const [columns, setColumns] = createSignal<ReportColumn[]>([]);
   const [rows, setRows] = createSignal<JsonValue[]>([]);
   const [total, setTotal] = createSignal(0);
+  /** Aggregates over the whole grouped scan, keyed by alias. */
+  const [totals, setTotals] = createSignal<Record<string, JsonValue> | null>(null);
+  /** The current List Report ran through the grouped aggregate endpoint. */
+  const [grouped, setGrouped] = createSignal(false);
+  /** Source rows the grouped scan covered (the group count is `total`). */
+  const [scanned, setScanned] = createSignal(0);
+  /** The grouped answer hit the scan/group bound. */
+  const [truncated, setTruncated] = createSignal(false);
   const [loading, setLoading] = createSignal(false);
   const [failure, setFailure] = createSignal<string | null>(null);
   const [definitionError, setDefinitionError] = createSignal<string | null>(null);
   const [builderOpen, setBuilderOpen] = createSignal(false);
+  /** The List Report being edited; `null` while creating a new one. */
+  const [editing, setEditing] = createSignal<SavedReport | null>(null);
   const [deletingName, setDeletingName] = createSignal<string | null>(null);
   /** The selected Query Report's definition (never its SQL). */
   const [queryDefinition, setQueryDefinition] = createSignal<QueryReportDefinition | null>(null);
@@ -129,6 +143,10 @@ export function useSavedReports(props: SavedReportsSectionProps) {
   const mayDelete = () => {
     const roles = session.user()?.roles ?? [];
     return canDelete(readListMeta(reportMeta()), roles);
+  };
+  const mayEdit = () => {
+    const roles = session.user()?.roles ?? [];
+    return canWrite(readListMeta(reportMeta()), roles);
   };
 
   const refresh = async (doctype: string): Promise<void> => {
@@ -171,15 +189,24 @@ export function useSavedReports(props: SavedReportsSectionProps) {
     setQueryHasRun(false);
   };
 
+  /** Clear every result signal before a new run or selection. */
+  const resetResult = (): void => {
+    setColumns([]);
+    setRows([]);
+    setTotal(0);
+    setTotals(null);
+    setGrouped(false);
+    setScanned(0);
+    setTruncated(false);
+    setFailure(null);
+    setDefinitionError(null);
+  };
+
   /** Read the server-side definition and paint its declared filters. */
   const loadQuery = async (report: SavedReport): Promise<boolean> => {
     const token = ++runToken;
     setLoading(true);
-    setFailure(null);
-    setDefinitionError(null);
-    setColumns([]);
-    setRows([]);
-    setTotal(0);
+    resetResult();
     setQueryHasRun(false);
     const result = await fetchQueryReport(report.name);
     if (disposed || token !== runToken) {
@@ -213,8 +240,7 @@ export function useSavedReports(props: SavedReportsSectionProps) {
       setLoading(true);
       setFailure(null);
       setDefinitionError(null);
-      const loaded = await fetchQueryReport(report.name);
-      if (stale()) {
+      const loaded = await fetchQueryReport(report.name);      if (stale()) {
         return;
       }
       if (!loaded.ok) {
@@ -241,11 +267,7 @@ export function useSavedReports(props: SavedReportsSectionProps) {
     }
 
     setLoading(true);
-    setFailure(null);
-    setDefinitionError(null);
-    setColumns([]);
-    setRows([]);
-    setTotal(0);
+    resetResult();
     setQueryHasRun(false);
     const result = await runQueryReport(
       report.name,
@@ -277,11 +299,7 @@ export function useSavedReports(props: SavedReportsSectionProps) {
     const token = ++runToken;
     const stale = (): boolean => disposed || token !== runToken;
     setLoading(true);
-    setFailure(null);
-    setDefinitionError(null);
-    setColumns([]);
-    setRows([]);
-    setTotal(0);
+    resetResult();
     const result = await runQueryReport(report.name, {});
     if (stale()) {
       return;
@@ -308,11 +326,7 @@ export function useSavedReports(props: SavedReportsSectionProps) {
     const token = ++runToken;
     const stale = (): boolean => disposed || token !== runToken;
     setLoading(true);
-    setFailure(null);
-    setDefinitionError(null);
-    setColumns([]);
-    setRows([]);
-    setTotal(0);
+    resetResult();
 
     const parsed = parseReportDefinition(report.query);
     if (!parsed.ok) {
@@ -334,6 +348,35 @@ export function useSavedReports(props: SavedReportsSectionProps) {
       }
       meta = loaded.value;
       setLocalMeta(meta);
+    }
+
+    if (isGroupedReport(parsed.definition)) {
+      const groupFields = reportDefinitionGroupFields(meta, parsed.definition);
+      if (!groupFields.ok) {
+        setDefinitionError(definitionErrorText(groupFields.error));
+        setLoading(false);
+        return;
+      }
+      const result = await fetchReportAggregate(
+        props.doctype,
+        reportAggregateRequest(parsed.definition),
+      );
+      if (stale()) {
+        return;
+      }
+      if (result.ok) {
+        setColumns(result.value.columns);
+        setRows(result.value.rows);
+        setTotals(result.value.totals);
+        setGrouped(true);
+        setTotal(result.value.groups);
+        setScanned(result.value.scanned);
+        setTruncated(result.value.truncated);
+      } else {
+        setFailure(result.message);
+      }
+      setLoading(false);
+      return;
     }
 
     const resolved = reportDefinitionColumns(meta, parsed.definition);
@@ -363,11 +406,7 @@ export function useSavedReports(props: SavedReportsSectionProps) {
       runToken += 1;
       setSelected(null);
       resetQuery();
-      setColumns([]);
-      setRows([]);
-      setTotal(0);
-      setFailure(null);
-      setDefinitionError(null);
+      resetResult();
       setLoading(false);
       setReports([]);
       setReportsFailure(null);
@@ -382,11 +421,7 @@ export function useSavedReports(props: SavedReportsSectionProps) {
     (report) => {
       props.onActiveChange(report !== null);
       runToken += 1;
-      setColumns([]);
-      setRows([]);
-      setTotal(0);
-      setFailure(null);
-      setDefinitionError(null);
+      resetResult();
       resetQuery();
       if (report === null) {
         setLoading(false);
@@ -436,13 +471,36 @@ export function useSavedReports(props: SavedReportsSectionProps) {
     disposed = true;
   });
 
-  const created = (report: SavedReport): void => {
+  const closeBuilder = (): void => {
     setBuilderOpen(false);
+    setEditing(null);
+  };
+
+  const openNew = (): void => {
+    setEditing(null);
+    setBuilderOpen(true);
+  };
+
+  const openEdit = (report: SavedReport): void => {
+    if (!isListReport(report.reportType)) {
+      return;
+    }
+    setEditing(report);
+    setBuilderOpen(true);
+  };
+
+  const saved = (report: SavedReport): void => {
+    const wasEditing = editing() !== null;
+    closeBuilder();
     pushToast(
       "success",
-      tOr("views.report.builder.saved", "Report “{name}” saved.", [
-        ["name", report.reportName],
-      ]),
+      wasEditing
+        ? tOr("views.report.builder.updated", "Report “{name}” updated.", [
+            ["name", report.reportName],
+          ])
+        : tOr("views.report.builder.saved", "Report “{name}” saved.", [
+            ["name", report.reportName],
+          ]),
     );
     void refresh(props.doctype);
     setSelected(report);
@@ -463,86 +521,28 @@ export function useSavedReports(props: SavedReportsSectionProps) {
     if (selected()?.name === report.name) {
       setSelected(null);
     }
+    if (editing()?.name === report.name) {
+      closeBuilder();
+    }
     void refresh(props.doctype);
   };
 
-  /** Server-side export: the same CSV writer for Query and Script reports. */
-  const downloadServerExport = async (
-    report: SavedReport,
-    filters: Record<string, JsonValue>,
-  ): Promise<void> => {
-    const result = await exportQueryReport(report.name, filters);
-    if (!result.ok) {
-      pushToast("error", result.message);
-      return;
-    }
-    if (result.value.trim() === "") {
-      pushToast("error", tOr("views.report.export_empty", "There is nothing to export."));
-      return;
-    }
-    const saved = downloadText(csvFilename(report.reportName), "text/csv", result.value);
-    if (!saved) {
-      pushToast(
-        "error",
-        tOr(
-          "views.report.builder.export_failed",
-          "The browser could not start the download.",
-        ),
-      );
-    }
-  };
-
-  /** Query Report export: the server re-runs its SQL safely. */
-  const exportQuery = async (report: SavedReport): Promise<void> => {
-    const definition = queryDefinition();
-    if (definition === null) {
-      return;
-    }
-    const resolved = queryReportFields(definition, fields());
-    const missing = missingQueryFilters(resolved, queryValues());
-    if (missing.length > 0) {
-      pushToast("error", requiredFilterText(missing));
-      return;
-    }
-    await downloadServerExport(report, queryReportPayload(resolved, queryValues()));
-  };
-
-  /** Script Report export: no declared filters, so the payload is empty. */
-  const exportScript = async (report: SavedReport): Promise<void> => {
-    await downloadServerExport(report, {});
-  };
-
-  const exportReport = (): void => {
+  const exportReport = (format: ReportExportFormat): void => {
     const report = selected();
     if (report === null) {
       return;
     }
-    if (isQueryReport(report.reportType)) {
-      void exportQuery(report);
-      return;
-    }
-    if (isScriptReport(report.reportType)) {
-      void exportScript(report);
-      return;
-    }
-    if (!allowExport()) {
-      return;
-    }
-    const csv = buildCsv(csvColumns(columns()), recordsOf(rows()));
-    if (csv === "") {
-      pushToast("error", tOr("views.report.export_empty", "There is nothing to export."));
-      return;
-    }
-    const saved = downloadText(csvFilename(report.reportName), "text/csv", csv);
-    if (!saved) {
-      pushToast(
-        "error",
-        tOr(
-          "views.report.builder.export_failed",
-          "The browser could not start the download.",
-        ),
-      );
-    }
+    void exportSavedReport({
+      report,
+      format,
+      columns: columns(),
+      rows: rows(),
+      totals: totals(),
+      allowExport: allowExport(),
+      queryDefinition: queryDefinition(),
+      queryValues: queryValues(),
+      fields: fields(),
+    });
   };
 
   const clearQueryFilters = (): void => {
@@ -561,11 +561,19 @@ export function useSavedReports(props: SavedReportsSectionProps) {
     columns,
     rows,
     total,
+    totals,
+    grouped,
+    scanned,
+    truncated,
     loading,
     failure,
     definitionError,
     builderOpen,
     setBuilderOpen,
+    editing,
+    openNew,
+    openEdit,
+    closeBuilder,
     deletingName,
     queryValues,
     setQueryValues,
@@ -575,11 +583,12 @@ export function useSavedReports(props: SavedReportsSectionProps) {
     fieldsReady,
     exportAllowed,
     mayDelete,
+    mayEdit,
     refresh,
     runSaved,
     exportReport,
     remove,
-    created,
+    saved,
     clearQueryFilters,
   };
 }

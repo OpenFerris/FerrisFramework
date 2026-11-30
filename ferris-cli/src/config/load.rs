@@ -88,6 +88,10 @@ impl CliConfig {
 
     fn apply_env_overrides(&mut self) {
         if let Ok(url) = std::env::var("DATABASE_URL") {
+            // The environment is authoritative even when the URL cannot be
+            // mapped to the structured config: a site must not silently
+            // replace a deliberately injected endpoint.
+            self.env_overrides.database = true;
             // Keep the raw value available for callers that prefer to hand it
             // straight to the pool.
             self.custom.insert(
@@ -105,6 +109,7 @@ impl CliConfig {
         }
 
         if let Ok(redis_url) = std::env::var("REDIS_URL") {
+            self.env_overrides.redis = true;
             self.redis.url = redis_url;
         }
 

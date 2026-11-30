@@ -59,8 +59,10 @@ const VALIDATE_TAG: &str = "ferris-server-script-validate";
 
 /// `Server Script.event_type` labels and the engine point each one means.
 ///
-/// `After Delete` has no `AfterDelete` point: `OnTrash` is the engine's
-/// post-delete hook, so it is the honest mapping.
+/// `After Delete` maps to `OnTrash`, the first of the two post-delete points.
+/// The engine now emits `AfterDelete` after it, but keeping the script on
+/// `OnTrash` preserves the timing existing scripts were written against; a Rust
+/// or WASM hook that needs the last position listens to `AfterDelete`.
 pub const EVENT_POINTS: [(&str, HookPoint); 10] = [
     ("Before Insert", HookPoint::BeforeInsert),
     ("After Insert", HookPoint::AfterInsert),

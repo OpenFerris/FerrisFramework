@@ -36,6 +36,9 @@ impl HostApi for NullHost {
     async fn docstore_create(&self, _doctype: &str, _data: &str) -> Result<DocRecord> {
         anyhow::bail!("docstore service is not enabled in this runtime")
     }
+    async fn docstore_create_no_events(&self, _doctype: &str, _data: &str) -> Result<DocRecord> {
+        anyhow::bail!("docstore service is not enabled in this runtime")
+    }
     async fn docstore_upsert(&self, _doctype: &str, _data: &str) -> Result<DocRecord> {
         anyhow::bail!("docstore service is not enabled in this runtime")
     }
@@ -45,7 +48,18 @@ impl HostApi for NullHost {
     async fn docstore_update(&self, _doctype: &str, _name: &str, _data: &str) -> Result<DocRecord> {
         anyhow::bail!("docstore service is not enabled in this runtime")
     }
+    async fn docstore_update_no_events(
+        &self,
+        _doctype: &str,
+        _name: &str,
+        _data: &str,
+    ) -> Result<DocRecord> {
+        anyhow::bail!("docstore service is not enabled in this runtime")
+    }
     async fn docstore_delete(&self, _doctype: &str, _name: &str) -> Result<()> {
+        anyhow::bail!("docstore service is not enabled in this runtime")
+    }
+    async fn docstore_delete_no_events(&self, _doctype: &str, _name: &str) -> Result<()> {
         anyhow::bail!("docstore service is not enabled in this runtime")
     }
     async fn docstore_count(&self, _doctype: &str, _query: &ListDocsQuery) -> Result<u64> {
@@ -61,6 +75,13 @@ impl HostApi for NullHost {
         anyhow::bail!("docstore service is not enabled in this runtime")
     }
     async fn docstore_bulk_create(
+        &self,
+        _doctype: &str,
+        _records: &[String],
+    ) -> Result<Vec<DocRecord>> {
+        anyhow::bail!("docstore service is not enabled in this runtime")
+    }
+    async fn docstore_bulk_create_no_events(
         &self,
         _doctype: &str,
         _records: &[String],

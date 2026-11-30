@@ -33,12 +33,14 @@ export function SavedReportsSection(props: SavedReportsSectionProps) {
         loading={reports.reportsLoading()}
         failure={reports.reportsFailure()}
         selectedName={reports.selected()?.name ?? null}
+        canEdit={reports.mayEdit()}
         canDelete={reports.mayDelete()}
         deletingName={reports.deletingName()}
         fieldsReady={reports.fieldsReady()}
         onSelect={(report) => reports.setSelected(report)}
         onRefresh={() => void reports.refresh(props.doctype)}
-        onNew={() => reports.setBuilderOpen(true)}
+        onNew={reports.openNew}
+        onEdit={reports.openEdit}
         onDelete={(report) => void reports.remove(report)}
       />
 
@@ -50,6 +52,10 @@ export function SavedReportsSection(props: SavedReportsSectionProps) {
             columns={reports.columns()}
             rows={reports.rows()}
             total={reports.total()}
+            totals={reports.totals()}
+            grouped={reports.grouped()}
+            scanned={reports.scanned()}
+            truncated={reports.truncated()}
             loading={reports.loading()}
             failure={reports.failure()}
             definitionError={reports.definitionError()}
@@ -72,8 +78,9 @@ export function SavedReportsSection(props: SavedReportsSectionProps) {
         open={reports.builderOpen()}
         doctype={props.doctype}
         fields={reports.fields()}
-        onClose={() => reports.setBuilderOpen(false)}
-        onCreated={reports.created}
+        editing={reports.editing()}
+        onClose={reports.closeBuilder}
+        onSaved={reports.saved}
       />
     </>
   );

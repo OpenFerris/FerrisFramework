@@ -57,10 +57,11 @@ fn plugin_error_to_core(err: &crate::WasmError) -> ferris_core::Error {
 
 /// Lifecycle points forwarded to the plugin, mapped to the kebab-case event
 /// names the WIT world documents. Insert emits `before-insert` + `created`
-/// (never `after-save`); update emits `before-save` + `after-save`. The
-/// `before-*` entries are delivered synchronously so the guest's `error`
-/// aborts the write; the rest observe it after the fact.
-pub(super) const EVENT_POINTS: [(HookPoint, &str); 19] = [
+/// (never `after-save`); update emits `before-save` + `after-save`; delete
+/// emits `trashed` and then `after-delete`. The `before-*` entries are
+/// delivered synchronously so the guest's `error` aborts the write; the rest
+/// observe it after the fact.
+pub(super) const EVENT_POINTS: [(HookPoint, &str); 20] = [
     (HookPoint::BeforeNaming, "before-naming"),
     (HookPoint::BeforeValidate, "before-validate"),
     (HookPoint::Validate, "validate"),
@@ -81,6 +82,7 @@ pub(super) const EVENT_POINTS: [(HookPoint, &str); 19] = [
     (HookPoint::OnChange, "on-change"),
     (HookPoint::BeforeDelete, "before-delete"),
     (HookPoint::OnTrash, "trashed"),
+    (HookPoint::AfterDelete, "after-delete"),
     (HookPoint::BeforeRename, "before-rename"),
     (HookPoint::AfterRename, "after-rename"),
 ];

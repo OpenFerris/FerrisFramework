@@ -18,13 +18,21 @@ import { createEffect, createMemo, createSignal, For, onSettled, Show } from "so
 import { useNavigate } from "@solidjs/router";
 
 import { navLabels, type Workspace } from "@/lib/modules";
-import { searchDesk } from "@/lib/search";
+import { matchCommands, searchDesk, searchGroupFor } from "@/lib/search";
 import type { DeskSearchHit } from "./types";
 import { Icon } from "./icons";
 import { st } from "./text";
 import { usePreferences } from "./preferences";
+import { useSession } from "./session";
 
 const RESULT_LIMIT = 20;
+/** The group order the palette paints for a non-empty query. */
+const GROUP_ORDER = [
+  "desk.search.group.commands",
+  "desk.search.group.pages",
+  "desk.search.group.reports",
+  "desk.search.group.documents",
+];
 
 interface SavedEntry {
   label: string;
@@ -82,6 +90,7 @@ export interface SearchDialogProps {
 export function SearchDialog(props: SearchDialogProps) {
   const navigate = useNavigate();
   const preferences = usePreferences();
+  const session = useSession();
   const searchPrefs = () => preferences.preferences().search_preferences;
   const [query, setQuery] = createSignal("");
   const [hits, setHits] = createSignal<DeskSearchHit[]>([]);
@@ -101,9 +110,9 @@ export function SearchDialog(props: SearchDialogProps) {
   const rows = createMemo<Row[]>(() => {
     const favs = favoriteRoutes();
     if (query().trim() === "") {
-      const rows: Row[] = [];
+      const savedRows: Row[] = [];
       for (const entry of favorites()) {
-        rows.push({
+        savedRows.push({
           label: entry.label,
           subtitle: entry.doctype !== "" ? labels().doctype(entry.doctype) : entry.route,
           route: entry.route,
@@ -113,7 +122,7 @@ export function SearchDialog(props: SearchDialogProps) {
         });
       }
       for (const entry of recents()) {
-        rows.push({
+        savedRows.push({
           label: entry.label,
           subtitle: entry.doctype !== "" ? labels().doctype(entry.doctype) : entry.route,
           route: entry.route,
@@ -122,21 +131,39 @@ export function SearchDialog(props: SearchDialogProps) {
           group: "desk.search.group.recents",
         });
       }
-      return rows;
+      return savedRows;
     }
-    return hits()
-      .slice(0, RESULT_LIMIT)
-      .map((hit) => {
-        const label = hit.title !== "" ? hit.title : hit.name;
-        return {
-          label,
-          subtitle: `${labels().module(hit.module)} · ${labels().doctype(hit.doctype)}`,
-          route: hit.route,
-          saved: { label, route: hit.route, doctype: hit.doctype },
-          favorite: favs.has(hit.route),
-          group: "desk.search.group.results",
-        };
-      });
+    const roles = session.user()?.roles ?? [];
+    const commands: Row[] = matchCommands(query(), roles).map((command) => {
+      const label = st(command.labelKey);
+      return {
+        label,
+        subtitle: st("desk.search.group.commands"),
+        route: command.route,
+        saved: { label, route: command.route, doctype: "" },
+        favorite: favs.has(command.route),
+        group: searchGroupFor("command"),
+      };
+    });
+    const hitRows: Row[] = hits().map((hit) => {
+      const label = hit.title !== "" ? hit.title : hit.name;
+      return {
+        label,
+        subtitle:
+          hit.kind === "command"
+            ? st("desk.search.group.commands")
+            : `${labels().module(hit.module)} · ${labels().doctype(hit.doctype)}`,
+        route: hit.route,
+        saved: { label, route: hit.route, doctype: hit.doctype },
+        favorite: favs.has(hit.route),
+        group: searchGroupFor(hit.kind),
+      };
+    });
+    // `Array.prototype.sort` is stable, so hits keep the server's order inside
+    // each bucket while commands/pages/reports/documents get a fixed order.
+    return [...commands, ...hitRows]
+      .sort((left, right) => GROUP_ORDER.indexOf(left.group) - GROUP_ORDER.indexOf(right.group))
+      .slice(0, RESULT_LIMIT);
   });
 
   onSettled(() => {

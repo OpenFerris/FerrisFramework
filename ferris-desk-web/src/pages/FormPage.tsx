@@ -51,6 +51,9 @@ const LayoutEditor = lazy(async () => ({
 const PrintDialog = lazy(async () => ({
   default: (await import("@/components/form/PrintDialog")).PrintDialog,
 }));
+const EmailDialog = lazy(async () => ({
+  default: (await import("@/components/form/EmailDialog")).EmailDialog,
+}));
 
 const LAYOUT_SEGMENT = "layout";
 
@@ -82,6 +85,7 @@ export default function FormPage() {
   const [jumpOpen, setJumpOpen] = createSignal(false);
   const [linksOpen, setLinksOpen] = createSignal(false);
   const [printOpen, setPrintOpen] = createSignal(false);
+  const [emailOpen, setEmailOpen] = createSignal(false);
 
   // The two callbacks the controllers need before their owners exist: a load
   // resets the per-opening UI caches, and a core-driven navigation steps past
@@ -110,6 +114,7 @@ export default function FormPage() {
     lease: form.lease,
     hooks: form.hooks,
     reload: form.reload,
+    runClientScriptEvent: form.runClientScriptEvent,
     isDisposed: form.isDisposed,
   });
 
@@ -290,6 +295,7 @@ export default function FormPage() {
                 }
               }}
               onPrint={doPrint}
+              onEmail={() => setEmailOpen(true)}
               onExport={actions.doExport}
               onCopyJson={() => void actions.doCopy()}
               onReload={() => void form.reload()}
@@ -348,6 +354,7 @@ export default function FormPage() {
             tour={tour()}
             onClose={() => tours.setActiveTour(null)}
             onFinish={tours.finishTour}
+            canAdvance={actions.evalRuleChecked}
           />
         )}
       </Show>
@@ -360,6 +367,16 @@ export default function FormPage() {
             name={form.view()?.name ?? ""}
             doc={form.doc()}
             onClose={() => setPrintOpen(false)}
+          />
+        </Loading>
+      </Show>
+      <Show when={emailOpen() && projection.hasStoredDocument()}>
+        <Loading fallback={null}>
+          <EmailDialog
+            open={true}
+            doctype={form.view()?.doctype ?? ""}
+            name={form.view()?.name ?? ""}
+            onClose={() => setEmailOpen(false)}
           />
         </Loading>
       </Show>

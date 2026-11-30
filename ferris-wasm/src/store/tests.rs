@@ -266,6 +266,7 @@ fn lifecycle_points_match_the_documented_contract() {
             "on-change",
             "before-delete",
             "trashed",
+            "after-delete",
             "before-rename",
             "after-rename",
         ]
@@ -282,7 +283,7 @@ fn lifecycle_points_match_the_documented_contract() {
     // the pre-write set (including `validate`, which has no `before-` name).
     assert_eq!(
         EVENT_POINTS.len(),
-        19,
+        20,
         "all `HookPoint` variants must reach the guest"
     );
     assert_eq!(

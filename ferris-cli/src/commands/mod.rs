@@ -88,6 +88,9 @@ pub enum Commands {
     /// Manage sites: independent deployments under `sites/<site>/`
     Site(SiteArgs),
 
+    /// Select the site a bare `ferris serve` uses (same as `ferris site use`)
+    Use(UseArgs),
+
     /// Start interactive shell
     Shell(ShellArgs),
 
@@ -106,6 +109,12 @@ pub enum Commands {
 
     /// Manage Role Permissions (DocPerm rows) in the configured database
     RolePermissions(RolePermissionsArgs),
+}
+
+#[derive(Parser)]
+pub struct UseArgs {
+    /// Site name; it must exist and be enabled
+    pub site: String,
 }
 
 #[derive(Parser)]
@@ -529,8 +538,8 @@ pub enum RolePermissionsCommand {
     Set {
         doctype: String,
         role: String,
-        /// Permission level. Rows above 0 are stored but not translated into
-        /// engine statements, because field-level checks do not exist yet.
+        /// Permission level. Level 0 is a document right; a higher level
+        /// restricts the fields declared at that level (read and write).
         #[arg(long, default_value_t = 0)]
         permlevel: u8,
         #[arg(long)]
@@ -559,6 +568,9 @@ pub enum RolePermissionsCommand {
         import: bool,
         #[arg(long)]
         export: bool,
+        /// May manage `User Permission` rows (delegate value narrowing)
+        #[arg(long)]
+        set_user_permissions: bool,
         /// Grant the rights to the document's owner only
         #[arg(long)]
         if_owner: bool,

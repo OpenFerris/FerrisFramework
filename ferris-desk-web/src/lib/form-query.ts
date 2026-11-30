@@ -30,6 +30,7 @@ const UNSETTABLE = new Set([
   "Table MultiSelect",
   "Attach",
   "Attach Image",
+  "Image",
   "Attachment Gallery",
   "Geolocation",
   "Signature",

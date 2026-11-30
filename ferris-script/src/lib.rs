@@ -41,6 +41,8 @@ use serde as _;
 
 mod engine;
 mod error;
+#[cfg(feature = "module")]
+pub mod module;
 mod report;
 mod sql;
 
@@ -49,5 +51,7 @@ mod tests;
 
 pub use engine::{EventOutcome, ScriptEngine, ScriptLimits, ValueOutcome};
 pub use error::ScriptError;
+#[cfg(feature = "module")]
+pub use module::ScriptModule;
 pub use report::{ScriptColumn, ScriptReport};
 pub use sql::{ScriptSql, SqlRows};

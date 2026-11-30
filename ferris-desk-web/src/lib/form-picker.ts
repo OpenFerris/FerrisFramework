@@ -111,7 +111,8 @@ function path(target: string, query: string, limit: number): string {
 
 /**
  * The field a picker shows: the caller's explicit `displayField`, else the
- * target DocType's metadata `title_field`/search-field heuristic.
+ * target DocType's `link_label_field` (`title_field` only when
+ * `show_title_field_in_link` allows it, otherwise `name`).
  *
  * The metadata read is shared through `lib/meta-cache`, so a form with five
  * links to the same DocType pays one request. A failed read falls back to the
@@ -128,8 +129,8 @@ async function displayFieldFor(
   if (body === null) {
     return null;
   }
-  const titleField = readListMeta(body).titleField;
-  return titleField === "" || titleField === "name" ? null : titleField;
+  const labelField = readListMeta(body).linkLabelField;
+  return labelField === "" || labelField === "name" ? null : labelField;
 }
 
 /** Search one DocType. An empty query lists the first page, like the Desk. */

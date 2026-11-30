@@ -38,6 +38,7 @@ export const FIELD_TYPES = [
   "JSON",
   "Attach",
   "Attach Image",
+  "Image",
   "Attachment Gallery",
   "Geolocation",
   "Signature",

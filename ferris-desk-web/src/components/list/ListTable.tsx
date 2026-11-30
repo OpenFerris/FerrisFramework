@@ -4,10 +4,9 @@ import { ariaBool } from "@/lib/aria";
  * The virtualized result table.
  *
  * The header stays outside the virtual window; only the rows around the
- * viewport exist in the DOM. The infinite scroll trigger is the virtual window
- * itself: when its end gets within four rows of the loaded prefix, the page is
- * asked for the next one. The explicit "Load more" button in the footer is the
- * keyboard path to the same command.
+ * viewport exist in the DOM. The page is explicit: the footer owns the size
+ * selector and the previous/next controls, so the table never appends rows
+ * behind the user's back.
  *
  * Loading, empty and error are three different states and are drawn as three
  * different things: a skeleton keeps the table's shape, the empty state says
@@ -15,12 +14,12 @@ import { ariaBool } from "@/lib/aria";
  * error banner belongs to the page (it also covers metadata failures).
  */
 
-import { createTrackedEffect, createMemo, For, onCleanup, onSettled, Show, createSignal, createEffect } from "solid-js";
+import { createTrackedEffect, createMemo, For, onSettled, Show, createSignal } from "solid-js";
 import { createVirtualizer } from "@/lib/virtual";
 
 import { tOr } from "@/app/text";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/input";
+import { Checkbox, Select } from "@/components/ui/input";
 import {
   Empty,
   EmptyContent,
@@ -55,7 +54,8 @@ const STATUS_COLUMN_PX = 100;
 const META_COLUMN_PX = 180;
 /** `.ferris-table__row` horizontal padding (`0 0.875rem`). */
 const ROW_PADDING_PX = 28;
-const LOAD_MORE_THRESHOLD = 4;
+/** The page sizes the pager offers; the core defaults to 20. */
+const PAGE_SIZES = [20, 50, 100, 200] as const;
 /** The Desk's table floor: below this the viewport scrolls sideways. */
 const MIN_TABLE_WIDTH = 720;
 /** Floor for a metadata column when the server declares no width. */
@@ -106,8 +106,10 @@ export interface ListTableProps {
   /** Whether "only my favourites" is the active filter (header heart). */
   onlyLiked: boolean;
   canCreate: boolean;
-  /** Called when the viewport gets close to the end of the loaded prefix. */
-  onNearEnd: () => void;
+  /** Called when the user asks for another page by number (zero-based). */
+  onPage: (page: number) => void;
+  /** Called when the user picks a new page size. */
+  onPageSize: (size: number) => void;
   onScrollElement?: (element: HTMLDivElement) => void;
   onSort: (field: string) => void;
   onSelectAll: (selected: boolean) => void;
@@ -118,7 +120,6 @@ export interface ListTableProps {
   onOpen: (name: string) => void;
   onCreate: () => void;
   onClearFilters: () => void;
-  onLoadMore: () => void;
 }
 
 /** The first-load skeleton: the list surface, before `ListView` exists. */
@@ -249,35 +250,25 @@ export function ListTable(props: ListTableProps) {
     virtualizer.measure();
   });
 
-  // One trigger for the next page: the window's end, not a scroll listener.
-  createEffect(
-    () =>
-      [
-        virtualizer.getVirtualItems(),
-        props.view.rows.length,
-        props.view.loading,
-        props.view.loading_more,
-        props.view.has_more,
-      ] as const,
-    ([items]) => {
-      const last = items[items.length - 1];
-      if (last === undefined) {
-        return;
-      }
-      const loaded = props.view.rows.length;
-      if (
-        !props.view.loading &&
-        !props.view.loading_more &&
-        props.view.has_more &&
-        last.index + LOAD_MORE_THRESHOLD >= loaded
-      ) {
-        props.onNearEnd();
-      }
-    },
-  );
-
   const likeFor = (name: string): RowEngagement =>
     props.engagement[name] ?? { liked: false, likeCount: 0, commentCount: 0 };
+
+  // A stale wasm artifact answers a view without the pager fields; the derived
+  // fallback keeps the footer usable instead of printing `undefined`.
+  const currentPage = (): number => props.view.page ?? 0;
+  const pageCount = (): number =>
+    Math.max(
+      1,
+      props.view.page_count ??
+        Math.ceil(props.view.total / Math.max(1, props.view.page_size)),
+    );
+  const pageSizes = (): number[] => {
+    const sizes: number[] = [...PAGE_SIZES];
+    if (!sizes.includes(props.view.page_size)) {
+      sizes.unshift(props.view.page_size);
+    }
+    return sizes;
+  };
 
   const skeleton = () => (
     <For each={Array.from({ length: 6 }, (_, index) => index)}>
@@ -451,9 +442,9 @@ export function ListTable(props: ListTableProps) {
 
       </Table>
 
-      {/* The paging footer: the live "showing X of Y" line is the keyboard and
-          screen-reader half of the infinite scroll (the window's end asks for
-          the page automatically). It is a region with its own name. */}
+      {/* The pager is the keyboard and screen-reader path through the filtered
+          set: the table itself only paints the current page, so the page size,
+          the current page and both directions live here. */}
       <Show when={props.view.rows.length > 0}>
         <div
           class="flex flex-wrap items-center justify-between gap-2 border-t px-3 py-2"
@@ -474,19 +465,49 @@ export function ListTable(props: ListTableProps) {
               {tOr("common.loading", "Loading…")}
             </Show>
           </span>
-          <Show when={props.view.has_more || props.view.loading_more}>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <label class="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <span>{tOr("views.list.page_size", "Rows per page")}</span>
+              <Select
+                class="h-8 max-md:h-10"
+                aria-label={tOr("views.list.page_size", "Rows per page")}
+                value={String(props.view.page_size)}
+                onChange={(event) => props.onPageSize(Number(event.currentTarget.value))}
+              >
+                {pageSizes().map((size) => (
+                  <option value={String(size)}>{String(size)}</option>
+                ))}
+              </Select>
+            </label>
+
             <Button
               variant="outline"
               size="sm"
               class="max-md:h-10"
-              disabled={props.view.loading || props.view.loading_more}
-              onClick={() => props.onLoadMore()}
+              aria-label={tOr("views.list.previous_page", "Previous page")}
+              disabled={props.view.loading || currentPage() <= 0}
+              onClick={() => props.onPage(currentPage() - 1)}
             >
-              {props.view.loading_more
-                ? tOr("components.list.table.loading_more", "Loading more…")
-                : tOr("views.kanban.load_more", "Load more")}
+              ‹
             </Button>
-          </Show>
+            <span class="text-xs tabular-nums text-muted-foreground">
+              {tOr("views.list.page_of", "Page {page} of {pages}", [
+                ["page", String(currentPage() + 1)],
+                ["pages", String(pageCount())],
+              ])}
+            </span>
+            <Button
+              variant="outline"
+              size="sm"
+              class="max-md:h-10"
+              aria-label={tOr("views.list.next_page", "Next page")}
+              disabled={props.view.loading || currentPage() + 1 >= pageCount()}
+              onClick={() => props.onPage(currentPage() + 1)}
+            >
+              ›
+            </Button>
+          </div>
         </div>
       </Show>
 

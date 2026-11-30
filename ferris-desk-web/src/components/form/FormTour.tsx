@@ -22,12 +22,19 @@ export interface FormTourProps {
   onClose: () => void;
   /** The last step was completed (the parent may save the document). */
   onFinish: () => void;
+  /**
+   * Evaluate a step's `next_condition` against the current document.
+   * `null` means the expression is not a valid rule; the tour then stays on
+   * the step and shows the warning instead of advancing.
+   */
+  canAdvance?: (nextCondition: string) => boolean | null;
 }
 
 export function FormTour(props: FormTourProps) {
   const titleId = createUniqueId();
   const [index, setIndex] = createSignal(0);
   const [rect, setRect] = createSignal<DOMRect | null>(null);
+  const [warning, setWarning] = createSignal<string | null>(null);
   let panel: HTMLDivElement | undefined;
   let highlighted: HTMLElement | null = null;
 
@@ -69,6 +76,7 @@ export function FormTour(props: FormTourProps) {
   createEffect(
     () => [index(), props.tour.name] as const,
     () => {
+      setWarning(null);
       sync();
       queueMicrotask(() => panel?.querySelector<HTMLElement>("button:not([disabled])")?.focus());
     },
@@ -89,7 +97,29 @@ export function FormTour(props: FormTourProps) {
     props.onClose();
   };
 
+  /**
+   * Advance only when the step's `next_condition` (metadata) holds.
+   *
+   * The expression is evaluated by the pure rules engine, never by
+   * `eval`/`new Function`. A false condition keeps the user on the step; a
+   * condition the parser rejects does the same and explains why, so a broken
+   * tour is visible instead of silently walking through the form.
+   */
   const next = (): void => {
+    const condition = current()?.nextCondition.trim() ?? "";
+    if (condition !== "" && props.canAdvance !== undefined) {
+      const allowed = props.canAdvance(condition);
+      if (allowed === null) {
+        console.warn("Form Tour next_condition is not a valid rule:", condition);
+        setWarning(t("components.form.tour.condition_invalid"));
+        return;
+      }
+      if (!allowed) {
+        setWarning(t("components.form.tour.condition_unmet"));
+        return;
+      }
+    }
+    setWarning(null);
     if (last()) {
       clearHighlight();
       props.onFinish();
@@ -209,6 +239,14 @@ export function FormTour(props: FormTourProps) {
           {(description) => (
             <p class="mt-3 whitespace-pre-line text-sm leading-6 text-muted-foreground">
               {description()}
+            </p>
+          )}
+        </Show>
+
+        <Show when={warning()}>
+          {(message) => (
+            <p role="alert" class="mt-3 rounded-md border border-warning/40 bg-warning/10 px-2.5 py-1.5 text-sm text-warning-foreground">
+              {message()}
             </p>
           )}
         </Show>

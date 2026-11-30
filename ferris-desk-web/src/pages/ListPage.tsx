@@ -52,10 +52,13 @@ export default function ListPage() {
     quickFields,
     filterFields,
     canCreate,
+    canDelete,
+    canWrite,
     failure,
     missing,
     advanced,
     quick,
+    search,
     bulkBatch,
     setBulkBatch,
     importOpen,
@@ -67,12 +70,15 @@ export default function ListPage() {
     send,
     applyFilters,
     applyQuickFilters,
+    applySearch,
     clearFilters,
     toggleOnlyLiked,
-    nextPage,
+    setPage,
+    setPageSize,
     toggleRow,
     selectedRows,
     exportRows,
+    exportFiltered,
     filtered,
   } = useListView();
 
@@ -116,6 +122,8 @@ export default function ListPage() {
     const current = view();
     const selected = current?.selection_count ?? 0;
     const canNew = canCreate();
+    const canErase = canDelete();
+    const canEdit = canWrite();
     const pageRows = (): Row[] => (view()?.rows ?? []).map(asRow);
     // The Desk's list bar: the reload icon and the export dropdown, then one
     // primary that is "New" when nothing is selected and the selection menu
@@ -146,12 +154,25 @@ export default function ListPage() {
         ...(meta()?.allowExport === true
           ? [
               {
-                // One export control, two payloads: the loaded page or the
-                // checked rows, both through `exportDocuments` so the CSV is
-                // identical.
+                // Three export surfaces: the filtered set from the server, and
+                // the page/selection the browser already holds.
                 icon: "download" as const,
                 label: tOr("views.list.export", "Export"),
                 menu: [
+                  {
+                    label: tOr(
+                      "views.list.export_filtered_csv",
+                      "Export filtered (CSV)",
+                    ),
+                    run: () => void exportFiltered("csv"),
+                  },
+                  {
+                    label: tOr(
+                      "views.list.export_filtered_json",
+                      "Export filtered (JSON)",
+                    ),
+                    run: () => void exportFiltered("json"),
+                  },
                   {
                     label: tOr("views.list.export_page", "Export page"),
                     run: () => void exportRows(pageRows()),
@@ -167,38 +188,49 @@ export default function ListPage() {
           : []),
       ],
       switcher: switcher(),
-      primary: canNew
-        ? selected > 0
-          ? {
-              label:
-                selected === 1
-                  ? tOr("views.list.selection_one", "1 action")
-                  : tOr("views.list.selection_many", "{count} actions", [
-                      ["count", String(selected)],
-                    ]),
-              disabled: false,
-              menu: [
-                {
-                  label: tOr("views.list.bulk_edit", "Bulk edit"),
-                  run: () => setBulkUpdateOpen(true),
-                },
-                {
-                  label: tOr("views.common.delete", "Delete"),
-                  destructive: true,
-                  run: () => {
-                    setBulkBatch(selected);
-                    void send("StartBulk");
-                  },
-                },
-              ],
-            }
-          : {
-              label: tOr("views.common.new", "New"),
-              icon: "plus" as const,
-              disabled: false,
-              run: () => void navigate(documentPath(moduleName(), doctype(), "new")),
-            }
-        : null,
+      primary:
+        selected > 0
+          ? canEdit || canErase
+            ? {
+                label:
+                  selected === 1
+                    ? tOr("views.list.selection_one", "1 action")
+                    : tOr("views.list.selection_many", "{count} actions", [
+                        ["count", String(selected)],
+                      ]),
+                disabled: false,
+                menu: [
+                  ...(canEdit
+                    ? [
+                        {
+                          label: tOr("views.list.bulk_edit", "Bulk edit"),
+                          run: () => setBulkUpdateOpen(true),
+                        },
+                      ]
+                    : []),
+                  ...(canErase
+                    ? [
+                        {
+                          label: tOr("views.common.delete", "Delete"),
+                          destructive: true,
+                          run: () => {
+                            setBulkBatch(selected);
+                            void send("StartBulk");
+                          },
+                        },
+                      ]
+                    : []),
+                ],
+              }
+            : null
+          : canNew
+            ? {
+                label: tOr("views.common.new", "New"),
+                icon: "plus" as const,
+                disabled: false,
+                run: () => void navigate(documentPath(moduleName(), doctype(), "new")),
+              }
+            : null,
       groups: [],
     });
   });
@@ -235,9 +267,11 @@ export default function ListPage() {
                 quickFilters={quick()}
                 quickFields={quickFields()}
                 filterFields={filterFields()}
+                search={search()}
                 onApplyFilters={applyFilters}
                 onClearFilters={clearFilters}
                 onQuickFilters={applyQuickFilters}
+                onSearch={applySearch}
                 onSort={(field, desc) => void send({ SortBy: { field, desc } })}
                 onToggleColumn={(fieldname, visible) =>
                   void send({ ToggleColumn: { fieldname, visible } })
@@ -277,7 +311,8 @@ export default function ListPage() {
                 filtered={filtered()}
                 onlyLiked={onlyLiked()}
                 canCreate={canCreate()}
-                onNearEnd={nextPage}
+                onPage={setPage}
+                onPageSize={setPageSize}
                 onSort={(field) => void send({ ToggleSort: { field } })}
                 onSelectAll={(checked) => void send({ SelectAllVisible: checked })}
                 onSelectRow={toggleRow}
@@ -286,7 +321,6 @@ export default function ListPage() {
                 onOpen={(name) => void navigate(documentPath(moduleName(), doctype(), name))}
                 onCreate={() => void navigate(documentPath(moduleName(), doctype(), "new"))}
                 onClearFilters={clearFilters}
-                onLoadMore={nextPage}
               />
             </div>
           </>

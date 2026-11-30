@@ -177,7 +177,7 @@ the command the reducer expects:
 | `request` + `load_meta` | GET `/api/doctype/meta/{doctype}` | `MetaLoaded` / `LoadFailed` |
 | `request` + `load_document` / `load_single` | GET resource/single | `Loaded` |
 | `request` + `list_page` | POST `/api/resource/{doctype}/list` | `Loaded { rows, total, reset, generation }` / `Failed` |
-| `request` + `write` inside a list | DELETE per selected name, sequentially | `BulkProgressed { done }` … then `BulkFinished { failed }` |
+| `request` + `bulk_delete` | one `POST /api/data/bulk-delete/{doctype}` for the selection | `BulkProgressed { done }` … then `BulkFinished { failed }` |
 | `persist` / `forget` | `localStorage` | — |
 | `navigate` | router (`replace` honoured) | — |
 | `notify` | toast, translated from `MessageKey` | — |

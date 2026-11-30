@@ -8,10 +8,17 @@ import { ariaBool } from "@/lib/aria";
  * or `12,`) and resets the field on the first decimal keystroke. The sanitizer
  * lives in `lib/form-layout.ts` and is the same rule the core's payload uses;
  * `Currency` and `Percent` add their unit as a token-coloured addon.
+ *
+ * `Duration` is the exception: it is edited as `HH:MM:SS` (or `MM:SS`) but the
+ * field keeps the canonical integer seconds. The conversion is committed on
+ * blur/Enter so a half-typed clock (`1:`) never reaches the document as zero.
  */
 
+import { createEffect, createSignal, Show } from "solid-js";
+
+import { t } from "@/app/text";
 import { Input } from "@/components/ui/input";
-import { sanitizeNumber } from "@/lib/form-layout";
+import { formatDuration, parseDuration, sanitizeNumber } from "@/lib/form-layout";
 
 import type { ControlProps } from "./types";
 
@@ -40,6 +47,100 @@ function NumberInput(props: ControlProps) {
 
 export function NumberControl(props: ControlProps) {
   return <NumberInput {...props} />;
+}
+
+/** Stored seconds as the clock text the control edits; invalid text is kept. */
+function storedDuration(raw: string): string {
+  const text = raw.trim();
+  if (text === "") {
+    return "";
+  }
+  const seconds = parseDuration(text);
+  return seconds === null ? text : formatDuration(seconds);
+}
+
+export function DurationControl(props: ControlProps) {
+  const [draft, setDraft] = createSignal(storedDuration(props.field.value.text));
+  const [error, setError] = createSignal<string | null>(null);
+  const [editing, setEditing] = createSignal(false);
+  const errorId = () => `${props.id}-duration-error`;
+  const describedBy = () =>
+    [props.describedBy, error() === null ? "" : errorId()]
+      .filter((id) => typeof id === "string" && id !== "")
+      .join(" ") || undefined;
+
+  createEffect(
+    () => props.field.value.text,
+    (text) => {
+      if (editing()) {
+        return;
+      }
+      const shown = storedDuration(text);
+      if (draft() !== shown) {
+        setDraft(shown);
+      }
+    },
+  );
+
+  const commit = () => {
+    const raw = draft().trim();
+    if (raw === "") {
+      setError(null);
+      props.onText("");
+      return;
+    }
+    const seconds = parseDuration(raw);
+    if (seconds === null) {
+      setError(t("components.form.duration.invalid"));
+      return;
+    }
+    setError(null);
+    setDraft(formatDuration(seconds));
+    props.onText(String(seconds));
+  };
+
+  return (
+    <div class="flex min-w-0 flex-col gap-1">
+      <Input
+        id={props.id}
+        name={props.field.fieldname}
+        type="text"
+        autocomplete="off"
+        class="tabular-nums"
+        readonly={props.readOnly}
+        placeholder={
+          props.field.placeholder ?? t("components.form.duration.placeholder")
+        }
+        value={draft()}
+        aria-invalid={ariaBool(error() !== null || props.field.error !== null)}
+        aria-required={ariaBool(props.required)}
+        aria-describedby={describedBy()}
+        onFocus={() => setEditing(true)}
+        onInput={(event) => {
+          setError(null);
+          setDraft(event.currentTarget.value);
+        }}
+        onBlur={() => {
+          setEditing(false);
+          commit();
+          props.onBlur();
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            commit();
+          }
+        }}
+      />
+      <Show when={error()}>
+        {(message) => (
+          <p class="text-xs text-destructive" id={errorId()} role="alert">
+            {message()}
+          </p>
+        )}
+      </Show>
+    </div>
+  );
 }
 
 export function CurrencyControl(props: ControlProps) {

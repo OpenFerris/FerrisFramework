@@ -60,6 +60,7 @@ pub fn run(args: SiteArgs, config: &CliConfig) -> Result<()> {
             },
         ),
         SiteCommand::List => list_sites(&manager),
+        SiteCommand::Use { site } => use_site(&manager, &site),
         SiteCommand::Info { site } => site_info(&manager, &required_site(site)?),
         SiteCommand::Delete { site, force } => delete_site(&manager, &site, force),
         SiteCommand::Enable { site } => set_enabled(&manager, &required_site(site)?, true),
@@ -99,6 +100,28 @@ pub(in crate::commands) fn manager(config: &CliConfig) -> SiteManager {
     let apps = std::env::var_os("FERRIS_APPS_DIR")
         .map_or_else(|| root.join("apps"), std::path::PathBuf::from);
     SiteManager::new(sites, apps)
+}
+
+/// The configured default site (`ferris site use` / `default_site`), if any.
+///
+/// `ferris serve` without `--site` uses it; a bench with no default keeps the
+/// historical behaviour of serving the project config.
+pub(crate) fn default_site_name(config: &CliConfig) -> Result<Option<String>> {
+    Ok(manager(config).default_site()?)
+}
+
+/// `ferris use <site>`: the same selection as `ferris site use`.
+pub fn use_current(config: &CliConfig, site: &str) -> Result<()> {
+    use_site(&manager(config), site)
+}
+
+fn use_site(manager: &SiteManager, site: &str) -> Result<()> {
+    manager.set_current_site(site)?;
+    info!(
+        "Current site is now '{}'; `ferris serve` without --site uses it.",
+        site
+    );
+    Ok(())
 }
 
 /// The arguments of `site new`, grouped so the provisioning function keeps a
@@ -391,29 +414,46 @@ fn list_sites(manager: &SiteManager) -> Result<()> {
 }
 
 fn site_info(manager: &SiteManager, name: &str) -> Result<()> {
+    for line in site_info_lines(manager, name)? {
+        println!("{line}");
+    }
+    Ok(())
+}
+
+/// The lines `ferris site info` prints. Split from the printing so a test can
+/// assert on the effective arbitrary config without capturing stdout.
+fn site_info_lines(manager: &SiteManager, name: &str) -> Result<Vec<String>> {
     let site = manager.get(name)?;
     let plugins = manager.plugins_root(&site.name)?;
-    println!("name:       {}", site.name);
-    println!("host:       {}", site.host_name);
-    println!("enabled:    {}", site.enabled);
+    let mut lines = vec![
+        format!("name:       {}", site.name),
+        format!("host:       {}", site.host_name),
+        format!("enabled:    {}", site.enabled),
+    ];
     match site.database.r#type {
         ferris_core::DatabaseType::SQLite => {
             // Show the file the process will open, not just the bare name in
             // `site_config.json`: a site's SQLite database lives under its own
             // `private/`.
-            println!("database:   SQLite {}", site_database(manager, &site).name);
+            lines.push(format!(
+                "database:   SQLite {}",
+                site_database(manager, &site).name
+            ));
         }
         kind => {
-            println!(
+            lines.push(format!(
                 "database:   {kind:?} {} on {}:{}",
                 site.database.name, site.database.host, site.database.port
-            );
+            ));
         }
     }
-    println!("redis:      {}", crate::config::redact_url(&site.redis_url));
-    println!("files:      {}", site.files_path.display());
-    println!("plugins:    {}", plugins.display());
-    println!("apps:       {}", site.apps.join(", "));
+    lines.push(format!(
+        "redis:      {}",
+        crate::config::redact_url(&site.redis_url)
+    ));
+    lines.push(format!("files:      {}", site.files_path.display()));
+    lines.push(format!("plugins:    {}", plugins.display()));
+    lines.push(format!("apps:       {}", site.apps.join(", ")));
     let versions: Vec<String> = site
         .apps
         .iter()
@@ -423,12 +463,34 @@ fn site_info(manager: &SiteManager, name: &str) -> Result<()> {
                 .map_or_else(|| format!("{app}=?"), |version| format!("{app}={version}"))
         })
         .collect();
-    println!("versions:   {}", versions.join(", "));
+    lines.push(format!("versions:   {}", versions.join(", ")));
     let overrides: Vec<&str> = site.plugins.keys().map(String::as_str).collect();
-    println!("overrides:  {}", overrides.join(", "));
-    println!("created:    {}", site.created_at);
-    println!("updated:    {}", site.updated_at);
-    Ok(())
+    lines.push(format!("overrides:  {}", overrides.join(", ")));
+    // Arbitrary `frappe.conf` keys: the site's own plus the common defaults,
+    // exactly the view `site.conf(key)` resolves. Never print a credential.
+    for (key, value) in site.conf_values() {
+        lines.push(format!(
+            "config:     {key} = {}",
+            display_config_value(&key, &value)
+        ));
+    }
+    lines.push(format!("created:    {}", site.created_at));
+    lines.push(format!("updated:    {}", site.updated_at));
+    Ok(lines)
+}
+
+/// Render an arbitrary config value, redacting secret-looking keys.
+fn display_config_value(key: &str, value: &serde_json::Value) -> String {
+    let key = key.to_ascii_lowercase();
+    if key.contains("password")
+        || key.contains("passwd")
+        || key.contains("secret")
+        || key.contains("token")
+        || key.contains("private_key")
+    {
+        return "<redacted>".to_string();
+    }
+    value.to_string()
 }
 
 fn delete_site(manager: &SiteManager, name: &str, force: bool) -> Result<()> {
@@ -658,25 +720,43 @@ pub(in crate::commands) fn apply_site(
     site: &SiteConfig,
     plugins_root: &Path,
 ) {
-    apply_database(config, &site.database);
-    // `site new` created the SQLite file at the bench root. A command run from
-    // an app directory must open that same file, not a second one next to the
-    // app, so a relative name is anchored before any pool exists.
-    if config.database.r#type == "sqlite"
-        && !config.database.name.is_empty()
-        && Path::new(&config.database.name).is_relative()
-    {
-        config.database.name = config
-            .source
-            .bench_root
-            .join(&config.database.name)
-            .display()
-            .to_string();
+    // Precedence: environment > site_config > common_site_config > default.
+    // `DATABASE_URL`/`REDIS_URL` are applied by the loader before this merge,
+    // so a site must not replace an endpoint the deployment injected.
+    if !config.env_overrides.database {
+        apply_database(config, &site.database);
+        // `site new` created the SQLite file at the bench root. A command run
+        // from an app directory must open that same file, not a second one
+        // next to the app, so a relative name is anchored before any pool
+        // exists.
+        if config.database.r#type == "sqlite"
+            && !config.database.name.is_empty()
+            && Path::new(&config.database.name).is_relative()
+        {
+            config.database.name = config
+                .source
+                .bench_root
+                .join(&config.database.name)
+                .display()
+                .to_string();
+        }
     }
-    config.redis.url.clone_from(&site.redis_url);
+    if !config.env_overrides.redis {
+        config.redis.url.clone_from(&site.redis_url);
+    }
     config.files.local_path = site.files_path.display().to_string();
     config.apps.enabled.clone_from(&site.apps);
     config.apps.wasm_dir = plugins_root.to_path_buf();
+    // `allow_cors` and `max_file_size` are the two Frappe keys this engine
+    // implements. Absent means "keep the bench value".
+    if let Some(allow_cors) = site.allow_cors {
+        config.server.enable_cors = allow_cors;
+    }
+    if let Some(bytes) = site.max_file_size {
+        // `[files] max_file_size_mb` is the engine's unit; Frappe stores
+        // bytes. Round up so a non-zero limit never becomes "unlimited".
+        config.files.max_file_size_mb = bytes.div_ceil(1024 * 1024);
+    }
     // The site is the deployment unit: its language policy wins over the
     // bench default exactly like its database and files root.
     config.i18n.default_locale.clone_from(&site.default_locale);

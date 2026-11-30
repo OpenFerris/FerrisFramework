@@ -96,6 +96,7 @@ const KIND_LABELS: Record<ActivityKind, string> = {
   comment: "components.form.activity.comment",
   reply: "components.form.activity.reply",
   like: "components.form.activity.like",
+  email: "components.form.activity.email",
 };
 
 const KIND_ICONS: Record<ActivityKind, string> = {
@@ -108,6 +109,7 @@ const KIND_ICONS: Record<ActivityKind, string> = {
   comment: "message-square",
   reply: "corner-down-right",
   like: "heart",
+  email: "mail",
 };
 
 export function FormEngagement(props: FormEngagementProps) {

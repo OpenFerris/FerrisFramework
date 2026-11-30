@@ -84,6 +84,9 @@ fn the_recorded_rules_still_hold() {
                 Rule::Mandatory => field.mandatory_depends_on = Some(case.expression.clone()),
                 Rule::Collapsed => {
                     field.fieldtype = "Section Break".to_string();
+                    // `collapsible` is the metadata flag; the expression alone
+                    // does not make a section collapsible.
+                    field.collapsible = true;
                     field.collapsible_depends_on = Some(case.expression.clone());
                 }
             }

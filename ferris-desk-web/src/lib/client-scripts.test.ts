@@ -15,9 +15,12 @@ vi.mock("./effects", async (importOriginal) => {
 
 import { apiGet } from "./effects";
 import {
+  ClientScriptAbort,
   clientScriptModuleSource,
   clientScriptsPath,
+  createClientScriptEventRegistry,
   fetchClientScripts,
+  guardedSave,
   parseClientScripts,
   runClientScripts,
   type ClientScriptApi,
@@ -122,6 +125,119 @@ describe("fetchClientScripts", () => {
   });
 });
 
+describe("createClientScriptEventRegistry", () => {
+  it("runs handlers in registration order and honours unsubscribe/off", async () => {
+    const events = createClientScriptEventRegistry();
+    const calls: string[] = [];
+    const first = () => {
+      calls.push("first");
+    };
+    const second = () => {
+      calls.push("second");
+    };
+    events.on("validate", first);
+    const offSecond = events.on("validate", second);
+
+    await expect(events.emit("validate", null)).resolves.toEqual({
+      ok: true,
+      message: null,
+    });
+    expect(calls).toEqual(["first", "second"]);
+
+    offSecond();
+    await events.emit("validate", null);
+    expect(calls).toEqual(["first", "second", "first"]);
+
+    events.off("validate", first);
+    await events.emit("validate", null);
+    expect(calls).toEqual(["first", "second", "first"]);
+    expect(events.size()).toBe(0);
+  });
+
+  it("stops a guard at `false` and skips the remaining handlers", async () => {
+    const events = createClientScriptEventRegistry();
+    const later = vi.fn();
+    events.on("validate", () => false);
+    events.on("validate", later);
+
+    await expect(events.emit("validate", null)).resolves.toEqual({
+      ok: false,
+      message: null,
+    });
+    expect(later).not.toHaveBeenCalled();
+  });
+
+  it("turns ferris.abort and a thrown error into a blocking message", async () => {
+    const events = createClientScriptEventRegistry();
+    events.on("before_save", () => {
+      throw new ClientScriptAbort("Alta needs an owner");
+    });
+    await expect(events.emit("before_save", null)).resolves.toEqual({
+      ok: false,
+      message: "Alta needs an owner",
+    });
+
+    const thrown = createClientScriptEventRegistry();
+    thrown.on("before_save", () => {
+      throw new Error("boom");
+    });
+    await expect(thrown.emit("before_save", null)).resolves.toEqual({
+      ok: false,
+      message: "boom",
+    });
+  });
+
+  it("logs notification-event failures and still runs the next handler", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const events = createClientScriptEventRegistry();
+    const later = vi.fn();
+    events.on("after_save", () => {
+      throw new Error("nope");
+    });
+    events.on("after_save", later);
+
+    await expect(events.emit("after_save", null)).resolves.toEqual({
+      ok: true,
+      message: null,
+    });
+    expect(later).toHaveBeenCalledOnce();
+    expect(logged).toHaveBeenCalledOnce();
+    logged.mockRestore();
+  });
+
+  it("does not save when validate returns false", async () => {
+    const events = createClientScriptEventRegistry();
+    events.on("validate", () => false);
+    const save = vi.fn();
+
+    await expect(guardedSave(events, null, save)).resolves.toEqual({
+      ok: false,
+      message: null,
+    });
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it("saves once the guard events pass", async () => {
+    const events = createClientScriptEventRegistry();
+    const order: string[] = [];
+    events.on("validate", () => {
+      order.push("validate");
+    });
+    events.on("before_save", () => {
+      order.push("before_save");
+    });
+    const save = vi.fn(() => {
+      order.push("save");
+    });
+
+    await expect(guardedSave(events, null, save)).resolves.toEqual({
+      ok: true,
+      message: null,
+    });
+    expect(order).toEqual(["validate", "before_save", "save"]);
+  });
+});
+
 describe("runClientScripts", () => {
   it("is a no-op for an empty catalogue", async () => {
     const api: ClientScriptApi = {
@@ -130,6 +246,11 @@ describe("runClientScripts", () => {
       set_value: () => {},
       refresh: () => {},
       call: async () => null,
+      on: () => () => {},
+      off: () => {},
+      abort: () => {
+        throw new ClientScriptAbort("unused");
+      },
       notify: () => {},
       log: () => {},
     };

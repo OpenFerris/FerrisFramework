@@ -252,3 +252,124 @@ fn a_path_shaped_sqlite_name_stays_at_the_bench_root() {
     assert_eq!(database.name, root.join("dbs/erp.db").display().to_string());
     assert!(!root.join("sites/erp/private/dbs").exists());
 }
+
+/// The environment wins over site_config/common_site_config. A site may not
+/// replace an endpoint the deployment injected.
+#[test]
+fn environment_values_are_not_overwritten_by_the_site() {
+    let mut cli = site_cli();
+    cli.env_overrides.database = true;
+    cli.env_overrides.redis = true;
+    let mut site = SiteConfig::new("erp");
+    site.database.host = "site-db".to_string();
+    site.database.name = "site_db".to_string();
+    site.redis_url = "redis://site-redis:6380".to_string();
+
+    apply_site(&mut cli, &site, &PathBuf::from("/plugins"));
+
+    assert_eq!(cli.database.host, "db.internal", "DATABASE_URL wins");
+    assert_eq!(cli.database.name, "project", "DATABASE_URL wins");
+    assert_eq!(
+        cli.redis.url, "redis://redis.internal:6379",
+        "REDIS_URL wins"
+    );
+}
+
+/// The two Frappe keys this engine implements are applied; the rest are kept
+/// verbatim for `ferris site info` instead of disappearing.
+#[test]
+fn allow_cors_and_max_file_size_are_mapped_and_unknown_keys_are_kept() {
+    let mut cli = site_cli();
+    let site = SiteConfig::from_json(
+        r#"{
+            "name": "erp",
+            "allow_cors": true,
+            "max_file_size": 3145728,
+            "maintenance_mode": true,
+            "mute_emails": true,
+            "ignore_csrf": false,
+            "allowed_referrers": ["https://desk.example.com"]
+        }"#,
+        "erp",
+    )
+    .expect("the site parses");
+
+    apply_site(&mut cli, &site, &PathBuf::from("/plugins"));
+
+    assert!(cli.server.enable_cors);
+    assert_eq!(cli.files.max_file_size_mb, 3, "3 MiB rounded up");
+    assert_eq!(
+        site.conf("maintenance_mode").and_then(|v| v.as_bool()),
+        Some(true),
+        "an unsupported key must survive"
+    );
+    assert!(site.conf("allowed_referrers").is_some());
+}
+
+#[test]
+fn site_info_shows_arbitrary_keys_and_redacts_credentials() {
+    let (root, manager) = scratch("info");
+    manager.create(SiteConfig::new("acme")).expect("the site");
+    let mut site = manager.get("acme").expect("config");
+    site.extra.insert(
+        "timezone".to_string(),
+        serde_json::Value::String("Europe/Madrid".to_string()),
+    );
+    site.extra.insert(
+        "api_secret".to_string(),
+        serde_json::Value::String("do-not-print".to_string()),
+    );
+    manager.update(&site).expect("write the extra keys");
+
+    let lines = site_info_lines(&manager, "acme").expect("info");
+    let text = lines.join("\n");
+    assert!(
+        text.contains("config:     timezone = \"Europe/Madrid\""),
+        "{text}"
+    );
+    assert!(
+        text.contains("config:     api_secret = <redacted>"),
+        "{text}"
+    );
+    assert!(!text.contains("do-not-print"), "{text}");
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn use_selects_the_default_site_and_refuses_a_disabled_one() {
+    let (root, manager) = scratch("use");
+    manager.create(SiteConfig::new("acme")).expect("the site");
+    use_site(&manager, "acme").expect("select the site");
+    assert_eq!(
+        manager.default_site().expect("default").as_deref(),
+        Some("acme")
+    );
+
+    manager.set_enabled("acme", false).expect("disable");
+    let error = use_site(&manager, "acme").expect_err("a disabled site is not a default");
+    assert!(error.to_string().contains("disabled"), "{error}");
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A bare `ferris serve` resolves the selected site through the bench the CLI
+/// loaded, not the current directory.
+#[test]
+fn default_site_name_reads_the_bench_selection() {
+    let (root, manager) = scratch("default-name");
+    manager.create(SiteConfig::new("acme")).expect("the site");
+    let mut cli = site_cli();
+    cli.source.bench_root = root.clone();
+
+    assert_eq!(default_site_name(&cli).expect("no default yet"), None);
+    manager.set_current_site("acme").expect("select the site");
+    assert_eq!(
+        default_site_name(&cli)
+            .expect("the selected site")
+            .as_deref(),
+        Some("acme")
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -3,7 +3,8 @@
 //! A `Report` document holds a parameterised SQL query (`:fieldname`
 //! placeholders) and its source `ref_doctype`. Running one is gated twice:
 //!
-//! 1. the `Report` row is read as the caller (`Permission::Read`), and
+//! 1. the `Report` row's `allowed_roles` admits the caller (empty = `System
+//!    Manager` only), and
 //! 2. the caller needs [`Permission::Report`] on the declared source DocType —
 //!    the same right Frappe uses to decide who may run a report over a DocType.
 //!
@@ -55,7 +56,7 @@ use axum::{
 use ferris_auth::middleware::AuthenticatedUser;
 use ferris_core::{
     AuthzError, Error, Permission, Resource, Result, ValidationError, Value,
-    permissions::check_permission,
+    permissions::{SYSTEM_MANAGER_ROLE, check_permission, is_superuser},
 };
 use ferris_document::{DocumentEngine, EngineContext, ListQuery};
 use serde::Deserialize;
@@ -184,6 +185,43 @@ pub(crate) async fn export_report(
     export_rows(&result, format)
 }
 
+/// A `System Manager` context used to read the `Report` row **after** the
+/// native role check.
+///
+/// The `Report` DocType itself stays administrator-only so the generic
+/// resource route never discloses stored SQL or scripts. The report endpoints
+/// are the deliberate narrower surface: they read the row as the service,
+/// enforce `Report.allowed_roles` on the caller, and still require the
+/// `Report` right on `ref_doctype` before running anything.
+fn report_service_user() -> ferris_core::User {
+    let mut user =
+        ferris_core::User::system_user("report-service@local".to_string(), "Report".to_string());
+    user.roles = vec![SYSTEM_MANAGER_ROLE.to_string()];
+    user
+}
+
+/// Whether `user` may open the saved `doc` through the native report routes.
+///
+/// `allowed_roles` is a JSON array on the `Report` row. An empty list means
+/// "System Manager only" (default deny); `All` means every authenticated
+/// caller. A superuser always sees every report.
+fn report_roles_allow(doc: &Value, user: &ferris_core::User) -> bool {
+    if is_superuser(user) {
+        return true;
+    }
+    let roles: Vec<String> = match doc.get("allowed_roles") {
+        Some(Value::String(raw)) => serde_json::from_str(raw.trim()).unwrap_or_default(),
+        Some(Value::Array(items)) => items
+            .iter()
+            .filter_map(|item| item.as_str().map(str::to_string))
+            .collect(),
+        _ => Vec::new(),
+    };
+    roles
+        .iter()
+        .any(|role| role == "All" || user.roles.iter().any(|held| held == role))
+}
+
 /// What `GET /api/report` returns: the definition fields a caller needs to
 /// choose a report, not the SQL.
 pub(crate) async fn available_reports(
@@ -193,7 +231,7 @@ pub(crate) async fn available_reports(
     let meta = ferris_api::store::effective_meta(&state.pool, REPORT).await?;
     let mut ctx = EngineContext::new(REPORT.to_string(), "");
     ctx.meta = meta.as_ref();
-    ctx.user = Some(user.clone());
+    ctx.user = Some(report_service_user());
     let query = ListQuery {
         limit: Some(200),
         order_by: Some("modified desc".to_string()),
@@ -202,7 +240,11 @@ pub(crate) async fn available_reports(
     let (docs, _) = DocumentEngine::new(state.pool.clone())
         .list(&ctx, &query)
         .await?;
-    Ok(docs.iter().map(definition_summary).collect())
+    Ok(docs
+        .iter()
+        .filter(|doc| report_roles_allow(doc, user))
+        .map(definition_summary)
+        .collect())
 }
 
 /// One report definition the caller may read, without its SQL.
@@ -281,10 +323,17 @@ async fn load_report(state: &ApiState, user: &ferris_core::User, name: &str) -> 
     let meta = ferris_api::store::effective_meta(&state.pool, REPORT).await?;
     let mut ctx = EngineContext::new(REPORT.to_string(), "");
     ctx.meta = meta.as_ref();
-    ctx.user = Some(user.clone());
-    DocumentEngine::new(state.pool.clone())
+    ctx.user = Some(report_service_user());
+    let doc = DocumentEngine::new(state.pool.clone())
         .get(&ctx, name)
-        .await
+        .await?;
+    if !report_roles_allow(&doc, user) {
+        return Err(Error::Authz(AuthzError::PermissionDenied {
+            action: "read".to_string(),
+            resource: format!("{REPORT} {name}"),
+        }));
+    }
+    Ok(doc)
 }
 
 /// Validate the stored definition and map it onto [`QueryReport`].
@@ -851,6 +900,66 @@ mod tests {
             report.get("query").is_none(),
             "the SQL must never be published: {report:?}"
         );
+    }
+
+    /// C7: a saved report declares the roles that may open it. A role outside
+    /// the list is a `403` even when it holds `Report` on the source DocType;
+    /// `System Manager` always sees every report.
+    #[tokio::test]
+    async fn report_allowed_roles_gate_the_native_endpoints() {
+        use ferris_core::permissions::{
+            Permission, PermissionEngine, Policy, PolicyStatement, Principal, Resource,
+            set_global_engine,
+        };
+
+        let (state, name) = fixture_state().await;
+        let meta = ferris_api::store::effective_meta(&state.pool, REPORT)
+            .await
+            .unwrap()
+            .expect("Report is registered");
+        let mut ctx = EngineContext::new(REPORT.to_string(), "");
+        ctx.meta = Some(&meta);
+        ctx.user = Some(system());
+        DocumentEngine::new(state.pool.clone())
+            .update(
+                &ctx,
+                &name,
+                Value::from_json(json!({ "allowed_roles": ["Sales"] })),
+            )
+            .await
+            .expect("store the role list");
+
+        let previous = ferris_core::permissions::global_engine_ref()
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let mut engine = PermissionEngine::default();
+        engine.add_policy(Policy::new(vec![PolicyStatement::allow(
+            vec![Principal::role("Sales")],
+            vec![Permission::Report],
+            vec![
+                Resource::new("doctype", FIXTURE),
+                Resource::new(FIXTURE, "*"),
+            ],
+        )]));
+        set_global_engine(engine);
+
+        let sales = user(&["Sales"]);
+        let support = user(&["Support"]);
+        assert!(
+            report_definition(&state, &sales, &name).await.is_ok(),
+            "Sales is named by the report"
+        );
+        let denied = report_definition(&state, &support, &name)
+            .await
+            .expect_err("Support is not named by the report");
+        assert!(matches!(denied, Error::Authz(_)), "{denied:?}");
+        assert!(
+            report_definition(&state, &system(), &name).await.is_ok(),
+            "System Manager sees every report"
+        );
+
+        set_global_engine(previous);
     }
 
     #[tokio::test]

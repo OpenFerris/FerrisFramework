@@ -1,4 +1,4 @@
-use super::checks::{check_redis, redis_required};
+use super::checks::{check_logs_dir, check_redis, redis_required};
 use super::features::check_features;
 use super::migrations::{Migrations, check_migrations, inspect_migrations};
 use crate::config::CliConfig;
@@ -9,6 +9,31 @@ fn scratch(name: &str) -> std::path::PathBuf {
     std::fs::remove_dir_all(&dir).ok();
     std::fs::create_dir_all(&dir).unwrap();
     dir
+}
+
+#[test]
+fn a_bench_without_logs_is_a_warning_not_a_failure() {
+    let dir = scratch("logs");
+    std::fs::create_dir_all(dir.join("apps")).unwrap();
+    let missing = check_logs_dir(&dir);
+    assert!(!missing.passed);
+    assert!(!missing.critical, "an old bench must still pass");
+    assert!(
+        missing.message.contains("ferris init"),
+        "{}",
+        missing.message
+    );
+
+    std::fs::create_dir_all(dir.join("logs")).unwrap();
+    let present = check_logs_dir(&dir);
+    assert!(present.passed, "{}", present.message);
+
+    // A standalone app has no bench and needs no logs/ directory.
+    let standalone = scratch("logs-standalone");
+    assert!(check_logs_dir(&standalone).passed);
+
+    std::fs::remove_dir_all(&dir).unwrap();
+    std::fs::remove_dir_all(&standalone).unwrap();
 }
 
 #[test]

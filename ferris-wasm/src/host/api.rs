@@ -25,13 +25,30 @@ pub trait HostApi: Send + Sync + 'static {
     /// order and omits names that do not exist (unlike `docstore_get`).
     async fn docstore_get_many(&self, doctype: &str, names: &[String]) -> Result<Vec<DocRecord>>;
     async fn docstore_create(&self, doctype: &str, data: &str) -> Result<DocRecord>;
+    /// Create a document with the plugin `doctype-event` forwarder suppressed:
+    /// the row is written and stamped normally, but no guest handler re-enters
+    /// on it (`write-disposition.silent`). The explicit sibling of
+    /// [`docstore_create`](Self::docstore_create).
+    async fn docstore_create_no_events(&self, doctype: &str, data: &str) -> Result<DocRecord>;
     /// Create-or-update by the `name` in `data` (idempotent upsert).
     async fn docstore_upsert(&self, doctype: &str, data: &str) -> Result<DocRecord>;
     /// Upsert that suppresses the plugin `doctype-event` forwarder: the row is
     /// written and stamped normally, but no guest handler re-enters on it.
     async fn docstore_write_no_events(&self, doctype: &str, data: &str) -> Result<DocRecord>;
     async fn docstore_update(&self, doctype: &str, name: &str, data: &str) -> Result<DocRecord>;
+    /// Update a document with the plugin `doctype-event` forwarder suppressed
+    /// (`write-disposition.silent`).
+    async fn docstore_update_no_events(
+        &self,
+        doctype: &str,
+        name: &str,
+        data: &str,
+    ) -> Result<DocRecord>;
     async fn docstore_delete(&self, doctype: &str, name: &str) -> Result<()>;
+    /// Delete a document with the plugin `doctype-event` forwarder suppressed
+    /// (`write-disposition.silent`); the row is removed and the engine hooks
+    /// still run, but the guest does not re-enter on its own deletion.
+    async fn docstore_delete_no_events(&self, doctype: &str, name: &str) -> Result<()>;
     /// Count the documents matching `query` without materialising the rows.
     async fn docstore_count(&self, doctype: &str, query: &ListDocsQuery) -> Result<u64>;
     /// Group and aggregate the documents matching `query` (bounded scan).
@@ -43,6 +60,15 @@ pub trait HostApi: Send + Sync + 'static {
         aggregates: &[DocAggregateSpec],
     ) -> Result<Vec<DocAggregateRow>>;
     async fn docstore_bulk_create(
+        &self,
+        doctype: &str,
+        records: &[String],
+    ) -> Result<Vec<DocRecord>>;
+    /// [`docstore_bulk_create`](Self::docstore_bulk_create) with the plugin
+    /// `doctype-event` forwarder suppressed for the whole batch
+    /// (`write-disposition.silent`). A create-only `apply-ops` uses this when
+    /// every op asked for silence.
+    async fn docstore_bulk_create_no_events(
         &self,
         doctype: &str,
         records: &[String],
@@ -328,6 +354,51 @@ pub trait HostApi: Send + Sync + 'static {
     /// Keys of the calling plugin's namespace.
     async fn config_list(&self, plugin: &str) -> Result<Vec<String>>;
     async fn config_delete(&self, plugin: &str, key: &str) -> Result<()>;
+
+    // -- cache --------------------------------------------------------------
+    //
+    // The cache is a process-local, per-app facility, not a durable service:
+    // the default rejects, and the runtime's real host forwards to the
+    // process-wide store in `host::cache`. Capacity pressure is eviction, so
+    // the only failures are validation ones.
+
+    /// Read `key` from `app`'s cache namespace.
+    async fn cache_get(&self, app: &str, key: &str) -> Result<Option<String>> {
+        let _ = (app, key);
+        Err(BridgeError::unimplemented(
+            "platform::cache-get (no cache backend in this runtime)",
+        ))
+    }
+
+    /// Store `value` under `key` in `app`'s cache namespace.
+    async fn cache_set(
+        &self,
+        app: &str,
+        key: &str,
+        value: &str,
+        ttl_seconds: Option<u32>,
+    ) -> Result<()> {
+        let _ = (app, key, value, ttl_seconds);
+        Err(BridgeError::unimplemented(
+            "platform::cache-set (no cache backend in this runtime)",
+        ))
+    }
+
+    /// Remove `key` from `app`'s cache namespace.
+    async fn cache_delete(&self, app: &str, key: &str) -> Result<bool> {
+        let _ = (app, key);
+        Err(BridgeError::unimplemented(
+            "platform::cache-delete (no cache backend in this runtime)",
+        ))
+    }
+
+    /// Drop every entry of `app`'s cache namespace.
+    async fn cache_clear(&self, app: &str) -> Result<()> {
+        let _ = app;
+        Err(BridgeError::unimplemented(
+            "platform::cache-clear (no cache backend in this runtime)",
+        ))
+    }
 
     // -- schema -------------------------------------------------------------
     async fn schema_get_doctype(&self, doctype: &str) -> Result<SchemaDoctypeMeta>;

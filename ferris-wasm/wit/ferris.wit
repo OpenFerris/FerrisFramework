@@ -805,8 +805,9 @@ interface io {
     publish: func(channel: string, event-type: string, payload: string) -> result<_, error>;
 
     /// Send `title`/`message` to `to` over `channel` (`"email"`, `"push"`, `"in-app"`,
-    /// `"webhook"` or `"all"`). Delivery infrastructure is the host's; the app never manages a
-    /// server.
+    /// `"webhook"`, `"sms"` or `"all"`). Delivery infrastructure is the host's; the app never
+    /// manages a server. `"sms"` requires a host SMS provider and fails closed when none is
+    /// configured.
     notify: func(to: string, channel: string, title: string, message: string) -> result<_, error>;
 }
 
@@ -910,6 +911,37 @@ interface platform {
     config-list: func() -> result<list<string>, error>;
 
     config-delete: func(key: string) -> result<_, error>;
+
+    /// Read a value from the calling app's cache. The namespace is the app: a
+    /// key written by one app is invisible to every other app, and the host
+    /// never returns another app's value. Values are text — JSON is the common
+    /// case — and the host does not interpret them.
+    ///
+    /// The cache is **process-local and ephemeral**: it lives in the host's
+    /// memory, is not shared between host processes and is lost on restart. It
+    /// is for memoised results and short-lived state, never for data that must
+    /// survive a reload or be visible to another instance. No capability is
+    /// required: the cache is primordial and always available to the app.
+    cache-get: func(key: string) -> result<option<string>, error>;
+
+    /// Store `value` under `key` in the calling app's cache. `ttl-seconds`
+    /// bounds the entry's lifetime; `none` and `0` mean "until evicted".
+    ///
+    /// Limits are part of the contract: a key is at most 256 bytes, a value at
+    /// most 64 KiB and `ttl-seconds` at most 86 400 (24 hours). Violating any of
+    /// them is `validation-failed`. Each app holds at most 1 024 entries and
+    /// 4 MiB; when full, the host drops expired entries first and then the
+    /// oldest, so `cache-set` never fails for lack of room.
+    cache-set: func(key: string, value: string, ttl-seconds: option<u32>) -> result<_, error>;
+
+    /// Remove `key` from the calling app's cache. Returns `true` when the entry
+    /// existed and had not expired; an already-expired entry is removed and
+    /// answers `false`.
+    cache-delete: func(key: string) -> result<bool, error>;
+
+    /// Drop every entry of the calling app's cache. No other app's entries are
+    /// touched.
+    cache-clear: func() -> result<_, error>;
 
     /// Register a cron schedule. `payload` is a JSON body with `cron`, `job_name`, `queue`
     /// and an optional `payload`, e.g.
@@ -1369,6 +1401,78 @@ world ferris-app {
     /// the guest re-deriving which route the host picked. The response goes back verbatim after
     /// filtering hop-by-hop headers, the framework-owned `Content-Length`/`Set-Cookie` and a
     /// conflicting session cookie.
+    ///
+    /// The host also reserves **`virtual-call`** for the data source of a `DocType` the app
+    /// declares with `"is_virtual": true` through `schema::declare-doctype` (the descriptor
+    /// subset carries no such flag): that `DocType` owns no `tab…` rows, and every
+    /// `list`/`get`/`create`/`update`/`delete`/`count` the engine performs on it is dispatched
+    /// here instead of to storage. No network request
+    /// can carry this id — it is only produced host-side, after the engine has authorized the
+    /// operation as the calling user and bound that user as the ambient identity, so the
+    /// guest's own `data`/`platform` imports see the same principal.
+    ///
+    /// The synthetic request is `POST /virtual-call` with a JSON body:
+    ///
+    /// ```json
+    /// {"op": "list", "doctype": "Invoice", "name": null, "payload": { … }}
+    /// ```
+    ///
+    /// `op` is one of `list`, `count`, `get`, `create`, `update`, `delete`; `name` is the
+    /// document name for `get`/`update`/`delete` (`null` otherwise); `payload` is `""` for
+    /// `get`/`delete`, the document object for `create`/`update`, and the list query object
+    /// for `list`/`count`:
+    ///
+    /// ```json
+    /// {
+    ///   "filters": {"status": "open"},
+    ///   "filter_ops": [["amount", "gt", 10, false]],
+    ///   "only_names": ["A", "B"],
+    ///   "search": "text",
+    ///   "order_by": "creation desc",
+    ///   "fields": ["name", "status"],
+    ///   "limit": 20,
+    ///   "offset": 0
+    /// }
+    /// ```
+    ///
+    /// `filter_ops` rows are `[field, op, value, or?]` with the engine's tokens (`like`,
+    /// `equals`, `in`, `gt`, `gte`, `lt`, `lte`); every other key is optional. The guest owns
+    /// filtering, ordering and pagination: `list` returns the **page** the query asks for and
+    /// `count` the **total** matching rows ignoring `limit`/`offset`. A `200` response body is
+    /// the op's JSON answer — a document object (`get`/`create`/`update`), an array (`list`), a
+    /// number (`count`) or `null` (`delete`); any other status is the typed failure, with the
+    /// body as its message. Returning a WIT `error` is equivalent and preserves its variant.
+    ///
+    /// A virtual `DocType` whose app does not handle this id answers `not-found`; the engine
+    /// reports a typed provider error and never falls back to a `tab…` table. The call is
+    /// synchronous and takes the instance lock, so calling back into the same app's virtual
+    /// `DocType` from inside `handle-request` (or another export) fails with a typed error
+    /// instead of deadlocking; a trap or an expired deadline is a typed timeout/failure and the
+    /// server keeps running.
+    ///
+    /// The host also reserves **`virtual-field`** for a Virtual **DocField**: a field the app
+    /// declares with `"virtual": true` through `schema::declare-doctype` (the descriptor subset
+    /// carries no such flag). The field is never persisted; the engine computes it on every read
+    /// and rejects a write to it. The synthetic request is `POST /virtual-field` with:
+    ///
+    /// ```json
+    /// {"doctype": "Invoice", "field": "total", "doc": { … }}
+    /// ```
+    ///
+    /// `doc` is the **already authorized and redacted** document: a `Password`/`Secret` value
+    /// and any field above the caller's `permlevel` are absent before the guest sees them, and
+    /// the computed answer is redacted again on the way out. The ambient identity is the caller
+    /// the engine authorized, exactly as for `virtual-call`. A `200` body is the field's JSON
+    /// value (any JSON, including an array for a virtual child table); `404` means the app
+    /// serves no provider for that field and maps to a typed missing-provider error; `403`
+    /// keeps `permission-denied`; `400`/`422` is a validation failure; any other status, a trap
+    /// or an expired deadline is a typed provider failure. Returning a WIT `error` is
+    /// equivalent.
+    ///
+    /// A declared route whose id is `virtual-call` or `virtual-field` is refused at load: the
+    /// host owns those ids, and a collision would mix synthetic provider calls with the app's
+    /// own requests. The call is synchronous, takes the instance lock and refuses re-entry from
+    /// inside the same instance with a typed error instead of deadlocking.
     export handle-request: func(route-id: string, req: http-request) -> result<response, error>;
 
     /// DocType lifecycle event (`data` is the document as JSON), forwarded once per
@@ -1376,20 +1480,23 @@ world ferris-app {
     ///
     /// | operation | points, in order |
     /// |-----------|------------------|
-    /// | insert | `before-naming`, `before-validate`, `validate`, `before-insert`, `created`, `on-update` |
+    /// | insert | `before-naming`, `before-validate`, `before-insert`, `validate`, `created`, `on-update` |
     /// | update | `before-validate`, `validate`, `before-save`, `before-update-after-submit`, `after-save`, `on-update`, `on-update-after-submit`, `on-change` |
-    /// | submit | `before-submit`, `submitted` |
-    /// | cancel | `before-cancel`, `cancelled` |
-    /// | trash | `before-delete`, `trashed` |
+    /// | submit | `before-validate`, `validate`, `before-submit`, `submitted`, `on-update`, `on-change` |
+    /// | cancel | `before-cancel`, `cancelled`, `on-change` |
+    /// | trash | `before-delete`, `trashed`, `after-delete` |
     /// | rename | `before-rename`, `after-rename` |
     /// | amend (back to draft) | `before-save`, `after-save` |
     ///
-    /// A create emits **only** `created`; an update emits `after-save` and
-    /// `on-update`. Pre-write points run before the row is written and returning an
-    /// `error` aborts the write; the rest observe the persisted document. A
-    /// `before-*` the host cannot dispatch (the write came from inside the guest's
-    /// own call) refuses the write rather than skipping validation;
-    /// `data::write-disposition.silent` is the explicit opt-out.
+    /// A create emits **only** `created` (never `after-save`) and does not emit
+    /// `on-change`: there is no previous state to diff. An update emits
+    /// `after-save` and `on-update`; a submit is a save and also emits
+    /// `on-update`/`on-change`; a cancel emits `on-change`; a delete emits
+    /// `trashed` and then `after-delete`. Pre-write points run before the row is
+    /// written and returning an `error` aborts the write; the rest observe the
+    /// persisted document. A `before-*` the host cannot dispatch (the write came
+    /// from inside the guest's own call) refuses the write rather than skipping
+    /// validation; `data::write-disposition.silent` is the explicit opt-out.
     export doctype-event: func(event: string, doctype: string, name: string, data: string) -> result<_, error>;
 
     /// One chunk of an inbound or outbound stream. `stream-id` is a connection the host

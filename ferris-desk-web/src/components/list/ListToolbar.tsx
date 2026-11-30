@@ -12,6 +12,8 @@
  * browser.
  */
 
+import { createEffect, createSignal, onCleanup } from "solid-js";
+
 import { ColumnPicker } from "@/components/list/ColumnPicker";
 import { FilterBuilder } from "@/components/list/FilterBuilder";
 import { OrderBy } from "@/components/list/OrderBy";
@@ -28,6 +30,8 @@ export interface ListToolbarProps {
   filters: readonly ListFilter[];
   /** Quick filters as the page last applied them. */
   quickFilters: readonly ListFilter[];
+  /** The applied server-side search term. */
+  search: string;
   /** Fields the quick rows seed from. */
   quickFields: readonly ListMetaField[];
   /** Fields the advanced builder may target. */
@@ -35,9 +39,48 @@ export interface ListToolbarProps {
   onApplyFilters: (filters: ListFilter[]) => void;
   onClearFilters: () => void;
   onQuickFilters: (filters: ListFilter[]) => void;
+  onSearch: (term: string) => void;
   onSort: (field: string, desc: boolean) => void;
   onToggleColumn: (fieldname: string, visible: boolean) => void;
   onResetColumns: () => void;
+}
+
+/**
+ * The list's server-side search box.
+ *
+ * The applied term belongs to the core (`SetSearch`); this component only
+ * keeps the draft while the user types and debounces the dispatch, so a fast
+ * typist sends one request rather than one per keystroke.
+ */
+function SearchBox(props: { value: string; onSearch: (term: string) => void }) {
+  const [text, setText] = createSignal(props.value);
+  let timer: number | undefined;
+  createEffect(
+    () => props.value,
+    (value) => {
+      setText(value);
+    },
+  );
+  onCleanup(() => window.clearTimeout(timer));
+
+  const schedule = (value: string): void => {
+    setText(value);
+    window.clearTimeout(timer);
+    timer = window.setTimeout(() => props.onSearch(value), 250);
+  };
+
+  return (
+    <label class="flex min-w-0 flex-1 items-center gap-2 rounded-md border border-input bg-background px-2 focus-within:ring-[3px] focus-within:ring-ring/50 md:max-w-xs">
+      <span class="sr-only">{tOr("views.list.search_label", "Search this list")}</span>
+      <input
+        type="search"
+        class="h-8 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground max-md:h-10"
+        placeholder={tOr("views.list.search_placeholder", "Search this list…")}
+        value={text()}
+        onInput={(event) => schedule(event.currentTarget.value)}
+      />
+    </label>
+  );
 }
 
 export function ListToolbar(props: ListToolbarProps) {
@@ -49,6 +92,8 @@ export function ListToolbar(props: ListToolbarProps) {
   // gap the Desk does not draw.
   return (
     <div class="flex min-w-0 items-center gap-2 overflow-x-auto">
+      <SearchBox value={props.search} onSearch={props.onSearch} />
+
       <div class="hidden min-w-0 flex-1 overflow-x-auto md:block">
         <QuickFilters
           fields={props.quickFields}

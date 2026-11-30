@@ -114,14 +114,22 @@ export async function upsertRolePermission(row: DocPermRow): Promise<Outcome<nul
   return result.ok ? { ok: true, value: null } : result;
 }
 
-/** `DELETE /api/authz/role-permissions/{doctype}/{role}` — every level. */
+/**
+ * `DELETE /api/authz/role-permissions/{doctype}/{role}[?permlevel=N]`.
+ *
+ * The query is optional on the server; passing it deletes exactly one stored
+ * level, which is what the matrix does. Without it the whole role is emptied.
+ */
 export async function deleteRolePermission(
   doctype: string,
   role: string,
+  permlevel?: number,
 ): Promise<Outcome<null>> {
+  const suffix =
+    permlevel === undefined ? "" : `?permlevel=${encodeURIComponent(String(permlevel))}`;
   const result = await mutate(
     "DELETE",
-    `/api/authz/role-permissions/${pathSegment(doctype)}/${pathSegment(role)}`,
+    `/api/authz/role-permissions/${pathSegment(doctype)}/${pathSegment(role)}${suffix}`,
     null,
     t("views.settings.error.remove_role_permission"),
   );

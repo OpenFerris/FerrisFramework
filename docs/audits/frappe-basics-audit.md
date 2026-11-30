@@ -3,6 +3,7 @@
 **Fecha:** 2026-11-30
 **Alcance:** FerrisFramework, FerrisCore y FerrisDocs
 **Base auditada:** `FerrisFramework@fb5ecd8` (el fast-path de assets/health de `ferris-server/src/router/build.rs` se commiteó durante la auditoría; no cambia las features auditadas salvo el servido de estáticos)
+**Estado:** **auditoría base**; los gaps se cerraron en [`parity-closure.md`](parity-closure.md).
 **Fuente de features:** las 24 páginas de <https://docs.frappe.io/framework/user/en/basics>
 **Método:** extracción de features, lectura de código con evidencia `archivo:línea`, ejecución de la suite Rust y de la suite del Desk, y probes HTTP reales sobre un bench SQLite temporal.
 

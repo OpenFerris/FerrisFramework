@@ -1,9 +1,10 @@
 /**
- * The two file fieldtypes: `Attach*` (one value, upload or URL) and
- * `Attachment Gallery` (the `/api/engagement` side list).
+ * The file fieldtypes: `Attach*` (one value, upload or URL), `Image` (a
+ * read-only view of the file another field owns) and `Attachment Gallery` (the
+ * `/api/engagement` side list).
  *
- * Both upload through `uploadFile` from `lib/files.ts` and the same
- * `/api/files` endpoint; the gallery additionally registers the upload in
+ * The uploaders use `uploadFile` from `lib/files.ts` and the same `/api/files`
+ * endpoint; the gallery additionally registers the upload in
  * `/api/engagement/<doctype>/<name>/attachments`, which needs a saved
  * document — hence the "save first" state on a new one.
  */
@@ -25,6 +26,62 @@ function okBody(outcome: FetchOutcome): unknown {
   return outcome.ok && outcome.status >= 200 && outcome.status < 300 ? outcome.body : null;
 }
 
+/**
+ * `Image` is a display field, not an upload: `options` names the field that
+ * holds the file, Frappe's `Image`/`data-fieldname` contract. The control never
+ * writes, so the source field stays the only owner of the value. An empty
+ * `options` is a configuration mistake, not an empty upload slot.
+ */
+export function ImageControl(props: ControlProps) {
+  const source = () => (props.field.options ?? "").trim();
+  const value = () => (source() === "" ? "" : props.ctx.fieldText(source()).trim());
+  const parts = () => splitFileUrl(value());
+  const alt = () => {
+    const label = (props.field.label || "").trim();
+    if (label !== "") {
+      return label;
+    }
+    const name = parts().name.trim();
+    return name !== "" ? name : props.field.fieldname;
+  };
+
+  return (
+    <div class="flex min-w-0 flex-col gap-2" data-name="__ImageField">
+      <Show
+        when={source() !== ""}
+        fallback={
+          <p class="rounded-lg border border-dashed px-3 py-4 text-center text-xs text-muted-foreground">
+            {t("components.form.image.no_source")}
+          </p>
+        }
+      >
+        <Show
+          when={value() !== ""}
+          fallback={
+            <p class="rounded-lg border border-dashed px-3 py-4 text-center text-xs text-muted-foreground">
+              {t("components.form.image.empty")}
+            </p>
+          }
+        >
+          <a
+            href={parts().href}
+            target="_blank"
+            rel="noreferrer noopener"
+            class="block w-fit max-w-full overflow-hidden rounded-xl border bg-muted"
+          >
+            <img
+              src={parts().href}
+              alt={alt()}
+              loading="lazy"
+              class="max-h-64 w-auto max-w-full object-contain"
+            />
+          </a>
+        </Show>
+      </Show>
+    </div>
+  );
+}
+
 export function AttachControl(props: ControlProps) {
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
@@ -32,7 +89,7 @@ export function AttachControl(props: ControlProps) {
   const [url, setUrl] = createSignal("");
   let picker: HTMLInputElement | undefined;
 
-  const image = () => props.field.fieldtype === "Image" || props.field.fieldtype === "Attach Image";
+  const image = () => props.field.fieldtype === "Attach Image";
   const parts = () => splitFileUrl(props.field.value.text);
 
   const choose = async (file: File | undefined) => {

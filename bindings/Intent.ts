@@ -8,4 +8,4 @@ import type { WriteVerb } from "./WriteVerb";
  * response for a `Save` and one for a `Load` both arrive as an
  * `ApiResponse`.
  */
-export type Intent = { "kind": "load_document" } | { "kind": "load_single" } | { "kind": "load_meta", doctype: string, } | { "kind": "write", verb: WriteVerb, } | { "kind": "list_page", reset: boolean, } | { "kind": "neighbours" } | { "kind": "engagement" } | { "kind": "method", name: string, };
+export type Intent = { "kind": "load_document" } | { "kind": "load_single" } | { "kind": "load_meta", doctype: string, } | { "kind": "write", verb: WriteVerb, } | { "kind": "list_page", reset: boolean, } | { "kind": "bulk_delete", names: Array<string>, } | { "kind": "neighbours" } | { "kind": "engagement" } | { "kind": "method", name: string, };

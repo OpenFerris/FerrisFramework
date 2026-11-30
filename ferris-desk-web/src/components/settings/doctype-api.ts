@@ -17,6 +17,7 @@
 import { pathSegment } from "@/app/routing";
 import { t } from "@/app/text";
 
+import { readModuleCatalogue } from "@/lib/module-catalogue";
 import {
   doctypePayload,
   parseDoctypeDraft,
@@ -68,14 +69,7 @@ export async function fetchModuleCatalogue(): Promise<Outcome<string[]>> {
   if (!result.ok) {
     return result;
   }
-  const body = isRecord(result.value) ? result.value : {};
-  const entries = Array.isArray(body.modules) ? body.modules : [];
-  const modules = entries
-    .filter((entry): entry is string => typeof entry === "string")
-    .map((entry) => entry.trim())
-    .filter((entry) => entry !== "");
-  modules.sort((left, right) => left.localeCompare(right));
-  return { ok: true, value: modules };
+  return { ok: true, value: readModuleCatalogue(result.value) };
 }
 
 export interface DocTypeDeletion {

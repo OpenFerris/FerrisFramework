@@ -30,6 +30,14 @@ pub struct Plugin {
     /// mount routes without calling back into the guest. `None` until
     /// `describe()` has run.
     pub(super) network: parking_lot::RwLock<Option<crate::descriptor::NetworkSpec>>,
+    /// The thread currently executing a guest export on this instance, if any.
+    ///
+    /// A host-side provider (`virtual-call`) is called from inside an engine
+    /// operation that a guest may itself have started through a `data` import.
+    /// Re-entering the same instance on the same thread would deadlock on
+    /// [`Plugin::store`]; this marker turns that into a typed error while
+    /// leaving calls from *other* threads to serialize normally.
+    pub(super) owner: parking_lot::Mutex<Option<std::thread::ThreadId>>,
 }
 
 impl std::fmt::Debug for Plugin {
@@ -134,6 +142,7 @@ impl Plugin {
             instance,
             store: Mutex::new(store),
             network: parking_lot::RwLock::new(None),
+            owner: parking_lot::Mutex::new(None),
         })
     }
 

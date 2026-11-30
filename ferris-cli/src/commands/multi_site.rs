@@ -17,8 +17,18 @@
 //! browsers do anyway) and that TLS must terminate in front of this process,
 //! where the `Host` is visible.
 //!
+//! A request may name its site with `X-Frappe-Site-Name`; otherwise the
+//! `Host` decides. The header is honoured only for an enabled site (the route
+//! table is built from enabled sites), so an unknown name is a clear
+//! `421 Misdirected Request`, never a fall-through to another site.
+//!
 //! Unknown hosts get `421 Misdirected Request`, the same answer a single-site
 //! process gives, so the failure mode does not change with the flag.
+//!
+//! TLS must terminate before this process: the header and `Host` are only
+//! visible in cleartext. A proxy that accepts `X-Frappe-Site-Name` from the
+//! public internet should strip it from untrusted clients, because the header
+//! selects among the sites this deployment already serves.
 
 use std::collections::HashMap;
 use std::net::TcpListener as StdTcpListener;
@@ -79,7 +89,13 @@ pub fn run(args: ServeArgs, config: &CliConfig) -> Result<()> {
         } else {
             site.host_name.clone()
         };
-        for key in [host.to_ascii_lowercase(), site.name.to_ascii_lowercase()] {
+        let mut keys = vec![normalize_host(&host), site.name.to_ascii_lowercase()];
+        keys.sort();
+        keys.dedup();
+        for key in keys {
+            if key.is_empty() {
+                continue;
+            }
             if let Some(previous) = routes.insert(key.clone(), port) {
                 anyhow::bail!(
                     "`{key}` is served by two sites (ports {previous} and {port}); \
@@ -270,16 +286,14 @@ async fn forward(mut client: TcpStream, routes: Arc<HashMap<String, u16>>) -> Re
         )
         .await;
     }
-    let Some(host) = host_header(&head) else {
+    // `X-Frappe-Site-Name` wins over `Host` when present: a reverse proxy may
+    // forward several hostnames to the same address and name the site
+    // explicitly. Only a site in the enabled route table is accepted.
+    let Some((key, message)) = route_key(&head) else {
         return reject(&mut client, "400 Bad Request", "missing Host header").await;
     };
-    let Some(port) = routes.get(&normalize_host(&host)) else {
-        return reject(
-            &mut client,
-            "421 Misdirected Request",
-            "no site is configured for this Host",
-        )
-        .await;
+    let Some(port) = routes.get(&key) else {
+        return reject(&mut client, "421 Misdirected Request", message).await;
     };
 
     let mut upstream = TcpStream::connect(("127.0.0.1", *port))
@@ -311,15 +325,41 @@ async fn read_head(client: &mut TcpStream) -> Result<Option<Vec<u8>>> {
     }
 }
 
+/// The route key and the message to show when it has no site.
+///
+/// `X-Frappe-Site-Name` takes precedence; a blank header is treated as absent
+/// so a proxy that always sets an empty header still routes by `Host`.
+fn route_key(head: &[u8]) -> Option<(String, &'static str)> {
+    if let Some(name) = site_header(head).filter(|name| !name.trim().is_empty()) {
+        return Some((
+            normalize_host(&name),
+            "no enabled site is configured for this X-Frappe-Site-Name",
+        ));
+    }
+    let host = host_header(head)?;
+    Some((normalize_host(&host), "no site is configured for this Host"))
+}
+
 /// The `Host` value of a raw request head.
 fn host_header(head: &[u8]) -> Option<String> {
+    request_header(head, "host")
+}
+
+/// The `X-Frappe-Site-Name` value of a raw request head, if any.
+fn site_header(head: &[u8]) -> Option<String> {
+    request_header(head, "x-frappe-site-name")
+}
+
+/// One header from a raw request head, case-insensitive, ignoring the request
+/// line and stopping at the blank line.
+fn request_header(head: &[u8], wanted: &str) -> Option<String> {
     let text = String::from_utf8_lossy(head);
     for line in text.split("\r\n").skip(1) {
         if line.is_empty() {
             break;
         }
         if let Some((name, value)) = line.split_once(':')
-            && name.eq_ignore_ascii_case("host")
+            && name.eq_ignore_ascii_case(wanted)
         {
             let value = value.trim();
             if !value.is_empty() {
@@ -353,7 +393,9 @@ async fn reject(client: &mut TcpStream, status: &str, message: &str) -> Result<(
 
 #[cfg(test)]
 mod tests {
-    use super::{host_header, normalize_host};
+    use std::collections::HashMap;
+
+    use super::{host_header, normalize_host, route_key, site_header};
 
     #[test]
     fn host_header_is_case_insensitive_and_ignores_the_request_line() {
@@ -364,6 +406,42 @@ mod tests {
     #[test]
     fn a_missing_host_is_none() {
         assert_eq!(host_header(b"GET / HTTP/1.0\r\n\r\n"), None);
+    }
+
+    #[test]
+    fn x_frappe_site_name_is_read_case_insensitively() {
+        let head = b"GET / HTTP/1.1\r\nHost: proxy.local\r\n\
+                     X-Frappe-Site-Name: ERP.Example.com\r\n\r\n";
+        assert_eq!(site_header(head).as_deref(), Some("ERP.Example.com"));
+        assert_eq!(
+            site_header(b"GET / HTTP/1.1\r\nx-frappe-site-name: acme\r\n\r\n").as_deref(),
+            Some("acme")
+        );
+        assert_eq!(site_header(b"GET / HTTP/1.1\r\nHost: acme\r\n\r\n"), None);
+    }
+
+    /// The header chooses the enabled site even when the proxy forwards a
+    /// different `Host`; an unknown name is not routed anywhere.
+    #[test]
+    fn the_site_header_overrides_host_but_only_for_a_routed_site() {
+        let routes: HashMap<String, u16> =
+            HashMap::from([("erp.example.com".to_string(), 9001_u16)]);
+        let head = b"GET / HTTP/1.1\r\nHost: proxy.internal\r\n\
+                     X-Frappe-Site-Name: ERP.example.com\r\n\r\n";
+        let (key, _) = route_key(head).expect("the request names a site");
+        assert_eq!(routes.get(&key), Some(&9001));
+
+        let disabled = b"GET / HTTP/1.1\r\nHost: proxy.internal\r\n\
+                         X-Frappe-Site-Name: disabled.example.com\r\n\r\n";
+        let (key, message) = route_key(disabled).expect("the request names a site");
+        assert!(routes.get(&key).is_none());
+        assert!(message.contains("X-Frappe-Site-Name"), "{message}");
+
+        // A blank header falls back to Host.
+        let blank = b"GET / HTTP/1.1\r\nHost: erp.example.com\r\n\
+                      X-Frappe-Site-Name:   \r\n\r\n";
+        let (key, _) = route_key(blank).expect("Host still names a site");
+        assert_eq!(routes.get(&key), Some(&9001));
     }
 
     #[test]

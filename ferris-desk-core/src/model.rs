@@ -149,6 +149,17 @@ pub struct FieldState {
     /// Expression that decides a section's collapsed state.
     #[serde(default)]
     pub collapsible_depends_on: Option<String>,
+    /// The section is declared collapsible; an expression alone does not make
+    /// it so (see `crate::rules::is_collapsed`).
+    #[serde(default)]
+    pub collapsible: bool,
+    /// Frappe's `no_copy`: the field is omitted from a duplicated document.
+    #[serde(default)]
+    pub no_copy: bool,
+    /// Frappe's `set_only_once`: the server refuses a change after creation.
+    /// The Desk only uses it to explain the lock; the engine is the authority.
+    #[serde(default)]
+    pub set_only_once: bool,
     #[serde(default)]
     pub value: FieldValue,
     /// The message key currently attached to this field, if any.

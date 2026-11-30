@@ -34,6 +34,27 @@ pub fn eval_rule(expression: &str, fields_json: &str) -> bool {
     rules::evaluate_fields(expression, &fields)
 }
 
+/// Evaluate one metadata expression and report a parse failure distinctly.
+///
+/// [`eval_rule`] applies the Desk's fail-open policy (a malformed expression is
+/// `true`), which is right for visibility and required-ness. A guided tour's
+/// `next_condition` has the opposite need: when the expression cannot be
+/// understood the tour must not advance, and the UI should say why. `None`
+/// means "the parser rejected this expression"; `Some(value)` is the evaluated
+/// result. `new Function`/`eval` are never used: this is the same pure grammar
+/// the server validates with.
+#[wasm_bindgen::prelude::wasm_bindgen]
+#[must_use]
+pub fn eval_rule_strict(expression: &str, fields_json: &str) -> Option<bool> {
+    let fields: Vec<FieldState> = serde_json::from_str(fields_json).unwrap_or_default();
+    ferris_desk_core::rules::evaluate_strict(expression, &|name| {
+        fields
+            .iter()
+            .find(|candidate| candidate.fieldname == name)
+            .map(FieldState::rule_value)
+    })
+}
+
 /// The crate's version, so the shell can assert the artifact it loaded matches
 /// the app it runs.
 #[wasm_bindgen::prelude::wasm_bindgen]

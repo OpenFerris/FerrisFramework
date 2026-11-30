@@ -9,6 +9,8 @@
 
 import type { Level } from "@bindings/Level";
 import type { MessageKey } from "@bindings/MessageKey";
+import type { WriteVerb } from "@bindings/WriteVerb";
+import type { JsonValue } from "@bindings/serde_json/JsonValue";
 
 import type { Envelope, FormEnvelope, ListEnvelope } from "../../types/bridge";
 
@@ -24,8 +26,20 @@ export interface DeskHooks {
   isNew?: () => boolean;
 }
 
+/** The answer to one write the form started, after the reducer folded it in. */
+export interface FormWriteResult {
+  verb: WriteVerb;
+  ok: boolean;
+  /** The stored document the server answered, or `null` on failure. */
+  doc: JsonValue | null;
+  /** The server error, when `ok` is false. */
+  message?: string;
+}
+
 export interface FormHooks extends DeskHooks {
   onEnvelope: (envelope: FormEnvelope) => void;
+  /** Observe every write answer (the Client Script `after_save` hook). */
+  onWrite?: (result: FormWriteResult) => void | Promise<void>;
 }
 
 export interface ListHooks extends DeskHooks {

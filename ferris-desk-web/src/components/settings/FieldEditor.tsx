@@ -142,7 +142,7 @@ export function FieldEditor(props: FieldEditorProps) {
           label={tOr("views.doctype_builder.field_options", "Options")}
           hint={tOr(
             "views.doctype_builder.field_options_hint",
-            "Comma-separated values for Select; a DocType name for Link or Table.",
+            "Comma-separated values for Select; a DocType name for Link or Table; the source field for Image.",
           )}
         >
           <Input

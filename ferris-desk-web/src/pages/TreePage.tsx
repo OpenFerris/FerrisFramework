@@ -15,6 +15,14 @@
  * ancestor would look like a failed search.
  *
  * The hierarchy itself (cycles, unknown parents, pruning) is in `@/lib/tree`.
+ *
+ * Writing is the document API, not a tree API: a move sends `PATCH
+ * /api/resource/{doctype}/{name}` with the parent field alone, and a delete
+ * sends `DELETE /api/resource/{doctype}/{name}`. Both are offered only when the
+ * metadata grants `write`/`delete`, and neither touches the local hierarchy
+ * before the server accepted it. A delete does not cascade: the children keep
+ * the dangling link and `buildTree` promotes them to roots, so the branch is
+ * never hidden.
  */
 
 import { on } from "@/lib/solid-compat";
@@ -22,6 +30,7 @@ import { on } from "@/lib/solid-compat";
 import { useParams } from "@solidjs/router";
 import { createTrackedEffect, createMemo, createSignal, onCleanup, Show } from "solid-js";
 
+import { TreeDeleteDialog, TreeMoveDialog } from "@/components/collections/tree/TreeDialogs";
 import { TreeRows } from "@/components/collections/tree/TreeRows";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -37,14 +46,10 @@ import { Input } from "@/components/ui/input";
 import { Notice, PageHeader, PageLoading } from "@/components/ui/page";
 import { t, tOr } from "@/app/text";
 import { Icon } from "@/app/icons";
+import { useSession } from "@/app/session";
 import { useCollectionActions } from "@/lib/collection-actions";
-import {
-  apiGet,
-  apiRequest,
-  errorText,
-  readPersisted,
-  writePersisted,
-} from "@/lib/effects";
+import { apiRequest, errorText, pushToast, readPersisted, writePersisted } from "@/lib/effects";
+import { canDelete, canWrite, readListMeta } from "@/lib/list-meta";
 import {
   buildTree,
   countNodes,
@@ -52,75 +57,31 @@ import {
   effectiveExpansion,
   filterTree,
   flattenTree,
+  nodeLabel,
   parseTreeState,
   readTreeConfig,
+  reparentBody,
+  reparentOptions,
+  reparentRefusal,
   serializeTreeState,
   staleTreeFields,
+  withParent,
+  withoutRow,
   type TreeConfig,
   type TreeNode,
 } from "@/lib/tree";
+import {
+  TREE_MAX_PAGES,
+  TREE_PAGE,
+  fetchTreeMeta,
+  fetchTreePage,
+  treeStorageKey,
+} from "@/lib/tree-data";
 import type { JsonValue } from "@/types/bridge";
-
-/** Rows fetched per request while walking the doctype. */
-const PAGE = 500;
-/** Stop after this many pages: a tree over more rows is a report. */
-const MAX_PAGES = 5;
-
-interface ListBody {
-  data: JsonValue[];
-  total: number;
-}
-
-function isListBody(body: unknown): body is ListBody {
-  if (body === null || typeof body !== "object") {
-    return false;
-  }
-  const candidate = body as { data?: unknown; total?: unknown };
-  return Array.isArray(candidate.data) && typeof candidate.total === "number";
-}
-
-async function fetchMeta(doctype: string): Promise<unknown> {
-  const outcome = await apiGet(`/api/doctype/meta/${encodeURIComponent(doctype)}`);
-  if (!outcome.ok) {
-    throw new Error(outcome.message);
-  }
-  if (outcome.status < 200 || outcome.status >= 300) {
-    throw new Error(errorText(outcome, t("views.common.metadata_failed", [["doctype", doctype]])));
-  }
-  return outcome.body;
-}
-
-async function fetchPage(doctype: string, start: number): Promise<ListBody> {
-  const outcome = await apiRequest({
-    method: "POST",
-    path: `/api/resource/${encodeURIComponent(doctype)}/list`,
-    body: {
-      limit_start: start,
-      limit_page_length: PAGE,
-      order_by: "creation asc",
-      filters: null,
-      fields: null,
-      search: null,
-    },
-  });
-  if (!outcome.ok) {
-    throw new Error(outcome.message);
-  }
-  if (outcome.status < 200 || outcome.status >= 300) {
-    throw new Error(errorText(outcome, t("views.tree.load_failed")));
-  }
-  if (!isListBody(outcome.body)) {
-    throw new Error(t("views.common.invalid_list_body"));
-  }
-  return outcome.body;
-}
-
-function treeKey(module: string, doctype: string): string {
-  return `ferris.tree.${module}.${doctype}`;
-}
 
 export default function TreePage() {
   const params = useParams();
+  const session = useSession();
 
   const doctype = () => params.doctype ?? "";
   const routeModule = () => params.module ?? "";
@@ -128,12 +89,17 @@ export default function TreePage() {
   const [config, setConfig] = createSignal<TreeConfig | null>(null);
   /** The raw `DynMeta` payload: the collection bar reads it, see below. */
   const [metaRaw, setMetaRaw] = createSignal<unknown>(null);
-  const [roots, setRoots] = createSignal<TreeNode[]>([]);
+  /** The rows as the server sent them; a write updates this copy. */
+  const [documents, setDocuments] = createSignal<JsonValue[]>([]);
   const [total, setTotal] = createSignal(0);
   const [loading, setLoading] = createSignal(true);
   const [failure, setFailure] = createSignal<string | null>(null);
   const [search, setSearch] = createSignal("");
   const [expandedNames, setExpandedNames] = createSignal<string[]>([]);
+  /** The document a `PATCH`/`DELETE` is in flight for. */
+  const [saving, setSaving] = createSignal<string | null>(null);
+  const [moving, setMoving] = createSignal<TreeNode | null>(null);
+  const [deleting, setDeleting] = createSignal<TreeNode | null>(null);
 
   let disposed = false;
   let loadToken = 0;
@@ -145,7 +111,7 @@ export default function TreePage() {
     }
     return routeModule() !== "" ? routeModule() : doctype();
   };
-  const storeKey = () => treeKey(moduleName(), doctype());
+  const storeKey = () => treeStorageKey(moduleName(), doctype());
 
   // Persist the expansion, including the "default already applied" flag: a
   // user who collapsed every branch must not see them reopen on reload.
@@ -171,13 +137,13 @@ export default function TreePage() {
     setFailure(null);
     setConfig(null);
     setMetaRaw(null);
-    setRoots([]);
     setTotal(0);
     setSearch("");
     setExpandedNames([]);
+    setDocuments([]);
 
     try {
-      const meta = await fetchMeta(type);
+      const meta = await fetchTreeMeta(type);
       if (stale()) {
         return;
       }
@@ -186,24 +152,24 @@ export default function TreePage() {
       setConfig(read);
 
       let all: JsonValue[] = [];
-      let documents = 0;
-      for (let page = 0; page < MAX_PAGES; page += 1) {
-        const body = await fetchPage(type, page * PAGE);
+      let totalRows = 0;
+      for (let page = 0; page < TREE_MAX_PAGES; page += 1) {
+        const body = await fetchTreePage(type, page * TREE_PAGE);
         if (stale()) {
           return;
         }
-        documents = body.total;
+        totalRows = body.total;
         all = all.concat(body.data);
-        if (body.data.length === 0 || all.length >= documents) {
+        if (body.data.length === 0 || all.length >= totalRows) {
           break;
         }
       }
-      setTotal(documents);
+      setTotal(totalRows);
+      setDocuments(all);
 
       const built = read.parentField === null ? [] : buildTree(all, read.parentField);
-      setRoots(built);
 
-      const key = treeKey(read.module !== "" ? read.module : routeModule(), type);
+      const key = treeStorageKey(read.module !== "" ? read.module : routeModule(), type);
       const stored = parseTreeState(readPersisted(key));
       if (!stored.initialized && built.length > 0) {
         const seeded = defaultExpanded(built, read.levels);
@@ -245,6 +211,20 @@ export default function TreePage() {
 
   const title = () => config()?.title ?? "";
   const searching = () => search().trim() !== "";
+
+  // The hierarchy is rebuilt from the rows on every write: the same data the
+  // server answered with, so a move or a delete shows its result without a
+  // second request.
+  const roots = createMemo(() => {
+    const current = config();
+    return current === null || current.parentField === null
+      ? []
+      : buildTree(documents(), current.parentField);
+  });
+
+  const mayWrite = () => canWrite(readListMeta(metaRaw()), session.user()?.roles ?? []);
+  const mayDelete = () => canDelete(readListMeta(metaRaw()), session.user()?.roles ?? []);
+
   const visible = createMemo(() => {
     const current = config();
     if (current === null) {
@@ -268,6 +248,128 @@ export default function TreePage() {
     persist([...next]);
   };
 
+  const writeFailed = (key: string, fallback: string, values: Array<[string, string]>) => {
+    const message = tOr(key, fallback, values);
+    setFailure(message);
+    pushToast("error", message);
+  };
+
+  /**
+   * Reparent the document the dialog was opened for.
+   *
+   * Only the parent field is sent (`PATCH`, the partial write), and the local
+   * hierarchy changes **after** the server accepted it: a refused move must
+   * leave the tree exactly where it was, not paint a branch twice.
+   */
+  const confirmMove = async (target: string) => {
+    const node = moving();
+    const current = config();
+    if (node === null || current === null || current.parentField === null) {
+      return;
+    }
+    const currentParent = current.parentField;
+    if (target === node.parent) {
+      // Nothing to write: the picker kept the parent the document already has.
+      setMoving(null);
+      return;
+    }
+    if (reparentRefusal(roots(), node.name, target) !== null) {
+      writeFailed(
+        "views.tree.move_blocked",
+        "A document cannot be moved inside itself or one of its descendants.",
+        [],
+      );
+      return;
+    }
+
+    setFailure(null);
+    setSaving(node.name);
+    const outcome = await apiRequest({
+      method: "PATCH",
+      path: `/api/resource/${encodeURIComponent(doctype())}/${encodeURIComponent(node.name)}`,
+      body: reparentBody(currentParent, target),
+    });
+    if (disposed) {
+      return;
+    }
+    setSaving(null);
+
+    if (!outcome.ok || outcome.status < 200 || outcome.status >= 300) {
+      writeFailed(
+        "views.tree.move_failed",
+        "Could not move “{name}”: {message}",
+        [
+          ["name", node.name],
+          ["message", errorText(outcome, tOr("views.common.write_refused", "the update was refused"))],
+        ],
+      );
+      return;
+    }
+
+    setDocuments((list) => withParent(list, node.name, currentParent, target));
+    setMoving(null);
+    // The moved node must be visible in its new branch.
+    if (target !== "") {
+      const next = new Set(expandedNames());
+      next.add(target);
+      persist([...next]);
+    }
+    pushToast(
+      "success",
+      target === ""
+        ? tOr("views.tree.move_done_root", "“{name}” moved to the top level.", [
+            ["name", node.name],
+          ])
+        : tOr("views.tree.move_done", "“{name}” moved under “{parent}”.", [
+            ["name", node.name],
+            ["parent", target],
+          ]),
+    );
+  };
+
+  /**
+   * Delete the document the confirmation names.
+   *
+   * The row leaves the local copy only after `DELETE` answered 2xx; its
+   * children keep the dangling link and `buildTree` promotes them to roots.
+   */
+  const confirmDelete = async () => {
+    const node = deleting();
+    if (node === null) {
+      return;
+    }
+
+    setFailure(null);
+    setSaving(node.name);
+    const outcome = await apiRequest({
+      method: "DELETE",
+      path: `/api/resource/${encodeURIComponent(doctype())}/${encodeURIComponent(node.name)}`,
+      body: null,
+    });
+    if (disposed) {
+      return;
+    }
+    setSaving(null);
+
+    if (!outcome.ok || outcome.status < 200 || outcome.status >= 300) {
+      writeFailed(
+        "views.tree.delete_failed",
+        "Could not delete “{name}”: {message}",
+        [
+          ["name", node.name],
+          ["message", errorText(outcome, tOr("views.common.write_refused", "the delete was refused"))],
+        ],
+      );
+      return;
+    }
+
+    setDocuments((list) => withoutRow(list, node.name));
+    setTotal((count) => Math.max(0, count - 1));
+    setDeleting(null);
+    persist(expandedNames().filter((name) => name !== node.name));
+    pushToast("success", tOr("views.tree.delete_done", "“{name}” deleted.", [["name", node.name]]));
+  };
+
   const staleSettings = createMemo(() => {
     const current = config();
     if (current === null) {
@@ -289,6 +391,19 @@ export default function TreePage() {
 
   const settingsHref = () =>
     `/desk/${encodeURIComponent(moduleName())}/${encodeURIComponent(doctype())}/layout`;
+
+  const nodeText = (node: TreeNode | null): string => {
+    const current = config();
+    return node === null || current === null ? "" : nodeLabel(node, current.labelField);
+  };
+  const moveOptions = createMemo(() => {
+    const node = moving();
+    const current = config();
+    if (node === null || current === null) {
+      return [];
+    }
+    return reparentOptions(roots(), current.labelField, node.name);
+  });
 
   return (
     <section
@@ -408,7 +523,7 @@ export default function TreePage() {
               {tOr("views.tree.matches", "{count} matches", [["count", String(matches())]])}
             </Badge>
           </Show>
-          <Show when={total() > PAGE * MAX_PAGES}>
+          <Show when={total() > TREE_PAGE * TREE_MAX_PAGES}>
             <Badge variant="warning" size="sm">
               {tOr("views.tree.truncated", "Tree truncated: use the DocType filters to narrow it")}
             </Badge>
@@ -441,11 +556,35 @@ export default function TreePage() {
               doctype={doctype()}
               labelField={config()?.labelField ?? "name"}
               parentField={config()?.parentField ?? null}
+              canWrite={mayWrite()}
+              canDelete={mayDelete()}
+              busy={saving()}
               onToggle={toggle}
+              onMove={(node) => setMoving(node)}
+              onDelete={(node) => setDeleting(node)}
             />
           </Show>
         </div>
       </Show>
+
+      <TreeMoveDialog
+        open={moving() !== null}
+        node={moving()}
+        label={nodeText(moving())}
+        options={moveOptions()}
+        busy={saving() !== null}
+        onClose={() => setMoving(null)}
+        onConfirm={(target) => void confirmMove(target)}
+      />
+
+      <TreeDeleteDialog
+        open={deleting() !== null}
+        label={nodeText(deleting())}
+        children={deleting()?.children.length ?? 0}
+        busy={saving() !== null}
+        onClose={() => setDeleting(null)}
+        onConfirm={() => void confirmDelete()}
+      />
     </section>
   );
 }

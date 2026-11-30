@@ -1,15 +1,16 @@
-
 /**
- * Settings -> Permissions: the role matrix.
+ * Settings -> Permissions: the role matrix, one permission level at a time.
  *
- * Pick a DocType, read its live `DocPerm` rows and its role list, edit the 13
- * document rights plus "owner only", then save. The grid keeps `saved` and
- * `draft` snapshots (in `permissions-model.ts`), so "dirty" and "delete instead
- * of upsert" are decided without a second round trip.
+ * Pick a DocType, read its live `DocPerm` rows and its role list, choose a
+ * permission level (0–9), edit the 13 document rights plus "owner only", then
+ * save. The grid keeps `saved` and `draft` snapshots (in
+ * `permissions-model.ts`), so "dirty" and "delete instead of upsert" are
+ * decided without a second round trip.
  *
- * Only permission level 0 is editable. Rows at other levels are counted and
- * disclosed, never silently rewritten: `DELETE` removes every level for a role,
- * so a role with hidden rules is emptied with an upsert instead.
+ * `(doctype, role, permlevel)` is the server's natural key, so one role can
+ * hold one row per level. The card edits the selected level; the "Stored rules"
+ * list shows every level that exists and removes exactly the chosen row through
+ * `DELETE …?permlevel=N`. Saving never touches a level the user did not edit.
  */
 
 import { createMemo, createSignal, For, Show } from "solid-js";
@@ -17,7 +18,7 @@ import { createMemo, createSignal, For, Show } from "solid-js";
 import { tOr } from "@/app/text";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
-import { Checkbox, Input } from "@/components/ui/input";
+import { Checkbox, Input, Select } from "@/components/ui/input";
 
 import {
   deleteRolePermission,
@@ -26,6 +27,7 @@ import {
   type Outcome,
 } from "./api";
 import {
+  PERMLEVELS,
   PERMISSION_RIGHTS,
   RIGHT_LABELS,
   assembleDocPermState,
@@ -33,10 +35,16 @@ import {
   draftRow,
   getRight,
   isDocPermDirty,
+  isRowRemoved,
+  removeDocPermRow,
   restoreDocPermDraft,
+  restoreDocPermRow,
   rowHasRights,
+  savedRowsAtLevel,
   setDocPermRow,
   setRight,
+  storedPermlevels,
+  type DocPermRow,
   type DocPermState,
   type PermissionRight,
 } from "./permissions-model";
@@ -51,6 +59,7 @@ import {
 export function RolePermissionsCard(props: { catalogue: string[] }) {
   const [query, setQuery] = createSignal("");
   const [doctype, setDoctype] = createSignal("");
+  const [level, setLevel] = createSignal(0);
   const [state, setState] = createSignal<DocPermState | null>(null);
   const [loading, setLoading] = createSignal(false);
   const [saving, setSaving] = createSignal(false);
@@ -74,6 +83,11 @@ export function RolePermissionsCard(props: { catalogue: string[] }) {
   const dirty = createMemo(() => {
     const current = state();
     return current !== null && isDocPermDirty(current);
+  });
+
+  const levelsWithRows = createMemo(() => {
+    const current = state();
+    return current === null ? [] : storedPermlevels(current);
   });
 
   const load = async (): Promise<void> => {
@@ -106,7 +120,6 @@ export function RolePermissionsCard(props: { catalogue: string[] }) {
       return;
     }
     const changes = docPermChanges(current);
-    const hiddenRoles = current.fieldLevelRoles;
     const target = current.doctype;
     const savedMessage = tOr(
       "views.docperm.saved",
@@ -119,16 +132,14 @@ export function RolePermissionsCard(props: { catalogue: string[] }) {
     let failure: string | null = null;
     for (const change of changes) {
       let result: Outcome<null>;
-      if (rowHasRights(change.row)) {
-        result = await upsertRolePermission(change.row);
-      } else if (!change.hadSavedRow) {
-        continue;
-      } else if (hiddenRoles.includes(change.role)) {
-        // DELETE drops every level for the role. Keep the hidden field-level
-        // rules and empty the visible level-0 row instead.
+      if (change.delete) {
+        // One level only: the role's other rows must survive, and a plain
+        // DELETE without `permlevel` would drop all of them.
+        result = await deleteRolePermission(target, change.role, change.permlevel);
+      } else if (rowHasRights(change.row)) {
         result = await upsertRolePermission(change.row);
       } else {
-        result = await deleteRolePermission(target, change.role);
+        continue;
       }
       if (!result.ok) {
         failure = result.message;
@@ -158,7 +169,9 @@ export function RolePermissionsCard(props: { catalogue: string[] }) {
 
   const toggleRight = (role: string, right: PermissionRight, value: boolean): void => {
     setState((current) =>
-      current === null ? current : setDocPermRow(current, role, (row) => setRight(row, right, value)),
+      current === null
+        ? current
+        : setDocPermRow(current, role, level(), (row) => setRight(row, right, value)),
     );
   };
 
@@ -166,7 +179,20 @@ export function RolePermissionsCard(props: { catalogue: string[] }) {
     setState((current) =>
       current === null
         ? current
-        : setDocPermRow(current, role, (row) => ({ ...row, if_owner: value })),
+        : setDocPermRow(current, role, level(), (row) => ({ ...row, if_owner: value })),
+    );
+  };
+
+  const removeRow = (role: string, permlevel: number): void => {
+    setState((current) =>
+      current === null ? current : removeDocPermRow(current, role, permlevel),
+    );
+    setNotice(null);
+  };
+
+  const keepRow = (role: string, permlevel: number): void => {
+    setState((current) =>
+      current === null ? current : restoreDocPermRow(current, role, permlevel),
     );
   };
 
@@ -177,6 +203,25 @@ export function RolePermissionsCard(props: { catalogue: string[] }) {
   };
 
   const idle = createMemo(() => !loading() && state() === null && error() === null);
+
+  const levelLabel = (permlevel: number): string =>
+    permlevel === 0
+      ? tOr("views.docperm.level_zero", "Level 0 — document rules")
+      : tOr("views.docperm.level_n", "Level {level} — field rules", [
+          ["level", String(permlevel)],
+        ]);
+
+  const rightsSummary = (row: DocPermRow): string => {
+    const granted = PERMISSION_RIGHTS.filter((right) => getRight(row, right)).map((right) =>
+      tOr(RIGHT_LABELS[right].key, RIGHT_LABELS[right].fallback),
+    );
+    if (row.if_owner) {
+      granted.push(tOr("views.docperm.if_owner", "Owner only"));
+    }
+    return granted.length === 0
+      ? tOr("views.docperm.no_rights", "No rights")
+      : granted.join(", ");
+  };
 
   return (
     <SettingsPanel
@@ -214,6 +259,7 @@ export function RolePermissionsCard(props: { catalogue: string[] }) {
             disabled={loading() || saving()}
             onChange={(value) => {
               setDoctype(value);
+              setLevel(0);
               // The matrix belongs to the previous DocType; keeping it on
               // screen would let its checkboxes write rows for the wrong one.
               setState(null);
@@ -221,6 +267,35 @@ export function RolePermissionsCard(props: { catalogue: string[] }) {
               setNotice(null);
             }}
           />
+        </SettingsField>
+
+        <SettingsField
+          id="docperm-level"
+          class="w-full lg:w-56"
+          label={tOr("views.docperm.level_label", "Permission level")}
+          hint={tOr(
+            "views.docperm.level_hint",
+            "Field rules apply to fields whose own permlevel matches this number.",
+          )}
+        >
+          <Select
+            id="docperm-level"
+            class="h-8"
+            value={String(level())}
+            disabled={loading() || saving()}
+            onChange={(event) => setLevel(Number(event.currentTarget.value))}
+          >
+            <For each={PERMLEVELS}>
+              {(permlevel) => (
+                <option value={String(permlevel)}>
+                  {levelLabel(permlevel)}
+                  {levelsWithRows().includes(permlevel)
+                    ? tOr("views.docperm.level_stored", " (stored)")
+                    : ""}
+                </option>
+              )}
+            </For>
+          </Select>
         </SettingsField>
 
         <div class="flex w-full flex-wrap items-center gap-2 lg:w-auto">
@@ -301,13 +376,16 @@ export function RolePermissionsCard(props: { catalogue: string[] }) {
                 </Empty>
               }
             >
+              <p class="text-sm font-medium text-foreground" role="status">
+                {levelLabel(level())}
+              </p>
               <div
                 class="w-full overflow-x-auto"
                 role="region"
                 aria-label={tOr("views.docperm.table_aria", "Role permission matrix")}
                 tabindex={0}
               >
-                <table class="w-full min-w-[980px] border-collapse text-sm">
+                <table class="w-full min-w-[1040px] border-collapse text-sm">
                   <thead class="bg-muted/40">
                     <tr class="border-b border-border">
                       <th scope="col" class="px-3 py-2 text-left font-semibold text-foreground">
@@ -343,7 +421,12 @@ export function RolePermissionsCard(props: { catalogue: string[] }) {
                             scope="row"
                             class="px-3 py-2 text-left font-medium whitespace-nowrap text-foreground"
                           >
-                            {role}
+                            <span>{role}</span>
+                            <Show when={isRowRemoved(current(), role, level())}>
+                              <span class="ms-2 text-xs font-normal text-warning">
+                                {tOr("views.docperm.pending_removal", "Removal pending")}
+                              </span>
+                            </Show>
                           </th>
                           <For each={PERMISSION_RIGHTS}>
                             {(right) => {
@@ -352,11 +435,12 @@ export function RolePermissionsCard(props: { catalogue: string[] }) {
                                 RIGHT_LABELS[right].fallback,
                               );
                               const aria = tOr(
-                                "views.permissions.grant_aria",
-                                "Grant {permission} to {role}",
+                                "views.permissions.grant_aria_level",
+                                "Grant {permission} to {role} at level {level}",
                                 [
                                   ["permission", label],
                                   ["role", role],
+                                  ["level", String(level())],
                                 ],
                               );
                               return (
@@ -364,9 +448,13 @@ export function RolePermissionsCard(props: { catalogue: string[] }) {
                                   <Checkbox
                                     class="size-5 sm:size-4"
                                     aria-label={aria}
-                                    checked={getRight(draftRow(current(), role), right)}
+                                    checked={getRight(
+                                      draftRow(current(), role, level()),
+                                      right,
+                                    )}
                                     disabled={saving()}
-                                    onCheckedChange={(checked) => toggleRight(role, right, checked)
+                                    onCheckedChange={(checked) =>
+                                      toggleRight(role, right, checked)
                                     }
                                   />
                                 </td>
@@ -377,14 +465,15 @@ export function RolePermissionsCard(props: { catalogue: string[] }) {
                             <Checkbox
                               class="size-5 sm:size-4"
                               aria-label={tOr(
-                                "views.permissions.grant_aria",
-                                "Grant {permission} to {role}",
+                                "views.permissions.grant_aria_level",
+                                "Grant {permission} to {role} at level {level}",
                                 [
                                   ["permission", tOr("views.docperm.if_owner", "Owner only")],
                                   ["role", role],
+                                  ["level", String(level())],
                                 ],
                               )}
-                              checked={draftRow(current(), role).if_owner}
+                              checked={draftRow(current(), role, level()).if_owner}
                               disabled={saving()}
                               onCheckedChange={(checked) => toggleOwner(role, checked)}
                             />
@@ -400,17 +489,84 @@ export function RolePermissionsCard(props: { catalogue: string[] }) {
             <p class="text-xs text-muted-foreground">
               {tOr(
                 "views.docperm.permlevel_note",
-                "This matrix edits permission level 0. Field-level rules (permission level > 0) are stored but the engine reports them as untranslated today, so they are not shown here.",
+                "Each level is stored as its own row. Level 0 holds the document rights; a field whose permlevel is N is governed by level N. Saving only touches the rows you changed.",
               )}
-              <Show when={current().fieldLevelRows > 0}>
-                {" "}
-                {tOr(
-                  "views.docperm.permlevel_hidden",
-                  "{count} stored rule(s) at permission level > 0 are hidden.",
-                  [["count", String(current().fieldLevelRows)]],
-                )}
-              </Show>
             </p>
+
+            <section class="flex flex-col gap-2" aria-labelledby="docperm-stored-title">
+              <h3 id="docperm-stored-title" class="text-sm font-semibold text-foreground">
+                {tOr("views.docperm.stored_title", "Stored rules")}
+              </h3>
+              <Show
+                when={storedPermlevels(current()).length > 0}
+                fallback={
+                  <p class="text-sm text-muted-foreground">
+                    {tOr(
+                      "views.docperm.stored_empty",
+                      "No rules stored for this DocType yet.",
+                    )}
+                  </p>
+                }
+              >
+                <ul class="flex flex-col divide-y divide-border rounded-lg border border-border">
+                  <For each={storedPermlevels(current())}>
+                    {(permlevel) => (
+                      <li class="flex flex-col gap-2 p-3">
+                        <p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+                          {levelLabel(permlevel)}
+                        </p>
+                        <ul class="flex flex-col gap-2">
+                          <For each={savedRowsAtLevel(current(), permlevel)}>
+                            {(row) => (
+                              <li class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                                <div class="min-w-0">
+                                  <p class="truncate text-sm font-medium text-foreground">
+                                    {row.role}
+                                  </p>
+                                  <p class="text-xs break-words text-muted-foreground">
+                                    {rightsSummary(row)}
+                                  </p>
+                                </div>
+                                <Show
+                                  when={isRowRemoved(current(), row.role, row.permlevel)}
+                                  fallback={
+                                    <Button
+                                      variant="outline"
+                                      size="sm"
+                                      disabled={saving()}
+                                      onClick={() => removeRow(row.role, row.permlevel)}
+                                    >
+                                      {tOr("views.docperm.remove_level", "Remove level")}
+                                    </Button>
+                                  }
+                                >
+                                  <div class="flex items-center gap-2">
+                                    <span class="text-xs text-warning">
+                                      {tOr(
+                                        "views.docperm.pending_removal",
+                                        "Removal pending",
+                                      )}
+                                    </span>
+                                    <Button
+                                      variant="ghost"
+                                      size="sm"
+                                      disabled={saving()}
+                                      onClick={() => keepRow(row.role, row.permlevel)}
+                                    >
+                                      {tOr("views.docperm.keep_level", "Keep")}
+                                    </Button>
+                                  </div>
+                                </Show>
+                              </li>
+                            )}
+                          </For>
+                        </ul>
+                      </li>
+                    )}
+                  </For>
+                </ul>
+              </Show>
+            </section>
           </>
         )}
       </Show>

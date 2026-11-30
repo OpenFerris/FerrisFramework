@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 
-use crate::effect::{Effect, Intent, WriteVerb};
+use crate::effect::{Effect, Intent};
 use crate::meta::{DynMeta, list_columns, standard_filter_fields};
 use crate::wire::ApiRequest;
 
@@ -40,10 +40,9 @@ const EMPTY_ORDER: &str = "name asc";
 pub enum ListCommand {
     /// Bind metadata and (optionally) the persisted view, then load page one.
     ///
-    /// The restored `search` is deliberately dropped: the list has no global
-    /// search box, so a term restored from an older save would narrow the
-    /// result set with no control to clear it (the current Desk does the same
-    /// and the persistence effect then removes it from storage).
+    /// The restored `search` is kept: the list now owns a server-side search
+    /// box, so a term saved with the view is both applied and visible in the
+    /// control that can clear it.
     Initialise {
         /// Metadata as raw JSON: `DynMeta` belongs to Core and has no `TS`
         /// derive, so the binding declares it `unknown` and the generated
@@ -74,8 +73,13 @@ pub enum ListCommand {
     /// Restore every declared column. Persists the view; does not reload.
     ResetColumns,
     /// Change how many rows a page holds. Zero falls back to
-    /// [`LIST_PAGE_SIZE`].
+    /// [`LIST_PAGE_SIZE`]. Returning to the first page keeps the new size from
+    /// landing on an offset the previous size defined.
     SetPageSize(u64),
+    /// Jump to a zero-based page, clamped to the pages the last total covers.
+    /// Requests a reset at `page * page_size` and clears the selection, since
+    /// the checked names may not exist on the target page.
+    SetPage(u64),
     /// Append the next page at the current offset.
     NextPage,
     /// Re-read the current query from offset zero, keeping the loaded rows and
@@ -105,12 +109,13 @@ pub enum ListCommand {
     StartBulk,
     /// Close the bulk confirmation without deleting.
     CancelBulk,
-    /// Start the bulk delete. Returns one `DELETE` request per selected loaded
-    /// document, sorted; the adapter must execute them in order and report each
-    /// outcome with [`ListCommand::BulkProgressed`], then close the loop with
+    /// Start the bulk delete. Returns **one** request for the whole batch
+    /// (`POST /api/data/bulk-delete/{doctype}` with `{ names }`); the adapter
+    /// reports its per-document outcome with [`ListCommand::BulkProgressed`] /
     /// [`ListCommand::BulkFinished`] (or [`ListCommand::BulkFailed`] when there
-    /// was no runtime at all). With nothing loaded to delete the confirmation
-    /// simply closes.
+    /// was no runtime at all). The server authorizes each document and never
+    /// aborts the batch on the first failure. With nothing loaded to delete the
+    /// confirmation simply closes.
     ConfirmBulk,
     /// Report how many batch documents have been answered.
     BulkProgressed { done: usize },
@@ -164,6 +169,7 @@ pub fn reduce(state: &mut ListState, command: ListCommand) -> Vec<Effect> {
             state.query.only_liked = liked;
             // `only_liked` is not part of the persisted extras (the list
             // service resets it on every doctype change), so no persist here.
+            state.page = 0;
             begin_page(state, true, true)
         }
         ListCommand::ClearFiltering => {
@@ -193,7 +199,12 @@ pub fn reduce(state: &mut ListState, command: ListCommand) -> Vec<Effect> {
             } else {
                 page_size
             };
+            state.page = 0;
             state.sync_query();
+            begin_page(state, true, true)
+        }
+        ListCommand::SetPage(page) => {
+            state.page = page.min(state.page_count().saturating_sub(1));
             begin_page(state, true, true)
         }
         ListCommand::NextPage => next_page(state),
@@ -271,6 +282,7 @@ fn initialise(
     state.query = ListQuery::default();
     state.order = DEFAULT_ORDER.to_string();
     state.page_size = u64::from(LIST_PAGE_SIZE);
+    state.page = 0;
     state.rows.clear();
     state.total = 0;
     state.error = None;
@@ -286,6 +298,7 @@ fn initialise(
     // token current again.
     if let Some(saved) = saved {
         state.query.filters.clone_from(&saved.filters);
+        state.query.search.clone_from(&saved.search);
         saved.extra.apply_to(state);
         prune_quick_filters(state);
         state.saved = Some(saved);
@@ -359,6 +372,7 @@ fn normalise_order(order: &str) -> String {
 /// stay armed for a bulk action.
 fn reload_after_query_change(state: &mut ListState) -> Vec<Effect> {
     let mut effects = persist_effects(state);
+    state.page = 0;
     effects.extend(begin_page(state, true, true));
     effects
 }
@@ -375,7 +389,7 @@ fn begin_page(state: &mut ListState, reset: bool, clear_selection: bool) -> Vec<
     }
     state.generation = state.generation.saturating_add(1);
     if reset {
-        state.query.limit_start = 0;
+        state.query.limit_start = state.page.saturating_mul(state.page_size);
         state.loading = true;
         state.loading_more = false;
         state.end_reached = false;
@@ -499,15 +513,11 @@ fn confirm_bulk(state: &mut ListState) -> Vec<Effect> {
         ..BulkProgress::default()
     };
 
-    names
-        .iter()
-        .map(|name| Effect::Request {
-            request: ApiRequest::delete(resource_path(&state.doctype, name)),
-            intent: Intent::Write {
-                verb: WriteVerb::Delete,
-            },
-        })
-        .collect()
+    let body = serde_json::json!({ "names": names });
+    vec![Effect::Request {
+        request: ApiRequest::post(bulk_delete_path(&state.doctype), body),
+        intent: Intent::BulkDelete { names },
+    }]
 }
 
 fn bulk_finished(state: &mut ListState, failed: Vec<(String, String)>) -> Vec<Effect> {
@@ -529,9 +539,9 @@ fn bulk_finished(state: &mut ListState, failed: Vec<(String, String)>) -> Vec<Ef
     begin_page(state, true, false)
 }
 
-/// The path of one document, used by the bulk delete.
-fn resource_path(doctype: &str, name: &str) -> String {
-    format!("/api/resource/{}/{}", encode(doctype), encode(name))
+/// The endpoint the whole batch goes through.
+fn bulk_delete_path(doctype: &str) -> String {
+    format!("/api/data/bulk-delete/{}", encode(doctype))
 }
 
 /// Persist the current view and mirror it into [`ListState::saved`].

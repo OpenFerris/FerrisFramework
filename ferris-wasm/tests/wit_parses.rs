@@ -403,6 +403,10 @@ fn framework_wit_parses() {
             "config-set",
             "config-list",
             "config-delete",
+            "cache-get",
+            "cache-set",
+            "cache-delete",
+            "cache-clear",
             "schedule",
             "enqueue-job",
             "cancel-schedule",
@@ -1568,6 +1572,75 @@ fn features_report_the_compiled_set() {
         result_types(&ctx, func(platform, "features")),
         (Some("list<string>".to_string()), Some("error".to_string())),
         "platform::features returns `result<list<string>, error>`"
+    );
+}
+
+/// The cache is app-scoped text with a bounded TTL. The four functions are
+/// additive: an app that never calls them is unaffected, and the namespace is
+/// the app name the host already carries.
+#[test]
+fn cache_is_app_scoped_text_with_a_bounded_ttl() {
+    let mut ctx = Resolve::default();
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/wit/ferris.wit");
+    ctx.push_path(path)
+        .unwrap_or_else(|e| panic!("wit parse failed on {path}: {e}"));
+    let world = framework_world(&ctx);
+    let imports = items(&ctx, world);
+    let platform = iface(&ctx, &imports, "platform");
+
+    assert_eq!(
+        param_strs(&ctx, func(platform, "cache-get")),
+        vec![("key", "string".to_string())]
+    );
+    assert_eq!(
+        result_types(&ctx, func(platform, "cache-get")),
+        (
+            Some("option<string>".to_string()),
+            Some("error".to_string())
+        ),
+        "a missing or expired key is `none`, not an error"
+    );
+
+    assert_eq!(
+        param_strs(&ctx, func(platform, "cache-set")),
+        vec![
+            ("key", "string".to_string()),
+            ("value", "string".to_string()),
+            ("ttl-seconds", "option<u32>".to_string()),
+        ],
+        "the value is text and the TTL is optional"
+    );
+    assert_eq!(
+        result_types(&ctx, func(platform, "cache-set")),
+        (None, Some("error".to_string()))
+    );
+
+    assert_eq!(
+        param_strs(&ctx, func(platform, "cache-delete")),
+        vec![("key", "string".to_string())]
+    );
+    assert_eq!(
+        result_types(&ctx, func(platform, "cache-delete")),
+        (Some("bool".to_string()), Some("error".to_string())),
+        "delete reports whether the entry existed"
+    );
+
+    assert!(
+        func(platform, "cache-clear").params.is_empty(),
+        "clear drops the whole app namespace"
+    );
+    assert_eq!(
+        result_types(&ctx, func(platform, "cache-clear")),
+        (None, Some("error".to_string()))
+    );
+
+    // The cache is not a new capability: it follows the primordial services
+    // (it needs no declaration) without changing the closed `capability` enum.
+    let types = iface(&ctx, &imports, "types");
+    let capabilities = enum_cases(&ctx, types, "capability");
+    assert!(
+        !capabilities.contains(&"cache"),
+        "cache is ungated; adding a capability variant would break guests that match the enum"
     );
 }
 

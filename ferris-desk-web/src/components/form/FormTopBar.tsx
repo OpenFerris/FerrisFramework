@@ -62,6 +62,7 @@ export interface FormTopBarProps {
   onDelete: () => void;
   onRestore: () => void;
   onPrint: () => void;
+  onEmail: () => void;
   onExport: () => void;
   onCopyJson: () => void;
   onReload: () => void;
@@ -250,6 +251,11 @@ function menuGroups(
         label: t("components.form.sidebar.print"),
         disabled: view.is_new || view.name === "" || !props.canPrint,
         run: () => props.onPrint(),
+      },
+      {
+        label: t("components.form.menu.email"),
+        disabled: view.is_new || view.name === "",
+        run: () => props.onEmail(),
       },
       { label: t("components.form.menu.export_json"), run: () => props.onExport() },
       {

@@ -34,6 +34,10 @@ impl HostApi for RealHostApi {
         RealHostApi::docstore_create(self, doctype, data).await
     }
 
+    async fn docstore_create_no_events(&self, doctype: &str, data: &str) -> Result<DocRecord> {
+        RealHostApi::docstore_create_no_events(self, doctype, data).await
+    }
+
     async fn docstore_upsert(&self, doctype: &str, data: &str) -> Result<DocRecord> {
         RealHostApi::docstore_upsert(self, doctype, data).await
     }
@@ -46,8 +50,21 @@ impl HostApi for RealHostApi {
         RealHostApi::docstore_update(self, doctype, name, data).await
     }
 
+    async fn docstore_update_no_events(
+        &self,
+        doctype: &str,
+        name: &str,
+        data: &str,
+    ) -> Result<DocRecord> {
+        RealHostApi::docstore_update_no_events(self, doctype, name, data).await
+    }
+
     async fn docstore_delete(&self, doctype: &str, name: &str) -> Result<()> {
         RealHostApi::docstore_delete(self, doctype, name).await
+    }
+
+    async fn docstore_delete_no_events(&self, doctype: &str, name: &str) -> Result<()> {
+        RealHostApi::docstore_delete_no_events(self, doctype, name).await
     }
 
     async fn docstore_count(&self, doctype: &str, query: &ListDocsQuery) -> Result<u64> {
@@ -70,6 +87,14 @@ impl HostApi for RealHostApi {
         records: &[String],
     ) -> Result<Vec<DocRecord>> {
         RealHostApi::docstore_bulk_create(self, doctype, records).await
+    }
+
+    async fn docstore_bulk_create_no_events(
+        &self,
+        doctype: &str,
+        records: &[String],
+    ) -> Result<Vec<DocRecord>> {
+        RealHostApi::docstore_bulk_create_no_events(self, doctype, records).await
     }
 
     async fn docstore_apply(&self, ops: &[DocOp]) -> Result<Vec<DocRecord>> {
@@ -283,6 +308,30 @@ impl HostApi for RealHostApi {
 
     async fn config_delete(&self, plugin: &str, key: &str) -> Result<()> {
         RealHostApi::config_delete(self, plugin, key).await
+    }
+
+    // -- cache --------------------------------------------------------------
+
+    async fn cache_get(&self, app: &str, key: &str) -> Result<Option<String>> {
+        RealHostApi::cache_get(self, app, key).await
+    }
+
+    async fn cache_set(
+        &self,
+        app: &str,
+        key: &str,
+        value: &str,
+        ttl_seconds: Option<u32>,
+    ) -> Result<()> {
+        RealHostApi::cache_set(self, app, key, value, ttl_seconds).await
+    }
+
+    async fn cache_delete(&self, app: &str, key: &str) -> Result<bool> {
+        RealHostApi::cache_delete(self, app, key).await
+    }
+
+    async fn cache_clear(&self, app: &str) -> Result<()> {
+        RealHostApi::cache_clear(self, app).await
     }
 
     // -- schema -------------------------------------------------------------

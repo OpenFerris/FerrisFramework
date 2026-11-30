@@ -26,6 +26,7 @@ export const PERMISSION_RIGHTS = [
   "report",
   "import",
   "export",
+  "set_user_permissions",
 ] as const;
 
 export type PermissionRight = (typeof PERMISSION_RIGHTS)[number];
@@ -48,6 +49,10 @@ export const RIGHT_LABELS: Record<
   report: { key: "views.docperm.right.report", fallback: "Report" },
   import: { key: "views.docperm.right.import", fallback: "Import" },
   export: { key: "views.docperm.right.export", fallback: "Export" },
+  set_user_permissions: {
+    key: "views.docperm.right.set_user_permissions",
+    fallback: "Set User Permissions",
+  },
 };
 
 /**
@@ -71,16 +76,21 @@ export interface DocPermRow {
   report: boolean;
   import: boolean;
   export: boolean;
+  set_user_permissions: boolean;
   if_owner: boolean;
   apply_to_all_doctypes: boolean;
 }
 
-/** A blank level-0 row for one role. */
-export function blankDocPermRow(doctype: string, role: string): DocPermRow {
+/** A blank row for one role at `permlevel` (default: the ordinary level 0). */
+export function blankDocPermRow(
+  doctype: string,
+  role: string,
+  permlevel = 0,
+): DocPermRow {
   return {
     doctype,
     role,
-    permlevel: 0,
+    permlevel,
     read: false,
     write: false,
     create: false,
@@ -94,6 +104,7 @@ export function blankDocPermRow(doctype: string, role: string): DocPermRow {
     report: false,
     import: false,
     export: false,
+    set_user_permissions: false,
     if_owner: false,
     apply_to_all_doctypes: false,
   };
@@ -220,24 +231,35 @@ export function parsePermissionMatrix(value: unknown): PermissionMatrix {
 /* The editable matrix                                                         */
 /* -------------------------------------------------------------------------- */
 
+/** Every permission level the Desk's matrix can create or edit. */
+export const PERMLEVELS: readonly number[] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+
+/**
+ * A row's key. `(doctype, role, permlevel)` is the server's natural key;
+ * `doctype` is fixed for one loaded matrix, so the in-memory key is the pair.
+ * The level prefix makes the delimiter unambiguous no matter what a role is
+ * called: keys are only ever looked up whole, never split.
+ */
+export function docPermKey(role: string, permlevel: number): string {
+  return `${permlevel}:${role}`;
+}
+
 export interface DocPermState {
   doctype: string;
+  /** Roles the matrix endpoint named, plus any role that owns a stored row. */
   roles: string[];
+  /** Draft rows keyed by {@link docPermKey}; absent means "same as saved". */
   draft: Record<string, DocPermRow>;
+  /** Every stored row for the DocType, all levels included. */
   saved: Record<string, DocPermRow>;
-  /** Rows at `permlevel > 0`, which this screen does not edit. */
-  fieldLevelRows: number;
-  /**
-   * Roles that own at least one hidden row. `DELETE` removes every level for a
-   * role, so these roles must never take that path.
-   */
-  fieldLevelRoles: string[];
+  /** Keys the user explicitly removed; the save DELETEs just those levels. */
+  removed: string[];
 }
 
 /**
- * Combine the role list with the stored rows, exactly like
- * `MatrixState::assemble`: rows for a role the matrix endpoint did not list are
- * kept, and non-zero permission levels are counted but never edited.
+ * Combine the role list with the stored rows. Every level is kept: one role can
+ * hold one rule per level, and the screen switches between them. Rows for a
+ * role the matrix endpoint did not list are kept as well.
  */
 export function assembleDocPermState(
   doctype: string,
@@ -246,43 +268,65 @@ export function assembleDocPermState(
 ): DocPermState {
   const roles = new Set<string>(matrix.roles);
   const saved: Record<string, DocPermRow> = {};
-  let fieldLevelRows = 0;
-  const fieldLevelRoles = new Set<string>();
 
   for (const row of rows) {
     if (row.doctype !== "" && row.doctype !== doctype) {
       continue;
     }
-    if (row.permlevel === 0) {
-      roles.add(row.role);
-      saved[row.role] = row;
-    } else {
-      fieldLevelRows += 1;
-      fieldLevelRoles.add(row.role);
-    }
+    roles.add(row.role);
+    saved[docPermKey(row.role, row.permlevel)] = row;
   }
 
-  const ordered = [...roles].sort();
-  const draft: Record<string, DocPermRow> = {};
-  for (const role of ordered) {
-    draft[role] = saved[role] ?? blankDocPermRow(doctype, role);
-  }
   return {
     doctype,
-    roles: ordered,
-    draft,
+    roles: [...roles].sort(),
+    draft: {},
     saved,
-    fieldLevelRows,
-    fieldLevelRoles: [...fieldLevelRoles],
+    removed: [],
   };
 }
 
-export function draftRow(state: DocPermState, role: string): DocPermRow {
-  return state.draft[role] ?? blankDocPermRow(state.doctype, role);
+/** Every permission level that currently has at least one stored row. */
+export function storedPermlevels(state: DocPermState): number[] {
+  const levels = new Set<number>();
+  for (const row of Object.values(state.saved)) {
+    levels.add(row.permlevel);
+  }
+  return [...levels].sort((left, right) => left - right);
 }
 
-export function savedRow(state: DocPermState, role: string): DocPermRow {
-  return state.saved[role] ?? blankDocPermRow(state.doctype, role);
+/** The stored rows at one level, in role order. */
+export function savedRowsAtLevel(state: DocPermState, permlevel: number): DocPermRow[] {
+  return Object.values(state.saved)
+    .filter((row) => row.permlevel === permlevel)
+    .sort((left, right) => left.role.localeCompare(right.role));
+}
+
+/** Whether a stored row has been marked for removal but not saved yet. */
+export function isRowRemoved(
+  state: DocPermState,
+  role: string,
+  permlevel: number,
+): boolean {
+  return state.removed.includes(docPermKey(role, permlevel));
+}
+
+export function draftRow(
+  state: DocPermState,
+  role: string,
+  permlevel: number,
+): DocPermRow {
+  const key = docPermKey(role, permlevel);
+  return state.draft[key] ?? state.saved[key] ?? blankDocPermRow(state.doctype, role, permlevel);
+}
+
+export function savedRow(
+  state: DocPermState,
+  role: string,
+  permlevel: number,
+): DocPermRow {
+  const key = docPermKey(role, permlevel);
+  return state.saved[key] ?? blankDocPermRow(state.doctype, role, permlevel);
 }
 
 function sameRow(left: DocPermRow, right: DocPermRow): boolean {
@@ -293,43 +337,126 @@ function sameRow(left: DocPermRow, right: DocPermRow): boolean {
 }
 
 export function isDocPermDirty(state: DocPermState): boolean {
-  return state.roles.some((role) => !sameRow(draftRow(state, role), savedRow(state, role)));
+  if (state.removed.length > 0) {
+    return true;
+  }
+  return Object.entries(state.draft).some(([key, draft]) => {
+    const saved = state.saved[key];
+    return !sameRow(draft, saved ?? blankDocPermRow(state.doctype, draft.role, draft.permlevel));
+  });
 }
 
-/** One immutable copy with a role's draft row edited. */
+/** One immutable copy with one `(role, level)` draft row edited. */
 export function setDocPermRow(
   state: DocPermState,
   role: string,
+  permlevel: number,
   update: (row: DocPermRow) => DocPermRow,
 ): DocPermState {
-  const current = draftRow(state, role);
-  return { ...state, draft: { ...state.draft, [role]: update(current) } };
+  const key = docPermKey(role, permlevel);
+  const current = draftRow(state, role, permlevel);
+  return {
+    ...state,
+    draft: { ...state.draft, [key]: { ...update(current), permlevel } },
+    // Editing a row the user had removed brings it back instead of leaving a
+    // contradictory "edit this and delete it" draft.
+    removed: state.removed.filter((removed) => removed !== key),
+  };
+}
+
+/**
+ * Mark one stored `(role, level)` row for deletion. Other levels of the same
+ * role are untouched, and a save sends `?permlevel=` so the server agrees.
+ */
+export function removeDocPermRow(
+  state: DocPermState,
+  role: string,
+  permlevel: number,
+): DocPermState {
+  const key = docPermKey(role, permlevel);
+  const draft = { ...state.draft };
+  delete draft[key];
+  return {
+    ...state,
+    draft,
+    removed: state.removed.includes(key) ? state.removed : [...state.removed, key],
+  };
+}
+
+/** Undo a pending removal without touching the stored row. */
+export function restoreDocPermRow(
+  state: DocPermState,
+  role: string,
+  permlevel: number,
+): DocPermState {
+  const key = docPermKey(role, permlevel);
+  return { ...state, removed: state.removed.filter((removed) => removed !== key) };
 }
 
 export interface DocPermChange {
   role: string;
+  permlevel: number;
   row: DocPermRow;
-  /** Whether the server already stored a level-0 row for this role. */
+  /** Whether the server already stored this exact level for this role. */
   hadSavedRow: boolean;
+  /** A save must DELETE this level rather than upsert a row. */
+  delete: boolean;
 }
 
-/** Every role the user changed, in matrix order. */
+/**
+ * Every change the draft represents, in level/role order.
+ *
+ * A row the user emptied is deleted instead of upserted: an all-false row has
+ * no meaning and would hide behind the matrix as if it granted something. An
+ * explicit removal is a delete even when the stored row was already empty.
+ */
 export function docPermChanges(state: DocPermState): DocPermChange[] {
   const changes: DocPermChange[] = [];
-  for (const role of state.roles) {
-    const draft = draftRow(state, role);
-    if (!sameRow(draft, savedRow(state, role))) {
-      changes.push({ role, row: draft, hadSavedRow: state.saved[role] !== undefined });
+
+  for (const key of state.removed) {
+    const saved = state.saved[key];
+    if (saved === undefined) {
+      continue;
     }
+    changes.push({
+      role: saved.role,
+      permlevel: saved.permlevel,
+      row: saved,
+      hadSavedRow: true,
+      delete: true,
+    });
   }
-  return changes;
+
+  for (const [key, draft] of Object.entries(state.draft)) {
+    if (state.removed.includes(key)) {
+      continue;
+    }
+    const saved = state.saved[key];
+    if (sameRow(draft, saved ?? blankDocPermRow(state.doctype, draft.role, draft.permlevel))) {
+      continue;
+    }
+    const hadSavedRow = saved !== undefined;
+    const empty = !rowHasRights(draft);
+    if (empty && !hadSavedRow) {
+      // A blank row the user opened and never filled is not a change.
+      continue;
+    }
+    changes.push({
+      role: draft.role,
+      permlevel: draft.permlevel,
+      row: draft,
+      hadSavedRow,
+      delete: empty,
+    });
+  }
+
+  return changes.sort(
+    (left, right) =>
+      left.permlevel - right.permlevel || left.role.localeCompare(right.role),
+  );
 }
 
 /** Throw the draft away and go back to the server snapshot. */
 export function restoreDocPermDraft(state: DocPermState): DocPermState {
-  const draft: Record<string, DocPermRow> = {};
-  for (const role of state.roles) {
-    draft[role] = savedRow(state, role);
-  }
-  return { ...state, draft };
+  return { ...state, draft: {}, removed: [] };
 }

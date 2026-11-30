@@ -34,9 +34,9 @@ export function isNumericType(fieldtype: string): boolean {
   return NUMERIC_TYPES.has(fieldtype);
 }
 
-/** The `step` a numeric input gets; `Int` is the only integral one. */
+/** The `step` a numeric input gets; `Int` and `Duration` are integral. */
 export function numberStep(field: FieldState): string {
-  if (field.fieldtype === "Int") {
+  if (field.fieldtype === "Int" || field.fieldtype === "Duration") {
     return "1";
   }
   if (field.precision !== null && field.precision > 0) {
@@ -77,6 +77,61 @@ export function numberText(raw: string): number | null {
   }
   const value = Number(text);
   return Number.isFinite(value) ? value : null;
+}
+
+/**
+ * Read `HH:MM:SS` (or `MM:SS`) as the integer seconds the engine stores.
+ *
+ * A bare integer is a duration in seconds, the value the wire already carries.
+ * Fractional seconds, negative values, a seconds field of 60 or more and a
+ * minutes field of 60 or more in `HH:MM:SS` are invalid. `null` means "do not
+ * write", never zero.
+ */
+export function parseDuration(raw: string): number | null {
+  const text = raw.trim();
+  if (text === "") {
+    return null;
+  }
+  if (/^\d+$/.test(text)) {
+    const seconds = Number(text);
+    return Number.isSafeInteger(seconds) ? seconds : null;
+  }
+  const parts = text.split(":");
+  if (parts.length !== 2 && parts.length !== 3) {
+    return null;
+  }
+  if (!parts.every((part) => /^\d+$/.test(part))) {
+    return null;
+  }
+  const hours = parts.length === 3 ? Number(parts[0]) : 0;
+  const minutes = Number(parts[parts.length - 2]);
+  const seconds = Number(parts[parts.length - 1]);
+  if (![hours, minutes, seconds].every(Number.isSafeInteger)) {
+    return null;
+  }
+  if (seconds >= 60) {
+    return null;
+  }
+  // `MM:SS` lets the minutes field exceed 59 (`90:00` is 5400 s); the
+  // three-part form uses a real clock field, where 60 minutes is a new hour.
+  if (parts.length === 3 && minutes >= 60) {
+    return null;
+  }
+  return hours * 3600 + minutes * 60 + seconds;
+}
+
+/** The stored integer seconds as the `HH:MM:SS` the Duration control edits. */
+export function formatDuration(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) {
+    return "";
+  }
+  const total = Math.floor(seconds);
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const remainder = total % 60;
+  return [hours, minutes, remainder]
+    .map((part) => String(part).padStart(2, "0"))
+    .join(":");
 }
 
 /**
@@ -141,6 +196,8 @@ export const VALUELESS_TYPES: ReadonlySet<string> = new Set([
   "Attachment Gallery",
   "Heading",
   "Widget",
+  // A display-only field: the value belongs to the field `options` names.
+  "Image",
 ]);
 
 /**
@@ -168,7 +225,10 @@ export function exportPayload(fields: readonly FieldState[]): Record<string, Jso
       case "Check":
         out[field.fieldname] = field.value.checked;
         break;
-      case "Int": {
+      case "Int":
+      // `Duration` keeps the canonical value in seconds and travels as an
+      // integer, exactly like `Int`.
+      case "Duration": {
         const number = numberText(text);
         if (number !== null && Number.isInteger(number)) {
           out[field.fieldname] = number;
@@ -267,6 +327,41 @@ export function parseNameList(raw: string): string[] {
 
 export function encodeNameList(names: readonly string[]): string {
   return names.length === 0 ? "" : JSON.stringify(names);
+}
+
+/* -------------------------------------------------------------------------- */
+/* JSON name lists                                                            */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * A declared `JSON` field that holds a JSON array of names (`User.allow_modules`,
+ * `Report.allowed_roles`). Unlike `parseNameList`, a bare name is not a legacy
+ * shape here: a JSON column stores an array or nothing, so anything else reads
+ * as empty rather than as a one-element list.
+ */
+export function parseJsonNameList(raw: string): string[] {
+  const trimmed = raw.trim();
+  if (trimmed === "") {
+    return [];
+  }
+  try {
+    const value: unknown = JSON.parse(trimmed);
+    if (!Array.isArray(value)) {
+      return [];
+    }
+    const names = value
+      .filter((entry): entry is string => typeof entry === "string")
+      .map((entry) => entry.trim())
+      .filter((entry) => entry !== "");
+    return [...new Set(names)];
+  } catch {
+    return [];
+  }
+}
+
+/** The wire shape of a JSON name list: always an array, never `""`. */
+export function encodeJsonNameList(names: readonly string[]): string {
+  return JSON.stringify(names);
 }
 
 /* -------------------------------------------------------------------------- */

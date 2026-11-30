@@ -7,6 +7,7 @@
  *   GET    /api/auth/sessions                the caller's live sessions
  *   DELETE /api/auth/sessions/{id}           revoke one handle
  *   POST   /api/auth/password                current password + new password
+ *   GET    /api/auth/password-policy         the configured score floor (read-only)
  *   GET    /api/auth/api-keys                the caller's usable keys
  *   POST   /api/auth/api-keys                issue one, secret shown once
  *   DELETE /api/auth/api-keys/{id}           revoke one key
@@ -138,6 +139,50 @@ export async function changePassword(
     t("views.security.error_password"),
   );
   return result.ok ? { ok: true, value: null } : result;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Password policy                                                             */
+/* -------------------------------------------------------------------------- */
+
+export interface PasswordPolicy {
+  /** The configured `[auth] password_min_score` floor. */
+  min_score: number;
+  /** The top of the server's score scale (currently 4). */
+  max_score: number;
+}
+
+function score(value: unknown, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value)
+    ? Math.max(0, Math.trunc(value))
+    : fallback;
+}
+
+/**
+ * `GET /api/auth/password-policy` — the active policy, read-only.
+ *
+ * The value comes from `[auth] password_min_score` in the server's
+ * configuration; the screen explains it and deliberately offers no editor.
+ */
+export async function fetchPasswordPolicy(): Promise<Outcome<PasswordPolicy>> {
+  const result = await getJson(
+    "/api/auth/password-policy",
+    t("views.security.error_password_policy"),
+  );
+  if (!result.ok) {
+    return result;
+  }
+  if (!isRecord(result.value)) {
+    return { ok: false, message: t("views.security.error_password_policy") };
+  }
+  const maxScore = Math.max(1, score(result.value.max_score, 4));
+  return {
+    ok: true,
+    value: {
+      min_score: Math.min(maxScore, score(result.value.min_score, 0)),
+      max_score: maxScore,
+    },
+  };
 }
 
 /* -------------------------------------------------------------------------- */

@@ -33,6 +33,7 @@ import {
   isExecutableReport,
   isQueryReport,
   isScriptReport,
+  type ReportExportFormat,
   type SavedReport,
 } from "@/lib/report-builder";
 import type { QueryReportField } from "@/lib/query-report";
@@ -44,7 +45,16 @@ export interface SavedReportResultProps {
   doctype: string;
   columns: readonly ReportColumn[];
   rows: readonly JsonValue[];
+  /** Groups returned for a grouped report; rows otherwise. */
   total: number;
+  /** Aggregates over the whole grouped scan, keyed by alias. */
+  totals: Record<string, JsonValue> | null;
+  /** The selected List Report ran through the grouped endpoint. */
+  grouped: boolean;
+  /** Source rows the grouped scan covered. */
+  scanned: number;
+  /** The grouped answer hit the scan/group bound. */
+  truncated: boolean;
   loading: boolean;
   failure: string | null;
   /** The stored definition could not be read. */
@@ -59,7 +69,7 @@ export interface SavedReportResultProps {
   onQueryFilter: (fieldname: string, value: string) => void;
   onQueryClear: () => void;
   onRun: () => void;
-  onExport: () => void;
+  onExport: (format: ReportExportFormat) => void;
   onBack: () => void;
 }
 
@@ -132,9 +142,22 @@ export function SavedReportResult(props: SavedReportResultProps) {
                   ? undefined
                   : tOr("views.report.export_forbidden", "Exporting is disabled for this DocType.")
               }
-              onClick={props.onExport}
+              onClick={() => props.onExport("csv")}
             >
-              {tOr("views.report.export", "Export")}
+              {tOr("views.report.builder.export_csv", "Export CSV")}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={props.loading || !props.allowExport}
+              title={
+                props.allowExport
+                  ? undefined
+                  : tOr("views.report.export_forbidden", "Exporting is disabled for this DocType.")
+              }
+              onClick={() => props.onExport("json")}
+            >
+              {tOr("views.report.builder.export_json", "Export JSON")}
             </Button>
           </Show>
         </div>
@@ -286,14 +309,29 @@ export function SavedReportResult(props: SavedReportResultProps) {
               columns={props.columns}
               rows={props.rows}
               loading={props.loading}
+              totals={props.totals}
             />
           </Show>
           <div class="flex flex-wrap items-center gap-2">
             <Badge variant="secondary">
-              {tOr("views.report.builder.saved_rows", "{count} rows", [
-                ["count", String(props.total)],
-              ])}
+              {props.grouped
+                ? tOr("views.report.builder.saved_groups", "{count} groups", [
+                    ["count", String(props.total)],
+                  ])
+                : tOr("views.report.builder.saved_rows", "{count} rows", [
+                    ["count", String(props.total)],
+                  ])}
             </Badge>
+            <Show when={props.grouped}>
+              <Badge variant="outline">
+                {tOr("views.report.builder.grouped", "Grouped")}
+              </Badge>
+            </Show>
+            <Show when={props.truncated}>
+              <Badge variant="warning">
+                {tOr("views.report.builder.truncated", "Truncated")}
+              </Badge>
+            </Show>
             <Show when={props.rows.length < props.total}>
               <Badge variant="warning">
                 {tOr("views.report.builder.showing_first", "Showing the first {count}", [
@@ -303,14 +341,23 @@ export function SavedReportResult(props: SavedReportResultProps) {
             </Show>
           </div>
           <p class="text-xs text-muted-foreground">
-            {tOr(
-              "views.report.loaded_note",
-              "{loaded} of {total} rows on this page; totals come from the server.",
-              [
-                ["loaded", String(props.rows.length)],
-                ["total", String(props.total)],
-              ],
-            )}
+            {props.grouped
+              ? tOr(
+                  "views.report.builder.grouped_note",
+                  "{groups} groups shown; totals cover {scanned} scanned rows.",
+                  [
+                    ["groups", String(props.rows.length)],
+                    ["scanned", String(props.scanned)],
+                  ],
+                )
+              : tOr(
+                  "views.report.loaded_note",
+                  "{loaded} of {total} rows on this page; totals come from the server.",
+                  [
+                    ["loaded", String(props.rows.length)],
+                    ["total", String(props.total)],
+                  ],
+                )}
           </p>
         </Show>
       </Show>

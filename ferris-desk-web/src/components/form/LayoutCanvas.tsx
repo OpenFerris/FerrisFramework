@@ -83,6 +83,11 @@ export function LayoutCanvas(props: LayoutCanvasProps) {
                           [["count", String(section.cols)]],
                         )}
                       </Badge>
+                      <Show when={section.collapsible}>
+                        <Badge variant="outline" size="sm">
+                          {t("components.form.edit_mode.prop.collapsible")}
+                        </Badge>
+                      </Show>
                       <Show when={breakField()}>
                         {(field) => (
                           <Button

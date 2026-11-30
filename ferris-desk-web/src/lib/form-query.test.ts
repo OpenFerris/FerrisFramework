@@ -32,6 +32,9 @@ function field(
     mandatory_depends_on: null,
     read_only_depends_on: null,
     collapsible_depends_on: null,
+    collapsible: false,
+    no_copy: false,
+    set_only_once: false,
     value: { text, checked: false },
     error: null,
   };
@@ -68,9 +71,10 @@ describe("new-form query prefill", () => {
         field("section", "Section Break"),
         field("rows", "Table"),
         field("tags", "Table MultiSelect"),
+        field("photo", "Image"),
         field("date", "Date"),
       ],
-      new URLSearchParams("section=x&rows=1&tags=a&restore=r1&date=2026-01-01"),
+      new URLSearchParams("section=x&rows=1&tags=a&photo=p&restore=r1&date=2026-01-01"),
     );
     expect(seeds.map((seed) => seed.field)).toEqual(["date"]);
   });

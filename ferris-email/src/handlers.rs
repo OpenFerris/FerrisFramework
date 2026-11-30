@@ -288,6 +288,8 @@ mod tests {
             attachments: Vec::new(),
             priority: JobPriority::Normal,
             scheduled_at: None,
+            reference_doctype: None,
+            reference_name: None,
         }
     }
 

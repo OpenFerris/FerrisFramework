@@ -5,9 +5,9 @@ use std::sync::Arc;
 use axum::{
     body::{Body, to_bytes},
     extract::{Extension, FromRequestParts, Path as AxumPath, Query as AxumQuery, Request, State},
-    http::{StatusCode, header},
+    http::{HeaderMap, HeaderValue, StatusCode, Uri, header},
     middleware::Next,
-    response::Response,
+    response::{IntoResponse, Response},
 };
 use ferris_auth::AuthState;
 use ferris_auth::User;
@@ -79,6 +79,8 @@ pub(super) async fn plugin_describe(
 pub(super) async fn plugin_ui_asset(
     State(plugins): State<Arc<PluginStore>>,
     AxumPath((name, path)): AxumPath<(String, String)>,
+    headers: HeaderMap,
+    uri: Uri,
 ) -> Result<axum::response::Response, StatusCode> {
     let content_type = asset_content_type(&path);
     // The `Widget` DocType owns widget source. When the row declares this
@@ -102,17 +104,117 @@ pub(super) async fn plugin_ui_asset(
                 StatusCode::INTERNAL_SERVER_ERROR
             });
     }
-    let bytes = run_plugin(move || plugins.ui_asset(&name, &path)).await;
+    let asset_path = path.clone();
+    let bytes = run_plugin(move || plugins.ui_asset(&name, &asset_path)).await;
     match bytes {
-        Ok(bytes) => axum::response::Response::builder()
-            .header("content-type", content_type)
-            .body(Body::from(bytes))
-            .map_err(|error| {
-                tracing::error!(%error, "building the plugin asset response failed");
-                StatusCode::INTERNAL_SERVER_ERROR
-            }),
+        Ok(bytes) => Ok(asset_response(
+            &bytes,
+            content_type,
+            &path,
+            uri.query(),
+            headers.get(header::IF_NONE_MATCH),
+        )),
         Err(_) => Err(StatusCode::NOT_FOUND),
     }
+}
+
+/// Cache policy for an asset whose URL carries a content hash.
+///
+/// The app owns its build (Vite, esbuild, a hand-written bundle): the server
+/// does not compile `.ts`/`.scss` or invent a manifest. It does guarantee the
+/// browser can cache what the app shipped: a hashed name/`?v=` is immutable for
+/// a year, and an unhashed request revalidates every five minutes with the
+/// weak `ETag` below. The manifest in `plugin.toml` carries no per-asset hashes
+/// today, so the hash is computed from the bytes the guest returns.
+const ASSET_CACHE_IMMUTABLE: &str = "public, max-age=31536000, immutable";
+const ASSET_CACHE_REVALIDATE: &str = "public, max-age=300, must-revalidate";
+
+/// Build the `200`/`304` response for one app asset.
+///
+/// The `ETag` is a weak digest of the uncompressed bytes: the server may gzip
+/// or brotli the body, so a strong validator would be a lie. `If-None-Match`
+/// still lets a revalidation answer `304` without a body.
+fn asset_response(
+    bytes: &[u8],
+    content_type: &'static str,
+    path: &str,
+    query: Option<&str>,
+    if_none_match: Option<&HeaderValue>,
+) -> axum::response::Response {
+    let etag = asset_etag(bytes);
+    let cache = asset_cache_control(path, query);
+    let not_modified = if_none_match.is_some_and(|value| etag_matches(value, &etag));
+    let mut builder = axum::response::Response::builder()
+        .header(header::CONTENT_TYPE, content_type)
+        .header(header::ETAG, &etag)
+        .header(header::CACHE_CONTROL, cache);
+    if not_modified {
+        builder = builder.status(StatusCode::NOT_MODIFIED);
+        return builder.body(Body::empty()).unwrap_or_else(|error| {
+            tracing::error!(%error, "building the 304 asset response failed");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        });
+    }
+    builder
+        .body(Body::from(bytes.to_vec()))
+        .unwrap_or_else(|error| {
+            tracing::error!(%error, "building the plugin asset response failed");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        })
+}
+
+/// Weak `ETag` over the asset bytes.
+fn asset_etag(bytes: &[u8]) -> String {
+    format!("W/\"{}\"", crate::tls::sha256_hex(bytes))
+}
+
+/// Immutable only when the URL names the content; otherwise a short,
+/// revalidating cache.
+fn asset_cache_control(path: &str, query: Option<&str>) -> &'static str {
+    if has_content_hash(path, query) {
+        ASSET_CACHE_IMMUTABLE
+    } else {
+        ASSET_CACHE_REVALIDATE
+    }
+}
+
+/// Whether the path or query carries something that looks like a content hash:
+/// `app.3f2a1b9c.js`, `app-3f2a1b9c.js` or `?v=3f2a1b9c`.
+fn has_content_hash(path: &str, query: Option<&str>) -> bool {
+    let in_query = query.is_some_and(|query| {
+        query.split('&').any(|pair| {
+            let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+            matches!(key, "v" | "hash" | "version" | "digest") && looks_like_hash(value)
+        })
+    });
+    if in_query {
+        return true;
+    }
+    path.rsplit('/').next().is_some_and(|file| {
+        let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
+        stem.split(['.', '-', '_']).any(looks_like_hash)
+    })
+}
+
+/// A Vite/rollup-style digest: 8–64 hex characters.
+///
+/// A short all-digit token (`20260101`) is a date, not a digest, so a short
+/// name also needs at least one `a`–`f`; long tokens are accepted as-is.
+fn looks_like_hash(value: &str) -> bool {
+    (8..=64).contains(&value.len())
+        && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+        && (value.len() >= 16 || value.bytes().any(|byte| byte.is_ascii_alphabetic()))
+}
+
+/// `If-None-Match` comparison with weak semantics (the server's `ETag` is weak).
+fn etag_matches(header: &HeaderValue, etag: &str) -> bool {
+    let Ok(raw) = header.to_str() else {
+        return false;
+    };
+    let ours = etag.strip_prefix("W/").unwrap_or(etag);
+    raw.split(',').map(str::trim).any(|candidate| {
+        candidate == "*" || candidate.strip_prefix("W/").unwrap_or(candidate) == ours
+    })
 }
 
 /// Query string of [`plugin_ui_widget`]: `params` carries the instance's
@@ -321,4 +423,117 @@ pub(super) async fn to_wit_request_with_limit(
         body: body.to_vec(),
         client_identity: client_identity.map(ferris_wasm::wit_client_identity),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ferris_wasm::{PluginStore, SharedRuntime};
+
+    fn request_etag(response: &axum::response::Response) -> String {
+        response
+            .headers()
+            .get(header::ETAG)
+            .and_then(|value| value.to_str().ok())
+            .expect("every asset response carries an ETag")
+            .to_string()
+    }
+
+    /// An unhashed URL revalidates; a hashed one is immutable. Both carry a
+    /// stable weak ETag computed from the bytes.
+    #[test]
+    fn assets_carry_a_stable_etag_and_a_cache_policy() {
+        let plain = asset_response(
+            b"console.log(1)",
+            "application/javascript; charset=utf-8",
+            "ui/app.js",
+            None,
+            None,
+        );
+        assert_eq!(plain.status(), StatusCode::OK);
+        assert_eq!(
+            plain.headers().get(header::CACHE_CONTROL).unwrap(),
+            ASSET_CACHE_REVALIDATE
+        );
+        assert!(request_etag(&plain).starts_with("W/\""));
+
+        let hashed = asset_response(
+            b"console.log(1)",
+            "application/javascript; charset=utf-8",
+            "ui/app.3f2a1b9c.js",
+            None,
+            None,
+        );
+        assert_eq!(
+            hashed.headers().get(header::CACHE_CONTROL).unwrap(),
+            ASSET_CACHE_IMMUTABLE
+        );
+        assert_eq!(
+            request_etag(&plain),
+            request_etag(&hashed),
+            "the ETag is a digest of the bytes, not of the URL"
+        );
+
+        let query = asset_response(
+            b"body{}",
+            "text/css; charset=utf-8",
+            "ui/app.css",
+            Some("v=3f2a1b9c"),
+            None,
+        );
+        assert_eq!(
+            query.headers().get(header::CACHE_CONTROL).unwrap(),
+            ASSET_CACHE_IMMUTABLE
+        );
+    }
+
+    #[test]
+    fn a_matching_if_none_match_is_304_without_a_body() {
+        let first = asset_response(
+            b"body",
+            "application/javascript; charset=utf-8",
+            "ui/app.js",
+            None,
+            None,
+        );
+        let etag = HeaderValue::from_str(&request_etag(&first)).unwrap();
+        let cached = asset_response(
+            b"body",
+            "application/javascript; charset=utf-8",
+            "ui/app.js",
+            None,
+            Some(&etag),
+        );
+        assert_eq!(cached.status(), StatusCode::NOT_MODIFIED);
+        assert_eq!(request_etag(&cached), request_etag(&first));
+    }
+
+    #[test]
+    fn only_lookalike_digests_trigger_the_immutable_policy() {
+        assert!(has_content_hash("ui/app.3f2a1b9c.js", None));
+        assert!(has_content_hash("ui/app.css", Some("hash=deadbeef")));
+        assert!(!has_content_hash("ui/app.js", Some("v=1")));
+        assert!(!has_content_hash("ui/app.js", None));
+        assert!(!has_content_hash("ui/index-20260101.js", None));
+    }
+
+    /// An app that is not loaded is a `404`, never an empty `200`.
+    #[tokio::test]
+    async fn an_unknown_app_asset_is_404() {
+        let store = Arc::new(PluginStore::new(
+            Arc::new(SharedRuntime::default()),
+            ferris_db::memory_db().await.expect("memory db"),
+        ));
+        let outcome = plugin_ui_asset(
+            State(store),
+            AxumPath(("missing".to_string(), "ui/app.js".to_string())),
+            HeaderMap::new(),
+            Uri::from_static("/plugins/missing/asset/ui/app.js"),
+        )
+        .await;
+        assert_eq!(
+            outcome.expect_err("no app is loaded"),
+            StatusCode::NOT_FOUND
+        );
+    }
 }

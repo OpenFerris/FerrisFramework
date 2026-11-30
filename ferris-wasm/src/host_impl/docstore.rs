@@ -31,7 +31,8 @@ impl RealHostApi {
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string();
-        let mut ctx = self.ctx(doctype);
+        let meta = ferris_schema::registry::get_doctype(doctype);
+        let mut ctx = self.doc_context(doctype, meta.as_deref());
         ctx.suppress_events = suppress_events;
 
         let stored = match self.engine.create(&ctx, value.clone()).await {
@@ -80,7 +81,9 @@ impl RealHostApi {
     }
 
     pub(super) async fn docstore_get(&self, doctype: &str, name: &str) -> Result<DocRecord> {
-        let value = self.engine.get(&self.ctx(doctype), name).await?;
+        let meta = ferris_schema::registry::get_doctype(doctype);
+        let ctx = self.doc_context(doctype, meta.as_deref());
+        let value = self.engine.get(&ctx, name).await?;
         let obj = value.as_object().cloned().unwrap_or_default();
         // Read-back canónico: el engine persiste el blob con claves ordenadas y
         // la comparación exacta del plugin (doc.data != data) solo es estable
@@ -132,31 +135,34 @@ impl RealHostApi {
     }
 
     pub(super) async fn docstore_create(&self, doctype: &str, data: &str) -> Result<DocRecord> {
+        self.create_impl(doctype, data, false).await
+    }
+
+    /// `docstore::write-doc` with `write-disposition.silent`: persist the row
+    /// and stamp it normally, but never re-enter the guest's `doctype-event`
+    /// handler. The create case used to ignore the disposition, so an app that
+    /// created its own row in `silent` mode looped on the event.
+    pub(super) async fn docstore_create_no_events(
+        &self,
+        doctype: &str,
+        data: &str,
+    ) -> Result<DocRecord> {
+        self.create_impl(doctype, data, true).await
+    }
+
+    async fn create_impl(
+        &self,
+        doctype: &str,
+        data: &str,
+        suppress_events: bool,
+    ) -> Result<DocRecord> {
         let value: Value = serde_json::from_str(data)?;
-        let ctx = self.ctx(doctype);
+        let meta = ferris_schema::registry::get_doctype(doctype);
+        let mut ctx = self.doc_context(doctype, meta.as_deref());
+        ctx.suppress_events = suppress_events;
 
         let stored = self.engine.create(&ctx, value).await?;
-        let obj = stored.as_object().cloned().unwrap_or_default();
-
-        Ok(DocRecord {
-            name: obj
-                .get("name")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string(),
-            doctype: doctype.to_string(),
-            owner: obj
-                .get("owner")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string(),
-            docstatus: obj
-                .get("docstatus")
-                .and_then(|v| v.as_str())
-                .unwrap_or("draft")
-                .to_string(),
-            data: serde_json::to_string(&obj).unwrap_or_default(),
-        })
+        Ok(Self::record_from_value(doctype, &stored))
     }
 
     /// Create-or-update by `name`, idempotent: try `create` first and, when the
@@ -274,35 +280,51 @@ impl RealHostApi {
         name: &str,
         data: &str,
     ) -> Result<DocRecord> {
+        self.update_impl(doctype, name, data, false).await
+    }
+
+    /// `docstore::write-doc` with `write-disposition.silent` for an update: the
+    /// engine persists and stamps the row, but the plugin forwarder stays
+    /// silent so the guest cannot re-enter on its own write.
+    pub(super) async fn docstore_update_no_events(
+        &self,
+        doctype: &str,
+        name: &str,
+        data: &str,
+    ) -> Result<DocRecord> {
+        self.update_impl(doctype, name, data, true).await
+    }
+
+    async fn update_impl(
+        &self,
+        doctype: &str,
+        name: &str,
+        data: &str,
+        suppress_events: bool,
+    ) -> Result<DocRecord> {
         let value: Value = serde_json::from_str(data)?;
-        let ctx = self.ctx(doctype);
+        let meta = ferris_schema::registry::get_doctype(doctype);
+        let mut ctx = self.doc_context(doctype, meta.as_deref());
+        ctx.suppress_events = suppress_events;
 
         let stored = self.engine.update(&ctx, name, value).await?;
-        let obj = stored.as_object().cloned().unwrap_or_default();
-
-        Ok(DocRecord {
-            name: obj
-                .get("name")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string(),
-            doctype: doctype.to_string(),
-            owner: obj
-                .get("owner")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string(),
-            docstatus: obj
-                .get("docstatus")
-                .and_then(|v| v.as_str())
-                .unwrap_or("draft")
-                .to_string(),
-            data: serde_json::to_string(&obj).unwrap_or_default(),
-        })
+        Ok(Self::record_from_value(doctype, &stored))
     }
 
     pub(super) async fn docstore_delete(&self, doctype: &str, name: &str) -> Result<()> {
-        let ctx = self.ctx(doctype);
+        self.delete_impl(doctype, name, false).await
+    }
+
+    /// Silent delete: the row and its lifecycle hooks are unchanged, only the
+    /// plugin forwarder is suppressed for this operation.
+    pub(super) async fn docstore_delete_no_events(&self, doctype: &str, name: &str) -> Result<()> {
+        self.delete_impl(doctype, name, true).await
+    }
+
+    async fn delete_impl(&self, doctype: &str, name: &str, suppress_events: bool) -> Result<()> {
+        let meta = ferris_schema::registry::get_doctype(doctype);
+        let mut ctx = self.doc_context(doctype, meta.as_deref());
+        ctx.suppress_events = suppress_events;
         // Propagate the typed core error (`?`) so the boundary classifies a
         // missing row as `not-found` instead of flattening it to `internal`.
         self.engine.delete(&ctx, name).await?;
@@ -314,7 +336,28 @@ impl RealHostApi {
         doctype: &str,
         records: &[String],
     ) -> Result<Vec<DocRecord>> {
-        let ctx = self.ctx(doctype);
+        self.bulk_create_impl(doctype, records, false).await
+    }
+
+    /// Create-only `apply-ops` batch that asked for `write-disposition.silent`:
+    /// one transaction, one suppressed context for the whole batch.
+    pub(super) async fn docstore_bulk_create_no_events(
+        &self,
+        doctype: &str,
+        records: &[String],
+    ) -> Result<Vec<DocRecord>> {
+        self.bulk_create_impl(doctype, records, true).await
+    }
+
+    async fn bulk_create_impl(
+        &self,
+        doctype: &str,
+        records: &[String],
+        suppress_events: bool,
+    ) -> Result<Vec<DocRecord>> {
+        let meta = ferris_schema::registry::get_doctype(doctype);
+        let mut ctx = self.doc_context(doctype, meta.as_deref());
+        ctx.suppress_events = suppress_events;
         let values = records
             .iter()
             .map(|raw| serde_json::from_str::<Value>(raw))
@@ -323,28 +366,7 @@ impl RealHostApi {
         let stored = self.engine.create_bulk(&ctx, values).await?;
         Ok(stored
             .into_iter()
-            .map(|v| {
-                let obj = v.as_object().cloned().unwrap_or_default();
-                DocRecord {
-                    name: obj
-                        .get("name")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string(),
-                    doctype: doctype.to_string(),
-                    owner: obj
-                        .get("owner")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string(),
-                    docstatus: obj
-                        .get("docstatus")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("draft")
-                        .to_string(),
-                    data: serde_json::to_string(&obj).unwrap_or_default(),
-                }
-            })
+            .map(|value| Self::record_from_value(doctype, &value))
             .collect())
     }
 
@@ -354,8 +376,14 @@ impl RealHostApi {
     /// the whole batch back. Returns the documents written by the write ops, in
     /// op order (`delete` ops contribute none).
     pub(super) async fn docstore_apply(&self, ops: &[DocOp]) -> Result<Vec<DocRecord>> {
+        // One registry lookup per op, kept alive for the whole batch: each
+        // `ctx` borrows its own `DocType`'s declaration.
+        let metas: Vec<Option<std::sync::Arc<ferris_schema::DoctypeMeta>>> = ops
+            .iter()
+            .map(|op| ferris_schema::registry::get_doctype(&op.doctype))
+            .collect();
         let mut batch = Vec::with_capacity(ops.len());
-        for op in ops {
+        for (idx, op) in ops.iter().enumerate() {
             let op_kind = match op.kind.as_str() {
                 "upsert" => ApplyKind::Upsert(op_data(op)?),
                 "update" => ApplyKind::Update {
@@ -369,7 +397,7 @@ impl RealHostApi {
                     anyhow::bail!("unknown `apply` op `{other}` (use upsert/update/delete)")
                 }
             };
-            let mut ctx = self.ctx(&op.doctype);
+            let mut ctx = self.doc_context(&op.doctype, metas[idx].as_deref());
             // `write-disposition.silent` is the app's explicit opt-out of its
             // own handlers: the row is persisted and stamped, but no
             // `doctype-event` re-enters the guest for it.
@@ -401,10 +429,9 @@ impl RealHostApi {
         name: &str,
         new_name: &str,
     ) -> Result<DocRecord> {
-        let value = self
-            .engine
-            .rename(&self.ctx(doctype), name, new_name)
-            .await?;
+        let meta = ferris_schema::registry::get_doctype(doctype);
+        let ctx = self.doc_context(doctype, meta.as_deref());
+        let value = self.engine.rename(&ctx, name, new_name).await?;
         Ok(Self::record_from_value(doctype, &value))
     }
 
@@ -414,26 +441,20 @@ impl RealHostApi {
         name: &str,
         action: &str,
     ) -> Result<DocRecord> {
+        let meta = ferris_schema::registry::get_doctype(doctype);
+        let ctx = self.doc_context(doctype, meta.as_deref());
         let value = match action {
             "submit" => {
                 self.engine
-                    .set_docstatus(
-                        &self.ctx(doctype),
-                        name,
-                        ferris_document::DocStatus::Submitted,
-                    )
+                    .set_docstatus(&ctx, name, ferris_document::DocStatus::Submitted)
                     .await?
             }
             "cancel" => {
                 self.engine
-                    .set_docstatus(
-                        &self.ctx(doctype),
-                        name,
-                        ferris_document::DocStatus::Cancelled,
-                    )
+                    .set_docstatus(&ctx, name, ferris_document::DocStatus::Cancelled)
                     .await?
             }
-            "amend" => self.engine.amend(&self.ctx(doctype), name).await?,
+            "amend" => self.engine.amend(&ctx, name).await?,
             other => anyhow::bail!(
                 "unknown docstatus action `{other}` (expected submit, cancel or amend)"
             ),

@@ -8,7 +8,8 @@
 //! - `data` — documents, blobs, naming series, schema metadata;
 //! - `io` — outbound HTTP, streams, pubsub, notifications;
 //! - `schema` — the full `DocType` declaration escape hatch;
-//! - `platform` — identity, permissions, grants, config, scheduler, pki, features;
+//! - `platform` — identity, permissions, grants, config, cache, scheduler,
+//!   pki, features;
 //! - `markers` — the data-only `types`/`descriptor` interfaces.
 //!
 //! Every bridge calls `HostState::require(capability)` before it touches a

@@ -3,7 +3,10 @@
 use super::super::RealHostApi;
 use super::super::http::HttpPolicy;
 use super::helpers::{admin, memory_pool, plain_user, test_host};
-use crate::host::{DocAggregateRow, DocAggregateSpec, DocFilter, ListDocsQuery};
+use crate::host::{
+    DocAggregateRow, DocAggregateSpec, DocFilter, DocOp, ListDocsQuery, WriteDisposition,
+};
+use ferris_core::hooks::{DocumentHook, HookContext, HookPoint, HookRegistry};
 use ferris_document::engine::{DocumentEngine, EngineContext, ListQuery};
 use parking_lot::Mutex;
 use std::collections::HashMap;
@@ -298,6 +301,89 @@ async fn session_can_does_not_reveal_whether_a_row_exists() {
     );
 }
 
+/// C5: `platform.can(read, name)` must agree with `get`/`list` when a `User
+/// Permission` narrows the row through a `Link` to another DocType.
+#[tokio::test]
+async fn session_can_applies_link_scoped_user_permissions() {
+    use ferris_core::permissions::{
+        Permission, PermissionEngine, Policy, PolicyStatement, Principal, Resource,
+        UserPermissionRule, UserPermissionRules, UserPermissionSource, set_global_engine,
+        set_user_permission_source,
+    };
+    use ferris_schema::{DoctypeMeta, FieldMeta};
+    use std::sync::Arc;
+
+    static SERIALISE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = SERIALISE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+
+    struct Rules(Vec<UserPermissionRule>);
+    impl UserPermissionSource for Rules {
+        fn rules_for(&self, user: &str) -> UserPermissionRules {
+            UserPermissionRules::from(
+                self.0
+                    .iter()
+                    .filter(|rule| rule.user == user)
+                    .cloned()
+                    .collect::<Vec<_>>(),
+            )
+        }
+    }
+
+    ferris_schema::register_doctype(DoctypeMeta {
+        name: "UPCustomer".into(),
+        fields: vec![FieldMeta::data("title")],
+        ..Default::default()
+    });
+    ferris_schema::register_doctype(DoctypeMeta {
+        name: "UPOrder".into(),
+        fields: vec![FieldMeta::link("customer", "UPCustomer")],
+        ..Default::default()
+    });
+
+    let previous = ferris_core::permissions::global_engine_ref()
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    let mut engine = PermissionEngine::default();
+    engine.add_policy(Policy::new(vec![PolicyStatement::allow(
+        vec![Principal::role("Sales")],
+        vec![Permission::Read],
+        vec![Resource::new("UPOrder", "*")],
+    )]));
+    set_global_engine(engine);
+    set_user_permission_source(Arc::new(Rules(vec![
+        UserPermissionRule::new("sales@local", "UPCustomer", "CUST-A")
+            .with_applicable_for("UPOrder"),
+    ])));
+
+    let host = test_host(memory_pool().await);
+    host.docstore_create("UPOrder", r#"{"name":"SO-A","customer":"CUST-A"}"#)
+        .await
+        .expect("allowed order seeds");
+    host.docstore_create("UPOrder", r#"{"name":"SO-B","customer":"CUST-B"}"#)
+        .await
+        .expect("blocked order seeds");
+
+    let mut sales = plain_user("sales@local");
+    sales.roles = vec!["Sales".to_string()];
+    host.set_current_user(Some(sales));
+    let allowed = host
+        .session_can("UPOrder", "read", Some("SO-A"))
+        .await
+        .expect("an allowed row is a verdict");
+    let denied = host
+        .session_can("UPOrder", "read", Some("SO-B"))
+        .await
+        .expect("a narrowed row is a verdict");
+    assert!(allowed, "the row links CUST-A, which the user may reach");
+    assert!(!denied, "the row links CUST-B, outside the rule");
+
+    ferris_core::permissions::clear_user_permission_source();
+    set_global_engine(previous);
+}
+
 /// A Permission Type (`approve`, `download`, …) is resolved through the same
 /// effective `Custom DocPerm` rules as the Desk. An unknown-to-the-built-ins
 /// action is a verdict, never the "unknown permission" error the old parser
@@ -312,4 +398,128 @@ async fn a_custom_permission_name_is_a_verdict_not_an_error() {
         .await
         .expect("a custom permission type is a valid question");
     assert!(!verdict, "no Custom DocPerm rule grants it");
+}
+
+/// B7: `write-disposition.silent` is honoured by **create** and **update**, not
+/// only by `upsert`. The host must still persist and stamp the row; what it
+/// suppresses is the plugin `doctype-event` forwarder, which is observable
+/// through `HookContext::suppress_events` inside any global hook.
+#[tokio::test]
+async fn silent_create_and_update_mark_the_engine_context() {
+    use std::sync::Arc;
+    use std::sync::Mutex as StdMutex;
+
+    const DOCTYPE: &str = "B7SilentProbe";
+    ferris_schema::register_doctype(ferris_schema::DoctypeMeta {
+        name: DOCTYPE.to_string(),
+        fields: vec![ferris_schema::FieldMeta::data("title")],
+        ..Default::default()
+    });
+
+    let seen: Arc<StdMutex<Vec<bool>>> = Arc::new(StdMutex::new(Vec::new()));
+    for point in [HookPoint::BeforeInsert, HookPoint::BeforeSave] {
+        let seen = Arc::clone(&seen);
+        HookRegistry::replace_global(
+            &format!("b7-silent-{}", point.as_str()),
+            DOCTYPE.to_string(),
+            point,
+            Box::new(move |ctx: &mut HookContext, _doc: &mut dyn DocumentHook| {
+                let seen = Arc::clone(&seen);
+                let suppressed = ctx.suppress_events();
+                Box::pin(async move {
+                    seen.lock().unwrap().push(suppressed);
+                    Ok(())
+                })
+            }),
+            0,
+            None,
+        );
+    }
+
+    let host = test_host(memory_pool().await);
+    let quiet = host
+        .docstore_create_no_events(DOCTYPE, r#"{"name":"Q-1","title":"quiet"}"#)
+        .await
+        .expect("a silent create still persists");
+    assert_eq!(quiet.name, "Q-1");
+    let loud = host
+        .docstore_create(DOCTYPE, r#"{"name":"L-1","title":"loud"}"#)
+        .await
+        .expect("a normal create persists");
+    assert_eq!(loud.name, "L-1");
+
+    host.docstore_update_no_events(DOCTYPE, "Q-1", r#"{"title":"quiet-2"}"#)
+        .await
+        .expect("a silent update still persists");
+    host.docstore_update(DOCTYPE, "L-1", r#"{"title":"loud-2"}"#)
+        .await
+        .expect("a normal update persists");
+
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [true, false, true, false],
+        "create and update must pass `suppress_events` when disposition is silent"
+    );
+    // The writes themselves happened: suppression is not a skipped write.
+    let stored = host.docstore_get(DOCTYPE, "Q-1").await.expect("row exists");
+    assert!(stored.data.contains("quiet-2"), "{}", stored.data);
+}
+
+/// B7: a `data.apply-ops` delete is no longer silent. The engine runs both
+/// post-delete points after the batch commits; the host path reaches them with
+/// the op's own context.
+#[tokio::test]
+async fn apply_ops_delete_emits_the_post_delete_hooks() {
+    use std::sync::Arc;
+    use std::sync::Mutex as StdMutex;
+
+    const DOCTYPE: &str = "B7BatchDeleteProbe";
+    ferris_schema::register_doctype(ferris_schema::DoctypeMeta {
+        name: DOCTYPE.to_string(),
+        fields: vec![ferris_schema::FieldMeta::data("title")],
+        ..Default::default()
+    });
+
+    let log: Arc<StdMutex<Vec<String>>> = Arc::new(StdMutex::new(Vec::new()));
+    for point in [HookPoint::OnTrash, HookPoint::AfterDelete] {
+        let log = Arc::clone(&log);
+        let event = point.as_str().to_string();
+        HookRegistry::replace_global(
+            &format!("b7-apply-delete-{event}"),
+            DOCTYPE.to_string(),
+            point,
+            Box::new(move |_ctx: &mut HookContext, _doc: &mut dyn DocumentHook| {
+                let log = Arc::clone(&log);
+                let event = event.clone();
+                Box::pin(async move {
+                    log.lock().unwrap().push(event);
+                    Ok(())
+                })
+            }),
+            0,
+            None,
+        );
+    }
+
+    let host = test_host(memory_pool().await);
+    let created = host
+        .docstore_create(DOCTYPE, r#"{"name":"D-1","title":"delete me"}"#)
+        .await
+        .expect("seed row");
+
+    host.docstore_apply(&[DocOp {
+        kind: "delete".into(),
+        doctype: DOCTYPE.into(),
+        name: created.name.clone(),
+        data: None,
+        disposition: WriteDisposition::EmitEvents,
+    }])
+    .await
+    .expect("the batch delete commits");
+
+    assert_eq!(
+        *log.lock().unwrap(),
+        ["on_trash".to_string(), "after_delete".to_string()],
+        "a batched delete must emit OnTrash and AfterDelete"
+    );
 }

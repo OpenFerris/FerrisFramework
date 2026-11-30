@@ -19,6 +19,6 @@ export { ColorControl } from "./color";
 export { GeolocationControl } from "./geolocation";
 export { SignatureControl } from "./signature";
 export { BarcodeControl } from "./barcode";
-export { AttachControl, AttachmentGalleryControl } from "./attach";
+export { AttachControl, AttachmentGalleryControl, ImageControl } from "./attach";
 export { HtmlBlockControl, HeadingControl, ButtonControl } from "./static";
 export { WidgetControl } from "./widget";

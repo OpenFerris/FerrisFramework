@@ -10,6 +10,8 @@
 //! store that cannot open leaves the routes absent instead of failing the
 //! process.
 
+mod private;
+
 use std::sync::Arc;
 
 use axum::body::{Body, Bytes};

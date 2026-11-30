@@ -188,6 +188,7 @@ fn catalogue(zone: &Zone) -> &'static [&'static str] {
             "shell",
             "benchmark",
             "role-permissions",
+            "use",
             "info",
             "doctor",
             "config",
@@ -340,7 +341,10 @@ pub fn prepare(zone: &Zone, command: &mut Commands, config: &mut CliConfig) -> R
             | SiteCommand::UninstallApp { site, .. } => {
                 site.get_or_insert_with(|| name.clone());
             }
-            SiteCommand::New { .. } | SiteCommand::List | SiteCommand::Delete { .. } => {}
+            SiteCommand::New { .. }
+            | SiteCommand::List
+            | SiteCommand::Use { .. }
+            | SiteCommand::Delete { .. } => {}
         },
         _ => {}
     }
@@ -395,6 +399,7 @@ fn command_name(command: &Commands) -> &'static str {
         Commands::Deploy(_) => "deploy",
         Commands::Tenant(_) => "tenant",
         Commands::Site(_) => "site",
+        Commands::Use(_) => "use",
         Commands::Shell(_) => "shell",
         Commands::Benchmark(_) => "benchmark",
         Commands::Info => "info",
@@ -409,6 +414,7 @@ fn site_command_name(command: &SiteCommand) -> &'static str {
     match command {
         SiteCommand::New { .. } => "new",
         SiteCommand::List => "list",
+        SiteCommand::Use { .. } => "use",
         SiteCommand::Info { .. } => "info",
         SiteCommand::Delete { .. } => "delete",
         SiteCommand::Enable { .. } => "enable",

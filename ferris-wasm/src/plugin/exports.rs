@@ -128,6 +128,24 @@ impl Plugin {
                 )),
             });
         }
+        // `virtual-call` is the host's dispatch id for a Virtual DocType and
+        // `virtual-field` the one for a Virtual DocField. An app route with
+        // either id would receive the synthetic provider calls and its own
+        // requests under one label, so the collision fails the load instead of
+        // being resolved by guessing.
+        for (reserved, purpose) in [
+            (super::VIRTUAL_ROUTE_ID, "Virtual DocTypes"),
+            (super::VIRTUAL_FIELD_ROUTE_ID, "Virtual DocFields"),
+        ] {
+            if described.routes.iter().any(|route| route.id == reserved) {
+                return Err(WasmError::Instantiate {
+                    name: self.name.clone(),
+                    source: wasmtime::Error::msg(format!(
+                        "route id `{reserved}` is reserved by the host for {purpose}"
+                    )),
+                });
+            }
+        }
 
         *self.network.write() = Some(crate::descriptor::NetworkSpec::from(described));
         Ok(())
@@ -179,7 +197,25 @@ impl Plugin {
         req: &HttpRequest,
         user: Option<User>,
     ) -> FResult<Response> {
-        self.invoke(|store, instance| {
+        self.handle_request_with_wait(route_id, req, user, None)
+    }
+
+    /// [`Self::handle_request_for_route`] with an optional bound on how long it
+    /// waits for the instance lock.
+    ///
+    /// Only the Virtual `DocType` bridge passes a bound (`virtual-call`): the
+    /// instance serializes its calls, and a cycle between two apps that read
+    /// each other's virtual `DocType`s must answer a retryable timeout instead
+    /// of parking a worker forever.
+    #[allow(clippy::option_if_let_else)] // `call` is FnOnce and moved into either branch; `map_or_else` cannot share it
+    pub(super) fn handle_request_with_wait(
+        &self,
+        route_id: &str,
+        req: &HttpRequest,
+        user: Option<User>,
+        wait: Option<std::time::Duration>,
+    ) -> FResult<Response> {
+        let call = |store: &mut wasmtime::Store<RealHostState>, instance: &crate::FerrisApp| {
             // A verified client certificate with no session authenticates a
             // *device*, not a user. Bind the service principal derived from
             // the certificate facts; a real session user always wins over it.
@@ -212,7 +248,11 @@ impl Plugin {
                     source: e,
                 }),
             }
-        })
+        };
+        match wait {
+            Some(budget) => self.invoke_bounded(budget, call),
+            None => self.invoke(call),
+        }
     }
 
     /// Route a declared API method into `handle-request` under the reserved
@@ -279,6 +319,11 @@ impl Plugin {
         let Some(mut guard) = self.store.try_lock() else {
             return Ok(None);
         };
+        // This path holds the instance lock without going through `invoke`;
+        // mark it owned so a virtual DocType reached from the event handler is
+        // refused instead of deadlocking on the same lock.
+        *self.owner.lock() = Some(std::thread::current().id());
+        let _owner_guard = super::call::OwnerGuard(self);
         let was = IN_GUEST_CALL.with(|flag| flag.replace(true));
         let _call_guard = GuestCallGuard(was);
         guard.set_epoch_deadline(PER_CALL_EPOCH_BUDGET);

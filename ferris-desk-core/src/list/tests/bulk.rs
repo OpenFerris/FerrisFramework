@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use crate::effect::{Effect, Intent, WriteVerb};
+use crate::effect::{Effect, Intent};
 use crate::list::{BulkProgress, ListCommand, reduce};
 
 use super::{initialised, loaded};
@@ -54,9 +54,13 @@ fn bulk_delete_only_touches_the_loaded_selection_in_a_stable_order() {
             Effect::Request { request, intent } => {
                 assert_eq!(
                     intent,
-                    &Intent::Write {
-                        verb: WriteVerb::Delete
+                    &Intent::BulkDelete {
+                        names: vec!["TASK-1".to_string(), "TASK-2".to_string()]
                     }
+                );
+                assert_eq!(
+                    request.body.as_ref().expect("body")["names"],
+                    serde_json::json!(["TASK-1", "TASK-2"])
                 );
                 (request.method.as_str(), request.path.as_str())
             }
@@ -65,10 +69,8 @@ fn bulk_delete_only_touches_the_loaded_selection_in_a_stable_order() {
         .collect();
     assert_eq!(
         paths,
-        vec![
-            ("DELETE", "/api/resource/Task/TASK-1"),
-            ("DELETE", "/api/resource/Task/TASK-2"),
-        ]
+        vec![("POST", "/api/data/bulk-delete/Task")],
+        "the batch is one server-side request, not one DELETE per document"
     );
 
     reduce(&mut state, ListCommand::BulkProgressed { done: 2 });

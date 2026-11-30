@@ -6,6 +6,7 @@ use crate::host::UserContext;
 use anyhow::Result;
 use ferris_auth::permissions::{Resource, check_permission};
 use ferris_auth::user::User;
+use ferris_core::permissions::{has_user_permissions_for, is_superuser};
 use ferris_document::engine::EngineContext;
 use ferris_document::naming::NamingSeriesStore;
 
@@ -27,36 +28,59 @@ impl RealHostApi {
         name: Option<&str>,
     ) -> Result<bool> {
         let user = self.current_user().unwrap_or_else(User::guest);
+        // Resolve the effective metadata once: it carries the declared `Link`
+        // fields a `User Permission` needs, and the system read below must see
+        // those columns instead of the system-only shape.
+        let meta = ferris_schema::effective_meta(&self.pool, doctype).await?;
 
-        // Resolve the row's owner once. A missing row and a denied row answer
-        // the same: the guest learns the verdict, never whether an arbitrary id
+        // Resolve the row once. A missing row and a denied row answer the
+        // same: the guest learns the verdict, never whether an arbitrary id
         // exists (existence oracle).
-        let owner = match name {
+        let stored = match name {
             Some(row_name) => {
-                // Row-level check: resolve the row's owner under the system
-                // service principal (the same identity in-app notifications are
-                // written as), then evaluate the policy with `if_owner` bound
-                // so row ownership grants fire. The caller only ever learns
-                // the yes/no — never the owner.
+                // Row-level check: resolve the row under the system service
+                // principal (the same identity in-app notifications are written
+                // as), then evaluate the policy with `if_owner` bound so row
+                // ownership grants fire. The caller only ever learns the
+                // yes/no — never the owner.
                 let mut system = EngineContext::new(doctype, "");
+                system.meta = meta.as_ref();
                 system.user = Some(Self::notification_service_user());
-                let value = match self.engine.get(&system, row_name).await {
-                    Ok(value) => value,
+                match self.engine.get(&system, row_name).await {
+                    Ok(value) => Some(value),
                     Err(ferris_core::Error::Document(ferris_core::DocumentError::NotFound {
                         ..
                     })) => return Ok(false),
                     Err(e) => return Err(e.into()),
-                };
-                Some(
-                    value
-                        .get("owner")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string(),
-                )
+                }
             }
             None => None,
         };
+        let owner = stored.as_ref().map(|value| {
+            value
+                .get("owner")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string()
+        });
+
+        // A `User Permission` can narrow rows through a `Link` to another
+        // DocType (`Sales Order.customer`), which the DocType-level policy
+        // cannot see. Evaluate the same per-row predicate the engine uses on
+        // `get`/`list`; when the caller has no rule for this DocType this is a
+        // no-op, and a rule that cannot be proven admits the row (the engine
+        // had the full document, so the answer matches a subsequent `get`).
+        if let Some(document) = stored.as_ref()
+            && !is_superuser(&user)
+            && has_user_permissions_for(&user.id, doctype)
+        {
+            let mut ctx = EngineContext::new(doctype, "");
+            ctx.meta = meta.as_ref();
+            ctx.user = Some(user.clone());
+            if !ferris_document::user_permission_allows_document(&ctx, document) {
+                return Ok(false);
+            }
+        }
 
         // `Permission` implements `std::str::FromStr`; a name outside the
         // built-in rights is a **custom permission type**

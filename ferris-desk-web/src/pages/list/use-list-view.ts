@@ -36,6 +36,8 @@ import { loadMeta } from "@/lib/meta-cache";
 import { listProjection } from "@/lib/list-projection";
 import {
   canCreate as metaCanCreate,
+  canDelete as metaCanDelete,
+  canWrite as metaCanWrite,
   filterFields as readFilterFields,
   listColumns,
   readListMeta,
@@ -74,7 +76,6 @@ export function useListView() {
     module.list_close(opened);
   });
   let disposed = false;
-  let fetchingMore = false;
   /** Increments per `load()`; a slower earlier load must not paint over it. */
   let loadToken = 0;
 
@@ -88,6 +89,8 @@ export function useListView() {
   const quickFields = createMemo(() => standardFilterFields(meta()));
   const filterFields = createMemo(() => readFilterFields(meta()));
   const canCreate = createMemo(() => metaCanCreate(meta(), session.user()?.roles ?? []));
+  const canDelete = createMemo(() => metaCanDelete(meta(), session.user()?.roles ?? []));
+  const canWrite = createMemo(() => metaCanWrite(meta(), session.user()?.roles ?? []));
 
   let hooks: ListHooks;
   hooks = {
@@ -297,26 +300,23 @@ export function useListView() {
     void send({ SetOnlyLiked: !onlyLiked() });
   };
 
-  const nextPage = () => {
-    const current = view();
-    if (
-      current === null ||
-      current.loading ||
-      current.loading_more ||
-      !current.has_more ||
-      fetchingMore
-    ) {
+  const applySearch = (term: string) => {
+    setSearch(term);
+    void send({ SetSearch: term });
+  };
+
+  const setPage = (page: number) => {
+    if (!Number.isFinite(page) || page < 0) {
       return;
     }
-    fetchingMore = true;
-    const pending = send("NextPage");
-    if (pending === undefined) {
-      fetchingMore = false;
+    void send({ SetPage: Math.trunc(page) });
+  };
+
+  const setPageSize = (size: number) => {
+    if (!Number.isFinite(size) || size <= 0) {
       return;
     }
-    void pending.finally(() => {
-      fetchingMore = false;
-    });
+    void send({ SetPageSize: Math.trunc(size) });
   };
 
   // ── Export / print / copy ───────────────────────────────────────────────
@@ -352,6 +352,38 @@ export function useListView() {
     );
   };
 
+  /**
+   * Export the filtered set from the server.
+   *
+   * The page/selection export above is client-side and deliberately small; this
+   * one sends the core's applied filters, search and order to
+   * `GET /api/data/export/{doctype}`, which pages the whole matching set and
+   * authorizes every row. No second `fetch` is introduced: `list-actions` uses
+   * the shared transport.
+   */
+  const exportFiltered = async (format: "csv" | "json"): Promise<void> => {
+    const current = view();
+    if (current === null) {
+      return;
+    }
+    const { exportFiltered: runExport } = await import("@/lib/list-actions");
+    const outcome = await runExport(doctype(), {
+      format,
+      filters: [...advanced(), ...quick()],
+      search: search(),
+      orderBy: current.order,
+      limit: 10_000,
+    });
+    if (!outcome.ok) {
+      pushToast("error", outcome.message);
+      return;
+    }
+    pushToast(
+      "success",
+      tOr("components.list.export.filtered_done", "The filtered set was exported."),
+    );
+  };
+
   // The view persists on every change (`persist_key` from the core); the Desk
   // has no separate "save view" button, so neither does this page.
 
@@ -370,10 +402,13 @@ export function useListView() {
     quickFields,
     filterFields,
     canCreate,
+    canDelete,
+    canWrite,
     failure,
     missing,
     advanced,
     quick,
+    search,
     bulkBatch,
     setBulkBatch,
     importOpen,
@@ -385,12 +420,15 @@ export function useListView() {
     send,
     applyFilters,
     applyQuickFilters,
+    applySearch,
     clearFilters,
     toggleOnlyLiked,
-    nextPage,
+    setPage,
+    setPageSize,
     toggleRow,
     selectedRows,
     exportRows,
+    exportFiltered,
     filtered,
   };
 }

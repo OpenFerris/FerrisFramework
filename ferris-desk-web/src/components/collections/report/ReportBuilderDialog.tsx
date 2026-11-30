@@ -1,53 +1,64 @@
 /**
- * The "New List Report" dialog.
+ * The List Report builder: create a new definition or edit a saved one.
  *
- * It builds the version-1 definition documented in `lib/report-builder.ts`
- * and creates one `Report` document with `report_type = "List Report"`. The
- * form never calls the list endpoint: saving stores the definition, and the
- * Reports section runs it through the same endpoint as any list.
+ * It builds the version-1 definition documented in `lib/report-builder.ts`.
+ * Saving creates or updates one `Report` document with
+ * `report_type = "List Report"`. The form never calls the list/aggregate
+ * endpoints: saving stores the definition, and the Reports section runs it
+ * through the same endpoint as any list.
  *
  * Columns are a multi-select over every value field the DocType metadata
  * declares (plus the engine-stamped fields); `name` is the default. Filters
  * reuse the list builder's field/operator controls and its "drop blank rows"
- * rule, so a half-typed filter never reaches a saved definition.
+ * rule, so a half-typed filter never reaches a saved definition. Grouping and
+ * the aggregate functions live in `ReportGroupingEditor`; the server validates
+ * them again on every run.
  */
 
 import { createEffect, createSignal, For, Show } from "solid-js";
 
-import type { ListFilterOp } from "@bindings/ListFilterOp";
-
 import { tOr } from "@/app/text";
 import { Button } from "@/components/ui/button";
 import { AppDialog as Dialog } from "@/components/ui/dialog";
-import { Checkbox, Input, Select } from "@/components/ui/input";
-import { FilterValueInput } from "@/components/list/filter-controls";
+import { Checkbox, Input } from "@/components/ui/input";
 import { ListIcon } from "@/components/list/icons";
 import {
   defaultOperator,
-  OPERATOR_LABELS,
-  operatorsFor,
   toFilters,
   type FilterDraft,
 } from "@/lib/list-filters";
 import { labelOf, type ListMetaField } from "@/lib/list-meta";
+import { definitionErrorText } from "@/components/collections/report/report-text";
+import {
+  ReportGroupingEditor,
+  type AggregateDraft,
+} from "@/components/collections/report/ReportGroupingEditor";
+import {
+  ReportFilterEditor,
+  type FilterRow,
+} from "@/components/collections/report/ReportFilterEditor";
+import { ReportLayoutEditor } from "@/components/collections/report/ReportLayoutEditor";
 import {
   createListReport,
+  updateListReport,
   type CreateListReportInput,
 } from "@/lib/report-builder-data";
 import {
-  DEFAULT_REPORT_LIMIT,
+  defaultAggregateAlias,
+  isNumericReportField,
+  isReportAggregateFunc,
   MAX_REPORT_LIMIT,
+  parseReportDefinition,
   REPORT_DEFINITION_VERSION,
+  type ReportAggregate,
+  type ReportAggregateFunc,
   type ReportDefinition,
   type ReportSortDirection,
   type SavedReport,
 } from "@/lib/report-builder";
 
-interface FilterRow extends FilterDraft {
-  id: number;
-}
-
 let nextRowId = 1;
+let nextAggregateId = 1;
 
 function stagedRow(field: ListMetaField): FilterRow {
   const row: FilterRow = {
@@ -61,13 +72,39 @@ function stagedRow(field: ListMetaField): FilterRow {
   return row;
 }
 
+function countDraft(): AggregateDraft {
+  const draft: AggregateDraft = {
+    id: nextAggregateId,
+    func: "count",
+    field: "",
+    alias: "count",
+  };
+  nextAggregateId += 1;
+  return draft;
+}
+
+function draftFrom(
+  aggregate: ReportAggregate,
+): AggregateDraft {
+  const draft: AggregateDraft = {
+    id: nextAggregateId,
+    func: aggregate.func,
+    field: aggregate.field ?? "",
+    alias: aggregate.alias,
+  };
+  nextAggregateId += 1;
+  return draft;
+}
+
 export interface ReportBuilderDialogProps {
   open: boolean;
   doctype: string;
   /** `reportDefinitionFields(meta)`: every field a column/filter may use. */
   fields: readonly ListMetaField[];
+  /** A saved List Report to edit, or `null` to create a new one. */
+  editing: SavedReport | null;
   onClose: () => void;
-  onCreated: (report: SavedReport) => void;
+  onSaved: (report: SavedReport) => void;
 }
 
 export function ReportBuilderDialog(props: ReportBuilderDialogProps) {
@@ -77,6 +114,8 @@ export function ReportBuilderDialog(props: ReportBuilderDialogProps) {
   const [sortField, setSortField] = createSignal("");
   const [sortDirection, setSortDirection] = createSignal<ReportSortDirection>("asc");
   const [limitText, setLimitText] = createSignal("");
+  const [groupBy, setGroupBy] = createSignal<string[]>([]);
+  const [aggregates, setAggregates] = createSignal<AggregateDraft[]>([]);
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
 
@@ -85,26 +124,69 @@ export function ReportBuilderDialog(props: ReportBuilderDialogProps) {
 
   const firstField = (): ListMetaField | undefined => props.fields[0];
 
+  const reset = (): void => {
+    setName("");
+    setError(null);
+    setBusy(false);
+    setRows([]);
+    setSortField("");
+    setSortDirection("asc");
+    setLimitText("");
+    setGroupBy([]);
+    setAggregates([]);
+    const available = props.fields;
+    const defaultColumns = available.some((field) => field.fieldname === "name")
+      ? ["name"]
+      : available[0] === undefined
+        ? []
+        : [available[0].fieldname];
+    setColumns(defaultColumns);
+  };
+
+  const load = (editing: SavedReport): void => {
+    reset();
+    setName(editing.reportName);
+    const parsed = parseReportDefinition(editing.query);
+    if (!parsed.ok) {
+      setError(definitionErrorText(parsed.error));
+      return;
+    }
+    const definition = parsed.definition;
+    setColumns([...definition.columns]);
+    setRows(
+      definition.filters.map((filter) => ({
+        id: nextRowId++,
+        field: filter.field,
+        op: filter.op,
+        value: filter.value,
+        or: filter.or,
+      })),
+    );
+    setSortField(definition.sort?.field ?? "");
+    setSortDirection(definition.sort?.direction ?? "asc");
+    setLimitText(definition.limit === null ? "" : String(definition.limit));
+    setGroupBy([...definition.groupBy]);
+    const drafts = definition.aggregates.map(draftFrom);
+    setAggregates(
+      definition.groupBy.length === 0
+        ? []
+        : drafts.length === 0
+          ? [countDraft()]
+          : drafts,
+    );
+  };
+
   createEffect(
-    () => props.open,
-    (open) => {
+    () => ({ open: props.open, editing: props.editing }),
+    ({ open, editing }) => {
       if (!open) {
         return;
       }
-      setName("");
-      setError(null);
-      setBusy(false);
-      setRows([]);
-      setSortField("");
-      setSortDirection("asc");
-      setLimitText("");
-      const available = props.fields;
-      const defaultColumns = available.some((field) => field.fieldname === "name")
-        ? ["name"]
-        : available[0] === undefined
-          ? []
-          : [available[0].fieldname];
-      setColumns(defaultColumns);
+      if (editing !== null) {
+        load(editing);
+        return;
+      }
+      reset();
     },
   );
 
@@ -145,6 +227,101 @@ export function ReportBuilderDialog(props: ReportBuilderDialogProps) {
     setRows((current) => current.filter((row) => row.id !== id));
   };
 
+  const aliasFor = (
+    func: ReportAggregateFunc,
+    field: string,
+    current: readonly AggregateDraft[],
+    ignoreId?: number,
+  ): string => {
+    const base = defaultAggregateAlias(func, field === "" ? null : field);
+    let alias = base;
+    let suffix = 2;
+    while (
+      current.some((row) => row.id !== ignoreId && row.alias === alias)
+    ) {
+      alias = `${base}_${suffix}`;
+      suffix += 1;
+    }
+    return alias;
+  };
+
+  const toggleGroup = (fieldname: string, checked: boolean): void => {
+    const next = checked
+      ? groupBy().includes(fieldname)
+        ? groupBy()
+        : [...groupBy(), fieldname]
+      : groupBy().filter((entry) => entry !== fieldname);
+    setGroupBy(next);
+    setAggregates((current) => {
+      if (next.length === 0) {
+        return [];
+      }
+      return current.length > 0 ? current : [countDraft()];
+    });
+  };
+
+  const addAggregate = (): void => {
+    if (!aggregates().some((row) => row.func === "count")) {
+      setAggregates((current) => [...current, countDraft()]);
+      return;
+    }
+    const numeric = props.fields.filter(isNumericReportField);
+    if (numeric.length === 0) {
+      return;
+    }
+    const used = new Set(
+      aggregates()
+        .filter((row) => row.func === "sum")
+        .map((row) => row.field),
+    );
+    const field = numeric.find((entry) => !used.has(entry.fieldname)) ?? numeric[0];
+    if (field === undefined) {
+      return;
+    }
+    setAggregates((current) => [
+      ...current,
+      {
+        id: nextAggregateId++,
+        func: "sum",
+        field: field.fieldname,
+        alias: aliasFor("sum", field.fieldname, current),
+      },
+    ]);
+  };
+
+  const updateAggregate = (
+    id: number,
+    patch: { func?: ReportAggregateFunc; field?: string },
+  ): void => {
+    setAggregates((current) =>
+      current.map((row) => {
+        if (row.id !== id) {
+          return row;
+        }
+        const func = patch.func ?? row.func;
+        const field =
+          func === "count"
+            ? ""
+            : (patch.field ?? row.field) ||
+              props.fields.find(isNumericReportField)?.fieldname ||
+              "";
+        if (func !== "count" && field === "") {
+          return row;
+        }
+        return {
+          ...row,
+          func,
+          field,
+          alias: aliasFor(func, field, current, id),
+        };
+      }),
+    );
+  };
+
+  const removeAggregate = (id: number): void => {
+    setAggregates((current) => current.filter((row) => row.id !== id));
+  };
+
   const readLimit = (): number | null | "invalid" => {
     const text = limitText().trim();
     if (text === "") {
@@ -170,7 +347,11 @@ export function ReportBuilderDialog(props: ReportBuilderDialogProps) {
       setError(tOr("views.report.builder.name_required", "Give the report a name."));
       return;
     }
-    const chosen = columns();
+    const grouping = groupBy();
+    let chosen = columns();
+    if (chosen.length === 0 && grouping.length > 0) {
+      chosen = [...grouping];
+    }
     if (chosen.length === 0) {
       setError(
         tOr("views.report.builder.columns_required", "Choose at least one column."),
@@ -187,6 +368,40 @@ export function ReportBuilderDialog(props: ReportBuilderDialogProps) {
       );
       return;
     }
+    const drafts =
+      grouping.length === 0
+        ? []
+        : aggregates().length === 0
+          ? [countDraft()]
+          : aggregates();
+    for (const draft of drafts) {
+      if (!isReportAggregateFunc(draft.func)) {
+        setError(
+          tOr(
+            "views.report.builder.error_aggregate_function",
+            "Aggregate {index} uses an unknown function: {func}.",
+            [
+              ["index", String(drafts.indexOf(draft) + 1)],
+              ["func", String(draft.func)],
+            ],
+          ),
+        );
+        return;
+      }
+      if (draft.func !== "count" && draft.field === "") {
+        setError(
+          tOr(
+            "views.report.builder.error_aggregate_field",
+            "Aggregate {index} needs a valid numeric field: {field}.",
+            [
+              ["index", String(drafts.indexOf(draft) + 1)],
+              ["field", "—"],
+            ],
+          ),
+        );
+        return;
+      }
+    }
 
     const definition: ReportDefinition = {
       version: REPORT_DEFINITION_VERSION,
@@ -197,31 +412,57 @@ export function ReportBuilderDialog(props: ReportBuilderDialogProps) {
           ? null
           : { field: sortField(), direction: sortDirection() },
       limit,
-    };
-    const input: CreateListReportInput = {
-      name: reportName,
-      doctype: props.doctype,
-      definition,
+      groupBy: grouping,
+      aggregates: drafts.map((draft) => ({
+        func: draft.func,
+        field: draft.func === "count" && draft.field === "" ? null : draft.field,
+        alias: draft.alias,
+      })),
     };
 
     setBusy(true);
-    const result = await createListReport(input);
+    const editing = props.editing;
+    const result = editing === null
+      ? await createListReport({
+          name: reportName,
+          doctype: props.doctype,
+          definition,
+        } satisfies CreateListReportInput)
+      : await updateListReport({
+          name: editing.name,
+          reportName,
+          doctype: props.doctype,
+          definition,
+        });
     setBusy(false);
     if (!result.ok) {
       setError(result.message);
       return;
     }
-    props.onCreated(result.value);
+    props.onSaved(result.value);
   };
+
+  const editing = () => props.editing !== null;
 
   return (
     <Dialog
       open={props.open}
-      title={tOr("views.report.builder.create_title", "New List Report")}
-      description={tOr(
-        "views.report.builder.create_description",
-        "Save columns, filters and ordering as a Report document for this DocType.",
-      )}
+      title={
+        editing()
+          ? tOr("views.report.builder.edit_title", "Edit List Report")
+          : tOr("views.report.builder.create_title", "New List Report")
+      }
+      description={
+        editing()
+          ? tOr(
+              "views.report.builder.edit_description",
+              "Change the saved columns, filters, grouping and ordering for this DocType.",
+            )
+          : tOr(
+              "views.report.builder.create_description",
+              "Save columns, filters, grouping and ordering as a Report document for this DocType.",
+            )
+      }
       onClose={() => {
         if (!busy()) {
           props.onClose();
@@ -235,8 +476,12 @@ export function ReportBuilderDialog(props: ReportBuilderDialogProps) {
           </Button>
           <Button disabled={busy() || props.fields.length === 0} onClick={() => void save()}>
             {busy()
-              ? tOr("views.report.builder.saving", "Saving…")
-              : tOr("views.report.builder.save", "Save report")}
+              ? editing()
+                ? tOr("views.report.builder.updating", "Updating…")
+                : tOr("views.report.builder.saving", "Saving…")
+              : editing()
+                ? tOr("views.report.builder.update", "Update report")
+                : tOr("views.report.builder.save", "Save report")}
           </Button>
         </>
       }
@@ -275,7 +520,7 @@ export function ReportBuilderDialog(props: ReportBuilderDialogProps) {
             <p class="text-xs text-muted-foreground">
               {tOr(
                 "views.report.builder.columns_help",
-                "The table shows these fields in the order you pick them; name is the default.",
+                "The table shows these fields in the order you pick them; name is the default. A grouped report shows its group keys and aggregates instead.",
               )}
             </p>
             <div class="max-h-40 overflow-y-auto rounded-lg border border-border p-2">
@@ -302,194 +547,34 @@ export function ReportBuilderDialog(props: ReportBuilderDialogProps) {
             </div>
           </fieldset>
 
-          <fieldset class="flex flex-col gap-2">
-            <legend class="text-sm font-medium">
-              {tOr("views.report.builder.filters", "Filters")}
-            </legend>
-            <p class="text-xs text-muted-foreground">
-              {tOr(
-                "views.report.builder.filters_help",
-                "Every row must match. Blank value rows are ignored.",
-              )}
-            </p>
-            <Show
-              when={rows().length > 0}
-              fallback={
-                <p class="rounded-lg border border-dashed px-3 py-3 text-xs text-muted-foreground">
-                  {tOr(
-                    "views.report.builder.no_filters",
-                    "No filters: the report covers the whole DocType.",
-                  )}
-                </p>
-              }
-            >
-              <div class="flex flex-col gap-2">
-                <For each={rows()} keyed={false}>
-                  {(row) => {
-                    const selectedField = () => fieldFor(row().field) ?? firstField();
-                    const label = () =>
-                      selectedField() === undefined
-                        ? row().field
-                        : labelOf(selectedField() as ListMetaField);
-                    return (
-                      <div class="flex flex-col gap-2 rounded-lg border border-border/60 p-2 sm:flex-row sm:flex-wrap sm:items-center">
-                        <label class="sr-only" for={`saved-report-field-${row().id}`}>
-                          {tOr("views.report.builder.filter_field", "Filter field")}
-                        </label>
-                        <Select
-                          id={`saved-report-field-${row().id}`}
-                          class="h-8! min-w-0 flex-1 sm:max-w-48"
-                          value={row().field}
-                          onChange={(event) =>
-                            pickField(row().id, event.currentTarget.value)
-                          }
-                        >
-                          <For each={props.fields}>
-                            {(field) => (
-                              <option value={field.fieldname}>{labelOf(field)}</option>
-                            )}
-                          </For>
-                        </Select>
+          <ReportGroupingEditor
+            fields={props.fields}
+            groupBy={groupBy()}
+            aggregates={aggregates()}
+            onToggleGroup={toggleGroup}
+            onAddAggregate={addAggregate}
+            onUpdateAggregate={updateAggregate}
+            onRemoveAggregate={removeAggregate}
+          />
 
-                        <Select
-                          aria-label={`${label()} — ${tOr(
-                            "views.report.builder.filter_operator",
-                            "Filter operator",
-                          )}`}
-                          class="h-8! sm:w-40"
-                          value={row().op}
-                          onChange={(event) =>
-                            updateRow(row().id, {
-                              op: event.currentTarget.value as ListFilterOp,
-                            })
-                          }
-                        >
-                          <For each={operatorsFor(selectedField()?.fieldtype ?? "")}>
-                            {(op) => (
-                              <option value={op}>
-                                {tOr(OPERATOR_LABELS[op].key, OPERATOR_LABELS[op].label)}
-                              </option>
-                            )}
-                          </For>
-                        </Select>
+          <ReportFilterEditor
+            fields={props.fields}
+            rows={rows()}
+            onAdd={addRow}
+            onRemove={removeRow}
+            onPickField={pickField}
+            onUpdate={updateRow}
+          />
 
-                        <div class="min-w-0 flex-1 sm:basis-52">
-                          <Show when={selectedField()}>
-                            {(field) => (
-                              <FilterValueInput
-                                field={field()}
-                                value={row().value}
-                                class="h-8! w-full"
-                                label={tOr(
-                                  "views.report.builder.filter_value",
-                                  "Value of {field}",
-                                  [["field", label()]],
-                                )}
-                                onInput={(value) => updateRow(row().id, { value })}
-                              />
-                            )}
-                          </Show>
-                        </div>
-
-                        <Button
-                          variant="ghost"
-                          size="icon-xs"
-                          class="shrink-0"
-                          aria-label={tOr(
-                            "views.report.builder.remove_filter",
-                            "Remove filter",
-                          )}
-                          onClick={() => removeRow(row().id)}
-                        >
-                          <ListIcon name="x" class="size-4" />
-                        </Button>
-                      </div>
-                    );
-                  }}
-                </For>
-              </div>
-            </Show>
-            <Button
-              variant="ghost"
-              size="sm"
-              class="self-start"
-              onClick={addRow}
-              disabled={props.fields.length === 0}
-            >
-              <ListIcon name="plus" class="size-4" />
-              {tOr("views.report.builder.add_filter", "Add filter")}
-            </Button>
-          </fieldset>
-
-          <div class="flex flex-col gap-3 sm:flex-row">
-            <label class="flex flex-1 flex-col gap-1.5 text-sm">
-              <span class="font-medium">
-                {tOr("views.report.builder.sort", "Sort")}
-              </span>
-              <Select
-                class="h-8!"
-                value={sortField()}
-                onChange={(event) => setSortField(event.currentTarget.value)}
-              >
-                <option value="">
-                  {tOr(
-                    "views.report.builder.sort_default",
-                    "Default (newest first)",
-                  )}
-                </option>
-                <For each={props.fields}>
-                  {(field) => (
-                    <option value={field.fieldname}>{labelOf(field)}</option>
-                  )}
-                </For>
-              </Select>
-            </label>
-
-            <label class="flex flex-col gap-1.5 text-sm sm:w-40">
-              <span class="font-medium">
-                {tOr("views.report.builder.direction", "Direction")}
-              </span>
-              <Select
-                class="h-8!"
-                value={sortDirection()}
-                disabled={sortField() === ""}
-                onChange={(event) =>
-                  setSortDirection(
-                    event.currentTarget.value === "desc" ? "desc" : "asc",
-                  )
-                }
-              >
-                <option value="asc">
-                  {tOr("views.report.builder.asc", "Ascending")}
-                </option>
-                <option value="desc">
-                  {tOr("views.report.builder.desc", "Descending")}
-                </option>
-              </Select>
-            </label>
-
-            <label class="flex flex-col gap-1.5 text-sm sm:w-40">
-              <span class="font-medium">
-                {tOr("views.report.builder.limit", "Page limit")}
-              </span>
-              <Input
-                type="number"
-                min="1"
-                max={String(MAX_REPORT_LIMIT)}
-                step="1"
-                value={limitText()}
-                placeholder={String(DEFAULT_REPORT_LIMIT)}
-                onInput={(event) => setLimitText(event.currentTarget.value)}
-              />
-              <span class="text-[11px] text-muted-foreground">
-                {tOr(
-                  "views.report.builder.limit_help",
-                  "Leave blank for {count} rows.",
-                  [["count", String(DEFAULT_REPORT_LIMIT)]],
-                )}
-              </span>
-            </label>
-          </div>
+          <ReportLayoutEditor
+            fields={props.fields}
+            sortField={sortField()}
+            sortDirection={sortDirection()}
+            limitText={limitText()}
+            onSortField={setSortField}
+            onSortDirection={setSortDirection}
+            onLimit={setLimitText}
+          />
         </Show>
 
         <Show when={error()}>

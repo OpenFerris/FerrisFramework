@@ -45,18 +45,16 @@ web = ["cms", "dep:tower"]
 realtime = ["dep:ferris-realtime", "dep:socketioxide"]
 jobs = ["dep:ferris-jobs", "dep:redis"]
 scheduler = ["jobs", "dep:ferris-scheduler"]
-# The Desk email routes parse their request bodies with `serde::Deserialize`.
-email = ["jobs", "dep:ferris-email", "dep:serde"]
+email = ["jobs", "dep:ferris-email"]
 files = ["dep:ferris-files"]
 print = ["dep:ferris-print"]
 report = ["dep:ferris-report"]
-integrations = ["dep:ferris-integrations"]
+integrations = ["dep:ferris-integrations", "ferris-integrations/ldap"]
 wasm = [
     "dep:ferris-wasm",
     "dep:socket2",
     "dep:futures-util",
     "dep:parking_lot",
-    "dep:serde",
     "dep:tokio-tungstenite",
     "dep:tokio-stream",
 ]
@@ -87,10 +85,10 @@ ferris-document = { path = "../../FerrisCore/ferris-document" }
 
 # Verticals: each one optional, pulled in only by its own feature.
 ferris-files = { path = "../ferris-files", features = ["http"], optional = true }
-ferris-realtime = { path = "../ferris-realtime", optional = true }
+ferris-realtime = { path = "../ferris-realtime", features = ["module"], optional = true }
 ferris-website = { path = "../ferris-website", optional = true }
-ferris-jobs = { path = "../ferris-jobs", optional = true }
-ferris-scheduler = { path = "../ferris-scheduler", optional = true }
+ferris-jobs = { path = "../ferris-jobs", features = ["module"], optional = true }
+ferris-scheduler = { path = "../ferris-scheduler", features = ["module"], optional = true }
 ferris-email = { path = "../ferris-email", features = ["module"], optional = true }
 ferris-print = { path = "../ferris-print", features = ["http"], optional = true }
 ferris-report = { path = "../ferris-report", features = ["http"], optional = true }
@@ -99,7 +97,7 @@ ferris-wasm = { path = "../ferris-wasm", optional = true }
 # Server Script and Script Report. Always compiled: the `Server Script` and
 # `Report` DocTypes exist in every build, and the client endpoint is part of the
 # API base. Rhai is pure Rust, so this costs no native stack.
-ferris-script = { path = "../ferris-script" }
+ferris-script = { path = "../ferris-script", features = ["module"] }
 
 # Optional dependencies that exist only for one optional subsystem: keeping them
 # non-optional would either fail `unused_crate_dependencies` in an `api`-only
@@ -125,7 +123,9 @@ base64 = { workspace = true }
 rcgen = { workspace = true }
 rustls = { workspace = true }
 rustls-pemfile = { workspace = true }
-serde = { workspace = true, optional = true }
+# The framework base methods (`/api/method`) always deserialize their params,
+# so `serde` is part of the API base, not of the optional email feature.
+serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 time = { workspace = true }

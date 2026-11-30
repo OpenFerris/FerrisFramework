@@ -6,10 +6,14 @@
  * loader fetches the enabled rows for the DocType and runs them against a small
  * `ClientScriptApi`; a route change during the fetch (or while a script runs)
  * is observed through `isStale`, so a script never writes into the next form.
+ * A script's top-level body is its `onload`; `on`/`off` register handlers on
+ * the opening's registry, which the loader dispatches for `validate`,
+ * `before_save`, `after_save` and `refresh`.
  *
  * The API is the stable minimum ([`ClientScriptApi`] in `lib/client-scripts.ts`):
- * `doc`, `get_value`, `set_value`, `refresh`, `call`, `notify` and `log`. Every
- * write goes through the form core's commands, never around it.
+ * `doc`, `get_value`, `set_value`, `refresh`, `call`, `on`, `off`, `abort`,
+ * `notify` and `log`. Every write goes through the form core's commands, never
+ * around it.
  */
 
 import type { FormView, JsonValue } from "@/types/bridge";
@@ -22,9 +26,12 @@ import {
   type FetchSuccess,
 } from "@/lib/effects";
 import {
+  ClientScriptAbort,
+  createClientScriptEventRegistry,
   fetchClientScripts,
   runClientScripts,
   type ClientScriptApi,
+  type ClientScriptEventRegistry,
 } from "@/lib/client-scripts";
 
 export interface ClientScriptHost {
@@ -39,6 +46,8 @@ export interface ClientScriptHost {
   sendText: (field: string, text: string) => void;
   sendCheck: (field: string, checked: boolean) => void;
   reload: () => void | Promise<void>;
+  /** The opening's event registry; a standalone call gets a private one. */
+  events?: ClientScriptEventRegistry;
 }
 
 function succeeded(outcome: FetchOutcome): outcome is FetchSuccess {
@@ -65,8 +74,14 @@ function asText(value: string | number | boolean | null): string {
 
 /** Build the API object one form opening's scripts share. */
 export function createClientScriptApi(host: ClientScriptHost): ClientScriptApi {
+  const events = host.events ?? createClientScriptEventRegistry();
   return {
     doc: host.doc(),
+    on: (event, handler) => events.on(event, handler),
+    off: (event, handler) => events.off(event, handler),
+    abort: (message) => {
+      throw new ClientScriptAbort(String(message));
+    },
     get_value: (field) => {
       const state = host.view()?.fields.find((candidate) => candidate.fieldname === field);
       if (state === undefined) {

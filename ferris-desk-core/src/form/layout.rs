@@ -27,6 +27,13 @@ pub struct FormSection {
     pub heading: String,
     /// How many columns the section's items flow into.
     pub cols: u32,
+    /// The `Section Break` declared the section collapsible.
+    pub collapsible: bool,
+    /// The section starts collapsed. Computed with
+    /// [`crate::rules::is_collapsed`] on the current field values, so the
+    /// renderer paints the state the core decided instead of re-evaluating the
+    /// expression itself.
+    pub collapsed: bool,
     pub items: Vec<FormSectionItem>,
 }
 
@@ -54,6 +61,9 @@ pub(super) const VALUELESS_TYPES: &[&str] = &[
     "Attachment Gallery",
     "Heading",
     "Widget",
+    // `Image` displays the file the field named in `options` owns; it stores
+    // no value of its own (Frappe's no-value field).
+    "Image",
 ];
 
 /// Whether `fieldtype` is one of [`VALUELESS_TYPES`].
@@ -91,6 +101,8 @@ pub fn build_form_layout(fields: &[FieldState]) -> (Vec<String>, Vec<FormSection
                     tab: cur_tab.clone(),
                     heading: String::new(),
                     cols: 1,
+                    collapsible: false,
+                    collapsed: false,
                     items: Vec::new(),
                 });
                 section_idx = Some(sections.len() - 1);
@@ -133,6 +145,8 @@ pub fn build_form_layout(fields: &[FieldState]) -> (Vec<String>, Vec<FormSection
                     tab: cur_tab.clone(),
                     heading: f.label.clone(),
                     cols: 1,
+                    collapsible: f.collapsible,
+                    collapsed: crate::rules::is_collapsed(fields, f),
                     items: Vec::new(),
                 });
                 section_idx = Some(sections.len() - 1);
@@ -252,9 +266,9 @@ pub fn build_fields(meta: &DynMeta, doc: &Value, is_new: bool) -> Vec<FieldState
                 serde_json::to_string_pretty(value).unwrap_or_default(),
                 false,
             ),
-            // An `Int` never shows a fractional part, even when an older save
-            // stored it as `12.0`.
-            ("Int", Value::Number(n)) => (
+            // An `Int`/`Duration` never shows a fractional part, even when an
+            // older save stored it as `12.0`.
+            ("Int" | "Duration", Value::Number(n)) => (
                 integral_number(n).map_or_else(|| n.to_string(), |value| value.to_string()),
                 false,
             ),
@@ -290,6 +304,11 @@ pub fn build_fields(meta: &DynMeta, doc: &Value, is_new: bool) -> Vec<FieldState
                 fm.default.as_deref() == Some("1"),
             ),
         };
+        let read_only = fm.read_only
+            || fm.r#virtual
+            || fieldtype == "Image"
+            || docstatus == 2
+            || (docstatus == 1 && !fm.allow_on_submit);
         fields_out.push(FieldState {
             fieldname: fm.fieldname.clone(),
             label: if fieldtype == "Tab Break" {
@@ -300,10 +319,7 @@ pub fn build_fields(meta: &DynMeta, doc: &Value, is_new: bool) -> Vec<FieldState
             fieldtype,
             options: fm.options.clone(),
             reqd: fm.reqd,
-            read_only: fm.read_only
-                || fm.r#virtual
-                || docstatus == 2
-                || (docstatus == 1 && !fm.allow_on_submit),
+            read_only,
             placeholder: fm.placeholder.clone(),
             description: fm.description.clone(),
             placeholder_key: None,
@@ -320,6 +336,9 @@ pub fn build_fields(meta: &DynMeta, doc: &Value, is_new: bool) -> Vec<FieldState
             mandatory_depends_on: fm.mandatory_depends_on.clone(),
             read_only_depends_on: fm.read_only_depends_on.clone(),
             collapsible_depends_on: fm.collapsible_depends_on.clone(),
+            collapsible: fm.collapsible,
+            no_copy: fm.no_copy,
+            set_only_once: fm.set_only_once,
             value: FieldValue { text, checked },
             error: None,
         });
@@ -484,7 +503,7 @@ fn error_for(fields: &[FieldState], index: usize) -> Option<FieldError> {
         return None;
     }
     match fieldtype {
-        "Int" | "Float" | "Currency" | "Percent" => number_error(field, trimmed),
+        "Int" | "Duration" | "Float" | "Currency" | "Percent" => number_error(field, trimmed),
         "Email" => (!trimmed.contains('@'))
             .then(|| FieldError::new(&field.fieldname, "components.form.validation.email")),
         "Phone" => {
@@ -562,7 +581,14 @@ fn number_error(field: &FieldState, trimmed: &str) -> Option<FieldError> {
                 .with_arg("max", max.to_string()),
         );
     }
-    if field.fieldtype == "Int" && number.fract() != 0.0 {
+    // A duration is a magnitude: seconds below zero have no clock spelling.
+    if field.fieldtype == "Duration" && number < 0.0 {
+        return Some(
+            FieldError::new(&field.fieldname, "components.form.validation.min")
+                .with_arg("min", "0".to_owned()),
+        );
+    }
+    if matches!(field.fieldtype.as_str(), "Int" | "Duration") && number.fract() != 0.0 {
         return Some(FieldError::new(
             &field.fieldname,
             "components.form.validation.integer",

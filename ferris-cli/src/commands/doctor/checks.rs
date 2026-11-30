@@ -264,6 +264,41 @@ pub(super) fn check_wit_version(cwd: &Path, bench_root: &Path) -> HealthCheck {
     }
 }
 
+/// The bench's log directory.
+///
+/// Logs still go to stdout by default; `logs/` is where a supervisor, systemd
+/// or an operator redirects them. A missing directory is a warning, not a
+/// failed boot: an older bench keeps working.
+pub(super) fn check_logs_dir(bench_root: &Path) -> HealthCheck {
+    if !bench_root.join("apps").is_dir() && !bench_root.join("sites").is_dir() {
+        return HealthCheck {
+            name: "Logs directory".to_string(),
+            passed: true,
+            message: "not a bench root: no logs/ expected".to_string(),
+            critical: false,
+        };
+    }
+    let path = bench_root.join("logs");
+    if path.is_dir() {
+        HealthCheck {
+            name: "Logs directory".to_string(),
+            passed: true,
+            message: format!("{} present", path.display()),
+            critical: false,
+        }
+    } else {
+        HealthCheck {
+            name: "Logs directory".to_string(),
+            passed: false,
+            message: format!(
+                "{} missing; run `ferris init` (or create it) if a supervisor redirects logs there",
+                path.display()
+            ),
+            critical: false,
+        }
+    }
+}
+
 pub(super) fn check_config_files(config_path: &Path) -> HealthCheck {
     if config_path.is_file() {
         HealthCheck {

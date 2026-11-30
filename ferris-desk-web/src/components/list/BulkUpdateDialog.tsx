@@ -1,13 +1,13 @@
 /**
  * Frappe's Bulk Update, wired to `POST /api/data/bulk-update/{doctype}`.
  *
- * One field and one value applied to every selected document; the server
+ * Several fields and values applied to every selected document; the server
  * authorizes each document on its own and returns per-row failures. This is the
- * safe alternative to editing the table row by row when a single field changes
- * for a selection.
+ * safe alternative to editing the table row by row when a field changes for a
+ * selection.
  */
 
-import { createEffect, createSignal, Show } from "solid-js";
+import { createEffect, createSignal, For, Show } from "solid-js";
 
 import { tOr } from "@/app/text";
 import { Button } from "@/components/ui/button";
@@ -60,37 +60,72 @@ function cast(field: ListMetaField | undefined, raw: string): JsonValue {
   return raw;
 }
 
+interface EditRow {
+  key: number;
+  fieldname: string;
+  value: string;
+}
+
 export function BulkUpdateDialog(props: BulkUpdateDialogProps) {
   const fields = () => editable(props.meta);
-  const [fieldname, setFieldname] = createSignal("");
-  const [value, setValue] = createSignal("");
+  const [rows, setRows] = createSignal<EditRow[]>([]);
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
   const [result, setResult] = createSignal<{ updated: number; failed: number } | null>(null);
+  let nextKey = 1;
 
-  const field = (): ListMetaField | undefined =>
-    fields().find((candidate) => candidate.fieldname === fieldname());
+  const fieldFor = (fieldname: string): ListMetaField | undefined =>
+    fields().find((candidate) => candidate.fieldname === fieldname);
+
+  const blankRow = (): EditRow => {
+    const used = new Set(rows().map((row) => row.fieldname));
+    const candidate = fields().find((field) => !used.has(field.fieldname)) ?? fields()[0];
+    return {
+      key: nextKey++,
+      fieldname: candidate?.fieldname ?? "",
+      value: candidate?.fieldtype === "Check" ? "true" : "",
+    };
+  };
 
   createEffect(
     () => props.open,
     (open) => {
       if (!open) {
-        setFieldname("");
-        setValue("");
+        setRows([]);
         setError(null);
         setResult(null);
         setBusy(false);
         return;
       }
-      const first = fields()[0];
-      setFieldname(first?.fieldname ?? "");
-      setValue(first?.fieldtype === "Check" ? "true" : "");
+      setRows([blankRow()]);
     },
   );
 
+  const addRow = (): void => {
+    setRows([...rows(), blankRow()]);
+  };
+
+  const updateRow = (key: number, patch: Partial<EditRow>): void => {
+    setRows(rows().map((row) => (row.key === key ? { ...row, ...patch } : row)));
+  };
+
+  const removeRow = (key: number): void => {
+    setRows(rows().filter((row) => row.key !== key));
+  };
+
   const run = async (): Promise<void> => {
-    const chosen = field();
-    if (busy() || chosen === undefined || props.names.length === 0) {
+    if (busy() || props.names.length === 0) {
+      return;
+    }
+    const values: Record<string, JsonValue> = {};
+    for (const row of rows()) {
+      const chosen = fieldFor(row.fieldname);
+      if (chosen === undefined) {
+        continue;
+      }
+      values[chosen.fieldname] = cast(chosen, row.value);
+    }
+    if (Object.keys(values).length === 0) {
       return;
     }
     setBusy(true);
@@ -101,7 +136,7 @@ export function BulkUpdateDialog(props: BulkUpdateDialogProps) {
       path: `/api/data/bulk-update/${encodeURIComponent(props.doctype)}`,
       body: {
         names: [...props.names],
-        values: { [chosen.fieldname]: cast(chosen, value()) },
+        values,
       },
     });
     setBusy(false);
@@ -114,6 +149,53 @@ export function BulkUpdateDialog(props: BulkUpdateDialogProps) {
     const failed = Array.isArray(body.errors) ? body.errors.length : 0;
     setResult({ updated, failed });
     props.onUpdated();
+  };
+
+  const valueControl = (row: EditRow) => {
+    const field = fieldFor(row.fieldname);
+    if (field?.fieldtype === "Check") {
+      return (
+        <Select
+          value={row.value}
+          onChange={(event) => updateRow(row.key, { value: event.currentTarget.value })}
+        >
+          <option value="true">{tOr("components.list.filter.yes", "Yes")}</option>
+          <option value="false">{tOr("components.list.filter.no", "No")}</option>
+        </Select>
+      );
+    }
+    if (field?.fieldtype === "Select") {
+      return (
+        <Select
+          value={row.value}
+          onChange={(event) => updateRow(row.key, { value: event.currentTarget.value })}
+        >
+          <option value="">—</option>
+          {(field.options ?? "")
+            .split("\n")
+            .map((option) => option.trim())
+            .filter((option) => option !== "")
+            .map((option) => (
+              <option value={option}>{option}</option>
+            ))}
+        </Select>
+      );
+    }
+    return (
+      <Input
+        type={
+          field?.fieldtype === "Date"
+            ? "date"
+            : ["Int", "Float", "Currency", "Percent", "Rating"].includes(
+                  field?.fieldtype ?? "",
+                )
+              ? "number"
+              : "text"
+        }
+        value={row.value}
+        onInput={(event) => updateRow(row.key, { value: event.currentTarget.value })}
+      />
+    );
   };
 
   return (
@@ -130,7 +212,7 @@ export function BulkUpdateDialog(props: BulkUpdateDialogProps) {
       }
       description={tOr(
         "views.list.bulk_description",
-        "Set one field on every selected document. Each document is checked for write permission.",
+        "Set one or more fields on every selected document. Each document is checked for write permission.",
       )}
       onClose={props.onClose}
       footer={
@@ -140,7 +222,7 @@ export function BulkUpdateDialog(props: BulkUpdateDialogProps) {
           </Button>
           <Button
             variant="default"
-            disabled={busy() || field() === undefined || props.names.length === 0}
+            disabled={busy() || rows().length === 0 || props.names.length === 0}
             onClick={() => void run()}
           >
             {busy() ? tOr("views.list.bulk_applying", "Applying…") : tOr("views.list.bulk_apply", "Apply")}
@@ -157,69 +239,56 @@ export function BulkUpdateDialog(props: BulkUpdateDialogProps) {
             </p>
           }
         >
-          <label class="flex flex-col gap-1.5 text-sm">
-            <span class="font-medium">{tOr("views.list.bulk_field", "Field")}</span>
-            <Select
-              value={fieldname()}
-              onChange={(event) => {
-                const next = event.currentTarget.value;
-                setFieldname(next);
-                const chosen = fields().find((candidate) => candidate.fieldname === next);
-                setValue(chosen?.fieldtype === "Check" ? "true" : "");
-              }}
-            >
-              {fields().map((candidate) => (
-                <option value={candidate.fieldname}>
-                  {candidate.label !== null && candidate.label !== ""
-                    ? candidate.label
-                    : candidate.fieldname}
-                </option>
-              ))}
-            </Select>
-          </label>
-
-          <label class="flex flex-col gap-1.5 text-sm">
-            <span class="font-medium">{tOr("views.list.bulk_value", "Value")}</span>
-            <Show
-              when={field()?.fieldtype === "Check"}
-              fallback={
-                <Show
-                  when={field()?.fieldtype === "Select"}
-                  fallback={
-                    <Input
-                      type={
-                        field()?.fieldtype === "Date"
-                          ? "date"
-                          : ["Int", "Float", "Currency", "Percent", "Rating"].includes(
-                                field()?.fieldtype ?? "",
-                              )
-                            ? "number"
-                            : "text"
-                      }
-                      value={value()}
-                      onInput={(event) => setValue(event.currentTarget.value)}
-                    />
-                  }
-                >
-                  <Select value={value()} onChange={(event) => setValue(event.currentTarget.value)}>
-                    <option value="">—</option>
-                    {(field()?.options ?? "")
-                      .split("\n")
-                      .map((option) => option.trim())
-                      .filter((option) => option !== "")
-                      .map((option) => (
-                        <option value={option}>{option}</option>
-                      ))}
+          <For each={rows()}>
+            {(row) => (
+              <div class="flex items-end gap-2">
+                <label class="flex min-w-0 flex-1 flex-col gap-1.5 text-sm">
+                  <span class="font-medium">{tOr("views.list.bulk_field", "Field")}</span>
+                  <Select
+                    value={row.fieldname}
+                    onChange={(event) => {
+                      const fieldname = event.currentTarget.value;
+                      const chosen = fieldFor(fieldname);
+                      updateRow(row.key, {
+                        fieldname,
+                        value: chosen?.fieldtype === "Check" ? "true" : "",
+                      });
+                    }}
+                  >
+                    {fields().map((candidate) => (
+                      <option value={candidate.fieldname}>
+                        {candidate.label !== null && candidate.label !== ""
+                          ? candidate.label
+                          : candidate.fieldname}
+                      </option>
+                    ))}
                   </Select>
+                </label>
+
+                <label class="flex min-w-0 flex-1 flex-col gap-1.5 text-sm">
+                  <span class="font-medium">{tOr("views.list.bulk_value", "Value")}</span>
+                  {valueControl(row)}
+                </label>
+
+                <Show when={rows().length > 1}>
+                  <Button
+                    variant="outline"
+                    class="mb-0.5 shrink-0"
+                    aria-label={tOr("views.list.bulk_remove_field", "Remove field")}
+                    onClick={() => removeRow(row.key)}
+                  >
+                    −
+                  </Button>
                 </Show>
-              }
-            >
-              <Select value={value()} onChange={(event) => setValue(event.currentTarget.value)}>
-                <option value="true">{tOr("components.list.filter.yes", "Yes")}</option>
-                <option value="false">{tOr("components.list.filter.no", "No")}</option>
-              </Select>
-            </Show>
-          </label>
+              </div>
+            )}
+          </For>
+
+          <div>
+            <Button variant="outline" onClick={addRow}>
+              + {tOr("views.list.bulk_add_field", "Add field")}
+            </Button>
+          </div>
         </Show>
 
         <Show when={error()}>

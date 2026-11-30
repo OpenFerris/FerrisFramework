@@ -145,6 +145,11 @@ tokio-stream = { version = "0.1", features = ["sync"] }
 # `tls-client` policy so `verify`, `server-name` and ALPN behave exactly as on
 # `io::request`. `connect` is what gives the tests the loopback client.
 tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "handshake", "rustls-tls-webpki-roots"] }
+# LDAP bind and search for directory login. Pure Rust, async over tokio, and
+# TLS through the same `ring`/rustls stack the workspace already pins (the
+# `tls-rustls-ring` feature also selects rustls' ring provider). Optional: the
+# `ldap` feature in `ferris-integrations` is the only edge that takes it.
+ldap3 = { version = "0.12", default-features = false, features = ["tls-rustls-ring"] }
 tower-http = { version = "0.6", features = ["cors", "trace", "limit", "timeout", "auth", "fs", "compression-br", "compression-gzip"] }
 tracing = "0.1"
 uuid = { version = "1.8", features = ["serde", "v4", "v7"] }

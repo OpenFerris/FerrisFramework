@@ -154,6 +154,8 @@ export interface ReportColumn {
   fieldname: string;
   label: string;
   fieldtype: string;
+  /** Set by grouped aggregate results; absent for a plain list column. */
+  kind?: "group" | "aggregate";
 }
 
 function record(value: unknown): Record<string, unknown> | null {

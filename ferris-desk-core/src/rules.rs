@@ -2,73 +2,24 @@
 //!
 //! A condition comes from a `DocType` or an app's widget descriptor and is
 //! evaluated in the browser, so handing it to a JavaScript engine would turn
-//! every metadata author into code execution. This module implements a
-//! deliberately small, side-effect-free subset instead:
+//! every metadata author into code execution. The parser itself lives in
+//! [`ferris_schema::rules`] so the document engine runs the *same* language on
+//! the server (there fail-closed; here fail-open): one grammar, two policies.
 //!
-//! - field references (`status`, or `doc.status` for Frappe-style expressions);
-//! - string (`'open'`, `"open"`), number and `true`/`false`/`null` literals;
-//! - `==`, `!=`, `>`, `<`, `>=`, `<=`, `&&`, `||`, `!` and parentheses;
-//! - an optional `eval:` prefix.
+//! The language supports field references (`status`, or `doc.status`), string/
+//! number/boolean/null literals, comparisons, `&&`/`||`/`!`, `in`/`not in`,
+//! parentheses and an optional `eval:` prefix. Arithmetic and function calls are
+//! not part of it.
 //!
-//! Arithmetic, function calls and property access beyond the `doc.` prefix are
-//! not part of the language. A malformed expression **shows** the field
-//! (fail-open): a typo in metadata must not silently hide a parameter the user
-//! needs in order to save the form. The parser therefore returns an error and
-//! [`evaluate`] maps it to `true`.
-//!
-//! This is the same language and the same fail-open policy `ferris-web` shipped;
-//! the only change is that the field model is plain data instead of signals.
-
-use std::cmp::Ordering;
+//! A malformed expression **shows** the field (fail-open): a typo in metadata
+//! must not silently hide a parameter the user needs in order to save the form.
+//! [`evaluate`] therefore maps a parse error to `true`, while the server's
+//! validation reports it as an error.
 
 use crate::model::FieldState;
 
 /// A resolved operand: a field's current value or an expression literal.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Value {
-    /// Text or a value that is not a check box (numbers arrive as text).
-    Text(String),
-    /// A `Check` field's boolean state.
-    Bool(bool),
-    /// A numeric literal.
-    Number(f64),
-}
-
-impl Value {
-    /// JS-like truthiness with the one convention the framework already uses
-    /// for stored values: `"0"` and `"false"` are false, not just the empty
-    /// string.
-    #[must_use]
-    pub fn truthy(&self) -> bool {
-        match self {
-            Self::Text(text) => {
-                let text = text.trim();
-                !text.is_empty() && text != "0" && !text.eq_ignore_ascii_case("false")
-            }
-            Self::Bool(value) => *value,
-            Self::Number(number) => *number != 0.0,
-        }
-    }
-
-    /// The value in the shape a string comparison expects. A check box has no
-    /// text of its own; it compares as the `"1"`/`"0"` it is stored as.
-    fn as_text(&self) -> String {
-        match self {
-            Self::Text(text) => text.clone(),
-            Self::Bool(true) => "1".to_string(),
-            Self::Bool(false) => "0".to_string(),
-            Self::Number(number) => number.to_string(),
-        }
-    }
-
-    fn as_number(&self) -> Option<f64> {
-        match self {
-            Self::Text(text) => text.trim().parse::<f64>().ok(),
-            Self::Bool(value) => Some(if *value { 1.0 } else { 0.0 }),
-            Self::Number(number) => Some(*number),
-        }
-    }
-}
+pub use ferris_schema::rules::RuleValue as Value;
 
 /// The current value of one field.
 #[must_use]
@@ -89,6 +40,29 @@ pub fn evaluate_fields(expression: &str, fields: &[FieldState]) -> bool {
             .find(|candidate| candidate.fieldname == name)
             .map(field_value)
     })
+}
+
+/// Evaluate a `depends_on` expression against `lookup`.
+///
+/// This is the Desk's fail-open policy on top of [`ferris_schema::rules`]: an
+/// expression the parser cannot understand evaluates to `true`, so a metadata
+/// typo cannot hide a field the user needs to save the form. The server shares
+/// the parser and reports the same error as a validation failure instead.
+#[must_use]
+pub fn evaluate(expression: &str, lookup: &dyn Fn(&str) -> Option<Value>) -> bool {
+    ferris_schema::rules::evaluate(expression, lookup).unwrap_or(true)
+}
+
+/// Evaluate a condition where a broken expression must be distinguishable.
+///
+/// The fail-open policy of [`evaluate`] is right for visibility and
+/// required-ness, but a guided tour's `next_condition` must not advance when
+/// the metadata cannot be understood. `None` means the parser rejected the
+/// expression; `Some(value)` is the result. The grammar is the same one the
+/// server validates with — no `eval`/`new Function` anywhere.
+#[must_use]
+pub fn evaluate_strict(expression: &str, lookup: &dyn Fn(&str) -> Option<Value>) -> Option<bool> {
+    ferris_schema::rules::evaluate(expression, lookup).ok()
 }
 
 /// Whether `field` is visible in the form that holds `fields`.
@@ -133,332 +107,22 @@ pub fn is_mandatory(fields: &[FieldState], field: &FieldState) -> bool {
             .is_some_and(|expression| evaluate_fields(expression, fields))
 }
 
-/// Whether a section/field starts collapsed.
+/// Whether a section starts collapsed.
 ///
 /// Convention: the expression is read as **"true means collapsed"**, matching
 /// the `*_depends_on` family (`read_only_depends_on` true → read-only). It is
-/// only meaningful on a `Section Break`; on any other field it is ignored.
-/// Confirm the direction with the `DocType` builder's wording before relying on
-/// it — it is the one rule of the three whose semantics were never implemented,
-/// so there is no shipped behaviour to preserve.
+/// only meaningful on a `Section Break` whose metadata marks it `collapsible`;
+/// on any other field it is ignored. This is the single public predicate the
+/// Desk's section component consumes — the value here is what the form must
+/// paint on first render, not a second UI-only interpretation.
 #[must_use]
 pub fn is_collapsed(fields: &[FieldState], field: &FieldState) -> bool {
-    field.fieldtype == "Section Break"
+    field.collapsible
+        && field.fieldtype == "Section Break"
         && field
             .collapsible_depends_on
             .as_deref()
             .is_some_and(|expression| evaluate_fields(expression, fields))
-}
-
-/// Evaluate a `depends_on` expression against `lookup`.
-#[must_use]
-pub fn evaluate(expression: &str, lookup: &dyn Fn(&str) -> Option<Value>) -> bool {
-    let expression = expression.trim();
-    let expression = expression
-        .strip_prefix("eval:")
-        .map_or(expression, str::trim);
-    if expression.is_empty() {
-        return true;
-    }
-    let Ok(tokens) = tokenize(expression) else {
-        return true;
-    };
-    match Parser::new(&tokens).parse(lookup) {
-        Ok(value) => value.truthy(),
-        Err(()) => true,
-    }
-}
-
-#[derive(Debug, Clone, PartialEq)]
-enum Token {
-    Ident(String),
-    Text(String),
-    Number(f64),
-    True,
-    False,
-    Null,
-    Eq,
-    Ne,
-    Ge,
-    Le,
-    Gt,
-    Lt,
-    And,
-    Or,
-    Not,
-    LParen,
-    RParen,
-}
-
-/// Split an expression into tokens, or `Err` on a character the language does
-/// not define.
-#[allow(clippy::too_many_lines)] // One branch per token kind; splitting hides the grammar.
-fn tokenize(input: &str) -> Result<Vec<Token>, ()> {
-    let chars: Vec<char> = input.chars().collect();
-    let mut tokens = Vec::new();
-    let mut i = 0;
-    while i < chars.len() {
-        let current = chars[i];
-        if current.is_whitespace() {
-            i += 1;
-            continue;
-        }
-        if i + 1 < chars.len() {
-            let pair = (current, chars[i + 1]);
-            let two_char = match pair {
-                ('=', '=') => Some(Token::Eq),
-                ('!', '=') => Some(Token::Ne),
-                ('>', '=') => Some(Token::Ge),
-                ('<', '=') => Some(Token::Le),
-                ('&', '&') => Some(Token::And),
-                ('|', '|') => Some(Token::Or),
-                _ => None,
-            };
-            if let Some(token) = two_char {
-                tokens.push(token);
-                i += 2;
-                continue;
-            }
-        }
-        match current {
-            '>' => {
-                tokens.push(Token::Gt);
-                i += 1;
-            }
-            '<' => {
-                tokens.push(Token::Lt);
-                i += 1;
-            }
-            '!' => {
-                tokens.push(Token::Not);
-                i += 1;
-            }
-            '(' => {
-                tokens.push(Token::LParen);
-                i += 1;
-            }
-            ')' => {
-                tokens.push(Token::RParen);
-                i += 1;
-            }
-            '\'' | '"' => {
-                let quote = current;
-                i += 1;
-                let mut text = String::new();
-                let mut closed = false;
-                while i < chars.len() {
-                    let character = chars[i];
-                    if character == '\\' {
-                        i += 1;
-                        if i < chars.len() {
-                            text.push(chars[i]);
-                            i += 1;
-                        } else {
-                            return Err(());
-                        }
-                    } else if character == quote {
-                        i += 1;
-                        closed = true;
-                        break;
-                    } else {
-                        text.push(character);
-                        i += 1;
-                    }
-                }
-                if !closed {
-                    return Err(());
-                }
-                tokens.push(Token::Text(text));
-            }
-            character
-                if character.is_ascii_digit()
-                    || (character == '.'
-                        && i + 1 < chars.len()
-                        && chars[i + 1].is_ascii_digit()) =>
-            {
-                let start = i;
-                let mut seen_dot = false;
-                while i < chars.len() {
-                    let character = chars[i];
-                    if character.is_ascii_digit() {
-                        i += 1;
-                    } else if character == '.' && !seen_dot {
-                        seen_dot = true;
-                        i += 1;
-                    } else {
-                        break;
-                    }
-                }
-                let raw: String = chars[start..i].iter().collect();
-                tokens.push(Token::Number(raw.parse::<f64>().map_err(|_| ())?));
-            }
-            character if character.is_ascii_alphabetic() || character == '_' => {
-                let start = i;
-                i += 1;
-                while i < chars.len() {
-                    let character = chars[i];
-                    if character.is_ascii_alphanumeric() || matches!(character, '_' | '-' | '.') {
-                        i += 1;
-                    } else {
-                        break;
-                    }
-                }
-                let word: String = chars[start..i].iter().collect();
-                tokens.push(match word.as_str() {
-                    "true" => Token::True,
-                    "false" => Token::False,
-                    "null" => Token::Null,
-                    _ => Token::Ident(word),
-                });
-            }
-            _ => return Err(()),
-        }
-    }
-    Ok(tokens)
-}
-
-struct Parser<'a> {
-    tokens: &'a [Token],
-    position: usize,
-}
-
-impl<'a> Parser<'a> {
-    const fn new(tokens: &'a [Token]) -> Self {
-        Self {
-            tokens,
-            position: 0,
-        }
-    }
-
-    fn peek(&self) -> Option<&Token> {
-        self.tokens.get(self.position)
-    }
-
-    fn advance(&mut self) -> Option<&Token> {
-        let token = self.tokens.get(self.position);
-        if token.is_some() {
-            self.position += 1;
-        }
-        token
-    }
-
-    fn eat(&mut self, token: &Token) -> bool {
-        if self.peek() == Some(token) {
-            self.position += 1;
-            true
-        } else {
-            false
-        }
-    }
-
-    fn parse(&mut self, lookup: &dyn Fn(&str) -> Option<Value>) -> Result<Value, ()> {
-        let value = self.parse_or(lookup)?;
-        if self.position == self.tokens.len() {
-            Ok(value)
-        } else {
-            Err(())
-        }
-    }
-
-    fn parse_or(&mut self, lookup: &dyn Fn(&str) -> Option<Value>) -> Result<Value, ()> {
-        let mut left = self.parse_and(lookup)?;
-        while self.eat(&Token::Or) {
-            let right = self.parse_and(lookup)?;
-            left = Value::Bool(left.truthy() || right.truthy());
-        }
-        Ok(left)
-    }
-
-    fn parse_and(&mut self, lookup: &dyn Fn(&str) -> Option<Value>) -> Result<Value, ()> {
-        let mut left = self.parse_equality(lookup)?;
-        while self.eat(&Token::And) {
-            let right = self.parse_equality(lookup)?;
-            left = Value::Bool(left.truthy() && right.truthy());
-        }
-        Ok(left)
-    }
-
-    fn parse_equality(&mut self, lookup: &dyn Fn(&str) -> Option<Value>) -> Result<Value, ()> {
-        let mut left = self.parse_comparison(lookup)?;
-        loop {
-            if self.eat(&Token::Eq) {
-                let right = self.parse_comparison(lookup)?;
-                left = Value::Bool(equal(&left, &right));
-            } else if self.eat(&Token::Ne) {
-                let right = self.parse_comparison(lookup)?;
-                left = Value::Bool(!equal(&left, &right));
-            } else {
-                return Ok(left);
-            }
-        }
-    }
-
-    fn parse_comparison(&mut self, lookup: &dyn Fn(&str) -> Option<Value>) -> Result<Value, ()> {
-        let mut left = self.parse_unary(lookup)?;
-        loop {
-            let operator = match self.peek() {
-                Some(Token::Gt) => Token::Gt,
-                Some(Token::Lt) => Token::Lt,
-                Some(Token::Ge) => Token::Ge,
-                Some(Token::Le) => Token::Le,
-                _ => return Ok(left),
-            };
-            self.position += 1;
-            let right = self.parse_unary(lookup)?;
-            let ordering = compare(&left, &right);
-            left = Value::Bool(matches!(
-                (operator, ordering),
-                (Token::Gt, Some(Ordering::Greater))
-                    | (Token::Lt, Some(Ordering::Less))
-                    | (Token::Ge, Some(Ordering::Greater | Ordering::Equal))
-                    | (Token::Le, Some(Ordering::Less | Ordering::Equal))
-            ));
-        }
-    }
-
-    fn parse_unary(&mut self, lookup: &dyn Fn(&str) -> Option<Value>) -> Result<Value, ()> {
-        if self.eat(&Token::Not) {
-            let value = self.parse_unary(lookup)?;
-            return Ok(Value::Bool(!value.truthy()));
-        }
-        self.parse_primary(lookup)
-    }
-
-    fn parse_primary(&mut self, lookup: &dyn Fn(&str) -> Option<Value>) -> Result<Value, ()> {
-        match self.advance() {
-            Some(Token::LParen) => {
-                let value = self.parse_or(lookup)?;
-                if !self.eat(&Token::RParen) {
-                    return Err(());
-                }
-                Ok(value)
-            }
-            Some(Token::Text(text)) => Ok(Value::Text(text.clone())),
-            Some(Token::Number(number)) => Ok(Value::Number(*number)),
-            Some(Token::True) => Ok(Value::Bool(true)),
-            Some(Token::False) => Ok(Value::Bool(false)),
-            Some(Token::Null) => Ok(Value::Text(String::new())),
-            Some(Token::Ident(name)) => {
-                let name = name.strip_prefix("doc.").unwrap_or(name);
-                Ok(lookup(name).unwrap_or_else(|| Value::Text(String::new())))
-            }
-            _ => Err(()),
-        }
-    }
-}
-
-fn equal(left: &Value, right: &Value) -> bool {
-    match (left.as_number(), right.as_number()) {
-        (Some(left), Some(right)) => (left - right).abs() < f64::EPSILON,
-        _ => left.as_text() == right.as_text(),
-    }
-}
-
-fn compare(left: &Value, right: &Value) -> Option<Ordering> {
-    match (left.as_number(), right.as_number()) {
-        (Some(left), Some(right)) => left.partial_cmp(&right),
-        _ => Some(left.as_text().cmp(&right.as_text())),
-    }
 }
 
 #[cfg(test)]
@@ -552,6 +216,27 @@ mod tests {
         assert!(eval("doc.count == 'unterminated", &[("count", "10")]));
     }
 
+    /// A tour's `next_condition` needs the parse failure itself, not the
+    /// fail-open value: an unreadable expression must stop the tour.
+    #[test]
+    fn strict_evaluation_distinguishes_a_broken_expression() {
+        let fields = [("count", "10")];
+        let owned: Vec<FieldState> = fields
+            .iter()
+            .map(|(name, value)| field(name, value))
+            .collect();
+        let lookup = |name: &str| {
+            owned
+                .iter()
+                .find(|candidate| candidate.fieldname == name)
+                .map(field_value)
+        };
+        assert_eq!(evaluate_strict("doc.count > 3", &lookup), Some(true));
+        assert_eq!(evaluate_strict("doc.count < 3", &lookup), Some(false));
+        assert_eq!(evaluate_strict("", &lookup), Some(true));
+        assert_eq!(evaluate_strict("doc.count ==", &lookup), None);
+    }
+
     #[test]
     fn visibility_is_the_declared_expression() {
         let mut status = field("status", "Open");
@@ -585,12 +270,18 @@ mod tests {
     }
 
     #[test]
-    fn collapsible_only_applies_to_sections() {
+    fn collapsible_only_applies_to_collapsible_sections() {
         let fields = vec![field("compact", "1")];
         let mut section = field("details", "");
         section.fieldtype = "Section Break".to_string();
+        section.collapsible = true;
         section.collapsible_depends_on = Some("doc.compact".to_string());
         assert!(is_collapsed(&fields, &section));
+
+        // The expression alone does not make a section collapsible.
+        let mut not_collapsible = section.clone();
+        not_collapsible.collapsible = false;
+        assert!(!is_collapsed(&fields, &not_collapsible));
 
         let mut not_a_section = section;
         not_a_section.fieldtype = "Data".to_string();

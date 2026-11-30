@@ -34,6 +34,8 @@ interface ListMetaPermission {
   role: string;
   create: boolean;
   delete: boolean;
+  /** The role may update documents (`write`). */
+  write: boolean;
 }
 
 /** The metadata a list reads, already flattened. */
@@ -44,6 +46,12 @@ export interface ListMeta {
   module: string;
   /** `title_field`, else the first search field, else `name`. */
   titleField: string;
+  /**
+   * The field a `Link` to this `DocType` displays. Mirrors
+   * `DoctypeMeta::link_label_field`: `title_field` when
+   * `show_title_field_in_link` allows it, otherwise `name`.
+   */
+  linkLabelField: string;
   fields: ListMetaField[];
   /** Fieldnames covered by a declared index, in declaration order. */
   indexedFields: string[];
@@ -120,6 +128,7 @@ function readPermission(value: unknown): ListMetaPermission | null {
     role,
     create: record.create === true,
     delete: record.delete === true,
+    write: record.write === true,
   };
 }
 
@@ -137,6 +146,7 @@ export function readListMeta(value: unknown): ListMeta {
       name: "",
       module: "",
       titleField: "name",
+      linkLabelField: "name",
       fields: [],
       indexedFields: [],
       isSingle: false,
@@ -192,11 +202,16 @@ export function readListMeta(value: unknown): ListMeta {
 
   const searchFields = asStringArray(record.search_fields);
   const titleField = asString(record.title_field);
+  // Frappe's toggle is on by default (Core's serde default is `true`), so an
+  // older payload without the key keeps using `title_field`.
+  const showTitleInLink = record.show_title_field_in_link !== false;
   return {
     name: asString(record.name),
     module: asString(record.module),
     titleField:
       titleField !== "" ? titleField : (searchFields[0] ?? "name"),
+    linkLabelField:
+      showTitleInLink && titleField !== "" ? titleField : "name",
     fields,
     indexedFields: indexes,
     isSingle: record.is_single === true,
@@ -469,6 +484,26 @@ export function canDelete(meta: ListMeta | null, roles: readonly string[]): bool
   }
   return meta.permissions.some(
     (permission) => permission.delete && roles.includes(permission.role),
+  );
+}
+
+/**
+ * Whether the Desk may offer a write on this DocType's documents.
+ *
+ * The third affordance of the same family: a tree move and a Gantt date drag
+ * are document updates, so they are offered under the same `write` rule. The
+ * server still authorizes the document on every request; `if_owner` stays its
+ * business, exactly as in [`canDelete`].
+ */
+export function canWrite(meta: ListMeta | null, roles: readonly string[]): boolean {
+  if (meta === null || meta.readOnly || meta.virtualDoc || meta.isSingle) {
+    return false;
+  }
+  if (roles.includes("System Manager") || roles.includes("Administrator")) {
+    return true;
+  }
+  return meta.permissions.some(
+    (permission) => permission.write && roles.includes(permission.role),
   );
 }
 

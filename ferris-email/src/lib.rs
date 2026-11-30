@@ -20,6 +20,8 @@
 pub mod account;
 pub mod doctypes;
 pub mod handlers;
+#[cfg(feature = "module")]
+pub mod http;
 pub mod imap;
 pub mod inbound;
 #[cfg(feature = "module")]
@@ -31,6 +33,8 @@ pub mod workspaces;
 
 pub use account::{AccountManager, EmailAccount, EmailAccountConfig, ImapConfig};
 pub use handlers::{EmailJobHandler, SendEmailHandler, SendTemplatedEmailHandler};
+#[cfg(feature = "module")]
+pub use http::{EmailTransport, install_transport};
 pub use imap::{ImapClient, ImapError, ImapSession};
 pub use inbound::{
     EngineInboundStore, ImapPoller, InboundAttachment, InboundEmail, InboundError,

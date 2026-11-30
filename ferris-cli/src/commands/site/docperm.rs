@@ -64,6 +64,8 @@ struct DocPermEntry {
     #[serde(default)]
     export: bool,
     #[serde(default)]
+    set_user_permissions: bool,
+    #[serde(default)]
     if_owner: bool,
     #[serde(default)]
     all_doctypes: bool,
@@ -88,6 +90,7 @@ impl DocPermEntry {
             report: self.report,
             import: self.import,
             export: self.export,
+            set_user_permissions: self.set_user_permissions,
             if_owner: self.if_owner,
             apply_to_all_doctypes: self.all_doctypes,
         }

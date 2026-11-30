@@ -189,6 +189,24 @@ fn numbers_accept_a_comma_and_honour_bounds_and_integrality() {
 }
 
 #[test]
+fn durations_are_non_negative_integer_seconds() {
+    assert_eq!(
+        validate(&mut [field("elapsed", "Duration", "3661")]),
+        vec![]
+    );
+
+    let errors = validate(&mut [field("elapsed", "Duration", "-1")]);
+    assert_eq!(errors[0].key, "components.form.validation.min");
+    assert_eq!(errors[0].args, vec![("min".to_owned(), "0".to_owned())]);
+
+    let errors = validate(&mut [field("elapsed", "Duration", "1.5")]);
+    assert_eq!(errors[0].key, "components.form.validation.integer");
+
+    let errors = validate(&mut [field("elapsed", "Duration", "soon")]);
+    assert_eq!(errors[0].key, "components.form.validation.number");
+}
+
+#[test]
 fn email_and_phone_have_their_own_keys() {
     let errors = validate(&mut [field("email", "Email", "nope")]);
     assert_eq!(errors[0].key, "components.form.validation.email");
@@ -448,8 +466,14 @@ fn stored_values_render_in_their_widget_shape() {
             fieldtype: "Int".to_owned(),
             ..DynField::default()
         },
+        DynField {
+            fieldname: "elapsed".to_owned(),
+            fieldtype: "Duration".to_owned(),
+            ..DynField::default()
+        },
     ]);
-    let doc = serde_json::json!({ "meta": { "a": 1 }, "amount": 10, "count": 12.0 });
+    let doc =
+        serde_json::json!({ "meta": { "a": 1 }, "amount": 10, "count": 12.0, "elapsed": 3661 });
     let fields = build_fields(&meta, &doc, false);
 
     let text = &find(&fields, "meta").value.text;
@@ -459,6 +483,26 @@ fn stored_values_render_in_their_widget_shape() {
     );
     assert_eq!(find(&fields, "amount").value.text, "10.00");
     assert_eq!(find(&fields, "count").value.text, "12");
+    assert_eq!(
+        find(&fields, "elapsed").value.text,
+        "3661",
+        "Duration keeps canonical seconds for the control to format"
+    );
+}
+
+#[test]
+fn an_image_field_is_read_only() {
+    let meta = meta_with(vec![DynField {
+        fieldname: "photo".to_owned(),
+        fieldtype: "Image".to_owned(),
+        options: Some("attachment".to_owned()),
+        ..DynField::default()
+    }]);
+    let fields = build_fields(&meta, &Value::Null, false);
+    assert!(
+        find(&fields, "photo").read_only,
+        "Image displays the field `options` names; it never edits its own value"
+    );
 }
 
 #[test]
@@ -565,4 +609,23 @@ fn hidden_fields_are_not_part_of_the_form() {
     let fields = build_fields(&meta, &Value::Null, false);
     assert_eq!(fields.len(), 1);
     assert_eq!(fields[0].fieldname, "visible");
+}
+
+#[test]
+fn a_collapsible_section_reports_the_state_the_expression_decides() {
+    let mut section = field("detalles", "Section Break", "");
+    section.collapsible = true;
+    section.collapsible_depends_on = Some("doc.status == 'Closed'".to_owned());
+
+    let mut open = field("status", "Data", "Open");
+    let (_, sections) = build_form_layout(&[section.clone(), open.clone()]);
+    assert!(sections[0].collapsible);
+    assert!(
+        !sections[0].collapsed,
+        "Open does not satisfy the expression"
+    );
+
+    open.value = FieldValue::text("Closed");
+    let (_, sections) = build_form_layout(&[section, open]);
+    assert!(sections[0].collapsed, "the expression is true with Closed");
 }

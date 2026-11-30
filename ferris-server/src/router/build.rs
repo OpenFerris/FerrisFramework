@@ -384,13 +384,23 @@ pub fn build_router(
         #[cfg(feature = "wasm")]
         plugins: settings.plugins.clone(),
         i18n: settings.i18n.clone(),
-        #[cfg(feature = "email")]
-        email: email_hub,
-        #[cfg(feature = "email")]
-        email_limiter: Arc::new(super::email::EmailRateLimiter::new()),
         #[cfg(feature = "report")]
         console_limiter: Arc::new(super::console::ConsoleRateLimiter::new()),
     };
+
+    // The email module owns its routes; the host only installs the transport.
+    // A serve-only process (no worker/scheduler role) has no hub and leaves the
+    // routes answering `503`, which is the old behaviour.
+    #[cfg(feature = "email")]
+    {
+        if let Some(hub) = email_hub {
+            let transport: Arc<dyn ferris_email::EmailTransport> = hub;
+            if !ferris_email::install_transport(transport) {
+                warn!("an email transport was already installed; keeping the first one");
+            }
+        }
+        info!("email routes mounted (/api/email/*)");
+    }
 
     // While wiring handlers we keep `Router<AppState>`; at the end we resolve
     // the state to `Router<()>` (the type `axum::serve` needs).
@@ -540,35 +550,10 @@ pub fn build_router(
         // layer of its own; the session gate and ambient user are applied to the
         // fused router below. The server never executes a `Client Script`.
         api_router = api_router.merge(super::scripts::api_routes());
-        // The Desk's email surface. The session gate and the ambient user are
-        // applied to the fused router below (`require_auth_or_device` and
-        // `bind_ambient_user`), but the CSRF layer belongs to the Core API
-        // router and does not cover a router merged after it. Re-use that same
-        // middleware here rather than writing a second CSRF check.
-        #[cfg(feature = "email")]
-        {
-            api_router = api_router.merge(
-                Router::new()
-                    .route("/api/email/send", axum::routing::post(super::email::send))
-                    .route(
-                        "/api/email/inbox/{name}/reply",
-                        axum::routing::post(super::email::reply),
-                    )
-                    .route(
-                        "/api/email/inbox/{name}/status",
-                        axum::routing::post(super::email::set_status),
-                    )
-                    .route(
-                        "/api/email/groups/{name}/send",
-                        axum::routing::post(super::email::send_group),
-                    )
-                    .route_layer(from_fn_with_state(auth_state.clone(), require_csrf)),
-            );
-            info!(
-                hub = app_state.email.is_some(),
-                "email routes mounted (/api/email/*)"
-            );
-        }
+        // The email surface is a native module: `EmailModule::routes()` is
+        // merged by `ferris_api::api_router_with_modules` above, inside the
+        // same CSRF layer as every other module. It is not mounted here.
+        //
         // The System Console (`/api/console/*`): a role-gated, read-only SQL
         // surface over the report runner. It is merged after the Core API
         // router like email/website, so the same session/ambient-user layers

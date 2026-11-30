@@ -37,12 +37,15 @@ import {
 } from "./fields/date";
 import {
   LinkControl,
+  ModuleListControl,
   MultiLinkControl,
+  ReportRolesControl,
   RolesControl,
   TagsControl,
 } from "./fields/link";
 import {
   CurrencyControl,
+  DurationControl,
   NumberControl,
   PercentControl,
 } from "./fields/number";
@@ -56,6 +59,7 @@ import {
   GeolocationControl,
   HeadingControl,
   HtmlBlockControl,
+  ImageControl,
   SignatureControl,
   WidgetControl,
 } from "./fields/special";
@@ -299,6 +303,20 @@ function FieldControl(props: ControlSwitchProps) {
       <Match when={props.field.fieldname === "roles" && props.ctx.doctype === "User"}>
         <RolesControl {...props} />
       </Match>
+      <Match
+        when={
+          props.field.fieldname === "allow_modules" && props.ctx.doctype === "User"
+        }
+      >
+        <ModuleListControl {...props} />
+      </Match>
+      <Match
+        when={
+          props.field.fieldname === "allowed_roles" && props.ctx.doctype === "Report"
+        }
+      >
+        <ReportRolesControl {...props} />
+      </Match>
       <Match when={props.field.fieldname === "tags"}>
         <TagsControl {...props} />
       </Match>
@@ -338,6 +356,9 @@ function FieldControl(props: ControlSwitchProps) {
       <Match when={props.type === "Percent"}>
         <PercentControl {...props} />
       </Match>
+      <Match when={props.type === "Duration"}>
+        <DurationControl {...props} />
+      </Match>
       <Match when={isNumericType(props.type)}>
         <NumberControl {...props} />
       </Match>
@@ -374,7 +395,10 @@ function FieldControl(props: ControlSwitchProps) {
       <Match when={props.type === "Attach" || props.type === "File"}>
         <AttachControl {...props} />
       </Match>
-      <Match when={props.type === "Image" || props.type === "Attach Image"}>
+      <Match when={props.type === "Image"}>
+        <ImageControl {...props} />
+      </Match>
+      <Match when={props.type === "Attach Image"}>
         <AttachControl {...props} />
       </Match>
       <Match when={props.type === "Attachment Gallery"}>

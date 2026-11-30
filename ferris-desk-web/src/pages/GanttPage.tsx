@@ -11,6 +11,12 @@
  * chooses the state (loading / error / empty / board). Rows are read once with
  * the same page size and order as the Rust view (`creation asc`), so the bars
  * are drawn in a stable order rather than in an order the client invented.
+ *
+ * Editing is a document write, not a Gantt endpoint: a drag or the date dialog
+ * sends `PATCH /api/resource/{doctype}/{name}` with the two date fields and
+ * nothing else. The bar moves immediately (optimistic) and the row the server
+ * last answered with is restored when the write is refused. The affordance is
+ * the metadata's `write`; the server authorizes every request.
  */
 
 import { ariaBool } from "@/lib/aria";
@@ -20,6 +26,7 @@ import { useParams } from "@solidjs/router";
 import { createTrackedEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 
 import { GanttBoard } from "@/components/collections/gantt/GanttBoard";
+import { GanttDatesDialog } from "@/components/collections/gantt/GanttDialogs";
 import { Button } from "@/components/ui/button";
 import {
   Empty,
@@ -32,16 +39,24 @@ import {
 import { Notice, PageHeader, PageLoading } from "@/components/ui/page";
 import { t, tOr } from "@/app/text";
 import { Icon } from "@/app/icons";
+import { useSession } from "@/app/session";
 import { useCollectionActions } from "@/lib/collection-actions";
-import { apiGet, apiRequest, errorText } from "@/lib/effects";
+import { apiGet, apiRequest, errorText, pushToast } from "@/lib/effects";
+import { canWrite, readListMeta } from "@/lib/list-meta";
+import { asRow, rowName } from "@/lib/rows";
 import {
   GANTT_PAGE,
   GANTT_ZOOMS,
   barsAndTimeline,
+  formatDay,
   ganttScale,
+  rangeBody,
   readGanttConfig,
+  sameRange,
   staleGanttFields,
+  type GanttBar,
   type GanttConfig,
+  type GanttRange,
   type GanttZoom,
 } from "@/lib/gantt";
 import type { JsonValue } from "@/types/bridge";
@@ -111,6 +126,7 @@ async function fetchRows(doctype: string): Promise<ListBody> {
 
 export default function GanttPage() {
   const params = useParams();
+  const session = useSession();
 
   const doctype = () => params.doctype ?? "";
   const routeModule = () => params.module ?? "";
@@ -123,6 +139,10 @@ export default function GanttPage() {
   const [loading, setLoading] = createSignal(true);
   const [failure, setFailure] = createSignal<string | null>(null);
   const [zoom, setZoom] = createSignal<GanttZoom>("day");
+  /** The document a date write is in flight for. */
+  const [saving, setSaving] = createSignal<string | null>(null);
+  /** The bar whose dates the dialog is editing. */
+  const [editing, setEditing] = createSignal<GanttBar | null>(null);
 
   let disposed = false;
   let loadToken = 0;
@@ -242,6 +262,92 @@ export default function GanttPage() {
   const configured = () => {
     const current = config();
     return current !== null && current.startField !== null && current.endField !== null;
+  };
+
+  const mayWrite = () => canWrite(readListMeta(metaRaw()), session.user()?.roles ?? []);
+
+  /** Replace both date fields of one row in the local copy. */
+  const writeDates = (name: string, values: Record<string, string>) => {
+    setRows((list) =>
+      list.map((value) => {
+        const row = asRow(value);
+        return rowName(row) === name ? { ...row, ...values } : value;
+      }),
+    );
+  };
+
+  const restoreRow = (name: string, previous: JsonValue) => {
+    setRows((list) =>
+      list.map((value) => (rowName(asRow(value)) === name ? previous : value)),
+    );
+  };
+
+  /**
+   * Persist a range, optimistically and reversibly.
+   *
+   * The row changes first so the bar lands where the pointer left it; the
+   * `PATCH` sends only the two date fields; a refusal restores the exact row
+   * the server last answered with and says why. The server is the authority on
+   * the write, the window and the zoom are untouched.
+   */
+  const saveDates = async (bar: GanttBar, range: GanttRange) => {
+    const current = config();
+    if (
+      current === null ||
+      current.startField === null ||
+      current.endField === null ||
+      saving() !== null ||
+      sameRange(range, { start: bar.firstDay, end: bar.lastDay })
+    ) {
+      return;
+    }
+    const startField = current.startField;
+    const endField = current.endField;
+    const previous = rows().find((value) => rowName(asRow(value)) === bar.name);
+    if (previous === undefined) {
+      return;
+    }
+    const before = asRow(previous);
+    const body = rangeBody(startField, endField, range, {
+      start: before[startField],
+      end: before[endField],
+    });
+
+    setFailure(null);
+    writeDates(bar.name, body);
+    setSaving(bar.name);
+    const outcome = await apiRequest({
+      method: "PATCH",
+      path: `/api/resource/${encodeURIComponent(doctype())}/${encodeURIComponent(bar.name)}`,
+      body,
+    });
+    if (disposed) {
+      return;
+    }
+    setSaving(null);
+
+    if (!outcome.ok || outcome.status < 200 || outcome.status >= 300) {
+      restoreRow(bar.name, previous);
+      const message = tOr(
+        "views.gantt.dates_failed",
+        "Could not save the dates of “{name}”: {message}",
+        [
+          ["name", bar.name],
+          ["message", errorText(outcome, tOr("views.common.write_refused", "the update was refused"))],
+        ],
+      );
+      setFailure(message);
+      pushToast("error", message);
+      return;
+    }
+
+    pushToast(
+      "success",
+      tOr("views.gantt.dates_saved", "Dates of “{name}” saved: {range}", [
+        ["name", bar.name],
+        ["range", `${formatDay(range.start)} → ${formatDay(range.end)}`],
+      ]),
+    );
   };
 
   return (
@@ -396,9 +502,29 @@ export default function GanttPage() {
             zoom={zoom()}
             loaded={rows().length}
             total={total()}
+            editable={mayWrite()}
+            busy={saving()}
+            onEdit={(bar) => setEditing(bar)}
+            onChange={(bar, range) => void saveDates(bar, range)}
           />
         )}
       </Show>
+
+      <GanttDatesDialog
+        open={editing() !== null}
+        label={editing()?.label ?? ""}
+        start={editing()?.firstDay ?? null}
+        end={editing()?.lastDay ?? null}
+        busy={saving() !== null}
+        onClose={() => setEditing(null)}
+        onSave={(range) => {
+          const bar = editing();
+          setEditing(null);
+          if (bar !== null) {
+            void saveDates(bar, range);
+          }
+        }}
+      />
     </section>
   );
 }
