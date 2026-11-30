@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use super::api::HostApi;
 use super::error::BridgeError;
 use super::types::{
-    DnsZone, DocAggregateRow, DocAggregateSpec, DocOp, DocRecord, ListDocsQuery,
+    DnsZone, DocAggregateRow, DocAggregateSpec, DocOp, DocRecord, ExecutionContext, ListDocsQuery,
     OutboundHttpRequest, OutboundHttpResponse, ProcessOutput, ProcessSpec, RawSpec, ScheduleInfo,
     SchemaDoctypeMeta, StreamInfo, UdpListenerSpec, UdpSpec, UserContext,
 };
@@ -25,6 +25,9 @@ impl HostApi for NullHost {
         _doctype: &str,
         _query: &ListDocsQuery,
     ) -> Result<Vec<DocRecord>> {
+        anyhow::bail!("docstore service is not enabled in this runtime")
+    }
+    async fn docstore_list_json(&self, _doctype: &str, _request: &str) -> Result<String> {
         anyhow::bail!("docstore service is not enabled in this runtime")
     }
     async fn docstore_get(&self, _doctype: &str, _name: &str) -> Result<DocRecord> {
@@ -130,6 +133,20 @@ impl HostApi for NullHost {
     ) -> Result<()> {
         anyhow::bail!("notification service is not enabled in this runtime")
     }
+    // -- execution context and log ------------------------------------------
+    //
+    // Logging is not a backend: a null host still emits the line to `tracing`,
+    // with the same validation the real host applies. The context has no
+    // deployment to report, so it answers the documented defaults.
+
+    async fn execution_context(&self) -> Result<ExecutionContext> {
+        Ok(ExecutionContext::default())
+    }
+
+    async fn log(&self, app: &str, level: &str, message: &str) -> Result<()> {
+        crate::host::log::write(app, level, message)
+    }
+
     async fn naming_next(&self, _series: &str) -> Result<String> {
         anyhow::bail!("naming service is not enabled in this runtime")
     }

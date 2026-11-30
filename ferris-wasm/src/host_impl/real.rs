@@ -3,7 +3,7 @@
 
 use super::config::CONFIG_TABLE;
 use super::http::HttpPolicy;
-use crate::host::StreamInfo;
+use crate::host::{ExecutionContext, RequestContext, StreamInfo};
 use ferris_auth::user::User;
 use ferris_db::Db;
 use ferris_db::sql::Column;
@@ -36,6 +36,14 @@ pub struct RealHostApi {
     /// two chunks, keyed by `stream-id` and dropped when the stream closes.
     pub(super) stream_buffers: Mutex<HashMap<String, Vec<u8>>>,
     pub(super) current_user: Mutex<Option<User>>,
+    /// The deployment defaults `platform::context` reports: site, locale and
+    /// timezone. `request-id` in this value is always `None`; the per-operation
+    /// id lives in [`Self::request_context`].
+    pub(super) context: Mutex<ExecutionContext>,
+    /// The facts the inbound HTTP request contributed to the current operation.
+    /// Cleared when the call ends, so a job or a stream event reports no
+    /// request id.
+    pub(super) request_context: Mutex<RequestContext>,
     /// Whether the current plugin operation arrived over a verified client
     /// certificate with no session (mTLS service mode). When set, `ctx()` runs
     /// the engine in the framework's anonymous-but-allowed service context so a
@@ -80,9 +88,24 @@ impl RealHostApi {
             streams: Mutex::new(HashMap::new()),
             stream_buffers: Mutex::new(HashMap::new()),
             current_user: Mutex::new(None),
+            context: Mutex::new(ExecutionContext::from_environment()),
+            request_context: Mutex::new(RequestContext::default()),
             certificate_service: Mutex::new(false),
             http: HttpPolicy::from_env(),
         }
+    }
+
+    /// Replace the deployment defaults `platform::context` reports.
+    ///
+    /// A host that knows its site at boot (a multi-site runner, a test) uses
+    /// this instead of the environment fallback; `request_id` is ignored here
+    /// because it is per operation.
+    pub fn set_execution_context(&self, context: ExecutionContext) {
+        let mut stored = self.context.lock();
+        stored.site = context.site;
+        stored.locale = context.locale;
+        stored.timezone = context.timezone;
+        stored.request_id = None;
     }
 
     fn create_job_queue(pool: &Db) -> Option<Arc<JobQueue>> {

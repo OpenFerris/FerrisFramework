@@ -3,4 +3,5 @@
 mod doctype;
 mod json;
 mod support;
+mod ui;
 mod workspaces;

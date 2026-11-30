@@ -28,6 +28,8 @@ async fn notify_in_app_persists_as_a_notification_doc() {
         streams: Mutex::new(HashMap::new()),
         stream_buffers: Mutex::new(HashMap::new()),
         current_user: Mutex::new(None),
+        context: Mutex::new(crate::host::ExecutionContext::default()),
+        request_context: Mutex::new(crate::host::RequestContext::default()),
         certificate_service: Mutex::new(false),
         http: HttpPolicy::from_env(),
     };
@@ -55,6 +57,106 @@ async fn notify_in_app_persists_as_a_notification_doc() {
     assert_eq!(
         docs[0].get("user").and_then(|v| v.as_str()),
         Some("admin@local")
+    );
+}
+
+/// `list-docs-json` is the advanced list: OR groups, full-text search and the
+/// same pagination envelope `POST /api/resource/{doctype}/list` serves.
+///
+/// The assertion on `total` (not just the page length) is the point: the JSON
+/// path must delegate to the one list runner, not page a truncated set.
+#[tokio::test]
+#[allow(clippy::large_futures)] // the list runner is deliberately a full store call
+async fn list_docs_json_supports_or_search_and_pagination() {
+    let host = test_host(memory_pool().await);
+    for (name, title, region) in [
+        ("P-1", "alpha", "east"),
+        ("P-2", "beta", "east"),
+        ("P-3", "alpha", "west"),
+        ("P-4", "gamma", "west"),
+    ] {
+        host.docstore_create(
+            "Probe",
+            &format!(r#"{{"name":"{name}","title":"{title}","region":"{region}"}}"#),
+        )
+        .await
+        .expect("seed row");
+    }
+
+    // OR group: `title=alpha` OR `region=west`.
+    let body = serde_json::json!({
+        "limit_start": 0,
+        "limit_page_length": 20,
+        "filters": r#"[["title","equals","alpha",false],["region","equals","west",true]]"#,
+    });
+    let raw = host
+        .docstore_list_json("Probe", &body.to_string())
+        .await
+        .expect("OR list");
+    let response: serde_json::Value = serde_json::from_str(&raw).expect("json response");
+    assert_eq!(response["total"], 3, "P-1, P-3 and P-4 match the OR");
+    assert_eq!(response["data"].as_array().map(Vec::len), Some(3));
+
+    // Search: case-insensitive substring over the document.
+    let raw = host
+        .docstore_list_json("Probe", r#"{"limit_page_length":20,"search":"ALPHA"}"#)
+        .await
+        .expect("search list");
+    let response: serde_json::Value = serde_json::from_str(&raw).expect("json response");
+    assert_eq!(response["total"], 2, "search finds both alpha rows");
+
+    // Pagination: the page holds the window; `total` still counts every match.
+    let raw = host
+        .docstore_list_json(
+            "Probe",
+            r#"{"limit_start":2,"limit_page_length":2,"order_by":"name asc"}"#,
+        )
+        .await
+        .expect("paginated list");
+    let response: serde_json::Value = serde_json::from_str(&raw).expect("json response");
+    assert_eq!(response["total"], 4);
+    assert_eq!(response["page"], 2);
+    assert_eq!(response["page_size"], 2);
+    assert_eq!(response["offset"], 2);
+    assert_eq!(response["data"].as_array().map(Vec::len), Some(2));
+}
+
+/// The JSON list runs through the same permission policy as the typed one: a
+/// caller without a read grant sees no rows, not the administrator's rows.
+#[tokio::test]
+#[allow(clippy::large_futures)]
+async fn list_docs_json_is_filtered_by_the_caller_permissions() {
+    let host = test_host(memory_pool().await);
+    host.docstore_create("Probe", r#"{"name":"P-1","title":"secret"}"#)
+        .await
+        .expect("seed row");
+
+    host.set_current_user(Some(plain_user("stranger@local")));
+    let raw = host
+        .docstore_list_json("Probe", r#"{"limit_page_length":20}"#)
+        .await
+        .expect("the query itself is allowed");
+    let response: serde_json::Value = serde_json::from_str(&raw).expect("json response");
+    assert_eq!(response["total"], 0, "no DocPerm means no row");
+    assert_eq!(response["data"].as_array().map(Vec::len), Some(0));
+}
+
+/// A request that is not `ListRequest` JSON is the typed validation failure,
+/// never an empty page.
+#[tokio::test]
+#[allow(clippy::large_futures)]
+async fn list_docs_json_rejects_invalid_json() {
+    let host = test_host(memory_pool().await);
+    let error = host
+        .docstore_list_json("Probe", "{not json")
+        .await
+        .expect_err("malformed JSON must fail");
+    assert!(
+        matches!(
+            crate::host::classify_host_error(&error),
+            crate::host::HostError::ValidationFailed(_)
+        ),
+        "expected validation-failed, got {error:?}"
     );
 }
 

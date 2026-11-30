@@ -35,7 +35,8 @@ pub use json::{
 pub use method::MethodSpec;
 pub use network::{NetworkSpec, RouteKind, RouteSpec};
 pub use registries::{
-    dashboard_spec, ui_extension_spec, website_spec, widget_def_spec, workspace_spec,
+    DESK_MOUNTED_SLOT, dashboard_spec, mounted_ui_extensions, ui_extension_spec, website_spec,
+    widget_def_spec, workspace_spec,
 };
 
 #[cfg(test)]

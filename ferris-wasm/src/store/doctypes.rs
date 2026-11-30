@@ -149,15 +149,17 @@ impl PluginStore {
             warn!("workspaces ({module}): {warning}");
         }
 
+        let (mounted_extensions, dropped_extensions) = descriptor::mounted_ui_extensions(
+            described.ui_extensions.as_deref().unwrap_or_default(),
+        );
+        for warning in dropped_extensions {
+            warn!("ui extensions ({module}): {warning}");
+        }
+
         let ui_registration = ferris_core::ui_extensions::register_app_ui(
             &module,
             ferris_core::ui_extensions::AppUiSpec {
-                extensions: described
-                    .ui_extensions
-                    .iter()
-                    .flatten()
-                    .map(descriptor::ui_extension_spec)
-                    .collect(),
+                extensions: mounted_extensions,
                 dashboards: described
                     .dashboards
                     .iter()

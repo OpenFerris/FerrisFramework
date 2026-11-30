@@ -7,7 +7,7 @@ use super::call::{GuestCallGuard, IN_GUEST_CALL, PER_CALL_EPOCH_BUDGET};
 use super::errors::plugin_error;
 use super::instance::Plugin;
 use crate::error::{PluginErrorKind, Result as FResult, WasmError};
-use crate::host::{Capability, GrantSet};
+use crate::host::{Capability, GrantSet, RequestContext};
 use crate::host_impl::{RealHostApi, RealHostState};
 use crate::{HttpRequest, Response, StreamEvent};
 
@@ -129,13 +129,20 @@ impl Plugin {
             });
         }
         // `virtual-call` is the host's dispatch id for a Virtual DocType and
-        // `virtual-field` the one for a Virtual DocField. An app route with
-        // either id would receive the synthetic provider calls and its own
-        // requests under one label, so the collision fails the load instead of
-        // being resolved by guessing.
+        // `virtual-field` the one for a Virtual DocField. The lifecycle ids are
+        // the host's install/migrate/uninstall hooks. An app route with any of
+        // them would receive synthetic calls and its own requests under one
+        // label, so the collision fails the load instead of being resolved by
+        // guessing.
         for (reserved, purpose) in [
             (super::VIRTUAL_ROUTE_ID, "Virtual DocTypes"),
             (super::VIRTUAL_FIELD_ROUTE_ID, "Virtual DocFields"),
+            (super::APP_INSTALL_ROUTE_ID, "the install lifecycle hook"),
+            (super::APP_MIGRATE_ROUTE_ID, "the migrate lifecycle hook"),
+            (
+                super::APP_UNINSTALL_ROUTE_ID,
+                "the uninstall lifecycle hook",
+            ),
         ] {
             if described.routes.iter().any(|route| route.id == reserved) {
                 return Err(WasmError::Instantiate {
@@ -233,12 +240,20 @@ impl Plugin {
                 .data()
                 .api()
                 .set_certificate_service(certificate_service);
+            // The request's own facts feed `platform::context`: the correlation
+            // id it carried, and the locale/timezone it asked for. The host
+            // configured the site; a header cannot choose it.
+            store
+                .data()
+                .api()
+                .set_request_context(Some(RequestContext::from_headers(&req.headers)));
             let result = instance.call_handle_request(&mut *store, route_id, req);
-            // No stale identity or service mode: a later host call on the same
-            // instance starts from anonymous unless its own entry point binds
-            // one.
+            // No stale identity, service mode or request id: a later host call
+            // on the same instance starts from anonymous unless its own entry
+            // point binds one.
             store.data().api().set_current_user(None);
             store.data().api().set_certificate_service(false);
+            store.data().api().set_request_context(None);
             match result {
                 Ok(Ok(resp)) => Ok(resp),
                 Ok(Err(error)) => Err(plugin_error(&self.name, "handle-request", &error)),
@@ -284,6 +299,7 @@ impl Plugin {
         user: Option<User>,
     ) -> FResult<()> {
         self.invoke(|store, instance| {
+            store.data().api().set_request_context(None);
             store.data().api().set_current_user(user);
             match instance.call_doctype_event(store, event, doctype, name, data) {
                 Ok(Ok(())) => Ok(()),
@@ -327,6 +343,7 @@ impl Plugin {
         let was = IN_GUEST_CALL.with(|flag| flag.replace(true));
         let _call_guard = GuestCallGuard(was);
         guard.set_epoch_deadline(PER_CALL_EPOCH_BUDGET);
+        guard.data().api().set_request_context(None);
         guard.data().api().set_current_user(user);
         let store: &mut wasmtime::Store<RealHostState> = &mut guard;
         match self
@@ -357,6 +374,9 @@ impl Plugin {
     /// Returns an error when the guest's `handle-job` export fails or traps.
     pub fn on_job(&self, job_type: &str, payload: &str, user: Option<User>) -> FResult<String> {
         self.invoke(|store, instance| {
+            // A job is not an HTTP request: `platform::context.request-id` is
+            // `none`, never a stale id from a previous request on this instance.
+            store.data().api().set_request_context(None);
             store.data().api().set_current_user(user);
             let result = instance.call_handle_job(&mut *store, job_type, payload);
             // No stale identity: a later host call starts from anonymous unless
@@ -416,6 +436,7 @@ impl Plugin {
                     )
                 })
             });
+            store.data().api().set_request_context(None);
             store.data().api().set_current_user(user);
             store
                 .data()
@@ -501,6 +522,7 @@ impl Plugin {
                     )
                 })
             });
+            store.data().api().set_request_context(None);
             store.data().api().set_current_user(user);
             store
                 .data()
@@ -572,6 +594,7 @@ impl Plugin {
                     )
                 })
             });
+            store.data().api().set_request_context(None);
             store.data().api().set_current_user(user);
             store
                 .data()
@@ -600,8 +623,9 @@ impl Plugin {
     ///
     /// Returns an error when the guest's `ui-asset` export fails or traps.
     pub fn ui_asset(&self, path: &str) -> FResult<Vec<u8>> {
-        self.invoke(
-            |store, instance| match instance.call_ui_asset(store, path) {
+        self.invoke(|store, instance| {
+            store.data().api().set_request_context(None);
+            match instance.call_ui_asset(store, path) {
                 Ok(Ok(bytes)) => Ok(bytes),
                 Ok(Err(error)) => Err(plugin_error(&self.name, "ui-asset", &error)),
                 Err(e) => Err(WasmError::Trap {
@@ -609,8 +633,8 @@ impl Plugin {
                     call: "ui-asset",
                     source: e,
                 }),
-            },
-        )
+            }
+        })
     }
 
     /// SSR markup for a widget: ask the plugin's `ui-widget` export to render
@@ -640,6 +664,7 @@ impl Plugin {
         user: Option<User>,
     ) -> FResult<String> {
         self.invoke(|store, instance| {
+            store.data().api().set_request_context(None);
             store.data().api().set_current_user(user);
             let result = instance.call_ui_widget(&mut *store, widget, params);
             store.data().api().set_current_user(None);

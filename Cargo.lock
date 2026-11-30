@@ -2235,6 +2235,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "base64 0.22.1",
+ "ferris-api",
  "ferris-auth",
  "ferris-core",
  "ferris-db",

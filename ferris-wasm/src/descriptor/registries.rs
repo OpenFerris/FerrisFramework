@@ -51,6 +51,42 @@ pub fn workspace_spec(workspace: &Workspace) -> WorkspaceSpec {
     }
 }
 
+/// The **only** slot the Solid Desk mounts (ADR 0007): it replaces the body of
+/// a `DocType` form, never the route, top bar, save or permissions.
+pub const DESK_MOUNTED_SLOT: &str = "form.view";
+
+/// The declared UI extensions the Desk can mount, plus one warning per
+/// declaration that was dropped.
+///
+/// The WIT record accepts a free-form `slot`, but the Solid Desk has exactly
+/// one host anchor. Publishing a `form.toolbar.right`/`list.*`/`shell.*`
+/// declaration would promise a mount point that never renders, so the host
+/// drops it here and says which app/slot/component was ignored. Apps add
+/// buttons, columns and panels from their own JavaScript against the stable DOM
+/// hooks; `form.view` is the one declaration the Desk consumes.
+#[must_use]
+pub fn mounted_ui_extensions(extensions: &[UiExtension]) -> (Vec<UiExtensionSpec>, Vec<String>) {
+    let mut mounted = Vec::with_capacity(extensions.len());
+    let mut warnings = Vec::new();
+    for extension in extensions {
+        if extension.slot == DESK_MOUNTED_SLOT {
+            mounted.push(ui_extension_spec(extension));
+        } else {
+            let doctype = extension
+                .doctype
+                .as_deref()
+                .map_or_else(String::new, |doctype| format!(" for DocType `{doctype}`"));
+            warnings.push(format!(
+                "slot `{}`{doctype} (component `{}`) is not mounted by the Solid Desk and was \
+                 not published; only `{DESK_MOUNTED_SLOT}` is supported — add actions from the \
+                 app's JavaScript against the Desk DOM hooks",
+                extension.slot, extension.component
+            ));
+        }
+    }
+    (mounted, warnings)
+}
+
 /// One declared UI extension, adapted to the spec type `ferris-core`'s
 /// registry (`register_app_ui`) stores and the Desk mounts into its slots.
 #[must_use]

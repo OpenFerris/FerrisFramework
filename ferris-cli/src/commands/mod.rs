@@ -8,6 +8,8 @@ pub mod app_catalogues;
 
 #[cfg(feature = "wasm")]
 pub mod app;
+#[cfg(feature = "wasm")]
+pub mod app_hooks;
 pub mod backup;
 pub mod benchmark;
 #[cfg(feature = "wasm")]

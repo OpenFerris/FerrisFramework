@@ -44,13 +44,13 @@ pub use error::PluginErrorKind;
 pub use error::WasmError;
 pub use host::{
     Capability, CertUsage, DnsRecord, DnsRecordType, DnsSoa, DnsZone, DocAggregateRow,
-    DocAggregateSpec, DocFilter, DocOp, DocRecord, GrantSet, HostApi, HostFeatures, HostState,
-    ListDocsQuery, ListenerTransport, MethodResolver, NotificationSender, NullHost,
-    OutboundHttpRequest, OutboundHttpResponse, OutboundPolicy, OutboundStreamSpec, OutboundTls,
-    PkiProvider, ProcessOutput, ProcessService, ProcessSpec, RawSpec, RawTransport,
-    RealtimeBroadcaster, ScheduleInfo, SchemaDoctypeMeta, SchemaFieldMeta, SmsPort, SmsReceipt,
-    StreamInfo, StreamListenerSpec, StreamService, TlsProtocol, UdpListenerSpec, UdpSpec,
-    UserContext, WriteDisposition, host_features, host_has_feature, method_resolver,
+    DocAggregateSpec, DocFilter, DocOp, DocRecord, ExecutionContext, GrantSet, HostApi,
+    HostFeatures, HostState, ListDocsQuery, ListenerTransport, MethodResolver, NotificationSender,
+    NullHost, OutboundHttpRequest, OutboundHttpResponse, OutboundPolicy, OutboundStreamSpec,
+    OutboundTls, PkiProvider, ProcessOutput, ProcessService, ProcessSpec, RawSpec, RawTransport,
+    RealtimeBroadcaster, RequestContext, ScheduleInfo, SchemaDoctypeMeta, SchemaFieldMeta, SmsPort,
+    SmsReceipt, StreamInfo, StreamListenerSpec, StreamService, TlsProtocol, UdpListenerSpec,
+    UdpSpec, UserContext, WriteDisposition, host_features, host_has_feature, method_resolver,
     notification_sender, pki_provider, process_service, realtime_broadcaster, set_method_resolver,
     set_notification_sender, set_pki_provider, set_process_service, set_realtime_broadcaster,
     set_sms_port, set_stream_service, sms_port, stream_service, wit_client_identity,
@@ -59,7 +59,10 @@ pub use host_impl::{
     RealHostApi, RealHostState, SmsWebhookConfig, WebhookSms, install_sms_from_env,
 };
 pub use http::sanitize_response_headers;
-pub use plugin::{PLUGIN_ROUTE_ID, Plugin, VIRTUAL_FIELD_ROUTE_ID, VIRTUAL_ROUTE_ID};
+pub use plugin::{
+    APP_INSTALL_ROUTE_ID, APP_MIGRATE_ROUTE_ID, APP_UNINSTALL_ROUTE_ID, LifecycleHook,
+    PLUGIN_ROUTE_ID, Plugin, VIRTUAL_FIELD_ROUTE_ID, VIRTUAL_ROUTE_ID, lifecycle_request,
+};
 pub use runtime::{RuntimeConfig, SharedRuntime};
 pub use store::PluginStore;
 // Publisher trust: the signed manifest and the operator's key/grant sets. The

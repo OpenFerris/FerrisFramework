@@ -86,6 +86,56 @@ impl PluginStore {
         self.guard_trap(res, name).map_err(anyhow::Error::from)
     }
 
+    /// Ask the loaded app to run one lifecycle hook under the reserved
+    /// `app-install`/`app-migrate`/`app-uninstall` id.
+    ///
+    /// `Ok(None)` means the app does not declare the hook (it answered `404` or
+    /// the typed `not-found`); callers treat that as success. Any other answer
+    /// is returned verbatim so the command can fail with the guest's status and
+    /// message.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when no plugin is loaded, the requested name does not
+    /// match the loaded plugin, or the guest traps/rejects the call.
+    pub fn lifecycle_hook(
+        &self,
+        name: &str,
+        hook: crate::LifecycleHook,
+        from_version: Option<&str>,
+        to_version: Option<&str>,
+    ) -> Result<Option<Response>> {
+        self.lifecycle_hook_for(name, name, hook, from_version, to_version)
+    }
+
+    /// Like [`lifecycle_hook`](Self::lifecycle_hook), but the instance may be
+    /// registered under a different name than the app the envelope names.
+    ///
+    /// The global catalogue keeps `world/` beside the component, so its
+    /// throwaway store mounts that directory as the instance `world` while the
+    /// hook still reports the app's real name. Site and legacy callers use the
+    /// same name for both and need not know this exists.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when no plugin is loaded under `store_name`, or the
+    /// guest traps/rejects the call.
+    pub fn lifecycle_hook_for(
+        &self,
+        store_name: &str,
+        app: &str,
+        hook: crate::LifecycleHook,
+        from_version: Option<&str>,
+        to_version: Option<&str>,
+    ) -> Result<Option<Response>> {
+        let Some(plugin) = self.get(store_name) else {
+            anyhow::bail!("plugin `{store_name}` is not loaded");
+        };
+        let res = plugin.lifecycle_hook(hook, app, from_version, to_version);
+        self.guard_trap(res, store_name)
+            .map_err(anyhow::Error::from)
+    }
+
     /// Announce a live stream (an accepted raw WebSocket, a gRPC/TCP
     /// connection the host forwards) to the loaded plugin, so its `streams::info`
     /// import sees the transport metadata. The requested name must match the

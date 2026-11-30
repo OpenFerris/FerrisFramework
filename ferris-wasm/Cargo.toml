@@ -39,6 +39,11 @@ ferris-core = { path = "../../FerrisCore/ferris-core" }
 ferris-auth = { path = "../../FerrisCore/ferris-auth" }
 ferris-document = { path = "../../FerrisCore/ferris-document" }
 ferris-schema = { path = "../../FerrisCore/ferris-schema" }
+# `data::list-docs-json` reuses `DocStore::list_requested`, the same runner the
+# REST list route uses. Calling the engine directly here would be a second
+# implementation of filters/search/pagination, which is exactly what the
+# contract forbids.
+ferris-api = { path = "../../FerrisCore/ferris-api" }
 ferris-jobs = { path = "../ferris-jobs" }
 ferris-scheduler = { path = "../ferris-scheduler" }
 redis = { workspace = true }

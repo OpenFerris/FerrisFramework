@@ -66,7 +66,8 @@ fn register_catalog() {
             .in_global_search()
             .allow_import()
             .allow_export()
-            .field(FieldMeta::data("title").label("Title")),
+            .field(FieldMeta::data("title").label("Title"))
+            .field(FieldMeta::data("stamp").label("Stamp").read_only()),
     );
     let _ = ferris_core::workspaces::WorkspaceSet::default()
         .workspace(ferris_core::workspaces::WorkspaceSpec::new(
@@ -93,7 +94,7 @@ async fn create_probe(api: &ApiState) -> String {
         DocStore::create(
             &api.pool,
             PROBE,
-            Value::from_json(json!({ "name": "BASE-1", "title": "Findable" })),
+            Value::from_json(json!({ "name": "BASE-1", "title": "Findable", "stamp": "v1" })),
         )
         .await
     })
@@ -138,6 +139,9 @@ async fn every_base_method_is_registered() {
         WORKSPACE_GET_METHOD,
         DATA_EXPORT_METHOD,
         DATA_IMPORT_METHOD,
+        DATA_VERSIONS_METHOD,
+        DATA_RESTORE_METHOD,
+        DATA_ACTIVITY_METHOD,
         TOUR_LIST_METHOD,
         COLLAB_COMMENT_METHOD,
         COLLAB_COMMENTS_METHOD,
@@ -282,6 +286,241 @@ async fn data_export_and_import_require_their_permissions() {
     .await
     .expect_err("Import is required");
     assert_eq!(status(denied), 403);
+}
+
+async fn update_probe(api: &ApiState, name: &str, title: &str, stamp: &str) {
+    with_user(Some(admin()), async {
+        DocStore::update(
+            &api.pool,
+            PROBE,
+            name,
+            Value::from_json(json!({ "title": title, "stamp": stamp })),
+        )
+        .await
+        .expect("probe update");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn data_versions_returns_the_history_with_read_permission() {
+    let (api, _guard) = isolated().await;
+    let methods = registry(&api);
+    let name = create_probe(&api).await;
+    update_probe(&api, &name, "Second", "v2").await;
+
+    let history = as_user(
+        &methods,
+        DATA_VERSIONS_METHOD,
+        json!({ "doctype": PROBE, "name": name }),
+        Some(admin()),
+    )
+    .await
+    .expect("versions run");
+    assert_eq!(history.get("doctype").and_then(Value::as_str), Some(PROBE));
+    assert_eq!(
+        history.get("name").and_then(Value::as_str),
+        Some(name.as_str())
+    );
+    assert_eq!(
+        history.get("can_write").and_then(Value::as_bool),
+        Some(true)
+    );
+    let versions = history
+        .get("versions")
+        .and_then(Value::as_array)
+        .expect("versions array");
+    assert_eq!(versions.len(), 2, "create and update: {history:?}");
+    // Newest first.
+    assert_eq!(versions[0].get("version").and_then(Value::as_i64), Some(2));
+    assert_eq!(
+        versions[0].get("change_type").and_then(Value::as_str),
+        Some("Update")
+    );
+    // The read-only field is not a user edit and is filtered from the diff.
+    assert_eq!(
+        versions[0]
+            .get("changed_fields")
+            .and_then(Value::as_array)
+            .cloned(),
+        Some(vec![Value::from("title")])
+    );
+
+    let denied = as_user(
+        &methods,
+        DATA_VERSIONS_METHOD,
+        json!({ "doctype": PROBE, "name": name }),
+        Some(outsider("history")),
+    )
+    .await
+    .expect_err("Read is required");
+    assert_eq!(status(denied), 403);
+
+    let missing = as_user(
+        &methods,
+        DATA_VERSIONS_METHOD,
+        json!({ "doctype": PROBE, "name": "NOPE" }),
+        Some(admin()),
+    )
+    .await
+    .expect_err("a missing document is not found");
+    assert_eq!(status(missing), 404);
+}
+
+#[tokio::test]
+async fn data_restore_applies_the_snapshot_and_records_a_new_version() {
+    let (api, _guard) = isolated().await;
+    let methods = registry(&api);
+    let name = create_probe(&api).await;
+    update_probe(&api, &name, "Second", "v2").await;
+
+    let before = as_user(
+        &methods,
+        DATA_VERSIONS_METHOD,
+        json!({ "doctype": PROBE, "name": name }),
+        Some(admin()),
+    )
+    .await
+    .expect("versions run");
+    let tip = before
+        .get("versions")
+        .and_then(Value::as_array)
+        .and_then(|versions| versions.first())
+        .and_then(|version| version.get("version"))
+        .and_then(Value::as_i64)
+        .expect("tip version");
+
+    let restored = as_user(
+        &methods,
+        DATA_RESTORE_METHOD,
+        json!({ "doctype": PROBE, "name": name, "version": 1 }),
+        Some(admin()),
+    )
+    .await
+    .expect("restore runs");
+    assert_eq!(
+        restored.get("restored_version").and_then(Value::as_i64),
+        Some(1)
+    );
+    let new_version = restored
+        .get("version")
+        .and_then(Value::as_i64)
+        .expect("new version");
+    assert!(
+        new_version > tip,
+        "a restore records a new version ({new_version} vs {tip})"
+    );
+    assert_eq!(
+        restored
+            .get("document")
+            .and_then(|document| document.get("title"))
+            .and_then(Value::as_str),
+        Some("Findable"),
+        "the old snapshot is applied: {restored:?}"
+    );
+
+    let after = as_user(
+        &methods,
+        DATA_VERSIONS_METHOD,
+        json!({ "doctype": PROBE, "name": name }),
+        Some(admin()),
+    )
+    .await
+    .expect("versions run after restore");
+    let versions = after
+        .get("versions")
+        .and_then(Value::as_array)
+        .expect("versions array");
+    assert_eq!(versions.len(), 3, "the restore added one row: {after:?}");
+    // The engine records the restore as the write it is; there is no parallel
+    // `Restore` writer in this layer.
+    assert_eq!(
+        versions[0].get("change_type").and_then(Value::as_str),
+        Some("Update")
+    );
+    assert_eq!(
+        versions[0].get("version").and_then(Value::as_i64),
+        Some(new_version)
+    );
+
+    let denied = as_user(
+        &methods,
+        DATA_RESTORE_METHOD,
+        json!({ "doctype": PROBE, "name": name, "version": 1 }),
+        Some(outsider("restorer")),
+    )
+    .await
+    .expect_err("Write is required");
+    assert_eq!(status(denied), 403);
+
+    let missing = as_user(
+        &methods,
+        DATA_RESTORE_METHOD,
+        json!({ "doctype": PROBE, "name": "NOPE", "version": 1 }),
+        Some(admin()),
+    )
+    .await
+    .expect_err("a missing document is not found");
+    assert_eq!(status(missing), 404);
+}
+
+#[tokio::test]
+async fn data_activity_uses_the_read_gate_and_hides_read_only_fields() {
+    let (api, _guard) = isolated().await;
+    let methods = registry(&api);
+    let name = create_probe(&api).await;
+    update_probe(&api, &name, "Second", "v2").await;
+    // A write that only moves the read-only field leaves no visible edit and
+    // must not surface as a mysterious "updated" event.
+    update_probe(&api, &name, "Second", "v3").await;
+
+    let feed = as_user(
+        &methods,
+        DATA_ACTIVITY_METHOD,
+        json!({ "doctype": PROBE, "name": name }),
+        Some(admin()),
+    )
+    .await
+    .expect("activity runs");
+    let entries = feed.as_array().expect("activity array");
+    assert_eq!(entries.len(), 2, "create + one visible update: {feed:?}");
+    assert_eq!(
+        entries[0].get("kind").and_then(Value::as_str),
+        Some("create")
+    );
+    assert_eq!(
+        entries[1].get("kind").and_then(Value::as_str),
+        Some("update")
+    );
+    let fields = entries[1]
+        .get("fields")
+        .and_then(Value::as_array)
+        .expect("changed fields");
+    assert_eq!(fields, &vec![Value::from("title")]);
+    assert!(
+        !feed.to_json().to_string().contains("\"stamp\""),
+        "read-only fields never decorate the feed: {feed:?}"
+    );
+
+    let denied = as_user(
+        &methods,
+        DATA_ACTIVITY_METHOD,
+        json!({ "doctype": PROBE, "name": name }),
+        Some(outsider("reader")),
+    )
+    .await
+    .expect_err("Read is required");
+    assert_eq!(status(denied), 403);
+
+    let missing = as_user(
+        &methods,
+        DATA_ACTIVITY_METHOD,
+        json!({ "doctype": PROBE, "name": "NOPE" }),
+        Some(admin()),
+    )
+    .await
+    .expect_err("a missing document is not found");
+    assert_eq!(status(missing), 404);
 }
 
 #[tokio::test]
@@ -530,4 +769,64 @@ async fn the_wasm_bridge_reaches_a_base_method_through_an_override() {
     .expect("the base method answers through the bridge");
     let parsed: serde_json::Value = serde_json::from_str(&raw).expect("JSON answer");
     assert_eq!(parsed, serde_json::json!([]));
+}
+
+/// The three document-history bases are reachable from a guest through
+/// `data::call-method`: the app overrides each name, and the bridge resolves
+/// the framework handler underneath it.
+#[cfg(feature = "wasm")]
+#[tokio::test]
+async fn the_wasm_bridge_reaches_versions_activity_and_restore() {
+    use async_trait::async_trait;
+
+    struct AppOverride;
+
+    #[async_trait]
+    impl MethodHandler for AppOverride {
+        async fn call(&self, _params: Value) -> Result<Value> {
+            Ok(Value::Null)
+        }
+
+        fn owner(&self) -> Option<&str> {
+            Some("probe-app")
+        }
+    }
+
+    let (api, _guard) = isolated().await;
+    let methods = registry(&api);
+    let name = create_probe(&api).await;
+    update_probe(&api, &name, "Second", "v2").await;
+    for method in [
+        DATA_VERSIONS_METHOD,
+        DATA_RESTORE_METHOD,
+        DATA_ACTIVITY_METHOD,
+    ] {
+        methods.declare(method, std::sync::Arc::new(AppOverride));
+    }
+    super::super::method_bridge::install(methods.clone());
+
+    let resolver = ferris_wasm::method_resolver().expect("the bridge installs a resolver");
+    let versions_params = json!({ "doctype": PROBE, "name": name }).to_string();
+    let restore_params = json!({ "doctype": PROBE, "name": name, "version": 1 }).to_string();
+    let activity_params = versions_params.clone();
+    with_user(Some(admin()), async {
+        let history = resolver
+            .call_next("probe-app", DATA_VERSIONS_METHOD, &versions_params)
+            .await
+            .expect("data.versions answers through the bridge");
+        assert!(history.contains("\"versions\""), "{history}");
+
+        let feed = resolver
+            .call_next("probe-app", DATA_ACTIVITY_METHOD, &activity_params)
+            .await
+            .expect("data.activity answers through the bridge");
+        assert!(feed.contains("\"kind\""), "{feed}");
+
+        let restored = resolver
+            .call_next("probe-app", DATA_RESTORE_METHOD, &restore_params)
+            .await
+            .expect("data.restore answers through the bridge");
+        assert!(restored.contains("\"restored_version\":1"), "{restored}");
+    })
+    .await;
 }

@@ -17,6 +17,7 @@ mod features;
 mod globals;
 mod grants;
 mod imports;
+pub mod log;
 mod null;
 mod state;
 mod types;
@@ -38,10 +39,10 @@ pub use null::NullHost;
 pub use state::HostState;
 pub use types::{
     CertUsage, DnsRecord, DnsRecordType, DnsSoa, DnsZone, DocAggregateRow, DocAggregateSpec,
-    DocFilter, DocOp, DocRecord, ListDocsQuery, ListenerTransport, OutboundHttpRequest,
-    OutboundHttpResponse, OutboundPolicy, OutboundStreamSpec, OutboundTls, ProcessOutput,
-    ProcessSpec, RawSpec, RawTransport, ScheduleInfo, SchemaDoctypeMeta, SchemaFieldMeta,
-    StreamInfo, StreamListenerSpec, TlsProtocol, UdpListenerSpec, UdpSpec, UserContext,
-    WriteDisposition, wit_client_identity,
+    DocFilter, DocOp, DocRecord, ExecutionContext, ListDocsQuery, ListenerTransport,
+    OutboundHttpRequest, OutboundHttpResponse, OutboundPolicy, OutboundStreamSpec, OutboundTls,
+    ProcessOutput, ProcessSpec, RawSpec, RawTransport, RequestContext, ScheduleInfo,
+    SchemaDoctypeMeta, SchemaFieldMeta, StreamInfo, StreamListenerSpec, TlsProtocol,
+    UdpListenerSpec, UdpSpec, UserContext, WriteDisposition, wit_client_identity,
 };
 pub(crate) use types::{new_registration_id, unix_millis};

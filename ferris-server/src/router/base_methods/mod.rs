@@ -38,6 +38,12 @@ pub const WORKSPACE_GET_METHOD: &str = "workspace.get";
 pub const DATA_EXPORT_METHOD: &str = "data.export";
 /// Batch document import.
 pub const DATA_IMPORT_METHOD: &str = "data.import";
+/// One document's version history.
+pub const DATA_VERSIONS_METHOD: &str = "data.versions";
+/// Restore one document snapshot through the engine.
+pub const DATA_RESTORE_METHOD: &str = "data.restore";
+/// One document's activity timeline.
+pub const DATA_ACTIVITY_METHOD: &str = "data.activity";
 /// The guided tours declared for a DocType.
 pub const TOUR_LIST_METHOD: &str = "tour.list";
 /// Add a comment or a reply.
@@ -108,6 +114,9 @@ pub(crate) fn install_core(methods: &MethodRegistry, api: &ApiState) {
     register(methods, WORKSPACE_GET_METHOD, workspace::get_handler(api));
     register(methods, DATA_EXPORT_METHOD, data::export_handler(api));
     register(methods, DATA_IMPORT_METHOD, data::import_handler(api));
+    register(methods, DATA_VERSIONS_METHOD, data::versions_handler(api));
+    register(methods, DATA_RESTORE_METHOD, data::restore_handler(api));
+    register(methods, DATA_ACTIVITY_METHOD, data::activity_handler(api));
     register(methods, TOUR_LIST_METHOD, tour::handler(api));
     register(methods, COLLAB_COMMENT_METHOD, collab::comment_handler(api));
     register(

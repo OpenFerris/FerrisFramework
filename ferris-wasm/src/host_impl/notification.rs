@@ -159,6 +159,8 @@ mod tests {
             streams: Mutex::new(HashMap::new()),
             stream_buffers: Mutex::new(HashMap::new()),
             current_user: Mutex::new(None),
+            context: Mutex::new(crate::host::ExecutionContext::default()),
+            request_context: Mutex::new(crate::host::RequestContext::default()),
             certificate_service: Mutex::new(false),
             http: HttpPolicy::from_env(),
         }

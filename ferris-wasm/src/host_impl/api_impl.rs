@@ -7,10 +7,10 @@
 
 use super::RealHostApi;
 use crate::host::{
-    DnsZone, DocAggregateRow, DocAggregateSpec, DocOp, DocRecord, HostApi, ListDocsQuery,
-    OutboundHttpRequest, OutboundHttpResponse, OutboundStreamSpec, ProcessOutput, ProcessSpec,
-    RawSpec, ScheduleInfo, SchemaDoctypeMeta, StreamInfo, StreamListenerSpec, UdpListenerSpec,
-    UdpSpec, UserContext,
+    DnsZone, DocAggregateRow, DocAggregateSpec, DocOp, DocRecord, ExecutionContext, HostApi,
+    ListDocsQuery, OutboundHttpRequest, OutboundHttpResponse, OutboundStreamSpec, ProcessOutput,
+    ProcessSpec, RawSpec, RequestContext, ScheduleInfo, SchemaDoctypeMeta, StreamInfo,
+    StreamListenerSpec, UdpListenerSpec, UdpSpec, UserContext,
 };
 use anyhow::Result;
 
@@ -20,6 +20,10 @@ impl HostApi for RealHostApi {
 
     async fn docstore_list(&self, doctype: &str, query: &ListDocsQuery) -> Result<Vec<DocRecord>> {
         RealHostApi::docstore_list(self, doctype, query).await
+    }
+
+    async fn docstore_list_json(&self, doctype: &str, request: &str) -> Result<String> {
+        RealHostApi::docstore_list_json(self, doctype, request).await
     }
 
     async fn docstore_get(&self, doctype: &str, name: &str) -> Result<DocRecord> {
@@ -143,6 +147,20 @@ impl HostApi for RealHostApi {
         message: &str,
     ) -> Result<()> {
         RealHostApi::notification_send(self, to, channel, title, message).await
+    }
+
+    // -- execution context and log ------------------------------------------
+
+    async fn execution_context(&self) -> Result<ExecutionContext> {
+        RealHostApi::execution_context(self).await
+    }
+
+    async fn log(&self, app: &str, level: &str, message: &str) -> Result<()> {
+        RealHostApi::log(self, app, level, message)
+    }
+
+    fn set_request_context(&self, context: Option<RequestContext>) {
+        RealHostApi::set_request_context(self, context);
     }
 
     // -- identity -----------------------------------------------------------

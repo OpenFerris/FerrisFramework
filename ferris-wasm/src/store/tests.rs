@@ -5,6 +5,7 @@ use ferris_core::hooks::HookPoint;
 use super::events::DISPATCHING;
 use super::hooks::{EVENT_POINTS, aborts_on_error};
 use super::registry::PluginStore;
+use crate::LifecycleHook;
 use crate::runtime::{RuntimeConfig, SharedRuntime};
 
 // `#[tokio::test]`, not `Handle::current().block_on(...)` in a plain `#[test]`:
@@ -305,5 +306,81 @@ fn lifecycle_points_match_the_documented_contract() {
             "before-rename",
         ],
         "the abortive points are exactly the pre-write ones"
+    );
+}
+
+/// The lifecycle hooks ride on `handle-request` under the reserved ids. The
+/// probe echoes the path and the envelope, so the test pins both halves: the
+/// id the guest actually received and the versions the CLI sent.
+#[tokio::test]
+async fn lifecycle_hooks_use_their_reserved_ids_and_carry_the_versions() {
+    let Some(path) = probe_ok() else {
+        return;
+    };
+    let store = fixture_store().await;
+    store
+        .swap_load_with_name(&path, "probe")
+        .expect("load probe");
+
+    let response = store
+        .lifecycle_hook(
+            "probe",
+            LifecycleHook::Install,
+            Some("0.1.0"),
+            Some("0.2.0"),
+        )
+        .expect("the hook is dispatched")
+        .expect("the probe implements it");
+    assert_eq!(response.status, 200);
+    let body = String::from_utf8(response.body).expect("UTF-8");
+    assert!(body.starts_with("/app-install|"), "{body}");
+    assert!(body.contains("\"app\":\"probe\""), "{body}");
+    assert!(body.contains("\"from_version\":\"0.1.0\""), "{body}");
+    assert!(body.contains("\"to_version\":\"0.2.0\""), "{body}");
+
+    // A non-2xx answer is returned verbatim; the CLI is what turns it into a
+    // failed command. The probe answers 500 when `from_version` is `fail`.
+    let failed = store
+        .lifecycle_hook("probe", LifecycleHook::Migrate, Some("fail"), Some("0.2.0"))
+        .expect("the call itself succeeds")
+        .expect("the probe implements it");
+    assert_eq!(failed.status, 500);
+    assert_eq!(
+        String::from_utf8_lossy(&failed.body),
+        "migration failed",
+        "the guest's message must reach the caller"
+    );
+}
+
+/// An app that does not implement the id is "no hook", not an error: an older
+/// component keeps installing because its `handle-request` answers the typed
+/// `not-found` for an id it never learned.
+#[tokio::test]
+async fn an_app_without_a_lifecycle_hook_answers_not_found() {
+    let Some(ok) = probe_ok() else {
+        return;
+    };
+    let legacy = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/probe-trap/target/wasm32-wasip2/debug/probe_trap.wasm");
+    if !legacy.exists() {
+        eprintln!(
+            "SKIPPED: cargo build --target wasm32-wasip2 \
+             --manifest-path ferris-wasm/tests/fixtures/probe-trap/Cargo.toml"
+        );
+        return;
+    }
+    let store = fixture_store().await;
+    // A store holds one plugin at a time, so install first, then replace it with
+    // the probe that returns the typed not-found for unknown paths.
+    store.swap_load_with_name(&ok, "probe").expect("load probe");
+    store
+        .swap_load_with_name(&legacy, "legacy")
+        .expect("load legacy");
+    assert!(
+        store
+            .lifecycle_hook("legacy", LifecycleHook::Install, None, Some("0.2.0"))
+            .expect("not-found is not an error")
+            .is_none(),
+        "the typed not-found must mean 'this app declares no hook'"
     );
 }

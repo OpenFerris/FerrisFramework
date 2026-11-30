@@ -80,6 +80,39 @@ impl RealHostApi {
             .collect())
     }
 
+    /// Advanced list: the JSON body of `POST /api/resource/{doctype}/list` in,
+    /// that route's JSON response envelope out.
+    ///
+    /// The call is delegated to [`ferris_api::DocStore::list_requested`], the
+    /// one list runner the REST route and the Desk use, so OR groups, `search`,
+    /// ordering and pagination have one implementation and one permission
+    /// policy. The store reads the **ambient** task user, so the bridge binds
+    /// exactly the identity the guest sees (`User::guest` when the operation is
+    /// anonymous): an outer request scope must never widen a plugin call.
+    pub(super) async fn docstore_list_json(&self, doctype: &str, request: &str) -> Result<String> {
+        let request: ferris_schema::contract::ListRequest =
+            serde_json::from_str(request).map_err(|error| {
+                anyhow::Error::new(ferris_core::Error::Validation(
+                    ferris_core::ValidationError::Invalid(format!(
+                        "invalid list request JSON: {error}"
+                    )),
+                ))
+            })?;
+        let current = self.current_user();
+        let user_id = current.as_ref().map(|user| user.id.clone());
+        let ambient = current.unwrap_or_else(ferris_auth::user::User::guest);
+        // The list runner owns a large future (metadata, planning, engine);
+        // box it so it does not sit on the bridge's stack for the whole call.
+        let response = Box::pin(ferris_document::with_user(Some(ambient), async {
+            ferris_api::DocStore::list_requested(&self.pool, doctype, &request, user_id.as_deref())
+                .await
+        }))
+        .await?;
+        // One serialization of the whole envelope: the rows inside `data` are
+        // not re-encoded individually, and the wire shape is the route's.
+        Ok(serde_json::to_string(&response)?)
+    }
+
     pub(super) async fn docstore_get(&self, doctype: &str, name: &str) -> Result<DocRecord> {
         let meta = ferris_schema::registry::get_doctype(doctype);
         let ctx = self.doc_context(doctype, meta.as_deref());

@@ -164,6 +164,24 @@ impl Guest for Probe {
                     }),
                 }
             }
+            // Lifecycle hooks: the host sends `POST /app-install`,
+            // `/app-migrate` or `/app-uninstall` with the app and versions. The
+            // echo proves the reserved id and the body crossed; the `fail`
+            // marker lets a host test pin that a non-2xx answer is propagated.
+            "/app-install" | "/app-migrate" | "/app-uninstall" => {
+                let body = String::from_utf8_lossy(&req.body).into_owned();
+                if req.path == "/app-migrate" && body.contains("\"from_version\":\"fail\"") {
+                    return Ok(Response {
+                        status: 500,
+                        headers: vec![(
+                            "content-type".to_string(),
+                            "text/plain; charset=utf-8".to_string(),
+                        )],
+                        body: b"migration failed".to_vec(),
+                    });
+                }
+                Ok(text(format!("{}|{}", req.path, body)))
+            }
             // A status and headers of the guest's own choosing.
             "/teapot" => Ok(Response {
                 status: 418,

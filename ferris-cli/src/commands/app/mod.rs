@@ -24,6 +24,7 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use ferris_core::plugins::{WORLD_DIRS, ensure_world_at, is_valid_app_name};
 use ferris_core::site::{AppManifest, SiteManager};
+use ferris_wasm::LifecycleHook;
 use ferris_wasm::trust::{self, GrantSet, TrustStore};
 use toml_edit::{Array, DocumentMut, Item, Table, Value};
 
@@ -384,7 +385,7 @@ fn install_package(
     options: &InstallOptions<'_>,
 ) -> Result<()> {
     let known = catalogue.global_apps()?;
-    let manifest = if source.is_dir() {
+    let (manifest, previous_version) = if source.is_dir() {
         // Trust is checked before any copy: a failed signature or an
         // unapproved grant leaves the catalogue byte-for-byte untouched.
         let verified = verify_source(source, options)?;
@@ -410,6 +411,10 @@ fn install_package(
         if !tags.is_empty() {
             tracing::info!("Package ships catalogues for: {}", tags.join(", "));
         }
+        let previous_version = catalogue
+            .app_manifest(&package.name)
+            .ok()
+            .map(|manifest| manifest.version);
         let manifest = catalogue.install_global_app(source)?;
         let destination = catalogue.global_app_dir(&manifest.name)?;
         if verified.is_some() {
@@ -421,7 +426,7 @@ fn install_package(
         }
         write_grants(&destination, &approved)?;
         write_grants(&destination.join("world"), &approved)?;
-        manifest
+        (manifest, previous_version)
     } else {
         if !options.allow_unsigned {
             anyhow::bail!(
@@ -438,8 +443,22 @@ fn install_package(
         // grant computation; this file is the operator's additional approval.
         write_grants(&destination, &GrantSet::default())?;
         write_grants(&destination.join("world"), &GrantSet::default())?;
-        manifest
+        (manifest, None)
     };
+    // The world is now in place: let the app prepare its data/schema before the
+    // command reports success. An app that does not implement `app-install`
+    // answers 404 and is skipped; a real failure fails the install visibly.
+    // There is no site database here, so this pass gets a throwaway in-memory
+    // pool — the durable per-site work runs again from `site install-app`.
+    let destination = catalogue.global_app_dir(&manifest.name)?;
+    super::app_hooks::run_standalone(
+        &destination.join(format!("{}.wasm", manifest.name)),
+        &destination.join("world"),
+        &manifest.name,
+        LifecycleHook::Install,
+        previous_version.as_deref(),
+        Some(&manifest.version),
+    )?;
     let action = if known.iter().any(|app| app == &manifest.name) {
         "re-installed"
     } else {
@@ -649,6 +668,16 @@ fn remove_from_catalogue(catalogue: &SiteManager, name: &str, purge: bool) -> Re
             "note: --purge only affects a site's instance; the global catalogue has no data to delete"
         );
     }
+    // Best effort, before the component and its world disappear. There is no
+    // site database at this scope, so the hook gets a throwaway in-memory pool.
+    super::app_hooks::run_best_effort(
+        &dir.join(format!("{name}.wasm")),
+        &dir.join("world"),
+        name,
+        LifecycleHook::Uninstall,
+        None,
+        None,
+    );
     fs::remove_dir_all(&dir).with_context(|| format!("cannot remove {}", dir.display()))?;
     println!("removed {name} from the global catalogue");
     Ok(())
@@ -776,6 +805,16 @@ fn publish_component(dir: &Path, name: &str, bytes: &[u8]) -> Result<()> {
 }
 
 fn finish_install(dir: &Path, config_path: &Path, enabled: &[String], name: &str) -> Result<()> {
+    // The component and the world are in place; let the app prepare itself.
+    // A `404` (no hook) is success; a real failure fails the command.
+    super::app_hooks::run_standalone(
+        &dir.join(format!("{name}.wasm")),
+        &dir.join(name),
+        name,
+        LifecycleHook::Install,
+        None,
+        None,
+    )?;
     if !enabled.is_empty() && !enabled.iter().any(|item| item == name) {
         add_enabled(config_path, name)?;
         println!("installed {name} and added it to [apps] enabled");
@@ -800,6 +839,17 @@ fn remove(
     }
     let flat = dir.join(format!("{name}.wasm"));
     let nested = dir.join(name).join(format!("{name}.wasm"));
+    // Ask the app to clean up while its component and world still exist. The
+    // answer is best effort: an uninstall must not be blocked by a broken hook.
+    let component = if flat.is_file() { &flat } else { &nested };
+    super::app_hooks::run_best_effort(
+        component,
+        &dir.join(name),
+        name,
+        LifecycleHook::Uninstall,
+        None,
+        None,
+    );
     let mut removed = false;
     for path in [&flat, &nested] {
         if path.is_file() {

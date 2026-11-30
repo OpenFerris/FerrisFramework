@@ -5,10 +5,10 @@ use async_trait::async_trait;
 
 use super::error::BridgeError;
 use super::types::{
-    CertUsage, DnsZone, DocAggregateRow, DocAggregateSpec, DocOp, DocRecord, ListDocsQuery,
-    OutboundHttpRequest, OutboundHttpResponse, OutboundStreamSpec, ProcessOutput, ProcessSpec,
-    RawSpec, ScheduleInfo, SchemaDoctypeMeta, StreamInfo, StreamListenerSpec, UdpListenerSpec,
-    UdpSpec, UserContext,
+    CertUsage, DnsZone, DocAggregateRow, DocAggregateSpec, DocOp, DocRecord, ExecutionContext,
+    ListDocsQuery, OutboundHttpRequest, OutboundHttpResponse, OutboundStreamSpec, ProcessOutput,
+    ProcessSpec, RawSpec, RequestContext, ScheduleInfo, SchemaDoctypeMeta, StreamInfo,
+    StreamListenerSpec, UdpListenerSpec, UdpSpec, UserContext,
 };
 
 /// The services the framework offers to plugins. This is the host side of the
@@ -20,6 +20,14 @@ use super::types::{
 pub trait HostApi: Send + Sync + 'static {
     // -- docstore -----------------------------------------------------------
     async fn docstore_list(&self, doctype: &str, query: &ListDocsQuery) -> Result<Vec<DocRecord>>;
+    /// Advanced list through the framework's own list runner.
+    ///
+    /// `request` is the JSON body `POST /api/resource/{doctype}/list` accepts
+    /// (`ListRequest`), and the answer is that route's serialized response
+    /// envelope, so OR groups, `search` and the Desk's filter grammar reach the
+    /// guest without a second query implementation. The engine and its
+    /// per-row permissions are the same ones `list-docs` and the route use.
+    async fn docstore_list_json(&self, doctype: &str, request: &str) -> Result<String>;
     async fn docstore_get(&self, doctype: &str, name: &str) -> Result<DocRecord>;
     /// Fetch many documents by name in one call. The result follows `names`
     /// order and omits names that do not exist (unlike `docstore_get`).
@@ -106,6 +114,32 @@ pub trait HostApi: Send + Sync + 'static {
         title: &str,
         message: &str,
     ) -> Result<()>;
+
+    // -- execution context and log ------------------------------------------
+    /// The site, caller locale/timezone and request id of the current call.
+    ///
+    /// A host with no deployment context answers the safe defaults (`default`,
+    /// `en`, `UTC`, no request id) rather than failing an informational read.
+    async fn execution_context(&self) -> Result<ExecutionContext>;
+
+    /// Write one guest log line through the host's `tracing` subscriber,
+    /// tagged with the calling `app`.
+    ///
+    /// The implementation validates the level and message (see
+    /// [`crate::host::log`]) and emits exactly one event; it must never
+    /// reinterpret the guest's text as a secret-bearing payload.
+    async fn log(&self, app: &str, level: &str, message: &str) -> Result<()>;
+
+    /// Attach the request-scoped facts of the operation about to run, so
+    /// `execution_context` can report the caller's correlation id, locale and
+    /// timezone. `None` clears them for a job, a stream or a background call.
+    ///
+    /// Defaults to a no-op: a host that cannot observe an inbound request keeps
+    /// its configured defaults and reports no request id, which is the honest
+    /// answer.
+    fn set_request_context(&self, context: Option<RequestContext>) {
+        let _ = context;
+    }
 
     // -- identity -----------------------------------------------------------
     async fn naming_next(&self, series: &str) -> Result<String>;

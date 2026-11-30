@@ -61,6 +61,27 @@ impl crate::ferris::framework::platform::Host for HostState {
         Ok(names.into_iter().collect())
     }
 
+    fn context(&mut self) -> Result<wit_platform::ExecutionContext, WitError> {
+        // Informational, not a grant: the app already knows its own site and
+        // the caller's locale. Reading it cannot reveal another tenant.
+        block_on(async { self.api().execution_context().await }).map(|context| {
+            wit_platform::ExecutionContext {
+                site: context.site,
+                locale: context.locale,
+                timezone: context.timezone,
+                request_id: context.request_id,
+            }
+        })
+    }
+
+    fn log(&mut self, level: String, message: String) -> Result<(), WitError> {
+        // Primordial: a guest needs no capability to report what it is doing,
+        // and the host owns the destination. Validation (levels, empty message,
+        // byte cap) lives in `host::log`, shared with the null host.
+        let app = self.plugin_name.clone();
+        block_on(async { self.api().log(&app, &level, &message).await })
+    }
+
     fn config_get(&mut self, key: String) -> Result<Option<String>, WitError> {
         self.require(Capability::Config)?;
         // `secret` config keys are operator-owned: the guest may not read one,

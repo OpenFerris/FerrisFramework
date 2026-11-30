@@ -337,6 +337,7 @@ fn framework_wit_parses() {
         interface_fns(&ctx, &imports, "data"),
         vec![
             "list-docs",
+            "list-docs-json",
             "get-docs",
             "write-doc",
             "apply-ops",
@@ -399,6 +400,8 @@ fn framework_wit_parses() {
             "can",
             "grants",
             "features",
+            "context",
+            "log",
             "config-get",
             "config-set",
             "config-list",
@@ -878,6 +881,20 @@ fn data_surface_has_one_write_and_one_batch() {
         ]
     );
 
+    // The advanced list takes the route's JSON body and returns its response
+    // envelope untouched: OR groups and search have one implementation.
+    assert_eq!(
+        param_strs(&ctx, func(data, "list-docs-json")),
+        vec![
+            ("doctype", "string".to_string()),
+            ("request", "string".to_string()),
+        ]
+    );
+    assert_eq!(
+        result_types(&ctx, func(data, "list-docs-json")),
+        (Some("string".to_string()), Some("error".to_string()))
+    );
+
     // Aggregates travel without surprises: a grand-total row has an empty
     // group.
     assert_eq!(
@@ -1026,6 +1043,38 @@ fn io_and_platform_are_the_network_surface() {
         (Some("grant-set".to_string()), Some("error".to_string()))
     );
     assert!(func(platform, "current-user").params.is_empty());
+
+    // The execution context is informational and ungated; the log call takes
+    // the level and the guest-owned text (the host adds the app name).
+    assert_eq!(
+        record_fields(&ctx, platform, "execution-context"),
+        vec![
+            ("site", "string".to_string()),
+            ("locale", "string".to_string()),
+            ("timezone", "string".to_string()),
+            ("request-id", "option<string>".to_string()),
+        ]
+    );
+    assert_eq!(func(platform, "context").params, Vec::new());
+    assert_eq!(
+        result_types(&ctx, func(platform, "context")),
+        (
+            Some("execution-context".to_string()),
+            Some("error".to_string())
+        )
+    );
+    assert_eq!(
+        param_strs(&ctx, func(platform, "log")),
+        vec![
+            ("level", "string".to_string()),
+            ("message", "string".to_string()),
+        ]
+    );
+    assert_eq!(
+        result_types(&ctx, func(platform, "log")),
+        (None, Some("error".to_string()))
+    );
+
     assert_eq!(
         param_strs(&ctx, func(platform, "enqueue-job")),
         vec![

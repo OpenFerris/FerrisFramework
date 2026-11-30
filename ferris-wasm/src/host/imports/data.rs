@@ -39,6 +39,11 @@ impl crate::ferris::framework::data::Host for HostState {
         })
     }
 
+    fn list_docs_json(&mut self, doctype: String, request: String) -> Result<String, WitError> {
+        self.require(Capability::DocstoreRead)?;
+        block_on(async { self.api().docstore_list_json(&doctype, &request).await })
+    }
+
     fn get_docs(
         &mut self,
         doctype: String,

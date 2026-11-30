@@ -36,7 +36,10 @@
 // (read-write), so its files, settings and exported customizations live in one
 // place it owns. The mount is the whole sandbox: `..`, absolute paths outside
 // the root and a symlinked world root are refused, and an app never sees
-// another app's world.
+// another app's world. WASI preview 2 supplies the guest's clock, random and
+// stdio; `wasi:filesystem` is linked only when the world is mounted, so `std::fs`
+// sees `/world` and nothing else. Sockets are not linked: all network access
+// goes through `io`.
 //
 // APIs are inheritable: a declared `method` may override an existing one (a
 // framework base or another app's), the host resolves an ordered chain and
@@ -448,7 +451,30 @@ interface data {
         is-single: bool,
     }
 
+    /// The typed, simple list: filters are ANDed and the result is one `doc`
+    /// per row. For OR groups, full-text `search`, the Desk's structural
+    /// `filters` grammar or any advanced list parameter, use `list-docs-json`.
+    /// Both read through the same engine with the same user permissions.
     list-docs: func(doctype: string, query: query) -> result<list<doc>, error>;
+
+    /// Advanced list: `request` is the exact JSON body `POST
+    /// /api/resource/{doctype}/list` accepts (`ListRequest`: `limit_start`,
+    /// `limit_page_length`, the structural `filters` string with OR groups,
+    /// `order_by`, `search`, `fields`, `only_liked`), and the result is that
+    /// route's JSON response envelope: `data`, `total`, `page`, `page_size`,
+    /// `limit`, `offset`.
+    ///
+    /// This is the way to express an OR group or a `search` term from an app,
+    /// and the only list entry point that accepts the Desk's filter grammar.
+    /// It runs through the same store, engine and permission policy as the
+    /// route, so it is not a second query runner: `total` is the real count
+    /// over what the caller may read, and rows are serialized once, inside the
+    /// envelope. `list-docs` remains the typed simple path.
+    ///
+    /// A `request` that is not valid `ListRequest` JSON is `validation-failed`.
+    /// Requires `docstore-read`; the engine still authorizes every row as the
+    /// invoking user.
+    list-docs-json: func(doctype: string, request: string) -> result<string, error>;
 
     /// Fetch documents by name in one call. The result is **positional**: entry *i* is the
     /// document named `names[i]`, or `none` when that row does not exist. A missing row is not
@@ -822,6 +848,25 @@ interface platform {
         roles: list<string>,
     }
 
+    /// Where and for whom the current call runs, returned by `context()`.
+    ///
+    /// WIT shares one item namespace per interface, so the record cannot be
+    /// named `context` next to the function; `execution-context` is its wire
+    /// name and `context()` the call. `site` is the deployment/tenant the host
+    /// serves (host-configured, never taken from a caller header). `locale` is
+    /// a BCP 47 tag resolved for the caller (their `accept-language`) or the
+    /// host default; `timezone` is an IANA name from the caller's `x-timezone`
+    /// header or the host default. `request-id` is the inbound request's
+    /// correlation id when the request carries one (`x-request-id`,
+    /// `x-correlation-id` or `x-frappe-request-id`); it is `none` for jobs,
+    /// stream events and any call that is not an HTTP request.
+    record execution-context {
+        site: string,
+        locale: string,
+        timezone: string,
+        request-id: option<string>,
+    }
+
     /// `name` is the row name for a row-level check, `none` for a DocType-wide one.
     record permission-check {
         doctype: string,
@@ -899,6 +944,27 @@ interface platform {
     /// show a surface. `threads` is the only entry with no import: the guest starts its own
     /// threads and the host only reports whether the engine allows it.
     features: func() -> result<list<string>, error>;
+
+    /// The execution context of the current call: site, caller locale,
+    /// timezone and request id. Reading it needs no capability and reveals no
+    /// tenant secret; it is the facts a host already bound to the operation and
+    /// is how an app picks a language, formats a timestamp or correlates its own
+    /// log line with the request.
+    ///
+    /// `request-id` is `none` outside an HTTP request (a job, a stream event, a
+    /// DocType event): the host never invents one.
+    context: func() -> result<execution-context, error>;
+
+    /// Write one log line through the host's `tracing` subscriber, tagged with
+    /// the calling app. `level` is exactly `debug`, `info`, `warn` or `error`
+    /// (lowercase); `message` must be non-empty and at most 8 KiB.
+    ///
+    /// An unknown level, an empty (or whitespace-only) message and an oversized
+    /// message are `validation-failed`, never silently dropped or truncated.
+    /// The guest decides the text: never put a secret, a token, a password or a
+    /// credential in it. The host records the app name itself, so the message
+    /// need not repeat it.
+    log: func(level: string, message: string) -> result<_, error>;
 
     /// Keys are scoped to the calling app. A key the app declared with `value-type = "secret"`
     /// is operator-owned: the guest can neither read nor write it, and must keep its own
@@ -1156,10 +1222,15 @@ interface descriptor {
         overrides: bool,
     }
 
-    /// A component mounted into a host slot. Additive `form.*`/`list.*`/`shell.*` slots render
-    /// inside the built-in view; `form.view` is the whole-view slot, replaces the built-in form
-    /// and must name its doctype. On a per-row slot `"$field"` in `props` is projected from the
-    /// row (`"$device_id"`); `requires` limits who sees it.
+    /// One UI extension declaration. **The Solid Desk mounts exactly one slot, `form.view`**:
+    /// it replaces the body of a `DocType`'s form while the host keeps the route, top bar,
+    /// save and permissions, and it must name its doctype. Every other `form.*`, `list.*` or
+    /// `shell.*` name — and any unknown slot — is refused when the app is wired: the host logs
+    /// a warning naming the app, slot and component and does **not** publish the declaration in
+    /// `GET /api/ui-extensions`. A button in the toolbar, a list column or a form panel is
+    /// added from the app's own JavaScript against the Desk's stable DOM hooks, never through
+    /// a slot that the Solid Desk does not render. On `form.view`, `"$field"` in `props` is
+    /// projected from the document (`"$device_id"`); `requires` limits who sees it.
     record ui-extension {
         slot: string,
         doctype: option<string>,
@@ -1469,10 +1540,32 @@ world ferris-app {
     /// or an expired deadline is a typed provider failure. Returning a WIT `error` is
     /// equivalent.
     ///
-    /// A declared route whose id is `virtual-call` or `virtual-field` is refused at load: the
-    /// host owns those ids, and a collision would mix synthetic provider calls with the app's
-    /// own requests. The call is synchronous, takes the instance lock and refuses re-entry from
-    /// inside the same instance with a typed error instead of deadlocking.
+    /// The host also reserves **`app-install`**, **`app-migrate`** and **`app-uninstall`** for
+    /// an app's own lifecycle: the one place an app prepares durable data, schema or
+    /// migrations when it is installed, upgraded or removed. They ride on this export, so an
+    /// app built against an older contract keeps loading and simply answers `404` (or the
+    /// typed `not-found`) for the ids it does not implement; the host treats that as "no hook"
+    /// and continues. The synthetic request is `POST /<id>` with a JSON body:
+    ///
+    /// ```json
+    /// {"app": "mi-app", "from_version": "0.1.0", "to_version": "0.2.0"}
+    /// ```
+    ///
+    /// `from_version` is the version previously installed (or `null` on a first install and
+    /// for surfaces that track none) and `to_version` the version being installed or migrated
+    /// to (`null` when unknown, as on uninstall). A `2xx` answer means the hook ran. Any other
+    /// status is a typed failure and makes `ferris app install` / `site install-app` /
+    /// `migrate` fail instead of continuing silently; `app-uninstall` is best effort and only
+    /// logs the failure. The hooks run once per command, never per request, and are dispatched
+    /// as the command's principal (anonymous for `ferris app install`/`remove`, the site
+    /// operator for site commands). See the `ferris` CLI's `app`/`site` commands for the
+    /// exact call sites.
+    ///
+    /// A declared route whose id is `virtual-call`, `virtual-field`, `app-install`,
+    /// `app-migrate` or `app-uninstall` is refused at load: the host owns those ids, and a
+    /// collision would mix synthetic calls with the app's own requests. The call is
+    /// synchronous, takes the instance lock and refuses re-entry from inside the same instance
+    /// with a typed error instead of deadlocking.
     export handle-request: func(route-id: string, req: http-request) -> result<response, error>;
 
     /// DocType lifecycle event (`data` is the document as JSON), forwarded once per

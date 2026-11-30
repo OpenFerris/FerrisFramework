@@ -549,7 +549,7 @@ fn migrate_site(manager: &SiteManager, name: &str, target: Option<u32>) -> Resul
     }
     let plugins = manager.plugins_root(&site.name)?;
     let database = site_database(manager, &site);
-    let rt = crate::runtime::block_on_runtime(None)?;
+    let rt = crate::runtime::block_on_runtime(Some(2))?;
     rt.block_on(async {
         let pool = ferris_db::create_pool(&database).await?;
 
@@ -596,7 +596,29 @@ fn migrate_site(manager: &SiteManager, name: &str, target: Option<u32>) -> Resul
             );
         }
         Ok(())
-    })
+    })?;
+
+    // The schema and the metadata are migrated: let each enabled app run its
+    // own `app-migrate` hook. A failure fails the command; a `404` means the
+    // app declares no hook and is skipped. The pool is reopened because the
+    // one above belongs to the async scope.
+    #[cfg(feature = "wasm")]
+    {
+        let pool = rt.block_on(ferris_db::create_pool(&database))?;
+        let config = manager.get(&site.name)?;
+        super::app_hooks::run_all(
+            &rt,
+            &pool,
+            &plugins,
+            &config.apps,
+            ferris_wasm::LifecycleHook::Migrate,
+            |app| {
+                let version = config.app_versions.get(app).cloned();
+                (version.clone(), version)
+            },
+        )?;
+    }
+    Ok(())
 }
 
 fn install_app(manager: &SiteManager, site: &str, app: &str, force: bool) -> Result<()> {
@@ -611,10 +633,37 @@ fn install_app(manager: &SiteManager, site: &str, app: &str, force: bool) -> Res
     if !tags.is_empty() {
         info!("App '{app}' translates itself into: {}", tags.join(", "));
     }
+    #[cfg(feature = "wasm")]
+    let previous_version = manager.installed_app_version(site, app)?;
     let manifest = manager.install_app(site, app, force)?;
     let applied = docperm::apply(manager, site, app)?;
     if applied > 0 {
         info!("Applied {applied} permission row(s) from the app package");
+    }
+    // The world and the component are now in the site and the permissions are
+    // applied: let the app prepare its own data/schema before the command
+    // reports success. An app with no `app-install` hook answers 404 and is
+    // skipped; any other failure fails the install instead of being swallowed.
+    #[cfg(feature = "wasm")]
+    {
+        let site_config = manager.get(site)?;
+        let database = site_database(manager, &site_config);
+        let plugins = manager.plugins_root(site)?;
+        let component = manager
+            .instance_world(site, app)?
+            .join(format!("{app}.wasm"));
+        let rt = crate::runtime::block_on_runtime(Some(2))?;
+        let pool = rt.block_on(ferris_db::create_pool(&database))?;
+        super::app_hooks::run_component(
+            &rt,
+            pool,
+            &plugins,
+            app,
+            &component,
+            ferris_wasm::LifecycleHook::Install,
+            previous_version.as_deref(),
+            Some(&manifest.version),
+        )?;
     }
     let instance = manager.instance_world(site, app)?;
     info!(
@@ -628,6 +677,23 @@ fn install_app(manager: &SiteManager, site: &str, app: &str, force: bool) -> Res
 }
 
 fn uninstall_app(manager: &SiteManager, site: &str, app: &str, purge: bool) -> Result<()> {
+    // Best effort, while the instance (data, files, secrets and component) is
+    // still there. A failed or absent hook never blocks the uninstall.
+    #[cfg(feature = "wasm")]
+    {
+        let plugins = manager.plugins_root(site)?;
+        let instance = manager.instance_world(site, app)?;
+        let component = instance.join(format!("{app}.wasm"));
+        let previous_version = manager.installed_app_version(site, app).unwrap_or(None);
+        super::app_hooks::run_best_effort(
+            &component,
+            &plugins,
+            app,
+            ferris_wasm::LifecycleHook::Uninstall,
+            previous_version.as_deref(),
+            None,
+        );
+    }
     manager.uninstall_app(site, app, purge)?;
     if purge {
         warn!(
