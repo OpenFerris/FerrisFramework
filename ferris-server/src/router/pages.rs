@@ -84,7 +84,7 @@ static FORM_LIMITER: std::sync::LazyLock<RateLimiter> =
 /// the SPA terminal (`cms_page`). A path nothing claims still ends in the same
 /// terminal, so an API 404 stays JSON and a browser gets the Desk shell.
 pub(super) async fn public_page_guard(
-    State(state): State<AppState>,
+    State(state): State<std::sync::Arc<AppState>>,
     request: Request,
     next: Next,
 ) -> Response {

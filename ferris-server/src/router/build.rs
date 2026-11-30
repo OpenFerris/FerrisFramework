@@ -692,7 +692,10 @@ pub fn build_router(
             .route("/sitemap.xml", get(sitemap_xml))
             .route("/", get(cms_page))
             .route("/{*rest}", get(cms_page).post(website_form_submit))
-            .route_layer(from_fn_with_state(app_state.clone(), public_page_guard));
+            .route_layer(from_fn_with_state(
+                std::sync::Arc::new(app_state.clone()),
+                public_page_guard,
+            ));
         router = router.merge(cms_surface);
         info!("cms surface mounted (public pages, forms and the Desk SPA terminal)");
     }
@@ -844,8 +847,13 @@ pub fn build_router(
     // SRV7: the request-path producers sit below CORS and outside `require_auth`
     // so every finished request — the 404 fallback and a timeout 504 included —
     // is recorded with its final status.
+    // `Router::layer` clones the layer state for every route. `AppState` is a
+    // deep value (method registry, i18n, OpenAPI fragments), so passing it by
+    // value here multiplied the whole API state by the number of routes and
+    // added ~650 MB of RSS at boot. The middleware only reads, so an Arc is
+    // enough and every route clones a pointer.
     router = router.layer(from_fn_with_state(
-        app_state.clone(),
+        std::sync::Arc::new(app_state.clone()),
         crate::observability::record_request,
     ));
 
