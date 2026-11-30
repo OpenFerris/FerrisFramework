@@ -693,7 +693,6 @@ pub fn build_router(
             // lets them through to these handlers.
             .route("/robots.txt", get(robots_txt))
             .route("/sitemap.xml", get(sitemap_xml))
-            .route("/", get(cms_page))
             .route("/{*rest}", get(cms_page).post(website_form_submit))
             .route_layer(from_fn_with_state(
                 std::sync::Arc::new(app_state.clone()),
@@ -926,8 +925,18 @@ pub fn build_router(
     #[cfg(feature = "web")]
     if let Some(desk) = static_desk {
         let static_assets = Router::new()
+            .route("/", get(serve_desk_asset))
             .route("/desk", get(serve_desk_asset))
-            .route("/desk/", get(serve_desk_asset))
+            .route("/desk/{*rest}", get(serve_desk_asset))
+            .route("/settings", get(serve_desk_asset))
+            .route("/settings/{*rest}", get(serve_desk_asset))
+            .route("/report/{*rest}", get(serve_desk_asset))
+            .route("/kanban/{*rest}", get(serve_desk_asset))
+            .route("/calendar", get(serve_desk_asset))
+            .route("/calendar/{*rest}", get(serve_desk_asset))
+            .route("/tree/{*rest}", get(serve_desk_asset))
+            .route("/gantt/{*rest}", get(serve_desk_asset))
+            .route("/workspace/{*rest}", get(serve_desk_asset))
             .route("/assets/{*path}", get(serve_desk_asset))
             .route("/pkg/{*path}", get(serve_desk_asset))
             .route("/favicon.svg", get(serve_desk_asset))
