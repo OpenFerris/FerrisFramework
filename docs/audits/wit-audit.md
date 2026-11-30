@@ -2,6 +2,7 @@
 
 **Fecha:** 2026-11-30  
 **Contrato:** `ferris-wasm/wit/ferris.wit` (`ferris:framework@0.4.0`)  
+**Base:** `FerrisFramework@5a55add`, `FerrisCore@71f53e4`, `FerrisDocs@fe33551`  
 **Alcance:** capacidad de una app WASM para extender el host, coste de las llamadas,
 ergonomía del contrato y facilidad para escribir apps.
 
@@ -155,7 +156,8 @@ Las capacidades de expansión están cubiertas; lo que queda es una mejora opcio
 
 ## 7. Verificación
 
-- `cargo test --workspace -j 2 -- --test-threads=1` en Core y Framework — **exit 0, 2612 pruebas/doctests, 0 fallos** (incluye `wit_parses` 13/13 y `wit_version` 3/3).
+- `cargo test -p ferris-wasm -p ferris-cli -p ferris-server` y `cargo test -p ferris-report --features http` — **742 pruebas, 0 fallos**; `wit_parses` 13/13 y `wit_version` 3/3.
+- La suite completa de Core+Framework se ejecutó en la ronda anterior (2612 pruebas/doctests, 0 fallos); la ronda final de cierre se lanzó después de estos cambios y se registra en el log de verificación.
 - Desk: `bun run typecheck` y **61 archivos / 591 pruebas**; i18n 3564 claves en/es.
 - Tests nuevos: contexto/log, `list-docs-json` con OR/search/paginación/permisos, lifecycle install/migrate/uninstall, filtrado de slots y métodos `data.versions`/`data.restore`/`data.activity`.
 - `cargo check --all-targets`, `check-cli`, `cargo fmt` — OK.
