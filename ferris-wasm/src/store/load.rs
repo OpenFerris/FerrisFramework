@@ -58,6 +58,20 @@ impl PluginStore {
         Ok(plugin)
     }
 
+    /// [`Self::swap_load_bytes`] without copying the component: the caller's
+    /// buffer becomes the retained `Arc<[u8]>` recovery rebuilds from.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the component fails to compile or instantiate.
+    pub fn swap_load_bytes_owned(&self, bytes: Vec<u8>, name: &str) -> Result<Arc<Plugin>> {
+        let bytes: Arc<[u8]> = Arc::from(bytes);
+        self.remember_arc(bytes.clone(), name);
+        let plugin = self.compile(&bytes, name)?;
+        self.swap(plugin.clone());
+        Ok(plugin)
+    }
+
     /// Compile + instantiate a component without publishing it.
     ///
     /// The boot loader uses this to read every app's `describe()` (and its
@@ -72,6 +86,17 @@ impl PluginStore {
     pub fn preload_component(&self, bytes: &[u8], name: &str) -> Result<Arc<Plugin>> {
         self.remember(bytes, name);
         self.compile(bytes, name)
+    }
+
+    /// [`Self::preload_component`] without copying the component.
+    ///
+    /// # Errors
+    ///
+    /// The component fails to compile or instantiate.
+    pub fn preload_component_owned(&self, bytes: Vec<u8>, name: &str) -> Result<Arc<Plugin>> {
+        let bytes: Arc<[u8]> = Arc::from(bytes);
+        self.remember_arc(bytes.clone(), name);
+        self.compile(&bytes, name)
     }
 
     /// Wire and publish a component already built by
@@ -105,6 +130,27 @@ impl PluginStore {
     pub fn swap_load_and_wire(self: &Arc<Self>, bytes: &[u8], name: &str) -> Result<Arc<Plugin>> {
         self.remember(bytes, name);
         let plugin = self.compile(bytes, name)?;
+        self.start_drainer();
+        self.wire_events_of(&plugin)?;
+        self.swap(plugin.clone());
+        Ok(plugin)
+    }
+
+    /// [`Self::swap_load_and_wire`] without copying the component: the read
+    /// buffer stays as the retained `Arc<[u8]>` trap recovery rebuilds from.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the component fails to compile or wire, or the
+    /// engine rejects a declared `DocType`.
+    pub fn swap_load_and_wire_owned(
+        self: &Arc<Self>,
+        bytes: Vec<u8>,
+        name: &str,
+    ) -> Result<Arc<Plugin>> {
+        let bytes: Arc<[u8]> = Arc::from(bytes);
+        self.remember_arc(bytes.clone(), name);
+        let plugin = self.compile(&bytes, name)?;
         self.start_drainer();
         self.wire_events_of(&plugin)?;
         self.swap(plugin.clone());

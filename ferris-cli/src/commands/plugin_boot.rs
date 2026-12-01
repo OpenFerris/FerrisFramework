@@ -270,7 +270,7 @@ pub fn load(
     let component = load_component(&app.path)
         .with_context(|| format!("cannot read app component {}", app.path.display()))?;
     rt.block_on(async {
-        tokio::task::block_in_place(|| store.swap_load_and_wire(&component, &app.name))
+        tokio::task::block_in_place(|| store.swap_load_and_wire_owned(component, &app.name))
     })
     .with_context(|| {
         format!(
@@ -507,7 +507,7 @@ fn preload_all(
             .with_context(|| format!("cannot read app component {}", app.path.display()))?;
         let plugin = rt
             .block_on(async {
-                tokio::task::block_in_place(|| store.preload_component(&bytes, &app.name))
+                tokio::task::block_in_place(|| store.preload_component_owned(bytes, &app.name))
             })
             .with_context(|| {
                 format!(

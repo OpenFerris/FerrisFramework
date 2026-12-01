@@ -39,9 +39,11 @@ pub struct PluginStore {
     /// Wakes the drainer the moment an event is queued (set once).
     pub(super) wake: OnceLock<mpsc::Sender<()>>,
     /// Component bytes per app, so a trapped instance can be replaced by a
-    /// fresh one ([`Self::recover_after_trap`]). Absent for a component that
-    /// arrived through a path that did not go through the store.
-    pub(super) sources: Mutex<HashMap<String, Vec<u8>>>,
+    /// fresh one ([`Self::recover_after_trap`]). Shared as an `Arc<[u8]>`: the
+    /// CLI hands over the buffer it just read (`*_owned` loaders) and recovery
+    /// clones the `Arc`, never the bytes. Absent for a component that arrived
+    /// through a path that did not go through the store.
+    pub(super) sources: Mutex<HashMap<String, Arc<[u8]>>>,
     /// Directory that holds every app world (`plugins/`); `None` for a store
     /// that hosts no apps (tools, tests).
     pub(super) worlds: Option<std::path::PathBuf>,
@@ -180,15 +182,31 @@ impl PluginStore {
     /// can be rebuilt by [`Self::recover_after_trap`] (SRV17: one source per
     /// app, not just the last one loaded).
     ///
-    /// Copying on every reload is deliberate: the alternative — re-reading the
-    /// file at recovery time — would rebuild from whatever is on disk *then*,
-    /// which may have changed or been deleted while the server runs.
-    pub(super) fn remember(&self, bytes: &[u8], name: &str) {
+    /// The source is retained rather than re-read on recovery on purpose:
+    /// rebuilding from whatever is on disk *then* would publish a component
+    /// that may have changed or been deleted while the server runs. Holding it
+    /// as an `Arc<[u8]>` lets the CLI hand its read buffer over without a copy.
+    pub(super) fn remember_arc(&self, bytes: Arc<[u8]>, name: &str) {
         let mut sources = self
             .sources
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        sources.insert(name.to_string(), bytes.to_vec());
+        sources.insert(name.to_string(), bytes);
+    }
+
+    /// [`Self::remember_arc`] for a borrowed buffer; copies once.
+    pub(super) fn remember(&self, bytes: &[u8], name: &str) {
+        self.remember_arc(Arc::from(bytes), name);
+    }
+
+    /// The retained source of `name`, if any (unit-test introspection).
+    #[cfg(test)]
+    pub(super) fn source_of(&self, name: &str) -> Option<Arc<[u8]>> {
+        self.sources
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(name)
+            .cloned()
     }
 }
 

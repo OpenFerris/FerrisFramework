@@ -384,3 +384,62 @@ async fn an_app_without_a_lifecycle_hook_answers_not_found() {
         "the typed not-found must mean 'this app declares no hook'"
     );
 }
+
+/// R12: the retained component is one `Arc<[u8]>` — the CLI hands its read
+/// buffer over without a copy — and trap recovery clones that `Arc` instead of
+/// rebuilding from the file. The fixture traps on `/trap` and answers `/ping`.
+#[tokio::test]
+async fn trap_recovery_rebuilds_from_the_shared_source() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/probe-trap/target/wasm32-wasip2/debug/probe_trap.wasm");
+    if !path.exists() {
+        eprintln!(
+            "SKIPPED: cargo build --target wasm32-wasip2 \
+             --manifest-path ferris-wasm/tests/fixtures/probe-trap/Cargo.toml"
+        );
+        return;
+    }
+
+    let store = fixture_store().await;
+    let bytes = std::fs::read(&path).expect("read probe-trap");
+    let length = bytes.len();
+    store
+        .swap_load_bytes_owned(bytes, "probe")
+        .expect("probe-trap must instantiate");
+
+    let remembered = store.source_of("probe").expect("the source is retained");
+    assert_eq!(remembered.len(), length, "the whole component is kept");
+
+    let err = store
+        .handle_request("probe", &get("/trap"))
+        .expect_err("/trap must trap");
+    assert!(format!("{err}").contains("trap"), "expected a trap: {err}");
+
+    let after = store.source_of("probe").expect("recovery keeps the source");
+    assert!(
+        Arc::ptr_eq(&remembered, &after),
+        "recovery must clone the retained Arc, not re-read or re-copy the bytes"
+    );
+    assert_eq!(
+        String::from_utf8(
+            store
+                .handle_request("probe", &get("/ping"))
+                .expect("ping after recovery")
+                .body
+        )
+        .expect("UTF-8"),
+        "pong",
+        "the instance rebuilt from the shared source must serve"
+    );
+}
+
+fn get(path: &str) -> crate::Request {
+    crate::Request {
+        method: "GET".to_string(),
+        path: path.to_string(),
+        query: String::new(),
+        headers: vec![],
+        body: vec![],
+        client_identity: None,
+    }
+}
