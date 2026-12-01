@@ -74,9 +74,8 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
 
     // 5. One runtime for the whole startup path: the pool, the admin seeding and
     // the plugin load all need it, and building one per call would spawn sets of
-    // worker threads only to drop them again. It must be multi-threaded:
-    // `plugin_boot::load` parks a worker with `block_in_place`, which a
-    // current-thread runtime rejects.
+    // worker threads only to drop them again. The guest calls themselves are
+    // futures now, so no thread is parked while one runs.
     let runtime_handle = Arc::new(tokio::runtime::Runtime::new()?);
     let pool = runtime_handle.block_on(ferris_db::create_pool(&settings.database))?;
 
@@ -87,7 +86,6 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
     // Store policy (compile cache, epoch interrupts) lives in `plugin_boot`, so
     // dev and production instantiate the same runtime the same way.
     let plugins = plugin_boot::new_store(
-        Some(runtime_handle.as_ref()),
         pool.clone(),
         Some(&plugin_boot::plugins_dir(&project_dir, &config.apps)),
         Some(&project_dir),

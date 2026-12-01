@@ -121,14 +121,13 @@ pub(super) fn load_plugin(
     // Same publication path as `ferris serve` (compile → register DocTypes and
     // lifecycle events → publish), so a component cannot pass in dev and fail
     // in production for a reason that belongs to the boot order.
-    plugin_boot::load(
-        rt,
+    rt.block_on(plugin_boot::load(
         plugins,
         &AppComponent {
             name: package_name.to_string(),
             path: core_wasm,
         },
-    )
+    ))
 }
 
 pub(super) fn rebuild_and_reload(

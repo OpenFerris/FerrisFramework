@@ -650,7 +650,11 @@ fn install_app(manager: &SiteManager, site: &str, app: &str, force: bool) -> Res
         let components = super::plugin_boot::discover(&plugins, &site_config.apps)?;
         let rt = crate::runtime::block_on_runtime(Some(2))?;
         let pool = rt.block_on(ferris_db::memory_db())?;
-        super::plugin_boot::validate_dependencies(&rt, pool, &plugins, &components)?;
+        rt.block_on(super::plugin_boot::validate_dependencies(
+            pool,
+            &plugins,
+            &components,
+        ))?;
     }
     // The world and the component are now in the site and the permissions are
     // applied: let the app prepare its own data/schema before the command
