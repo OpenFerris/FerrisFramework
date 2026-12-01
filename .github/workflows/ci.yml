@@ -31,10 +31,29 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: framework
+      # Framework crates reference ../../FerrisCore by path, so a change that
+      # spans both repositories must be checked against its sibling branch, not
+      # against Core's `develop` (a stale Core fails the lock and the symbols).
+      # Order: `FERRIS_CORE_REF` repository variable, a Core branch with the
+      # same name, then `develop`.
+      - name: Resolve the paired FerrisCore ref
+        id: core
+        run: |
+          ref="${{ vars.FERRIS_CORE_REF }}"
+          if [ -z "$ref" ]; then
+            ref="${{ github.head_ref || github.ref_name }}"
+          fi
+          if git ls-remote --exit-code --heads \
+              "https://github.com/${{ github.repository_owner }}/FerrisCore.git" "$ref" >/dev/null 2>&1; then
+            echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          else
+            echo "ref=develop" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/FerrisCore
           path: FerrisCore
+          ref: ${{ steps.core.outputs.ref }}
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.0
@@ -50,10 +69,29 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: framework
+      # Framework crates reference ../../FerrisCore by path, so a change that
+      # spans both repositories must be checked against its sibling branch, not
+      # against Core's `develop` (a stale Core fails the lock and the symbols).
+      # Order: `FERRIS_CORE_REF` repository variable, a Core branch with the
+      # same name, then `develop`.
+      - name: Resolve the paired FerrisCore ref
+        id: core
+        run: |
+          ref="${{ vars.FERRIS_CORE_REF }}"
+          if [ -z "$ref" ]; then
+            ref="${{ github.head_ref || github.ref_name }}"
+          fi
+          if git ls-remote --exit-code --heads \
+              "https://github.com/${{ github.repository_owner }}/FerrisCore.git" "$ref" >/dev/null 2>&1; then
+            echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          else
+            echo "ref=develop" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/FerrisCore
           path: FerrisCore
+          ref: ${{ steps.core.outputs.ref }}
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.0
@@ -75,7 +113,7 @@ jobs:
   desk:
     name: Desk SPA
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: framework/ferris-desk-web
@@ -83,15 +121,57 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: framework
-      # `i18n-audit.mjs` reads the Core catalogues.
+      # The SPA loads the wasm handles and `i18n-audit.mjs` reads the Core
+      # catalogues, so the sibling checkout is required here too.
+      # Framework crates reference ../../FerrisCore by path, so a change that
+      # spans both repositories must be checked against its sibling branch, not
+      # against Core's `develop` (a stale Core fails the lock and the symbols).
+      # Order: `FERRIS_CORE_REF` repository variable, a Core branch with the
+      # same name, then `develop`.
+      - name: Resolve the paired FerrisCore ref
+        id: core
+        run: |
+          ref="${{ vars.FERRIS_CORE_REF }}"
+          if [ -z "$ref" ]; then
+            ref="${{ github.head_ref || github.ref_name }}"
+          fi
+          if git ls-remote --exit-code --heads \
+              "https://github.com/${{ github.repository_owner }}/FerrisCore.git" "$ref" >/dev/null 2>&1; then
+            echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          else
+            echo "ref=develop" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/FerrisCore
           path: FerrisCore
+          ref: ${{ steps.core.outputs.ref }}
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.0
+          targets: wasm32-unknown-unknown
+      # `build-wasm.sh` checks the `wasm-bindgen` export names of each handle.
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@0.2.130
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: framework
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.5
       - run: bun install --frozen-lockfile
+      # The shell imports `/pkg/desk_{form,list}.js`; without these artifacts
+      # Vite fails the build, so build them before the bundle (same script the
+      # developer runs through `sh ./build`).
+      - run: sh ferris-desk-web/scripts/build-wasm.sh
+        working-directory: framework
+      # The handle tests live behind their feature gate (`default = []`), so the
+      # workspace run never reaches them: exercise both artifacts here.
+      - run: cargo test -p ferris-desk-wasm --no-default-features --features form
+        working-directory: framework
+      - run: cargo test -p ferris-desk-wasm --no-default-features --features list
+        working-directory: framework
       - run: bun run typecheck
       - run: bun run test
       - run: bun run build
@@ -152,17 +232,36 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: framework
+      # Framework crates reference ../../FerrisCore by path, so a change that
+      # spans both repositories must be checked against its sibling branch, not
+      # against Core's `develop` (a stale Core fails the lock and the symbols).
+      # Order: `FERRIS_CORE_REF` repository variable, a Core branch with the
+      # same name, then `develop`.
+      - name: Resolve the paired FerrisCore ref
+        id: core
+        run: |
+          ref="${{ vars.FERRIS_CORE_REF }}"
+          if [ -z "$ref" ]; then
+            ref="${{ github.head_ref || github.ref_name }}"
+          fi
+          if git ls-remote --exit-code --heads \
+              "https://github.com/${{ github.repository_owner }}/FerrisCore.git" "$ref" >/dev/null 2>&1; then
+            echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          else
+            echo "ref=develop" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/FerrisCore
           path: FerrisCore
+          ref: ${{ steps.core.outputs.ref }}
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.0
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: framework
-      - run: cargo test --workspace -j 2 -- --test-threads=1
+      - run: cargo test --workspace -j 2
         working-directory: framework
       # `ferris-db` lives in the sibling Core workspace, so the framework
       # workspace run does not execute its tests. This is the live Postgres

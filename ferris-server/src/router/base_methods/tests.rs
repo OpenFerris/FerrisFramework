@@ -4,8 +4,6 @@
 //! The schema registry and the permission engine are process-global, so every
 //! test here holds one lock and restores the engine it replaced.
 
-use std::sync::Mutex;
-
 #[cfg(feature = "wasm")]
 use ferris_api::MethodHandler;
 use ferris_api::{ApiState, DocStore, MethodRegistry};
@@ -22,10 +20,8 @@ use super::*;
 const PROBE: &str = "Base Method Probe";
 const TEST_WORKSPACE: &str = "base-method-workspace";
 
-static SERIALISE: Mutex<()> = Mutex::new(());
-
 struct Guard {
-    _serialise: std::sync::MutexGuard<'static, ()>,
+    _serialise: crate::test_scope::ScopeGuard,
     previous: PermissionEngine,
 }
 
@@ -36,9 +32,7 @@ impl Drop for Guard {
 }
 
 async fn isolated() -> (ApiState, Guard) {
-    let serialise = SERIALISE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let serialise = crate::test_scope::lock();
     let previous = ferris_core::permissions::global_engine_ref()
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner)

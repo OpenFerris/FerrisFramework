@@ -1,7 +1,7 @@
 //! Server Script tests: catalogue loading, hook execution, API methods and the
 //! client-script endpoint.
 
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::Arc;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
@@ -20,10 +20,6 @@ use super::catalog::{ScriptCatalog, ServerScript};
 use super::{CLIENT_SCRIPT, SERVER_SCRIPT};
 
 const FIXTURE: &str = "Script Fixture";
-
-/// The hook registry is process-wide, so these tests must not replace each
-/// other's catalogue while one is mid-save.
-static SERIAL: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 
 fn register_fixture() {
     ferris_schema::doctypes::register_doctypes();
@@ -165,9 +161,7 @@ async fn seed_client_scripts(db: &Db) {
 
 #[tokio::test]
 async fn the_http_route_publishes_only_the_doctype_scripts() {
-    let _guard = SERIAL
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _guard = crate::test_scope::lock();
     let db = ferris_db::memory_db().await.expect("db");
     register_fixture();
     seed_client_scripts(&db).await;
@@ -197,9 +191,7 @@ async fn the_http_route_publishes_only_the_doctype_scripts() {
 
 #[tokio::test]
 async fn the_catalogue_loads_enabled_event_and_api_rows() {
-    let _guard = SERIAL
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _guard = crate::test_scope::lock();
     let (db, catalog, methods) = state().await;
     create_server_script(
         &db,
@@ -231,9 +223,7 @@ async fn the_catalogue_loads_enabled_event_and_api_rows() {
 
 #[tokio::test]
 async fn an_event_hook_applies_the_script_changes() {
-    let _guard = SERIAL
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _guard = crate::test_scope::lock();
     let (db, catalog, _methods) = state().await;
     create_server_script(
         &db,
@@ -270,9 +260,7 @@ async fn an_event_hook_applies_the_script_changes() {
 
 #[tokio::test]
 async fn an_event_abort_fails_the_write() {
-    let _guard = SERIAL
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _guard = crate::test_scope::lock();
     let (db, catalog, _methods) = state().await;
     // Create the row before the abort script exists: "Before Save" now also
     // runs around a create, so the fixture itself must not be the blocked write.
@@ -312,9 +300,7 @@ async fn an_event_abort_fails_the_write() {
 
 #[tokio::test]
 async fn saving_a_server_script_reloads_the_catalogue() {
-    let _guard = SERIAL
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _guard = crate::test_scope::lock();
     let (db, catalog, methods) = state().await;
     // Install before the first save so the reload hook is active.
     catalog.reload().await.expect("empty reload");
@@ -338,9 +324,7 @@ async fn saving_a_server_script_reloads_the_catalogue() {
 
 #[tokio::test]
 async fn deleting_a_server_script_reloads_the_catalogue() {
-    let _guard = SERIAL
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _guard = crate::test_scope::lock();
     let (db, catalog, _methods) = state().await;
     catalog.reload().await.expect("empty reload");
     super::install(&catalog);
@@ -374,9 +358,7 @@ async fn deleting_a_server_script_reloads_the_catalogue() {
 
 #[tokio::test]
 async fn the_client_endpoint_lists_only_enabled_scripts_for_the_doctype() {
-    let _guard = SERIAL
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _guard = crate::test_scope::lock();
     let (db, catalog, _methods) = state().await;
     seed_client_scripts(&db).await;
     let scripts = catalog.client_scripts(FIXTURE).await.expect("list");
@@ -387,9 +369,7 @@ async fn the_client_endpoint_lists_only_enabled_scripts_for_the_doctype() {
 
 #[tokio::test]
 async fn an_api_script_runs_with_params_and_owner_tag() {
-    let _guard = SERIAL
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _guard = crate::test_scope::lock();
     let (_db, catalog, methods) = state().await;
     let scripts = vec![ServerScript {
         name: "Echo".to_string(),
@@ -415,9 +395,7 @@ async fn an_api_script_runs_with_params_and_owner_tag() {
 
 #[tokio::test]
 async fn an_unknown_client_doctype_is_not_found() {
-    let _guard = SERIAL
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _guard = crate::test_scope::lock();
     let (_db, catalog, _methods) = state().await;
     let error = catalog
         .client_scripts("Does Not Exist")
