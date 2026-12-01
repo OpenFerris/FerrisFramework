@@ -209,6 +209,140 @@ async fn fixture_store() -> PluginStore {
     PluginStore::new(runtime, memory_pool().await)
 }
 
+/// A store whose runtime opted into the threaded engine. The fixture tests
+/// still exercise ordinary components, but the scan has somewhere to route a
+/// threaded one.
+async fn threads_store(cap: usize) -> PluginStore {
+    let runtime = Arc::new(
+        SharedRuntime::new(RuntimeConfig {
+            enable_epoch_interrupts: false,
+            wasm_threads: true,
+            max_shared_memory_bytes: cap,
+            ..Default::default()
+        })
+        .expect("SharedRuntime"),
+    );
+    PluginStore::new(runtime, memory_pool().await)
+}
+
+/// The scanner is the engine selector. With threads off, the same artifact is
+/// refused **before compilation** with a typed error, and nothing is published.
+#[tokio::test]
+async fn a_shared_component_is_rejected_when_threads_are_off() {
+    let store = fixture_store().await;
+    let bytes = wat::parse_str("(component (core module (memory 1 1 shared)))").expect("wat");
+    let error = store
+        .swap_load_bytes(&bytes, "shared-app")
+        .await
+        .expect_err("threads are off");
+    assert!(
+        matches!(
+            error.downcast_ref::<crate::WasmError>(),
+            Some(crate::WasmError::ThreadsDisabled { .. })
+        ),
+        "expected ThreadsDisabled, got {error:?}"
+    );
+    assert!(store.get("shared-app").is_none(), "nothing is published");
+    assert_eq!(store.compilations(), 0, "the artifact was never compiled");
+}
+
+/// The declared shared-memory bound is enforced before compilation. The cap is
+/// one 64 KiB page and the artifact declares a two-page maximum.
+#[tokio::test]
+async fn shared_memory_above_the_cap_is_rejected() {
+    let store = threads_store(65_536).await;
+    let bytes = wat::parse_str("(component (core module (memory 1 2 shared)))").expect("wat");
+    let error = store
+        .swap_load_bytes(&bytes, "over-cap")
+        .await
+        .expect_err("the declared maximum exceeds the cap");
+    assert!(
+        matches!(
+            error.downcast_ref::<crate::WasmError>(),
+            Some(crate::WasmError::SharedMemoryLimit { .. })
+        ),
+        "expected SharedMemoryLimit, got {error:?}"
+    );
+    assert!(store.get("over-cap").is_none());
+    assert_eq!(store.compilations(), 0, "rejection precedes compilation");
+}
+
+/// A shared memory without a declared maximum cannot be bounded, so the scan
+/// fails closed and the component never reaches the engine.
+#[tokio::test]
+async fn unbounded_shared_memory_is_rejected() {
+    let store = threads_store(64 * 1024 * 1024).await;
+    // Memory section: one entry, shared with no maximum, minimum one page.
+    let bytes = b"\0asm\x01\0\0\0\x05\x03\x01\x02\x01";
+    let error = store
+        .swap_load_bytes(bytes, "unbounded")
+        .await
+        .expect_err("an unbounded shared memory must be refused");
+    match error.downcast_ref::<crate::WasmError>() {
+        Some(crate::WasmError::SharedMemoryScan { source, .. }) => assert!(matches!(
+            source,
+            crate::sandbox::SharedMemoryScanError::SharedWithoutMaximum
+        )),
+        other => panic!("expected SharedMemoryScan, got {other:?}"),
+    }
+    assert_eq!(store.compilations(), 0);
+}
+
+/// The post-instantiation gate: forcing the threaded engine on an ordinary
+/// fixture makes `compile` treat it as shared-memory, and its descriptor (which
+/// declares no `threads`) fails the load. This is the closest a test can get to
+/// a real threaded component: no pinned Rust target emits the two-memory layout
+/// the component validator requires.
+#[tokio::test]
+async fn a_forced_threaded_descriptor_without_threads_is_rejected() {
+    let Some(path) = probe_ok() else {
+        return;
+    };
+    let bytes = std::fs::read(&path).expect("read probe-ok");
+    let store = threads_store(64 * 1024 * 1024).await;
+    let error = store
+        .compile_forced_threaded(&bytes, "forced")
+        .await
+        .expect_err("the probe does not declare `threads`");
+    assert!(
+        matches!(
+            error.downcast_ref::<crate::WasmError>(),
+            Some(crate::WasmError::ThreadsNotDeclared { .. })
+        ),
+        "expected ThreadsNotDeclared, got {error:?}"
+    );
+    assert!(store.get("forced").is_none(), "rejection is not published");
+}
+
+/// The base engine is unaffected by the operator's global threads switch: an
+/// ordinary fixture still loads, reports no `threads` capability and serves on
+/// the base engine.
+#[tokio::test]
+async fn a_normal_component_stays_on_the_base_engine_with_threads_enabled() {
+    let Some(path) = probe_ok() else {
+        return;
+    };
+    let bytes = std::fs::read(&path).expect("read probe-ok");
+    let store = threads_store(64 * 1024 * 1024).await;
+    let plugin = store
+        .swap_load_bytes(&bytes, "normal")
+        .await
+        .expect("an ordinary component must still load");
+    assert!(
+        !plugin.grants().await.contains(crate::Capability::Threads),
+        "a base-engine app must not advertise `threads` just because the runtime enabled it"
+    );
+    assert!(
+        store
+            .handle_request("normal", &get("/echo"))
+            .await
+            .expect("/echo answers")
+            .body
+            .len()
+            > 0
+    );
+}
+
 /// M: registration walks `plugins()`, so its order must not depend on
 /// `HashMap` iteration. Two loads in the "wrong" order must still come back
 /// sorted, or a name collision depends on process luck.
@@ -505,9 +639,9 @@ async fn prepared_components_are_reused_and_replaced() {
     let store = fixture_store().await;
     let bytes = wat::parse_str("(component)").expect("an empty component");
     let first = store
-        .prepared(&bytes, "app", false)
+        .prepared(&bytes, "app", false, false)
         .expect("an empty component has no imports");
-    let same = store.prepared(&bytes, "app", false).expect("reuse");
+    let same = store.prepared(&bytes, "app", false, false).expect("reuse");
     assert!(
         Arc::ptr_eq(&first, &same),
         "identical bytes reuse the entry"
@@ -516,7 +650,9 @@ async fn prepared_components_are_reused_and_replaced() {
 
     // Different bytes are a different component: compile and replace.
     let changed = wat::parse_str("(component (core module))").expect("component wat");
-    let replaced = store.prepared(&changed, "app", false).expect("prepare");
+    let replaced = store
+        .prepared(&changed, "app", false, false)
+        .expect("prepare");
     assert!(
         !Arc::ptr_eq(&first, &replaced),
         "changed bytes replace the entry"
@@ -525,19 +661,36 @@ async fn prepared_components_are_reused_and_replaced() {
 
     // A second app gets its own entry, even for the same bytes.
     let other = store
-        .prepared(&changed, "other-app", false)
+        .prepared(&changed, "other-app", false, false)
         .expect("prepare");
     assert!(!Arc::ptr_eq(&replaced, &other));
     assert_eq!(store.compilations(), 3);
 
     // A world appearing changes the WASI surface the imports were resolved
     // against, so the prepared entry cannot be reused either.
-    let world = store.prepared(&changed, "app", true).expect("prepare");
+    let world = store
+        .prepared(&changed, "app", true, false)
+        .expect("prepare");
     assert!(
         !Arc::ptr_eq(&replaced, &world),
         "a linker shape change replaces the entry"
     );
     assert_eq!(store.compilations(), 4);
+
+    // The threaded flag is part of the key: the same bytes resolved on the
+    // other engine cannot reuse the base entry.
+    let threaded_store = threads_store(64 * 1024 * 1024).await;
+    let base = threaded_store
+        .prepared(&changed, "app", false, false)
+        .expect("prepare on the base engine");
+    let threaded = threaded_store
+        .prepared(&changed, "app", false, true)
+        .expect("prepare on the threaded engine");
+    assert!(
+        !Arc::ptr_eq(&base, &threaded),
+        "a different engine replaces the entry"
+    );
+    assert_eq!(threaded_store.compilations(), 2);
 }
 
 /// A reload of the same bytes — the hot-reload and `dev` path — instantiates a

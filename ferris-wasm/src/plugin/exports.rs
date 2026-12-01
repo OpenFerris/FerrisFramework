@@ -161,6 +161,21 @@ impl Plugin {
             .map(|item| item.key.clone())
             .collect();
         let mut store = self.store.lock().await;
+        // A shared-memory artifact is only allowed to stay published when the
+        // descriptor asks for `threads` **and** the operator approved it. The
+        // engine was already chosen from the scan, so this is the capability
+        // half of the same decision, made after the guest has run.
+        let declared_threads = super::threads::descriptor_declares_threads(described);
+        let approved_threads = store
+            .data()
+            .approved_grants()
+            .is_some_and(|grants| grants.allows_capability(Capability::Threads.name()));
+        super::threads::enforce_descriptor(
+            &self.name,
+            self.requires_threads,
+            declared_threads,
+            approved_threads,
+        )?;
         // `threads` has no import to gate: its grant is only meaningful when
         // the engine actually enabled the proposal, so an app on a
         // threads-disabled engine does not get a capability it could never use

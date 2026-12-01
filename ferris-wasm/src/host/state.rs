@@ -188,10 +188,13 @@ impl HostState {
     /// Record whether the engine this instance runs on has the threads
     /// proposal enabled, so a declared `threads` capability can be honoured.
     ///
-    /// Called once at instantiation from
-    /// [`RuntimeConfig::wasm_threads`](crate::RuntimeConfig::wasm_threads).
-    /// There is no import to gate: the guest starts its own threads, and this
-    /// flag is what `platform.grants`/`platform.features` report.
+    /// Called once at instantiation from the engine the artifact selected
+    /// ([`SharedRuntime::engine_for`](crate::SharedRuntime::engine_for)), not
+    /// from the runtime-wide [`RuntimeConfig::wasm_threads`](crate::RuntimeConfig::wasm_threads):
+    /// a base-engine app must not report `threads` just because another app
+    /// runs on the threaded engine. There is no import to gate: the guest
+    /// starts its own threads, and this flag is what
+    /// `platform.grants`/`platform.features` report.
     pub const fn set_threads_supported(&mut self, supported: bool) {
         self.threads_supported = supported;
     }

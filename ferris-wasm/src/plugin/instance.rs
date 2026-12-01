@@ -38,7 +38,9 @@ pub struct Description {
     pub(crate) declared: parking_lot::Mutex<Vec<String>>,
 }
 
-/// A loaded app plugin, pinned to the shared runtime's engine.
+/// A loaded app plugin, pinned to the engine its artifact selected (the base
+/// engine, or the threaded one for a component the scanner classified as
+/// needing threads).
 ///
 /// The plugin owns exactly one live instance (its `wasmtime::Store`). Calls go
 /// through a single [`tokio::sync::Mutex`], so concurrent requests to the *same*
@@ -54,6 +56,10 @@ pub struct Plugin {
     pub(super) name: String,
     pub(super) instance: FerrisApp,
     pub(super) store: Mutex<wasmtime::Store<RealHostState>>,
+    /// The artifact declared shared memory, so `describe()` must declare
+    /// `threads` and the operator must approve it. Decided by the scan, never
+    /// by the descriptor ([`crate::sandbox::scan_component`]).
+    pub(super) requires_threads: bool,
     /// The network surface the app declared, kept host-side so the router can
     /// mount routes without calling back into the guest. `None` until
     /// `describe()` has run.
@@ -79,24 +85,43 @@ impl std::fmt::Debug for Plugin {
 /// the operator's approval (`grants.toml`), the engine's thread support, and
 /// the world mount. It also arms the one-time instantiation budget on the store.
 ///
-/// Returns whether a world was mounted: the caller uses it to pick the linker
-/// shape ([`SharedRuntime::linker`]) and to validate a prepared component.
+/// `threaded` is the engine the artifact's scan selected
+/// ([`SharedRuntime::engine_for`]). Returns whether a world was mounted: the
+/// caller uses it to pick the matching linker shape
+/// ([`SharedRuntime::linker_for`]) and to validate a prepared component.
 ///
 /// # Errors
 ///
-/// The operator's grants cannot be read, or the world cannot be mounted (unsafe
-/// app name, symlinked root, unwritable directory).
+/// The engine the artifact needs is unavailable, the operator's grants cannot be
+/// read, or the world cannot be mounted (unsafe app name, symlinked root,
+/// unwritable directory).
 pub fn prepare_store(
     runtime: &SharedRuntime,
     mut state: RealHostState,
     name: &str,
+    threaded: bool,
 ) -> FResult<(wasmtime::Store<RealHostState>, bool)> {
+    // Resolve the engine first: a request for the threaded engine while the
+    // operator has threads off fails here, before any per-instance side effect.
+    let engine = runtime.engine_for(threaded)?.clone();
     // Per-instance resource ceiling so one plugin cannot eat the host.
+    //
+    // `memory_size` sees local memory growth (and the initial minimum of a
+    // shared memory) but **not** shared-memory growth: wasmtime drops the
+    // limiter on the shared grow path. For a shared memory the declared
+    // maximum is the real ceiling, which is why the load path caps it before
+    // compilation (`max_shared_memory_bytes`). `tables`/`table_elements` are a
+    // separate hardening item: a module with many function tables (or a huge
+    // `table.grow`) is otherwise bounded only by memory. The values match the
+    // instance/memory counts and leave room for a normal Rust component's
+    // `call_indirect` dispatch table.
     state.set_limits(
         wasmtime::StoreLimitsBuilder::new()
             .memory_size(runtime.config().max_memory_bytes)
             .instances(8)
             .memories(8)
+            .tables(8)
+            .table_elements(10_000)
             .build(),
     );
     // Namespace host-owned per-app settings (`config` keys) under this
@@ -113,11 +138,12 @@ pub fn prepare_store(
             source,
         })?;
     // The `threads` capability has no import to gate: the guest starts its
-    // own threads, and the engine switch is what decides whether it can
-    // instantiate at all. Record it so `platform.grants`/`features` answer
-    // for this instance's engine; the per-instance memory ceiling above
-    // still bounds shared memories, so a thread pool cannot escape it.
-    state.set_threads_supported(runtime.config().wasm_threads);
+    // own threads, and the engine is what decides whether it can instantiate
+    // at all. Report the capability for the engine this **instance** actually
+    // runs on, not for the runtime as a whole: a base-engine app must not
+    // advertise `threads` just because the operator enabled the threaded
+    // engine for some other app.
+    state.set_threads_supported(threaded);
     // The world is mounted per instance, after the grant is known and
     // before the component can reach an import; a world the host refuses
     // (symlinked root, unsafe name) fails the load instead of running the
@@ -129,7 +155,7 @@ pub fn prepare_store(
             source,
         })?;
     let mounted_world = state.has_world();
-    let mut store = wasmtime::Store::new(runtime.engine(), state);
+    let mut store = wasmtime::Store::new(&engine, state);
     store.limiter(|host| host.limits_mut());
 
     // wasmtime 49 arms new stores with a deadline of 0 — "already elapsed" —
@@ -159,22 +185,46 @@ impl Plugin {
         name: String,
         bytes: &[u8],
     ) -> FResult<Self> {
-        let component = Component::from_binary(runtime.engine(), bytes).map_err(|e| {
+        // The engine is chosen from the artifact, before compilation. Scanning
+        // here keeps this uncached path under the same policy as the store:
+        // threads-off is a typed rejection, not an untyped validator error from
+        // the base engine.
+        let scan = crate::sandbox::scan_component(bytes).map_err(|source| {
+            WasmError::SharedMemoryScan {
+                name: name.clone(),
+                source,
+            }
+        })?;
+        let threaded = super::threads::select_engine(runtime.config(), &scan, &name)?;
+        let is_threaded = scan.requires_threads_grant();
+        let engine = runtime.engine_for(threaded)?;
+        let component = Component::from_binary(engine, bytes).map_err(|e| {
             tracing::warn!(plugin = %name, error = %e, "component parse/compile failed");
             WasmError::Instantiate {
                 name: name.clone(),
                 source: e,
             }
         })?;
-        let (store, mounted_world) = prepare_store(runtime, state, &name)?;
-        let instance_pre = runtime
-            .linker(mounted_world)
-            .instantiate_pre(&component)
-            .map_err(|e| WasmError::Instantiate {
-                name: name.clone(),
-                source: e,
-            })?;
-        Self::from_instance_pre(store, name, &instance_pre).await
+        let (store, mounted_world) = prepare_store(runtime, state, &name, threaded)?;
+        let linker = if threaded {
+            runtime.linker_for(true, mounted_world)?
+        } else {
+            runtime.linker(mounted_world)
+        };
+        let instance_pre =
+            linker
+                .instantiate_pre(&component)
+                .map_err(|e| WasmError::Instantiate {
+                    name: name.clone(),
+                    source: e,
+                })?;
+        let plugin = Self::from_instance_pre(store, name, &instance_pre, is_threaded).await?;
+        // A shared-memory app is described immediately so the declaration and
+        // approval gate runs before this plugin can be handed to a caller.
+        if is_threaded {
+            plugin.describe().await?;
+        }
+        Ok(plugin)
     }
 
     /// Instantiate a plugin from a component whose imports the linker already
@@ -194,6 +244,7 @@ impl Plugin {
         mut store: wasmtime::Store<RealHostState>,
         name: String,
         instance_pre: &component::InstancePre<RealHostState>,
+        requires_threads: bool,
     ) -> FResult<Self> {
         let pre = FerrisAppPre::new(instance_pre.clone()).map_err(|e| WasmError::Instantiate {
             name: name.clone(),
@@ -214,6 +265,7 @@ impl Plugin {
             name,
             instance,
             store: Mutex::new(store),
+            requires_threads,
             network: parking_lot::RwLock::new(None),
             described: parking_lot::RwLock::new(None),
         })

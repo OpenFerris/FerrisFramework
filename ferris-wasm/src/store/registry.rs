@@ -216,14 +216,81 @@ impl PluginStore {
     /// The component is compiled and its imports resolved at most once per app
     /// ([`Self::prepared`]); a reload with the same bytes only builds the host
     /// state, a store and the instance.
+    ///
+    /// The artifact is scanned **before** compilation, so the engine and the
+    /// shared-memory cap come from the bytes, never from the descriptor:
+    ///
+    /// * threads off + a shared memory or atomics → [`crate::WasmError::ThreadsDisabled`];
+    /// * declared shared memory above `max_shared_memory_bytes` (or without a
+    ///   maximum) → a typed rejection, before any guest code runs;
+    /// * otherwise a normal component stays on the base engine and a threaded
+    ///   one is compiled on the threaded engine.
+    ///
+    /// A component that declared shared memory is then described immediately;
+    /// [`Plugin::describe`] refuses it unless the descriptor declares `threads`
+    /// and `grants.toml` approved the capability. Doing it here, not only in
+    /// the wiring path, is what makes `swap_load_bytes`, `preload_component`
+    /// and trap recovery go through the same gate.
     pub(super) async fn compile(&self, bytes: &[u8], name: &str) -> Result<Arc<Plugin>> {
+        self.compile_with(bytes, name, false).await
+    }
+
+    /// [`Self::compile`], with the engine override used by unit tests.
+    ///
+    /// Forcing the threaded engine on an ordinary fixture is the only way to
+    /// exercise the descriptor gate without a real threaded Rust component
+    /// (see [`crate::sandbox::shared_memory`]: no pinned target emits a
+    /// component with an unshared canonical memory plus a shared memory). The
+    /// scan still runs; the override makes the gate behave as if it had found
+    /// a shared memory.
+    #[cfg(test)]
+    pub(super) async fn compile_forced_threaded(
+        &self,
+        bytes: &[u8],
+        name: &str,
+    ) -> Result<Arc<Plugin>> {
+        self.compile_with(bytes, name, true).await
+    }
+
+    async fn compile_with(
+        &self,
+        bytes: &[u8],
+        name: &str,
+        force_threaded: bool,
+    ) -> Result<Arc<Plugin>> {
+        let scan = crate::sandbox::scan_component(bytes).map_err(|source| {
+            crate::WasmError::SharedMemoryScan {
+                name: name.to_string(),
+                source,
+            }
+        })?;
+        let threaded = crate::plugin::threads::select_engine(self.runtime.config(), &scan, name)?;
+        let threaded = threaded || force_threaded;
+        // Atomics alone need the engine but not the `threads` capability; the
+        // descriptor gate is about sharable memory. A forced test artifact
+        // behaves as if it had declared shared memory.
+        let requires_threads = scan.requires_threads_grant() || force_threaded;
+
         let mut state = RealHostState::for_pool(self.pool.clone());
         state.set_worlds_root(self.worlds.clone());
-        let (store, mounted_world) = crate::plugin::prepare_store(&self.runtime, state, name)?;
-        let prepared = self.prepared(bytes, name, mounted_world)?;
-        let plugin =
-            Plugin::from_instance_pre(store, name.to_string(), prepared.instance_pre()).await?;
-        Ok(Arc::new(plugin))
+        let (store, mounted_world) =
+            crate::plugin::prepare_store(&self.runtime, state, name, threaded)?;
+        let prepared = self.prepared(bytes, name, mounted_world, threaded)?;
+        let plugin = Plugin::from_instance_pre(
+            store,
+            name.to_string(),
+            prepared.instance_pre(),
+            requires_threads,
+        )
+        .await?;
+        let plugin = Arc::new(plugin);
+        if threaded {
+            // The engine gate has passed; the capability gate runs against the
+            // descriptor now, before this instance can be published by any
+            // caller of `compile`.
+            plugin.describe().await?;
+        }
+        Ok(plugin)
     }
 
     /// Keep the bytes of the app registered under `name`, so a trapped instance

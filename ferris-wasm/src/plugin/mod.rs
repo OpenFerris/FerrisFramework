@@ -6,6 +6,7 @@ mod errors;
 mod exports;
 mod instance;
 mod lifecycle;
+pub(crate) mod threads;
 mod virtual_doctype;
 mod virtual_field;
 pub(crate) mod wasi;
