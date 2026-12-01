@@ -12,7 +12,10 @@ fn cargo_toml_is_a_standalone_component() {
     let manifest = render_cargo_toml("my-app");
     assert!(manifest.contains("name = \"my-app\""));
     assert!(manifest.contains("crate-type = [\"cdylib\"]"));
-    assert!(manifest.contains("wit-bindgen = \"0.62\""));
+    assert!(
+        manifest.contains("wit-bindgen = { version = \"0.62\", features = [\"async-spawn\"] }"),
+        "a guest that returns a streamed response needs `async-spawn`:\n{manifest}"
+    );
     assert!(
         manifest.contains("[profile.dev]\nopt-level = 1"),
         "dev guests must not build at opt-level 0 (the async lift's allocator \
@@ -86,8 +89,8 @@ fn lib_rs_matches_the_world_export_signatures() {
     assert!(src.contains("task_nightly"));
     assert!(!src.contains("app.on_submit"));
     // Contract 0.4.0 lifts every export asynchronously, so all nine must be
-    // `async fn`. `generate!` carries no `async: true`: that flag would also
-    // force the *imports* async and destroy the synchronous import lift.
+    // `async fn`. `generate!` carries no `async: true`: the WIT drives the
+    // lift kind, and every import is awaited at the call site.
     for export in [
         "describe",
         "handle_request",
@@ -105,6 +108,36 @@ fn lib_rs_matches_the_world_export_signatures() {
         );
     }
     assert!(!src.contains("async: true"));
+    // Contract 0.4.0 also makes every import async and turns the request and
+    // response bodies into `stream<u8>`. Pin the three mechanics: drain the
+    // inbound body before dispatch, return the reader of a fresh pair, and
+    // write it from a spawned child task (writing before returning deadlocks
+    // at any size). Every import call carries `.await`.
+    assert!(
+        src.contains("let body = String::from_utf8_lossy(&inbound.collect().await).into_owned();"),
+        "the scaffold must drain the request body stream"
+    );
+    assert!(
+        src.contains("let (mut writer, reader) = wit_stream::new::<u8>();"),
+        "the response body must be a guest-created stream pair"
+    );
+    assert!(
+        src.contains("wit_bindgen::spawn_local(async move {"),
+        "the response writer must run in a spawned child task"
+    );
+    assert!(src.contains("let _leftover = writer.write_all(body).await;"));
+    for awaited in [
+        "platform::current_user().await?",
+        "data::list(\"Task\".to_string(), all()).await?",
+        "data::write(write).await?",
+        "data::next_name(\"TASK-.-YYYY-####\".to_string()).await?",
+        "events::notify(",
+        "events::publish(",
+        "streams::describe(stream_id).await?",
+        "jobs::schedule(",
+    ] {
+        assert!(src.contains(awaited), "the scaffold must await `{awaited}`");
+    }
 }
 
 /// The app declares what it needs and what it serves. A scaffold that omits
@@ -150,13 +183,14 @@ fn lib_rs_declares_capabilities_and_declarations() {
         src.contains("descriptor::Declaration::Subscription(\"app:announcements\".to_string())")
     );
     // A published channel must be declared, or `events::publish` refuses it.
-    // The scaffold exercises the focused interfaces it declares.
-    assert!(src.contains("data::get(&doctype, &[name.clone()])"));
-    assert!(src.contains("data::list(\"Task\", &all())"));
-    assert!(src.contains("data::write(&write)"));
-    assert!(src.contains("data::next_name(\"TASK-.-YYYY-####\")"));
+    // The scaffold exercises the focused interfaces it declares; every import
+    // is awaited, and records cross async imports by value.
+    assert!(src.contains("data::get(doctype.clone(), vec![name.clone()])"));
+    assert!(src.contains("data::list(\"Task\".to_string(), all())"));
+    assert!(src.contains("data::write(write)"));
+    assert!(src.contains("data::next_name(\"TASK-.-YYYY-####\".to_string())"));
     assert!(src.contains("platform::current_user()"));
-    assert!(src.contains("streams::describe(&stream_id)"));
+    assert!(src.contains("streams::describe(stream_id)"));
     assert!(src.contains("events::publish("));
     assert!(src.contains("jobs::schedule("));
     assert!(src.contains("version: None"));

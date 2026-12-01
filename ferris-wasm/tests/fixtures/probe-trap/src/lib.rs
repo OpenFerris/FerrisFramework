@@ -21,15 +21,8 @@ wit_bindgen::generate!({
     path: "../../../wit/ferris.wit",
 });
 
-/// A 200 text reply; the host supplies `content-type: text/plain` when the
-/// response sets none.
-fn text(body: String) -> Response {
-    Response {
-        status: 200,
-        headers: vec![],
-        body: body.into_bytes(),
-    }
-}
+// `response`/`text` (a 200 with a streamed body) and the stream mechanics.
+include!("../../guest_support.rs");
 
 /// The stream id the test registers on the host before trapping.
 const STREAM: &str = "probe-stream";
@@ -46,9 +39,14 @@ const VIRTUAL_DEFINITION: &str = r#"{
 
 /// Whether `publish` was refused for the *declaration*, not for the missing
 /// realtime backend (which is an internal error in this test host).
-fn publish_denied(channel: &str) -> bool {
+async fn publish_denied(channel: &str) -> bool {
     matches!(
-        ferris::framework::events::publish(channel, "probe.tick", "{}"),
+        ferris::framework::events::publish(
+            channel.to_string(),
+            "probe.tick".to_string(),
+            "{}".to_string()
+        )
+        .await,
         Err(ferris::framework::types::Error::PermissionDenied(_))
     )
 }
@@ -60,21 +58,22 @@ fn publish_denied(channel: &str) -> bool {
 ///   enforced, and an undeclared channel is refused;
 /// * `secret-denied`: the secret config key cannot be written or read by the
 ///   guest. A recovery that reset the set would allow both.
-fn contract() -> String {
-    let streams = ferris::framework::platform::grants().is_ok_and(|grant| {
-        grant
-            .capabilities
-            .iter()
-            .any(|capability| matches!(capability, ferris::framework::types::Capability::Streams))
-    });
-    let declared_denied = publish_denied("probe:events");
-    let undeclared_denied = publish_denied("other:events");
+async fn contract() -> String {
+    let streams = ferris::framework::platform::grants()
+        .await
+        .is_ok_and(|grant| {
+            grant.capabilities.iter().any(|capability| {
+                matches!(capability, ferris::framework::types::Capability::Streams)
+            })
+        });
+    let declared_denied = publish_denied("probe:events").await;
+    let undeclared_denied = publish_denied("other:events").await;
     let secret_write_denied = matches!(
-        ferris::framework::config::set("probe.token", "leaked"),
+        ferris::framework::config::set("probe.token".to_string(), "leaked".to_string()).await,
         Err(ferris::framework::types::Error::PermissionDenied(_))
     );
     let secret_read_denied = matches!(
-        ferris::framework::config::get("probe.token"),
+        ferris::framework::config::get("probe.token".to_string()).await,
         Err(ferris::framework::types::Error::PermissionDenied(_))
     );
     format!(
@@ -84,12 +83,12 @@ fn contract() -> String {
 }
 
 /// The stream metadata and carry-over buffer as the guest sees them.
-fn stream_answer() -> String {
-    let transport = ferris::framework::streams::describe(STREAM).map_or_else(
-        |_| "missing".to_string(),
-        |info| info.transport,
-    );
-    let buffer = ferris::framework::streams::read_state(STREAM)
+async fn stream_answer() -> String {
+    let transport = ferris::framework::streams::describe(STREAM.to_string())
+        .await
+        .map_or_else(|_| "missing".to_string(), |info| info.transport);
+    let buffer = ferris::framework::streams::read_state(STREAM.to_string())
+        .await
         .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
         .unwrap_or_else(|_| "missing".to_string());
     format!("{transport}|{buffer}")
@@ -102,7 +101,7 @@ impl Guest for ProbeTrap {
         // The descriptor subset has no `is-virtual` flag, so the virtual
         // DocType takes the `declare-doctype` escape hatch and is drained by
         // the same `describe()` call.
-        ferris::framework::schema::declare_doctype(VIRTUAL_DEFINITION)?;
+        ferris::framework::schema::declare_doctype(VIRTUAL_DEFINITION.to_string()).await?;
         Ok(ferris::framework::descriptor::Descriptor {
             capabilities: vec![
                 ferris::framework::types::Capability::Routes,
@@ -152,51 +151,62 @@ impl Guest for ProbeTrap {
     }
 
     async fn handle_request(route_id: String, req: Request) -> Result<Response, Error> {
+        let Request {
+            method,
+            path,
+            query,
+            headers,
+            body: inbound,
+            client_identity: _,
+        } = req;
+        // Drain the inbound body before dispatching: the host keeps writing
+        // the request stream until the guest reads it, so a route that
+        // ignores the body still has to consume it or the writer hangs.
+        let body = inbound.collect().await;
         // The host's reserved provider route for the declared virtual DocType.
         if route_id == "virtual-call" {
-            let envelope = String::from_utf8_lossy(&req.body);
+            let envelope = String::from_utf8_lossy(&body);
             if envelope.contains("\"op\":\"count\"") {
-                return Ok(text("1".to_string()));
+                return Ok(text("1"));
             }
             if envelope.contains("\"op\":\"list\"") {
-                return Ok(text(
-                    r#"[{"name":"trap-1","title":"survived"}]"#.to_string(),
-                ));
+                return Ok(text(r#"[{"name":"trap-1","title":"survived"}]"#));
             }
-            return Ok(text(
-                r#"{"name":"trap-1","title":"survived"}"#.to_string(),
-            ));
+            return Ok(text(r#"{"name":"trap-1","title":"survived"}"#));
         }
-        match req.path.as_str() {
-            "/ping" => Ok(text("pong".to_string())),
-            "/contract" => Ok(text(contract())),
-            "/stream" => Ok(text(stream_answer())),
+        match path.as_str() {
+            "/ping" => Ok(text("pong")),
+            "/contract" => Ok(text(contract().await)),
+            "/stream" => Ok(text(stream_answer().await)),
             // Leave a carry-over buffer the recovered instance must inherit.
             "/set-buffer" => {
-                ferris::framework::streams::write_state(STREAM, b"partial-frame")
-                    .map_err(|error| Error::Internal(format!("write-state: {error}")))?;
-                Ok(text("ok".to_string()))
+                ferris::framework::streams::write_state(
+                    STREAM.to_string(),
+                    b"partial-frame".to_vec(),
+                )
+                .await
+                .map_err(|error| Error::Internal(format!("write-state: {error}")))?;
+                Ok(text("ok"))
             }
             // Unlike a returned `Error::Internal`, this raises a real wasm
             // trap (`unreachable` instruction): the host observes a
             // `wasmtime::Error` and the instance can never be entered again.
             "/trap" => core::arch::wasm32::unreachable(),
             "/echo" => {
-                let header = req
-                    .headers
+                let header = headers
                     .iter()
                     .find(|(name, _)| name == "x-probe-key")
                     .map(|(_, value)| value.clone())
                     .unwrap_or_else(|| "-".to_string());
-                let mut body = format!("{}|{}|{}|", req.method, req.query, header).into_bytes();
-                body.extend(req.body);
-                Ok(Response {
-                    status: 200,
-                    headers: vec![("x-probe".to_string(), "echo".to_string())],
-                    body,
-                })
+                let mut reply = format!("{method}|{query}|{header}|").into_bytes();
+                reply.extend(body);
+                Ok(response(
+                    200,
+                    vec![("x-probe".to_string(), "echo".to_string())],
+                    reply,
+                ))
             }
-            _ => Err(Error::NotFound(format!("unknown route: {}", req.path))),
+            _ => Err(Error::NotFound(format!("unknown route: {path}"))),
         }
     }
 
