@@ -447,6 +447,48 @@ mod tests {
             .to_string()
     }
 
+    /// A plugin response keeps duplicate headers (the builder appends, it does
+    /// not replace) and gets the documented text/plain default only when the
+    /// guest named no `content-type`.
+    #[test]
+    fn a_plugin_response_keeps_duplicates_and_defaults_the_content_type() {
+        let response = plugin_response(PluginResponse {
+            status: 201,
+            headers: vec![
+                ("X-Multi".to_string(), "one".to_string()),
+                ("x-multi".to_string(), "two".to_string()),
+            ],
+            body: b"ok".to_vec(),
+        });
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let values = response
+            .headers()
+            .get_all("x-multi")
+            .iter()
+            .map(|value| value.to_str().expect("ASCII test value"))
+            .collect::<Vec<_>>();
+        assert_eq!(values, vec!["one", "two"]);
+        assert_eq!(
+            response.headers().get(header::CONTENT_TYPE).unwrap(),
+            "text/plain; charset=utf-8"
+        );
+
+        let typed = plugin_response(PluginResponse {
+            status: 200,
+            headers: vec![("Content-Type".to_string(), "application/json".to_string())],
+            body: Vec::new(),
+        });
+        assert_eq!(
+            typed.headers().get_all(header::CONTENT_TYPE).iter().count(),
+            1,
+            "the default is not appended beside the guest's content-type"
+        );
+        assert_eq!(
+            typed.headers().get(header::CONTENT_TYPE).unwrap(),
+            "application/json"
+        );
+    }
+
     /// An unhashed URL revalidates; a hashed one is immutable. Both carry a
     /// stable weak ETag computed from the bytes.
     #[test]
