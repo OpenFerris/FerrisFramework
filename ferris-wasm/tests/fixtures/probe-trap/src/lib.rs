@@ -3,10 +3,18 @@
 //! which poisons the host's `wasmtime::Store` — the exact failure class the
 //! framework must recover from by publishing a fresh instance.
 //!
-//! Everything else is a copy of the minimal `probe-ok` guest: one catch-all
-//! route, the typed descriptor (capabilities + routes the contract requires), no-op
-//! lifecycle exports, `/teapot` + `/echo` kept for symmetry with the echo
-//! battery.
+//! Beyond the plain routes it declares everything trap recovery must restore,
+//! so `tests/trap_recovery.rs` can prove the recovered instance is *described*
+//! and not a primordial-only replacement:
+//!
+//! * a specific capability (`streams`) and one live stream (`probe-stream`)
+//!   whose `streams::describe`/`read-state` must survive the trap;
+//! * one pubsub `subscription` and one `secret` config key, reported by
+//!   `/contract` (a fail-open recovery would let the guest publish to any
+//!   channel and read/write the secret);
+//! * a virtual `DocType` declared through `schema.declare-doctype` and served
+//!   on the reserved `virtual-call` route, so the test can run an engine read
+//!   after the trap.
 
 wit_bindgen::generate!({
     world: "ferris-app",
@@ -23,12 +31,87 @@ fn text(body: String) -> Response {
     }
 }
 
+/// The stream id the test registers on the host before trapping.
+const STREAM: &str = "probe-stream";
+
+/// The virtual `DocType` served through the reserved `virtual-call` route.
+const VIRTUAL_DEFINITION: &str = r#"{
+    "name": "ProbeTrapVirtual",
+    "module": "probe",
+    "is_virtual": true,
+    "fields": [
+        {"fieldname": "title", "fieldtype": "Data", "label": "Title"}
+    ]
+}"#;
+
+/// Whether `publish` was refused for the *declaration*, not for the missing
+/// realtime backend (which is an internal error in this test host).
+fn publish_denied(channel: &str) -> bool {
+    matches!(
+        ferris::framework::events::publish(channel, "probe.tick", "{}"),
+        Err(ferris::framework::types::Error::PermissionDenied(_))
+    )
+}
+
+/// What the recovered instance still enforces.
+///
+/// * `streams`: the declaration survived (grants);
+/// * `publish-declared` / `publish-undeclared`: the subscription set is
+///   enforced, and an undeclared channel is refused;
+/// * `secret-denied`: the secret config key cannot be written or read by the
+///   guest. A recovery that reset the set would allow both.
+fn contract() -> String {
+    let streams = ferris::framework::platform::grants().is_ok_and(|grant| {
+        grant
+            .capabilities
+            .iter()
+            .any(|capability| matches!(capability, ferris::framework::types::Capability::Streams))
+    });
+    let declared_denied = publish_denied("probe:events");
+    let undeclared_denied = publish_denied("other:events");
+    let secret_write_denied = matches!(
+        ferris::framework::config::set("probe.token", "leaked"),
+        Err(ferris::framework::types::Error::PermissionDenied(_))
+    );
+    let secret_read_denied = matches!(
+        ferris::framework::config::get("probe.token"),
+        Err(ferris::framework::types::Error::PermissionDenied(_))
+    );
+    format!(
+        "streams={streams};declared-denied={declared_denied};undeclared-denied={undeclared_denied};secret-denied={}",
+        secret_write_denied && secret_read_denied
+    )
+}
+
+/// The stream metadata and carry-over buffer as the guest sees them.
+fn stream_answer() -> String {
+    let transport = ferris::framework::streams::describe(STREAM).map_or_else(
+        |_| "missing".to_string(),
+        |info| info.transport,
+    );
+    let buffer = ferris::framework::streams::read_state(STREAM)
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+        .unwrap_or_else(|_| "missing".to_string());
+    format!("{transport}|{buffer}")
+}
+
 struct ProbeTrap;
 
 impl Guest for ProbeTrap {
     fn describe() -> Result<ferris::framework::descriptor::Descriptor, Error> {
+        // The descriptor subset has no `is-virtual` flag, so the virtual
+        // DocType takes the `declare-doctype` escape hatch and is drained by
+        // the same `describe()` call.
+        ferris::framework::schema::declare_doctype(VIRTUAL_DEFINITION)?;
         Ok(ferris::framework::descriptor::Descriptor {
-            capabilities: vec![ferris::framework::types::Capability::Routes],
+            capabilities: vec![
+                ferris::framework::types::Capability::Routes,
+                ferris::framework::types::Capability::Schema,
+                // A specific capability: a recovered instance that lost its
+                // grant answers `platform.grants` without it and refuses
+                // every stream import.
+                ferris::framework::types::Capability::Streams,
+            ],
             declarations: vec![
                 // The route declares no `auth`; the app default is what makes
                 // it public.
@@ -47,14 +130,53 @@ impl Guest for ProbeTrap {
                         listener: None,
                     },
                 ),
+                // Pubsub enforcement: only this channel is publishable.
+                ferris::framework::descriptor::Declaration::Subscription(
+                    "probe:events".to_string(),
+                ),
+                // Operator-owned material: the guest must never read or write
+                // it. A recovery that reset the set would hand it over.
+                ferris::framework::descriptor::Declaration::Config(
+                    ferris::framework::descriptor_ui::ConfigItem {
+                        key: "probe.token".to_string(),
+                        label: Some("Probe token".to_string()),
+                        value_type: "secret".to_string(),
+                        required: false,
+                        default: None,
+                        description: None,
+                    },
+                ),
             ],
             version: None,
         })
     }
 
-    fn handle_request(_route_id: String, req: Request) -> Result<Response, Error> {
+    fn handle_request(route_id: String, req: Request) -> Result<Response, Error> {
+        // The host's reserved provider route for the declared virtual DocType.
+        if route_id == "virtual-call" {
+            let envelope = String::from_utf8_lossy(&req.body);
+            if envelope.contains("\"op\":\"count\"") {
+                return Ok(text("1".to_string()));
+            }
+            if envelope.contains("\"op\":\"list\"") {
+                return Ok(text(
+                    r#"[{"name":"trap-1","title":"survived"}]"#.to_string(),
+                ));
+            }
+            return Ok(text(
+                r#"{"name":"trap-1","title":"survived"}"#.to_string(),
+            ));
+        }
         match req.path.as_str() {
             "/ping" => Ok(text("pong".to_string())),
+            "/contract" => Ok(text(contract())),
+            "/stream" => Ok(text(stream_answer())),
+            // Leave a carry-over buffer the recovered instance must inherit.
+            "/set-buffer" => {
+                ferris::framework::streams::write_state(STREAM, b"partial-frame")
+                    .map_err(|error| Error::Internal(format!("write-state: {error}")))?;
+                Ok(text("ok".to_string()))
+            }
             // Unlike a returned `Error::Internal`, this raises a real wasm
             // trap (`unreachable` instruction): the host observes a
             // `wasmtime::Error` and the instance can never be entered again.

@@ -183,6 +183,9 @@ impl Plugin {
             .set_grants(GrantSet::for_declaration(declared));
         store.data_mut().set_subscriptions(subscriptions);
         store.data_mut().set_secret_config_keys(secret_keys);
+        // From here on the declaration is enforcement: an empty channel set
+        // means "no channels", not "not described yet" (fail-open).
+        store.data_mut().mark_described();
         let grants = store.data().grant_set().clone();
         drop(store);
 

@@ -423,4 +423,12 @@ impl HostApi for RealHostApi {
     fn stream_client_identity(&self, stream_id: &str) -> Option<ferris_core::ClientIdentity> {
         RealHostApi::stream_client_identity(self, stream_id)
     }
+
+    fn take_stream_state(&self) -> crate::host::StreamState {
+        RealHostApi::take_stream_state(self)
+    }
+
+    fn restore_stream_state(&self, state: crate::host::StreamState) {
+        RealHostApi::restore_stream_state(self, state);
+    }
 }

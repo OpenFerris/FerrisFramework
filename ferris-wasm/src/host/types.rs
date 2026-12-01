@@ -5,6 +5,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use std::collections::HashMap;
+
 /// A document as the framework hands it to a plugin. `data` is the JSON body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocRecord {
@@ -885,6 +887,28 @@ pub struct SchemaDoctypeMeta {
     pub is_submittable: bool,
     pub is_child_table: bool,
     pub is_single: bool,
+}
+
+/// The live stream state one host instance owns.
+///
+/// [`HostState`](super::HostState) is per instance while a stream outlives any
+/// single instance (a trap-recovered plugin must keep serving the connections
+/// the transport already accepted). This is the snapshot trap recovery hands
+/// from the poisoned instance to its replacement: the `streams` registry
+/// (`streams::info`, including the mTLS client identity) and the per-stream
+/// carry-over buffers (`streams::state`).
+#[derive(Debug, Clone, Default)]
+pub struct StreamState {
+    pub streams: HashMap<String, StreamInfo>,
+    pub buffers: HashMap<String, Vec<u8>>,
+}
+
+impl StreamState {
+    /// Whether there is anything to carry across.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.streams.is_empty() && self.buffers.is_empty()
+    }
 }
 
 #[cfg(test)]

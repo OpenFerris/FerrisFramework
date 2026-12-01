@@ -233,4 +233,35 @@ impl Plugin {
     pub fn unregister_stream(&self, stream_id: &str) {
         self.store.lock().data().api().unregister_stream(stream_id);
     }
+
+    /// Carry the live per-instance state of a trapped instance into this one.
+    ///
+    /// Trap recovery replaces the whole `wasmtime::Store`, so the stream
+    /// registry (with the mTLS client identity of every accepted connection)
+    /// and the per-stream carry-over buffers would otherwise be lost while the
+    /// transport keeps forwarding frames to the recovered app. The grants,
+    /// subscriptions and secret-key set are copied as well, as a fail-closed
+    /// backstop to the candidate's own `describe()`: a rebuilt instance must
+    /// never run with the pre-describe defaults.
+    ///
+    /// Best effort: the poisoned instance can still be locked (a caller that
+    /// has not unwound yet); in that case only its stream state is lost and the
+    /// recovery still publishes the freshly described instance.
+    ///
+    /// Remaining gap: only host-side state travels. State the guest kept in its
+    /// own linear memory is inherently lost with the trap — recovery replaces
+    /// the component instance, it does not preserve it.
+    pub(crate) fn adopt_host_state_from(&self, previous: &Self) {
+        let Some(old) = previous.store.try_lock() else {
+            tracing::warn!(
+                plugin = %self.name,
+                "previous instance is still locked; live stream state is not carried across recovery"
+            );
+            return;
+        };
+        let streams = old.data().api().take_stream_state();
+        let mut store = self.store.lock();
+        store.data_mut().inherit_enforcement_from(old.data());
+        store.data().api().restore_stream_state(streams);
+    }
 }

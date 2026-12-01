@@ -42,7 +42,7 @@ pub use types::{
     DocFilter, DocOp, DocRecord, ExecutionContext, JobState, ListDocsQuery, ListenerTransport,
     OutboundHttpRequest, OutboundHttpResponse, OutboundPolicy, OutboundStreamSpec, OutboundTls,
     ProcessOutput, ProcessSpec, RawSpec, RawTransport, RequestContext, ScheduleInfo,
-    SchemaDoctypeMeta, SchemaFieldMeta, StreamInfo, StreamListenerSpec, TlsProtocol,
+    SchemaDoctypeMeta, SchemaFieldMeta, StreamInfo, StreamListenerSpec, StreamState, TlsProtocol,
     UdpListenerSpec, UdpSpec, UserContext, WriteDisposition, wit_client_identity,
 };
 pub(crate) use types::{new_registration_id, unix_millis};

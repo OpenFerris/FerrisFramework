@@ -36,6 +36,97 @@ fn prepare_meta(
     Ok(())
 }
 
+/// Build (and validate) every `DoctypeMeta` one `describe()` pass declares.
+///
+/// Shared by the wiring pass and by trap recovery's provider rebind, so both
+/// read the descriptor subset and the `schema.declare-doctype` escape hatch
+/// through the same validation and the same ownership rules.
+fn prepared_metas(
+    module: &str,
+    described: &Descriptor,
+    declared: &[String],
+) -> Result<Vec<(ferris_schema::DoctypeMeta, String)>> {
+    let mut prepared = Vec::with_capacity(described.doctypes().len() + declared.len());
+    for dt in described.doctypes() {
+        prepare_meta(module, descriptor::doctype_meta(dt, module), &mut prepared)?;
+    }
+    // The escape hatch: `schema.declare-doctype` staged the full metadata
+    // during `describe()`. Validate and register it through the same path as
+    // a descriptor declaration, so the two cannot disagree about ownership,
+    // reserved names or fieldtypes.
+    for definition in declared {
+        let meta: ferris_schema::DoctypeMeta = serde_json::from_str(definition)
+            .with_context(|| format!("app {module} declared an invalid DocType JSON"))?;
+        prepare_meta(module, meta, &mut prepared)?;
+    }
+    Ok(prepared)
+}
+
+/// The virtual-provider binding one declared `DocType` needs.
+struct VirtualBinding {
+    name: String,
+    is_virtual: bool,
+    fields: Vec<String>,
+}
+
+/// The provider bindings a prepared batch carries: a virtual `DocType` is
+/// served by the app itself, and every field marked `virtual` gets its own
+/// `(doctype, field)` provider.
+fn virtual_bindings(prepared: &[(ferris_schema::DoctypeMeta, String)]) -> Vec<VirtualBinding> {
+    prepared
+        .iter()
+        .map(|(meta, _)| VirtualBinding {
+            name: meta.name.clone(),
+            is_virtual: meta.is_virtual,
+            fields: meta
+                .fields
+                .iter()
+                .filter(|field| field.r#virtual)
+                .map(|field| field.fieldname.clone())
+                .collect(),
+        })
+        .collect()
+}
+
+/// Bind (or replace) the virtual `DocType`/field providers of one app.
+///
+/// The registries are process-wide and outlive a reload or a trap recovery, so
+/// every pass replaces the previous `Weak` binding. This is the only side
+/// effect trap recovery needs from the wiring code: the schema is already
+/// registered, and re-running `ensure_table` would be pure overhead.
+fn bind_virtual_providers(module: &str, plugin: &Arc<Plugin>, bindings: &[VirtualBinding]) {
+    for binding in bindings {
+        // A virtual DocType is backed by the app's `virtual-call` export,
+        // never by `tab<DocType>`.
+        if binding.is_virtual {
+            ferris_document::register_virtual_doctype(
+                &binding.name,
+                Arc::new(WasmVirtualProvider::new(plugin, &binding.name)),
+            );
+            info!(
+                doctype = %binding.name,
+                module = %module,
+                app = %plugin.name(),
+                "app virtual DocType provider registered"
+            );
+        }
+        for field in &binding.fields {
+            ferris_document::register_virtual_field_with_context(
+                &binding.name,
+                field,
+                Arc::new(WasmVirtualFieldProvider::new(plugin, &binding.name, field)),
+            );
+            info!(
+                doctype = %binding.name,
+                field = %field,
+                module = %module,
+                app = %plugin.name(),
+                "app virtual field provider registered"
+            );
+        }
+    }
+}
+
 impl PluginStore {
     /// Consume `describe()`: register the advertised `DocTypes` with the engine
     /// and the schema registry so the framework knows them. Also registers any
@@ -109,20 +200,8 @@ impl PluginStore {
         // were refused, a reload would have left those changes applied without
         // the schema they belong to. Building and checking the metadata first
         // also lets the strict fieldtype allowlist fail with the exact field.
-        let mut prepared = Vec::with_capacity(described.doctypes().len());
-        for dt in described.doctypes() {
-            let meta = descriptor::doctype_meta(dt, &module);
-            prepare_meta(&module, meta, &mut prepared)?;
-        }
-        // The escape hatch: `schema.declare-doctype` staged the full metadata
-        // during `describe()`. Validate and register it through the same path as
-        // a descriptor declaration, so the two cannot disagree about ownership,
-        // reserved names or fieldtypes.
-        for definition in declared {
-            let meta: ferris_schema::DoctypeMeta = serde_json::from_str(definition)
-                .with_context(|| format!("app {module} declared an invalid DocType JSON"))?;
-            prepare_meta(&module, meta, &mut prepared)?;
-        }
+        let prepared = prepared_metas(&module, described, declared)?;
+        let bindings = virtual_bindings(&prepared);
 
         let theme_registration = ferris_core::themes::register_themes(
             described
@@ -200,16 +279,6 @@ impl PluginStore {
             let name = meta.name.clone();
             let key = (module.clone(), name.clone());
             let is_virtual = meta.is_virtual;
-            // Collected before the metadata is moved into the registry. Every
-            // declared virtual field is bound to this instance on every pass,
-            // not only when the schema fingerprint changed, so a reload always
-            // rebinds the provider to the component now running.
-            let virtual_fields: Vec<String> = meta
-                .fields
-                .iter()
-                .filter(|field| field.r#virtual)
-                .map(|field| field.fieldname.clone())
-                .collect();
             if synced.get(&key).is_none_or(|seen| *seen != fingerprint) {
                 try_register_app_doctype(&module, meta)
                     .with_context(|| format!("app {module} cannot register DocType {name}"))?;
@@ -221,40 +290,36 @@ impl PluginStore {
                 }
                 synced.insert(key, fingerprint);
                 info!(doctype = %name, module = %module, "app DocType registered");
-                wired.push(name.clone());
-            }
-            // A virtual DocType is backed by the app's `virtual-call` export,
-            // never by `tab<DocType>`. Re-register on every wiring pass so a hot
-            // reload rebinds the provider to the instance now running (the
-            // fingerprint short-circuit above only skips the schema work).
-            if is_virtual {
-                ferris_document::register_virtual_doctype(
-                    &name,
-                    Arc::new(WasmVirtualProvider::new(plugin, &name)),
-                );
-                info!(
-                    doctype = %name,
-                    module = %module,
-                    app = %plugin.name(),
-                    "app virtual DocType provider registered"
-                );
-            }
-            for field in &virtual_fields {
-                ferris_document::register_virtual_field_with_context(
-                    &name,
-                    field,
-                    Arc::new(WasmVirtualFieldProvider::new(plugin, &name, field)),
-                );
-                info!(
-                    doctype = %name,
-                    field = %field,
-                    module = %module,
-                    app = %plugin.name(),
-                    "app virtual field provider registered"
-                );
+                wired.push(name);
             }
         }
+        // A virtual DocType is backed by the app's `virtual-call` export, never
+        // by `tab<DocType>`. Binding on every wiring pass (not only when the
+        // schema fingerprint changed) is what rebinds a hot reload to the
+        // instance now running.
+        bind_virtual_providers(&module, plugin, &bindings);
         Ok(wired)
+    }
+
+    /// Re-bind the virtual `DocType`/field providers of a rebuilt instance
+    /// without re-running the schema work.
+    ///
+    /// Trap recovery uses this: the component's `DocTypes` are already
+    /// registered (their fingerprints are in `synced`) and their tables already
+    /// exist, but the process-wide provider registry still points at the
+    /// poisoned instance. Re-running [`Self::register_doctypes_of`] would
+    /// repeat every `ensure_table`; this only replaces the `Weak` bindings.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the rebuilt instance cannot describe itself or a
+    /// declaration it staged is invalid.
+    pub(super) fn rebind_virtual_of(plugin: &Arc<Plugin>) -> Result<()> {
+        let described = plugin.descriptor().map_err(anyhow::Error::from)?;
+        let declared = plugin.take_declared_doctypes();
+        let prepared = prepared_metas(plugin.name(), &described, &declared)?;
+        bind_virtual_providers(plugin.name(), plugin, &virtual_bindings(&prepared));
+        Ok(())
     }
 
     /// Wire the plugin's `DocTypes` into the engine lifecycle: every create /

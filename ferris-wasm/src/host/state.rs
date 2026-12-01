@@ -40,10 +40,12 @@ fn ensure_world_subdirs(world: &Path) -> wasmtime::Result<()> {
 
 /// Store data attached to each plugin instance.
 ///
-/// The [`HostApi`] is shared across every plugin instance, so the framework
-/// services (pools, registries) are configured once. `limits` is per-instance
-/// and is the resource ceiling the store applies on every memory/instance
-/// growth.
+/// Every instance owns its [`HostApi`]: the framework services (pools,
+/// registries) are process-wide, but the stream registry, the ambient identity
+/// and the enforcement sets are per instance and are carried across a trap
+/// recovery explicitly (see `Plugin::adopt_host_state_from`). `limits` is
+/// per-instance and is the resource ceiling the store applies on every
+/// memory/instance growth.
 pub struct HostState {
     api: std::sync::Arc<dyn HostApi>,
     limits: wasmtime::StoreLimits,
@@ -65,6 +67,14 @@ pub struct HostState {
     /// itself. `Some(set)` is enforcement: `events.publish` refuses a channel the
     /// declaration does not name.
     pub(super) subscriptions: Option<BTreeSet<String>>,
+    /// Whether the guest has completed a `describe()` on this instance.
+    ///
+    /// Before that call the host does not know what the app declares and keeps
+    /// the historical permissive default. Once it has described itself, an
+    /// empty subscription set is a declaration of "no channels" — not the
+    /// not-yet-described state — so [`Self::may_publish`] denies every channel
+    /// instead of failing open.
+    pub(super) described: bool,
     /// Config keys the app declared as `secret`. The guest can never read one
     /// through `config`: secret material is operator-owned and only the host
     /// resolves it (TLS material), so the key stays out of the guest's reach
@@ -121,6 +131,7 @@ impl HostState {
             grants: GrantSet::primordial(),
             approved: ApprovedGrants::default(),
             subscriptions: None,
+            described: false,
             secret_config_keys: BTreeSet::new(),
             declared_doctypes: Vec::new(),
             worlds_root: None,
@@ -248,7 +259,7 @@ impl HostState {
         builder.inherit_stdout();
         builder.inherit_stderr();
         // The guest's filesystem call runs on the blocking thread that already
-        // hosts the whole plugin call (`block_in_place`); without this flag
+        // hosts the whole plugin call (`run_blocking`); without this flag
         // wasmtime-wasi tries to start a second runtime on that thread and
         // panics. There is no async work to yield to: a world read is a read.
         builder.allow_blocking_current_thread(true);
@@ -340,25 +351,57 @@ impl HostState {
     }
 
     /// Record the pubsub channels the app declared, so `events.publish` can
-    /// enforce the declaration. `None` means "not described yet" and leaves
-    /// the pre-13 behaviour in place.
+    /// enforce the declaration. `None` with [`Self::mark_described`] set means
+    /// "described, and it declared no channels".
     pub fn set_subscriptions(&mut self, channels: Option<BTreeSet<String>>) {
         self.subscriptions = channels;
     }
 
-    /// Whether `channel` may be published to: always while the app has not
-    /// described itself, and only when declared afterwards.
+    /// Record that the guest completed a `describe()` on this instance.
+    ///
+    /// From this point on the declaration is enforcement rather than an
+    /// unknown: `may_publish` stops failing open for a `None`/empty channel set.
+    pub const fn mark_described(&mut self) {
+        self.described = true;
+    }
+
+    /// Whether the guest has described itself on this instance.
+    #[must_use]
+    pub const fn has_described(&self) -> bool {
+        self.described
+    }
+
+    /// Whether `channel` may be published to: while the app has not described
+    /// itself there is nothing to enforce; once it has, only a declared channel
+    /// is allowed (an empty declaration allows none).
     #[must_use]
     pub fn may_publish(&self, channel: &str) -> bool {
         self.subscriptions
             .as_ref()
-            .is_none_or(|declared| declared.contains(channel))
+            .map_or(!self.described, |declared| declared.contains(channel))
     }
 
     /// Record the config keys the app declared as `secret`, so reading one can
     /// require the `secrets` capability.
     pub fn set_secret_config_keys(&mut self, keys: BTreeSet<String>) {
         self.secret_config_keys = keys;
+    }
+
+    /// Inherit the enforcement state of the instance being replaced.
+    ///
+    /// Trap recovery builds a fresh host and describes it **before** publishing,
+    /// so this is defence in depth: if the rebuilt instance ever answers a
+    /// narrower declaration (or its describe is skipped by a future change), it
+    /// must not silently fall back to the pre-describe defaults — every channel
+    /// publishable and every previously secret config key readable. Grants,
+    /// subscriptions and secret keys travel together; the operator approval is
+    /// re-read from disk at instantiation and is not part of this copy.
+    pub fn inherit_enforcement_from(&mut self, previous: &Self) {
+        self.grants.clone_from(&previous.grants);
+        self.subscriptions.clone_from(&previous.subscriptions);
+        self.secret_config_keys
+            .clone_from(&previous.secret_config_keys);
+        self.described = previous.described;
     }
 
     /// Whether the app declared `key` as a `secret` config key.
@@ -705,5 +748,45 @@ mod tests {
         host.set_subscriptions(Some(std::iter::once("sensor:east".to_string()).collect()));
         assert!(host.may_publish("sensor:east"));
         assert!(!host.may_publish("sensor:west"));
+    }
+
+    /// Once described, an empty channel set is a declaration of "no channels",
+    /// not the not-yet-described state: it must fail closed.
+    #[test]
+    fn publish_fails_closed_once_described_without_channels() {
+        let mut host = host();
+        host.set_subscriptions(None);
+        host.mark_described();
+        assert!(!host.may_publish("anything"));
+    }
+
+    /// Trap recovery copies the enforcement state it could otherwise reset:
+    /// a rebuilt instance must not read a previously secret key as ordinary
+    /// config or publish to an undeclared channel.
+    #[test]
+    fn recovery_inherits_the_enforcement_state() {
+        let mut declared = host();
+        declared.set_grants(GrantSet::for_declaration([Capability::Streams]));
+        declared.set_subscriptions(Some(std::iter::once("sensor:east".to_string()).collect()));
+        declared.set_secret_config_keys(std::iter::once("token".to_string()).collect());
+        declared.mark_described();
+
+        let mut rebuilt = host();
+        rebuilt.inherit_enforcement_from(&declared);
+
+        assert!(rebuilt.has_described(), "the inherited state is described");
+        assert!(
+            rebuilt.grant_set().contains(Capability::Streams),
+            "the manifest grant must travel with the recovery"
+        );
+        assert!(rebuilt.may_publish("sensor:east"));
+        assert!(
+            !rebuilt.may_publish("sensor:west"),
+            "an undeclared channel must stay refused"
+        );
+        assert!(
+            rebuilt.is_secret_config_key("token"),
+            "an operator-owned key must stay secret"
+        );
     }
 }

@@ -273,4 +273,19 @@ impl RealHostApi {
             .get(stream_id)
             .and_then(|info| info.client_identity.clone())
     }
+
+    /// Take the live stream registry and carry-over buffers (trap recovery).
+    pub(super) fn take_stream_state(&self) -> crate::host::StreamState {
+        crate::host::StreamState {
+            streams: std::mem::take(&mut *self.streams.lock()),
+            buffers: std::mem::take(&mut *self.stream_buffers.lock()),
+        }
+    }
+
+    /// Install a snapshot taken from the instance this one replaces.
+    pub(super) fn restore_stream_state(&self, state: crate::host::StreamState) {
+        let crate::host::StreamState { streams, buffers } = state;
+        self.streams.lock().extend(streams);
+        self.stream_buffers.lock().extend(buffers);
+    }
 }
