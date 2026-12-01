@@ -9,40 +9,58 @@ use crate::ferris::framework::process as wit_process;
 use crate::ferris::framework::types::Error as WitError;
 use crate::host::{Capability, HostState, ProcessSpec};
 
-use super::classify;
+use super::{classify, with_state};
 
-impl crate::ferris::framework::process::Host for HostState {
+impl crate::ferris::framework::process::Host for HostState {}
+
+impl<T> crate::ferris::framework::process::HostWithStore<T>
+    for wasmtime::component::HasSelf<HostState>
+where
+    T: 'static,
+{
     async fn run(
-        &mut self,
+        accessor: &wasmtime::component::Accessor<T, Self>,
         spec: wit_process::ProcessSpec,
     ) -> Result<wit_process::ProcessOutput, WitError> {
-        self.require(Capability::Process)?;
+        let call = with_state(accessor, |state| {
+            state.require(Capability::Process)?;
+            Ok(state.call())
+        })?;
         let spec = ProcessSpec::from(spec);
-        classify(self.api().process_run(&self.plugin_name, &spec).await).map(Into::into)
+        classify(call.api().process_run(call.plugin(), &spec).await).map(Into::into)
     }
 
-    async fn spawn(&mut self, spec: wit_process::ProcessSpec) -> Result<String, WitError> {
-        self.require(Capability::Process)?;
+    async fn spawn(
+        accessor: &wasmtime::component::Accessor<T, Self>,
+        spec: wit_process::ProcessSpec,
+    ) -> Result<String, WitError> {
+        let call = with_state(accessor, |state| {
+            state.require(Capability::Process)?;
+            Ok(state.call())
+        })?;
         let spec = ProcessSpec::from(spec);
-        classify(self.api().process_spawn(&self.plugin_name, &spec).await)
+        classify(call.api().process_spawn(call.plugin(), &spec).await)
     }
 
-    async fn wait(&mut self, process_id: String) -> Result<wit_process::ProcessOutput, WitError> {
-        self.require(Capability::Process)?;
-        classify(
-            self.api()
-                .process_wait(&self.plugin_name, &process_id)
-                .await,
-        )
-        .map(Into::into)
+    async fn wait(
+        accessor: &wasmtime::component::Accessor<T, Self>,
+        process_id: String,
+    ) -> Result<wit_process::ProcessOutput, WitError> {
+        let call = with_state(accessor, |state| {
+            state.require(Capability::Process)?;
+            Ok(state.call())
+        })?;
+        classify(call.api().process_wait(call.plugin(), &process_id).await).map(Into::into)
     }
 
-    async fn kill(&mut self, process_id: String) -> Result<(), WitError> {
-        self.require(Capability::Process)?;
-        classify(
-            self.api()
-                .process_kill(&self.plugin_name, &process_id)
-                .await,
-        )
+    async fn kill(
+        accessor: &wasmtime::component::Accessor<T, Self>,
+        process_id: String,
+    ) -> Result<(), WitError> {
+        let call = with_state(accessor, |state| {
+            state.require(Capability::Process)?;
+            Ok(state.call())
+        })?;
+        classify(call.api().process_kill(call.plugin(), &process_id).await)
     }
 }

@@ -6,41 +6,64 @@ use crate::ferris::framework::types::Error as WitError;
 use crate::host::conversions::cert_usage_from_wit;
 use crate::host::{Capability, CertUsage, HostState};
 
-use super::classify;
+use super::{classify, with_state};
 
-impl crate::ferris::framework::pki::Host for HostState {
+impl crate::ferris::framework::pki::Host for HostState {}
+
+impl<T> crate::ferris::framework::pki::HostWithStore<T> for wasmtime::component::HasSelf<HostState>
+where
+    T: 'static,
+{
     async fn sign(
-        &mut self,
+        accessor: &wasmtime::component::Accessor<T, Self>,
         csr_der_b64: String,
         ttl_seconds: u32,
         usage: wit_pki::CertUsage,
     ) -> Result<String, WitError> {
-        self.require(Capability::Pki)?;
         let usage = cert_usage_from_wit(usage);
-        if usage == CertUsage::Server {
-            // A server certificate is only useful if the app may actually serve
-            // TLS with it, so the two grants travel together.
-            self.require(Capability::TlsServer)?;
-        }
+        let call = with_state(accessor, |state| {
+            state.require(Capability::Pki)?;
+            if usage == CertUsage::Server {
+                // A server certificate is only useful if the app may actually serve
+                // TLS with it, so the two grants travel together.
+                state.require(Capability::TlsServer)?;
+            }
+            Ok(state.call())
+        })?;
         classify(
-            self.api()
-                .pki_sign_csr_usage(&self.plugin_name, &csr_der_b64, ttl_seconds, usage)
+            call.api()
+                .pki_sign_csr_usage(call.plugin(), &csr_der_b64, ttl_seconds, usage)
                 .await,
         )
     }
 
-    async fn ca(&mut self) -> Result<String, WitError> {
-        self.require(Capability::Pki)?;
-        classify(self.api().pki_ca_cert().await)
+    async fn ca(accessor: &wasmtime::component::Accessor<T, Self>) -> Result<String, WitError> {
+        let call = with_state(accessor, |state| {
+            state.require(Capability::Pki)?;
+            Ok(state.call())
+        })?;
+        classify(call.api().pki_ca_cert().await)
     }
 
-    async fn revoke(&mut self, fingerprint: String) -> Result<(), WitError> {
-        self.require(Capability::Pki)?;
-        classify(self.api().pki_revoke(&self.plugin_name, &fingerprint).await)
+    async fn revoke(
+        accessor: &wasmtime::component::Accessor<T, Self>,
+        fingerprint: String,
+    ) -> Result<(), WitError> {
+        let call = with_state(accessor, |state| {
+            state.require(Capability::Pki)?;
+            Ok(state.call())
+        })?;
+        classify(call.api().pki_revoke(call.plugin(), &fingerprint).await)
     }
 
-    async fn is_revoked(&mut self, fingerprint: String) -> Result<bool, WitError> {
-        self.require(Capability::Pki)?;
-        classify(self.api().pki_is_revoked(&fingerprint).await)
+    async fn is_revoked(
+        accessor: &wasmtime::component::Accessor<T, Self>,
+        fingerprint: String,
+    ) -> Result<bool, WitError> {
+        let call = with_state(accessor, |state| {
+            state.require(Capability::Pki)?;
+            Ok(state.call())
+        })?;
+        classify(call.api().pki_is_revoked(&fingerprint).await)
     }
 }

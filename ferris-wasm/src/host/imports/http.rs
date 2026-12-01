@@ -8,7 +8,7 @@ use crate::ferris::framework::http as wit_http;
 use crate::ferris::framework::types as wit_types;
 use crate::host::{Capability, HostState, OutboundHttpRequest, OutboundTls, TlsProtocol};
 
-use super::classify;
+use super::{classify, with_state};
 
 /// Read a PEM file named by `tls-material.secret` from the app's world.
 ///
@@ -25,48 +25,56 @@ fn read_world_secret(world: &std::path::Path, path: &str) -> Result<String, wit_
         .map_err(|e| wit_types::Error::NotFound(format!("tls-material.secret `{path}`: {e}")))
 }
 
-impl crate::ferris::framework::http::Host for HostState {
+impl crate::ferris::framework::http::Host for HostState {}
+
+impl<T> crate::ferris::framework::http::HostWithStore<T> for wasmtime::component::HasSelf<HostState>
+where
+    T: 'static,
+{
     async fn send(
-        &mut self,
+        accessor: &wasmtime::component::Accessor<T, Self>,
         mut request: wit_http::Request,
     ) -> Result<wit_http::Response, wit_types::Error> {
-        // Outbound egress is a capability, not a default. `http` keeps the host
-        // allow-list; `http-unrestricted` ignores it and only an app granted it
-        // may widen the declaration, so a call asking to widen it is refused.
-        self.require(Capability::Http)?;
-        let unrestricted = self.grant_set().contains(Capability::HttpUnrestricted);
-        if request.policy.as_ref().is_some_and(|p| p.allow_credentials) {
-            // Forwarding `Authorization`/`Cookie` needs `http-unrestricted`,
-            // exactly as `http-policy.allow-credentials` documents. The header
-            // hygiene in the host service is what actually drops them.
-            self.require(Capability::HttpUnrestricted)?;
-        }
-        if request.tls.is_some() {
-            self.require(Capability::TlsClient)?;
-        }
-        // The TLS record is the one field the bridge resolves itself: take it
-        // out of the request (no clone) before the record is consumed.
-        let tls = request.tls.take();
-        // By value: method, URL, headers and body are moved into the host
-        // record, so a large upload body is not copied here.
-        let mut outbound = OutboundHttpRequest::from_wit(request);
-        outbound.unrestricted = unrestricted;
-        // The manifest's `allowed-hosts` list is the request; the operator's
-        // `grants.toml` is the grant. A sandboxed call needs both to name the
-        // host. `http-unrestricted` keeps its documented meaning of skipping
-        // the host allow-list, and is already operator-gated above.
-        if !unrestricted
-            && let Some(host) = reqwest::Url::parse(outbound.url.trim())
-                .ok()
-                .and_then(|url| url.host_str().map(str::to_string))
-        {
-            self.require_http_host(&host, &outbound.allowed_hosts)?;
-        }
-        // Resolve the TLS material *here*: reading a `secret` key is a
-        // capability check on the app's config store, and the transport that
-        // builds the config has no database identity of its own.
-        outbound.tls = self.resolve_outbound_tls(tls)?;
-        classify(self.api().http_request(&outbound).await).map(Into::into)
+        let (call, outbound) = with_state(accessor, move |state| {
+            // Outbound egress is a capability, not a default. `http` keeps the host
+            // allow-list; `http-unrestricted` ignores it and only an app granted it
+            // may widen the declaration, so a call asking to widen it is refused.
+            state.require(Capability::Http)?;
+            let unrestricted = state.grant_set().contains(Capability::HttpUnrestricted);
+            if request.policy.as_ref().is_some_and(|p| p.allow_credentials) {
+                // Forwarding `Authorization`/`Cookie` needs `http-unrestricted`,
+                // exactly as `http-policy.allow-credentials` documents. The header
+                // hygiene in the host service is what actually drops them.
+                state.require(Capability::HttpUnrestricted)?;
+            }
+            if request.tls.is_some() {
+                state.require(Capability::TlsClient)?;
+            }
+            // The TLS record is the one field the bridge resolves itself: take it
+            // out of the request (no clone) before the record is consumed.
+            let tls = request.tls.take();
+            // By value: method, URL, headers and body are moved into the host
+            // record, so a large upload body is not copied here.
+            let mut outbound = OutboundHttpRequest::from_wit(request);
+            outbound.unrestricted = unrestricted;
+            // The manifest's `allowed-hosts` list is the request; the operator's
+            // `grants.toml` is the grant. A sandboxed call needs both to name the
+            // host. `http-unrestricted` keeps its documented meaning of skipping
+            // the host allow-list, and is already operator-gated above.
+            if !unrestricted
+                && let Some(host) = reqwest::Url::parse(outbound.url.trim())
+                    .ok()
+                    .and_then(|url| url.host_str().map(str::to_string))
+            {
+                state.require_http_host(&host, &outbound.allowed_hosts)?;
+            }
+            // Resolve the TLS material *here*: reading a `secret` key is a
+            // capability check on the app's config store, and the transport that
+            // builds the config has no database identity of its own.
+            outbound.tls = state.resolve_outbound_tls(tls)?;
+            Ok((state.call(), outbound))
+        })?;
+        classify(call.api().http_request(&outbound).await).map(Into::into)
     }
 }
 

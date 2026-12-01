@@ -67,6 +67,10 @@ fn shape(
     mounted_world: bool,
 ) -> wasmtime::Result<Linker<RealHostState>> {
     let mut linker = Linker::new(engine);
+    // The WIT imports are `async func`, so the generated linker asks for a
+    // `HostWithStore` projection instead of a plain `Host` on the store data:
+    // every import bridge implements it for `HasSelf<RealHostState>`, the
+    // projection that hands the accessor the store's own data.
     FerrisApp::add_to_linker::<_, component::HasSelf<RealHostState>>(&mut linker, |data| data)?;
     // Both flavours share this linker; their package versions differ, so a
     // wasip2 and a wasip3 guest resolve their own surface and nothing else.

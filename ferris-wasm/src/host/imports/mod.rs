@@ -1,7 +1,9 @@
 //! WIT import bridges, one or more files per contract interface.
 //!
-//! Every imported interface generates its own `Host` trait; [`HostState`]
-//! implements all of them and forwards each call into the single
+//! Every imported interface generates an empty `Host` trait plus a
+//! `HostWithStore<T>` trait for its async functions. The linker projects the
+//! store data through `HasSelf<HostState>`, and that projection implements
+//! `HostWithStore<T>` for every interface, forwarding each call into the single
 //! [`HostApi`](crate::host::HostApi). One file per concern keeps a service
 //! change at one seam:
 //!
@@ -21,9 +23,13 @@
 //!
 //! Every bridge calls `HostState::require(capability)` before it touches a
 //! service, so an ungranted call is the typed `permission-denied` variant
-//! rather than a silently restricted one.
+//! rather than a silently restricted one. That check and every other read of
+//! the store data happen inside [`with_state`], because an async import cannot
+//! hold the accessor's borrow across an `await`.
 
 use crate::ferris::framework::types::Error as WitError;
+use crate::host::{HostApi, HostState};
+use wasmtime::component::{Accessor, HasSelf};
 
 mod cache;
 mod config;
@@ -55,30 +61,92 @@ pub(super) fn bridge(error: crate::host::BridgeError) -> WitError {
     crate::host::to_wit_error(&anyhow::Error::from(error))
 }
 
+/// The owned half of an import call: what the awaited part may keep.
+///
+/// The WIT imports are `async func`, so the generated trait hands the bridge an
+/// [`Accessor`] instead of `&mut HostState`. The store borrow it projects lives
+/// only inside [`Accessor::with`]: it cannot outlive the closure, and keeping
+/// the store borrowed across the service call would block every other task
+/// sharing the instance. A bridge therefore does every capability check and
+/// local staging inside that closure and takes these two owned handles out of
+/// it for the awaited call.
+pub(super) struct Call {
+    api: std::sync::Arc<dyn HostApi>,
+    plugin: String,
+}
+
+impl Call {
+    /// The shared framework services behind the calling instance.
+    pub(super) fn api(&self) -> &std::sync::Arc<dyn HostApi> {
+        &self.api
+    }
+
+    /// The calling app's name, the namespace every service call carries.
+    pub(super) fn plugin(&self) -> &str {
+        &self.plugin
+    }
+}
+
+impl HostState {
+    /// Snapshot the owned half of a bridge call.
+    pub(super) fn call(&self) -> Call {
+        Call {
+            api: self.api().clone(),
+            plugin: self.plugin_name().to_string(),
+        }
+    }
+}
+
+/// Run the synchronous half of an import against the store data.
+///
+/// This is the one place a bridge touches [`HostState`]: capability checks,
+/// secret/config lookups, `describe()` staging and the TLS resolution all
+/// happen here, and only the values the closure returns (usually a [`Call`])
+/// may cross the `.await` that follows.
+pub(super) fn with_state<T, R>(
+    accessor: &Accessor<T, HasSelf<HostState>>,
+    f: impl FnOnce(&mut HostState) -> R,
+) -> R
+where
+    T: 'static,
+{
+    accessor.with(|mut access| f(access.get()))
+}
+
 #[cfg(test)]
 mod tests {
     use crate::host::{HostState, NullHost};
     use std::sync::Arc;
 
-    fn assert_send<T: Send>(_: T) {}
-
-    /// The world's imports are real futures now, and wasmtime drives them on
-    /// the call's fiber — which may resume on another worker thread. A future
-    /// that stopped being `Send` (a `parking_lot` guard held across an `await`,
-    /// an `Rc` reached through the store) would fail to compile here rather
-    /// than at the first guest call.
+    /// The world's imports are async WIT functions, so the linker projects the
+    /// store data through `HasSelf<HostState>` and every imported interface's
+    /// `HostWithStore` must be implemented for that projection. The trait's
+    /// methods return `impl Future + Send`, so this bound also proves each
+    /// bridge future stays `Send` — a `parking_lot` guard or an `Rc` held
+    /// across an `await` would fail here rather than at the first guest call.
     #[test]
-    fn every_import_future_is_send() {
-        let mut state = HostState::new(Arc::new(NullHost));
-        assert_send(crate::ferris::framework::platform::Host::context(
-            &mut state,
-        ));
-        assert_send(crate::ferris::framework::platform::Host::current_user(
-            &mut state,
-        ));
-        assert_send(crate::ferris::framework::schema::Host::declare_doctype(
-            &mut state,
-            "{}".to_string(),
-        ));
+    fn the_linker_projection_implements_every_async_import() {
+        fn assert_imports<T>()
+        where
+            T: 'static,
+            wasmtime::component::HasSelf<HostState>:
+                crate::ferris::framework::cache::HostWithStore<T>
+                    + crate::ferris::framework::config::HostWithStore<T>
+                    + crate::ferris::framework::data::HostWithStore<T>
+                    + crate::ferris::framework::datagrams::HostWithStore<T>
+                    + crate::ferris::framework::dns::HostWithStore<T>
+                    + crate::ferris::framework::events::HostWithStore<T>
+                    + crate::ferris::framework::http::HostWithStore<T>
+                    + crate::ferris::framework::jobs::HostWithStore<T>
+                    + crate::ferris::framework::pki::HostWithStore<T>
+                    + crate::ferris::framework::platform::HostWithStore<T>
+                    + crate::ferris::framework::process::HostWithStore<T>
+                    + crate::ferris::framework::schema::HostWithStore<T>
+                    + crate::ferris::framework::streams::HostWithStore<T>,
+        {
+        }
+        assert_imports::<HostState>();
+        // A host built by a tool or a test has the same bridges as a plugin's.
+        let _ = HostState::new(Arc::new(NullHost));
     }
 }

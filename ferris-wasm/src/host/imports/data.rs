@@ -19,32 +19,50 @@ use crate::host::{
     WriteDisposition,
 };
 
-use super::{bridge, classify};
+use super::{bridge, classify, with_state};
 
-impl crate::ferris::framework::data::Host for HostState {
+impl crate::ferris::framework::data::Host for HostState {}
+
+impl<T> crate::ferris::framework::data::HostWithStore<T> for wasmtime::component::HasSelf<HostState>
+where
+    T: 'static,
+{
     async fn list(
-        &mut self,
+        accessor: &wasmtime::component::Accessor<T, Self>,
         doctype: String,
         query: wit_data::Query,
     ) -> Result<Vec<wit_data::Document>, WitError> {
-        self.require(Capability::DocstoreRead)?;
         let query = ListDocsQuery::from_wit(query);
-        classify(self.api().docstore_list(&doctype, &query).await)
+        let call = with_state(accessor, |state| {
+            state.require(Capability::DocstoreRead)?;
+            Ok(state.call())
+        })?;
+        classify(call.api().docstore_list(&doctype, &query).await)
             .map(|docs| docs.into_iter().map(DocRecord::into_wit).collect())
     }
 
-    async fn list_json(&mut self, doctype: String, request: String) -> Result<String, WitError> {
-        self.require(Capability::DocstoreRead)?;
-        classify(self.api().docstore_list_json(&doctype, &request).await)
+    async fn list_json(
+        accessor: &wasmtime::component::Accessor<T, Self>,
+        doctype: String,
+        request: String,
+    ) -> Result<String, WitError> {
+        let call = with_state(accessor, |state| {
+            state.require(Capability::DocstoreRead)?;
+            Ok(state.call())
+        })?;
+        classify(call.api().docstore_list_json(&doctype, &request).await)
     }
 
     async fn get(
-        &mut self,
+        accessor: &wasmtime::component::Accessor<T, Self>,
         doctype: String,
         names: Vec<String>,
     ) -> Result<Vec<Option<wit_data::Document>>, WitError> {
-        self.require(Capability::DocstoreRead)?;
-        let found = classify(self.api().docstore_get_many(&doctype, &names).await)?;
+        let call = with_state(accessor, |state| {
+            state.require(Capability::DocstoreRead)?;
+            Ok(state.call())
+        })?;
+        let found = classify(call.api().docstore_get_many(&doctype, &names).await)?;
         // The host service answers with the rows that exist, in `names`
         // order; the wire contract is *positional*, so a missing name
         // becomes `none` instead of shifting every later entry.
@@ -61,12 +79,15 @@ impl crate::ferris::framework::data::Host for HostState {
     }
 
     async fn write(
-        &mut self,
+        accessor: &wasmtime::component::Accessor<T, Self>,
         write: wit_data::WriteOp,
     ) -> Result<Option<wit_data::Document>, WitError> {
-        self.require(Capability::DocstoreWrite)?;
+        let call = with_state(accessor, |state| {
+            state.require(Capability::DocstoreWrite)?;
+            Ok(state.call())
+        })?;
         let op = DocOp::from_wit(write);
-        let api = self.api();
+        let api = call.api();
         match op.kind.as_str() {
             "create" => {
                 let data = require_data(&op).map_err(bridge)?;
@@ -124,17 +145,20 @@ impl crate::ferris::framework::data::Host for HostState {
     }
 
     async fn apply(
-        &mut self,
+        accessor: &wasmtime::component::Accessor<T, Self>,
         ops: Vec<wit_data::WriteOp>,
     ) -> Result<Vec<Option<wit_data::Document>>, WitError> {
-        self.require(Capability::DocstoreWrite)?;
+        let call = with_state(accessor, |state| {
+            state.require(Capability::DocstoreWrite)?;
+            Ok(state.call())
+        })?;
         let ops: Vec<DocOp> = ops.into_iter().map(DocOp::from_wit).collect();
         if ops.iter().all(|op| op.kind == "create") {
             // A create-only batch is `create_bulk`: one transaction, one
             // DocType. The engine's batch primitive is upsert/update/delete,
             // and pretending a create were an upsert would turn a name
             // conflict into a silent overwrite.
-            return classify(create_batch(self.api(), &ops).await);
+            return classify(create_batch(call.api(), &ops).await);
         }
         if ops.iter().any(|op| op.kind == "create") {
             return Err(bridge(BridgeError::Unsupported(
@@ -143,90 +167,132 @@ impl crate::ferris::framework::data::Host for HostState {
                     .to_string(),
             )));
         }
-        let stored = classify(self.api().docstore_apply(&ops).await)?;
+        let stored = classify(call.api().docstore_apply(&ops).await)?;
         Ok(align_apply_result(&ops, stored))
     }
 
-    async fn count(&mut self, doctype: String, query: wit_data::Query) -> Result<u64, WitError> {
-        self.require(Capability::DocstoreRead)?;
+    async fn count(
+        accessor: &wasmtime::component::Accessor<T, Self>,
+        doctype: String,
+        query: wit_data::Query,
+    ) -> Result<u64, WitError> {
         let query = ListDocsQuery::from_wit(query);
-        classify(self.api().docstore_count(&doctype, &query).await)
+        let call = with_state(accessor, |state| {
+            state.require(Capability::DocstoreRead)?;
+            Ok(state.call())
+        })?;
+        classify(call.api().docstore_count(&doctype, &query).await)
     }
 
     async fn aggregate(
-        &mut self,
+        accessor: &wasmtime::component::Accessor<T, Self>,
         doctype: String,
         query: wit_data::Query,
         group_by: Vec<String>,
         aggregates: Vec<wit_data::AggregateSpec>,
     ) -> Result<Vec<wit_data::AggregateRow>, WitError> {
-        self.require(Capability::DocstoreRead)?;
         let query = ListDocsQuery::from_wit(query);
         let aggregates: Vec<DocAggregateSpec> = aggregates
             .into_iter()
             .map(DocAggregateSpec::from_wit)
             .collect();
+        let call = with_state(accessor, |state| {
+            state.require(Capability::DocstoreRead)?;
+            Ok(state.call())
+        })?;
         classify(
-            self.api()
+            call.api()
                 .docstore_aggregate(&doctype, &query, &group_by, &aggregates)
                 .await,
         )
         .map(|rows| rows.into_iter().map(Into::into).collect())
     }
 
-    async fn next_name(&mut self, series: String) -> Result<String, WitError> {
+    async fn next_name(
+        accessor: &wasmtime::component::Accessor<T, Self>,
+        series: String,
+    ) -> Result<String, WitError> {
         // A series allocates a number; it does not read a document.
-        self.require(Capability::DocstoreWrite)?;
-        classify(self.api().naming_next(&series).await)
+        let call = with_state(accessor, |state| {
+            state.require(Capability::DocstoreWrite)?;
+            Ok(state.call())
+        })?;
+        classify(call.api().naming_next(&series).await)
     }
 
     async fn rename(
-        &mut self,
+        accessor: &wasmtime::component::Accessor<T, Self>,
         doctype: String,
         name: String,
         new_name: String,
     ) -> Result<wit_data::Document, WitError> {
-        self.require(Capability::DocstoreWrite)?;
-        classify(self.api().docstore_rename(&doctype, &name, &new_name).await)
+        let call = with_state(accessor, |state| {
+            state.require(Capability::DocstoreWrite)?;
+            Ok(state.call())
+        })?;
+        classify(call.api().docstore_rename(&doctype, &name, &new_name).await)
             .map(DocRecord::into_wit)
     }
 
     async fn set_status(
-        &mut self,
+        accessor: &wasmtime::component::Accessor<T, Self>,
         doctype: String,
         name: String,
         action: wit_data::Docstatus,
     ) -> Result<wit_data::Document, WitError> {
-        self.require(Capability::DocstoreWrite)?;
         let action = match action {
             wit_data::Docstatus::Submit => "submit",
             wit_data::Docstatus::Cancel => "cancel",
             wit_data::Docstatus::Amend => "amend",
         };
+        let call = with_state(accessor, |state| {
+            state.require(Capability::DocstoreWrite)?;
+            Ok(state.call())
+        })?;
         classify(
-            self.api()
+            call.api()
                 .docstore_set_docstatus(&doctype, &name, action)
                 .await,
         )
         .map(DocRecord::into_wit)
     }
 
-    async fn meta(&mut self, doctype: String) -> Result<String, WitError> {
-        self.require(Capability::Schema)?;
-        classify(self.api().docstore_doctype_json(&doctype).await)
+    async fn meta(
+        accessor: &wasmtime::component::Accessor<T, Self>,
+        doctype: String,
+    ) -> Result<String, WitError> {
+        let call = with_state(accessor, |state| {
+            state.require(Capability::Schema)?;
+            Ok(state.call())
+        })?;
+        classify(call.api().docstore_doctype_json(&doctype).await)
     }
 
-    async fn field_types(&mut self) -> Result<Vec<String>, WitError> {
-        self.require(Capability::Schema)?;
-        Ok(self.api().field_types().await)
+    async fn field_types(
+        accessor: &wasmtime::component::Accessor<T, Self>,
+    ) -> Result<Vec<String>, WitError> {
+        let call = with_state(accessor, |state| {
+            state.require(Capability::Schema)?;
+            Ok(state.call())
+        })?;
+        Ok(call.api().field_types().await)
     }
 
-    async fn doctypes(&mut self) -> Result<Vec<String>, WitError> {
-        self.require(Capability::Schema)?;
-        classify(self.api().schema_list_doctypes().await)
+    async fn doctypes(
+        accessor: &wasmtime::component::Accessor<T, Self>,
+    ) -> Result<Vec<String>, WitError> {
+        let call = with_state(accessor, |state| {
+            state.require(Capability::Schema)?;
+            Ok(state.call())
+        })?;
+        classify(call.api().schema_list_doctypes().await)
     }
 
-    async fn call(&mut self, name: String, params: String) -> Result<String, WitError> {
+    async fn call(
+        accessor: &wasmtime::component::Accessor<T, Self>,
+        name: String,
+        params: String,
+    ) -> Result<String, WitError> {
         // No capability of its own: the resolver refuses a name the calling app
         // does not override, and the ambient user is the one the outer
         // `handle-request` already runs as, so `super` cannot escalate.
@@ -235,7 +301,8 @@ impl crate::ferris::framework::data::Host for HostState {
                 "this host has no API method chain".to_string(),
             ));
         };
-        classify(resolver.call_next(&self.plugin_name, &name, &params).await)
+        let call = with_state(accessor, |state| state.call());
+        classify(resolver.call_next(call.plugin(), &name, &params).await)
     }
 }
 

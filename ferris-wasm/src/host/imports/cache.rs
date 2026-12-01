@@ -6,31 +6,47 @@
 use crate::ferris::framework::types::Error as WitError;
 use crate::host::HostState;
 
-use super::classify;
+use super::{classify, with_state};
 
-impl crate::ferris::framework::cache::Host for HostState {
-    async fn get(&mut self, key: String) -> Result<Option<String>, WitError> {
-        classify(self.api().cache_get(&self.plugin_name, &key).await)
+impl crate::ferris::framework::cache::Host for HostState {}
+
+impl<T> crate::ferris::framework::cache::HostWithStore<T>
+    for wasmtime::component::HasSelf<HostState>
+where
+    T: 'static,
+{
+    async fn get(
+        accessor: &wasmtime::component::Accessor<T, Self>,
+        key: String,
+    ) -> Result<Option<String>, WitError> {
+        let call = with_state(accessor, |state| state.call());
+        classify(call.api().cache_get(call.plugin(), &key).await)
     }
 
     async fn set(
-        &mut self,
+        accessor: &wasmtime::component::Accessor<T, Self>,
         key: String,
         value: String,
         ttl_seconds: Option<u32>,
     ) -> Result<(), WitError> {
+        let call = with_state(accessor, |state| state.call());
         classify(
-            self.api()
-                .cache_set(&self.plugin_name, &key, &value, ttl_seconds)
+            call.api()
+                .cache_set(call.plugin(), &key, &value, ttl_seconds)
                 .await,
         )
     }
 
-    async fn delete(&mut self, key: String) -> Result<bool, WitError> {
-        classify(self.api().cache_delete(&self.plugin_name, &key).await)
+    async fn delete(
+        accessor: &wasmtime::component::Accessor<T, Self>,
+        key: String,
+    ) -> Result<bool, WitError> {
+        let call = with_state(accessor, |state| state.call());
+        classify(call.api().cache_delete(call.plugin(), &key).await)
     }
 
-    async fn clear(&mut self) -> Result<(), WitError> {
-        classify(self.api().cache_clear(&self.plugin_name).await)
+    async fn clear(accessor: &wasmtime::component::Accessor<T, Self>) -> Result<(), WitError> {
+        let call = with_state(accessor, |state| state.call());
+        classify(call.api().cache_clear(call.plugin()).await)
     }
 }
