@@ -244,7 +244,7 @@ fn virtual_field(envelope: &Value) -> Result<Response, Error> {
 struct Probe;
 
 impl Guest for Probe {
-    fn describe() -> Result<ferris::framework::descriptor::Descriptor, Error> {
+    async fn describe() -> Result<ferris::framework::descriptor::Descriptor, Error> {
         // The descriptor subset has no `is-virtual` flag, so the DocType takes
         // the `declare-doctype` escape hatch. It runs inside `describe()` and the
         // host registers it (and this app as its provider) before serving.
@@ -283,7 +283,7 @@ impl Guest for Probe {
         })
     }
 
-    fn handle_request(route_id: String, req: Request) -> Result<Response, Error> {
+    async fn handle_request(route_id: String, req: Request) -> Result<Response, Error> {
         // The host's reserved provider route.
         if route_id == "virtual-call" {
             let envelope: Value = serde_json::from_slice(&req.body)
@@ -301,7 +301,7 @@ impl Guest for Probe {
         status(404, &format!("unknown route `{route_id}`"))
     }
 
-    fn doctype_event(
+    async fn doctype_event(
         _event: String,
         _doctype: String,
         _name: String,
@@ -310,27 +310,31 @@ impl Guest for Probe {
         Ok(())
     }
 
-    fn handle_stream(_stream_id: String, chunk: Vec<u8>) -> Result<Vec<u8>, Error> {
+    async fn handle_stream(_stream_id: String, chunk: Vec<u8>) -> Result<Vec<u8>, Error> {
         Ok(chunk)
     }
 
-    fn handle_stream_event(_stream_id: String, _event: StreamEvent) -> Result<(), Error> {
+    async fn handle_stream_event(_stream_id: String, _event: StreamEvent) -> Result<(), Error> {
         Ok(())
     }
 
-    fn handle_datagram(_stream_id: String, data: Vec<u8>, _peer: String) -> Result<Vec<u8>, Error> {
+    async fn handle_datagram(
+        _stream_id: String,
+        data: Vec<u8>,
+        _peer: String,
+    ) -> Result<Vec<u8>, Error> {
         Ok(data)
     }
 
-    fn handle_job(_job_type: String, payload: String) -> Result<String, Error> {
+    async fn handle_job(_job_type: String, payload: String) -> Result<String, Error> {
         Ok(payload)
     }
 
-    fn ui_asset(_path: String) -> Result<Vec<u8>, Error> {
+    async fn ui_asset(_path: String) -> Result<Vec<u8>, Error> {
         Err(Error::NotFound("no assets".to_string()))
     }
 
-    fn ui_widget(_widget: String, _params: Vec<(String, String)>) -> Result<String, Error> {
+    async fn ui_widget(_widget: String, _params: Vec<(String, String)>) -> Result<String, Error> {
         Err(Error::NotFound("no widget".to_string()))
     }
 }

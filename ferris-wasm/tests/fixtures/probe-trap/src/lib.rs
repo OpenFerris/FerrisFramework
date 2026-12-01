@@ -98,7 +98,7 @@ fn stream_answer() -> String {
 struct ProbeTrap;
 
 impl Guest for ProbeTrap {
-    fn describe() -> Result<ferris::framework::descriptor::Descriptor, Error> {
+    async fn describe() -> Result<ferris::framework::descriptor::Descriptor, Error> {
         // The descriptor subset has no `is-virtual` flag, so the virtual
         // DocType takes the `declare-doctype` escape hatch and is drained by
         // the same `describe()` call.
@@ -151,7 +151,7 @@ impl Guest for ProbeTrap {
         })
     }
 
-    fn handle_request(route_id: String, req: Request) -> Result<Response, Error> {
+    async fn handle_request(route_id: String, req: Request) -> Result<Response, Error> {
         // The host's reserved provider route for the declared virtual DocType.
         if route_id == "virtual-call" {
             let envelope = String::from_utf8_lossy(&req.body);
@@ -200,7 +200,7 @@ impl Guest for ProbeTrap {
         }
     }
 
-    fn doctype_event(
+    async fn doctype_event(
         _event: String,
         _doctype: String,
         _name: String,
@@ -209,25 +209,25 @@ impl Guest for ProbeTrap {
         Ok(())
     }
 
-    fn ui_asset(_path: String) -> Result<Vec<u8>, Error> {
+    async fn ui_asset(_path: String) -> Result<Vec<u8>, Error> {
         Err(Error::NotFound("no assets".to_string()))
     }
 
-    fn ui_widget(_widget: String, _params: Vec<(String, String)>) -> Result<String, Error> {
+    async fn ui_widget(_widget: String, _params: Vec<(String, String)>) -> Result<String, Error> {
         Err(Error::NotFound("no widget".to_string()))
     }
 
-    fn handle_stream(_stream_id: String, _chunk: Vec<u8>) -> Result<Vec<u8>, Error> {
+    async fn handle_stream(_stream_id: String, _chunk: Vec<u8>) -> Result<Vec<u8>, Error> {
         Ok(Vec::new())
     }
 
-    fn handle_stream_event(_stream_id: String, _event: StreamEvent) -> Result<(), Error> {
+    async fn handle_stream_event(_stream_id: String, _event: StreamEvent) -> Result<(), Error> {
         Ok(())
     }
 
     /// The world exports a datagram entry point; this probe opens no datagram
     /// socket, so it drops whatever arrives.
-    fn handle_datagram(
+    async fn handle_datagram(
         _stream_id: String,
         _data: Vec<u8>,
         _peer: String,
@@ -235,7 +235,7 @@ impl Guest for ProbeTrap {
         Ok(Vec::new())
     }
 
-    fn handle_job(_job_type: String, _payload: String) -> Result<String, Error> {
+    async fn handle_job(_job_type: String, _payload: String) -> Result<String, Error> {
         Ok(String::new())
     }
 }

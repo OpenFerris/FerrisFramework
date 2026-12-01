@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 use wit_parser::{Resolve, Type, TypeDefKind, TypeOwner, WorldItem, WorldKey};
 
 /// Package version every copy of the contract must declare.
-const PACKAGE: &str = "package ferris:framework@0.4.0;";
+const PACKAGE: &str = "package ferris:framework@0.5.0;";
 
 /// The interfaces the contract declares, in declaration order.
 const SERVICES: [&str; 18] = [
@@ -473,6 +473,41 @@ fn framework_wit_parses() {
         "the contract must declare the framework package: {:?}",
         source.lines().next().unwrap_or("<empty>")
     );
+}
+
+/// 0.5.0 makes the nine world exports `async func`; the imported interfaces stay
+/// synchronous.
+///
+/// The lift kind is part of the contract: the host drives an async export as a
+/// concurrent guest task (`Store::run_concurrent`), which is what lets a guest
+/// suspend on WASI p3 I/O, while the guest keeps calling the imports exactly as
+/// before (host-side async is a bindgen detail, not a WIT one).
+#[test]
+fn world_exports_are_async_and_imports_stay_sync() {
+    let ctx = resolve();
+    let world = framework_world(&ctx);
+    let world_items = items(&ctx, world);
+
+    let exports: Vec<&str> = export_fns(world);
+    assert_eq!(exports.len(), 9, "the world exports nine functions");
+    for name in exports {
+        let Some(WorldItem::Function(function)) = world_items.get(name) else {
+            panic!("export `{name}` is not a freestanding function");
+        };
+        assert!(
+            function.kind.is_async(),
+            "export `{name}` must be declared `async func`: a sync lift cannot suspend on p3 I/O"
+        );
+    }
+
+    for service in IMPORTS {
+        for (name, function) in &iface(&ctx, &world_items, service).functions {
+            assert!(
+                !function.kind.is_async(),
+                "import `{service}.{name}` must stay a synchronous `func`"
+            );
+        }
+    }
 }
 
 /// The typed request boundary: the matched route id plus the typed inbound
