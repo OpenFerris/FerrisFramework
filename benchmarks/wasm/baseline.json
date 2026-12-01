@@ -1,0 +1,279 @@
+{
+  "schema": 1,
+  "commit": "41d279a",
+  "git_dirty": true,
+  "generated": "2026-12-01",
+  "harness": "ferris-wasm/tests/bench_runtime.rs",
+  "command": "CARGO_TARGET_DIR=<repo>/target cargo test -p ferris-wasm --test bench_runtime --release -j 2 -- --ignored --nocapture",
+  "host": {
+    "cpu_cores": 12,
+    "ram_gb": 15,
+    "os": "Linux",
+    "note": "shared machine: other cargo builds ran during these runs, so the load and trap numbers moved between runs; the observed ranges are recorded per case"
+  },
+  "toolchain": {
+    "rustc": "1.100.0",
+    "cargo": "1.100.0",
+    "wasmtime": "49.0.1",
+    "profile": "release"
+  },
+  "environment": {
+    "WASMTIME_CACHE_DIR": null,
+    "FERRIS_WASM_CACHE_DIR": null,
+    "note": "the cache variables were unset except for the `warm` case, which pinned both to a freshly deleted directory"
+  },
+  "fixtures": {
+    "probe_ok": {
+      "path": "ferris-wasm/tests/fixtures/probe-ok/target/wasm32-wasip2/debug/probe_ok.wasm",
+      "bytes": 6107923,
+      "sha256": "64a3841ee1a96f3a4d389a0a88c19aca53ad4d83062f400b2844583befaecb85",
+      "profile": "debug",
+      "target": "wasm32-wasip2"
+    },
+    "probe_trap": {
+      "path": "ferris-wasm/tests/fixtures/probe-trap/target/wasm32-wasip2/debug/probe_trap.wasm",
+      "bytes": 5156563,
+      "sha256": "209e3744e3aa4d5a7abb979900b146a68cf5a4a79529062b3ed5d0db1f0776fe",
+      "profile": "debug",
+      "target": "wasm32-wasip2"
+    }
+  },
+  "cases": [
+    {
+      "case": "load",
+      "op": "engine_new",
+      "bytes": 0,
+      "iters": 1,
+      "p50_ns": 304397,
+      "runs": 1,
+      "note": "cache off"
+    },
+    {
+      "case": "load",
+      "op": "engine_new",
+      "bytes": 0,
+      "iters": 1,
+      "p50_ns": 1237164,
+      "runs": 1,
+      "note": "cache on: opening/creating the cache is the difference"
+    },
+    {
+      "case": "load",
+      "op": "component_from_binary",
+      "bytes": 6107923,
+      "iters": 5,
+      "min_ns": 412842152,
+      "p50_ns": 445741650,
+      "p95_ns": 491216302,
+      "runs": 3,
+      "observed_p50_range_ns": [445741650, 520019640, 486627704],
+      "note": "cranelift, no compile cache"
+    },
+    {
+      "case": "load",
+      "op": "plugin_from_bytes",
+      "bytes": 6107923,
+      "iters": 5,
+      "min_ns": 538494905,
+      "p50_ns": 558844133,
+      "p95_ns": 3952999244,
+      "runs": 3,
+      "observed_p50_range_ns": [558844133, 961099981, 444272988],
+      "note": "compile + store limits + grants + world mount + fresh Linker + instantiate + _start; the p95 of the recorded run caught a concurrent host build"
+    },
+    {
+      "case": "load",
+      "op": "link_instantiate_derived",
+      "bytes": 6107923,
+      "iters": 1,
+      "p50_ns": null,
+      "runs": 0,
+      "note": "unverified: the difference between two independently noisy p50s was 113 ms, 16.7 ms and 441 ms across runs, which is not a measurement"
+    },
+    {
+      "case": "warm",
+      "op": "first_boot",
+      "bytes": 6107923,
+      "iters": 1,
+      "p50_ns": 905205284,
+      "runs": 1,
+      "note": "compile_cache on, both cache variables pinned to a freshly deleted directory"
+    },
+    {
+      "case": "warm",
+      "op": "second_boot_new_engine",
+      "bytes": 6107923,
+      "iters": 1,
+      "p50_ns": 31248053,
+      "runs": 1,
+      "note": "new Engine, same on-disk cache"
+    },
+    {
+      "case": "warm",
+      "op": "second_over_first",
+      "ratio": 28.968,
+      "runs": 1
+    },
+    {
+      "case": "call",
+      "op": "handle_request",
+      "bytes": 0,
+      "iters": 500,
+      "min_ns": 8503,
+      "p50_ns": 9354,
+      "p95_ns": 9895,
+      "runs": 2,
+      "observed_p50_range_ns": [9354, 14084]
+    },
+    {
+      "case": "call",
+      "op": "handle_request_64k_body",
+      "bytes": 65536,
+      "iters": 100,
+      "min_ns": 21163,
+      "p50_ns": 21897,
+      "p95_ns": 22707,
+      "runs": 2,
+      "observed_p50_range_ns": [21897, 32303]
+    },
+    {
+      "case": "call",
+      "op": "handle_method",
+      "bytes": 0,
+      "iters": 500,
+      "min_ns": 8461,
+      "p50_ns": 10367,
+      "p95_ns": 11065,
+      "runs": 2,
+      "observed_p50_range_ns": [10367, 14922]
+    },
+    {
+      "case": "call",
+      "op": "doctype_event",
+      "bytes": 0,
+      "iters": 500,
+      "min_ns": 3163,
+      "p50_ns": 3293,
+      "p95_ns": 3702,
+      "runs": 2,
+      "observed_p50_range_ns": [3293, 4150]
+    },
+    {
+      "case": "stream",
+      "op": "handle_stream",
+      "bytes": 1024,
+      "iters": 500,
+      "min_ns": 4793,
+      "p50_ns": 6045,
+      "runs": 2,
+      "observed_p50_range_ns": [6045, 4488]
+    },
+    {
+      "case": "stream",
+      "op": "handle_stream",
+      "bytes": 65536,
+      "iters": 100,
+      "min_ns": 17380,
+      "p50_ns": 19398,
+      "runs": 2,
+      "observed_p50_range_ns": [19398, 15448]
+    },
+    {
+      "case": "stream",
+      "op": "handle_stream",
+      "bytes": 524288,
+      "iters": 100,
+      "min_ns": 168652,
+      "p50_ns": 197791,
+      "runs": 2,
+      "observed_p50_range_ns": [197791, 104577]
+    },
+    {
+      "case": "trap",
+      "op": "trap_plus_recovery",
+      "bytes": 5156563,
+      "iters": 5,
+      "min_ns": 565028720,
+      "p50_ns": 847959882,
+      "p95_ns": 1435492734,
+      "runs": 3,
+      "observed_p50_range_ns": [847959882, 525592694, 905903287],
+      "note": "includes one full recompile of the component inside the trapping request"
+    },
+    {
+      "case": "conc",
+      "op": "handle_request",
+      "apps": 1,
+      "threads": 1,
+      "calls": 300,
+      "total_ns": 5448788,
+      "per_call_ns": 18162,
+      "runs": 2,
+      "observed_per_call_ns": [18162, 16465]
+    },
+    {
+      "case": "conc",
+      "op": "handle_request",
+      "apps": 1,
+      "threads": 4,
+      "calls": 1200,
+      "total_ns": 20816300,
+      "per_call_ns": 17346,
+      "runs": 2,
+      "observed_per_call_ns": [17346, 16312],
+      "note": "one instance serializes on its store lock, so this is not 4x the calls/s"
+    },
+    {
+      "case": "conc",
+      "op": "handle_request",
+      "apps": 4,
+      "threads": 4,
+      "calls": 1200,
+      "total_ns": 4932164,
+      "per_call_ns": 4110,
+      "runs": 2,
+      "observed_per_call_ns": [4110, 12781],
+      "note": "the second run measured 12781 ns/call while a host build was running"
+    },
+    {
+      "case": "rss",
+      "op": "after_drop_store",
+      "plugins": 1,
+      "rss_kb": 97036,
+      "peak_kb": 160012,
+      "runs": 1
+    },
+    {
+      "case": "rss",
+      "op": "after_drop_store",
+      "plugins": 2,
+      "rss_kb": 141032,
+      "peak_kb": 221712,
+      "runs": 1
+    },
+    {
+      "case": "rss",
+      "op": "after_drop_store",
+      "plugins": 4,
+      "rss_kb": 144152,
+      "peak_kb": 262936,
+      "runs": 1
+    },
+    {
+      "case": "rss",
+      "op": "after_drop_store",
+      "plugins": 8,
+      "rss_kb": 213464,
+      "peak_kb": 352328,
+      "runs": 1
+    }
+  ],
+  "unverified": [
+    "pristine 41d279a numbers: the tree was dirty (30 modified files, +1211/-279) and these numbers describe the working tree; follow benchmarks/wasm/README.md §4 to take a clean baseline",
+    "link_instantiate_derived: too noisy on a shared machine to record (null above)",
+    "datagram path (handle_datagram): the harness does not exercise it; it needs swap_load_and_wire so describe() installs the declared udp/raw-sockets capability",
+    "per-plugin memory attribution: VmRSS differencing across identical loads is not monotonic; only the peak per app count is recorded",
+    "server/router-level latency (axum + auth + route matching): the harness stops at PluginStore",
+    "release-built guest components: these fixtures are debug builds (~6.1 MiB), which exaggerates compile/load time versus a real app"
+  ]
+}
