@@ -29,6 +29,10 @@ wasmtime = { version = "49", default-features = true }
 wasmtime-wasi = { version = "49", default-features = true }
 wasmtime-wasi-io = { version = "49" }
 wit-component = { version = "=0.258.0" }
+# Read-only artifact scan (threads/shared memory) in `src/sandbox`. Pinned to
+# the same wasmparser the wasmtime 49 and wit-component 0.258 graph already
+# resolves; this adds a direct edge, not a new package.
+wasmparser = { version = "=0.258.3", default-features = false, features = ["std", "component-model"] }
 async-trait = { workspace = true }
 reqwest = { workspace = true }
 rustls = { workspace = true }

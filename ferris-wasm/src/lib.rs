@@ -39,6 +39,7 @@ pub mod host_impl;
 pub mod http;
 pub mod plugin;
 pub mod runtime;
+pub mod sandbox;
 pub(crate) mod setup;
 pub mod store;
 pub mod tls;
