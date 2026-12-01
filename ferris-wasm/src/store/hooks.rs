@@ -167,11 +167,13 @@ pub(super) fn register_event_hook(
                 let canonical: serde_json::Value =
                     serde_json::to_value(Value::Object(fields)).unwrap_or_default();
                 let data = serde_json::to_string(&canonical).unwrap_or_else(|_| "{}".to_string());
-                // The plugin call is blocking; the engine may be driving us on
-                // a tokio worker, so park the current thread out of the
-                // scheduler while `Handle::current().block_on` inside the wasm
-                // host imports keeps working.
-                tokio::task::block_in_place(move || {
+                // The plugin call is blocking and its imports need a tokio
+                // context. `run_blocking` parks a multi-thread worker with
+                // `block_in_place` and moves the call to a helper thread on a
+                // current-thread runtime, where `block_in_place` panics.
+                #[allow(clippy::result_large_err)]
+                // `ferris_core::Error` is the hook contract's error; boxing it here changes nothing downstream
+                let outcome = crate::run_blocking(move || {
                     if pre {
                         store
                             .on_doctype_event_pre(&event, &doctype, &name, &data, user)
@@ -185,7 +187,8 @@ pub(super) fn register_event_hook(
                                 ))
                             })
                     }
-                })?;
+                });
+                outcome?;
                 Ok(())
             })
         }),

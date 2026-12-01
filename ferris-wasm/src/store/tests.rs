@@ -122,6 +122,43 @@ async fn c4_a_store_with_interrupts_disabled_starts_no_clock() {
     assert!(store.start_epoch_clock().is_none());
 }
 
+/// R5: a current-thread runtime (every default `#[tokio::test]`, an embedded
+/// host) cannot `block_in_place`, and a guest import bridges back to the host
+/// with `Handle::current().block_on`. [`crate::run_blocking`] moves the guest
+/// call to a helper thread that entered the runtime, so `/context` (which calls
+/// `platform.context`) answers instead of panicking.
+#[tokio::test]
+async fn a_guest_import_runs_on_a_current_thread_runtime() {
+    let Some(path) = probe_ok() else {
+        return;
+    };
+    let store = fixture_store().await;
+    store
+        .swap_load_with_name(&path, "probe")
+        .expect("load probe-ok");
+
+    let response = crate::run_blocking(|| {
+        store.handle_request(
+            "probe",
+            &crate::Request {
+                method: "GET".to_string(),
+                path: "/context".to_string(),
+                query: String::new(),
+                headers: vec![],
+                body: vec![],
+                client_identity: None,
+            },
+        )
+    })
+    .expect("/context answers");
+
+    assert_eq!(
+        String::from_utf8_lossy(&response.body),
+        "en|UTC|-|false",
+        "the guest import must run without a reactor to block"
+    );
+}
+
 /// An in-memory pool for tests that need a `PluginStore` but no schema.
 async fn memory_pool() -> ferris_db::Db {
     ferris_db::create_pool(&ferris_core::DatabaseConfig {

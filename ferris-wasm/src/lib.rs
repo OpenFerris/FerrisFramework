@@ -44,6 +44,9 @@ pub mod store;
 pub mod tls;
 pub mod trust;
 
+mod blocking;
+
+pub use blocking::run_blocking;
 pub use component::{ensure_component, is_component, load_component};
 pub use error::PluginErrorKind;
 pub use error::WasmError;

@@ -36,7 +36,7 @@ static PLUGIN_CALLS: LazyLock<tokio::sync::Semaphore> = LazyLock::new(|| {
 /// The semaphore is process-static and never closed, so `acquire` cannot fail;
 /// were it ever to, the call still runs (unbounded) rather than panicking the
 /// request path.
-pub(super) async fn run_plugin<T>(operation: impl FnOnce() -> T) -> T {
+pub(super) async fn run_plugin<T: Send>(operation: impl FnOnce() -> T + Send) -> T {
     let _permit = PLUGIN_CALLS.acquire().await;
     run_blocking(operation)
 }
@@ -44,18 +44,14 @@ pub(super) async fn run_plugin<T>(operation: impl FnOnce() -> T) -> T {
 /// Run a blocking plugin call from a synchronous context (boot-time method
 /// registration).
 ///
-/// `block_in_place` exists only on a multi-thread runtime; on a current-thread
-/// runtime (a `#[tokio::test]`, an embedded host) it panics, which is what made
-/// the public `build_router` unusable there. Fall back to running the closure
-/// inline: it blocks the reactor for its duration, which is the honest cost,
-/// instead of taking the process down (SRV15).
-pub(super) fn run_blocking<T>(operation: impl FnOnce() -> T) -> T {
-    match tokio::runtime::Handle::try_current() {
-        Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
-            tokio::task::block_in_place(operation)
-        }
-        _ => operation(),
-    }
+/// Delegates to [`ferris_wasm::run_blocking`], the one seam that keeps a guest
+/// call off the runtime's polling thread: `block_in_place` on a multi-thread
+/// runtime, a runtime-entered helper thread on a current-thread one (where
+/// `block_in_place` panics), inline outside a runtime. Running the closure
+/// inline on a current-thread runtime — the previous fallback — panicked as
+/// soon as a guest import bridged with `Handle::current().block_on` (SRV15).
+pub(super) fn run_blocking<T: Send>(operation: impl FnOnce() -> T + Send) -> T {
+    ferris_wasm::run_blocking(operation)
 }
 
 /// Register one [`MethodHandler`] per API method **every** loaded app declares
