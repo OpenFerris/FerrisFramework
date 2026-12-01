@@ -17,7 +17,7 @@
 //!
 //! Two failure modes must never reach the server:
 //!
-//! * **re-entry** — a guest that calls `data::list-docs` on its own virtual
+//! * **re-entry** — a guest that calls `data::data.list` on its own virtual
 //!   `DocType` from inside `handle-request` would try to lock the instance it is
 //!   already running on. [`Plugin::is_owner_thread`] detects it and the call
 //!   fails with a typed error instead of deadlocking;
@@ -30,7 +30,7 @@ use serde_json::json;
 
 use super::instance::Plugin;
 use crate::error::{PluginErrorKind, Result as FResult, WasmError};
-use crate::{HttpRequest, Response};
+use crate::{Request, Response};
 
 /// The reserved `route-id` the host uses for a Virtual `DocType` operation.
 ///
@@ -86,7 +86,7 @@ impl Plugin {
             doctype: doctype.to_string(),
             message: error.to_string(),
         })?;
-        let request = HttpRequest {
+        let request = Request {
             method: "POST".to_string(),
             path: "/virtual-call".to_string(),
             query: String::new(),

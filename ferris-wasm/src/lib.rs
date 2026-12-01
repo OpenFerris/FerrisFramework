@@ -8,11 +8,16 @@
 //! overhead flat as plugins grow, and lets the host enforce uniform safety
 //! limits (epoch interrupts, memory/stack caps, backtraces off).
 //!
-//! The app contract lives in `wit/ferris.wit` (`ferris:framework@0.4.0`): six
-//! interfaces — `types`, `data`, `schema`, `io`, `platform` and `descriptor` —
-//! that apps **import**, plus the nine exports (`describe`, `handle-request`,
-//! `doctype-event`, `handle-stream`, `handle-stream-event`, `handle-datagram`,
-//! `handle-job`, `ui-asset`, `ui-widget`) the host calls. See [`Plugin`] and
+//! The app contract lives in `wit/ferris.wit` (`ferris:framework@0.4.0`): a
+//! package of **eighteen** interfaces — `types`, `data`, `schema`, `http`,
+//! `streams`, `datagrams`, `dns`, `platform`, `config`, `cache`, `jobs`, `pki`,
+//! `process`, `events`, `descriptor-data`, `descriptor-ui`,
+//! `descriptor-network` and `descriptor`. The `ferris-app` world imports fifteen
+//! of them and exports nine (`describe`, `handle-request`, `doctype-event`,
+//! `handle-stream`, `handle-stream-event`, `handle-datagram`, `handle-job`,
+//! `ui-asset`, `ui-widget`) the host calls. `describe()` returns
+//! `descriptor { capabilities, declarations, version }`, a flat list of
+//! `declaration` variants the host projects by kind. See [`Plugin`] and
 //! [`PluginStore`].
 //!
 //! The sandbox is explicit: every import goes through a [`Capability`] grant
@@ -23,7 +28,7 @@
 //!
 //! The contract is static even though the host is modular: the running binary
 //! says what it actually compiled through [`HostFeatures`]
-//! (`platform::features()`), and a call into an absent surface answers the
+//! (`platform.features()`), and a call into an absent surface answers the
 //! typed `unsupported` failure.
 
 pub mod component;
@@ -85,15 +90,16 @@ wasmtime::component::bindgen!({
 // and per-interface `Host` import traits live under the WIT package namespace.
 pub use crate::descriptor::MethodSpec;
 pub use crate::ferris::framework::data::{
-    AggregateRow, AggregateSpec, Doc, DoctypeMeta, FieldMeta, Filter, OpKind, Query, Sort, Write,
+    AggregateRow, AggregateSpec, Document, Filter, OpKind, Query, Sort, WriteOp,
 };
-pub use crate::ferris::framework::io::{ConnectSpec, Request, StreamInfo as WitStreamInfo};
+pub use crate::ferris::framework::dns::{Record as DnsWireRecord, Zone as DnsWireZone};
 pub use crate::ferris::framework::platform::User;
+pub use crate::ferris::framework::streams::{ConnectSpec, StreamInfo as WitStreamInfo};
 pub use crate::ferris::framework::types::{
     ClientAuth, ClientIdentity, HttpPolicy, RedirectPolicy, RouteAuth, StreamListen,
     StreamTransport, TlsClient, TlsMaterial, TlsServer, TlsVersion,
 };
-// `HttpRequest` and `Response` are emitted at the crate root by `bindgen!`
-// (the world `use`s both), so they are already `ferris_wasm::{HttpRequest,
-// Response}` — no re-export needed. The same holds for `StreamEvent` and
-// `Error` (the world's `use types.{error, http-request, stream-event}`).
+// `Request`, `Response`, `StreamEvent` and `Error` are emitted at the crate
+// root by `bindgen!` because the world `use`s them; they are already
+// `ferris_wasm::{Request, Response, StreamEvent, Error}`. The outbound HTTP
+// request record lives in `ferris::framework::http::Request`.

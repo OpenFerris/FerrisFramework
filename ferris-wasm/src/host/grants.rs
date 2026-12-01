@@ -16,7 +16,7 @@
 //!     `raw-sockets`, `dns-server`, `process`, `threads`, `pki`) and
 //!     `overrides` (replacing a framework API). `threads` is specific because a
 //!     thread pool multiplies the guest's memory and CPU footprint; it has no
-//!     import and is reported only (`platform::grants`, `platform::features`).
+//!     import and is reported only (`platform.grants`, `platform.features`).
 //! * **The approval** ([`ApprovedGrants`]) is the operator's decision, written
 //!   by `ferris app install` to `grants.toml`. Every specific capability must
 //!   appear in both halves; a manifest request alone is not a grant.
@@ -73,7 +73,7 @@ pub enum Capability {
     Notifications,
     /// The app's declared pubsub channels.
     Pubsub,
-    /// UDP datagrams through the host (`io::udp-connect`/`udp-listen`/…).
+    /// UDP datagrams through the host (`datagrams.udp-connect`/`udp-listen`/…).
     Udp,
     /// One authoritative DNS zone the host binds and answers.
     DnsServer,
@@ -215,7 +215,7 @@ impl Capability {
         }
     }
 
-    /// The WIT capability this one mirrors, for `platform::grants`.
+    /// The WIT capability this one mirrors, for `platform.grants`.
     #[must_use]
     pub const fn to_wit(self) -> wit::Capability {
         match self {
@@ -291,7 +291,7 @@ impl GrantSet {
         self.capabilities.contains(&capability)
     }
 
-    /// The effective set, for `platform::grants`.
+    /// The effective set, for `platform.grants`.
     pub fn iter(&self) -> impl Iterator<Item = Capability> + '_ {
         self.capabilities.iter().copied()
     }
@@ -301,7 +301,7 @@ impl GrantSet {
         self.capabilities = capabilities.into_iter().collect();
     }
 
-    /// The effective grant as the WIT record `platform::grants` returns.
+    /// The effective grant as the WIT record `platform.grants` returns.
     #[must_use]
     pub fn to_wit(&self) -> wit::GrantSet {
         wit::GrantSet {

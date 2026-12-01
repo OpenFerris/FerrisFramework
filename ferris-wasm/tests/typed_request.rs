@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 
 use ferris_core::{DatabaseConfig, DatabaseType, SslMode};
 use ferris_db::create_pool;
-use ferris_wasm::{HttpRequest, PluginStore, RuntimeConfig, SharedRuntime};
+use ferris_wasm::{PluginStore, Request, RuntimeConfig, SharedRuntime};
 
 /// One dev server's plugin store on in-memory SQLite. Epoch interrupts stay
 /// off: nothing ticks the epoch in a test, so the call deadlines never fire.
@@ -83,7 +83,7 @@ async fn request_crosses_and_response_passes_back() {
         return;
     };
     let raw_body = vec![0u8, 159, 146, 150, b'O', b'K', 0xff];
-    let request = HttpRequest {
+    let request = Request {
         method: "PATCH".to_string(),
         path: "/echo".to_string(),
         query: "a=1&b=héllo+world".to_string(),
@@ -117,7 +117,7 @@ async fn request_crosses_and_response_passes_back() {
 
 /// The request's context headers reach `platform.context`: correlation id,
 /// locale and timezone are the guest-visible facts, so the host must hand
-/// `HttpRequest.headers` through untouched. This is the half the server's
+/// `Request.headers` through untouched. This is the half the server's
 /// `/api/method` forwarder relies on — it now forwards those headers instead of
 /// only `content-type` (see `ferris-server`'s `request_context`).
 #[tokio::test(flavor = "multi_thread")]
@@ -131,7 +131,7 @@ async fn context_headers_reach_the_guest() {
     let resp = tokio::task::block_in_place(|| {
         store.handle_request(
             "probe",
-            &HttpRequest {
+            &Request {
                 method: "POST".to_string(),
                 path: "/context".to_string(),
                 query: String::new(),
@@ -164,7 +164,7 @@ async fn a_request_without_context_headers_has_no_request_id() {
     let resp = tokio::task::block_in_place(|| {
         store.handle_request(
             "probe",
-            &HttpRequest {
+            &Request {
                 method: "GET".to_string(),
                 path: "/context".to_string(),
                 query: String::new(),
@@ -194,7 +194,7 @@ async fn guest_chooses_status_headers_and_body() {
     let resp = store
         .handle_request(
             "probe",
-            &HttpRequest {
+            &Request {
                 method: "GET".to_string(),
                 path: "/teapot".to_string(),
                 query: String::new(),
@@ -226,7 +226,7 @@ async fn unknown_route_still_errors() {
     let err = store
         .handle_request(
             "probe",
-            &HttpRequest {
+            &Request {
                 method: "GET".to_string(),
                 path: "/nope".to_string(),
                 query: String::new(),
@@ -275,7 +275,7 @@ async fn loading_a_second_app_keeps_the_first_addressable() {
     let resp = store
         .handle_request(
             "probe-a",
-            &HttpRequest {
+            &Request {
                 method: "GET".to_string(),
                 path: "/echo".to_string(),
                 query: String::new(),

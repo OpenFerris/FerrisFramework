@@ -1,4 +1,4 @@
-//! `platform::context` and `platform::log` behaviour at the real host.
+//! `platform.context` and `platform::log` behaviour at the real host.
 
 use super::helpers::{memory_pool, test_host};
 use crate::host::{ExecutionContext, RequestContext};

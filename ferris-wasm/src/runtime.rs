@@ -42,7 +42,7 @@ pub struct RuntimeConfig {
     /// (shared ones included), so a thread pool cannot escape the memory
     /// ceiling. The `threads` capability is granted separately, per app; this
     /// switch is the engine-side half of that decision, and
-    /// `platform::features` reports `threads` only while it is on.
+    /// `platform.features` reports `threads` only while it is on.
     pub wasm_threads: bool,
 }
 

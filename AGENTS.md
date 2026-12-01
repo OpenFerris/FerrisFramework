@@ -228,15 +228,24 @@ preopen is the sandbox. `ferris migrate` applies every enabled world's
 
 ### WIT contract and extensibility
 
-The contract is `ferris-wasm/wit/ferris.wit` (`ferris:framework@0.4.0`; six
-interfaces: `types`, `data`, `schema`, `io`, `platform`, `descriptor`). **The
-WIT package version and the workspace version are the same number** in both
-`Cargo.toml` files, both WIT copies and `FerrisDocs/project.json`, guarded by
-`ferris-wasm/tests/wit_version.rs`.
+The contract is `ferris-wasm/wit/ferris.wit` (`ferris:framework@0.4.0`;
+eighteen interfaces: `types`, `data`, `schema`, `http`, `streams`, `datagrams`,
+`dns`, `platform`, `config`, `cache`, `jobs`, `pki`, `process`, `events` and
+`descriptor`, which composes `descriptor-data`, `descriptor-ui` and
+`descriptor-network`). The `ferris-app` world imports fifteen of them and exports
+nine (`describe`, `handle-request`, `doctype-event`, `handle-stream`,
+`handle-stream-event`, `handle-datagram`, `handle-job`, `ui-asset`,
+`ui-widget`). `describe()` returns `descriptor { capabilities, declarations,
+version }`: one flat list of `declaration` variants (route, doctype, theme,
+folder, workspace, method, form-view, widget, dashboard, website, config, locale,
+asset, subscription, auth-mode, http-policy, tls-client, tls-server,
+requires-app). **The WIT package version and the workspace version are the same
+number** in both `Cargo.toml` files, both WIT copies and
+`FerrisDocs/project.json`, guarded by `ferris-wasm/tests/wit_version.rs`.
 
-An app declares the locales it translates (`descriptor.locales`) and ships the
-messages as `locales/<tag>.toml` next to `plugin.toml`; `app install` and
-`site install-app` validate and copy them, and boot merges them over the
+An app declares the locales it translates with the `locale` declaration and
+ships the messages as `locales/<tag>.toml` next to `plugin.toml`; `app install`
+and `site install-app` validate and copy them, and boot merges them over the
 embedded catalogues. Metadata labels are resolved server-side through the
 `doctype.<X>.label` / `field.<X>.<field>.label` / `workspace.<X>.label`
 convention, never by translating identifiers.
@@ -244,7 +253,7 @@ convention, never by translating identifiers.
 Capabilities are primordial (always granted: world, routes, outbound HTTP,
 document store, config, schema, scheduler, notifications, pubsub) or specific
 (granted by declaring them). The host owns every descriptor. API methods are
-inheritable via `descriptor.method.overrides` + `data::call-method`, resolved by
+inheritable via `method.overrides` + `data.call`, resolved by
 `ferris_api::MethodRegistry` (Core).
 
 ### Native modules and the API seam
@@ -275,8 +284,8 @@ the API routes inside the shared layers.
   not add a visual portal/print/email builder to a native feature: a builder is
   an app that reads and writes the same DocTypes and endpoints.
 - **A WASM app extends by published methods.** To replace a host capability it
-  declares `descriptor.method.overrides` and resolves the chain with
-  `data::call-method`; it does not duplicate or patch the native surfaces.
+  declares `method.overrides` and resolves the chain with `data.call`; it does
+  not duplicate or patch the native surfaces.
 
 ---
 

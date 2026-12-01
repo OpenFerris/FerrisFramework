@@ -1,16 +1,23 @@
-//! WIT import bridges, one file per contract interface.
+//! WIT import bridges, one or more files per contract interface.
 //!
 //! Every imported interface generates its own `Host` trait; [`HostState`]
 //! implements all of them and forwards each call into the single
-//! [`HostApi`](crate::host::HostApi). One file per interface keeps a service
+//! [`HostApi`](crate::host::HostApi). One file per concern keeps a service
 //! change at one seam:
 //!
-//! - `data` — documents, blobs, naming series, schema metadata;
-//! - `io` — outbound HTTP, streams, pubsub, notifications;
+//! - `data` — documents, naming series, schema metadata;
 //! - `schema` — the full `DocType` declaration escape hatch;
-//! - `platform` — identity, permissions, grants, config, cache, scheduler,
-//!   pki, features;
-//! - `markers` — the data-only `types`/`descriptor` interfaces.
+//! - `http` — outbound calls;
+//! - `streams` — byte streams (WebSocket, TCP, TLS);
+//! - `datagrams` — UDP and raw/ICMP sockets;
+//! - `dns` — authoritative zones;
+//! - `events` — pubsub and notifications;
+//! - `platform` — identity, permissions, grants, features, context and log;
+//! - `config` / `cache` — the app's own key/value stores;
+//! - `jobs` — schedules and one-shot jobs;
+//! - `pki` — certificates the host CA signs;
+//! - `process` — programs the host runs;
+//! - `markers` — the data-only `types` and descriptor interfaces.
 //!
 //! Every bridge calls `HostState::require(capability)` before it touches a
 //! service, so an ungranted call is the typed `permission-denied` variant
@@ -18,11 +25,20 @@
 
 use crate::ferris::framework::types::Error as WitError;
 
+mod cache;
+mod config;
 mod data;
-mod io;
+mod datagrams;
+mod dns;
+mod events;
+mod http;
+mod jobs;
 mod markers;
+mod pki;
 mod platform;
+mod process;
 mod schema;
+mod streams;
 
 /// Drive a host-service future from a synchronous import callback.
 ///

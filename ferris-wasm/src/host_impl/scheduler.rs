@@ -12,7 +12,7 @@ impl RealHostApi {
     /// queue is reachable.
     ///
     /// A `Scheduler` that is built but never started is a table nobody reads:
-    /// `platform::schedule` used to persist a row, return `Ok`, and log a
+    /// `jobs.schedule` used to persist a row, return `Ok`, and log a
     /// warning, so the guest believed it had a cron while no engine ever fired
     /// it (SCHED-03/SCHED-10). The scheduler is now started before it accepts
     /// the first schedule, and a build/start failure is an error the guest sees.
@@ -201,7 +201,7 @@ impl RealHostApi {
     /// Whether `job_type` may be enqueued by `plugin`.
     ///
     /// A job type belongs to an app when it is named `<app>.<job>`, the shape
-    /// `platform::schedule` documents, or when it names no app at all and only
+    /// `jobs.schedule` documents, or when it names no app at all and only
     /// one app is installed (a lone app cannot confuse itself with another).
     /// Without this an app could enqueue any type, including a framework job or
     /// another app's, and the worker would offer it to that app
@@ -233,7 +233,7 @@ impl RealHostApi {
     }
 
     /// Enqueue one job **as `plugin`**, refusing a type that app does not own
-    /// (`platform::enqueue-job`, which discards the id).
+    /// (`jobs.enqueue`, which discards the id).
     ///
     /// # Errors
     ///
@@ -264,7 +264,7 @@ impl RealHostApi {
     }
 
     /// Enqueue one job **as `plugin`** and return the queue-assigned id
-    /// (`platform::enqueue-job-id`).
+    /// (`jobs.enqueue-id`).
     ///
     /// # Errors
     ///
@@ -280,7 +280,7 @@ impl RealHostApi {
         let job = Self::build_job(plugin, job_type, payload)?;
         let Some(queue) = &self.job_queue else {
             return Err(BridgeError::unsupported(
-                "platform::enqueue-job-id (no job queue backend in this runtime)",
+                "jobs.enqueue-id (no job queue backend in this runtime)",
             ));
         };
         queue
@@ -303,7 +303,7 @@ impl RealHostApi {
         }
     }
 
-    /// The state of a job `plugin` owns (`platform::job-status`).
+    /// The state of a job `plugin` owns (`jobs.status`).
     ///
     /// # Errors
     ///
@@ -316,7 +316,7 @@ impl RealHostApi {
     ) -> Result<JobState> {
         let Some(queue) = &self.job_queue else {
             return Err(BridgeError::unsupported(
-                "platform::job-status (no job queue backend in this runtime)",
+                "jobs.status (no job queue backend in this runtime)",
             ));
         };
         let Some(job) = queue
@@ -332,7 +332,7 @@ impl RealHostApi {
         if !Self::owns_job_status(plugin, &job.name) {
             return Err(
                 ferris_core::Error::Authz(ferris_core::AuthzError::PermissionDenied {
-                    action: "platform::job-status".to_string(),
+                    action: "jobs.status".to_string(),
                     resource: format!("job `{job_id}` of type `{}`", job.name),
                 })
                 .into(),

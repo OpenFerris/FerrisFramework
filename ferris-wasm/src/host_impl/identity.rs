@@ -86,7 +86,7 @@ impl RealHostApi {
         // built-in rights is a **custom permission type**
         // (`Permission Type`): resolve it against the same effective
         // `Custom DocPerm` rows the Desk renders, so `approve` works through
-        // `platform::can` exactly like `read`.
+        // `platform.can` exactly like `read`.
         let Ok(action_enum) = action.parse::<ferris_auth::permissions::Permission>() else {
             return Ok(ferris_schema::has_custom_permission_on(
                 &self.pool,

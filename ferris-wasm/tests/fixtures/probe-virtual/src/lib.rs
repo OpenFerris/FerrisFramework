@@ -254,46 +254,36 @@ impl Guest for Probe {
         ferris::framework::schema::declare_doctype(FIELD_MISSING_DEFINITION)?;
         ferris::framework::schema::declare_doctype(FIELD_REDACTED_DEFINITION)?;
         Ok(ferris::framework::descriptor::Descriptor {
-            locales: None,
             capabilities: vec![
                 ferris::framework::types::Capability::Schema,
                 // The reserved virtual-call route rides on `handle-request`;
                 // declaring `routes` is what makes that export dispatchable.
                 ferris::framework::types::Capability::Routes,
             ],
-            routes: vec![ferris::framework::descriptor::Route {
-                id: "virtual".to_string(),
-                method: "POST".to_string(),
-                path: "/virtual".to_string(),
-                kind: ferris::framework::descriptor::RouteKind::Http,
-                auth: None,
-                body_limit: None,
-                tls_server: None,
-                listener: None,
-            }],
-            auth_mode: ferris::framework::types::RouteAuth::None,
-            http_policy: None,
-            tls_client: None,
-            tls_server: None,
-            doctypes: Vec::new(),
-            themes: Vec::new(),
-            folders: Vec::new(),
-            workspaces: Vec::new(),
-            methods: Vec::new(),
-            ui_extensions: None,
-            dashboards: None,
-            widgets: None,
-            website: None,
-            assets: None,
-            subscriptions: None,
-            config: None,
-            plugin_version: None,
-            requires: None,
-            requires_apps: None,
+            declarations: vec![
+                // The route declares no `auth`; the app default is what makes
+                // it public on the wire.
+                ferris::framework::descriptor::Declaration::AuthMode(
+                    ferris::framework::types::RouteAuth::None,
+                ),
+                ferris::framework::descriptor::Declaration::Route(
+                    ferris::framework::descriptor_network::Route {
+                        id: "virtual".to_string(),
+                        method: "POST".to_string(),
+                        path: "/virtual".to_string(),
+                        kind: ferris::framework::descriptor_network::RouteKind::Http,
+                        auth: None,
+                        body_limit: None,
+                        tls_server: None,
+                        listener: None,
+                    },
+                ),
+            ],
+            version: None,
         })
     }
 
-    fn handle_request(route_id: String, req: HttpRequest) -> Result<Response, Error> {
+    fn handle_request(route_id: String, req: Request) -> Result<Response, Error> {
         // The host's reserved provider route.
         if route_id == "virtual-call" {
             let envelope: Value = serde_json::from_slice(&req.body)

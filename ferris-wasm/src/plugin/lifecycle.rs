@@ -18,7 +18,7 @@ use serde_json::json;
 
 use super::instance::Plugin;
 use crate::error::{PluginErrorKind, Result as FResult, WasmError};
-use crate::{HttpRequest, Response};
+use crate::{Request, Response};
 
 /// The reserved `route-id` the host uses after copying an app's world at
 /// install time.
@@ -78,7 +78,7 @@ pub fn lifecycle_request(
     app: &str,
     from_version: Option<&str>,
     to_version: Option<&str>,
-) -> HttpRequest {
+) -> Request {
     let body = json!({
         "app": app,
         "from_version": from_version,
@@ -86,7 +86,7 @@ pub fn lifecycle_request(
     })
     .to_string()
     .into_bytes();
-    HttpRequest {
+    Request {
         method: "POST".to_string(),
         path: format!("/{}", hook.route_id()),
         query: String::new(),

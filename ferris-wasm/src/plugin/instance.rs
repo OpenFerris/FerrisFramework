@@ -92,7 +92,7 @@ impl Plugin {
             })?;
         // The `threads` capability has no import to gate: the guest starts its
         // own threads, and the engine switch is what decides whether it can
-        // instantiate at all. Record it so `platform::grants`/`features` answer
+        // instantiate at all. Record it so `platform.grants`/`features` answer
         // for this instance's engine; the per-instance memory ceiling above
         // still bounds shared memories, so a thread pool cannot escape it.
         state.set_threads_supported(runtime.config().wasm_threads);
@@ -185,7 +185,7 @@ impl Plugin {
         self.store.lock().data().api().set_current_user(user);
     }
 
-    /// The effective capability grant of this app, as `platform::grants`
+    /// The effective capability grant of this app, as `platform.grants`
     /// reports it.
     #[must_use]
     pub fn grants(&self) -> crate::host::GrantSet {

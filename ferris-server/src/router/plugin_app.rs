@@ -23,7 +23,7 @@ use axum::routing::any;
 #[cfg(feature = "web")]
 use ferris_auth::User;
 use ferris_wasm::descriptor::{NetworkSpec, RouteSpec};
-use ferris_wasm::{HttpRequest, PluginStore, RouteAuth};
+use ferris_wasm::{PluginStore, Request as PluginRequest, RouteAuth};
 
 use super::plugin_http::{PluginUser, plugin_response, to_wit_request_with_limit};
 use super::plugins::run_plugin;
@@ -236,7 +236,7 @@ async fn dispatch(
     // No plugin-specific byte cap: the request is bounded by the host's global
     // body limit (`[server] body_limit_mb`), the same ceiling every other route
     // of this process has. A cap here would silently truncate an app's API.
-    let request: HttpRequest =
+    let request: PluginRequest =
         match to_wit_request_with_limit(path, req, client_identity, usize::MAX).await {
             Ok(request) => request,
             Err(status) => return status.into_response(),

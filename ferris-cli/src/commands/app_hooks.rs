@@ -15,7 +15,7 @@
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use ferris_wasm::{HttpRequest, LifecycleHook, PluginStore, Response};
+use ferris_wasm::{LifecycleHook, PluginStore, Request, Response};
 use tokio::runtime::Runtime;
 use tracing::{info, warn};
 
@@ -309,7 +309,7 @@ pub fn run_best_effort(
     }
 }
 
-/// The `HttpRequest` the CLI would send, exposed for the call-site tests.
+/// The `Request` the CLI would send, exposed for the call-site tests.
 ///
 /// The body is the one `ferris_wasm::lifecycle_request` builds; this alias keeps
 /// the CLI tests from depending on the host internals.
@@ -319,7 +319,7 @@ pub fn request(
     app: &str,
     from_version: Option<&str>,
     to_version: Option<&str>,
-) -> HttpRequest {
+) -> Request {
     ferris_wasm::lifecycle_request(hook, app, from_version, to_version)
 }
 

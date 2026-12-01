@@ -6,7 +6,7 @@ use std::sync::{Arc, LazyLock};
 use async_trait::async_trait;
 use ferris_api::{ApiState, MethodHandler};
 use ferris_core::Value;
-use ferris_wasm::{HttpRequest, PluginErrorKind, PluginStore, WasmError};
+use ferris_wasm::{PluginErrorKind, PluginStore, Request as PluginRequest, WasmError};
 
 use crate::client_identity::current_client_identity;
 use crate::request_context::current_request_headers;
@@ -171,7 +171,7 @@ impl MethodHandler for PluginMethodHandler {
         // REST caller would (method/query/headers were invisible in 1.0). The
         // context headers ride along so `platform.context` reports the caller's
         // correlation id, locale and timezone.
-        let request = HttpRequest {
+        let request = PluginRequest {
             method: "POST".to_string(),
             path: route,
             query: String::new(),
@@ -294,7 +294,7 @@ mod tests {
         Router,
         body::Body,
         extract::State,
-        http::{Request as HttpRequest, StatusCode},
+        http::{Request, StatusCode},
         middleware::from_fn,
         response::{IntoResponse, Response},
         routing::post,
@@ -376,7 +376,7 @@ mod tests {
             .layer(from_fn(bind_request_context))
     }
 
-    /// The regression this pins: the synthetic `HttpRequest` used to carry only
+    /// The regression this pins: the synthetic `Request` used to carry only
     /// `content-type`, so the guest read `request-id = none`. A `/api/method`
     /// call now carries the inbound context headers into `platform.context`
     /// without ever forwarding the caller's cookies or `authorization`.
@@ -387,7 +387,7 @@ mod tests {
         };
         let response = app(api)
             .oneshot(
-                HttpRequest::builder()
+                Request::builder()
                     .method("POST")
                     .uri("/api/method/probe.context")
                     .header("x-request-id", "rid-123")
@@ -422,7 +422,7 @@ mod tests {
         };
         let response = app(api)
             .oneshot(
-                HttpRequest::builder()
+                Request::builder()
                     .method("POST")
                     .uri("/api/method/probe.context")
                     .body(Body::from("{}"))

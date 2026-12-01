@@ -71,7 +71,7 @@ Una fila solo es **Implementado** si cumple las cuatro dimensiones:
 
 | ID | Feature | Veredicto | API nativa | API WASM | Cableado | Evidencia / nota |
 |---|---|---|---|---|---|---|
-| B1 | Métodos de controlador invocables sobre el documento | **Ausente** | Solo `POST /api/method/{method}` global | `data.call-method` (cadena de overrides) | Acciones declaradas | No hay `doc.run_method` ni despacho por DocType (`method.rs:1-18`) |
+| B1 | Métodos de controlador invocables sobre el documento | **Ausente** | Solo `POST /api/method/{method}` global | `data.call` (cadena de overrides) | Acciones declaradas | No hay `doc.run_method` ni despacho por DocType (`method.rs:1-18`) |
 | B2 | 21 hooks de controlador | **Parcial (gap)** | Se ejecutan dentro de rutas de documento | `doctype-event` (19 puntos) | Motor + Server Script | Faltan `autoname`, `db_insert`, `db_update`, `after_delete`; `before_save` no corre en insert; submit omite `before_validate`/`validate`/`on_update`/`on_change`; `BeforeInsert` corre después de validar |
 | B3 | Crear/cargar/insert/as_dict/campos estándar | **Implementado** | `POST/GET /api/resource`, `/api/single` | `data.write-doc`, `data.get-docs` | FormPage/ListPage | `ferris-document/src/document/mod.rs:57-77` |
 | B4 | ORM y API de documento (`save`, `submit`, `cancel`, `rename`, `delete`, `db_set`, `get_doc`) | **Parcial (gap)** | `GET/PUT/DELETE`, `POST .../submit|cancel|amend|rename`, list/aggregate | `data.write-doc`, `apply-ops`, `rename-doc`, `set-docstatus`, list/count/aggregate | FormPage | **`db_set` no existe**; el resto sí |
@@ -120,9 +120,9 @@ Una fila solo es **Implementado** si cumple las cuatro dimensiones:
 
 | ID | Feature | Veredicto | API nativa | API WASM | Cableado | Evidencia / nota |
 |---|---|---|---|---|---|---|
-| E1 | Realtime pub/sub | **Implementado** | socket.io `/socket.io`, SSE `/events`, `/api/notifications/stream` | `io.publish`, `io.notify` | Backend; Desk usa SSE | `ferris-realtime/src/server.rs:70-93`; el Desk no tiene cliente socket.io |
+| E1 | Realtime pub/sub | **Implementado** | socket.io `/socket.io`, SSE `/events`, `/api/notifications/stream` | `io.publish`, `events.notify` | Backend; Desk usa SSE | `ferris-realtime/src/server.rs:70-93`; el Desk no tiene cliente socket.io |
 | E2 | Background jobs / workers / scheduler | **Implementado** | **Sin HTTP/CLI de cola**; roles worker/scheduler | `platform.enqueue-job`, `schedule` | `[jobs]`/`[scheduler]` | Cola Redis/SQL, reintentos, dead-letter, timeout por job |
-| E3 | Email envío/recepción/vinculación | **Parcial (gap)** | 4 rutas `/api/email/*` | Solo `io.notify(email)` | Poller IMAP | Sin adjuntos, POP3 ni `reference_doctype` saliente; el `Communication` enlaza a `Email Queue`, no al documento de negocio |
+| E3 | Email envío/recepción/vinculación | **Parcial (gap)** | 4 rutas `/api/email/*` | Solo `events.notify(email)` | Poller IMAP | Sin adjuntos, POP3 ni `reference_doctype` saliente; el `Communication` enlaza a `Email Queue`, no al documento de negocio |
 | E4 | Printing Jinja/Typst/PDF/builder | **Parcial (diseño)** | 3 rutas print | No | PrintDialog | Motor completo; Jinja es preprocesador a Typst, no HTML; builder retirado a propósito |
 | E5 | Sites/multitenancy/resolución por Host | **Parcial (gap)** | `ferris site *`, `serve --site/--all-sites` | No | CLI/servidor | Sin `X-Frappe-Site-Name`, sin sitio por defecto/`bench use`; `--all-sites` despacha en L4 |
 | E6 | Site config/common config/precedencia/env | **Parcial (crítico)** | Solo ficheros/CLI | `platform.config-*` es config de app | `apply_site` | `common_site_config.json` se escribe y **nunca se lee**; `DATABASE_URL`/`REDIS_URL` se pisan por el sitio (precedencia invertida); claves desconocidas se descartan |
@@ -134,9 +134,9 @@ Una fila solo es **Implementado** si cumple las cuatro dimensiones:
 | E12 | Multi-tenant por puerto | **N/A** | `--port`, `--all-sites` | N/A | CLI | Frappe lo usa para versiones distintas; Ferris fija versión por sitio (wasm) |
 | E13 | Deployment nginx/supervisor | **Parcial (diseño)** | `ferris deploy --target docker|kubernetes|binary` | N/A | CLI | No genera nginx/supervisor/Procfile; se delega en el orquestador |
 | E14 | Cache Redis / sesiones | **Parcial (gap)** | Cookie de sesión | No hay import de caché | BD | Sesiones en `tab_session_store`; no hay caché pública tipo `frappe.cache` |
-| E15 | SMS | **Ausente** | Ninguna | `io.notify` no tiene canal SMS | Ninguno | `in_sms_log` es un campo muerto |
+| E15 | SMS | **Ausente** | Ninguna | `events.notify` no tiene canal SMS | Ninguno | `in_sms_log` es un campo muerto |
 | E16 | Web Pages | **Implementado** | catch-all CMS + POST de Web Form | `descriptor.website` | CMS/Desk | HTML/JS/CSS crudo con nonce; sin builder/adjuntos/multi-paso (decisión) |
-| E17 | Extensibilidad por apps | **Implementado** | `descriptor.method.overrides` + `/api/method` | WIT completo | Loader + migrate | Cadena de overrides y `call-method` probados |
+| E17 | Extensibilidad por apps | **Implementado** | `method.overrides` + `/api/method` | WIT completo | Loader + migrate | Cadena de overrides y `call-method` probados |
 | E18 | RAD/batteries/easy deployment | **Parcial (gap)** | CLI amplia | WIT amplio | Matriz de features | Motores completos; capa operativa incompleta (E6/E8/E10/E11/E13/E15) |
 
 ### F. APIs públicas y documentación
@@ -168,7 +168,7 @@ Una fila solo es **Implementado** si cumple las cuatro dimensiones:
 | Capacidad | Desk | WIT | Consecuencia |
 |---|---|---|---|
 | Print / PDF | Sí | **No** | Una app no puede imprimir sin pasar por HTTP saliente o un método host |
-| Email (envío/recepción) | API nativa | Solo `io.notify(email)` | No puede componer/enviar un correo con plantilla ni leer Inbound Email |
+| Email (envío/recepción) | API nativa | Solo `events.notify(email)` | No puede componer/enviar un correo con plantilla ni leer Inbound Email |
 | Adjuntos/comentarios/shares/assignments | Sí | **No** | Una app no puede gestionar colaboración por el contrato |
 | Versiones/restore | Sí | **No** | Solo CRUD; el historial queda fuera |
 | Búsqueda global | Sí | **No** | Una app no puede consultar `/api/search` desde el host |

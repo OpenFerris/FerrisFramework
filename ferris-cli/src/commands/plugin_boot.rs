@@ -521,7 +521,11 @@ fn preload_all(
             .with_context(|| format!("app `{}` failed to describe itself", app.name))?;
         requires.insert(
             app.name.clone(),
-            described.requires_apps.unwrap_or_default(),
+            described
+                .requires_apps()
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
         );
         preloaded.insert(app.name.clone(), plugin);
     }

@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 
 use ferris_core::{DatabaseConfig, DatabaseType, SslMode};
 use ferris_db::create_pool;
-use ferris_wasm::{HttpRequest, PluginStore, Response, RuntimeConfig, SharedRuntime};
+use ferris_wasm::{PluginStore, Request, Response, RuntimeConfig, SharedRuntime};
 
 /// One dev server's plugin store. Epoch interrupts stay off: nothing ticks the
 /// epoch in a test, so the load/call deadlines never fire.
@@ -80,8 +80,8 @@ fn fixture(rel: &str) -> PathBuf {
 
 /// The typed request the 2.0 contract hands the guest: a plain GET with no
 /// query, headers or body.
-fn get(path: &str) -> HttpRequest {
-    HttpRequest {
+fn get(path: &str) -> Request {
+    Request {
         method: "GET".to_string(),
         path: path.to_string(),
         query: String::new(),
@@ -116,7 +116,7 @@ async fn reference_component_instantiates_and_describes() {
         .describe()
         .expect("describe() over the selective linker");
     assert!(
-        !desc.workspaces.is_empty(),
+        !desc.workspaces().is_empty(),
         "reference guest must declare workspaces, got {desc:?}"
     );
 }

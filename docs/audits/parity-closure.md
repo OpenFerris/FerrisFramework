@@ -86,8 +86,8 @@ La matriz pública actualizada está en
 | E8/E11/E13 | `logs/` y `Procfile` en `ferris init`; `doctor` los valida; `deploy --target binary` genera nginx/supervisor. | `commands/init.rs`, `doctor`, `deploy.rs` |
 | E9 | `/private/files/<path>` con ACL y `/backups/<backup>/<artifact>` solo admin. | `ferris-files/src/http/private.rs`, `router/backups.rs` |
 | E10 | ETag/`304`/`Cache-Control` para assets de app; el bundling es de la app. | `plugin_http.rs` |
-| E14 | Caché de texto por app (`platform.cache-*`, TTL/topes) en memoria. | `ferris-wasm/src/host/cache.rs` |
-| E15 | SMS por `io.notify("sms", …)` con webhook y `SMS Log`. | `host_impl/sms.rs`, `doctypes` |
+| E14 | Caché de texto por app (`cache.*`, TTL/topes) en memoria. | `ferris-wasm/src/host/cache.rs` |
+| E15 | SMS por `events.notify("sms", …)` con webhook y `SMS Log`. | `host_impl/sms.rs`, `doctypes` |
 | E7/E18 | Equivalencias declaradas: `ferris new/build/app/site install-app`, WIT/Rhai/migraciones; no `hooks.py`/`virtualenv`. | Docs y CLI |
 
 ### F. APIs públicas y documentación
@@ -95,7 +95,7 @@ La matriz pública actualizada está en
 | Fila | Cambio | Evidencia |
 |---|---|---|
 | F1/F2 | REST completo (incluye `PATCH`, `run_doc_method`, bulk/import/export) y 14/14 `data`. | `ferris-api/src/router/routes.rs`, `ferris.wit` |
-| F3 | `platform.cache-*`, SMS en `io.notify`, virtuales por `handle-request`, `descriptor` completo. | `ferris.wit`, host |
+| F3 | `cache.*`, SMS en `events.notify`, virtuales por `handle-request`, `descriptor` completo. | `ferris.wit`, host |
 | F4 | Todas las verticales implementan `Module`; email monta sus rutas; registry único. | `router/modules.rs`, `ferris-email/src/module.rs` |
 | F5 | FerrisDocs corregida; 0 enlaces rotos y sin afirmaciones falsas de la auditoría. | `docs/audits/frappe-basics/F-docs.md`, build del sitio |
 

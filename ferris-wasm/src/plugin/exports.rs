@@ -9,7 +9,7 @@ use super::instance::Plugin;
 use crate::error::{PluginErrorKind, Result as FResult, WasmError};
 use crate::host::{Capability, GrantSet, RequestContext};
 use crate::host_impl::{RealHostApi, RealHostState};
-use crate::{HttpRequest, Response, StreamEvent};
+use crate::{Request, Response, StreamEvent};
 
 /// The route id the host hands to `handle-request` for the app-wide
 /// `/plugins/{app}` surface.
@@ -35,7 +35,7 @@ impl Plugin {
     ///
     /// A successful description also installs the app's **capability grant**:
     /// the declaration is intersected with the operator profile and becomes
-    /// what `platform::grants` reports and what every import checks. Doing it
+    /// what `platform.grants` reports and what every import checks. Doing it
     /// here means a reload re-computes the grant from the component that is
     /// actually running, rather than from a stale file on disk.
     ///
@@ -56,7 +56,7 @@ impl Plugin {
         Ok(described)
     }
 
-    /// Drain the `DocType` documents the guest declared through `schema::declare-doctype`
+    /// Drain the `DocType` documents the guest declared through `schema.declare-doctype`
     /// during the last `describe()`.
     ///
     /// Consuming the list is the point: a reload re-runs `describe()`, and a
@@ -84,16 +84,15 @@ impl Plugin {
         &self,
         described: &crate::ferris::framework::descriptor::Descriptor,
     ) -> FResult<()> {
-        let subscriptions = described.subscriptions.as_ref().map(|channels| {
-            channels
-                .iter()
-                .map(|channel| channel.channel.clone())
-                .collect()
-        });
+        let channels: std::collections::BTreeSet<String> = described
+            .subscriptions()
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        let subscriptions = (!channels.is_empty()).then_some(channels);
         let secret_keys = described
-            .config
-            .iter()
-            .flatten()
+            .config()
+            .into_iter()
             .filter(|item| item.value_type == "secret")
             .map(|item| item.key.clone())
             .collect();
@@ -118,7 +117,7 @@ impl Plugin {
         drop(store);
 
         if !grants.contains(Capability::Overrides)
-            && described.methods.iter().any(|method| method.overrides)
+            && described.methods().iter().any(|method| method.overrides)
         {
             return Err(WasmError::Instantiate {
                 name: self.name.clone(),
@@ -144,7 +143,7 @@ impl Plugin {
                 "the uninstall lifecycle hook",
             ),
         ] {
-            if described.routes.iter().any(|route| route.id == reserved) {
+            if described.routes().iter().any(|route| route.id == reserved) {
                 return Err(WasmError::Instantiate {
                     name: self.name.clone(),
                     source: wasmtime::Error::msg(format!(
@@ -165,7 +164,7 @@ impl Plugin {
     /// # Errors
     ///
     /// Returns an error when the guest rejects the request or traps.
-    pub fn handle_request(&self, req: &HttpRequest) -> FResult<Response> {
+    pub fn handle_request(&self, req: &Request) -> FResult<Response> {
         self.handle_request_for_route(PLUGIN_ROUTE_ID, req, None)
     }
 
@@ -175,7 +174,7 @@ impl Plugin {
     /// # Errors
     ///
     /// Returns an error when the guest rejects the request or traps.
-    pub fn handle_request_as(&self, req: &HttpRequest, user: Option<User>) -> FResult<Response> {
+    pub fn handle_request_as(&self, req: &Request, user: Option<User>) -> FResult<Response> {
         self.handle_request_for_route(PLUGIN_ROUTE_ID, req, user)
     }
 
@@ -201,7 +200,7 @@ impl Plugin {
     pub fn handle_request_for_route(
         &self,
         route_id: &str,
-        req: &HttpRequest,
+        req: &Request,
         user: Option<User>,
     ) -> FResult<Response> {
         self.handle_request_with_wait(route_id, req, user, None)
@@ -218,7 +217,7 @@ impl Plugin {
     pub(super) fn handle_request_with_wait(
         &self,
         route_id: &str,
-        req: &HttpRequest,
+        req: &Request,
         user: Option<User>,
         wait: Option<std::time::Duration>,
     ) -> FResult<Response> {
@@ -240,7 +239,7 @@ impl Plugin {
                 .data()
                 .api()
                 .set_certificate_service(certificate_service);
-            // The request's own facts feed `platform::context`: the correlation
+            // The request's own facts feed `platform.context`: the correlation
             // id it carried, and the locale/timezone it asked for. The host
             // configured the site; a header cannot choose it.
             store
@@ -279,7 +278,7 @@ impl Plugin {
     pub fn handle_method(
         &self,
         method: &str,
-        req: &HttpRequest,
+        req: &Request,
         user: Option<User>,
     ) -> FResult<Response> {
         self.handle_request_for_route(&format!("method:{method}"), req, user)
@@ -374,7 +373,7 @@ impl Plugin {
     /// Returns an error when the guest's `handle-job` export fails or traps.
     pub fn on_job(&self, job_type: &str, payload: &str, user: Option<User>) -> FResult<String> {
         self.invoke(|store, instance| {
-            // A job is not an HTTP request: `platform::context.request-id` is
+            // A job is not an HTTP request: `platform.context.request-id` is
             // `none`, never a stale id from a previous request on this instance.
             store.data().api().set_request_context(None);
             store.data().api().set_current_user(user);

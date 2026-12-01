@@ -2,7 +2,7 @@
 //!
 //! Every mirror here is serialization-only: the plugin boundary is the typed
 //! WIT record, and this module is what `/plugins/{name}` prints. It projects
-//! the network surface (`capabilities`, `routes`, `auth-mode`, the HTTP/TLS
+//! the network surface (`capabilities`, `routes`, `auth_mode`, the HTTP/TLS
 //! defaults). It is projected here with **every piece of inline TLS material
 //! redacted**, because the WIT contract promises a key cannot leak through a
 //! descriptor read.
@@ -16,13 +16,14 @@ use ferris_core::workspaces::{WorkspaceFolderSpec, WorkspaceSpec};
 use super::doctype::ConfigDoctype;
 use super::method::MethodSpec;
 use super::registries::{
-    dashboard_spec, ui_extension_spec, website_spec, widget_def_spec, workspace_spec,
+    dashboard_spec, form_view_spec, website_spec, widget_def_spec, workspace_spec,
 };
-use crate::ferris::framework::descriptor::{
-    ConfigItem, Descriptor, Route, RouteKind, TlsClient, TlsServer,
-};
+use crate::ferris::framework::descriptor::Descriptor;
+use crate::ferris::framework::descriptor_network::{Route, RouteKind};
+use crate::ferris::framework::descriptor_ui::ConfigItem;
 use crate::ferris::framework::types::{
-    ClientAuth, HttpPolicy, RedirectPolicy, RouteAuth, TlsMaterial, TlsVersion,
+    ClientAuth, HttpPolicy, RedirectPolicy, RouteAuth, TlsClient, TlsMaterial, TlsServer,
+    TlsVersion,
 };
 
 /// Extension slot: a pubsub channel the app participates in.
@@ -31,7 +32,7 @@ pub struct SubscriptionJson {
     pub channel: String,
 }
 
-/// One declared config key (mirror of `descriptor::config-item`).
+/// One declared config key (mirror of `descriptor-ui::config-item`).
 ///
 /// This is the *schema only* — the projected JSON never carries stored values,
 /// so a `secret` key's value cannot leak through a descriptor read.
@@ -58,8 +59,8 @@ impl From<&ConfigItem> for ConfigJson {
     }
 }
 
-/// One mounted route (mirror of `descriptor::route`). The listener and the TLS
-/// material are summarized as booleans/ids: the endpoint advertises the
+/// One mounted route (mirror of `descriptor-network::route`). The listener and
+/// the TLS material are summarized as booleans/ids: the endpoint advertises the
 /// surface, not the secrets behind it.
 #[derive(Debug, Clone, Serialize)]
 pub struct RouteJson {
@@ -113,9 +114,9 @@ pub struct TlsServerJson {
 /// The dev endpoint's view of the descriptor: a host-built, stable projection
 /// of the typed contract.
 ///
-/// Only the extension slots that are `Some` are emitted, so a guest that uses
-/// none of them keeps the pre-13 JSON surface (`doctypes`, `themes`,
-/// `folders`, `workspaces`, `methods`).
+/// Only the sections the app actually declared appear, so a guest that uses
+/// none of them keeps a small JSON surface (`capabilities`, the network
+/// defaults and empty Desk sections).
 #[derive(Debug, Clone, Serialize)]
 pub struct DescriptorJson {
     /// What the app asked the operator for (`describe().capabilities`).
@@ -136,7 +137,7 @@ pub struct DescriptorJson {
     pub workspaces: Vec<WorkspaceSpec>,
     pub methods: Vec<MethodSpec>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub ui_extensions: Option<Vec<UiExtensionSpec>>,
+    pub form_views: Option<Vec<UiExtensionSpec>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dashboards: Option<Vec<DashboardSpec>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -149,23 +150,21 @@ pub struct DescriptorJson {
     pub subscriptions: Option<Vec<SubscriptionJson>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub config: Option<Vec<ConfigJson>>,
-    /// Locales the app declares (`descriptor.locales`); the catalogues travel
-    /// in the package under `locales/<tag>.toml`.
+    /// Locales the app declares; the catalogues travel in the package under
+    /// `locales/<tag>.toml`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub locales: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub plugin_version: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub requires: Option<Vec<String>>,
-    /// Apps this app needs at boot (`descriptor.requires-apps`). The boot
-    /// loader orders by these and fails when one is absent, so the projection
-    /// exposes them for diagnosis.
+    pub version: Option<String>,
+    /// Apps this app needs at boot. The boot loader orders by these and fails
+    /// when one is absent, so the projection exposes them for diagnosis.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub requires_apps: Option<Vec<String>>,
 }
 
 impl From<&Descriptor> for DescriptorJson {
     fn from(described: &Descriptor) -> Self {
+        let website = described.website();
         Self {
             capabilities: described
                 .capabilities
@@ -176,52 +175,101 @@ impl From<&Descriptor> for DescriptorJson {
                         .to_string()
                 })
                 .collect(),
-            routes: described.routes.iter().map(route_json).collect(),
-            auth_mode: route_auth_name(&described.auth_mode).to_string(),
-            http_policy: described.http_policy.as_ref().map(http_policy_json),
-            tls_client: described.tls_client.as_ref().map(tls_client_json),
-            tls_server: described.tls_server.as_ref().map(tls_server_json),
-            doctypes: described.doctypes.iter().map(ConfigDoctype::from).collect(),
-            themes: described.themes.iter().map(ThemeSpec::from).collect(),
+            routes: described.routes().into_iter().map(route_json).collect(),
+            auth_mode: route_auth_name(&described.auth_mode()).to_string(),
+            http_policy: described.http_policy().map(http_policy_json),
+            tls_client: described.tls_client().map(tls_client_json),
+            tls_server: described.tls_server().map(tls_server_json),
+            doctypes: described
+                .doctypes()
+                .into_iter()
+                .map(ConfigDoctype::from)
+                .collect(),
+            themes: described
+                .themes()
+                .into_iter()
+                .map(ThemeSpec::from)
+                .collect(),
             folders: described
-                .folders
-                .iter()
+                .folders()
+                .into_iter()
                 .map(WorkspaceFolderSpec::from)
                 .collect(),
-            workspaces: described.workspaces.iter().map(workspace_spec).collect(),
-            methods: described.methods.iter().map(MethodSpec::from).collect(),
-            ui_extensions: described
-                .ui_extensions
-                .as_ref()
-                .map(|extensions| extensions.iter().map(ui_extension_spec).collect()),
-            dashboards: described
-                .dashboards
-                .as_ref()
-                .map(|dashboards| dashboards.iter().map(dashboard_spec).collect()),
-            widgets: described
-                .widgets
-                .as_ref()
-                .map(|widgets| widgets.iter().map(widget_def_spec).collect()),
-            website: described.website.as_deref().map(website_spec),
-            assets: described.assets.clone(),
-            subscriptions: described.subscriptions.as_ref().map(|subscriptions| {
-                subscriptions
-                    .iter()
-                    .map(|s| SubscriptionJson {
-                        channel: s.channel.clone(),
+            workspaces: described
+                .workspaces()
+                .into_iter()
+                .map(workspace_spec)
+                .collect(),
+            methods: described
+                .methods()
+                .into_iter()
+                .map(MethodSpec::from)
+                .collect(),
+            form_views: some_or_none(
+                described
+                    .form_views()
+                    .into_iter()
+                    .map(form_view_spec)
+                    .collect(),
+            ),
+            dashboards: some_or_none(
+                described
+                    .dashboards()
+                    .into_iter()
+                    .map(dashboard_spec)
+                    .collect(),
+            ),
+            widgets: some_or_none(
+                described
+                    .widgets()
+                    .into_iter()
+                    .map(widget_def_spec)
+                    .collect(),
+            ),
+            website: if website.is_empty() {
+                None
+            } else {
+                Some(website_spec(&website))
+            },
+            assets: some_or_none(described.assets().into_iter().map(str::to_string).collect()),
+            subscriptions: some_or_none(
+                described
+                    .subscriptions()
+                    .into_iter()
+                    .map(|channel| SubscriptionJson {
+                        channel: channel.to_string(),
                     })
-                    .collect()
-            }),
-            config: described
-                .config
-                .as_ref()
-                .map(|items| items.iter().map(ConfigJson::from).collect()),
-            locales: described.locales.clone(),
-            plugin_version: described.plugin_version.clone(),
-            requires: described.requires.clone(),
-            requires_apps: described.requires_apps.clone(),
+                    .collect(),
+            ),
+            config: some_or_none(
+                described
+                    .config()
+                    .into_iter()
+                    .map(ConfigJson::from)
+                    .collect(),
+            ),
+            locales: some_or_none(
+                described
+                    .locales()
+                    .into_iter()
+                    .map(str::to_string)
+                    .collect(),
+            ),
+            version: described.version.clone(),
+            requires_apps: some_or_none(
+                described
+                    .requires_apps()
+                    .into_iter()
+                    .map(str::to_string)
+                    .collect(),
+            ),
         }
     }
+}
+
+/// An empty declaration list projects as an absent section.
+fn some_or_none<T>(items: Vec<T>) -> Option<Vec<T>> {
+    if items.is_empty() { None } else { Some(items) }
 }
 
 // -- route projections ------------------------------------------------------

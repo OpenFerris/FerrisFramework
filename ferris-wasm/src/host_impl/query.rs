@@ -33,7 +33,7 @@ pub(super) fn ensure_scan_within_cap(rows: usize, cap: u32) -> Result<()> {
     Ok(())
 }
 
-/// Page size for a `list-docs` query that omits `limit`.
+/// Page size for a `data.list` query that omits `limit`.
 const DEFAULT_LIMIT: u32 = 1000;
 
 /// Validation failure on the plugin boundary, with the same taxonomy the
@@ -107,7 +107,7 @@ impl ListDocsQuery {
     ///
     /// `ne`/`between` have no structural token: a typed query that uses either
     /// keeps the host query-engine path, and combining it with the advanced
-    /// fields is a typed validation failure that points at `list-docs-json`.
+    /// fields is a typed validation failure that points at `data.list-json`.
     pub(super) fn structural_filter_rows(&self) -> Result<Vec<(String, String, String, bool)>> {
         if self.or_groups.is_empty() {
             return self
@@ -152,13 +152,13 @@ impl ListDocsQuery {
             "lte" => "lte",
             "ne" | "between" => {
                 return Err(invalid(format!(
-                    "typed `{}` cannot be combined with `search`/`or-groups`; use list-docs-json",
+                    "typed `{}` cannot be combined with `search`/`or-groups`; use data.list-json",
                     filter.op
                 )));
             }
             other => {
                 return Err(invalid(format!(
-                    "unsupported list-docs operator `{other}` (use eq, ne, like, in, gt, gte, lt, lte, between)"
+                    "unsupported data.list operator `{other}` (use eq, ne, like, in, gt, gte, lt, lte, between)"
                 )));
             }
         };
@@ -217,7 +217,7 @@ impl RealHostApi {
                 "ne" | "between" => serial.push(filter.clone()),
                 other => {
                     anyhow::bail!(
-                        "unsupported list-docs operator `{other}` (use eq, ne, like, in, gt, gte, lt, lte, between)"
+                        "unsupported data.list operator `{other}` (use eq, ne, like, in, gt, gte, lt, lte, between)"
                     )
                 }
             }

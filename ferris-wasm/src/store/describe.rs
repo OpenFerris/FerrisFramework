@@ -72,7 +72,11 @@ impl PluginStore {
     /// call fails.
     pub fn methods(&self) -> Result<Vec<MethodSpec>> {
         let described = self.describe()?;
-        Ok(described.methods.iter().map(MethodSpec::from).collect())
+        Ok(described
+            .methods()
+            .into_iter()
+            .map(MethodSpec::from)
+            .collect())
     }
 
     /// The network surface the loaded app declared: routes, capabilities, the
@@ -116,6 +120,10 @@ impl PluginStore {
     /// `describe()` call fails.
     pub fn methods_for(&self, name: &str) -> Result<Vec<MethodSpec>> {
         let described = self.describe_of(name)?;
-        Ok(described.methods.iter().map(MethodSpec::from).collect())
+        Ok(described
+            .methods()
+            .into_iter()
+            .map(MethodSpec::from)
+            .collect())
     }
 }

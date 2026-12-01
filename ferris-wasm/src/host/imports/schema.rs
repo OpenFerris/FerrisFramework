@@ -82,7 +82,7 @@ mod tests {
             matches!(&error, WitError::ValidationFailed(message) if message.contains("Sparkle")),
             "unexpected error: {error:?}"
         );
-        assert!(state.take_declared_doctypes().is_empty());
+        assert_eq!(state.take_declared_doctypes(), Vec::<String>::new());
     }
 
     #[test]

@@ -36,7 +36,7 @@ pub struct RealHostApi {
     /// two chunks, keyed by `stream-id` and dropped when the stream closes.
     pub(super) stream_buffers: Mutex<HashMap<String, Vec<u8>>>,
     pub(super) current_user: Mutex<Option<User>>,
-    /// The deployment defaults `platform::context` reports: site, locale and
+    /// The deployment defaults `platform.context` reports: site, locale and
     /// timezone. `request-id` in this value is always `None`; the per-operation
     /// id lives in [`Self::request_context`].
     pub(super) context: Mutex<ExecutionContext>,
@@ -95,7 +95,7 @@ impl RealHostApi {
         }
     }
 
-    /// Replace the deployment defaults `platform::context` reports.
+    /// Replace the deployment defaults `platform.context` reports.
     ///
     /// A host that knows its site at boot (a multi-site runner, a test) uses
     /// this instead of the environment fallback; `request_id` is ignored here

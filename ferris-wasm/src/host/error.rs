@@ -16,7 +16,7 @@ pub enum HostError {
     RateLimited(u32),
     /// A host service this runtime does not implement yet.
     Unimplemented(String),
-    /// A request the host understands but cannot honour: a mixed `apply-ops`
+    /// A request the host understands but cannot honour: a mixed `data.apply`
     /// batch with creates, a TLS listener without `tls-server`, …
     Unsupported(String),
     Internal(String),

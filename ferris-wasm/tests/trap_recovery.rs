@@ -27,7 +27,7 @@ use std::sync::Arc;
 
 use ferris_core::{DatabaseConfig, DatabaseType, SslMode};
 use ferris_db::create_pool;
-use ferris_wasm::{HttpRequest, PluginStore, RuntimeConfig, SharedRuntime};
+use ferris_wasm::{PluginStore, Request, RuntimeConfig, SharedRuntime};
 
 /// One dev server's plugin store. Epoch interrupts stay off: nothing ticks the
 /// epoch in a test, so the load/call deadlines never fire and the trap comes
@@ -65,8 +65,8 @@ fn fixture(rel: &str) -> PathBuf {
 }
 
 /// The typed request the 2.0 contract hands the guest: a plain GET.
-fn get(path: &str) -> HttpRequest {
-    HttpRequest {
+fn get(path: &str) -> Request {
+    Request {
         method: "GET".to_string(),
         path: path.to_string(),
         query: String::new(),

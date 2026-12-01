@@ -32,7 +32,7 @@ use serde_json::json;
 
 use super::instance::Plugin;
 use crate::error::{PluginErrorKind, Result as FResult, WasmError};
-use crate::{HttpRequest, Response};
+use crate::{Request, Response};
 
 /// The reserved `route-id` the host uses to compute a Virtual `DocField`.
 ///
@@ -86,7 +86,7 @@ impl Plugin {
             field: field.to_string(),
             message: error.to_string(),
         })?;
-        let request = HttpRequest {
+        let request = Request {
             method: "POST".to_string(),
             path: "/virtual-field".to_string(),
             query: String::new(),

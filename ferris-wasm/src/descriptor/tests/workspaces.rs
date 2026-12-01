@@ -3,7 +3,7 @@
 use ferris_core::workspaces::WorkspaceItemKind;
 
 use crate::descriptor::registries::workspace_spec;
-use crate::ferris::framework::descriptor::{Workspace, WorkspaceItem};
+use crate::ferris::framework::descriptor_ui::{Workspace, WorkspaceItem};
 
 /// The flattened `id`/`parent` rows rebuild into the nested tree
 /// `ferris-core` renders: a group keeps its children, links keep type.

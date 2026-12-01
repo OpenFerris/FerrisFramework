@@ -60,7 +60,7 @@ async fn notify_in_app_persists_as_a_notification_doc() {
     );
 }
 
-/// `list-docs-json` is the advanced list: OR groups, full-text search and the
+/// `data.list-json` is the advanced list: OR groups, full-text search and the
 /// same pagination envelope `POST /api/resource/{doctype}/list` serves.
 ///
 /// The assertion on `total` (not just the page length) is the point: the JSON
@@ -751,7 +751,7 @@ async fn silent_create_and_update_mark_the_engine_context() {
     assert!(stored.data.contains("quiet-2"), "{}", stored.data);
 }
 
-/// B7: a `data.apply-ops` delete is no longer silent. The engine runs both
+/// B7: a `data.data.apply` delete is no longer silent. The engine runs both
 /// post-delete points after the batch commits; the host path reaches them with
 /// the op's own context.
 #[tokio::test]

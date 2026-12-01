@@ -6,7 +6,7 @@
 //! forwards into [`HostApi`], the only extension point a host implements (see
 //! [`NullHost`] for the rejecting default).
 //!
-//! [`HostFeatures`] is the host's side of `platform::features()`: the set of
+//! [`HostFeatures`] is the host's side of `platform.features()`: the set of
 //! verticals the running binary was compiled with, installed once at boot.
 
 mod api;

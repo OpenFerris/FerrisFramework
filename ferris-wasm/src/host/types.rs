@@ -44,7 +44,7 @@ pub struct StreamInfo {
     /// its cached identity (H4 / plan Fase 4).
     pub registration_id: String,
     /// The app-owned listener that accepted this connection, when there is one
-    /// (`io.stream-info.listener`).
+    /// (`streams.stream-info.listener`).
     pub listener: Option<String>,
     /// The datagram protocol the host attributed to the socket (`udp`, `raw`
     /// or `icmp`); `None` for a byte stream.
@@ -317,7 +317,7 @@ pub struct ScheduleInfo {
 }
 
 /// The observable state of one enqueued job — the host side of the WIT
-/// `platform/job-state` record.
+/// `jobs/job-state` record.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JobState {
     pub id: String,
@@ -328,7 +328,7 @@ pub struct JobState {
 }
 
 /// One operator filter bound to a document field's string value — the host
-/// side of the WIT `docstore/filter` record, so [`HostApi`] stays free of the
+/// side of the WIT `data.filter` record, so [`HostApi`] stays free of the
 /// generated WIT types.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocFilter {
@@ -341,7 +341,7 @@ pub struct DocFilter {
     pub value: String,
 }
 
-/// Rich list parameters — the host side of the WIT `docstore/query` record.
+/// Rich list parameters — the host side of the WIT `data.query` record.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ListDocsQuery {
     /// Filters, joined with AND. "eq"/"like"/"in"/"gt"/"gte"/"lt"/"lte" are
@@ -367,7 +367,7 @@ pub struct ListDocsQuery {
 }
 
 /// One aggregation to compute — the host side of the WIT
-/// `docstore/aggregate-spec` record.
+/// `data.aggregate-spec` record.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocAggregateSpec {
     /// `"count"` | `"sum"` | `"avg"` | `"min"` | `"max"`.
@@ -379,7 +379,7 @@ pub struct DocAggregateSpec {
 }
 
 /// One group of an aggregation — the host side of the WIT
-/// `docstore/aggregate-row` record.
+/// `data.aggregate-row` record.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocAggregateRow {
     /// The `group-by` key values, in order.
@@ -388,7 +388,7 @@ pub struct DocAggregateRow {
     pub values: Vec<(String, String)>,
 }
 
-/// One write of a `data::apply-ops` batch — the host side of the WIT
+/// One write of a `data.apply` batch — the host side of the WIT
 /// `data.write` record.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocOp {
@@ -421,7 +421,7 @@ pub enum WriteDisposition {
     Silent,
 }
 
-/// What a signed certificate is for — mirror of `platform.cert-usage`.
+/// What a signed certificate is for — mirror of `pki.cert-usage`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CertUsage {
     /// A client certificate: usable for mTLS against the host.
@@ -441,7 +441,7 @@ impl CertUsage {
     }
 }
 
-/// An outbound HTTP call — the host side of the WIT `io.request` record.
+/// An outbound HTTP call — the host side of the WIT `http.request` record.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct OutboundHttpRequest {
     pub method: String,
@@ -557,7 +557,7 @@ pub enum TlsProtocol {
     Tls13,
 }
 
-/// An outbound HTTP response — the host side of the WIT `io.response`
+/// An outbound HTTP response — the host side of the WIT `http.response`
 /// record.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OutboundHttpResponse {
@@ -571,7 +571,7 @@ pub struct OutboundHttpResponse {
 /// Named `ListenerTransport` rather than `StreamTransport` because the WIT
 /// `types.stream-transport` is re-exported under that name at the crate root;
 /// the two must not shadow each other. The three datagram variants travel here
-/// too: `io::connect-stream`/`io::listen-stream` refuse them (the datagram
+/// too: `streams.connect`/`streams.listen` refuse them (the datagram
 /// entry points are `udp-*`/`raw-open`), but the wire enum is shared and a
 /// silent coercion would be worse than the refusal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -619,7 +619,7 @@ impl std::fmt::Display for ListenerTransport {
 /// config store and its `secrets` grant, which the socket owner (the server's
 /// stream transport) has and this record — a snapshot of `describe()` — does
 /// not. Keeping it unresolved here is what lets the same value feed both a
-/// declared stream route and an imperative `io::listen-stream`.
+/// declared stream route and an imperative `streams.listen`.
 #[derive(Debug, Clone)]
 pub struct StreamListenerSpec {
     /// `websocket` | `tcp` | `tls` (datagram transports are refused).
@@ -642,7 +642,7 @@ pub struct StreamListenerSpec {
 }
 
 /// An outbound stream the guest asked for: the host side of
-/// `io.connect-spec`.
+/// `streams.connect-spec`.
 ///
 /// Like [`StreamListenerSpec`], the TLS policy travels as declared: the
 /// transport resolves `secret` material against the app's config.
@@ -684,7 +684,7 @@ pub struct OutboundPolicy {
 
 // -- datagram sockets -------------------------------------------------------
 
-/// One connected UDP socket the host holds: the host side of `io.udp-spec`.
+/// One connected UDP socket the host holds: the host side of `datagrams.udp-spec`.
 ///
 /// The guest never sees the descriptor: it names the peer and the bind policy,
 /// and every inbound datagram reaches `handle-datagram` for the returned
@@ -707,7 +707,7 @@ pub struct UdpSpec {
 }
 
 /// A UDP listener the host binds and the app owns: the host side of
-/// `io.udp-listener`.
+/// `datagrams.udp-listener`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UdpListenerSpec {
     /// Local bind address; `None` = the host's bind policy (loopback first).
@@ -741,7 +741,7 @@ impl std::fmt::Display for RawTransport {
     }
 }
 
-/// A raw/ICMP socket the host opens: the host side of `io.raw-spec`.
+/// A raw/ICMP socket the host opens: the host side of `datagrams.raw-spec`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RawSpec {
     /// `raw` or `icmp`.
@@ -757,7 +757,7 @@ pub struct RawSpec {
 
 // -- authoritative DNS ------------------------------------------------------
 
-/// The record types an authoritative zone may carry (`io.dns-record-type`).
+/// The record types an authoritative zone may carry (`dns.record-type`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DnsRecordType {
     A,
@@ -789,7 +789,7 @@ impl DnsRecordType {
     }
 }
 
-/// One resource record: the host side of `io.dns-record`.
+/// One resource record: the host side of `dns.record`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DnsRecord {
     /// Relative to the zone's `origin` (`""` and `"@"` are the apex).
@@ -804,7 +804,7 @@ pub struct DnsRecord {
     pub priority: Option<u16>,
 }
 
-/// The typed SOA of a zone: the host side of `io.dns-soa`.
+/// The typed SOA of a zone: the host side of `dns.soa`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DnsSoa {
     pub primary_ns: String,
@@ -818,7 +818,7 @@ pub struct DnsSoa {
 }
 
 /// One authoritative zone and where the host binds it: the host side of
-/// `io.dns-zone`.
+/// `dns.zone`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DnsZone {
     /// The zone apex, e.g. `example.test.`.

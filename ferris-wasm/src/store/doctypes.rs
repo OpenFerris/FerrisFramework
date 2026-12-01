@@ -18,7 +18,7 @@ use crate::ferris::framework::descriptor::Descriptor;
 
 /// Validate one declared `DocType` and append it to the registration batch.
 ///
-/// Shared by the descriptor subset and `schema::declare-doctype`, so an app
+/// Shared by the descriptor subset and `schema.declare-doctype`, so an app
 /// cannot bypass the canonical fieldtype or ownership checks by choosing the
 /// other surface.
 fn prepare_meta(
@@ -106,12 +106,12 @@ impl PluginStore {
         // were refused, a reload would have left those changes applied without
         // the schema they belong to. Building and checking the metadata first
         // also lets the strict fieldtype allowlist fail with the exact field.
-        let mut prepared = Vec::with_capacity(described.doctypes.len());
-        for dt in &described.doctypes {
+        let mut prepared = Vec::with_capacity(described.doctypes().len());
+        for dt in described.doctypes() {
             let meta = descriptor::doctype_meta(dt, &module);
             prepare_meta(&module, meta, &mut prepared)?;
         }
-        // The escape hatch: `schema::declare-doctype` staged the full metadata
+        // The escape hatch: `schema.declare-doctype` staged the full metadata
         // during `describe()`. Validate and register it through the same path as
         // a descriptor declaration, so the two cannot disagree about ownership,
         // reserved names or fieldtypes.
@@ -123,8 +123,8 @@ impl PluginStore {
 
         let theme_registration = ferris_core::themes::register_themes(
             described
-                .themes
-                .iter()
+                .themes()
+                .into_iter()
                 .map(ferris_core::themes::ThemeSpec::from)
                 .collect(),
         );
@@ -135,13 +135,13 @@ impl PluginStore {
         let workspace_registration = ferris_core::workspaces::register_app_workspaces(
             &module,
             described
-                .folders
-                .iter()
+                .folders()
+                .into_iter()
                 .map(ferris_core::workspaces::WorkspaceFolderSpec::from)
                 .collect(),
             described
-                .workspaces
-                .iter()
+                .workspaces()
+                .into_iter()
                 .map(descriptor::workspace_spec)
                 .collect(),
         );
@@ -149,31 +149,35 @@ impl PluginStore {
             warn!("workspaces ({module}): {warning}");
         }
 
-        let (mounted_extensions, dropped_extensions) = descriptor::mounted_ui_extensions(
-            described.ui_extensions.as_deref().unwrap_or_default(),
-        );
-        for warning in dropped_extensions {
-            warn!("ui extensions ({module}): {warning}");
-        }
+        let mounted_extensions = described
+            .form_views()
+            .into_iter()
+            .map(descriptor::form_view_spec)
+            .collect();
 
         let ui_registration = ferris_core::ui_extensions::register_app_ui(
             &module,
             ferris_core::ui_extensions::AppUiSpec {
                 extensions: mounted_extensions,
                 dashboards: described
-                    .dashboards
-                    .iter()
-                    .flatten()
+                    .dashboards()
+                    .into_iter()
                     .map(descriptor::dashboard_spec)
                     .collect(),
                 widgets: described
-                    .widgets
-                    .iter()
-                    .flatten()
+                    .widgets()
+                    .into_iter()
                     .map(descriptor::widget_def_spec)
                     .collect(),
-                website: described.website.as_deref().map(descriptor::website_spec),
-                assets: described.assets.clone().unwrap_or_default(),
+                website: {
+                    let website = described.website();
+                    if website.is_empty() {
+                        None
+                    } else {
+                        Some(descriptor::website_spec(&website))
+                    }
+                },
+                assets: described.assets().into_iter().map(str::to_string).collect(),
             },
         );
         for warning in &ui_registration.warnings {

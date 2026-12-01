@@ -106,9 +106,9 @@ pub(super) fn render_app_catalogue(name: &str) -> String {
     format!(
         r#"# Translation catalogue for {name}.
 #
-# Add a file per tag (for example `locales/es.toml`) and list the same tag in
-# `describe().locales`; the installer rejects a declaration and a directory
-# that disagree.
+# Add a file per tag (for example `locales/es.toml`) and the matching
+# `Declaration::Locale` in `describe()`; the installer rejects a declaration
+# and a directory that disagree.
 "doctype.Task.label" = "Task"
 "doctype.Task.description" = "A task published by {name}."
 "field.Task.subject.label" = "Subject"

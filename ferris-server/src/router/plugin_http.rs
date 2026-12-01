@@ -14,7 +14,8 @@ use ferris_auth::User;
 use ferris_auth::middleware::OptionalUser;
 use ferris_core::ClientIdentity;
 use ferris_wasm::{
-    HttpRequest, PluginStore, Response as PluginResponse, WasmError, sanitize_response_headers,
+    PluginStore, Request as PluginRequest, Response as PluginResponse, WasmError,
+    sanitize_response_headers,
 };
 use serde::Deserialize;
 use tracing::warn;
@@ -374,7 +375,7 @@ pub(super) fn plugin_response(resp: PluginResponse) -> axum::response::Response 
     }
 }
 
-/// Project an axum request into the typed `HttpRequest` the guest sees:
+/// Project an axum request into the typed `Request` the guest sees:
 /// method and path verbatim, the query string **without** the leading `?`
 /// (absent → empty), header values as lossy UTF-8 (a `string` field cannot
 /// carry raw header bytes), the body as **raw bytes** — no UTF-8
@@ -384,7 +385,7 @@ pub(super) async fn to_wit_request(
     path: String,
     req: Request<Body>,
     client_identity: Option<ClientIdentity>,
-) -> Result<HttpRequest, StatusCode> {
+) -> Result<PluginRequest, StatusCode> {
     to_wit_request_with_limit(path, req, client_identity, PLUGIN_BODY_LIMIT_BYTES).await
 }
 
@@ -399,7 +400,7 @@ pub(super) async fn to_wit_request_with_limit(
     req: Request<Body>,
     client_identity: Option<ClientIdentity>,
     limit: usize,
-) -> Result<HttpRequest, StatusCode> {
+) -> Result<PluginRequest, StatusCode> {
     let method = req.method().as_str().to_owned();
     let query = req.uri().query().unwrap_or_default().to_owned();
     let headers = req
@@ -415,7 +416,7 @@ pub(super) async fn to_wit_request_with_limit(
     let body = to_bytes(req.into_body(), limit)
         .await
         .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
-    Ok(HttpRequest {
+    Ok(PluginRequest {
         method,
         path,
         query,

@@ -196,7 +196,7 @@ impl RealHostApi {
         self.create_impl(doctype, data, false).await
     }
 
-    /// `docstore::write-doc` with `write-disposition.silent`: persist the row
+    /// `data.write` with `write-disposition.silent`: persist the row
     /// and stamp it normally, but never re-enter the guest's `doctype-event`
     /// handler. The create case used to ignore the disposition, so an app that
     /// created its own row in `silent` mode looped on the event.
@@ -351,7 +351,7 @@ impl RealHostApi {
         self.update_impl(doctype, name, data, false).await
     }
 
-    /// `docstore::write-doc` with `write-disposition.silent` for an update: the
+    /// `data.write` with `write-disposition.silent` for an update: the
     /// engine persists and stamps the row, but the plugin forwarder stays
     /// silent so the guest cannot re-enter on its own write.
     pub(super) async fn docstore_update_no_events(
@@ -407,7 +407,7 @@ impl RealHostApi {
         self.bulk_create_impl(doctype, records, false).await
     }
 
-    /// Create-only `apply-ops` batch that asked for `write-disposition.silent`:
+    /// Create-only `data.apply` batch that asked for `write-disposition.silent`:
     /// one transaction, one suppressed context for the whole batch.
     pub(super) async fn docstore_bulk_create_no_events(
         &self,

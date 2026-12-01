@@ -30,7 +30,7 @@ fn text(body: String) -> Response {
 /// `locale|timezone|request-id|credential-seen` for the current call, read
 /// from `platform.context`. The last field proves the host never forwards
 /// cookies or `authorization` on the `/api/method` path.
-fn context_answer(req: &HttpRequest) -> String {
+fn context_answer(req: &Request) -> String {
     match ferris::framework::platform::context() {
         Ok(context) => {
             let credential = req.headers.iter().any(|(name, _)| {
@@ -64,8 +64,9 @@ fn json_string(value: &str) -> String {
 
 struct Probe;
 
-/// The typed descriptor: capabilities, one catch-all route, and no doctypes,
-/// UI or API methods. Every list is `[]` and every optional section is `None`.
+/// The typed descriptor: capabilities, an explicit public `auth-mode`, one
+/// catch-all route and the one API method, with no doctypes, themes,
+/// workspaces or other UI declarations (an absent kind is an empty section).
 ///
 /// `routes` is what makes `handle-request` reachable at all ("empty:
 /// `handle-request` is never called"), so the probe claims the whole namespace
@@ -75,7 +76,6 @@ struct Probe;
 impl Guest for Probe {
     fn describe() -> Result<ferris::framework::descriptor::Descriptor, Error> {
         Ok(ferris::framework::descriptor::Descriptor {
-            locales: None,
             capabilities: vec![
                 ferris::framework::types::Capability::Routes,
                 ferris::framework::types::Capability::DocstoreWrite,
@@ -95,43 +95,38 @@ impl Guest for Probe {
                 // grant (WASM-006).
                 ferris::framework::types::Capability::HttpUnrestricted,
             ],
-            routes: vec![ferris::framework::descriptor::Route {
-                id: "probe".to_string(),
-                method: "*".to_string(),
-                path: "/".to_string(),
-                kind: ferris::framework::descriptor::RouteKind::Http,
-                auth: None,
-                body_limit: None,
-                tls_server: None,
-                listener: None,
-            }],
-            auth_mode: ferris::framework::types::RouteAuth::None,
-            http_policy: None,
-            tls_client: None,
-            tls_server: None,
-            doctypes: Vec::new(),
-            themes: Vec::new(),
-            folders: Vec::new(),
-            workspaces: Vec::new(),
-            // One method, so a host test can drive `/api/method/probe.context`
-            // end to end: the guest answers with its `platform.context`.
-            methods: vec![ferris::framework::descriptor::Method {
-                name: "probe.context".to_string(),
-                params: Vec::new(),
-                returns: "string".to_string(),
-                description: "Echoes the platform context of the call".to_string(),
-                overrides: false,
-            }],
-            ui_extensions: None,
-            dashboards: None,
-            widgets: None,
-            website: None,
-            assets: None,
-            subscriptions: None,
-            config: None,
-            plugin_version: None,
-            requires: None,
-            requires_apps: None,
+            declarations: vec![
+                // Every route below declares no `auth`, so the app default is
+                // what makes the probe public (the wire default is `session`).
+                ferris::framework::descriptor::Declaration::AuthMode(
+                    ferris::framework::types::RouteAuth::None,
+                ),
+                ferris::framework::descriptor::Declaration::Route(
+                    ferris::framework::descriptor_network::Route {
+                        id: "probe".to_string(),
+                        method: "*".to_string(),
+                        path: "/".to_string(),
+                        kind: ferris::framework::descriptor_network::RouteKind::Http,
+                        auth: None,
+                        body_limit: None,
+                        tls_server: None,
+                        listener: None,
+                    },
+                ),
+                // One method, so a host test can drive
+                // `/api/method/probe.context` end to end: the guest answers
+                // with its `platform.context`.
+                ferris::framework::descriptor::Declaration::Method(
+                    ferris::framework::descriptor_ui::Method {
+                        name: "probe.context".to_string(),
+                        params: Vec::new(),
+                        returns: "string".to_string(),
+                        description: "Echoes the platform context of the call".to_string(),
+                        overrides: false,
+                    },
+                ),
+            ],
+            version: None,
         })
     }
 
@@ -140,7 +135,7 @@ impl Guest for Probe {
     /// matches the prefix, the guest owns the rest. The id is deliberately not validated: the host also dispatches an
     /// app-wide request under its own reserved id, and a fixture that rejected
     /// anything but its declared id would fail that path for no reason.
-    fn handle_request(_route_id: String, req: HttpRequest) -> Result<Response, Error> {
+    fn handle_request(_route_id: String, req: Request) -> Result<Response, Error> {
         match req.path.as_str() {
             "/time" => {
                 let unix_ms = std::time::SystemTime::now()
@@ -181,7 +176,7 @@ impl Guest for Probe {
                 })
             }
             // H7 proof: the guest performs the exact host-side write the
-            // SolmecBOX hot path does (a `write-doc` on its own doctype) and
+            // SolmecBOX hot path does (a `data.write` on its own doctype) and
             // reports the outcome, so the host test can prove a
             // certificate-authenticated, session-less request is authorised
             // under certificate service mode and denied without it.
@@ -191,14 +186,14 @@ impl Guest for Probe {
             // which is what a guest call the host cannot re-enter needs.
             "/write-eq" => {
                 let body = r#"{"name":"H7-1","probe":"ok"}"#;
-                let write = ferris::framework::data::Write {
+                let write = ferris::framework::data::WriteOp {
                     kind: ferris::framework::data::OpKind::Upsert,
                     doctype: "Equipo".to_string(),
                     name: None,
                     data: Some(body.to_string()),
                     disposition: ferris::framework::data::WriteDisposition::Silent,
                 };
-                match ferris::framework::data::write_doc(&write) {
+                match ferris::framework::data::write(&write) {
                     Ok(Some(doc)) => Ok(text(format!("ok|{}", doc.name))),
                     Ok(None) => Err(Error::Internal("upsert returned no document".to_string())),
                     Err(e) => Ok(Response {

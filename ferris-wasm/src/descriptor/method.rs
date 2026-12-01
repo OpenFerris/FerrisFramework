@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 
-use crate::ferris::framework::descriptor::Method;
+use crate::ferris::framework::descriptor_ui::Method;
 
 /// One API method an app declares in `describe()`.
 ///

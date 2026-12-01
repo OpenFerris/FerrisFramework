@@ -6,7 +6,7 @@ use tracing::warn;
 use ferris_auth::User;
 
 use super::registry::PluginStore;
-use crate::{HttpRequest, Response, StreamEvent, StreamInfo};
+use crate::{Request, Response, StreamEvent, StreamInfo};
 
 impl PluginStore {
     /// Forward an HTTP request to the loaded plugin (dev-only route), checking
@@ -19,7 +19,7 @@ impl PluginStore {
     ///
     /// Returns an error when no plugin is loaded, the requested name does not
     /// match the loaded plugin, or the guest rejects the request.
-    pub fn handle_request(&self, name: &str, req: &HttpRequest) -> Result<Response> {
+    pub fn handle_request(&self, name: &str, req: &Request) -> Result<Response> {
         self.handle_request_as(name, req, None)
     }
 
@@ -36,7 +36,7 @@ impl PluginStore {
     pub fn handle_request_as(
         &self,
         name: &str,
-        req: &HttpRequest,
+        req: &Request,
         user: Option<User>,
     ) -> Result<Response> {
         self.handle_request_for_route(name, crate::PLUGIN_ROUTE_ID, req, user)
@@ -54,7 +54,7 @@ impl PluginStore {
         &self,
         name: &str,
         route_id: &str,
-        req: &HttpRequest,
+        req: &Request,
         user: Option<User>,
     ) -> Result<Response> {
         let Some(plugin) = self.get(name) else {
@@ -76,7 +76,7 @@ impl PluginStore {
         &self,
         name: &str,
         method: &str,
-        req: &HttpRequest,
+        req: &Request,
         user: Option<User>,
     ) -> Result<Response> {
         let Some(plugin) = self.get(name) else {
@@ -289,7 +289,7 @@ impl PluginStore {
     /// [`PluginStore::loaded`]: with N apps the last-loaded one used to run
     /// every app's jobs, so a schedule of app A executed B's code (or failed
     /// there) and any app could claim any type it liked through
-    /// `platform::enqueue-job` (WASM-007/SEC-11). See
+    /// `jobs.enqueue` (WASM-007/SEC-11). See
     /// [`PluginStore::owner_of_job`] for the naming rule.
     ///
     /// There is **no fallback**: with no app loaded, or no app owning the type,

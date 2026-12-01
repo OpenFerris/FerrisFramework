@@ -61,7 +61,7 @@ impl PluginStore {
     /// Compile + instantiate a component without publishing it.
     ///
     /// The boot loader uses this to read every app's `describe()` (and its
-    /// `requires-apps`) before deciding the load order: the component exists in
+    /// `requires-app` declarations) before deciding the load order: the component exists in
     /// memory but is not in the registry, not wired and not serving, so an app
     /// can never observe a dependency that has not been published first. Pair it
     /// with [`Self::publish_component`] in dependency order.

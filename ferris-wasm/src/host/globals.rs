@@ -42,7 +42,7 @@ pub struct SmsReceipt {
     pub provider_id: Option<String>,
 }
 
-/// Delivery backend for the `sms` channel of `io::notify`.
+/// Delivery backend for the `sms` channel of `events.notify`.
 ///
 /// The framework ships one implementation ([`crate::host_impl::WebhookSms`])
 /// that posts to an operator-configured HTTP webhook; an installation may
@@ -61,7 +61,7 @@ pub trait SmsPort: Send + Sync + 'static {
     async fn send_sms(&self, to: &str, message: &str) -> Result<SmsReceipt>;
 }
 
-/// The framework's method chain, behind `data::call-method` (the explicit
+/// The framework's method chain, behind `data.call` (the explicit
 /// `super`). The chain itself lives in `ferris-api` (it must stay the single
 /// resolution point); this crate only forwards the guest's call, so
 /// `ferris-wasm` never depends on the API layer.
@@ -231,7 +231,7 @@ pub trait StreamService: Send + Sync + 'static {
     async fn udp_connect(&self, app: &str, spec: &super::UdpSpec) -> Result<String> {
         let _ = (app, spec);
         Err(super::error::BridgeError::unsupported(
-            "io::udp-connect (this stream transport carries no datagrams)",
+            "datagrams.udp-connect (this stream transport carries no datagrams)",
         ))
     }
 
@@ -244,7 +244,7 @@ pub trait StreamService: Send + Sync + 'static {
     async fn udp_listen(&self, app: &str, spec: &super::UdpListenerSpec) -> Result<String> {
         let _ = (app, spec);
         Err(super::error::BridgeError::unsupported(
-            "io::udp-listen (this stream transport carries no datagrams)",
+            "datagrams.udp-listen (this stream transport carries no datagrams)",
         ))
     }
 
@@ -263,7 +263,7 @@ pub trait StreamService: Send + Sync + 'static {
     ) -> Result<()> {
         let _ = (app, stream_id, datagram, peer);
         Err(super::error::BridgeError::unsupported(
-            "io::udp-send (this stream transport carries no datagrams)",
+            "datagrams.udp-send (this stream transport carries no datagrams)",
         ))
     }
 
@@ -275,7 +275,7 @@ pub trait StreamService: Send + Sync + 'static {
     async fn udp_close(&self, app: &str, stream_id: &str) -> Result<()> {
         let _ = (app, stream_id);
         Err(super::error::BridgeError::unsupported(
-            "io::udp-close (this stream transport carries no datagrams)",
+            "datagrams.udp-close (this stream transport carries no datagrams)",
         ))
     }
 
@@ -287,7 +287,7 @@ pub trait StreamService: Send + Sync + 'static {
     async fn raw_open(&self, app: &str, spec: &super::RawSpec) -> Result<String> {
         let _ = (app, spec);
         Err(super::error::BridgeError::unsupported(
-            "io::raw-open (this stream transport carries no raw sockets)",
+            "datagrams.raw-open (this stream transport carries no raw sockets)",
         ))
     }
 
@@ -306,7 +306,7 @@ pub trait StreamService: Send + Sync + 'static {
     ) -> Result<()> {
         let _ = (app, stream_id, packet, destination);
         Err(super::error::BridgeError::unsupported(
-            "io::raw-send (this stream transport carries no raw sockets)",
+            "datagrams.raw-send (this stream transport carries no raw sockets)",
         ))
     }
 
@@ -318,7 +318,7 @@ pub trait StreamService: Send + Sync + 'static {
     async fn raw_close(&self, app: &str, stream_id: &str) -> Result<()> {
         let _ = (app, stream_id);
         Err(super::error::BridgeError::unsupported(
-            "io::raw-close (this stream transport carries no raw sockets)",
+            "datagrams.raw-close (this stream transport carries no raw sockets)",
         ))
     }
 
@@ -331,7 +331,7 @@ pub trait StreamService: Send + Sync + 'static {
     async fn dns_serve(&self, app: &str, zone: &super::DnsZone) -> Result<String> {
         let _ = (app, zone);
         Err(super::error::BridgeError::unsupported(
-            "io::dns-serve (this stream transport carries no DNS server)",
+            "dns.serve (this stream transport carries no DNS server)",
         ))
     }
 
@@ -343,7 +343,7 @@ pub trait StreamService: Send + Sync + 'static {
     async fn dns_update(&self, app: &str, listener_id: &str, zone: &super::DnsZone) -> Result<()> {
         let _ = (app, listener_id, zone);
         Err(super::error::BridgeError::unsupported(
-            "io::dns-update (this stream transport carries no DNS server)",
+            "dns.update (this stream transport carries no DNS server)",
         ))
     }
 
@@ -355,7 +355,7 @@ pub trait StreamService: Send + Sync + 'static {
     async fn dns_stop(&self, app: &str, listener_id: &str) -> Result<()> {
         let _ = (app, listener_id);
         Err(super::error::BridgeError::unsupported(
-            "io::dns-stop (this stream transport carries no DNS server)",
+            "dns.stop (this stream transport carries no DNS server)",
         ))
     }
 }

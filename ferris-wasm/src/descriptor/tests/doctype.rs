@@ -4,7 +4,8 @@ use ferris_schema::contract::{DashboardView, DocView};
 
 use super::support::{bare, config_field, fc_base, index, wit_doctype};
 use crate::descriptor::doctype::{ConfigDoctype, FieldInput, doctype_meta, infer_fieldtype};
-use crate::ferris::framework::descriptor::{DocView as DeclaredView, Doctype, Field, FieldConfig};
+use crate::ferris::framework::descriptor_data::{Doctype, Field, FieldConfig};
+use crate::ferris::framework::descriptor_ui::DocView as DeclaredView;
 
 #[test]
 fn doctype_meta_builds_from_describe() {
@@ -213,7 +214,7 @@ fn doc_view_cases_project_to_the_registry_pair() {
         ),
         (
             DeclaredView::DashboardDocument(
-                crate::ferris::framework::descriptor::DashboardFormat {
+                crate::ferris::framework::descriptor_ui::DashboardFormat {
                     widgets: None,
                     layout: Some("panel_layout".to_string()),
                     label: Some("titulo".to_string()),
@@ -231,7 +232,7 @@ fn doc_view_cases_project_to_the_registry_pair() {
     ];
     for (declared, expect_view, expect_dashboard) in cases {
         let dt = Doctype {
-            view: declared.clone(),
+            view: declared,
             ..wit_doctype("Task", Vec::new())
         };
         let meta = doctype_meta(&dt, "test-app");

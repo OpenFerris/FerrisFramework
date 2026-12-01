@@ -1,13 +1,14 @@
 // ferris:framework@0.4.0 — the app contract.
 //
-// A component imports six interfaces — `types` (wire and policy vocabulary),
-// `data`, `schema`, `io`, `platform` and `descriptor` — and exports the
-// `ferris-app` world: `describe`, `handle-request`, `doctype-event`,
-// `handle-stream`, `handle-stream-event`, `handle-datagram`, `handle-job`,
-// `ui-asset` and `ui-widget`.
+// An app imports the focused interfaces it needs — `types`, `data`, `schema`,
+// `http`, `streams`, `datagrams`, `dns`, `platform`, `config`, `cache`, `jobs`,
+// `pki`, `process`, `events` and `descriptor` — and exports the `ferris-app`
+// world: `describe`, `handle-request`, `doctype-event`, `handle-stream`,
+// `handle-stream-event`, `handle-datagram`, `handle-job`, `ui-asset` and
+// `ui-widget`.
 //
 // The contract is static. A host may be compiled without a vertical (realtime,
-// jobs, email…), and `platform::features()` reports what the running binary
+// jobs, email…), and `platform.features()` reports what the running binary
 // actually contains; a call into an absent surface fails with the typed
 // `unsupported` error instead of a fabricated success.
 //
@@ -26,11 +27,11 @@
 // and programs and get them, but the guest never performs a handshake, resolves
 // a name or forks on the host's behalf.
 //
-// Ports and bind addresses are never configured per app by the operator: `io`
-// takes `address`/`port` per call, `none`/`0` means inferred, and the effective
-// pair is reported by `stream-describe`. The same rule covers datagram sockets
-// and the DNS listener, and no descriptor field exists to ask the operator for a
-// per-app limit — the host's global caps apply to every app alike.
+// Ports and bind addresses are never configured per app by the operator:
+// `streams`/`datagrams`/`dns` take `address`/`port` per call, `none`/`0` means
+// inferred, and the effective pair is reported by `streams.describe`. No
+// descriptor field exists to ask the operator for a per-app limit — the host's
+// global caps apply to every app alike.
 //
 // The guest is mounted on its own `plugins/<app>/` directory at `/world`
 // (read-write), so its files, settings and exported customizations live in one
@@ -39,15 +40,13 @@
 // another app's world. WASI preview 2 supplies the guest's clock, random and
 // stdio; `wasi:filesystem` is linked only when the world is mounted, so `std::fs`
 // sees `/world` and nothing else. Sockets are not linked: all network access
-// goes through `io`.
+// goes through `http`, `streams`, `datagrams` and `dns`.
 //
 // APIs are inheritable: a declared `method` may override an existing one (a
 // framework base or another app's), the host resolves an ordered chain and
-// `data::call-method` is the explicit `super`. An app owns
-// `/api/plugins/<app>/*` and `/desk/<app>/*` and routes freely inside them; a
-// declared root path still goes through the host's validated, fail-closed route
-// table.
-
+// `data.call` is the explicit `super`. An app owns `/api/plugins/<app>/*` and
+// `/desk/<app>/*` and routes freely inside them; a declared root path still
+// goes through the host's validated, fail-closed route table.
 
 package ferris:framework@0.4.0;
 
@@ -92,7 +91,7 @@ interface types {
     /// itself), handed over verbatim once a route prefix matched; parsing the rest is the
     /// plugin's job. `query` arrives without `?`, `body` is raw bytes capped by the route's
     /// `body-limit`.
-    record http-request {
+    record request {
         method: string,
         path: string,
         query: string,
@@ -105,7 +104,7 @@ interface types {
     /// `routes`, `http`, `docstore-read`, `docstore-write`, `filesystem`, `config`,
     /// `schema`, `scheduler`, `notifications`, `pubsub`) or **specific** (granted when
     /// the app declares them). A capability is a grant on the app, not a check on a
-    /// user; `platform::grants` reports the effective set and everything outside it
+    /// user; `platform.grants` reports the effective set and everything outside it
     /// fails with `permission-denied`.
     enum capability {
         /// Declare routes and receive them in `handle-request`.
@@ -121,7 +120,7 @@ interface types {
         tls-server,
         /// Open outbound streams and receive the inbound ones the host accepted.
         streams,
-        /// Bind a listener the app owns (`io::listen-stream`). Specific: it opens a host
+        /// Bind a listener the app owns (`streams.listen`). Specific: it opens a host
         /// port, so it is declared and logged.
         streams-listen,
         /// Read documents, run list/count/aggregate, read schema metadata.
@@ -132,8 +131,7 @@ interface types {
         /// `/world`: the app's files, blobs and `secrets/.env`. Primordial — every app's
         /// world is mounted, because the grant is resolved at instantiation and the mount
         /// is the boundary (`..`, absolute paths that leave the root and a symlinked world
-        /// root are refused; no app sees another's directory). This replaces the old
-        /// blob/file host API.
+        /// root are refused; no app sees another's directory).
         filesystem,
         /// Declare a method that overrides an existing one (a framework base or another app's).
         /// Without it, an `overrides` declaration fails the app at load.
@@ -150,42 +148,40 @@ interface types {
         notifications,
         /// Publish to the app's declared pubsub channels.
         pubsub,
-        /// Send and receive UDP datagrams through the host (`io::udp-connect`,
-        /// `io::udp-listen`, `io::udp-send`, `io::udp-close`), delivered to
-        /// `handle-datagram`. Specific: declaring it opens outbound datagrams and, when the
-        /// app asks with `udp-listen`, a host port. The host owns the descriptor; the guest
-        /// never sees a socket, and `none`/`0` ports are inferred by the host.
+        /// Send and receive UDP datagrams through the host (`datagrams.udp-connect`,
+        /// `datagrams.udp-listen`, `datagrams.udp-send`, `datagrams.udp-close`), delivered
+        /// to `handle-datagram`. Specific: declaring it opens outbound datagrams and, when
+        /// the app asks with `udp-listen`, a host port. The host owns the descriptor; the
+        /// guest never sees a socket, and `none`/`0` ports are inferred by the host.
         udp,
         /// Serve one authoritative DNS zone the host binds on UDP and TCP on the same port
-        /// (`io::dns-serve`, `io::dns-update`, `io::dns-stop`). Specific: the host answers
-        /// queries for the zone's `origin` from the records the guest supplied, so the app
-        /// never sees a query or a socket. Port 53 is the default; `none`/`0` is inferred.
+        /// (`dns.serve`, `dns.update`, `dns.stop`). Specific: the host answers queries for
+        /// the zone's `origin` from the records the guest supplied, so the app never sees a
+        /// query or a socket. Port 53 is the default; `none`/`0` is inferred.
         dns-server,
-        /// Build and receive whole IP packets from a raw socket (`io::raw-open`,
-        /// `io::raw-send`, `io::raw-close`), ICMP included. Specific: it bypasses the
-        /// transport the host would otherwise enforce, so it is declared and logged — the
-        /// host still owns the descriptor, applies its own caps and performs the capability
-        /// check before the first packet.
+        /// Build and receive whole IP packets from a raw socket (`datagrams.raw-open`,
+        /// `datagrams.raw-send`, `datagrams.raw-close`), ICMP included. Specific: it
+        /// bypasses the transport the host would otherwise enforce, so it is declared and
+        /// logged — the host still owns the descriptor, applies its own caps and performs
+        /// the capability check before the first packet.
         raw-sockets,
-        /// Run programs on the host (`platform::process-run`, `process-spawn`,
-        /// `process-wait`, `process-kill`). Specific: it executes host code on the app's
-        /// behalf. Programs run inside the app's world, with the declared environment, no
-        /// shell and the host's timeout and output caps; the operator configures no
-        /// per-app limit.
+        /// Run programs on the host (`process.run`, `process.spawn`, `process.wait`,
+        /// `process.kill`). Specific: it executes host code on the app's behalf. Programs
+        /// run inside the app's world, with the declared environment, no shell and the
+        /// host's timeout and output caps; the operator configures no per-app limit.
         process,
         /// Use the guest's own threads (the WebAssembly threads proposal). There is no WIT
         /// call: the guest starts threads in its runtime, and the host reports `threads` in
-        /// `platform::features` and this capability in `grants` when the engine supports it.
+        /// `platform.features` and this capability in `grants` when the engine supports it.
         /// Specific, because a thread pool multiplies the guest's memory and CPU footprint.
         threads,
     }
 
     /// The effective grant the host computed for this app: the primordial set plus the specific
-    /// capabilities it declared. There is no profile and no operator table — declaring a
-    /// capability is the request and the grant, and `platform::grants` reports the result so a
-    /// guest can branch instead of probing for failures. A capability the running binary cannot
-    /// honour still fails at the call with `unsupported`, never by widening or narrowing the set
-    /// silently.
+    /// capabilities it declared. Declaring a capability is the request and the grant, and
+    /// `platform.grants` reports the result so a guest can branch instead of probing for
+    /// failures. A capability the running binary cannot honour still fails at the call with
+    /// `unsupported`, never by widening or narrowing the set silently.
     record grant-set {
         capabilities: list<capability>,
     }
@@ -195,7 +191,7 @@ interface types {
         /// Public: dispatched as an anonymous guest; the plugin decides.
         none,
         /// A desk session (cookie or bearer) is required; the host answers 401 before dispatch
-        /// and binds the caller to `platform::current-user`.
+        /// and binds the caller to `platform.current-user`.
         session,
         /// The caller must send `x-ferris-capability: <token>` matching the app's secret config
         /// key `route.<name>.token`. The host compares it in constant time (401 when absent or
@@ -292,8 +288,8 @@ interface types {
     /// `websocket` is an HTTP upgrade, `tcp` a raw byte stream, `tls` a raw byte stream the
     /// host wraps in TLS. `udp`, `raw` and `icmp` are **datagram** transports: their payloads
     /// arrive as whole datagrams through `handle-datagram` (never `handle-stream`), and they
-    /// are opened by `io::udp-connect`/`io::udp-listen`/`io::raw-open`, not by
-    /// `io::connect-stream`.
+    /// are opened by `datagrams.udp-connect`/`udp-listen`/`raw-open`, not by
+    /// `streams.connect`.
     enum stream-transport {
         websocket,
         tcp,
@@ -304,14 +300,14 @@ interface types {
     }
 
     /// A listener the app owns: declared in a route of kind `%stream` (mounted at load) or
-    /// opened with `io::listen-stream`. The host binds and accepts; each connection reaches the
+    /// opened with `streams.listen`. The host binds and accepts; each connection reaches the
     /// guest as a `stream-id`. For `websocket`, `address` is the path prefix under the app;
     /// for `tcp`/`tls`, `address` is the host to bind and `port` the port (an `"host:port"`
     /// inside `address` is still honoured). `none` means the host infers it — the app prefix
     /// for a path, its bind policy for a host — and `port` `none`/`0` lets the host pick one,
-    /// which `stream-describe` reports. `tls` needs `tls-server`; `auth` gates the handshake
+    /// which `streams.describe` reports. `tls` needs `tls-server`; `auth` gates the handshake
     /// (`none` = the app authenticates frames); `max-frame` caps one chunk. Datagram
-    /// transports are refused here: use `io::udp-listen`/`io::raw-open`.
+    /// transports are refused here: use `datagrams.udp-listen`/`raw-open`.
     record stream-listen {
         transport: stream-transport,
         address: option<string>,
@@ -321,7 +317,6 @@ interface types {
         max-frame: option<u32>,
         idle-timeout-seconds: option<u32>,
     }
-
 }
 
 /// Document store, naming series, metadata and the chain of API methods. Calls are authorized as the
@@ -333,7 +328,7 @@ interface data {
 
     /// One legal lifecycle transition. `amend` creates a new draft from the source document;
     /// `submit`/`cancel` move the same document.
-    enum docstatus-action {
+    enum docstatus {
         submit,
         cancel,
         amend,
@@ -341,7 +336,7 @@ interface data {
 
     /// One document; `data` is the JSON body, so the boundary is stable across DocTypes and
     /// storage layouts.
-    record doc {
+    record document {
         name: string,
         doctype: string,
         owner: string,
@@ -353,11 +348,11 @@ interface data {
     /// `between` a low and a high (`"low,high"`), `like` a case-insensitive substring.
     record filter {
         field: string,
-        op: filter-op,
+        op: op,
         value: string,
     }
 
-    enum filter-op {
+    enum op {
         eq,
         ne,
         like,
@@ -383,10 +378,10 @@ interface data {
     /// engine after the equality match, so pagination stays honest.
     /// Post-processing is bounded by the host's scan cap: exceeding it is
     /// `validation-failed`, never a truncated total. `fields` projects
-    /// `doc.data` (system fields always present).
+    /// `document.data` (system fields always present).
     ///
     /// The pair (`ne`, `between`) is answered in Rust and cannot be combined
-    /// with `or-groups`/`search` in the typed call; use `list-docs-json`, which
+    /// with `or-groups`/`search` in the typed call; use `list-json`, which
     /// accepts the Desk's full structural filter grammar, for that case.
     record query {
         filters: list<filter>,
@@ -401,7 +396,7 @@ interface data {
     /// One write: `name` is required by `update`/`delete` and ignored by `create`/`upsert`
     /// (which take it from the body); `data` is the JSON body, ignored by `delete`;
     /// `disposition` decides whether the app's own handlers re-enter.
-    record write {
+    record write-op {
         kind: op-kind,
         doctype: string,
         name: option<string>,
@@ -452,31 +447,13 @@ interface data {
         values: list<tuple<string, string>>,
     }
 
-    record field-meta {
-        name: string,
-        fieldtype: string,
-        label: string,
-        required: bool,
-        read-only: bool,
-        options: option<string>,
-    }
-
-    /// `is-single`: exactly one document, named after the doctype.
-    record doctype-meta {
-        name: string,
-        fields: list<field-meta>,
-        is-submittable: bool,
-        is-child-table: bool,
-        is-single: bool,
-    }
-
     /// The typed list: `filters` are ANDed, `or-groups` adds OR groups and
     /// `search` the Desk's full-text term (see `query`). The result is one
-    /// `doc` per row. The Rust-only `ne`/`between` predicates cannot be
+    /// `document` per row. The Rust-only `ne`/`between` predicates cannot be
     /// combined with `or-groups`/`search` here; for the Desk's full structural
-    /// filter grammar, use `list-docs-json`. Both read through the same engine
+    /// filter grammar, use `list-json`. Both read through the same engine
     /// with the same user permissions.
-    list-docs: func(doctype: string, query: query) -> result<list<doc>, error>;
+    %list: func(doctype: string, query: query) -> result<list<document>, error>;
 
     /// Advanced list: `request` is the exact JSON body `POST
     /// /api/resource/{doctype}/list` accepts (`ListRequest`: `limit_start`,
@@ -490,36 +467,35 @@ interface data {
     /// grammar. It runs through the same store, engine and permission policy as
     /// the route, so it is not a second query runner: `total` is the real count
     /// over what the caller may read, and rows are serialized once, inside the
-    /// envelope. `list-docs` remains the typed path.
+    /// envelope. `list` remains the typed path.
     ///
     /// A `request` that is not valid `ListRequest` JSON is `validation-failed`.
     /// Requires `docstore-read`; the engine still authorizes every row as the
     /// invoking user.
-    list-docs-json: func(doctype: string, request: string) -> result<string, error>;
+    list-json: func(doctype: string, request: string) -> result<string, error>;
 
     /// Fetch documents by name in one call. The result is **positional**: entry *i* is the
     /// document named `names[i]`, or `none` when that row does not exist. A missing row is not
     /// an error; a caller needing strictness turns its `none` into `not-found` itself. This
-    /// one call covers the single fetch and the batch, so no separate `get`/`get-many` pair
-    /// exists.
-    get-docs: func(doctype: string, names: list<string>) -> result<list<option<doc>>, error>;
+    /// one call covers the single fetch and the batch.
+    get: func(doctype: string, names: list<string>) -> result<list<option<document>>, error>;
 
     /// Write one document; `none` for `delete`.
-    write-doc: func(write: write) -> result<option<doc>, error>;
+    write: func(write: write-op) -> result<option<document>, error>;
 
     /// Apply a batch of writes as **one transaction**: if any op fails (validation,
     /// authorization, conflict, missing row) the whole batch rolls back. Positional result,
     /// `none` for a `delete`. This is the only batch primitive: a `create` op is just a write
-    /// whose `write` is `create`.
-    apply-ops: func(ops: list<write>) -> result<list<option<doc>>, error>;
+    /// whose `write-op` is `create`.
+    apply: func(ops: list<write-op>) -> result<list<option<document>>, error>;
 
     /// Count without materialising rows: the host pushes predicates and the count into SQL
     /// whenever they are column-backed. `limit`/`offset`/`fields` are ignored.
-    count-docs: func(doctype: string, query: query) -> result<u64, error>;
+    count: func(doctype: string, query: query) -> result<u64, error>;
 
     /// Aggregate the set `query` selects (`limit`/`offset`/`fields` ignored). `group-by` lists
     /// the key fields in order; empty yields one grand-total row.
-    aggregate-docs: func(
+    aggregate: func(
         doctype: string,
         query: query,
         group-by: list<string>,
@@ -533,14 +509,13 @@ interface data {
     /// Rename a document's primary key (`allow-rename` still applies). The engine runs the
     /// `before-rename`/`after-rename` controller points and moves the version/share rows in the
     /// same transaction. Returns the renamed document.
-    rename-doc: func(doctype: string, name: string, new-name: string) -> result<doc, error>;
+    rename: func(doctype: string, name: string, new-name: string) -> result<document, error>;
 
     /// Move a document through its lifecycle. `submit` and `cancel` return the updated document
     /// (`draft → submitted → cancelled`); `amend` clones it into a fresh draft named
     /// `NAME-1`, `NAME-2`, … and returns the copy. Transition legality, workflow, permission
     /// and `allow-on-submit` are enforced exactly as on `POST /api/resource/.../{action}`.
-    set-docstatus: func(doctype: string, name: string, action: docstatus-action)
-        -> result<doc, error>;
+    set-status: func(doctype: string, name: string, action: docstatus) -> result<document, error>;
 
     /// The complete **effective** DocType metadata as JSON: the registry definition with the
     /// site's custom fields/property setters and `Custom DocPerm` overrides applied, plus the
@@ -548,22 +523,21 @@ interface data {
     /// `virtual`, `mask`, `allow-on-submit`, `permlevel`, naming, views and the form/list
     /// settings). This is the shape `GET /api/doctype/meta/{doctype}` serves; a guest reads it
     /// instead of hardcoding a field list.
-    doctype-json: func(doctype: string) -> result<string, error>;
+    meta: func(doctype: string) -> result<string, error>;
 
     /// The canonical fieldtype vocabulary (`Data`, `Link`, `Table`, …), sorted. A descriptor
     /// field whose `fieldtype` is outside this list is refused at load.
     field-types: func() -> result<list<string>, error>;
 
-    get-doctype: func(doctype: string) -> result<doctype-meta, error>;
-
-    list-doctypes: func() -> result<list<string>, error>;
+    /// Every DocType the schema registry knows, sorted.
+    doctypes: func() -> result<list<string>, error>;
 
     /// Run the handler below the caller's own entry in the chain of `name`: the base
     /// implementation when the app overrides it, or the next app when two apps override the
     /// same name. JSON in, JSON out, like the body `handle-request` receives. Scoped to the
     /// caller: a method the app does not override is `permission-denied`, and re-entering the
     /// caller's own entry is impossible.
-    call-method: func(name: string, params: string) -> result<string, error>;
+    call: func(name: string, params: string) -> result<string, error>;
 }
 
 /// Declarative schema for an app that needs the full DocType shape.
@@ -573,7 +547,7 @@ interface data {
 /// stored view, `allow-on-submit`, tracked changes, per-field print/report
 /// flags, `mask`, …), it calls `declare-doctype` **inside `describe()`** with a
 /// `ferris_schema::DoctypeMeta` JSON document (the registry definition; the
-/// `data::doctype-json` projection is the read-side wire shape). The host
+/// `data.meta` projection is the read-side wire shape). The host
 /// stages the declaration, validates it against the app's ownership and the
 /// canonical fieldtype list, and registers it with the schema registry before
 /// the component serves a request.
@@ -583,23 +557,22 @@ interface schema {
     /// Declare one DocType from its JSON metadata (`ferris_schema::DoctypeMeta`).
     ///
     /// The name must not collide with a framework DocType or another app's, and
-    /// every `fieldtype` must be in `data::field-types`. A declaration that
+    /// every `fieldtype` must be in `data.field-types`. A declaration that
     /// fails any check fails `describe()` itself, so a half-declared schema can
     /// never serve traffic.
     declare-doctype: func(definition: string) -> result<_, error>;
 }
 
-/// Everything the app does over the network. The host owns the sockets in every case: outbound
-/// calls follow the app's policy, listeners and TLS are served by the host on the app's behalf,
-/// and the guest controls protocol, framing and policy — not the socket. The same holds for
-/// datagram sockets: `udp-*` and `raw-*` open a descriptor the host holds and every inbound
-/// datagram arrives through `handle-datagram`. A DNS zone is answered by the host out of the
-/// records the guest supplied: the app never sees a query, a socket or a resolver.
-interface io {
-    use types.{
-        error, headers, client-identity, http-policy, redirect-policy, tls-client,
-        stream-transport, stream-listen,
-    };
+/// One outbound HTTP call. The host owns the socket and enforces the policy; the guest controls
+/// method, URL, headers and body, not the connection.
+interface http {
+    use types.{error, headers, http-policy, redirect-policy, tls-client};
+
+    record response {
+        status: u16,
+        headers: headers,
+        body: list<u8>,
+    }
 
     /// One outbound call. `timeout-ms` is clamped to the effective policy, `redirects` inherits
     /// it, `tls` falls back to the app default then the host's, and `policy` can only tighten
@@ -616,11 +589,17 @@ interface io {
         policy: option<http-policy>,
     }
 
-    record response {
-        status: u16,
-        headers: headers,
-        body: list<u8>,
-    }
+    /// Perform an outbound call under the effective policy. The host caps sizes and timeouts
+    /// and never forwards host credentials.
+    send: func(request: request) -> result<response, error>;
+}
+
+/// Byte streams the app owns or opens: WebSocket upgrades, TCP and TLS. The host performs the
+/// connect, bind, handshake and read/write; the guest owns framing and protocol.
+interface streams {
+    use types.{
+        error, client-identity, http-policy, tls-client, stream-transport, stream-listen,
+    };
 
     /// Transport facts of an active stream; the protocol on top is the app's business.
     /// `created-at` is epoch milliseconds, `bytes-received` the total forwarded so far,
@@ -664,6 +643,38 @@ interface io {
         idle-timeout-seconds: option<u32>,
     }
 
+    /// Open an outbound stream and return its `stream-id`; frames arrive after
+    /// `handle-stream-event` reports `opened`.
+    connect: func(spec: connect-spec) -> result<string, error>;
+
+    /// Bind a listener the app owns and return its id. Requires `streams-listen`; `tls`
+    /// additionally requires `tls-server`. Accepted connections arrive as new `stream-id`s.
+    listen: func(spec: stream-listen) -> result<string, error>;
+
+    /// Send one chunk on a stream the app owns.
+    send: func(stream-id: string, bytes: list<u8>) -> result<_, error>;
+
+    /// Close a stream, or stop accepting on a listener id; the host emits `closed` for every
+    /// connection it tears down as a result.
+    close: func(stream-id: string) -> result<_, error>;
+
+    /// Raises once the host closed the stream.
+    describe: func(stream-id: string) -> result<stream-info, error>;
+
+    /// The carry-over buffer: the byte tail the guest chose not to consume on the previous
+    /// chunk, so a frame straddling two chunks can be reassembled. Empty until the guest writes
+    /// one; released on close.
+    read-state: func(stream-id: string) -> result<list<u8>, error>;
+
+    /// Replace the carry-over buffer; an empty list clears it.
+    write-state: func(stream-id: string, pending: list<u8>) -> result<_, error>;
+}
+
+/// Datagram sockets the host holds: connected UDP sockets, UDP listeners and raw/ICMP sockets.
+/// Every inbound datagram reaches `handle-datagram`; the guest never sees a socket descriptor.
+interface datagrams {
+    use types.{error, stream-transport};
+
     /// One connected UDP socket the host holds: it binds `local-address:local-port` and connects
     /// it to `address:port`, so a datagram from that peer arrives through `handle-datagram` for
     /// the returned stream id. Either port `none`/`0` is inferred (an ephemeral local port is
@@ -674,7 +685,7 @@ interface io {
         port: option<u16>,
         /// Local bind address; `none` = the host's bind policy.
         local-address: option<string>,
-        /// Local bind port; `none`/`0` = an ephemeral port reported by `stream-describe`.
+        /// Local bind port; `none`/`0` = an ephemeral port reported by `streams.describe`.
         local-port: option<u16>,
         /// Allow datagrams to a broadcast address.
         broadcast: bool,
@@ -685,12 +696,10 @@ interface io {
     /// A UDP listener the host binds and the app owns. Every datagram arrives through
     /// `handle-datagram` with the sender in `peer`; the reply is the value the export returns.
     /// `none`/`0` selects the host's bind policy and an inferred port. Requires `udp`.
-    /// (Named `udp-listener` because an interface has one item namespace and `udp-listen` is
-    /// the function that opens it.)
     record udp-listener {
         /// Local bind address; `none` = the host's bind policy (loopback first).
         address: option<string>,
-        /// Local port; `none`/`0` = inferred, reported by `stream-describe`.
+        /// Local port; `none`/`0` = inferred, reported by `streams.describe`.
         port: option<u16>,
         broadcast: bool,
         /// Largest datagram the host forwards in one call, clamped by its own cap.
@@ -711,98 +720,13 @@ interface io {
         ip-protocol: option<u8>,
     }
 
-    /// The record types an authoritative zone may carry. The set is closed: a guest cannot ask
-    /// for a type the host does not encode, and the host never guesses one from `data`.
-    enum dns-record-type {
-        a,
-        aaaa,
-        cname,
-        mx,
-        txt,
-        srv,
-        ptr,
-        ns,
-        soa,
-    }
-
-    /// One resource record. `name` is relative to the zone's `origin` (`""` and `"@"` are the
-    /// apex). `ttl` is seconds and `0` means the host's default. `data` is the RDATA in textual
-    /// zone-file form (`192.0.2.10`, `mail.example.test.`, `"v=spf1 -all"`, and for `soa` the
-    /// seven-field `mname rname serial refresh retry expire minimum`). `priority` is the MX
-    /// preference or the SRV priority and is ignored by every other type.
-    record dns-record {
-        name: string,
-        %type: dns-record-type,
-        ttl: u32,
-        data: string,
-        priority: option<u16>,
-    }
-
-    /// The typed SOA of the zone, the form to prefer. `serial` `0` makes the host derive one
-    /// from the records, so re-serving an unchanged zone does not bump it. Declaring this and a
-    /// `dns-record` of type `soa` in `records` is `validation-failed`: the host refuses to pick.
-    record dns-soa {
-        /// Primary name server, e.g. `ns1.example.test.`.
-        primary-ns: string,
-        /// The administrator mailbox in DNS form, e.g. `hostmaster.example.test.`.
-        admin: string,
-        serial: u32,
-        refresh: u32,
-        retry: u32,
-        expire: u32,
-        minimum-ttl: u32,
-    }
-
-    /// One authoritative zone and where the host binds it. `dns-serve` binds UDP and TCP on the
-    /// **same** port, and returns a listener id that `stream-describe` can describe and
-    /// `dns-stop` closes. `address` `none` is the host's bind policy; `port` `none` is 53 when
-    /// the host may bind it (otherwise an inferred port) and `0` always asks for an inferred
-    /// one; both are reported by `stream-describe`. Requires `dns-server`.
-    record dns-zone {
-        /// The zone apex, e.g. `example.test.`.
-        origin: string,
-        address: option<string>,
-        port: option<u16>,
-        records: list<dns-record>,
-        soa: option<dns-soa>,
-    }
-
-    /// Perform an outbound call under the effective policy. The host caps sizes and timeouts
-    /// and never forwards host credentials.
-    http-send: func(req: request) -> result<response, error>;
-
-    /// Open an outbound stream and return its `stream-id`; frames arrive after
-    /// `handle-stream-event` reports `opened`.
-    connect-stream: func(spec: connect-spec) -> result<string, error>;
-
-    /// Bind a listener the app owns and return its id. Requires `streams-listen`; `tls`
-    /// additionally requires `tls-server`. Accepted connections arrive as new `stream-id`s.
-    listen-stream: func(spec: stream-listen) -> result<string, error>;
-
-    send-stream: func(stream-id: string, bytes: list<u8>) -> result<_, error>;
-
-    /// Close a stream, or stop accepting on a listener id; the host emits `closed` for every
-    /// connection it tears down as a result.
-    close-stream: func(stream-id: string) -> result<_, error>;
-
-    /// Raises once the host closed the stream.
-    stream-describe: func(stream-id: string) -> result<stream-info, error>;
-
-    /// The carry-over buffer: the byte tail the guest chose not to consume on the previous
-    /// chunk, so a frame straddling two chunks can be reassembled. Empty until the guest writes
-    /// one; released on close.
-    stream-read-state: func(stream-id: string) -> result<list<u8>, error>;
-
-    /// Replace the carry-over buffer; an empty list clears it.
-    stream-write-state: func(stream-id: string, pending: list<u8>) -> result<_, error>;
-
     /// Open a connected UDP socket and return its `stream-id`; inbound datagrams from the
     /// connected peer arrive through `handle-datagram`. Requires `udp`.
     udp-connect: func(spec: udp-spec) -> result<string, error>;
 
     /// Bind a UDP listener the app owns and return its id; every datagram reaches
     /// `handle-datagram`. Requires `udp`. The port is inferred when `none`/`0` and reported by
-    /// `stream-describe`.
+    /// `streams.describe`.
     udp-listen: func(spec: udp-listener) -> result<string, error>;
 
     /// Send one datagram on a socket or listener opened here. `peer` overrides the
@@ -829,37 +753,88 @@ interface io {
 
     /// Close a raw socket. Idempotent, like `udp-close`.
     raw-close: func(stream-id: string);
+}
+
+/// One authoritative DNS zone the host binds and answers from the records the guest supplies.
+/// The app never sees a query, a socket or a resolver.
+interface dns {
+    use types.{error};
+
+    /// The record types an authoritative zone may carry. The set is closed: a guest cannot ask
+    /// for a type the host does not encode, and the host never guesses one from `data`.
+    enum record-type {
+        a,
+        aaaa,
+        cname,
+        mx,
+        txt,
+        srv,
+        ptr,
+        ns,
+        soa,
+    }
+
+    /// One resource record. `name` is relative to the zone's `origin` (`""` and `"@"` are the
+    /// apex). `ttl` is seconds and `0` means the host's default. `data` is the RDATA in textual
+    /// zone-file form (`192.0.2.10`, `mail.example.test.`, `"v=spf1 -all"`, and for `soa` the
+    /// seven-field `mname rname serial refresh retry expire minimum`). `priority` is the MX
+    /// preference or the SRV priority and is ignored by every other type.
+    record %record {
+        name: string,
+        %type: record-type,
+        ttl: u32,
+        data: string,
+        priority: option<u16>,
+    }
+
+    /// The typed SOA of the zone, the form to prefer. `serial` `0` makes the host derive one
+    /// from the records, so re-serving an unchanged zone does not bump it. Declaring this and a
+    /// `record` of type `soa` in `records` is `validation-failed`: the host refuses to pick.
+    record soa {
+        /// Primary name server, e.g. `ns1.example.test.`.
+        primary-ns: string,
+        /// The administrator mailbox in DNS form, e.g. `hostmaster.example.test.`.
+        admin: string,
+        serial: u32,
+        refresh: u32,
+        retry: u32,
+        expire: u32,
+        minimum-ttl: u32,
+    }
+
+    /// One authoritative zone and where the host binds it. `serve` binds UDP and TCP on the
+    /// **same** port, and returns a listener id that `streams.describe` can describe and `stop`
+    /// closes. `address` `none` is the host's bind policy; `port` `none` is 53 when
+    /// the host may bind it (otherwise an inferred port) and `0` always asks for an inferred
+    /// one; both are reported by `streams.describe`. Requires `dns-server`.
+    record zone {
+        /// The zone apex, e.g. `example.test.`.
+        origin: string,
+        address: option<string>,
+        port: option<u16>,
+        records: list<%record>,
+        soa: option<soa>,
+    }
 
     /// Serve `zone` authoritatively: the host binds UDP and TCP on the same port (53 by
     /// default, an inferred one when the request says `0`) and answers queries from the
-    /// records, including `dns-update` replacements. Returns the listener id. Requires
+    /// records, including `update` replacements. Returns the listener id. Requires
     /// `dns-server`; a zone the host cannot encode (a record type it does not support, two
     /// SOA declarations) is `validation-failed`, never a partially served zone.
-    dns-serve: func(zone: dns-zone) -> result<string, error>;
+    serve: func(zone: zone) -> result<string, error>;
 
     /// Replace the records of a live DNS listener atomically: a query in flight is answered
     /// from the old zone or the new one, never a half-applied mix. The listener keeps its
     /// address and port. Requires `dns-server`.
-    dns-update: func(listener-id: string, zone: dns-zone) -> result<_, error>;
+    update: func(listener-id: string, zone: zone) -> result<_, error>;
 
     /// Stop answering for a DNS listener and release the UDP and TCP sockets. Idempotent: an
     /// unknown id is a no-op.
-    dns-stop: func(listener-id: string);
-
-    /// Publish `payload` (JSON) tagged with `event-type` to `channel`; consumers subscribe to
-    /// the room `channel:<channel>`. The host refuses a channel the app did not declare in
-    /// `describe().subscriptions`, so the declaration is enforcement, not documentation.
-    publish: func(channel: string, event-type: string, payload: string) -> result<_, error>;
-
-    /// Send `title`/`message` to `to` over `channel` (`"email"`, `"push"`, `"in-app"`,
-    /// `"webhook"`, `"sms"` or `"all"`). Delivery infrastructure is the host's; the app never
-    /// manages a server. `"sms"` requires a host SMS provider and fails closed when none is
-    /// configured.
-    notify: func(to: string, channel: string, title: string, message: string) -> result<_, error>;
+    stop: func(listener-id: string);
 }
 
-/// Who is calling, what the app may configure, and the host services it may schedule, sign or
-/// run.
+/// Who is calling and what the running host compiled. Config, cache, jobs, PKI and process have
+/// their own focused interfaces.
 interface platform {
     use types.{error, grant-set};
 
@@ -893,59 +868,6 @@ interface platform {
         doctype: string,
         action: string,
         name: option<string>,
-    }
-
-    record schedule-info {
-        id: string,
-        job-name: string,
-        cron: string,
-        enabled: bool,
-    }
-
-    /// The observable state of one enqueued job. `status` is the queue's own
-    /// snake_case value (`pending`, `queued`, `running`, `success`, `failed`,
-    /// `retrying`, `cancelled`, `dead_letter`); `error` is the failure text when
-    /// the job ran and failed, and `none` while it is pending/running or after a
-    /// success. Only the app that owns the job's `<app>.*` type may read it.
-    record job-state {
-        id: string,
-        status: string,
-        error: option<string>,
-    }
-
-    /// What a certificate is for; `server` additionally needs `tls-server`.
-    enum cert-usage {
-        client,
-        server,
-    }
-
-    /// One program to run. `program` is an executable name or a path resolved inside the app's
-    /// world; there is no shell, so `args` reach the process verbatim and a guest never builds
-    /// a command line. `env` is the whole environment — the host adds only its fixed baseline
-    /// (`PATH` and a `HOME` inside the scratch directory), never framework or session
-    /// credentials. `cwd` is relative to `/world` and may not leave it (`validation-failed`
-    /// otherwise); `stdin` is written once and closed; `timeout-ms` `none`/`0` means no
-    /// deadline, and the host's other caps still apply. Requires `process`.
-    record process-spec {
-        program: string,
-        args: list<string>,
-        env: list<tuple<string, string>>,
-        cwd: option<string>,
-        stdin: option<list<u8>>,
-        timeout-ms: option<u32>,
-    }
-
-    /// What a finished process reported. `stdout`/`stderr` are the captured bytes, each bounded
-    /// by the host's cap: a process that produces more is killed and the call answers
-    /// `validation-failed` naming the cap, so output is never silently truncated.
-    /// `timed-out` marks a run the host killed for exceeding `timeout-ms`; `status` is then the
-    /// signal-derived exit code. A process that exited non-zero is a successful call with a
-    /// non-zero `status`, not an `error`.
-    record process-output {
-        status: s32,
-        stdout: list<u8>,
-        stderr: list<u8>,
-        timed-out: bool,
     }
 
     /// The signed-in user, or the anonymous guest when no session is bound. Reading the
@@ -997,49 +919,70 @@ interface platform {
     /// credential in it. The host records the app name itself, so the message
     /// need not repeat it.
     log: func(level: string, message: string) -> result<_, error>;
+}
 
-    /// Keys are scoped to the calling app. A key the app declared with `value-type = "secret"`
-    /// is operator-owned: the guest can neither read nor write it, and must keep its own
-    /// secrets in `/world/secrets` instead. The host resolves declared `secret` keys itself
-    /// (TLS material), which is why the store still exists.
-    config-get: func(key: string) -> result<option<string>, error>;
+/// The app's own non-secret configuration keys. The host owns storage and resolves declared
+/// `secret` keys itself (TLS material); the guest never reads or writes one.
+interface config {
+    use types.{error};
 
-    config-set: func(key: string, value: string) -> result<_, error>;
+    /// Read one key. A key the app declared with `value-type = "secret"` is operator-owned and
+    /// answers `permission-denied`.
+    get: func(key: string) -> result<option<string>, error>;
 
-    config-list: func() -> result<list<string>, error>;
+    /// Write one non-secret key.
+    set: func(key: string, value: string) -> result<_, error>;
 
-    config-delete: func(key: string) -> result<_, error>;
+    /// Every non-secret key the app holds, sorted. (`%list` because `list` is a WIT keyword.)
+    %list: func() -> result<list<string>, error>;
 
-    /// Read a value from the calling app's cache. The namespace is the app: a
-    /// key written by one app is invisible to every other app, and the host
-    /// never returns another app's value. Values are text — JSON is the common
-    /// case — and the host does not interpret them.
-    ///
-    /// The cache is **process-local and ephemeral**: it lives in the host's
-    /// memory, is not shared between host processes and is lost on restart. It
-    /// is for memoised results and short-lived state, never for data that must
-    /// survive a reload or be visible to another instance. No capability is
-    /// required: the cache is primordial and always available to the app.
-    cache-get: func(key: string) -> result<option<string>, error>;
+    /// Remove one non-secret key.
+    delete: func(key: string) -> result<_, error>;
+}
 
-    /// Store `value` under `key` in the calling app's cache. `ttl-seconds`
-    /// bounds the entry's lifetime; `none` and `0` mean "until evicted".
-    ///
-    /// Limits are part of the contract: a key is at most 256 bytes, a value at
-    /// most 64 KiB and `ttl-seconds` at most 86 400 (24 hours). Violating any of
-    /// them is `validation-failed`. Each app holds at most 1 024 entries and
-    /// 4 MiB; when full, the host drops expired entries first and then the
-    /// oldest, so `cache-set` never fails for lack of room.
-    cache-set: func(key: string, value: string, ttl-seconds: option<u32>) -> result<_, error>;
+/// The calling app's process-local, ephemeral cache. The namespace is the app and the host
+/// never returns another app's value.
+interface cache {
+    use types.{error};
 
-    /// Remove `key` from the calling app's cache. Returns `true` when the entry
-    /// existed and had not expired; an already-expired entry is removed and
-    /// answers `false`.
-    cache-delete: func(key: string) -> result<bool, error>;
+    /// Read a value. Values are text — JSON is the common case — and the host does not
+    /// interpret them. No capability is required: the cache is primordial.
+    get: func(key: string) -> result<option<string>, error>;
 
-    /// Drop every entry of the calling app's cache. No other app's entries are
-    /// touched.
-    cache-clear: func() -> result<_, error>;
+    /// Store `value` under `key`. `ttl-seconds` bounds the entry's lifetime; `none` and `0`
+    /// mean "until evicted". A key is at most 256 bytes, a value at most 64 KiB and
+    /// `ttl-seconds` at most 86 400; violating any is `validation-failed`.
+    set: func(key: string, value: string, ttl-seconds: option<u32>) -> result<_, error>;
+
+    /// Remove `key`. Returns `true` when the entry existed and had not expired.
+    delete: func(key: string) -> result<bool, error>;
+
+    /// Drop every entry of the calling app's cache. No other app's entries are touched.
+    clear: func() -> result<_, error>;
+}
+
+/// The app's cron schedules and one-shot jobs. The worker re-enters the app through
+/// `handle-job`.
+interface jobs {
+    use types.{error};
+
+    record schedule-info {
+        id: string,
+        job-name: string,
+        cron: string,
+        enabled: bool,
+    }
+
+    /// The observable state of one enqueued job. `status` is the queue's own
+    /// snake_case value (`pending`, `queued`, `running`, `success`, `failed`,
+    /// `retrying`, `cancelled`, `dead_letter`); `error` is the failure text when
+    /// the job ran and failed, and `none` while it is pending/running or after a
+    /// success. Only the app that owns the job's `<app>.*` type may read it.
+    record job-state {
+        id: string,
+        status: string,
+        error: option<string>,
+    }
 
     /// Register a cron schedule. `payload` is a JSON body with `cron`, `job_name`, `queue`
     /// and an optional `payload`, e.g.
@@ -1048,105 +991,132 @@ interface platform {
     schedule: func(payload: string) -> result<string, error>;
 
     /// Enqueue a one-shot job; the worker re-enters the app through `handle-job` with this
-    /// `job-type` and payload. Kept for compatibility: the id is discarded, so use
-    /// `enqueue-job-id` when the app needs to observe the job afterwards.
-    enqueue-job: func(job-type: string, payload: string) -> result<_, error>;
+    /// `job-type` and payload. The id is discarded; use `enqueue-id` when the app needs to
+    /// observe the job afterwards.
+    enqueue: func(job-type: string, payload: string) -> result<_, error>;
 
-    /// Enqueue a one-shot job and return the queue-assigned id, which `job-status` accepts.
+    /// Enqueue a one-shot job and return the queue-assigned id, which `status` accepts.
     /// The type must be the app's own `<app>.<job>` (or a bare name on a single-app
-    /// install, like `enqueue-job`). Without a job backend the call fails with `unsupported`:
+    /// install, like `enqueue`). Without a job backend the call fails with `unsupported`:
     /// an id that names no queued job would be a fabricated success.
-    enqueue-job-id: func(job-type: string, payload: string) -> result<string, error>;
+    enqueue-id: func(job-type: string, payload: string) -> result<string, error>;
 
     /// The state of one job this app enqueued. A job of another app is `permission-denied`
     /// and an unknown id is `not-found`, so the call never reveals another app's queue.
     /// A bare (unprefixed) job type belongs to no app and is not queryable.
-    job-status: func(job-id: string) -> result<job-state, error>;
+    status: func(job-id: string) -> result<job-state, error>;
 
     /// Remove one of this app's schedules. Succeeds when it is already gone; rejects an id that
     /// belongs to another app.
-    cancel-schedule: func(schedule-id: string) -> result<_, error>;
+    cancel: func(schedule-id: string) -> result<_, error>;
 
-    /// This app's schedules. (Named `list-…` because `list` is a WIT keyword.)
-    list-schedules: func() -> result<list<schedule-info>, error>;
+    /// This app's schedules. (`%list` because `list` is a WIT keyword.)
+    %list: func() -> result<list<schedule-info>, error>;
+}
+
+/// The host CA: sign, read and revoke the certificates the app itself requested.
+interface pki {
+    use types.{error};
+
+    /// What a certificate is for; `server` additionally needs `tls-server`.
+    enum cert-usage {
+        client,
+        server,
+    }
 
     /// Sign a PKCS#10 request with the host CA and return the issued certificate as PEM.
     /// `csr-der-b64` is the base64 DER CSR; `ttl-seconds` bounds the validity. Certificates are
-    /// scoped to the calling app: the host records the issuer, and a `revoke-cert` from another
+    /// scoped to the calling app: the host records the issuer, and a `revoke` from another
     /// app is `permission-denied`. The CA private key never crosses into the guest.
-    sign-csr: func(csr-der-b64: string, ttl-seconds: u32, usage: cert-usage) -> result<string, error>;
+    sign: func(csr-der-b64: string, ttl-seconds: u32, usage: cert-usage) -> result<string, error>;
 
     /// The CA certificate in PEM, so a client can be provisioned to trust what the host issues.
-    ca-cert: func() -> result<string, error>;
+    ca: func() -> result<string, error>;
 
     /// Revoke by lowercase hex SHA-256 fingerprint, the value `client-identity.fingerprint`
     /// reports. Refused for a certificate this app did not issue.
-    revoke-cert: func(fingerprint: string) -> result<_, error>;
+    revoke: func(fingerprint: string) -> result<_, error>;
 
+    /// Whether a fingerprint is revoked. The answer is scoped to the certificates this app
+    /// issued.
     is-revoked: func(fingerprint: string) -> result<bool, error>;
+}
 
-    /// Run `spec` to completion and return what it wrote. The host owns the fork, the pipes,
-    /// the deadline and the cleanup: a run that outlives `timeout-ms` is killed (children
-    /// included) and returned with `timed-out`, so a guest never leaks a process. Requires
-    /// `process`; the program is looked up inside the app's world and the declared `cwd`, never
-    /// on the host's `PATH` outside it.
-    process-run: func(spec: process-spec) -> result<process-output, error>;
+/// Programs the host runs on the app's behalf. The host owns the fork, pipes, deadline and
+/// cleanup.
+interface process {
+    use types.{error};
+
+    /// One program to run. `program` is an executable name or a path resolved inside the app's
+    /// world; there is no shell, so `args` reach the process verbatim and a guest never builds
+    /// a command line. `env` is the whole environment — the host adds only its fixed baseline
+    /// (`PATH` and a `HOME` inside the scratch directory), never framework or session
+    /// credentials. `cwd` is relative to `/world` and may not leave it (`validation-failed`
+    /// otherwise); `stdin` is written once and closed; `timeout-ms` `none`/`0` means no
+    /// deadline, and the host's other caps still apply. Requires `process`.
+    record process-spec {
+        program: string,
+        args: list<string>,
+        env: list<tuple<string, string>>,
+        cwd: option<string>,
+        stdin: option<list<u8>>,
+        timeout-ms: option<u32>,
+    }
+
+    /// What a finished process reported. `stdout`/`stderr` are the captured bytes, each bounded
+    /// by the host's cap: a process that produces more is killed and the call answers
+    /// `validation-failed` naming the cap, so output is never silently truncated.
+    /// `timed-out` marks a run the host killed for exceeding `timeout-ms`; `status` is then the
+    /// signal-derived exit code. A process that exited non-zero is a successful call with a
+    /// non-zero `status`, not an `error`.
+    record process-output {
+        status: s32,
+        stdout: list<u8>,
+        stderr: list<u8>,
+        timed-out: bool,
+    }
+
+    /// Run `spec` to completion and return what it wrote. A run that outlives `timeout-ms` is
+    /// killed (children included) and returned with `timed-out`, so a guest never leaks a
+    /// process. Requires `process`; the program is looked up inside the app's world and the
+    /// declared `cwd`, never on the host's `PATH` outside it.
+    run: func(spec: process-spec) -> result<process-output, error>;
 
     /// Start `spec` without waiting and return its id. The process is a child of the host, not
-    /// of the guest: it keeps running across guest calls until `process-wait` reaps it or
-    /// `process-kill` stops it, and it dies with the instance. Requires `process`.
-    process-spawn: func(spec: process-spec) -> result<string, error>;
+    /// of the guest: it keeps running across guest calls until `wait` reaps it or `kill`
+    /// stops it, and it dies with the instance. Requires `process`.
+    spawn: func(spec: process-spec) -> result<string, error>;
 
     /// Wait for a spawned process and return its captured output. Waiting twice is
     /// `not-found` — the output is handed over once, like a consumed channel — and waiting on
     /// a live process blocks until it exits or its `timeout-ms` fires.
-    process-wait: func(process-id: string) -> result<process-output, error>;
+    wait: func(process-id: string) -> result<process-output, error>;
 
     /// Stop a spawned process and every child the host can attribute to it. Idempotent for a
     /// process that already exited; an unknown id is `not-found`. Requires `process`.
-    process-kill: func(process-id: string) -> result<_, error>;
+    kill: func(process-id: string) -> result<_, error>;
 }
 
-/// The typed shape of `describe()`: what the app advertises, what it asks the operator for, and
-/// how its network surface is configured.
-interface descriptor {
-    use types.{
-        capability, route-auth, http-policy, tls-client, tls-server, stream-listen,
-    };
+/// Publish to the app's declared pubsub channels and notify users through the host's delivery
+/// infrastructure.
+interface events {
+    use types.{error};
 
-    /// The fields of the doctype's own document that carry the dashboard format — the payload
-    /// of `doc-view.dashboard-document`. Each name is optional and `none` means the canonical
-    /// one (`widgets`, `layout`, `label`, `config`). `route` is deliberately absent: a
-    /// document's route is its Desk URL.
-    record dashboard-format {
-        widgets: option<string>,
-        layout: option<string>,
-        label: option<string>,
-        config: option<string>,
-    }
+    /// Publish `payload` (JSON) tagged with `event-type` to `channel`; consumers subscribe to
+    /// the room `channel:<channel>`. The host refuses a channel the app did not declare as a
+    /// `subscription` declaration, so the declaration is enforcement, not documentation.
+    publish: func(channel: string, event-type: string, payload: string) -> result<_, error>;
 
-    /// How a document opens in the Desk. The URL never changes
-    /// (`/desk/:module/:doctype/:name`); only what renders there does. Each `dashboard-*` case
-    /// carries its own backing, so a binding cannot be declared next to a view kind that would
-    /// ignore it.
-    variant doc-view {
-        /// The built-in metadata form; needs nothing else declared.
-        form,
-        /// The dashboard engine over the document itself: its name is the id.
-        dashboard-native,
-        /// The dashboard engine over a fixed id, resolved against the UI feed; a missing
-        /// dashboard is a missing panel, never an empty grid.
-        dashboard-fixed(string),
-        /// The dashboard engine over `field` of this document — normally a `Link`, so each
-        /// document opens the dashboard its own field names.
-        dashboard-link(string),
-        /// The dashboard engine over this document's own fields (`dashboard-format`), saved
-        /// back into them through `GET|PUT /api/dashboard-layout/doc/{doctype}/{name}`.
-        dashboard-document(dashboard-format),
-        /// The app's own `form.view` element; with none declared the Desk reports the missing
-        /// view.
-        custom,
-    }
+    /// Send `title`/`message` to `to` over `channel` (`"email"`, `"push"`, `"in-app"`,
+    /// `"webhook"`, `"sms"` or `"all"`). Delivery infrastructure is the host's; the app never
+    /// manages a server. `"sms"` requires a host SMS provider and fails closed when none is
+    /// configured.
+    notify: func(to: string, channel: string, title: string, message: string) -> result<_, error>;
+}
+
+/// The data half of a declaration: one DocType and its fields.
+interface descriptor-data {
+    use descriptor-ui.{doc-view};
 
     /// One document type. `allow-*` flags are closed by default (the host opens only what the
     /// app declares, and authorization still flows through the engine's per-role checks);
@@ -1209,6 +1179,44 @@ interface descriptor {
         fields: list<string>,
         unique: bool,
     }
+}
+
+/// The UI half of a declaration: themes, navigation, methods, the one form view, the widget
+/// catalog, dashboards, website routes and config keys.
+interface descriptor-ui {
+    /// The fields of the doctype's own document that carry the dashboard format — the payload
+    /// of `doc-view.dashboard-document`. Each name is optional and `none` means the canonical
+    /// one (`widgets`, `layout`, `label`, `config`). `route` is deliberately absent: a
+    /// document's route is its Desk URL.
+    record dashboard-format {
+        widgets: option<string>,
+        layout: option<string>,
+        label: option<string>,
+        config: option<string>,
+    }
+
+    /// How a document opens in the Desk. The URL never changes
+    /// (`/desk/:module/:doctype/:name`); only what renders there does. Each `dashboard-*` case
+    /// carries its own backing, so a binding cannot be declared next to a view kind that would
+    /// ignore it.
+    variant doc-view {
+        /// The built-in metadata form; needs nothing else declared.
+        form,
+        /// The dashboard engine over the document itself: its name is the id.
+        dashboard-native,
+        /// The dashboard engine over a fixed id, resolved against the UI feed; a missing
+        /// dashboard is a missing panel, never an empty grid.
+        dashboard-fixed(string),
+        /// The dashboard engine over `field` of this document — normally a `Link`, so each
+        /// document opens the dashboard its own field names.
+        dashboard-link(string),
+        /// The dashboard engine over this document's own fields (`dashboard-format`), saved
+        /// back into them through `GET|PUT /api/dashboard-layout/doc/{doctype}/{name}`.
+        dashboard-document(dashboard-format),
+        /// The app's own `form-view` element; with none declared the Desk reports the missing
+        /// view.
+        custom,
+    }
 
     /// One UI theme: a palette of CSS custom properties for `:root`, in order.
     record theme {
@@ -1262,21 +1270,17 @@ interface descriptor {
         description: string,
         /// When true this declaration does not create a method: it replaces the handler of the
         /// method with the same `name`. Requires the `overrides` capability; the host keeps an
-        /// ordered chain (base → apps) and `data::call-method` runs the next entry below.
+        /// ordered chain (base → apps) and `data.call` runs the next entry below.
         overrides: bool,
     }
 
-    /// One UI extension declaration. **The Solid Desk mounts exactly one slot, `form.view`**:
-    /// it replaces the body of a `DocType`'s form while the host keeps the route, top bar,
-    /// save and permissions, and it must name its doctype. Every other `form.*`, `list.*` or
-    /// `shell.*` name — and any unknown slot — is refused when the app is wired: the host logs
-    /// a warning naming the app, slot and component and does **not** publish the declaration in
-    /// `GET /api/ui-extensions`. A button in the toolbar, a list column or a form panel is
-    /// added from the app's own JavaScript against the Desk's stable DOM hooks, never through
-    /// a slot that the Solid Desk does not render. On `form.view`, `"$field"` in `props` is
-    /// projected from the document (`"$device_id"`); `requires` limits who sees it.
-    record ui-extension {
-        slot: string,
+    /// The **only** UI extension the Solid Desk mounts: it replaces the body of a `DocType`'s
+    /// form while the host keeps the route, top bar, save and permissions. It must name its
+    /// doctype. On this view, `"$field"` in `props` is projected from the document
+    /// (`"$device_id"`); `requires` limits who sees it. There is no other slot: a toolbar
+    /// button, a list column or a form panel is added from the app's own JavaScript against
+    /// the Desk's stable DOM hooks.
+    record form-view {
         doctype: option<string>,
         component: string,
         label: option<string>,
@@ -1401,12 +1405,6 @@ interface descriptor {
         kind: string,
     }
 
-    /// A pubsub channel the app publishes to; declaring it is what makes `io::publish` accept
-    /// the channel.
-    record subscription {
-        channel: string,
-    }
-
     /// One config key the app declares. The host owns the storage; declaring the key lets the
     /// Desk render a settings form and apply the default. `value-type` is `string`, `number`,
     /// `bool` or `secret`: a `secret` key is operator-owned and never readable or writable by
@@ -1419,6 +1417,11 @@ interface descriptor {
         default: option<string>,
         description: option<string>,
     }
+}
+
+/// The network half of a declaration: the routes the host mounts.
+interface descriptor-network {
+    use types.{route-auth, tls-server, stream-listen};
 
     enum route-kind {
         /// Plain HTTP, answered by `handle-request`.
@@ -1431,11 +1434,11 @@ interface descriptor {
     /// One endpoint the app owns. `path` is a **prefix** matched segment-wise under the app
     /// prefix (`/plugins/{app}`); the longest match wins and `"/"` claims the whole namespace.
     /// The host interprets no placeholders: it dispatches with `route-id` and the guest parses
-    /// `http-request.path`. `method` is `GET`, `POST`, … or `*` (ignored for `%stream`); `auth`
-    /// inherits `auth-mode` when `none`; `body-limit` is clamped to the host's maximum;
-    /// `tls-server` serves the app's certificate for an `http` route; `listener` is present
-    /// exactly when `kind` is `%stream`. A route declared without the `routes` capability is a
-    /// descriptor validation error, not a silently unmounted endpoint.
+    /// `request.path`. `method` is `GET`, `POST`, … or `*` (ignored for `%stream`); `auth`
+    /// inherits the declared `auth-mode` when `none`; `body-limit` is clamped to the host's
+    /// maximum; `tls-server` serves the app's certificate for an `http` route; `listener` is
+    /// present exactly when `kind` is `%stream`. A route declared without the `routes`
+    /// capability is a descriptor validation error, not a silently unmounted endpoint.
     record route {
         id: string,
         method: string,
@@ -1446,52 +1449,73 @@ interface descriptor {
         tls-server: option<tls-server>,
         listener: option<stream-listen>,
     }
+}
+
+/// The typed shape of `describe()`: one flat list of declarations plus the capabilities the
+/// app asks for. The host projects the list by kind and derives its registries from it.
+interface descriptor {
+    use types.{capability, route-auth, http-policy, tls-client, tls-server};
+    use descriptor-data.{doctype};
+    use descriptor-ui.{
+        theme, folder, workspace, method, form-view, widget-def, dashboard, website-route,
+        config-item,
+    };
+    use descriptor-network.{route};
+
+    /// One thing the app declares. Every entry is optional: an app lists only what it uses,
+    /// and an absent kind is an empty section, never a filled-in default.
+    variant declaration {
+        /// Mount one HTTP or stream route.
+        route(route),
+        /// Register one DocType (the convenient subset; `schema.declare-doctype` is the
+        /// full-shape escape hatch).
+        doctype(doctype),
+        /// Register one UI theme.
+        theme(theme),
+        /// Group workspace icons on the desk grid.
+        folder(folder),
+        /// Register one sidebar workspace.
+        workspace(workspace),
+        /// Register one API method (or override an existing one).
+        method(method),
+        /// Replace the body of a DocType form. The only UI extension slot.
+        form-view(form-view),
+        /// Publish one widget definition to the global catalog.
+        widget(widget-def),
+        /// Register one dashboard.
+        dashboard(dashboard),
+        /// Publish one website route.
+        website(website-route),
+        /// Declare one non-secret config key.
+        config(config-item),
+        /// Declare one locale this app translates itself into (BCP 47).
+        locale(string),
+        /// Declare one same-origin UI asset path.
+        asset(string),
+        /// Declare one pubsub channel the app publishes to.
+        subscription(string),
+        /// The default authentication of routes that declare none. Absent means `session`.
+        auth-mode(route-auth),
+        /// The app-wide outbound HTTP policy.
+        http-policy(http-policy),
+        /// The app-wide outbound TLS defaults.
+        tls-client(tls-client),
+        /// The app-wide inbound TLS defaults.
+        tls-server(tls-server),
+        /// An app this one needs at boot, as an `<app>` name.
+        requires-app(string),
+    }
 
     /// Everything an app advertises in `describe()`. `capabilities` is what the app asks the
     /// operator for; anything not covered by a granted one fails with `permission-denied`.
-    /// `routes` is the surface the host mounts (empty: `handle-request` is never called) and
-    /// `auth-mode` the default for routes that declare none; `http-policy`, `tls-client` and
-    /// `tls-server` are the app-wide defaults.
-    /// `folders`/`workspaces`/`themes`/`methods`/`doctypes` are the Desk surface, the rest are
-    /// optional sections. Assets are served same-origin through `ui-asset` and are trusted app
-    /// code. `subscriptions` is enforced by `io::publish`; `config` is the schema the Desk
-    /// renders, never the stored values.
+    /// `declarations` is the flat list the host projects by kind: routes, DocTypes, themes,
+    /// folders, workspaces, methods, the form view, widgets, dashboards, website routes, config
+    /// keys, locales, assets, subscriptions, the network defaults and boot dependencies.
+    /// `version` is the app's own version string, when it has one.
     record descriptor {
         capabilities: list<capability>,
-        routes: list<route>,
-        auth-mode: route-auth,
-        http-policy: option<http-policy>,
-        tls-client: option<tls-client>,
-        tls-server: option<tls-server>,
-        doctypes: list<doctype>,
-        themes: list<theme>,
-        folders: list<folder>,
-        workspaces: list<workspace>,
-        methods: list<method>,
-        ui-extensions: option<list<ui-extension>>,
-        dashboards: option<list<dashboard>>,
-        widgets: option<list<widget-def>>,
-        /// Website pages published by the app, served by the host router.
-        website: option<list<website-route>>,
-        assets: option<list<string>>,
-        subscriptions: option<list<subscription>>,
-        config: option<list<config-item>>,
-        /// Locales this app translates itself into, as BCP 47 tags (`en`, `es`,
-        /// `pt-BR`). The messages live in the package as `locales/<tag>.toml`
-        /// next to `plugin.toml`; the installer verifies every declared tag has
-        /// a catalogue (and refuses a catalogue the app did not declare), and
-        /// the host advertises the set through `GET /api/i18n` so the Desk can
-        /// offer it. An app that declares nothing is simply not translated: its
-        /// labels stay as written.
-        locales: option<list<string>>,
-        plugin-version: option<string>,
-        requires: option<list<string>>,
-        /// Apps this one needs at boot, as `<app>` names. The loader refuses to
-        /// start when a required app is not installed/enabled and loads the
-        /// dependencies before the app that names them; cycles and duplicates
-        /// are errors. These are app dependencies, not capabilities (`requires`)
-        /// or a replacement for a runtime check.
-        requires-apps: option<list<string>>,
+        declarations: list<declaration>,
+        version: option<string>,
     }
 }
 
@@ -1500,21 +1524,30 @@ interface descriptor {
 /// lifecycle events, streams, datagrams, background jobs and UI assets. Every framework service
 /// comes in through the imports; the plugin never touches SQL, sockets, certificates, child
 /// processes or files directly. A surface the running host did not compile answers the typed
-/// `unsupported` failure; `platform::features` is how the guest learns that before it calls
+/// `unsupported` failure; `platform.features` is how the guest learns that before it calls
 /// anything.
 world ferris-app {
-    use types.{error, http-request, stream-event};
-    use io.{response};
+    use types.{error, request, stream-event};
+    use http.{response};
     use descriptor.{descriptor};
 
     import types;
     import data;
-    import io;
     import schema;
+    import http;
+    import streams;
+    import datagrams;
+    import dns;
     import platform;
+    import config;
+    import cache;
+    import jobs;
+    import pki;
+    import process;
+    import events;
     import descriptor;
 
-    /// Typed descriptor: capabilities, routes and the Desk/UI surface.
+    /// Typed descriptor: capabilities and the flat list of declarations.
     export describe: func() -> result<descriptor, error>;
 
     /// Dispatch one inbound HTTP request. `route-id` names the matched route (or
@@ -1524,7 +1557,7 @@ world ferris-app {
     /// conflicting session cookie.
     ///
     /// The host also reserves **`virtual-call`** for the data source of a `DocType` the app
-    /// declares with `"is_virtual": true` through `schema::declare-doctype` (the descriptor
+    /// declares with `"is_virtual": true` through `schema.declare-doctype` (the descriptor
     /// subset carries no such flag): that `DocType` owns no `tab…` rows, and every
     /// `list`/`get`/`create`/`update`/`delete`/`count` the engine performs on it is dispatched
     /// here instead of to storage. No network request
@@ -1572,7 +1605,7 @@ world ferris-app {
     /// server keeps running.
     ///
     /// The host also reserves **`virtual-field`** for a Virtual **DocField**: a field the app
-    /// declares with `"virtual": true` through `schema::declare-doctype` (the descriptor subset
+    /// declares with `"virtual": true` through `schema.declare-doctype` (the descriptor subset
     /// carries no such flag). The field is never persisted; the engine computes it on every read
     /// and rejects a write to it. The synthetic request is `POST /virtual-field` with:
     ///
@@ -1616,7 +1649,7 @@ world ferris-app {
     /// collision would mix synthetic calls with the app's own requests. The call is
     /// synchronous, takes the instance lock and refuses re-entry from inside the same instance
     /// with a typed error instead of deadlocking.
-    export handle-request: func(route-id: string, req: http-request) -> result<response, error>;
+    export handle-request: func(route-id: string, req: request) -> result<response, error>;
 
     /// DocType lifecycle event (`data` is the document as JSON), forwarded once per
     /// engine `HookPoint`:
@@ -1639,12 +1672,12 @@ world ferris-app {
     /// written and returning an `error` aborts the write; the rest observe the
     /// persisted document. A `before-*` the host cannot dispatch (the write came
     /// from inside the guest's own call) refuses the write rather than skipping
-    /// validation; `data::write-disposition.silent` is the explicit opt-out.
+    /// validation; `data.write-disposition.silent` is the explicit opt-out.
     export doctype-event: func(event: string, doctype: string, name: string, data: string) -> result<_, error>;
 
     /// One chunk of an inbound or outbound stream. `stream-id` is a connection the host
     /// accepted for a declared route/listener or one the guest opened with
-    /// `io::connect-stream`. Returns bytes to relay back (empty means ack/drop). **Chunks are
+    /// `streams.connect`. Returns bytes to relay back (empty means ack/drop). **Chunks are
     /// data only**: open and close arrive through `handle-stream-event`, so an empty frame is a
     /// legitimate frame.
     export handle-stream: func(stream-id: string, chunk: list<u8>) -> result<list<u8>, error>;
@@ -1654,19 +1687,19 @@ world ferris-app {
     /// close; no cleanup is inferred from a chunk.
     export handle-stream-event: func(stream-id: string, event: stream-event) -> result<_, error>;
 
-    /// One inbound datagram on a UDP socket or a raw/ICMP socket opened with `io::udp-connect`,
-    /// `io::udp-listen` or `io::raw-open`. `stream-id` is the socket (not a peer connection) and
-    /// `peer` is the sender — `"address:port"` for UDP, a bare address for raw and ICMP;
-    /// `io::stream-describe(stream-id).protocol` names the datagram protocol. The returned
-    /// bytes are one datagram the host sends back to the same `peer`; an empty list drops it,
-    /// so a request/response protocol needs no second send call. The guest owns the payload
-    /// and, on a raw socket, the packet header: the host only moves the bytes. Byte streams
-    /// keep using `handle-stream`, and a DNS zone is answered by the host, so no query ever
-    /// reaches this export.
+    /// One inbound datagram on a UDP socket or a raw/ICMP socket opened with
+    /// `datagrams.udp-connect`, `datagrams.udp-listen` or `datagrams.raw-open`. `stream-id` is
+    /// the socket (not a peer connection) and `peer` is the sender — `"address:port"` for UDP,
+    /// a bare address for raw and ICMP; `streams.describe(stream-id).protocol` names the
+    /// datagram protocol. The returned bytes are one datagram the host sends back to the same
+    /// `peer`; an empty list drops it, so a request/response protocol needs no second send
+    /// call. The guest owns the payload and, on a raw socket, the packet header: the host only
+    /// moves the bytes. Byte streams keep using `handle-stream`, and a DNS zone is answered by
+    /// the host, so no query ever reaches this export.
     export handle-datagram: func(stream-id: string, data: list<u8>, peer: string) -> result<list<u8>, error>;
 
     /// Run one background job as the app: the worker claims jobs carrying a `job-type` (from a
-    /// schedule or `platform::enqueue-job`) and routes each here with its JSON payload. The
+    /// schedule or `jobs.enqueue`) and routes each here with its JSON payload. The
     /// returned string is the job's result. A claimed job no loaded plugin handles fails loudly
     /// (retry, then dead-letter) rather than being dropped.
     export handle-job: func(job-type: string, payload: string) -> result<string, error>;
