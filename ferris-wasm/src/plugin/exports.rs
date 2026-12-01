@@ -1,11 +1,14 @@
 //! The guest exports the host calls: describe, requests, events, jobs, streams
 //! and UI assets.
 
+use std::sync::Arc;
+
 use ferris_auth::User;
 
 use super::call::{GuestCallGuard, IN_GUEST_CALL, PER_CALL_EPOCH_BUDGET};
 use super::errors::plugin_error;
-use super::instance::Plugin;
+use super::instance::{Description, Plugin};
+use crate::descriptor::MethodSpec;
 use crate::error::{PluginErrorKind, Result as FResult, WasmError};
 use crate::host::{Capability, GrantSet, RequestContext};
 use crate::host_impl::{RealHostApi, RealHostState};
@@ -33,39 +36,106 @@ impl Plugin {
     /// API methods, as the typed WIT `descriptor` record. Nothing is
     /// parsed from a JSON string by the host anymore.
     ///
-    /// A successful description also installs the app's **capability grant**:
-    /// the declaration is intersected with the operator profile and becomes
-    /// what `platform.grants` reports and what every import checks. Doing it
-    /// here means a reload re-computes the grant from the component that is
-    /// actually running, rather than from a stale file on disk.
+    /// A successful description installs the app's **capability grant** (the
+    /// declaration intersected with the operator profile, so `platform.grants`
+    /// and every import see it), publishes the cached [`Description`] and
+    /// drains the `DocType`s staged through `schema.declare-doctype` **in the
+    /// same guest call**. Consuming them here is what closes the unbounded
+    /// growth the previous split drain left behind: every other reader now goes
+    /// through [`Self::descriptor`]/[`Self::methods_cached`] and never re-enters
+    /// the guest.
     ///
     /// # Errors
     ///
     /// Returns an error when the guest's `describe` export fails or traps.
     pub fn describe(&self) -> FResult<crate::ferris::framework::descriptor::Descriptor> {
-        let described = self.invoke(|store, instance| match instance.call_describe(store) {
-            Ok(Ok(describe)) => Ok(describe),
-            Ok(Err(error)) => Err(plugin_error(&self.name, "describe", &error)),
-            Err(e) => Err(WasmError::Trap {
-                name: self.name.clone(),
-                call: "describe",
-                source: e,
-            }),
-        })?;
+        let (described, declared) =
+            self.invoke(
+                |store, instance| match instance.call_describe(&mut *store) {
+                    Ok(Ok(describe)) => {
+                        let declared = store.data_mut().take_declared_doctypes();
+                        Ok((describe, declared))
+                    }
+                    Ok(Err(error)) => Err(plugin_error(&self.name, "describe", &error)),
+                    Err(e) => Err(WasmError::Trap {
+                        name: self.name.clone(),
+                        call: "describe",
+                        source: e,
+                    }),
+                },
+            )?;
         self.install_grants(&described)?;
+        let methods = described
+            .methods()
+            .into_iter()
+            .map(MethodSpec::from)
+            .collect();
+        *self.described.write() = Some(Arc::new(Description {
+            descriptor: Arc::new(described.clone()),
+            methods,
+            declared: parking_lot::Mutex::new(declared),
+        }));
         Ok(described)
+    }
+
+    /// The typed descriptor of the component that is running, from the cache.
+    ///
+    /// Calls the guest's `describe` once when nothing has been published yet; a
+    /// hot reload is a fresh [`Plugin`], so it describes itself again rather
+    /// than inheriting the replaced component's answer.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the guest's `describe` export fails or traps.
+    pub fn descriptor(&self) -> FResult<Arc<crate::ferris::framework::descriptor::Descriptor>> {
+        Ok(Arc::clone(&self.description()?.descriptor))
+    }
+
+    /// The API methods the app declared, from the same cache as
+    /// [`Self::descriptor`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the guest's `describe` export fails or traps.
+    pub fn methods_cached(&self) -> FResult<Arc<[MethodSpec]>> {
+        Ok(Arc::clone(&self.description()?.methods))
+    }
+
+    /// The cached description, describing the guest first if necessary.
+    fn description(&self) -> FResult<Arc<Description>> {
+        if let Some(cached) = self.described.read().as_ref() {
+            return Ok(Arc::clone(cached));
+        }
+        self.describe()?;
+        self.described.read().as_ref().map_or_else(
+            || {
+                // `describe()` publishes on every success; reaching this means
+                // an internal invariant broke, and inventing an empty
+                // descriptor would silently drop the app's surface.
+                Err(WasmError::Instantiate {
+                    name: self.name.clone(),
+                    source: wasmtime::Error::msg(
+                        "describe() returned without publishing a description",
+                    ),
+                })
+            },
+            |cached| Ok(Arc::clone(cached)),
+        )
     }
 
     /// Drain the `DocType` documents the guest declared through `schema.declare-doctype`
     /// during the last `describe()`.
     ///
-    /// Consuming the list is the point: a reload re-runs `describe()`, and a
-    /// declaration that stayed staged would be replayed against the registry
-    /// on every call. The plugin store validates and registers them before the
-    /// component serves a request.
+    /// The declarations were drained out of the guest's host state inside
+    /// `describe()` itself and kept in the cached [`Description`]; this takes
+    /// them from there, so a second take is empty. A plugin that has not
+    /// described itself has nothing staged.
     #[must_use]
     pub fn take_declared_doctypes(&self) -> Vec<String> {
-        self.store.lock().data_mut().take_declared_doctypes()
+        self.described
+            .read()
+            .as_ref()
+            .map_or_default(|description| std::mem::take(&mut *description.declared.lock()))
     }
 
     /// Install the grant the app's declaration earns under the operator

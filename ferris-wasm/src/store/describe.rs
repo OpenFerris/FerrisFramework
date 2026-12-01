@@ -25,6 +25,10 @@ impl PluginStore {
 
     /// `describe()` of the app registered under `name` (SRV17).
     ///
+    /// Served from the instance's cached description, so a `/plugins/{name}`
+    /// read or an API method call only re-enters the guest when this instance
+    /// has not described itself yet.
+    ///
     /// # Errors
     ///
     /// Returns an error when no app is registered under `name` or its
@@ -33,7 +37,7 @@ impl PluginStore {
         let Some(plugin) = self.get(name) else {
             anyhow::bail!("plugin `{name}` is not loaded");
         };
-        let res = plugin.describe();
+        let res = plugin.descriptor().map(|descriptor| (*descriptor).clone());
         self.guard_trap(res, name).map_err(anyhow::Error::from)
     }
 
@@ -71,12 +75,10 @@ impl PluginStore {
     /// Returns an error when no plugin is loaded or the guest's `describe`
     /// call fails.
     pub fn methods(&self) -> Result<Vec<MethodSpec>> {
-        let described = self.describe()?;
-        Ok(described
-            .methods()
-            .into_iter()
-            .map(MethodSpec::from)
-            .collect())
+        let Some(plugin) = self.loaded() else {
+            anyhow::bail!("no plugin loaded");
+        };
+        self.methods_for(plugin.name())
     }
 
     /// The network surface the loaded app declared: routes, capabilities, the
@@ -114,16 +116,19 @@ impl PluginStore {
 
     /// The API methods the app registered under `name` declares (SRV17).
     ///
+    /// Served from the instance's cached description; only the first read on a
+    /// fresh instance enters the guest.
+    ///
     /// # Errors
     ///
     /// Returns an error when no app is registered under `name` or the guest's
     /// `describe()` call fails.
     pub fn methods_for(&self, name: &str) -> Result<Vec<MethodSpec>> {
-        let described = self.describe_of(name)?;
-        Ok(described
-            .methods()
-            .into_iter()
-            .map(MethodSpec::from)
-            .collect())
+        let Some(plugin) = self.get(name) else {
+            anyhow::bail!("plugin `{name}` is not loaded");
+        };
+        let res = plugin.methods_cached();
+        let methods = self.guard_trap(res, name).map_err(anyhow::Error::from)?;
+        Ok(methods.iter().cloned().collect())
     }
 }

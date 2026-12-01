@@ -54,8 +54,11 @@ impl PluginStore {
         }
         let mut wired = Vec::new();
         for plugin in plugins {
+            // The cache: a plugin that already described itself (boot preload,
+            // wiring, a recovered instance) is not re-entered here.
+            let res = plugin.descriptor();
             let described = self
-                .guard_trap(plugin.describe(), plugin.name())
+                .guard_trap(res, plugin.name())
                 .map_err(anyhow::Error::from)?;
             let declared = plugin.take_declared_doctypes();
             wired.extend(self.register_doctypes_of(
@@ -270,12 +273,13 @@ impl PluginStore {
     }
 
     /// Wire the lifecycle hooks of a plugin that is not published yet. The
-    /// `describe()` call here is deliberately **not** trap-guarded: this plugin
-    /// is not published, so a trap must fail the reload cleanly (the previous
-    /// plugin stays serving) instead of [`PluginStore::recover_after_trap`]
-    /// swapping in a half-wired component.
+    /// description is read from the instance's cache (describing it first if
+    /// this is the first consumer) and is deliberately **not** trap-guarded:
+    /// this plugin is not published, so a trap must fail the reload cleanly
+    /// (the previous plugin stays serving) instead of
+    /// [`PluginStore::recover_after_trap`] swapping in a half-wired component.
     pub(super) fn wire_events_of(self: &Arc<Self>, plugin: &Arc<Plugin>) -> Result<()> {
-        let described = plugin.describe()?;
+        let described = plugin.descriptor()?;
         let declared = plugin.take_declared_doctypes();
         for doctype in self.register_doctypes_of(plugin.name(), &described, &declared, plugin)? {
             for (point, event) in EVENT_POINTS {

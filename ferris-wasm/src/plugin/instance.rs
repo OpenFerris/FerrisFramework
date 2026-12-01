@@ -6,6 +6,7 @@ use crate::runtime::SharedRuntime;
 use crate::{FerrisApp, StreamInfo};
 use ferris_auth::User;
 use parking_lot::Mutex;
+use std::sync::Arc;
 use wasmtime::component::{self, Component, Linker};
 
 use super::wasi::add_selective_wasi;
@@ -15,6 +16,27 @@ use super::wasi::add_selective_wasi;
 /// `_start` runs guest code, so a fresh store needs a real deadline — not the
 /// wasmtime default of 0, which is "already elapsed" and traps immediately.
 const INSTANTIATE_EPOCH_BUDGET: u64 = 1_000;
+
+/// What one successful `describe()` published for this instance.
+///
+/// The host consumed the guest's `describe` export several times per boot and
+/// once per `/api/method` call, and every call restaged the `DocType`s declared
+/// through `schema.declare-doctype` into a vector nothing drained. Holding the
+/// answer here makes `describe` the one refresh primitive: it drains the
+/// declarations in the same guest call, projects the methods once, and later
+/// readers (`Plugin::descriptor`, `Plugin::methods_cached`, the store's
+/// `describe_of`/`methods_for`) read the cache instead of re-entering the guest.
+pub struct Description {
+    /// The typed descriptor the guest answered.
+    pub(crate) descriptor: Arc<crate::ferris::framework::descriptor::Descriptor>,
+    /// The declared API methods, already projected to [`MethodSpec`].
+    ///
+    /// [`MethodSpec`]: crate::descriptor::MethodSpec
+    pub(crate) methods: Arc<[crate::descriptor::MethodSpec]>,
+    /// The `DocType` JSON staged by `schema.declare-doctype` during that same
+    /// `describe` call. Drained once by the wiring pass; a second take is empty.
+    pub(crate) declared: Mutex<Vec<String>>,
+}
 
 /// A loaded app plugin, pinned to the shared runtime's engine.
 ///
@@ -38,6 +60,10 @@ pub struct Plugin {
     /// [`Plugin::store`]; this marker turns that into a typed error while
     /// leaving calls from *other* threads to serialize normally.
     pub(super) owner: parking_lot::Mutex<Option<std::thread::ThreadId>>,
+    /// The last successful `describe()`, cached so an API call, a
+    /// `/plugins/{name}` read or a second boot consumer does not re-enter the
+    /// guest. Replaced whole on every successful describe; `None` until then.
+    pub(super) described: parking_lot::RwLock<Option<Arc<Description>>>,
 }
 
 impl std::fmt::Debug for Plugin {
@@ -143,6 +169,7 @@ impl Plugin {
             store: Mutex::new(store),
             network: parking_lot::RwLock::new(None),
             owner: parking_lot::Mutex::new(None),
+            described: parking_lot::RwLock::new(None),
         })
     }
 

@@ -1548,6 +1548,14 @@ world ferris-app {
     import descriptor;
 
     /// Typed descriptor: capabilities and the flat list of declarations.
+    ///
+    /// The host calls this **once per instance**: at load, and again on the
+    /// replacement instance after a trap. It caches the answer (descriptor,
+    /// methods and the `DocType`s staged through `schema.declare-doctype`) and
+    /// serves every later read from that cache, so an app must not expect the
+    /// host to re-describe itself per request. A reload is a new instance and
+    /// describes itself again; an app that needs a changed declaration must be
+    /// reloaded.
     export describe: func() -> result<descriptor, error>;
 
     /// Dispatch one inbound HTTP request. `route-id` names the matched route (or
