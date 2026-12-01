@@ -256,6 +256,19 @@ document store, config, schema, scheduler, notifications, pubsub) or specific
 inheritable via `method.overrides` + `data.call`, resolved by
 `ferris_api::MethodRegistry` (Core).
 
+**Threads are opt-in and artifact-driven.** `RuntimeConfig::wasm_threads`
+defaults to `false`; when on it builds a second, threaded engine and every
+ordinary component still runs on the base engine, which rejects a shared memory
+at validation. The load path scans the artifact before compiling
+(`sandbox::scan_component`): a shared memory or atomics with threads off is a
+typed rejection, and a shared memory whose live declared maximum exceeds
+`RuntimeConfig::max_shared_memory_bytes` (default 64 MiB) is refused before any
+guest code runs. After instantiation the descriptor must declare `threads` and
+the operator's `grants.toml` must approve it, or the app is not published. The
+scanner — not the descriptor — selects the engine and the cap. No pinned Rust
+target can emit a valid threaded component today; treat the feature as reserved
+for trusted, out-of-band artifacts.
+
 ### Native modules and the API seam
 
 `ferris-api` (Core) defines the `Module` contract. This repository implements it
