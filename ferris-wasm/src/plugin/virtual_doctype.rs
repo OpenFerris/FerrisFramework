@@ -7,7 +7,7 @@
 //! route id [`VIRTUAL_ROUTE_ID`] instead of a new world export: a new required
 //! export makes every component compiled against the previous contract fail to
 //! instantiate (`no export 'virtual-call' found`, verified against the 0.4.0
-//! fixtures), so the provider is additive by construction this way.
+//! fixtures of that wave), so the provider is additive by construction this way.
 //!
 //! The request carries the operation in a JSON envelope; a `200` answer is the
 //! op's JSON, and every other status is turned back into the typed
@@ -189,10 +189,16 @@ mod tests {
 
         // `invoke` marks the task as being inside a guest call, exactly as a
         // running guest export does. The nested call must return before it
-        // touches the store lock.
+        // touches the store lock (and before it could nest `run_concurrent`).
         let outcome = plugin
-            .invoke(async |_store, _instance| {
-                Ok::<_, WasmError>(plugin.virtual_call("count", "ProbeVirtual", None, "{}", None))
+            .invoke("virtual-call", async |_accessor, _instance| {
+                Ok(Ok(plugin.virtual_call(
+                    "count",
+                    "ProbeVirtual",
+                    None,
+                    "{}",
+                    None,
+                )))
             })
             .await
             .expect("the guard itself must not fail");

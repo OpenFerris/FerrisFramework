@@ -14,11 +14,14 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use wasmtime::component::Accessor;
+
 use crate::FerrisApp;
 use crate::error::{Result as FResult, WasmError};
 use crate::host::HostApi;
 use crate::host_impl::RealHostState;
 
+use super::errors::plugin_error;
 use super::instance::Plugin;
 
 /// How long a host-side Virtual `DocType` call waits for an instance that is
@@ -106,13 +109,28 @@ impl Drop for HostScope {
 pub(super) const PER_CALL_EPOCH_BUDGET: u64 = 1_000;
 
 impl Plugin {
-    /// Run `f` against the plugin's store, with the epoch deadline armed so a
-    /// runaway plugin is trapped instead of blocking the host.
+    /// Run one guest export as a concurrent task of this instance.
+    ///
+    /// The nine `ferris-app` exports are `async func` (WIT 0.5.0), so the
+    /// generated `call_*` methods take an [`Accessor`] and have to run inside
+    /// [`wasmtime::Store::run_concurrent`]. `f` receives that accessor plus the
+    /// instance, returns the guest's own `result<_, error>` lifted into the
+    /// host error type, and is expected to set any ambient identity *inside*
+    /// its body (the store is only reachable through the accessor there).
+    ///
+    /// Both error layers are mapped here, once: the wasmtime error of driving
+    /// the call (a trap, an expired epoch deadline, a poisoned store) becomes
+    /// [`WasmError::Trap`] labelled with `call`, and the guest's own
+    /// `types::error` becomes the typed [`WasmError::PluginError`].
     pub(super) async fn invoke<T>(
         &self,
-        f: impl AsyncFnOnce(&mut wasmtime::Store<RealHostState>, &FerrisApp) -> FResult<T>,
+        call: &'static str,
+        f: impl AsyncFnOnce(
+            &Accessor<RealHostState>,
+            &FerrisApp,
+        ) -> wasmtime::Result<std::result::Result<T, crate::Error>>,
     ) -> FResult<T> {
-        self.invoke_bounded(None, f).await
+        self.invoke_bounded(call, None, f).await
     }
 
     /// [`Self::invoke`] with a bound on how long it waits for the instance.
@@ -122,36 +140,65 @@ impl Plugin {
     /// becomes the typed [`WasmError::PluginBusy`] instead.
     pub(super) async fn invoke_bounded<T>(
         &self,
+        call: &'static str,
         budget: Option<Duration>,
-        f: impl AsyncFnOnce(&mut wasmtime::Store<RealHostState>, &FerrisApp) -> FResult<T>,
+        f: impl AsyncFnOnce(
+            &Accessor<RealHostState>,
+            &FerrisApp,
+        ) -> wasmtime::Result<std::result::Result<T, crate::Error>>,
     ) -> FResult<T> {
-        let Some(budget) = budget else {
-            let mut store = self.store.lock().await;
-            return self.call_in(&mut store, f).await;
+        let mut store = match budget {
+            Some(budget) => tokio::time::timeout(budget, self.store.lock())
+                .await
+                .map_err(|_| WasmError::PluginBusy {
+                    name: self.name.clone(),
+                    seconds: budget.as_secs(),
+                })?,
+            None => self.store.lock().await,
         };
-        let mut store = tokio::time::timeout(budget, self.store.lock())
-            .await
-            .map_err(|_| WasmError::PluginBusy {
-                name: self.name.clone(),
-                seconds: budget.as_secs(),
-            })?;
-        self.call_in(&mut store, f).await
+        self.call_in(&mut store, call, f).await
     }
 
     /// Run one guest call against an already-locked store.
     ///
     /// Arms the per-call epoch deadline, resets the ambient identity and marks
     /// the task as being inside a guest call for the duration of `f`.
+    ///
+    /// `run_concurrent` cannot nest: a host import that re-enters this instance
+    /// would panic inside wasmtime, so the task-scoped flag refuses it first
+    /// (see [`in_guest_call`]).
     pub(super) async fn call_in<T>(
         &self,
         store: &mut wasmtime::Store<RealHostState>,
-        f: impl AsyncFnOnce(&mut wasmtime::Store<RealHostState>, &FerrisApp) -> FResult<T>,
+        call: &'static str,
+        f: impl AsyncFnOnce(
+            &Accessor<RealHostState>,
+            &FerrisApp,
+        ) -> wasmtime::Result<std::result::Result<T, crate::Error>>,
     ) -> FResult<T> {
         store.set_epoch_deadline(PER_CALL_EPOCH_BUDGET);
         // Every guest call starts from a clean ambient scope and leaves one
-        // behind, even when the guest traps mid-call.
+        // behind, even when the guest traps mid-call. The guard owns a clone of
+        // the host API, so it survives the borrow the event loop takes.
         let _scope = HostScope::enter(store);
-        IN_GUEST_CALL.scope(true, f(store, &self.instance)).await
+        let instance = &self.instance;
+        // Two wasmtime layers: the event loop's own error, then the call's.
+        let outcome = IN_GUEST_CALL
+            .scope(true, async {
+                store
+                    .run_concurrent(async |accessor| f(accessor, instance).await)
+                    .await
+            })
+            .await;
+        match outcome {
+            Ok(Ok(Ok(value))) => Ok(value),
+            Ok(Ok(Err(error))) => Err(plugin_error(&self.name, call, &error)),
+            Ok(Err(source)) | Err(source) => Err(WasmError::Trap {
+                name: self.name.clone(),
+                call,
+                source,
+            }),
+        }
     }
 }
 

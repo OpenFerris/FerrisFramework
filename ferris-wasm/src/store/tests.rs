@@ -264,7 +264,7 @@ async fn before_event_that_cannot_dispatch_is_an_error() {
         })
         .await
         .expect_err("a before-* that cannot run must not succeed");
-    assert!(dispatching() == false, "the scope must not leak");
+    assert!(!dispatching(), "the scope must not leak");
     assert!(
         matches!(
             err,
