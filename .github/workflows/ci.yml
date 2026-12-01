@@ -31,10 +31,29 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: framework
+      # Framework crates reference ../../FerrisCore by path, so a change that
+      # spans both repositories must be checked against its sibling branch, not
+      # against Core's `develop` (a stale Core fails the lock and the symbols).
+      # Order: `FERRIS_CORE_REF` repository variable, a Core branch with the
+      # same name, then `develop`.
+      - name: Resolve the paired FerrisCore ref
+        id: core
+        run: |
+          ref="${{ vars.FERRIS_CORE_REF }}"
+          if [ -z "$ref" ]; then
+            ref="${{ github.head_ref || github.ref_name }}"
+          fi
+          if git ls-remote --exit-code --heads \
+              "https://github.com/${{ github.repository_owner }}/FerrisCore.git" "$ref" >/dev/null 2>&1; then
+            echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          else
+            echo "ref=develop" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/FerrisCore
           path: FerrisCore
+          ref: ${{ steps.core.outputs.ref }}
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.0
@@ -50,10 +69,29 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: framework
+      # Framework crates reference ../../FerrisCore by path, so a change that
+      # spans both repositories must be checked against its sibling branch, not
+      # against Core's `develop` (a stale Core fails the lock and the symbols).
+      # Order: `FERRIS_CORE_REF` repository variable, a Core branch with the
+      # same name, then `develop`.
+      - name: Resolve the paired FerrisCore ref
+        id: core
+        run: |
+          ref="${{ vars.FERRIS_CORE_REF }}"
+          if [ -z "$ref" ]; then
+            ref="${{ github.head_ref || github.ref_name }}"
+          fi
+          if git ls-remote --exit-code --heads \
+              "https://github.com/${{ github.repository_owner }}/FerrisCore.git" "$ref" >/dev/null 2>&1; then
+            echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          else
+            echo "ref=develop" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/FerrisCore
           path: FerrisCore
+          ref: ${{ steps.core.outputs.ref }}
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.0
@@ -85,10 +123,29 @@ jobs:
           path: framework
       # The SPA loads the wasm handles and `i18n-audit.mjs` reads the Core
       # catalogues, so the sibling checkout is required here too.
+      # Framework crates reference ../../FerrisCore by path, so a change that
+      # spans both repositories must be checked against its sibling branch, not
+      # against Core's `develop` (a stale Core fails the lock and the symbols).
+      # Order: `FERRIS_CORE_REF` repository variable, a Core branch with the
+      # same name, then `develop`.
+      - name: Resolve the paired FerrisCore ref
+        id: core
+        run: |
+          ref="${{ vars.FERRIS_CORE_REF }}"
+          if [ -z "$ref" ]; then
+            ref="${{ github.head_ref || github.ref_name }}"
+          fi
+          if git ls-remote --exit-code --heads \
+              "https://github.com/${{ github.repository_owner }}/FerrisCore.git" "$ref" >/dev/null 2>&1; then
+            echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          else
+            echo "ref=develop" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/FerrisCore
           path: FerrisCore
+          ref: ${{ steps.core.outputs.ref }}
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.0
@@ -175,10 +232,29 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: framework
+      # Framework crates reference ../../FerrisCore by path, so a change that
+      # spans both repositories must be checked against its sibling branch, not
+      # against Core's `develop` (a stale Core fails the lock and the symbols).
+      # Order: `FERRIS_CORE_REF` repository variable, a Core branch with the
+      # same name, then `develop`.
+      - name: Resolve the paired FerrisCore ref
+        id: core
+        run: |
+          ref="${{ vars.FERRIS_CORE_REF }}"
+          if [ -z "$ref" ]; then
+            ref="${{ github.head_ref || github.ref_name }}"
+          fi
+          if git ls-remote --exit-code --heads \
+              "https://github.com/${{ github.repository_owner }}/FerrisCore.git" "$ref" >/dev/null 2>&1; then
+            echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          else
+            echo "ref=develop" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/FerrisCore
           path: FerrisCore
+          ref: ${{ steps.core.outputs.ref }}
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.0
