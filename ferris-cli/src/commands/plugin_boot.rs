@@ -219,26 +219,57 @@ pub fn order_by_dependencies(
 ///
 /// `compile_cache` is on for the same reason `ferris dev` set it: reloads and
 /// multi-app boots compile each artifact once instead of re-running cranelift
-/// over the whole component. The WASM epoch clock is deliberately **not**
-/// started here — `ferris_server::Server::run` owns it for the process lifetime
-/// (C4), and a second clock would make every call deadline fire sooner.
+/// over the whole component. When a project directory is known, the cache lives
+/// in it (`<project>/.cache/wasmtime`) instead of the operator's home; a
+/// `FERRIS_WASM_CACHE_DIR` in the environment still wins, and a directory that
+/// cannot be used downgrades to "no cache" with a warning rather than failing
+/// the boot.
+///
+/// The WASM epoch clock is started by [`PluginStore::new`] (idempotently), so
+/// the guest calls this module makes during boot — compile, `describe`, wiring —
+/// are covered by the same deadline as a request. `rt` is entered for that
+/// call, because the CLI builds the store from a synchronous function and
+/// [`PluginStore::new`] needs a tokio context to spawn the clock.
 ///
 /// # Errors
 ///
 /// The wasmtime engine cannot be configured.
-pub fn new_store(pool: Db, worlds: Option<&Path>) -> Result<Arc<PluginStore>> {
+pub fn new_store(
+    pool: Db,
+    worlds: Option<&Path>,
+    project_dir: Option<&Path>,
+) -> Result<Arc<PluginStore>> {
     // The WIT `platform::features()` import must answer before the first
     // `describe()` below, not only after `Server::run` publishes the same set.
     let _ = ferris_server::host_features::install_compiled();
     let runtime = Arc::new(SharedRuntime::new(RuntimeConfig {
         compile_cache: true,
+        compile_cache_dir: cache_directory(project_dir),
         ..Default::default()
     })?);
+    // Entering the ambient handle is what lets `PluginStore::new` start the
+    // epoch clock from a synchronous boot path; without it the clock would only
+    // start at `Server::run`, after every boot-time guest call. Outside any
+    // runtime (a plain `#[test]`, a tool) there is no handle and no clock.
+    let handle = tokio::runtime::Handle::try_current().ok();
+    let _guard = handle.as_ref().map(tokio::runtime::Handle::enter);
     let store = PluginStore::new(runtime, pool);
     Ok(Arc::new(match worlds {
         Some(dir) => store.with_worlds(dir),
         None => store,
     }))
+}
+
+/// Compile-cache directory for a project: `<project>/.cache/wasmtime`.
+///
+/// `None` when no project is known (the runtime's default applies) or when the
+/// operator pinned `FERRIS_WASM_CACHE_DIR`, which the runtime reads itself and
+/// which must not be shadowed by this bench-local path.
+fn cache_directory(project_dir: Option<&Path>) -> Option<PathBuf> {
+    if std::env::var_os(ferris_wasm::CACHE_DIR_ENV).is_some() {
+        return None;
+    }
+    project_dir.map(|dir| dir.join(".cache").join("wasmtime"))
 }
 
 /// Compile, wire and publish one component.
@@ -257,28 +288,19 @@ pub fn new_store(pool: Db, worlds: Option<&Path>) -> Result<Arc<PluginStore>> {
 /// The file cannot be read, is not a valid component, or its `describe()`/
 /// `DocType` registration fails.
 ///
-/// # Panics
-///
-/// `rt` must be a multi-threaded runtime: wiring calls the guest's `describe()`,
-/// whose host imports park a worker through `block_in_place`. Every caller here
-/// builds a multi-thread runtime (`serve::start`, `ferris dev`).
-pub fn load(
-    rt: &tokio::runtime::Runtime,
-    store: &Arc<PluginStore>,
-    app: &AppComponent,
-) -> Result<()> {
+pub async fn load(store: &Arc<PluginStore>, app: &AppComponent) -> Result<()> {
     let component = load_component(&app.path)
         .with_context(|| format!("cannot read app component {}", app.path.display()))?;
-    rt.block_on(async {
-        tokio::task::block_in_place(|| store.swap_load_and_wire(&component, &app.name))
-    })
-    .with_context(|| {
-        format!(
-            "app `{}` failed to load from {}",
-            app.name,
-            app.path.display()
-        )
-    })?;
+    store
+        .swap_load_and_wire_owned(component, &app.name)
+        .await
+        .with_context(|| {
+            format!(
+                "app `{}` failed to load from {}",
+                app.name,
+                app.path.display()
+            )
+        })?;
     info!(
         app = %app.name,
         path = %app.path.display(),
@@ -410,8 +432,7 @@ pub async fn seed_config(pool: &Db, app: &str, values: &BTreeMap<String, String>
 /// The plugin store's wasmtime engine cannot be configured, the directory cannot
 /// be read, an app listed in [`AppsConfig::enabled`] is missing, a world's
 /// `config.toml` is invalid, or a component fails to load.
-pub fn bootstrap(
-    rt: &tokio::runtime::Runtime,
+pub async fn bootstrap(
     pool: Db,
     apps: &AppsConfig,
     project_dir: &Path,
@@ -442,7 +463,7 @@ pub fn bootstrap(
         return Ok(None);
     }
 
-    let store = new_store(pool.clone(), Some(&dir))?;
+    let store = new_store(pool.clone(), Some(&dir), Some(project_dir))?;
     // Prepare every world and config before any component is published. The
     // preload reads each app's `requires-apps`; nothing is registered or
     // swapped yet, so a published app can never outrun its dependency.
@@ -457,25 +478,25 @@ pub fn bootstrap(
         // site, applied before `load` so `describe()` and the first `config-get`
         // already see the operator's values.
         if let Some(values) = read_world_config(&world)? {
-            rt.block_on(seed_config(&pool, &app.name, &values))
+            seed_config(&pool, &app.name, &values)
+                .await
                 .with_context(|| format!("cannot apply the config of app `{}`", app.name))?;
             debug!(app = %app.name, keys = values.len(), "app config seeded");
         }
     }
-    let (mut preloaded, requires) = preload_all(rt, &store, &discovered)?;
+    let (mut preloaded, requires) = preload_all(&store, &discovered).await?;
     let ordered = order_by_dependencies(&discovered, &requires)?;
     for app in &ordered {
         let plugin = preloaded.remove(&app.name).ok_or_else(|| {
             anyhow::anyhow!("app `{}` was not preloaded before publishing", app.name)
         })?;
-        rt.block_on(async { tokio::task::block_in_place(|| store.publish_component(&plugin)) })
-            .with_context(|| {
-                format!(
-                    "app `{}` failed to load from {}",
-                    app.name,
-                    app.path.display()
-                )
-            })?;
+        store.publish_component(&plugin).await.with_context(|| {
+            format!(
+                "app `{}` failed to load from {}",
+                app.name,
+                app.path.display()
+            )
+        })?;
         info!(
             app = %app.name,
             path = %app.path.display(),
@@ -492,8 +513,7 @@ pub fn bootstrap(
 
 /// Compile every discovered app once and read its `requires-apps`, without
 /// publishing or wiring anything.
-fn preload_all(
-    rt: &tokio::runtime::Runtime,
+async fn preload_all(
     store: &Arc<PluginStore>,
     apps: &[AppComponent],
 ) -> Result<(
@@ -505,10 +525,9 @@ fn preload_all(
     for app in apps {
         let bytes = std::fs::read(&app.path)
             .with_context(|| format!("cannot read app component {}", app.path.display()))?;
-        let plugin = rt
-            .block_on(async {
-                tokio::task::block_in_place(|| store.preload_component(&bytes, &app.name))
-            })
+        let plugin = store
+            .preload_component_owned(bytes, &app.name)
+            .await
             .with_context(|| {
                 format!(
                     "app `{}` failed to load from {}",
@@ -516,8 +535,9 @@ fn preload_all(
                     app.path.display()
                 )
             })?;
-        let described = rt
-            .block_on(async { tokio::task::block_in_place(|| plugin.describe()) })
+        let described = plugin
+            .describe()
+            .await
             .with_context(|| format!("app `{}` failed to describe itself", app.name))?;
         requires.insert(
             app.name.clone(),
@@ -543,22 +563,18 @@ fn preload_all(
 ///
 /// A component cannot be read/compiled/described, a required app is absent, or
 /// the graph has a cycle.
-pub fn validate_dependencies(
-    rt: &tokio::runtime::Runtime,
-    pool: Db,
-    dir: &Path,
-    apps: &[AppComponent],
-) -> Result<()> {
-    let store = new_store(pool.clone(), Some(dir))?;
+pub async fn validate_dependencies(pool: Db, dir: &Path, apps: &[AppComponent]) -> Result<()> {
+    let store = new_store(pool.clone(), Some(dir), None)?;
     // Mirror bootstrap: `describe()` may read the app's `config.toml`, so seed
     // the same defaults before asking for `requires-apps`.
     for app in apps {
         if let Some(values) = read_world_config(&dir.join(&app.name))? {
-            rt.block_on(seed_config(&pool, &app.name, &values))
+            seed_config(&pool, &app.name, &values)
+                .await
                 .with_context(|| format!("cannot apply the config of app `{}`", app.name))?;
         }
     }
-    let (_, requires) = preload_all(rt, &store, apps)?;
+    let (_, requires) = preload_all(&store, apps).await?;
     order_by_dependencies(apps, &requires)?;
     Ok(())
 }

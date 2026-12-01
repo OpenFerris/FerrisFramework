@@ -43,13 +43,14 @@ pub const fn is_not_implemented(response: &Response) -> bool {
 /// The guest trapped or rejected the call, or answered a status other than `2xx`
 /// (and `404`, which means "no hook").
 pub fn call(
+    rt: &Runtime,
     store: &PluginStore,
     app: &str,
     hook: LifecycleHook,
     from_version: Option<&str>,
     to_version: Option<&str>,
 ) -> Result<()> {
-    call_named(store, app, app, hook, from_version, to_version)
+    call_named(rt, store, app, app, hook, from_version, to_version)
 }
 
 /// [`call`] for a store whose instance name differs from the app's real name.
@@ -58,6 +59,7 @@ pub fn call(
 /// store therefore registers the instance as `world` while the envelope and the
 /// messages keep the app's name.
 fn call_named(
+    rt: &Runtime,
     store: &PluginStore,
     store_name: &str,
     app: &str,
@@ -65,7 +67,8 @@ fn call_named(
     from_version: Option<&str>,
     to_version: Option<&str>,
 ) -> Result<()> {
-    let response = store.lifecycle_hook_for(store_name, app, hook, from_version, to_version)?;
+    let response =
+        rt.block_on(store.lifecycle_hook_for(store_name, app, hook, from_version, to_version))?;
     let Some(response) = response else {
         info!(
             app,
@@ -167,22 +170,21 @@ fn run_instance(
         rt.block_on(plugin_boot::seed_config(&pool, store_name, &values))
             .with_context(|| format!("cannot apply the config of app `{app}`"))?;
     }
-    let store = plugin_boot::new_store(pool, Some(worlds))?;
-    plugin_boot::load(
-        rt,
+    let store = plugin_boot::new_store(pool, Some(worlds), None)?;
+    rt.block_on(plugin_boot::load(
         &store,
         &AppComponent {
             name: store_name.to_string(),
             path: component.to_path_buf(),
         },
-    )
+    ))
     .with_context(|| {
         format!(
             "app `{app}` could not be loaded to run its {} hook",
             hook.as_str()
         )
     })?;
-    call_named(&store, store_name, app, hook, from_version, to_version)
+    call_named(rt, &store, store_name, app, hook, from_version, to_version)
 }
 
 /// Call one hook for a component outside a site: the global catalogue or the

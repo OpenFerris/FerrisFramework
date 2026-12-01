@@ -7,45 +7,71 @@
 use crate::ferris::framework::types::Error as WitError;
 use crate::host::{Capability, HostState};
 
-use super::block_on;
+use super::{classify, with_state};
 
-impl crate::ferris::framework::config::Host for HostState {
-    fn get(&mut self, key: String) -> Result<Option<String>, WitError> {
-        self.require(Capability::Config)?;
-        if self.is_secret_config_key(&key) {
-            return Err(WitError::PermissionDenied(format!(
-                "config key `{key}` is `secret`: store the app's own secrets in /world/secrets"
-            )));
-        }
-        let plugin = self.plugin_name.clone();
-        block_on(async { self.api().config_get(&plugin, &key).await })
+impl crate::ferris::framework::config::Host for HostState {}
+
+impl<T> crate::ferris::framework::config::HostWithStore<T>
+    for wasmtime::component::HasSelf<HostState>
+where
+    T: 'static,
+{
+    async fn get(
+        accessor: &wasmtime::component::Accessor<T, Self>,
+        key: String,
+    ) -> Result<Option<String>, WitError> {
+        let call = with_state(accessor, |state| {
+            state.require(Capability::Config)?;
+            if state.is_secret_config_key(&key) {
+                return Err(WitError::PermissionDenied(format!(
+                    "config key `{key}` is `secret`: store the app's own secrets in /world/secrets"
+                )));
+            }
+            Ok(state.call())
+        })?;
+        classify(call.api().config_get(call.plugin(), &key).await)
     }
 
-    fn set(&mut self, key: String, value: String) -> Result<(), WitError> {
-        self.require(Capability::Config)?;
-        if self.is_secret_config_key(&key) {
-            return Err(WitError::PermissionDenied(format!(
-                "config key `{key}` is `secret`: the guest cannot write operator-owned material"
-            )));
-        }
-        let plugin = self.plugin_name.clone();
-        block_on(async { self.api().config_set(&plugin, &key, &value).await })
+    async fn set(
+        accessor: &wasmtime::component::Accessor<T, Self>,
+        key: String,
+        value: String,
+    ) -> Result<(), WitError> {
+        let call = with_state(accessor, |state| {
+            state.require(Capability::Config)?;
+            if state.is_secret_config_key(&key) {
+                return Err(WitError::PermissionDenied(format!(
+                    "config key `{key}` is `secret`: the guest cannot write operator-owned material"
+                )));
+            }
+            Ok(state.call())
+        })?;
+        classify(call.api().config_set(call.plugin(), &key, &value).await)
     }
 
-    fn list(&mut self) -> Result<Vec<String>, WitError> {
-        self.require(Capability::Config)?;
-        let plugin = self.plugin_name.clone();
-        block_on(async { self.api().config_list(&plugin).await })
+    async fn list(
+        accessor: &wasmtime::component::Accessor<T, Self>,
+    ) -> Result<Vec<String>, WitError> {
+        let call = with_state(accessor, |state| {
+            state.require(Capability::Config)?;
+            Ok(state.call())
+        })?;
+        classify(call.api().config_list(call.plugin()).await)
     }
 
-    fn delete(&mut self, key: String) -> Result<(), WitError> {
-        self.require(Capability::Config)?;
-        if self.is_secret_config_key(&key) {
-            return Err(WitError::PermissionDenied(format!(
-                "config key `{key}` is `secret`: the guest cannot delete operator-owned material"
-            )));
-        }
-        let plugin = self.plugin_name.clone();
-        block_on(async { self.api().config_delete(&plugin, &key).await })
+    async fn delete(
+        accessor: &wasmtime::component::Accessor<T, Self>,
+        key: String,
+    ) -> Result<(), WitError> {
+        let call = with_state(accessor, |state| {
+            state.require(Capability::Config)?;
+            if state.is_secret_config_key(&key) {
+                return Err(WitError::PermissionDenied(format!(
+                    "config key `{key}` is `secret`: the guest cannot delete operator-owned material"
+                )));
+            }
+            Ok(state.call())
+        })?;
+        classify(call.api().config_delete(call.plugin(), &key).await)
     }
 }

@@ -57,9 +57,13 @@ async fn store() -> Option<Arc<PluginStore>> {
     let store = Arc::new(PluginStore::new(runtime, pool));
     store
         .swap_load_with_name(&path, "probe")
+        .await
         .expect("probe-ok instantiates");
     // `describe()` is what installs the grant and the network surface.
-    store.describe_of("probe").expect("probe describes itself");
+    store
+        .describe_of("probe")
+        .await
+        .expect("probe describes itself");
     Some(store)
 }
 

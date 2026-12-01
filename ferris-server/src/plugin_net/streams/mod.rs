@@ -167,11 +167,14 @@ impl ServerStreams {
     }
 
     /// Whether `app` holds an outbound capability.
-    fn granted(&self, app: &str, capability: Capability) -> bool {
-        self.core
-            .store
-            .get(app)
-            .is_some_and(|plugin| plugin.grants().contains(capability))
+    ///
+    /// The grant set lives inside the instance's store, so reading it takes the
+    /// app's (async) store lock.
+    async fn granted(&self, app: &str, capability: Capability) -> bool {
+        match self.core.store.get(app) {
+            Some(plugin) => plugin.grants().await.contains(capability),
+            None => false,
+        }
     }
 
     /// How many byte-stream listeners are live: an entry with no write queue is

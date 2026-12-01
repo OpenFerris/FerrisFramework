@@ -41,8 +41,8 @@ pub use types::{
     CertUsage, DnsRecord, DnsRecordType, DnsSoa, DnsZone, DocAggregateRow, DocAggregateSpec,
     DocFilter, DocOp, DocRecord, ExecutionContext, JobState, ListDocsQuery, ListenerTransport,
     OutboundHttpRequest, OutboundHttpResponse, OutboundPolicy, OutboundStreamSpec, OutboundTls,
-    ProcessOutput, ProcessSpec, RawSpec, RawTransport, RequestContext, ScheduleInfo,
-    SchemaDoctypeMeta, SchemaFieldMeta, StreamInfo, StreamListenerSpec, TlsProtocol,
-    UdpListenerSpec, UdpSpec, UserContext, WriteDisposition, wit_client_identity,
+    ProcessOutput, ProcessSpec, RawSpec, RawTransport, Request, RequestContext, Response,
+    ScheduleInfo, SchemaDoctypeMeta, SchemaFieldMeta, StreamInfo, StreamListenerSpec, StreamState,
+    TlsProtocol, UdpListenerSpec, UdpSpec, UserContext, WriteDisposition, wit_client_identity,
 };
 pub(crate) use types::{new_registration_id, unix_millis};

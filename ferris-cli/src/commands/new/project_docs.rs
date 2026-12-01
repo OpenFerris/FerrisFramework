@@ -37,7 +37,7 @@ pub(super) fn render_readme(name: &str) -> String {
     format!(
         r#"# {name}
 
-A Ferris app: a WIT/WASM component. It compiles to `wasm32-wasip2` and runs as
+A Ferris app: a WIT/WASM component. It compiles to `wasm32-wasip3` and runs as
 a plugin inside the `ferris` binary — the framework hosts every service (the
 database, the file store, sockets, TLS certificates, schedules, delivery), and
 the plugin never touches any of them directly.

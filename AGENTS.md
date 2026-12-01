@@ -19,7 +19,7 @@ FerrisFramework builds inside the **pinned image** defined by this repository.
 | Orchestration | `compose.yaml` (service `ferris`, PostgreSQL, Redis) |
 | Workspace | this repository at `/workspace`; **FerrisCore at `/FerrisCore`** |
 | Toolchain | `rust-toolchain.toml` pins **1.100.0** |
-| Targets | `wasm32-unknown-unknown`, `wasm32-wasip2` |
+| Targets | `wasm32-unknown-unknown`, `wasm32-wasip2`, `wasm32-wasip3` |
 | Also inside | Bun 1.4.5, `wasm-bindgen-cli` 0.2.130, `cargo-leptos`, `wasm-tools` |
 | User | non-root `ferris`; `USER_ID`/`GROUP_ID` are build args (default 1000) |
 
@@ -256,6 +256,19 @@ document store, config, schema, scheduler, notifications, pubsub) or specific
 inheritable via `method.overrides` + `data.call`, resolved by
 `ferris_api::MethodRegistry` (Core).
 
+**Threads are opt-in and artifact-driven.** `RuntimeConfig::wasm_threads`
+defaults to `false`; when on it builds a second, threaded engine and every
+ordinary component still runs on the base engine, which rejects a shared memory
+at validation. The load path scans the artifact before compiling
+(`sandbox::scan_component`): a shared memory or atomics with threads off is a
+typed rejection, and a shared memory whose live declared maximum exceeds
+`RuntimeConfig::max_shared_memory_bytes` (default 64 MiB) is refused before any
+guest code runs. After instantiation the descriptor must declare `threads` and
+the operator's `grants.toml` must approve it, or the app is not published. The
+scanner — not the descriptor — selects the engine and the cap. No pinned Rust
+target can emit a valid threaded component today; treat the feature as reserved
+for trusted, out-of-band artifacts.
+
 ### Native modules and the API seam
 
 `ferris-api` (Core) defines the `Module` contract. This repository implements it
@@ -468,9 +481,10 @@ breaking.
 1. Branch `release/<version>` from `develop`.
 2. Bump the version in **both** `Cargo.toml` files, both `ferris.wit` copies,
    `FerrisDocs/project.json` and `CHANGELOG.md`.
-3. Rebuild the WIT fixture (`cargo build --target wasm32-wasip2 --manifest-path test/Cargo.toml`,
-   when the local scaffold exists) and the three probes in
-   `ferris-wasm/tests/fixtures/`.
+3. Rebuild the WIT fixture (`cargo build --target wasm32-wasip3 --manifest-path test/Cargo.toml`,
+   when the local scaffold exists; a pre-0.5 scaffold still builds as
+   `wasm32-wasip2`) and the probes in `ferris-wasm/tests/fixtures/`
+   (`wasm32-wasip2` for the legacy probes, `wasm32-wasip3` for `probe-p3`).
 4. Run every gate in §4 with `develop` checked out and CI green.
 5. PR `release/<version>` → `master`; merge with a merge commit.
 6. Tag `v<version>` on `master`, push the tag; the Docs workflow republishes the

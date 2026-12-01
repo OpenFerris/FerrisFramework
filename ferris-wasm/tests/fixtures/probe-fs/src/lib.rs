@@ -11,21 +11,15 @@ wit_bindgen::generate!({
 
 struct Probe;
 
-/// A 200 text reply (the host defaults the content-type).
-fn text(body: String) -> Response {
-    Response {
-        status: 200,
-        headers: vec![],
-        body: body.into_bytes(),
-    }
-}
+// `response`/`text` (a 200 with a streamed body) and the stream mechanics.
+include!("../../guest_support.rs");
 
 /// The typed descriptor: one catch-all route, an explicit public `auth-mode`
 /// and no other declarations (each absent kind is an empty section). The
 /// contract requires the capability request and the mounted routes; nothing
 /// here reaches a host service.
 impl Guest for Probe {
-    fn describe() -> Result<ferris::framework::descriptor::Descriptor, Error> {
+    async fn describe() -> Result<ferris::framework::descriptor::Descriptor, Error> {
         Ok(ferris::framework::descriptor::Descriptor {
             capabilities: vec![
                 ferris::framework::types::Capability::Routes,
@@ -54,8 +48,17 @@ impl Guest for Probe {
         })
     }
 
-    fn handle_request(_route_id: String, req: Request) -> Result<Response, Error> {
-        match req.path.as_str() {
+    async fn handle_request(_route_id: String, req: Request) -> Result<Response, Error> {
+        let Request {
+            path,
+            body: inbound,
+            ..
+        } = req;
+        // Drain the inbound body before dispatching: the host keeps writing
+        // the request stream until the guest reads it, so a route that
+        // ignores the body still has to consume it or the writer hangs.
+        let _body = inbound.collect().await;
+        match path.as_str() {
             // An absolute host path: the preopen is the only filesystem, so
             // this must never resolve.
             "/fs" => std::fs::read_to_string("/definitely/not/here")
@@ -80,11 +83,11 @@ impl Guest for Probe {
                 Ok(content) => Ok(text(format!("ESCAPED:{content}"))),
                 Err(e) => Ok(text(format!("refused:{e}"))),
             },
-            _ => Err(Error::NotFound(format!("unknown route: {}", req.path))),
+            _ => Err(Error::NotFound(format!("unknown route: {path}"))),
         }
     }
 
-    fn doctype_event(
+    async fn doctype_event(
         _event: String,
         _doctype: String,
         _name: String,
@@ -93,25 +96,25 @@ impl Guest for Probe {
         Ok(())
     }
 
-    fn ui_asset(_path: String) -> Result<Vec<u8>, Error> {
+    async fn ui_asset(_path: String) -> Result<Vec<u8>, Error> {
         Err(Error::NotFound("no assets".to_string()))
     }
 
-    fn ui_widget(_widget: String, _params: Vec<(String, String)>) -> Result<String, Error> {
+    async fn ui_widget(_widget: String, _params: Vec<(String, String)>) -> Result<String, Error> {
         Err(Error::NotFound("no widget".to_string()))
     }
 
-    fn handle_stream(_stream_id: String, _chunk: Vec<u8>) -> Result<Vec<u8>, Error> {
+    async fn handle_stream(_stream_id: String, _chunk: Vec<u8>) -> Result<Vec<u8>, Error> {
         Ok(Vec::new())
     }
 
-    fn handle_stream_event(_stream_id: String, _event: StreamEvent) -> Result<(), Error> {
+    async fn handle_stream_event(_stream_id: String, _event: StreamEvent) -> Result<(), Error> {
         Ok(())
     }
 
     /// The world exports a datagram entry point; this probe opens no datagram
     /// socket, so it drops whatever arrives.
-    fn handle_datagram(
+    async fn handle_datagram(
         _stream_id: String,
         _data: Vec<u8>,
         _peer: String,
@@ -119,7 +122,7 @@ impl Guest for Probe {
         Ok(Vec::new())
     }
 
-    fn handle_job(_job_type: String, _payload: String) -> Result<String, Error> {
+    async fn handle_job(_job_type: String, _payload: String) -> Result<String, Error> {
         Ok(String::new())
     }
 }

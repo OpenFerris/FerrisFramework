@@ -67,6 +67,7 @@ async fn loaded_store() -> Option<PluginStore> {
     let store = store().await;
     store
         .swap_load_with_name(probe_ok(), "probe")
+        .await
         .expect("probe-ok must instantiate");
     Some(store)
 }
@@ -80,6 +81,7 @@ async fn job_crosses_and_result_returns() {
     };
     let out = store
         .handle_job("task_nightly", "{\"doctype\":\"Task\"}")
+        .await
         .expect("handle-job answers");
     assert_eq!(
         out, "task_nightly|{\"doctype\":\"Task\"}",
@@ -94,6 +96,7 @@ async fn no_plugin_loaded_is_a_loud_error() {
     let store = store().await;
     let err = store
         .handle_job("task_nightly", "{}")
+        .await
         .expect_err("an empty store must refuse the job");
     assert!(
         format!("{err}").contains("no plugin loaded"),

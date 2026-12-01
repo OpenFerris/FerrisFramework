@@ -2,7 +2,8 @@
 //!
 //! It used to run `cargo run -- <args>` in the app project. That cannot work:
 //! `ferris new` writes a crate with `crate-type = ["cdylib"]` and a
-//! `.cargo/config.toml` pinning `target = "wasm32-wasip2"`, so there is no binary
+//! `.cargo/config.toml` pinning `target = "wasm32-wasip3"` (or `wasm32-wasip2` for
+//! an app scaffolded before 0.4.0), so there is no binary
 //! to run and `cargo run` fails at the manifest — after building the whole
 //! workspace. Two smaller things went with it: the interactive loop did not
 //! notice EOF (`read_line` returns `Ok(0)` there, not a line), so

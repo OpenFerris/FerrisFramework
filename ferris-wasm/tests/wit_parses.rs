@@ -281,6 +281,10 @@ fn type_str(ctx: &Resolve, ty: &Type) -> String {
                         .join(", ")
                 ),
                 TypeDefKind::Option(inner) => format!("option<{}>", type_str(ctx, inner)),
+                TypeDefKind::Stream(Some(inner)) => format!("stream<{}>", type_str(ctx, inner)),
+                TypeDefKind::Stream(None) => "stream".to_string(),
+                TypeDefKind::Future(Some(inner)) => format!("future<{}>", type_str(ctx, inner)),
+                TypeDefKind::Future(None) => "future".to_string(),
                 _ => def
                     .name
                     .clone()
@@ -475,8 +479,46 @@ fn framework_wit_parses() {
     );
 }
 
+/// 0.4.0 makes the nine world exports `async func` and every imported function
+/// `async func` as well.
+///
+/// The lift kind is part of the contract: the host drives an async call as a
+/// concurrent guest task (`Store::run_concurrent`), which is what lets a guest
+/// suspend on WASI p3 I/O. The imports are async in both directions: the guest
+/// awaits them and the host-side binding may await database, network or job
+/// work without parking a worker while the guest is suspended.
+#[test]
+fn world_exports_and_imports_are_async() {
+    let ctx = resolve();
+    let world = framework_world(&ctx);
+    let world_items = items(&ctx, world);
+
+    let exports: Vec<&str> = export_fns(world);
+    assert_eq!(exports.len(), 9, "the world exports nine functions");
+    for name in exports {
+        let Some(WorldItem::Function(function)) = world_items.get(name) else {
+            panic!("export `{name}` is not a freestanding function");
+        };
+        assert!(
+            function.kind.is_async(),
+            "export `{name}` must be declared `async func`: a sync lift cannot suspend on p3 I/O"
+        );
+    }
+
+    for service in IMPORTS {
+        for (name, function) in &iface(&ctx, &world_items, service).functions {
+            assert!(
+                function.kind.is_async(),
+                "import `{service}.{name}` must be declared `async func`: an audit of the imported \
+                 surface must not leave a synchronous host call that parks a worker"
+            );
+        }
+    }
+}
+
 /// The typed request boundary: the matched route id plus the typed inbound
-/// request from `types`, answered with the `http` response.
+/// request and the app's typed response, both from `types`. The bodies are
+/// `stream<u8>`, not buffered lists.
 #[test]
 fn handle_request_is_typed() {
     let ctx = resolve();
@@ -498,7 +540,7 @@ fn handle_request_is_typed() {
     assert_eq!(
         result_types(&ctx, handle_request),
         (Some("response".to_string()), Some("error".to_string())),
-        "handle-request returns `result<http::response, types::error>`"
+        "handle-request returns `result<types::response, types::error>`"
     );
     let Type::Id(req_id) = handle_request.params[1].ty else {
         panic!("handle-request's second parameter is not a named type");
@@ -506,7 +548,7 @@ fn handle_request_is_typed() {
     assert_eq!(
         type_name(&ctx, &Type::Id(req_id)),
         ("types", "request"),
-        "handle-request's parameter must be the typed request record"
+        "handle-request's parameter must be the typed inbound request record"
     );
     let ret = handle_request
         .result
@@ -519,8 +561,8 @@ fn handle_request_is_typed() {
     };
     assert_eq!(
         type_name(&ctx, &res.ok.expect("ok type")),
-        ("http", "response"),
-        "handle-request ok type"
+        ("types", "response"),
+        "handle-request ok type is the app response, not the outbound `http` one"
     );
 
     let types = iface(&ctx, &imports, "types");
@@ -531,10 +573,19 @@ fn handle_request_is_typed() {
             ("path", "string".to_string()),
             ("query", "string".to_string()),
             ("headers", "list<tuple<string, string>>".to_string()),
-            ("body", "list<u8>".to_string()),
+            ("body", "stream<u8>".to_string()),
             ("client-identity", "option<client-identity>".to_string()),
         ],
         "request fields"
+    );
+    assert_eq!(
+        record_fields(&ctx, types, "response"),
+        vec![
+            ("status", "u16".to_string()),
+            ("headers", "list<tuple<string, string>>".to_string()),
+            ("body", "stream<u8>".to_string()),
+        ],
+        "the app response carries a streamed body"
     );
     assert_eq!(
         record_fields(&ctx, types, "client-identity"),
@@ -545,6 +596,60 @@ fn handle_request_is_typed() {
             ("issuer", "string".to_string()),
         ],
         "client-identity fields"
+    );
+}
+
+/// Only the app's own inbound request and outbound response are streamed.
+/// Outbound HTTP keeps `list<u8>` bodies under the host's size policy, and the
+/// two `response` records stay distinct types (one per interface).
+#[test]
+fn app_bodies_are_streams_and_outbound_http_stays_buffered() {
+    let ctx = resolve();
+    let world = framework_world(&ctx);
+    let imports = items(&ctx, world);
+    let types = iface(&ctx, &imports, "types");
+    let http = iface(&ctx, &imports, "http");
+
+    assert_eq!(
+        record_fields(&ctx, types, "request")
+            .into_iter()
+            .find(|(name, _)| *name == "body"),
+        Some(("body", "stream<u8>".to_string())),
+        "types.request.body must be a `stream<u8>`"
+    );
+    assert_eq!(
+        record_fields(&ctx, types, "response")
+            .into_iter()
+            .find(|(name, _)| *name == "body"),
+        Some(("body", "stream<u8>".to_string())),
+        "types.response.body must be a `stream<u8>`"
+    );
+    assert_eq!(
+        record_fields(&ctx, http, "request")
+            .into_iter()
+            .find(|(name, _)| *name == "body"),
+        Some(("body", "option<list<u8>>".to_string())),
+        "outbound http.request.body stays a buffered `option<list<u8>>`"
+    );
+    assert_eq!(
+        record_fields(&ctx, http, "response")
+            .into_iter()
+            .find(|(name, _)| *name == "body"),
+        Some(("body", "list<u8>".to_string())),
+        "outbound http.response.body stays a buffered `list<u8>`"
+    );
+
+    let app_response = types
+        .types
+        .get("response")
+        .unwrap_or_else(|| panic!("types.response is missing"));
+    let outbound_response = http
+        .types
+        .get("response")
+        .unwrap_or_else(|| panic!("http.response is missing"));
+    assert_ne!(
+        app_response, outbound_response,
+        "the app response and the outbound http response are distinct records"
     );
 }
 

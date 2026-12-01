@@ -91,14 +91,19 @@ async fn run_plugin_stream(
 
     // Announce the transport so the plugin's `streams::info` import can answer
     // for this `stream-id` for the whole session.
-    let _ = plugins.register_stream(
-        &name,
-        &stream_id,
-        StreamInfo::new("websocket")
-            .auth_required(auth_required)
-            .client_identity(client_identity),
-    );
+    let _ = plugins
+        .register_stream(
+            &name,
+            &stream_id,
+            StreamInfo::new("websocket")
+                .auth_required(auth_required)
+                .client_identity(client_identity),
+        )
+        .await;
 
+    // One scratch buffer for the whole session: a frame is copied into it and
+    // the guest call borrows it, so a busy stream allocates no `Vec` per frame.
+    let mut chunk: Vec<u8> = Vec::new();
     let mut shutdown = ferris_api::shutdown::subscribe();
     loop {
         if *shutdown.borrow() {
@@ -115,18 +120,24 @@ async fn run_plugin_stream(
         };
         let Some(frame) = frame else { break };
         let Ok(frame) = frame else { break };
-        let chunk = match frame {
-            Message::Text(text) => text.as_str().as_bytes().to_vec(),
-            Message::Binary(bytes) => bytes.to_vec(),
+        match frame {
+            Message::Text(text) => {
+                chunk.clear();
+                chunk.extend_from_slice(text.as_str().as_bytes());
+            }
+            Message::Binary(bytes) => {
+                chunk.clear();
+                chunk.extend_from_slice(&bytes);
+            }
             Message::Close(_) => break,
             Message::Ping(_) | Message::Pong(_) => continue,
-        };
+        }
 
-        // The wasm call is blocking; park this worker out of the scheduler
-        // while it runs (same pattern as the HTTP plugin handlers).
-        let reply = run_plugin(|| {
+        // The guest call is a future: it is awaited, never parked.
+        let reply = run_plugin(async {
             plugins
                 .handle_stream_as(&name, &stream_id, &chunk, user.clone())
+                .await
                 .unwrap_or_default()
         })
         .await;
@@ -136,8 +147,8 @@ async fn run_plugin_stream(
     }
 
     // End of stream: forward the empty chunk (EOF) and forget the id.
-    let _ = run_plugin(|| plugins.handle_stream_as(&name, &stream_id, &[], user.clone())).await;
-    let _ = plugins.unregister_stream(&name, &stream_id);
+    let _ = run_plugin(plugins.handle_stream_as(&name, &stream_id, &[], user.clone())).await;
+    let _ = plugins.unregister_stream(&name, &stream_id).await;
 }
 
 /// One frame of a plugin stream over plain HTTP (dev UX). The request body is
@@ -168,15 +179,17 @@ pub(super) async fn plugin_stream_rest(
 
     // A stream may start on its first frame without a prior registration; make
     // `streams::info` answer for the id nonetheless.
-    let _ = plugins.register_stream(
-        &name,
-        &stream_id,
-        StreamInfo::new("rest")
-            .auth_required(auth_required)
-            .client_identity(client_identity),
-    );
+    let _ = plugins
+        .register_stream(
+            &name,
+            &stream_id,
+            StreamInfo::new("rest")
+                .auth_required(auth_required)
+                .client_identity(client_identity),
+        )
+        .await;
 
-    let resp = run_plugin(move || plugins.handle_stream_as(&name, &stream_id, &body, user)).await;
+    let resp = run_plugin(plugins.handle_stream_as(&name, &stream_id, &body, user)).await;
     match resp {
         Ok(out) => axum::response::Response::builder()
             .header("content-type", "application/octet-stream")
@@ -207,7 +220,7 @@ pub(super) async fn plugin_stream_eof(
     if stream_edge_rejected(plugin_stream_auth_required(), &user, &client_identity) {
         return StatusCode::UNAUTHORIZED;
     }
-    let _ = run_plugin(|| plugins.handle_stream_as(&name, &stream_id, &[], user)).await;
-    let _ = plugins.unregister_stream(&name, &stream_id);
+    let _ = run_plugin(plugins.handle_stream_as(&name, &stream_id, &[], user)).await;
+    let _ = plugins.unregister_stream(&name, &stream_id).await;
     StatusCode::NO_CONTENT
 }

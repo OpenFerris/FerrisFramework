@@ -111,7 +111,7 @@ async fn run_declared_stream(
     let info = StreamInfo::new("websocket")
         .auth_required(auth_required)
         .client_identity(identity);
-    if let Err(e) = plugins.register_stream(&app, &stream_id, info) {
+    if let Err(e) = plugins.register_stream(&app, &stream_id, info).await {
         warn!(app = %app, route = %route_id, error = %e, "stream registration failed");
     }
     if let Err(e) = deliver(
@@ -127,6 +127,9 @@ async fn run_declared_stream(
     }
 
     let mut failure: Option<String> = None;
+    // One scratch buffer for the whole session: a frame is copied into it and
+    // the guest call borrows it, so a busy stream allocates no `Vec` per frame.
+    let mut chunk: Vec<u8> = Vec::new();
     let mut shutdown = ferris_api::shutdown::subscribe();
     loop {
         if *shutdown.borrow() {
@@ -157,9 +160,15 @@ async fn run_declared_stream(
             }
         };
         let Some(frame) = frame else { break };
-        let chunk = match frame {
-            Ok(Message::Text(text)) => text.as_str().as_bytes().to_vec(),
-            Ok(Message::Binary(bytes)) => bytes.to_vec(),
+        match frame {
+            Ok(Message::Text(text)) => {
+                chunk.clear();
+                chunk.extend_from_slice(text.as_str().as_bytes());
+            }
+            Ok(Message::Binary(bytes)) => {
+                chunk.clear();
+                chunk.extend_from_slice(&bytes);
+            }
             Ok(Message::Close(_)) => break,
             // Ping/Pong belong to the protocol (tungstenite answers a Ping
             // itself), not to the guest's frames.
@@ -168,7 +177,7 @@ async fn run_declared_stream(
                 failure = Some(format!("reading a websocket frame: {e}"));
                 break;
             }
-        };
+        }
         if let Some(max) = limits.max_frame.filter(|max| chunk.len() > *max) {
             // A declared cap is enforcement: the frame is refused loudly, never
             // silently truncated.
@@ -179,10 +188,9 @@ async fn run_declared_stream(
             break;
         }
 
-        // The wasm call is blocking; park this worker out of the scheduler while
-        // it runs (the same pattern the `/plugins/*` stream handler uses).
+        // The guest call is a future: it is awaited, never parked.
         let reply =
-            run_plugin(|| plugins.handle_stream_as(&app, &stream_id, &chunk, user.clone())).await;
+            run_plugin(plugins.handle_stream_as(&app, &stream_id, &chunk, user.clone())).await;
         match reply {
             Ok(reply) if !reply.is_empty() => {
                 if let Err(e) = socket.send(Message::Binary(reply.into())).await {
@@ -207,7 +215,7 @@ async fn run_declared_stream(
     if let Err(e) = deliver(&plugins, &app, &stream_id, terminal, user).await {
         warn!(app = %app, stream = %stream_id, error = %e, "terminal stream event failed");
     }
-    let _ = plugins.unregister_stream(&app, &stream_id);
+    let _ = plugins.unregister_stream(&app, &stream_id).await;
 }
 
 /// Deliver one lifecycle event as the caller the stream was opened for.
@@ -221,9 +229,10 @@ async fn deliver(
     let plugins = Arc::clone(plugins);
     let app = app.to_string();
     let id = stream_id.to_string();
-    run_plugin(move || {
+    run_plugin(async {
         plugins
             .handle_stream_event_as(&app, &id, event, user)
+            .await
             .map_err(|e| anyhow::anyhow!("{e}"))
     })
     .await

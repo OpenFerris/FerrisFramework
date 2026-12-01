@@ -194,7 +194,8 @@ pub(super) fn spawn_accept_loop(
                                 sink,
                                 limits,
                                 Some(&listener_id),
-                            );
+                            )
+                            .await;
                         }
                         Err(e) => {
                             tracing::warn!(app = %app, stream = %stream_id, error = %e,
@@ -211,7 +212,8 @@ pub(super) fn spawn_accept_loop(
                         sink,
                         limits,
                         Some(&listener_id),
-                    );
+                    )
+                    .await;
                 }
             });
         }
@@ -231,7 +233,7 @@ impl ServerStreams {
         // A TLS stream needs the app's material *and* the grant that allows
         // presenting it; the bridge checked the grant, this re-checks so a
         // caller that bypassed the bridge still cannot use it.
-        if !self.granted(app, Capability::TlsClient) {
+        if !self.granted(app, Capability::TlsClient).await {
             return Err(BridgeError::unsupported(
                 "io::connect-stream: a `tls` stream needs the `tls-client` capability",
             ));
@@ -256,15 +258,17 @@ impl ServerStreams {
             .with_context(|| format!("TLS handshake with {host}:{port}"))?;
         let id = format!("stream-{}", uuid::Uuid::new_v4());
         let (source, sink) = byte_stream(stream, limits.max_frame);
-        self.core.start_stream(
-            app,
-            &id,
-            with_peer(StreamInfo::new("tls"), peer),
-            source,
-            sink,
-            limits,
-            None,
-        );
+        self.core
+            .start_stream(
+                app,
+                &id,
+                with_peer(StreamInfo::new("tls"), peer),
+                source,
+                sink,
+                limits,
+                None,
+            )
+            .await;
         Ok(id)
     }
 }

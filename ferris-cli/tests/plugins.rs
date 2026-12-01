@@ -73,7 +73,8 @@ fn bootstrap_publishes_every_component_in_the_directory() {
 
     let rt = runtime();
     let pool = rt.block_on(ferris_db::memory_db()).unwrap();
-    let store = plugin_boot::bootstrap(&rt, pool, &AppsConfig::default(), &root)
+    let store = rt
+        .block_on(plugin_boot::bootstrap(pool, &AppsConfig::default(), &root))
         .expect("a readable directory of components must boot")
         .expect("two components were found");
 
@@ -112,7 +113,8 @@ fn a_missing_enabled_app_fails_before_the_server_starts() {
     let rt = runtime();
     let pool = rt.block_on(ferris_db::memory_db()).unwrap();
 
-    let err = plugin_boot::bootstrap(&rt, pool, &apps, &root)
+    let err = rt
+        .block_on(plugin_boot::bootstrap(pool, &apps, &root))
         .expect_err("an enabled app with no component must abort the boot");
     let message = err.to_string();
     assert!(message.contains("ghost"), "{message}");
@@ -133,7 +135,7 @@ fn an_install_without_a_plugin_directory_boots_without_apps() {
     let rt = runtime();
     let pool = rt.block_on(ferris_db::memory_db()).unwrap();
     assert!(
-        plugin_boot::bootstrap(&rt, pool, &AppsConfig::default(), &root)
+        rt.block_on(plugin_boot::bootstrap(pool, &AppsConfig::default(), &root))
             .unwrap()
             .is_none(),
         "no directory, no apps, no error"
@@ -145,7 +147,8 @@ fn an_install_without_a_plugin_directory_boots_without_apps() {
     };
     let rt = runtime();
     let pool = rt.block_on(ferris_db::memory_db()).unwrap();
-    let err = plugin_boot::bootstrap(&rt, pool, &apps, &root)
+    let err = rt
+        .block_on(plugin_boot::bootstrap(pool, &apps, &root))
         .expect_err("an explicit app list with no directory is an operator error");
     assert!(err.to_string().contains("not a directory"), "{err}");
 

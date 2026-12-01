@@ -13,7 +13,6 @@ use parking_lot::Mutex;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::AbortHandle;
 
-use super::super::run_guest;
 use super::io::{ChunkSink, ChunkSource};
 use super::{CLOSE_GRACE, Limits, WRITE_QUEUE};
 
@@ -37,6 +36,16 @@ pub(super) struct Entry {
     pub(super) parent: Option<String>,
 }
 
+/// Split one peer chunk into the slices `handle-stream` receives.
+///
+/// A peer message larger than the cap (a WebSocket frame is not bounded by the
+/// socket's buffer) is delivered in `max_frame` slices: the guest reassembles
+/// with the carry-over buffer, and the frame is never silently truncated. A
+/// zero-length chunk yields no slice, so the guest is not called for it.
+pub(super) fn inbound_frames(chunk: &[u8], max_frame: usize) -> impl Iterator<Item = &[u8]> {
+    chunk.chunks(max_frame.max(1))
+}
+
 /// The state every task of the transport shares.
 ///
 /// A single `Arc` of this is what makes the ownership work: the pump task, the
@@ -49,8 +58,8 @@ pub(super) struct TransportCore {
 
 impl TransportCore {
     /// Tell the guest one stream exists.
-    fn announce(&self, app: &str, id: &str, info: StreamInfo) {
-        if let Err(e) = self.store.register_stream(app, id, info) {
+    async fn announce(&self, app: &str, id: &str, info: StreamInfo) {
+        if let Err(e) = self.store.register_stream(app, id, info).await {
             tracing::warn!(app = %app, stream = %id, error = %e, "stream registration failed");
         }
     }
@@ -58,28 +67,19 @@ impl TransportCore {
     /// Emit one lifecycle event (fire-and-await: `opened` must be ordered before
     /// the first chunk, so this is awaited).
     async fn event(&self, app: &str, id: &str, event: StreamEvent) -> Result<()> {
-        let store = Arc::clone(&self.store);
-        let app = app.to_string();
-        let id = id.to_string();
-        run_guest(move || {
-            store
-                .handle_stream_event(&app, &id, event)
-                .map_err(|e| anyhow::anyhow!("{e}"))
-        })
-        .await
+        self.store
+            .handle_stream_event(app, id, event)
+            .await
+            .map_err(|e| anyhow::anyhow!("{e}"))
     }
 
-    /// Forward one chunk and return the reply.
-    async fn chunk(&self, app: &str, id: &str, bytes: Vec<u8>) -> Result<Vec<u8>> {
-        let store = Arc::clone(&self.store);
-        let app = app.to_string();
-        let id = id.to_string();
-        run_guest(move || {
-            store
-                .handle_stream(&app, &id, &bytes)
-                .map_err(|e| anyhow::anyhow!("{e}"))
-        })
-        .await
+    /// Forward one chunk and return the reply. The chunk is borrowed from the
+    /// pump's scratch buffer, so a frame is not copied to make the call.
+    async fn chunk(&self, app: &str, id: &str, bytes: &[u8]) -> Result<Vec<u8>> {
+        self.store
+            .handle_stream(app, id, bytes)
+            .await
+            .map_err(|e| anyhow::anyhow!("{e}"))
     }
 
     /// Forget `id`, release the guest's per-stream state and report how the
@@ -92,7 +92,7 @@ impl TransportCore {
         if self.entries.lock().remove(id).is_none() {
             return;
         }
-        let _ = self.store.unregister_stream(app, id);
+        let _ = self.store.unregister_stream(app, id).await;
         let event = failure.map_or(StreamEvent::Closed, StreamEvent::Error);
         if let Err(e) = self.event(app, id, event).await {
             tracing::debug!(app = %app, stream = %id, error = %e, "terminal stream event failed");
@@ -122,6 +122,10 @@ impl TransportCore {
         }
 
         let max_frame = limits.max_frame.max(1);
+        // One scratch buffer per stream: every inbound frame lands here and is
+        // reused (the guest call borrows it), so a steady stream allocates no
+        // per-frame `Vec`.
+        let mut scratch: Vec<u8> = Vec::with_capacity(max_frame);
         let mut failure: Option<String> = None;
         loop {
             tokio::select! {
@@ -136,7 +140,7 @@ impl TransportCore {
                             break;
                         }
                         Some(bytes) => {
-                            if let Err(e) = sink.write(&bytes).await {
+                            if let Err(e) = sink.write(bytes).await {
                                 failure = Some(format!("write failed: {e:#}"));
                                 break;
                             }
@@ -146,21 +150,16 @@ impl TransportCore {
                         None => break,
                     }
                 }
-                read = tokio::time::timeout(limits.idle, source.next()) => {
+                read = tokio::time::timeout(limits.idle, source.next(&mut scratch)) => {
                     match read {
                         Err(_) => {
                             failure = Some(format!("idle for {}s", limits.idle.as_secs()));
                             break;
                         }
-                        Ok(Ok(None)) => break,
-                        Ok(Ok(Some(chunk))) => {
-                            // A peer message larger than the cap (a WebSocket
-                            // frame is not bounded by the socket's buffer) is
-                            // delivered in `max_frame` slices: the guest
-                            // reassembles with the carry-over buffer, and the
-                            // frame is never silently truncated.
-                            for slice in chunk.chunks(max_frame) {
-                                let reply = match self.chunk(&app, &id, slice.to_vec()).await {
+                        Ok(Ok(false)) => break,
+                        Ok(Ok(true)) => {
+                            for slice in inbound_frames(&scratch, max_frame) {
+                                let reply = match self.chunk(&app, &id, slice).await {
                                     Ok(reply) => reply,
                                     Err(e) => {
                                         failure = Some(format!("handle-stream failed: {e}"));
@@ -168,7 +167,7 @@ impl TransportCore {
                                     }
                                 };
                                 if !reply.is_empty()
-                                    && let Err(e) = sink.write(&reply).await
+                                    && let Err(e) = sink.write(reply).await
                                 {
                                     failure = Some(format!("write failed: {e:#}"));
                                     break;
@@ -195,7 +194,7 @@ impl TransportCore {
     // the policy it enforces and the listener it belongs to. Grouping them into
     // a struct would only move the same fields one call away.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn start_stream<C, K>(
+    pub(super) async fn start_stream<C, K>(
         self: &Arc<Self>,
         app: &str,
         id: &str,
@@ -213,7 +212,7 @@ impl TransportCore {
         // first poll all see the stream.
         let (tx, rx) = mpsc::channel::<Vec<u8>>(WRITE_QUEUE);
         let (done_tx, done_rx) = oneshot::channel::<()>();
-        self.announce(app, id, info);
+        self.announce(app, id, info).await;
         self.entries.lock().insert(
             id.to_string(),
             Entry {
@@ -275,7 +274,7 @@ impl TransportCore {
             abort.abort();
         }
         if announced {
-            let _ = self.store.unregister_stream(&app, &id);
+            let _ = self.store.unregister_stream(&app, &id).await;
             let _ = self.event(&app, &id, StreamEvent::Closed).await;
         }
     }

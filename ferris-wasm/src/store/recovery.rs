@@ -14,13 +14,13 @@ impl PluginStore {
     /// recompiles and publishes a fresh instance before the error reaches the
     /// caller; the failing call itself still returns its error. `plugin` is the
     /// app the call went to, so only that app is rebuilt (SRV17).
-    pub(super) fn guard_trap<T>(
+    pub(super) async fn guard_trap<T>(
         &self,
         res: std::result::Result<T, crate::WasmError>,
         plugin: &str,
     ) -> std::result::Result<T, crate::WasmError> {
         if matches!(&res, Err(crate::WasmError::Trap { .. })) {
-            self.recover_after_trap(plugin);
+            self.recover_after_trap(plugin).await;
         }
         res
     }
@@ -28,12 +28,23 @@ impl PluginStore {
     /// Rebuild the app registered under `name` and publish it, after a trap
     /// poisoned its instance.
     ///
-    /// Returns `false` — logging why — when there is no remembered source (the
-    /// plugin arrived through a path that bypassed the store) or the rebuild
-    /// fails; the caller still surfaces the trap either way. Schema and hooks
-    /// are properties of the app, not of one instance, so nothing is re-wired:
-    /// the fresh instance simply replaces the poisoned one.
-    pub(super) fn recover_after_trap(&self, name: &str) -> bool {
+    /// The replacement is **described before it is published**. A trap resets
+    /// every per-instance enforcement fact — grants, pubsub subscriptions,
+    /// secret config keys, the network surface — but publishing a
+    /// primordial-only instance silently dropped all of them: every specific
+    /// capability was denied while `may_publish` failed open and a secret key
+    /// became readable. So a candidate that cannot describe itself is not
+    /// published at all: the store keeps the poisoned instance (whose every
+    /// call already fails with a typed trap) and returns `false`, which is
+    /// strictly safer than serving with the enforcement reset.
+    ///
+    /// On success the virtual `DocType`/field providers are rebound to the new
+    /// instance without re-running the schema work, and the live stream state
+    /// (registry, mTLS identity, carry-over buffers) moves from the poisoned
+    /// instance to the candidate. Returns `false` — logging why — when there is
+    /// no remembered source, the rebuild fails, or the rebuilt component cannot
+    /// describe itself.
+    pub(super) async fn recover_after_trap(&self, name: &str) -> bool {
         let remembered = self
             .sources
             .lock()
@@ -44,16 +55,38 @@ impl PluginStore {
             warn!(plugin = %name, "wasm trap but no remembered component source; cannot recover");
             return false;
         };
-        match self.compile(&bytes, name) {
-            Ok(plugin) => {
-                warn!(plugin = %name, "recovering from wasm trap: publishing a fresh instance");
-                self.swap(plugin);
-                true
-            }
+        let plugin = match self.compile(&bytes, name).await {
+            Ok(plugin) => plugin,
             Err(e) => {
                 error!(plugin = %name, error = %e, "failed to rebuild plugin after trap");
-                false
+                return false;
             }
+        };
+        // `describe` installs grants/subscriptions/secret keys/network and
+        // fills the description cache (draining the declared `DocType`s).
+        if let Err(e) = plugin.describe().await {
+            error!(
+                plugin = %name,
+                error = %e,
+                "rebuilt plugin failed to describe itself; keeping the trapped instance"
+            );
+            return false;
         }
+        // Schema and hooks are properties of the app, not of one instance, so
+        // only the process-wide provider bindings are refreshed here.
+        if let Err(e) = Self::rebind_virtual_of(&plugin).await {
+            error!(
+                plugin = %name,
+                error = %e,
+                "rebuilt plugin could not rebind its virtual providers; keeping the trapped instance"
+            );
+            return false;
+        }
+        if let Some(previous) = self.get(name) {
+            plugin.adopt_host_state_from(&previous).await;
+        }
+        warn!(plugin = %name, "recovering from wasm trap: publishing a fresh instance");
+        self.swap(plugin);
+        true
     }
 }

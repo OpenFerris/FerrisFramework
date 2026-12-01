@@ -16,25 +16,34 @@ impl PluginStore {
     ///
     /// Returns an error when no plugin is loaded or the guest's `describe`
     /// call fails.
-    pub fn describe(&self) -> Result<Descriptor> {
+    pub async fn describe(&self) -> Result<Descriptor> {
         let Some(plugin) = self.loaded() else {
             anyhow::bail!("no plugin loaded");
         };
-        self.describe_of(plugin.name())
+        self.describe_of(plugin.name()).await
     }
 
     /// `describe()` of the app registered under `name` (SRV17).
+    ///
+    /// Served from the instance's cached description, so a `/plugins/{name}`
+    /// read or an API method call only re-enters the guest when this instance
+    /// has not described itself yet.
     ///
     /// # Errors
     ///
     /// Returns an error when no app is registered under `name` or its
     /// `describe()` call fails.
-    pub fn describe_of(&self, name: &str) -> Result<Descriptor> {
+    pub async fn describe_of(&self, name: &str) -> Result<Descriptor> {
         let Some(plugin) = self.get(name) else {
             anyhow::bail!("plugin `{name}` is not loaded");
         };
-        let res = plugin.describe();
-        self.guard_trap(res, name).map_err(anyhow::Error::from)
+        let res = plugin
+            .descriptor()
+            .await
+            .map(|descriptor| (*descriptor).clone());
+        self.guard_trap(res, name)
+            .await
+            .map_err(anyhow::Error::from)
     }
 
     /// The `describe` descriptor projected onto the stable JSON surface the
@@ -45,8 +54,8 @@ impl PluginStore {
     ///
     /// Returns an error when no plugin is loaded, the guest's `describe` call
     /// fails, or the projection cannot be serialized.
-    pub fn describe_json(&self) -> Result<String> {
-        let described = self.describe()?;
+    pub async fn describe_json(&self) -> Result<String> {
+        let described = self.describe().await?;
         serde_json::to_string(&descriptor::DescriptorJson::from(&described))
             .map_err(|e| anyhow::anyhow!("failed to serialize describe() projection: {e}"))
     }
@@ -57,8 +66,8 @@ impl PluginStore {
     ///
     /// Returns an error when no app is registered under `name` or its
     /// `describe()` call fails.
-    pub fn describe_json_for(&self, name: &str) -> Result<String> {
-        let described = self.describe_of(name)?;
+    pub async fn describe_json_for(&self, name: &str) -> Result<String> {
+        let described = self.describe_of(name).await?;
         serde_json::to_string(&descriptor::DescriptorJson::from(&described))
             .map_err(|e| anyhow::anyhow!("failed to serialize describe() projection: {e}"))
     }
@@ -70,13 +79,11 @@ impl PluginStore {
     ///
     /// Returns an error when no plugin is loaded or the guest's `describe`
     /// call fails.
-    pub fn methods(&self) -> Result<Vec<MethodSpec>> {
-        let described = self.describe()?;
-        Ok(described
-            .methods()
-            .into_iter()
-            .map(MethodSpec::from)
-            .collect())
+    pub async fn methods(&self) -> Result<Vec<MethodSpec>> {
+        let Some(plugin) = self.loaded() else {
+            anyhow::bail!("no plugin loaded");
+        };
+        self.methods_for(plugin.name()).await
     }
 
     /// The network surface the loaded app declared: routes, capabilities, the
@@ -114,16 +121,22 @@ impl PluginStore {
 
     /// The API methods the app registered under `name` declares (SRV17).
     ///
+    /// Served from the instance's cached description; only the first read on a
+    /// fresh instance enters the guest.
+    ///
     /// # Errors
     ///
     /// Returns an error when no app is registered under `name` or the guest's
     /// `describe()` call fails.
-    pub fn methods_for(&self, name: &str) -> Result<Vec<MethodSpec>> {
-        let described = self.describe_of(name)?;
-        Ok(described
-            .methods()
-            .into_iter()
-            .map(MethodSpec::from)
-            .collect())
+    pub async fn methods_for(&self, name: &str) -> Result<Vec<MethodSpec>> {
+        let Some(plugin) = self.get(name) else {
+            anyhow::bail!("plugin `{name}` is not loaded");
+        };
+        let res = plugin.methods_cached().await;
+        let methods = self
+            .guard_trap(res, name)
+            .await
+            .map_err(anyhow::Error::from)?;
+        Ok(methods.iter().cloned().collect())
     }
 }

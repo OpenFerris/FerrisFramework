@@ -56,8 +56,9 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
     let package_name = crate::commands::build::package_name(&project_dir)?;
     info!("Detected app: {}", package_name);
 
-    // 3. Build the app to a wasm component
-    build_app_wasm(&project_dir, &package_name, !verbose)?;
+    // 3. Build the app to a wasm component. The target it declared decides
+    // both the `cargo build --target` and where the artifact is read from.
+    let target = build_app_wasm(&project_dir, &package_name, !verbose)?;
 
     // 3b. The Desk is the Solid SPA: make sure its bundle exists (build it with
     // Bun on the first run). The server serves it at `/`, so the URL printed
@@ -74,9 +75,8 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
 
     // 5. One runtime for the whole startup path: the pool, the admin seeding and
     // the plugin load all need it, and building one per call would spawn sets of
-    // worker threads only to drop them again. It must be multi-threaded:
-    // `plugin_boot::load` parks a worker with `block_in_place`, which a
-    // current-thread runtime rejects.
+    // worker threads only to drop them again. The guest calls themselves are
+    // futures now, so no thread is parked while one runs.
     let runtime_handle = Arc::new(tokio::runtime::Runtime::new()?);
     let pool = runtime_handle.block_on(ferris_db::create_pool(&settings.database))?;
 
@@ -89,6 +89,7 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
     let plugins = plugin_boot::new_store(
         pool.clone(),
         Some(&plugin_boot::plugins_dir(&project_dir, &config.apps)),
+        Some(&project_dir),
     )?;
 
     // 6. Load the initial component, registering its DocTypes + lifecycle
@@ -99,6 +100,7 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
         &project_dir,
         &package_name,
         &config.apps,
+        &target,
     )?;
 
     // 7. Set up file watcher for hot-reload

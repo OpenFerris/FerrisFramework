@@ -531,6 +531,23 @@ pub trait HostApi: Send + Sync + 'static {
         let _ = (stream_id, info);
     }
 
+    /// Take every live stream of this host instance, leaving it empty.
+    ///
+    /// Trap recovery calls this on the poisoned instance and
+    /// [`Self::restore_stream_state`] on its replacement, so the connections
+    /// the transport already accepted keep their `streams::info` metadata, the
+    /// mTLS client identity and their carry-over buffer. Defaults to an empty
+    /// snapshot for hosts that keep no stream registry.
+    fn take_stream_state(&self) -> crate::host::StreamState {
+        crate::host::StreamState::default()
+    }
+
+    /// Restore a snapshot taken by [`Self::take_stream_state`]. Defaults to a
+    /// no-op, like [`Self::register_stream`].
+    fn restore_stream_state(&self, state: crate::host::StreamState) {
+        let _ = state;
+    }
+
     /// Forget a closed stream.
     fn unregister_stream(&self, stream_id: &str) {
         let _ = stream_id;

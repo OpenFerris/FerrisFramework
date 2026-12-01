@@ -18,10 +18,12 @@ use tracing::warn;
 /// Entries whose name or value is not valid header syntax are dropped as
 /// well: one malformed pair from a guest must not fail the whole response.
 ///
-/// Returns the surviving headers with lowercased names, ready to test for
-/// `content-type` and to feed an `http` response builder.
+/// Returns the surviving headers already parsed into [`HeaderName`] and
+/// [`HeaderValue`] (names are lowercased by `HeaderName` itself), so the
+/// response builder consumes validated types instead of re-parsing each pair
+/// and the value is moved instead of cloned.
 #[must_use]
-pub fn sanitize_response_headers(headers: &[(String, String)]) -> Vec<(String, String)> {
+pub fn sanitize_response_headers(headers: &[(String, String)]) -> Vec<(HeaderName, HeaderValue)> {
     const FORBIDDEN: [&str; 10] = [
         "connection",
         "keep-alive",
@@ -37,20 +39,20 @@ pub fn sanitize_response_headers(headers: &[(String, String)]) -> Vec<(String, S
     headers
         .iter()
         .filter_map(|(raw_name, value)| {
-            let name = raw_name.to_ascii_lowercase();
+            // `HeaderName::from_bytes` validates and lowercases in one pass.
+            let Ok(name) = HeaderName::from_bytes(raw_name.as_bytes()) else {
+                warn!(header = %raw_name, "dropping invalid response header name");
+                return None;
+            };
             if FORBIDDEN.contains(&name.as_str()) {
                 warn!(header = %name, "dropping forbidden response header");
                 return None;
             }
-            if HeaderName::from_bytes(name.as_bytes()).is_err() {
-                warn!(header = %raw_name, "dropping invalid response header name");
-                return None;
-            }
-            if HeaderValue::from_bytes(value.as_bytes()).is_err() {
+            let Ok(value) = HeaderValue::from_bytes(value.as_bytes()) else {
                 warn!(header = %name, "dropping invalid response header value");
                 return None;
-            }
-            Some((name, value.clone()))
+            };
+            Some((name, value))
         })
         .collect()
 }
@@ -58,11 +60,26 @@ pub fn sanitize_response_headers(headers: &[(String, String)]) -> Vec<(String, S
 #[cfg(test)]
 mod tests {
     use super::sanitize_response_headers;
+    use reqwest::header::{HeaderName, HeaderValue};
 
     fn pairs(headers: &[(&str, &str)]) -> Vec<(String, String)> {
         headers
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    /// The returned pairs are already parsed: the name is lowercase and the
+    /// value is the exact bytes the guest sent.
+    fn parsed(headers: &[(HeaderName, HeaderValue)]) -> Vec<(String, String)> {
+        headers
+            .iter()
+            .map(|(name, value)| {
+                (
+                    name.as_str().to_string(),
+                    value.to_str().expect("ASCII test value").to_string(),
+                )
+            })
             .collect()
     }
 
@@ -83,11 +100,15 @@ mod tests {
             ("SET-COOKIE", "sid=1"),
             ("x-allowed", "yes"),
         ]));
-        assert_eq!(kept, vec![("x-allowed".to_string(), "yes".to_string())]);
+        assert_eq!(
+            parsed(&kept),
+            vec![("x-allowed".to_string(), "yes".to_string())]
+        );
     }
 
     /// Names are lowercased once, so `content-type` detection downstream is
-    /// a plain equality check; valid custom headers survive verbatim.
+    /// a plain equality check; valid custom headers survive verbatim and are
+    /// returned as typed, pre-validated pairs.
     #[test]
     fn names_are_normalized_and_valid_headers_survive() {
         let kept = sanitize_response_headers(&pairs(&[
@@ -95,12 +116,13 @@ mod tests {
             ("X-Custom", "value"),
         ]));
         assert_eq!(
-            kept,
+            parsed(&kept),
             vec![
                 ("content-type".to_string(), "application/json".to_string()),
                 ("x-custom".to_string(), "value".to_string()),
             ]
         );
+        assert_eq!(kept[0].0, HeaderName::from_static("content-type"));
     }
 
     /// Malformed names/values are skipped (one bad pair must not fail the
@@ -112,6 +134,9 @@ mod tests {
             ("x-good", "value"),
             ("x-bad-value", "line\nbreak"),
         ]));
-        assert_eq!(kept, vec![("x-good".to_string(), "value".to_string())]);
+        assert_eq!(
+            parsed(&kept),
+            vec![("x-good".to_string(), "value".to_string())]
+        );
     }
 }

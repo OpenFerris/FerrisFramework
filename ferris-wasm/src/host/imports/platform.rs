@@ -12,32 +12,52 @@ use crate::ferris::framework::types::Error as WitError;
 use crate::ferris::framework::types::GrantSet;
 use crate::host::{HostState, UserContext};
 
-use super::block_on;
+use super::{classify, with_state};
 
-impl crate::ferris::framework::platform::Host for HostState {
-    fn current_user(&mut self) -> Result<wit_platform::User, WitError> {
-        block_on(async {
-            let user = self.api().session_current().await?;
-            Ok(UserContext::into_wit(user))
-        })
+impl crate::ferris::framework::platform::Host for HostState {}
+
+impl<T> crate::ferris::framework::platform::HostWithStore<T>
+    for wasmtime::component::HasSelf<HostState>
+where
+    T: 'static,
+{
+    async fn current_user(
+        accessor: &wasmtime::component::Accessor<T, Self>,
+    ) -> Result<wit_platform::User, WitError> {
+        let call = with_state(accessor, |state| state.call());
+        classify(call.api().session_current().await).map(UserContext::into_wit)
     }
 
-    fn can(&mut self, checks: Vec<wit_platform::PermissionCheck>) -> Result<Vec<bool>, WitError> {
+    async fn can(
+        accessor: &wasmtime::component::Accessor<T, Self>,
+        checks: Vec<wit_platform::PermissionCheck>,
+    ) -> Result<Vec<bool>, WitError> {
+        let call = with_state(accessor, |state| state.call());
         let checks: Vec<(String, String, Option<String>)> = checks
             .into_iter()
             .map(|check| (check.doctype, check.action, check.name))
             .collect();
-        block_on(async { self.api().session_can_many(&checks).await })
+        classify(call.api().session_can_many(&checks).await)
     }
 
-    fn grants(&mut self) -> Result<GrantSet, WitError> {
+    // The grant is read from local state: the WIT signature is async, there is
+    // no service call to await.
+    #[allow(clippy::unused_async_trait_impl)]
+    async fn grants(
+        accessor: &wasmtime::component::Accessor<T, Self>,
+    ) -> Result<GrantSet, WitError> {
         // The effective grant, after intersecting the declaration with the
         // effective set: the app branches on this instead of probing for
         // failures.
-        Ok(self.grant_set().to_wit())
+        with_state(accessor, |state| Ok(state.grant_set().to_wit()))
     }
 
-    fn features(&mut self) -> Result<Vec<String>, WitError> {
+    // Feature detection is a local set lookup: the WIT signature is async,
+    // there is no service call to await.
+    #[allow(clippy::unused_async_trait_impl)]
+    async fn features(
+        accessor: &wasmtime::component::Accessor<T, Self>,
+    ) -> Result<Vec<String>, WitError> {
         // Feature detection, not a grant: what the **running** host compiled.
         // Ungated on purpose — an app that cannot ask which surfaces exist
         // cannot decide whether to call them, and the answer reveals no tenant
@@ -45,23 +65,28 @@ impl crate::ferris::framework::platform::Host for HostState {
         // `ferris_core::host_features`; a process that never installed one
         // reports an empty list, so a guest hides the optional surfaces instead
         // of calling a service that would answer `unsupported`.
-        let mut names: std::collections::BTreeSet<String> = crate::host::host_features()
-            .iter()
-            .map(str::to_string)
-            .collect();
-        // `threads` is the one engine surface this crate owns: the server's
-        // compile-time set cannot know whether this process's engine enabled
-        // the proposal, so the runtime adds it here (and only when it did).
-        if self.threads_supported() {
-            names.insert("threads".to_string());
-        }
-        Ok(names.into_iter().collect())
+        with_state(accessor, |state| {
+            let mut names: std::collections::BTreeSet<String> = crate::host::host_features()
+                .iter()
+                .map(str::to_string)
+                .collect();
+            // `threads` is the one engine surface this crate owns: the server's
+            // compile-time set cannot know whether this process's engine enabled
+            // the proposal, so the runtime adds it here (and only when it did).
+            if state.threads_supported() {
+                names.insert("threads".to_string());
+            }
+            Ok(names.into_iter().collect())
+        })
     }
 
-    fn context(&mut self) -> Result<wit_platform::ExecutionContext, WitError> {
+    async fn context(
+        accessor: &wasmtime::component::Accessor<T, Self>,
+    ) -> Result<wit_platform::ExecutionContext, WitError> {
         // Informational, not a grant: the app already knows its own site and
         // the caller's locale. Reading it cannot reveal another tenant.
-        block_on(async { self.api().execution_context().await }).map(|context| {
+        let call = with_state(accessor, |state| state.call());
+        classify(call.api().execution_context().await).map(|context| {
             wit_platform::ExecutionContext {
                 site: context.site,
                 locale: context.locale,
@@ -71,12 +96,16 @@ impl crate::ferris::framework::platform::Host for HostState {
         })
     }
 
-    fn log(&mut self, level: String, message: String) -> Result<(), WitError> {
+    async fn log(
+        accessor: &wasmtime::component::Accessor<T, Self>,
+        level: String,
+        message: String,
+    ) -> Result<(), WitError> {
         // Primordial: a guest needs no capability to report what it is doing,
         // and the host owns the destination. Validation (levels, empty message,
         // byte cap) lives in `host::log`, shared with the null host.
-        let app = self.plugin_name.clone();
-        block_on(async { self.api().log(&app, &level, &message).await })
+        let call = with_state(accessor, |state| state.call());
+        classify(call.api().log(call.plugin(), &level, &message).await)
     }
 }
 

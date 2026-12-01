@@ -48,7 +48,6 @@ use tokio::task::AbortHandle;
 
 use super::ServerStreams;
 use super::dns::DnsListener;
-use crate::plugin_net::run_guest;
 
 /// Largest UDP payload the host accepts or forwards in one call.
 ///
@@ -175,7 +174,7 @@ impl ServerStreams {
     }
 
     /// Announce a datagram socket to the guest and register its `stream-info`.
-    pub(super) fn register_datagram(
+    pub(super) async fn register_datagram(
         &self,
         app: &str,
         id: &str,
@@ -183,7 +182,7 @@ impl ServerStreams {
         entry: DatagramEntry,
     ) {
         self.datagrams().insert(id.to_string(), entry);
-        if let Err(e) = self.core.store.register_stream(app, id, info) {
+        if let Err(e) = self.core.store.register_stream(app, id, info).await {
             // The socket is real even if the guest's own registry rejected it:
             // tearing it down would turn a name collision into a lost socket.
             tracing::warn!(app = %app, stream = %id, error = %e, "datagram registration failed");
@@ -202,16 +201,12 @@ impl ServerStreams {
         for task in &entry.tasks {
             task.abort();
         }
-        let _ = self.core.store.unregister_stream(app, id);
-        let store = Arc::clone(&self.core.store);
-        let app = app.to_string();
-        let id = id.to_string();
-        let _ = run_guest(move || {
-            store
-                .handle_stream_event(&app, &id, StreamEvent::Closed)
-                .map_err(|e| anyhow::anyhow!("{e}"))
-        })
-        .await;
+        let _ = self.core.store.unregister_stream(app, id).await;
+        let _ = self
+            .core
+            .store
+            .handle_stream_event(app, id, StreamEvent::Closed)
+            .await;
         Ok(())
     }
 

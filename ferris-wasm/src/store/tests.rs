@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use ferris_core::hooks::HookPoint;
 
-use super::events::DISPATCHING;
+use super::events::{DISPATCHING, dispatching};
 use super::hooks::{EVENT_POINTS, aborts_on_error};
 use super::registry::PluginStore;
 use crate::LifecycleHook;
@@ -35,7 +35,7 @@ async fn empty_store_has_no_plugin() {
     let store = PluginStore::new(runtime, pool);
     assert!(store.loaded().is_none());
     assert!(store.name().is_none());
-    assert!(store.describe().is_err());
+    assert!(store.describe().await.is_err());
 }
 
 /// The Fase 1 asset channel guards its store access the same way the
@@ -43,15 +43,14 @@ async fn empty_store_has_no_plugin() {
 #[tokio::test]
 async fn empty_store_cannot_serve_ui_assets_or_widgets() {
     let store = PluginStore::new(Arc::new(SharedRuntime::default()), memory_pool().await);
-    assert!(store.ui_asset("test", "ui/app.js").is_err());
-    assert!(store.ui_widget("test", "open-tasks", &[]).is_err());
+    assert!(store.ui_asset("test", "ui/app.js").await.is_err());
+    assert!(store.ui_widget("test", "open-tasks", &[]).await.is_err());
 }
 
-/// §C4 regression: the seam `ferris_server::Server::run` calls at boot must
-/// genuinely interrupt a guest that never returns. The host arms a finite
-/// epoch deadline around every plugin call, and the clock started here is
-/// what fires those deadlines — before C4 no production path started the
-/// clock, so the same guest hung its worker forever.
+/// §C4 regression: the store starts the clock when it is built, so the boot
+/// path (CLI compile/instantiate/describe) is covered before `Server::run`
+/// exists. The host arms a finite epoch deadline around every plugin call, and
+/// this clock is what fires those deadlines.
 #[tokio::test]
 async fn c4_a_started_epoch_clock_interrupts_a_runaway_guest() {
     let runtime = Arc::new(
@@ -62,15 +61,12 @@ async fn c4_a_started_epoch_clock_interrupts_a_runaway_guest() {
         })
         .unwrap(),
     );
+    // `PluginStore::new` is the one seam that starts the clock.
     let store = PluginStore::new(runtime.clone(), memory_pool().await);
-
-    // The boot seam `Server::run` uses:
-    let clock = store
-        .start_epoch_clock()
-        .expect("a store with epoch interrupts enabled must start the clock");
-    // The clock task runs for the process lifetime, not until its handle
-    // is dropped.
-    assert!(!clock.is_finished());
+    assert!(
+        store.start_epoch_clock().is_none(),
+        "a store already has its clock: a second one would double the tick rate"
+    );
 
     // A guest that never returns, under the same deadline the host arms on
     // every plugin call (`Plugin::invoke`).
@@ -126,6 +122,43 @@ async fn c4_a_store_with_interrupts_disabled_starts_no_clock() {
     assert!(store.start_epoch_clock().is_none());
 }
 
+/// R5: a guest import bridges back to the host as a real future, so a
+/// current-thread runtime (every default `#[tokio::test]`, an embedded host)
+/// needs no `block_in_place` at all: the call is simply awaited and
+/// `/context` (which calls `platform.context`) answers.
+#[tokio::test]
+async fn a_guest_import_runs_on_a_current_thread_runtime() {
+    let Some(path) = probe_ok() else {
+        return;
+    };
+    let store = fixture_store().await;
+    store
+        .swap_load_with_name(&path, "probe")
+        .await
+        .expect("load probe-ok");
+
+    let response = store
+        .handle_request(
+            "probe",
+            &crate::Request {
+                method: "GET".to_string(),
+                path: "/context".to_string(),
+                query: String::new(),
+                headers: vec![],
+                body: vec![],
+                client_identity: None,
+            },
+        )
+        .await
+        .expect("/context answers");
+
+    assert_eq!(
+        String::from_utf8_lossy(&response.body),
+        "en|UTC|-|false",
+        "the guest import must run without a reactor to block"
+    );
+}
+
 /// An in-memory pool for tests that need a `PluginStore` but no schema.
 async fn memory_pool() -> ferris_db::Db {
     ferris_db::create_pool(&ferris_core::DatabaseConfig {
@@ -176,6 +209,140 @@ async fn fixture_store() -> PluginStore {
     PluginStore::new(runtime, memory_pool().await)
 }
 
+/// A store whose runtime opted into the threaded engine. The fixture tests
+/// still exercise ordinary components, but the scan has somewhere to route a
+/// threaded one.
+async fn threads_store(cap: usize) -> PluginStore {
+    let runtime = Arc::new(
+        SharedRuntime::new(RuntimeConfig {
+            enable_epoch_interrupts: false,
+            wasm_threads: true,
+            max_shared_memory_bytes: cap,
+            ..Default::default()
+        })
+        .expect("SharedRuntime"),
+    );
+    PluginStore::new(runtime, memory_pool().await)
+}
+
+/// The scanner is the engine selector. With threads off, the same artifact is
+/// refused **before compilation** with a typed error, and nothing is published.
+#[tokio::test]
+async fn a_shared_component_is_rejected_when_threads_are_off() {
+    let store = fixture_store().await;
+    let bytes = wat::parse_str("(component (core module (memory 1 1 shared)))").expect("wat");
+    let error = store
+        .swap_load_bytes(&bytes, "shared-app")
+        .await
+        .expect_err("threads are off");
+    assert!(
+        matches!(
+            error.downcast_ref::<crate::WasmError>(),
+            Some(crate::WasmError::ThreadsDisabled { .. })
+        ),
+        "expected ThreadsDisabled, got {error:?}"
+    );
+    assert!(store.get("shared-app").is_none(), "nothing is published");
+    assert_eq!(store.compilations(), 0, "the artifact was never compiled");
+}
+
+/// The declared shared-memory bound is enforced before compilation. The cap is
+/// one 64 KiB page and the artifact declares a two-page maximum.
+#[tokio::test]
+async fn shared_memory_above_the_cap_is_rejected() {
+    let store = threads_store(65_536).await;
+    let bytes = wat::parse_str("(component (core module (memory 1 2 shared)))").expect("wat");
+    let error = store
+        .swap_load_bytes(&bytes, "over-cap")
+        .await
+        .expect_err("the declared maximum exceeds the cap");
+    assert!(
+        matches!(
+            error.downcast_ref::<crate::WasmError>(),
+            Some(crate::WasmError::SharedMemoryLimit { .. })
+        ),
+        "expected SharedMemoryLimit, got {error:?}"
+    );
+    assert!(store.get("over-cap").is_none());
+    assert_eq!(store.compilations(), 0, "rejection precedes compilation");
+}
+
+/// A shared memory without a declared maximum cannot be bounded, so the scan
+/// fails closed and the component never reaches the engine.
+#[tokio::test]
+async fn unbounded_shared_memory_is_rejected() {
+    let store = threads_store(64 * 1024 * 1024).await;
+    // Memory section: one entry, shared with no maximum, minimum one page.
+    let bytes = b"\0asm\x01\0\0\0\x05\x03\x01\x02\x01";
+    let error = store
+        .swap_load_bytes(bytes, "unbounded")
+        .await
+        .expect_err("an unbounded shared memory must be refused");
+    match error.downcast_ref::<crate::WasmError>() {
+        Some(crate::WasmError::SharedMemoryScan { source, .. }) => assert!(matches!(
+            source,
+            crate::sandbox::SharedMemoryScanError::SharedWithoutMaximum
+        )),
+        other => panic!("expected SharedMemoryScan, got {other:?}"),
+    }
+    assert_eq!(store.compilations(), 0);
+}
+
+/// The post-instantiation gate: forcing the threaded engine on an ordinary
+/// fixture makes `compile` treat it as shared-memory, and its descriptor (which
+/// declares no `threads`) fails the load. This is the closest a test can get to
+/// a real threaded component: no pinned Rust target emits the two-memory layout
+/// the component validator requires.
+#[tokio::test]
+async fn a_forced_threaded_descriptor_without_threads_is_rejected() {
+    let Some(path) = probe_ok() else {
+        return;
+    };
+    let bytes = std::fs::read(&path).expect("read probe-ok");
+    let store = threads_store(64 * 1024 * 1024).await;
+    let error = store
+        .compile_forced_threaded(&bytes, "forced")
+        .await
+        .expect_err("the probe does not declare `threads`");
+    assert!(
+        matches!(
+            error.downcast_ref::<crate::WasmError>(),
+            Some(crate::WasmError::ThreadsNotDeclared { .. })
+        ),
+        "expected ThreadsNotDeclared, got {error:?}"
+    );
+    assert!(store.get("forced").is_none(), "rejection is not published");
+}
+
+/// The base engine is unaffected by the operator's global threads switch: an
+/// ordinary fixture still loads, reports no `threads` capability and serves on
+/// the base engine.
+#[tokio::test]
+async fn a_normal_component_stays_on_the_base_engine_with_threads_enabled() {
+    let Some(path) = probe_ok() else {
+        return;
+    };
+    let bytes = std::fs::read(&path).expect("read probe-ok");
+    let store = threads_store(64 * 1024 * 1024).await;
+    let plugin = store
+        .swap_load_bytes(&bytes, "normal")
+        .await
+        .expect("an ordinary component must still load");
+    assert!(
+        !plugin.grants().await.contains(crate::Capability::Threads),
+        "a base-engine app must not advertise `threads` just because the runtime enabled it"
+    );
+    assert!(
+        store
+            .handle_request("normal", &get("/echo"))
+            .await
+            .expect("/echo answers")
+            .body
+            .len()
+            > 0
+    );
+}
+
 /// M: registration walks `plugins()`, so its order must not depend on
 /// `HashMap` iteration. Two loads in the "wrong" order must still come back
 /// sorted, or a name collision depends on process luck.
@@ -187,9 +354,11 @@ async fn plugins_are_stable_ordered_by_name() {
     let store = fixture_store().await;
     store
         .swap_load_with_name(&path, "b-app")
+        .await
         .expect("load b-app");
     store
         .swap_load_with_name(&path, "a-app")
+        .await
         .expect("load a-app");
     let names: Vec<String> = store
         .plugins()
@@ -210,20 +379,26 @@ async fn before_event_that_cannot_dispatch_is_an_error() {
     let store = fixture_store().await;
     store
         .swap_load_with_name(&path, "probe-ok")
+        .await
         .expect("load probe-ok");
 
     // The normal path still reaches the guest.
     store
         .on_doctype_event_pre("before-save", "Probe", "P-1", "{}", None)
+        .await
         .expect("the guest accepts the event");
 
-    // Model the reentrant path: `on_doctype_event` sets this flag while it
-    // dispatches, so a nested `before-*` cannot run.
-    DISPATCHING.with(|d| d.set(true));
-    let err = store
-        .on_doctype_event_pre("before-save", "Probe", "P-1", "{}", None)
+    // Model the reentrant path: the dispatcher runs inside
+    // `DISPATCHING::scope(true, …)`, so a nested `before-*` cannot run.
+    let err = DISPATCHING
+        .scope(true, async {
+            store
+                .on_doctype_event_pre("before-save", "Probe", "P-1", "{}", None)
+                .await
+        })
+        .await
         .expect_err("a before-* that cannot run must not succeed");
-    DISPATCHING.with(|d| d.set(false));
+    assert!(!dispatching(), "the scope must not leak");
     assert!(
         matches!(
             err,
@@ -320,6 +495,7 @@ async fn lifecycle_hooks_use_their_reserved_ids_and_carry_the_versions() {
     let store = fixture_store().await;
     store
         .swap_load_with_name(&path, "probe")
+        .await
         .expect("load probe");
 
     let response = store
@@ -329,6 +505,7 @@ async fn lifecycle_hooks_use_their_reserved_ids_and_carry_the_versions() {
             Some("0.1.0"),
             Some("0.2.0"),
         )
+        .await
         .expect("the hook is dispatched")
         .expect("the probe implements it");
     assert_eq!(response.status, 200);
@@ -342,6 +519,7 @@ async fn lifecycle_hooks_use_their_reserved_ids_and_carry_the_versions() {
     // failed command. The probe answers 500 when `from_version` is `fail`.
     let failed = store
         .lifecycle_hook("probe", LifecycleHook::Migrate, Some("fail"), Some("0.2.0"))
+        .await
         .expect("the call itself succeeds")
         .expect("the probe implements it");
     assert_eq!(failed.status, 500);
@@ -372,15 +550,235 @@ async fn an_app_without_a_lifecycle_hook_answers_not_found() {
     let store = fixture_store().await;
     // A store holds one plugin at a time, so install first, then replace it with
     // the probe that returns the typed not-found for unknown paths.
-    store.swap_load_with_name(&ok, "probe").expect("load probe");
+    store
+        .swap_load_with_name(&ok, "probe")
+        .await
+        .expect("load probe");
     store
         .swap_load_with_name(&legacy, "legacy")
+        .await
         .expect("load legacy");
     assert!(
         store
             .lifecycle_hook("legacy", LifecycleHook::Install, None, Some("0.2.0"))
+            .await
             .expect("not-found is not an error")
             .is_none(),
         "the typed not-found must mean 'this app declares no hook'"
     );
+}
+
+/// R12: the retained component is one `Arc<[u8]>` — the CLI hands its read
+/// buffer over without a copy — and trap recovery clones that `Arc` instead of
+/// rebuilding from the file. The fixture traps on `/trap` and answers `/ping`.
+#[tokio::test]
+async fn trap_recovery_rebuilds_from_the_shared_source() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/probe-trap/target/wasm32-wasip2/debug/probe_trap.wasm");
+    if !path.exists() {
+        eprintln!(
+            "SKIPPED: cargo build --target wasm32-wasip2 \
+             --manifest-path ferris-wasm/tests/fixtures/probe-trap/Cargo.toml"
+        );
+        return;
+    }
+
+    let store = fixture_store().await;
+    let bytes = std::fs::read(&path).expect("read probe-trap");
+    let length = bytes.len();
+    store
+        .swap_load_bytes_owned(bytes, "probe")
+        .await
+        .expect("probe-trap must instantiate");
+    assert_eq!(
+        store.compilations(),
+        1,
+        "a first load compiles the component once"
+    );
+
+    let remembered = store.source_of("probe").expect("the source is retained");
+    assert_eq!(remembered.len(), length, "the whole component is kept");
+
+    let err = store
+        .handle_request("probe", &get("/trap"))
+        .await
+        .expect_err("/trap must trap");
+    assert!(format!("{err}").contains("trap"), "expected a trap: {err}");
+
+    assert_eq!(
+        store.compilations(),
+        1,
+        "trap recovery must instantiate the prepared component, not recompile it"
+    );
+    let after = store.source_of("probe").expect("recovery keeps the source");
+    assert!(
+        Arc::ptr_eq(&remembered, &after),
+        "recovery must clone the retained Arc, not re-read or re-copy the bytes"
+    );
+    assert_eq!(
+        String::from_utf8(
+            store
+                .handle_request("probe", &get("/ping"))
+                .await
+                .expect("ping after recovery")
+                .body
+        )
+        .expect("UTF-8"),
+        "pong",
+        "the instance rebuilt from the shared source must serve"
+    );
+}
+
+/// The prepared cache is keyed by the app name and validated by the bytes, the
+/// linker shape and the engine: identical bytes reuse the compiled component
+/// (and its resolved imports), anything else replaces the entry. `ptr_eq` is
+/// the observable that the store handed back the same `Arc`, not a rebuilt
+/// equivalent.
+#[tokio::test]
+async fn prepared_components_are_reused_and_replaced() {
+    let store = fixture_store().await;
+    let bytes = wat::parse_str("(component)").expect("an empty component");
+    let first = store
+        .prepared(&bytes, "app", false, false)
+        .expect("an empty component has no imports");
+    let same = store.prepared(&bytes, "app", false, false).expect("reuse");
+    assert!(
+        Arc::ptr_eq(&first, &same),
+        "identical bytes reuse the entry"
+    );
+    assert_eq!(store.compilations(), 1, "reuse must not compile again");
+
+    // Different bytes are a different component: compile and replace.
+    let changed = wat::parse_str("(component (core module))").expect("component wat");
+    let replaced = store
+        .prepared(&changed, "app", false, false)
+        .expect("prepare");
+    assert!(
+        !Arc::ptr_eq(&first, &replaced),
+        "changed bytes replace the entry"
+    );
+    assert_eq!(store.compilations(), 2);
+
+    // A second app gets its own entry, even for the same bytes.
+    let other = store
+        .prepared(&changed, "other-app", false, false)
+        .expect("prepare");
+    assert!(!Arc::ptr_eq(&replaced, &other));
+    assert_eq!(store.compilations(), 3);
+
+    // A world appearing changes the WASI surface the imports were resolved
+    // against, so the prepared entry cannot be reused either.
+    let world = store
+        .prepared(&changed, "app", true, false)
+        .expect("prepare");
+    assert!(
+        !Arc::ptr_eq(&replaced, &world),
+        "a linker shape change replaces the entry"
+    );
+    assert_eq!(store.compilations(), 4);
+
+    // The threaded flag is part of the key: the same bytes resolved on the
+    // other engine cannot reuse the base entry.
+    let threaded_store = threads_store(64 * 1024 * 1024).await;
+    let base = threaded_store
+        .prepared(&changed, "app", false, false)
+        .expect("prepare on the base engine");
+    let threaded = threaded_store
+        .prepared(&changed, "app", false, true)
+        .expect("prepare on the threaded engine");
+    assert!(
+        !Arc::ptr_eq(&base, &threaded),
+        "a different engine replaces the entry"
+    );
+    assert_eq!(threaded_store.compilations(), 2);
+}
+
+/// A reload of the same bytes — the hot-reload and `dev` path — instantiates a
+/// fresh plugin from the prepared component. [`PluginStore::unload`] is the one
+/// operation that evicts it.
+#[tokio::test]
+async fn an_unchanged_reload_reuses_the_compiled_component() {
+    let Some(path) = probe_ok() else {
+        return;
+    };
+    let store = fixture_store().await;
+    let bytes = std::fs::read(&path).expect("read probe-ok");
+
+    let first = store
+        .swap_load_bytes(&bytes, "probe")
+        .await
+        .expect("first load");
+    assert_eq!(store.compilations(), 1, "a first load compiles once");
+
+    let second = store
+        .swap_load_bytes(&bytes, "probe")
+        .await
+        .expect("reload");
+    assert!(
+        !Arc::ptr_eq(&first, &second),
+        "a reload is a fresh instance"
+    );
+    assert_eq!(
+        store.compilations(),
+        1,
+        "identical bytes must not be recompiled"
+    );
+    assert!(
+        !store
+            .handle_request("probe", &get("/echo"))
+            .await
+            .expect("/echo answers")
+            .body
+            .is_empty(),
+        "the reloaded instance still serves"
+    );
+
+    // An app that declared a `DocType` owns it until it is unloaded.
+    declare(&store, "probe", "Unloaded");
+    assert_eq!(store.owner_of_doctype("Unloaded").as_deref(), Some("probe"));
+
+    assert!(store.unload("probe"), "the app was registered");
+    assert!(store.get("probe").is_none());
+    assert!(
+        store.loaded().is_none(),
+        "unloading the current app clears it"
+    );
+    assert!(
+        store.source_of("probe").is_none(),
+        "the retained bytes go too"
+    );
+    assert!(
+        store.owner_of_doctype("Unloaded").is_none(),
+        "an unloaded app keeps no surface ownership"
+    );
+
+    store
+        .swap_load_bytes(&bytes, "probe")
+        .await
+        .expect("load after unload");
+    assert_eq!(
+        store.compilations(),
+        2,
+        "unload evicts the prepared component"
+    );
+}
+
+/// Record an app `DocType` the way the wiring path does.
+fn declare(store: &PluginStore, app: &str, doctype: &str) {
+    store
+        .synced
+        .lock()
+        .expect("synced")
+        .insert((app.to_string(), doctype.to_string()), "fp".to_string());
+}
+
+fn get(path: &str) -> crate::Request {
+    crate::Request {
+        method: "GET".to_string(),
+        path: path.to_string(),
+        query: String::new(),
+        headers: vec![],
+        body: vec![],
+        client_identity: None,
+    }
 }

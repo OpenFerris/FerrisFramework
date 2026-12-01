@@ -30,11 +30,11 @@ impl ServerStreams {
     ///
     /// Returns `(unrestricted, allow_private)` — the two policy bits the egress
     /// allow-list is built from.
-    fn admit_connect(&self, app: &str, spec: &OutboundStreamSpec) -> Result<(bool, bool)> {
+    async fn admit_connect(&self, app: &str, spec: &OutboundStreamSpec) -> Result<(bool, bool)> {
         // The bridge checks this too; re-checking here means a caller that
         // reaches the transport by another path still cannot open a socket the
         // app was not granted.
-        if !self.granted(app, Capability::Streams) {
+        if !self.granted(app, Capability::Streams).await {
             return Err(BridgeError::unsupported(
                 "io::connect-stream: opening a stream needs the `streams` capability",
             ));
@@ -44,7 +44,7 @@ impl ServerStreams {
         // the grant allows; on its own it used to be enough to reach loopback
         // and RFC 1918 from a sandboxed app (WASM-006), which made a guest bit
         // an operator grant.
-        let unrestricted = self.granted(app, Capability::HttpUnrestricted);
+        let unrestricted = self.granted(app, Capability::HttpUnrestricted).await;
         let allow_private = unrestricted
             && spec
                 .policy
@@ -57,7 +57,7 @@ impl ServerStreams {
 #[async_trait]
 impl StreamService for ServerStreams {
     async fn connect(&self, app: &str, spec: &OutboundStreamSpec) -> Result<String> {
-        let (unrestricted, allow_private) = self.admit_connect(app, spec)?;
+        let (unrestricted, allow_private) = self.admit_connect(app, spec).await?;
         if spec.transport == ListenerTransport::Websocket {
             return self
                 .connect_websocket(app, spec, unrestricted, allow_private)
@@ -113,15 +113,17 @@ impl StreamService for ServerStreams {
         let Dialled { stream, peer, .. } = dialled;
         let id = format!("stream-{}", uuid::Uuid::new_v4());
         let (source, sink) = byte_stream(stream, limits.max_frame);
-        self.core.start_stream(
-            app,
-            &id,
-            with_peer(StreamInfo::new("tcp"), peer),
-            source,
-            sink,
-            limits,
-            None,
-        );
+        self.core
+            .start_stream(
+                app,
+                &id,
+                with_peer(StreamInfo::new("tcp"), peer),
+                source,
+                sink,
+                limits,
+                None,
+            )
+            .await;
         Ok(id)
     }
 
@@ -147,7 +149,7 @@ impl StreamService for ServerStreams {
                  `auth` for an upgrade the host can gate",
             ));
         }
-        if !self.granted(app, Capability::StreamsListen) {
+        if !self.granted(app, Capability::StreamsListen).await {
             return Err(BridgeError::unsupported(
                 "io::listen-stream: binding a listener needs `streams-listen`",
             ));
@@ -170,7 +172,7 @@ impl StreamService for ServerStreams {
         };
         let server_tls = match spec.transport {
             ListenerTransport::Tls => {
-                if !self.granted(app, Capability::TlsServer) {
+                if !self.granted(app, Capability::TlsServer).await {
                     return Err(BridgeError::unsupported(
                         "io::listen-stream: a `tls` listener needs the `tls-server` capability",
                     ));
@@ -256,7 +258,7 @@ impl StreamService for ServerStreams {
     }
 
     async fn raw_open(&self, app: &str, spec: &ferris_wasm::RawSpec) -> Result<String> {
-        Self::raw_open(self, app, spec)
+        Self::raw_open(self, app, spec).await
     }
 
     async fn raw_send(
@@ -283,7 +285,7 @@ impl StreamService for ServerStreams {
         listener_id: &str,
         zone: &ferris_wasm::DnsZone,
     ) -> Result<()> {
-        Self::dns_update(self, app, listener_id, zone)
+        Self::dns_update(self, app, listener_id, zone).await
     }
 
     async fn dns_stop(&self, app: &str, listener_id: &str) -> Result<()> {

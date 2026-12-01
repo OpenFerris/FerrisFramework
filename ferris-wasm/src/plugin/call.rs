@@ -1,10 +1,27 @@
 //! Entering and leaving a guest export: the instance lock, the epoch deadline
-//! and the re-entry flag.
+//! and the task-scoped re-entry flag.
+//!
+//! The WIT exports keep their synchronous lift and the host imports are real
+//! futures (`imports: { default: async }`), so every entry point is an `async
+//! fn`: the generated `call_*` future is awaited directly instead of being
+//! parked on a helper thread. The store lives behind a [`tokio::sync::Mutex`]
+//! so the guard can be held across those awaits without blocking a worker.
+//!
+//! Re-entry is tracked per **task**, not per thread: a guest call may be
+//! resumed on any worker thread, and a host import runs inside the same task as
+//! the export that called it.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use wasmtime::component::Accessor;
 
 use crate::FerrisApp;
 use crate::error::{Result as FResult, WasmError};
+use crate::host::HostApi;
 use crate::host_impl::RealHostState;
 
+use super::errors::plugin_error;
 use super::instance::Plugin;
 
 /// How long a host-side Virtual `DocType` call waits for an instance that is
@@ -14,42 +31,67 @@ use super::instance::Plugin;
 /// is the normal path. A wait longer than the guest's own call budget can only
 /// mean a cycle between two apps that read each other's virtual `DocType`s; that
 /// must be a retryable timeout, never a blocked worker.
-pub(super) const VIRTUAL_LOCK_BUDGET: std::time::Duration = std::time::Duration::from_secs(5);
+pub(super) const VIRTUAL_LOCK_BUDGET: Duration = Duration::from_secs(5);
 
-thread_local! {
-    /// True while the current thread is executing a guest export. A `before-*`
-    /// lifecycle hook raised from *inside* a guest call — a plugin calling
-    /// `docstore.create`/`update` from `handle-stream` or `handle-request` —
-    /// cannot re-enter the already-locked instance, so that hook is skipped
-    /// instead of deadlocking on the store lock.
-    pub(super) static IN_GUEST_CALL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+tokio::task_local! {
+    /// True while the current **task** is executing a guest export.
+    ///
+    /// A `before-*` lifecycle hook raised from *inside* a guest call — a plugin
+    /// calling `docstore.create`/`update` from `handle-stream` or
+    /// `handle-request` — cannot re-enter the already-locked instance, so that
+    /// hook is skipped instead of deadlocking on the store lock.
+    ///
+    /// A task-local, not a thread-local: the component-model event loop may
+    /// resume a call on another worker thread, and the host imports run inside
+    /// the same task as the export that called them. Outside a guest call
+    /// (the drainer thread, an engine write that is not plugin-initiated) the
+    /// key is simply absent, which reads as `false`.
+    pub(super) static IN_GUEST_CALL: bool;
 }
 
-/// Whether the current thread is inside a guest export (on any plugin). Lets
-/// the synchronous `before-*` dispatch detect re-entry.
+/// Whether the current task is inside a guest export (on any plugin). Lets the
+/// synchronous `before-*` dispatch and the Virtual `DocType` bridge detect
+/// re-entry before they touch the store lock.
 #[must_use]
 pub(crate) fn in_guest_call() -> bool {
-    IN_GUEST_CALL.with(std::cell::Cell::get)
+    IN_GUEST_CALL.try_with(|inside| *inside).unwrap_or(false)
 }
 
-/// Restores [`IN_GUEST_CALL`] to its previous value on drop, so the flag is
-/// correct even if the guest call unwinds.
-pub(super) struct GuestCallGuard(pub(super) bool);
+/// Clears the ambient identity around one guest call.
+///
+/// The identity (`platform.current-user`), certificate service mode and request
+/// context are per-instance host state, not per-call arguments: an entry point
+/// that binds an identity must leave nothing behind, or the next export that
+/// binds none — `describe`, `ui-asset`, a queued `doctype-event` — runs as the
+/// previous caller. Entering clears whatever a previous call left (including a
+/// call that trapped before its own cleanup) and dropping clears whatever this
+/// call bound, so a panic in the guest call cannot leak an identity either.
+///
+/// It holds a clone of the host's [`HostApi`] rather than a borrow of the store:
+/// the closure that runs the guest needs `&mut Store`, and the reset on drop
+/// still runs if that closure unwinds.
+pub(super) struct HostScope {
+    api: Arc<dyn HostApi>,
+}
 
-impl Drop for GuestCallGuard {
-    fn drop(&mut self) {
-        let previous = self.0;
-        IN_GUEST_CALL.with(|flag| flag.set(previous));
+impl HostScope {
+    /// Clear the instance's ambient scope and arm the reset-on-drop.
+    pub(super) fn enter(store: &wasmtime::Store<RealHostState>) -> Self {
+        let api = store.data().api().clone();
+        Self::clear(&api);
+        Self { api }
+    }
+
+    fn clear(api: &Arc<dyn HostApi>) {
+        api.set_current_user(None);
+        api.set_certificate_service(false);
+        api.set_request_context(None);
     }
 }
 
-/// Clears the instance's owner marker on drop, so a guest that unwinds cannot
-/// leave the instance looking busy on a thread that is no longer inside it.
-pub(super) struct OwnerGuard<'a>(pub(super) &'a super::instance::Plugin);
-
-impl Drop for OwnerGuard<'_> {
+impl Drop for HostScope {
     fn drop(&mut self) {
-        *self.0.owner.lock() = None;
+        Self::clear(&self.api);
     }
 }
 
@@ -67,68 +109,154 @@ impl Drop for OwnerGuard<'_> {
 pub(super) const PER_CALL_EPOCH_BUDGET: u64 = 1_000;
 
 impl Plugin {
-    /// Run `f` against the plugin's store, with the epoch deadline armed so a
-    /// runaway plugin is trapped instead of blocking the host.
-    #[allow(clippy::significant_drop_tightening)] // the lock guard must outlive `f`, which borrows the store; the mutex is not reentrant
-    pub(super) fn invoke<T>(
+    /// Run one guest export as a concurrent task of this instance.
+    ///
+    /// The nine `ferris-app` exports are `async func` (WIT 0.4.0), so the
+    /// generated `call_*` methods take an [`Accessor`] and have to run inside
+    /// [`wasmtime::Store::run_concurrent`]. `f` receives that accessor plus the
+    /// instance, returns the guest's own `result<_, error>` lifted into the
+    /// host error type, and is expected to set any ambient identity *inside*
+    /// its body (the store is only reachable through the accessor there).
+    ///
+    /// Both error layers are mapped here, once: the wasmtime error of driving
+    /// the call (a trap, an expired epoch deadline, a poisoned store) becomes
+    /// [`WasmError::Trap`] labelled with `call`, and the guest's own
+    /// `types::error` becomes the typed [`WasmError::PluginError`].
+    pub(super) async fn invoke<T>(
         &self,
-        f: impl FnOnce(
-            &mut wasmtime::Store<RealHostState>,
+        call: &'static str,
+        f: impl AsyncFnOnce(
+            &Accessor<RealHostState>,
             &FerrisApp,
-        ) -> std::result::Result<T, WasmError>,
+        ) -> wasmtime::Result<std::result::Result<T, crate::Error>>,
     ) -> FResult<T> {
-        self.invoke_on(self.store.lock(), f)
+        self.invoke_bounded(call, None, f).await
     }
 
     /// [`Self::invoke`] with a bound on how long it waits for the instance.
     ///
     /// The Virtual `DocType` bridge takes this path: two apps that read each
-    /// other's virtual `DocType`s would otherwise block a worker forever, so a
-    /// cycle becomes the typed [`WasmError::PluginBusy`] instead.
-    pub(super) fn invoke_bounded<T>(
+    /// other's virtual `DocType`s would otherwise wait forever, so a cycle
+    /// becomes the typed [`WasmError::PluginBusy`] instead.
+    pub(super) async fn invoke_bounded<T>(
         &self,
-        budget: std::time::Duration,
-        f: impl FnOnce(
-            &mut wasmtime::Store<RealHostState>,
+        call: &'static str,
+        budget: Option<Duration>,
+        f: impl AsyncFnOnce(
+            &Accessor<RealHostState>,
             &FerrisApp,
-        ) -> std::result::Result<T, WasmError>,
+        ) -> wasmtime::Result<std::result::Result<T, crate::Error>>,
     ) -> FResult<T> {
-        let Some(store) = self.store.try_lock_for(budget) else {
-            return Err(WasmError::PluginBusy {
-                name: self.name.clone(),
-                seconds: budget.as_secs(),
-            });
+        let mut store = match budget {
+            Some(budget) => tokio::time::timeout(budget, self.store.lock())
+                .await
+                .map_err(|_| WasmError::PluginBusy {
+                    name: self.name.clone(),
+                    seconds: budget.as_secs(),
+                })?,
+            None => self.store.lock().await,
         };
-        self.invoke_on(store, f)
+        self.call_in(&mut store, call, f).await
     }
 
-    /// Run `f` against an already-locked store.
-    #[allow(clippy::significant_drop_tightening)] // the guard must outlive `f`, which borrows the store
-    fn invoke_on<T>(
+    /// Run one guest call against an already-locked store.
+    ///
+    /// Arms the per-call epoch deadline, resets the ambient identity and marks
+    /// the task as being inside a guest call for the duration of `f`.
+    ///
+    /// `run_concurrent` cannot nest: a host import that re-enters this instance
+    /// would panic inside wasmtime, so the task-scoped flag refuses it first
+    /// (see [`in_guest_call`]).
+    pub(super) async fn call_in<T>(
         &self,
-        mut store: parking_lot::MutexGuard<'_, wasmtime::Store<RealHostState>>,
-        f: impl FnOnce(
-            &mut wasmtime::Store<RealHostState>,
+        store: &mut wasmtime::Store<RealHostState>,
+        call: &'static str,
+        f: impl AsyncFnOnce(
+            &Accessor<RealHostState>,
             &FerrisApp,
-        ) -> std::result::Result<T, WasmError>,
+        ) -> wasmtime::Result<std::result::Result<T, crate::Error>>,
     ) -> FResult<T> {
-        // Mark the instance as busy on this thread *before* the guest runs, so
-        // a host-side provider reached from inside this call can tell re-entry
-        // (same thread, would deadlock) from legitimate cross-thread
-        // serialization (another thread waits on `store`).
-        *self.owner.lock() = Some(std::thread::current().id());
-        let _owner_guard = OwnerGuard(self);
-        let was = IN_GUEST_CALL.with(|flag| flag.replace(true));
-        let _call_guard = GuestCallGuard(was);
         store.set_epoch_deadline(PER_CALL_EPOCH_BUDGET);
-        f(&mut store, &self.instance)
+        // Every guest call starts from a clean ambient scope and leaves one
+        // behind, even when the guest traps mid-call. The guard owns a clone of
+        // the host API, so it survives the borrow the event loop takes.
+        let _scope = HostScope::enter(store);
+        let instance = &self.instance;
+        // Two wasmtime layers: the event loop's own error, then the call's.
+        let outcome = IN_GUEST_CALL
+            .scope(true, async {
+                store
+                    .run_concurrent(async |accessor| f(accessor, instance).await)
+                    .await
+            })
+            .await;
+        match outcome {
+            Ok(Ok(Ok(value))) => Ok(value),
+            Ok(Ok(Err(error))) => Err(plugin_error(&self.name, call, &error)),
+            Ok(Err(source)) | Err(source) => Err(WasmError::Trap {
+                name: self.name.clone(),
+                call,
+                source,
+            }),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{Duration, Instant};
+
+    /// A guest call is a plain future: a sibling task keeps ticking while it is
+    /// pending, because nothing parks a worker thread. This is the host-side
+    /// half of the spike's measured result.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn a_pending_guest_future_does_not_park_the_runtime() {
+        let ticks = Arc::new(AtomicU64::new(0));
+        let counter = Arc::clone(&ticks);
+        let ticker = tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+                counter.fetch_add(1, Ordering::Relaxed);
+            }
+        });
+
+        let started = Instant::now();
+        // The shape of a guest call whose import awaits the host.
+        let answer = async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            7_u32
+        }
+        .await;
+        let elapsed = started.elapsed();
+        ticker.abort();
+
+        assert_eq!(answer, 7);
+        assert!(
+            elapsed >= Duration::from_millis(45),
+            "the future must have really been awaited, took {elapsed:?}"
+        );
+        assert!(
+            ticks.load(Ordering::Relaxed) > 0,
+            "a sibling task never ran: the guest call parked the only worker"
+        );
     }
 
-    /// Whether the calling thread is already executing a guest export on this
-    /// instance. [`Self::invoke`] would deadlock in that case.
-    pub(super) fn is_owner_thread(&self) -> bool {
-        self.owner
-            .lock()
-            .is_some_and(|owner| owner == std::thread::current().id())
+    /// The re-entry flag is task-scoped: it is visible to the code running
+    /// inside the scope (a host import on the same task) and invisible outside.
+    #[tokio::test]
+    async fn the_re_entry_flag_is_task_scoped() {
+        assert!(!super::in_guest_call());
+        super::IN_GUEST_CALL
+            .scope(true, async {
+                assert!(super::in_guest_call());
+            })
+            .await;
+        assert!(!super::in_guest_call());
+
+        // A sibling task does not inherit the scope of the task that spawned it.
+        let seen = tokio::spawn(async { super::in_guest_call() }).await;
+        assert!(!seen.expect("join"));
     }
 }

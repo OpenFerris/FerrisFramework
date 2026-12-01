@@ -12,85 +12,115 @@ use crate::ferris::framework::types as wit_types;
 use crate::host::conversions::raw_spec_from_wit;
 use crate::host::{Capability, HostState, UdpListenerSpec, UdpSpec};
 
-use super::block_on;
+use super::{classify, with_state};
 
-impl crate::ferris::framework::datagrams::Host for HostState {
-    fn udp_connect(&mut self, spec: wit_datagrams::UdpSpec) -> Result<String, wit_types::Error> {
-        self.require(Capability::Udp)?;
+impl crate::ferris::framework::datagrams::Host for HostState {}
+
+impl<T> crate::ferris::framework::datagrams::HostWithStore<T>
+    for wasmtime::component::HasSelf<HostState>
+where
+    T: 'static,
+{
+    async fn udp_connect(
+        accessor: &wasmtime::component::Accessor<T, Self>,
+        spec: wit_datagrams::UdpSpec,
+    ) -> Result<String, wit_types::Error> {
+        let call = with_state(accessor, |state| {
+            state.require(Capability::Udp)?;
+            Ok(state.call())
+        })?;
         let spec = UdpSpec::from(spec);
-        let plugin = self.plugin_name.clone();
-        block_on(async { self.api().udp_connect(&plugin, &spec).await })
+        classify(call.api().udp_connect(call.plugin(), &spec).await)
     }
 
-    fn udp_listen(&mut self, spec: wit_datagrams::UdpListener) -> Result<String, wit_types::Error> {
-        self.require(Capability::Udp)?;
+    async fn udp_listen(
+        accessor: &wasmtime::component::Accessor<T, Self>,
+        spec: wit_datagrams::UdpListener,
+    ) -> Result<String, wit_types::Error> {
+        let call = with_state(accessor, |state| {
+            state.require(Capability::Udp)?;
+            Ok(state.call())
+        })?;
         let spec = UdpListenerSpec::from(spec);
-        let plugin = self.plugin_name.clone();
-        block_on(async { self.api().udp_listen(&plugin, &spec).await })
+        classify(call.api().udp_listen(call.plugin(), &spec).await)
     }
 
-    fn udp_send(
-        &mut self,
+    async fn udp_send(
+        accessor: &wasmtime::component::Accessor<T, Self>,
         stream_id: String,
         datagram: Vec<u8>,
         peer: Option<String>,
     ) -> Result<(), wit_types::Error> {
-        self.require(Capability::Udp)?;
-        let plugin = self.plugin_name.clone();
-        block_on(async {
-            self.api()
-                .udp_send(&plugin, &stream_id, &datagram, peer.as_deref())
-                .await
-        })
+        let call = with_state(accessor, |state| {
+            state.require(Capability::Udp)?;
+            Ok(state.call())
+        })?;
+        classify(
+            call.api()
+                .udp_send(call.plugin(), &stream_id, &datagram, peer.as_deref())
+                .await,
+        )
     }
 
-    fn udp_close(&mut self, stream_id: String) {
+    async fn udp_close(accessor: &wasmtime::component::Accessor<T, Self>, stream_id: String) {
         // Idempotent by contract and infallible at the boundary (`udp-close`
         // has no `result`), but an ungranted capability is still not something
         // to ignore: the guest gets the typed failure through the next call it
         // makes. Closing a socket the app does not own must not succeed
         // silently, so the transport checks `app` scoping; here the capability
         // gate is the only decision the bridge can make.
-        if self.require(Capability::Udp).is_err() {
+        let Some(call) = with_state(accessor, |state| {
+            state.require(Capability::Udp).ok().map(|()| state.call())
+        }) else {
             return;
-        }
-        let plugin = self.plugin_name.clone();
-        let result = block_on(async { self.api().udp_close(&plugin, &stream_id).await });
+        };
+        let result = classify(call.api().udp_close(call.plugin(), &stream_id).await);
         if let Err(error) = result {
             tracing::warn!(%error, %stream_id, "datagrams.udp-close failed");
         }
     }
 
-    fn raw_open(&mut self, spec: wit_datagrams::RawSpec) -> Result<String, wit_types::Error> {
-        self.require(Capability::RawSockets)?;
+    async fn raw_open(
+        accessor: &wasmtime::component::Accessor<T, Self>,
+        spec: wit_datagrams::RawSpec,
+    ) -> Result<String, wit_types::Error> {
+        let call = with_state(accessor, |state| {
+            state.require(Capability::RawSockets)?;
+            Ok(state.call())
+        })?;
         let spec = raw_spec_from_wit(spec)?;
-        let plugin = self.plugin_name.clone();
-        block_on(async { self.api().raw_open(&plugin, &spec).await })
+        classify(call.api().raw_open(call.plugin(), &spec).await)
     }
 
-    fn raw_send(
-        &mut self,
+    async fn raw_send(
+        accessor: &wasmtime::component::Accessor<T, Self>,
         stream_id: String,
         packet: Vec<u8>,
         destination: Option<String>,
     ) -> Result<(), wit_types::Error> {
-        self.require(Capability::RawSockets)?;
-        let plugin = self.plugin_name.clone();
-        block_on(async {
-            self.api()
-                .raw_send(&plugin, &stream_id, &packet, destination.as_deref())
-                .await
-        })
+        let call = with_state(accessor, |state| {
+            state.require(Capability::RawSockets)?;
+            Ok(state.call())
+        })?;
+        classify(
+            call.api()
+                .raw_send(call.plugin(), &stream_id, &packet, destination.as_deref())
+                .await,
+        )
     }
 
-    fn raw_close(&mut self, stream_id: String) {
+    async fn raw_close(accessor: &wasmtime::component::Accessor<T, Self>, stream_id: String) {
         // See `udp_close`: the wire call has no `result`, so the bridge logs
         // what the transport refused instead of claiming success.
-        if self.require(Capability::RawSockets).is_err() {
+        let Some(call) = with_state(accessor, |state| {
+            state
+                .require(Capability::RawSockets)
+                .ok()
+                .map(|()| state.call())
+        }) else {
             return;
-        }
-        let plugin = self.plugin_name.clone();
-        let result = block_on(async { self.api().raw_close(&plugin, &stream_id).await });
+        };
+        let result = classify(call.api().raw_close(call.plugin(), &stream_id).await);
         if let Err(error) = result {
             tracing::warn!(%error, %stream_id, "datagrams.raw-close failed");
         }

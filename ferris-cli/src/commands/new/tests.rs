@@ -1,4 +1,4 @@
-use super::cargo_files::render_cargo_toml;
+use super::cargo_files::{render_cargo_config, render_cargo_toml};
 use super::command::validate_project_name;
 use super::config_files::{
     render_app_catalogue, render_bench_toml, render_standalone_toml, write_locales,
@@ -12,7 +12,15 @@ fn cargo_toml_is_a_standalone_component() {
     let manifest = render_cargo_toml("my-app");
     assert!(manifest.contains("name = \"my-app\""));
     assert!(manifest.contains("crate-type = [\"cdylib\"]"));
-    assert!(manifest.contains("wit-bindgen = \"0.62\""));
+    assert!(
+        manifest.contains("wit-bindgen = { version = \"0.62\", features = [\"async-spawn\"] }"),
+        "a guest that returns a streamed response needs `async-spawn`:\n{manifest}"
+    );
+    assert!(
+        manifest.contains("[profile.dev]\nopt-level = 1"),
+        "dev guests must not build at opt-level 0 (the async lift's allocator \
+         path costs ~3–4 ns/byte):\n{manifest}"
+    );
     assert!(manifest.contains("[workspace]"));
     assert!(
         !manifest
@@ -29,7 +37,7 @@ fn cargo_toml_is_a_standalone_component() {
 fn lib_rs_matches_the_world_export_signatures() {
     let src = render_lib_rs("my-app");
     assert!(src.contains("wit_bindgen::generate!"));
-    assert!(src.contains("fn describe() -> Result<descriptor::Descriptor, Error>"));
+    assert!(src.contains("async fn describe() -> Result<descriptor::Descriptor, Error>"));
     assert!(src.contains("descriptor_data::Field::Name(\"subject\".to_string())"));
     assert!(src.contains("indexes: Vec::new()"));
     // A declared doctype states how its documents open; a scaffold that
@@ -41,33 +49,29 @@ fn lib_rs_matches_the_world_export_signatures() {
     // The request crosses as a typed record (method/path/query/headers/body
     // bytes) and the reply as a typed response, not two `String`s. The
     // export also takes the id of the route the host matched.
-    assert!(
-        src.contains(
-            "fn handle_request(route_id: String, req: Request) -> Result<Response, Error>"
-        )
-    );
+    assert!(src.contains(
+        "async fn handle_request(route_id: String, req: Request) -> Result<Response, Error>"
+    ));
     assert!(src.contains(") -> Result<(), Error>"));
-    assert!(
-        src.contains(
-            "fn handle_stream(stream_id: String, chunk: Vec<u8>) -> Result<Vec<u8>, Error>"
-        )
-    );
+    assert!(src.contains(
+        "async fn handle_stream(stream_id: String, chunk: Vec<u8>) -> Result<Vec<u8>, Error>"
+    ));
     // Stream lifecycle is its own export — open/close/error no longer ride
     // on an empty chunk.
     assert!(
         src.contains(
-            "fn handle_stream_event(stream_id: String, event: StreamEvent) -> Result<(), Error>"
+            "async fn handle_stream_event(stream_id: String, event: StreamEvent) -> Result<(), Error>"
         ),
         "the scaffold must export the stream lifecycle callback"
     );
     // The job callback (the cron re-entry): `job-type` + JSON `payload` in,
     // a result `String` out.
-    assert!(
-        src.contains("fn handle_job(job_type: String, payload: String) -> Result<String, Error>")
-    );
+    assert!(src.contains(
+        "async fn handle_job(job_type: String, payload: String) -> Result<String, Error>"
+    ));
     // Datagrams have their own export, sibling of `handle-stream`.
     assert!(
-        src.contains("fn handle_datagram("),
+        src.contains("async fn handle_datagram("),
         "the scaffold must export the datagram callback"
     );
     // The WIT error is the typed `types::Error`, never `String`.
@@ -84,6 +88,56 @@ fn lib_rs_matches_the_world_export_signatures() {
     // (cron/job_name/payload) — not the dead `function`/`args` keys.
     assert!(src.contains("task_nightly"));
     assert!(!src.contains("app.on_submit"));
+    // Contract 0.4.0 lifts every export asynchronously, so all nine must be
+    // `async fn`. `generate!` carries no `async: true`: the WIT drives the
+    // lift kind, and every import is awaited at the call site.
+    for export in [
+        "describe",
+        "handle_request",
+        "doctype_event",
+        "handle_stream",
+        "handle_stream_event",
+        "handle_datagram",
+        "handle_job",
+        "ui_asset",
+        "ui_widget",
+    ] {
+        assert!(
+            src.contains(&format!("async fn {export}(")),
+            "`{export}` must be an `async fn`"
+        );
+    }
+    assert!(!src.contains("async: true"));
+    // Contract 0.4.0 also makes every import async and turns the request and
+    // response bodies into `stream<u8>`. Pin the three mechanics: drain the
+    // inbound body before dispatch, return the reader of a fresh pair, and
+    // write it from a spawned child task (writing before returning deadlocks
+    // at any size). Every import call carries `.await`.
+    assert!(
+        src.contains("let body = String::from_utf8_lossy(&inbound.collect().await).into_owned();"),
+        "the scaffold must drain the request body stream"
+    );
+    assert!(
+        src.contains("let (mut writer, reader) = wit_stream::new::<u8>();"),
+        "the response body must be a guest-created stream pair"
+    );
+    assert!(
+        src.contains("wit_bindgen::spawn_local(async move {"),
+        "the response writer must run in a spawned child task"
+    );
+    assert!(src.contains("let _leftover = writer.write_all(body).await;"));
+    for awaited in [
+        "platform::current_user().await?",
+        "data::list(\"Task\".to_string(), all()).await?",
+        "data::write(write).await?",
+        "data::next_name(\"TASK-.-YYYY-####\".to_string()).await?",
+        "events::notify(",
+        "events::publish(",
+        "streams::describe(stream_id).await?",
+        "jobs::schedule(",
+    ] {
+        assert!(src.contains(awaited), "the scaffold must await `{awaited}`");
+    }
 }
 
 /// The app declares what it needs and what it serves. A scaffold that omits
@@ -129,13 +183,14 @@ fn lib_rs_declares_capabilities_and_declarations() {
         src.contains("descriptor::Declaration::Subscription(\"app:announcements\".to_string())")
     );
     // A published channel must be declared, or `events::publish` refuses it.
-    // The scaffold exercises the focused interfaces it declares.
-    assert!(src.contains("data::get(&doctype, &[name.clone()])"));
-    assert!(src.contains("data::list(\"Task\", &all())"));
-    assert!(src.contains("data::write(&write)"));
-    assert!(src.contains("data::next_name(\"TASK-.-YYYY-####\")"));
+    // The scaffold exercises the focused interfaces it declares; every import
+    // is awaited, and records cross async imports by value.
+    assert!(src.contains("data::get(doctype.clone(), vec![name.clone()])"));
+    assert!(src.contains("data::list(\"Task\".to_string(), all())"));
+    assert!(src.contains("data::write(write)"));
+    assert!(src.contains("data::next_name(\"TASK-.-YYYY-####\".to_string())"));
     assert!(src.contains("platform::current_user()"));
-    assert!(src.contains("streams::describe(&stream_id)"));
+    assert!(src.contains("streams::describe(stream_id)"));
     assert!(src.contains("events::publish("));
     assert!(src.contains("jobs::schedule("));
     assert!(src.contains("version: None"));
@@ -207,12 +262,25 @@ fn a_standalone_app_keeps_the_plugins_layout() {
 }
 
 /// Without `targets` in the pin, a fresh machine fails at first build
-/// with `can't find crate for core` (H-J).
+/// with `can't find crate for core` (H-J). New apps target `WASIp3`; the legacy
+/// target stays pinned so an app can still be switched back to `WASIp2`.
 #[test]
-fn toolchain_pins_the_component_target() {
+fn toolchain_pins_the_component_targets() {
     let toml = render_toolchain_toml();
-    assert!(toml.contains("targets = [\"wasm32-wasip2\"]"));
+    assert!(
+        toml.contains("targets = [\"wasm32-wasip3\", \"wasm32-wasip2\"]"),
+        "{toml}"
+    );
     assert!(toml.contains("channel = \"1.100.0\""));
+}
+
+/// `.cargo/config.toml` is the app's declaration of its target; the CLI reads
+/// it to decide where the artifact lands.
+#[test]
+fn the_cargo_config_targets_wasip3_by_default() {
+    let config = render_cargo_config();
+    assert!(config.contains("[build]"), "{config}");
+    assert!(config.contains("target = \"wasm32-wasip3\""), "{config}");
 }
 
 #[test]
@@ -236,6 +304,7 @@ fn rejects_unsafe_project_names() {
 fn the_readme_describes_the_current_contract_once() {
     let readme = render_readme("my-app");
     assert!(readme.contains("ferris:framework@0.4.0"), "{readme}");
+    assert!(readme.contains("wasm32-wasip3"), "{readme}");
     assert!(!readme.contains("six interfaces"), "{readme}");
     for interface in [
         "types",

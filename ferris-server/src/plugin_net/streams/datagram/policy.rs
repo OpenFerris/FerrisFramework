@@ -9,13 +9,13 @@ use crate::plugin_net::egress::{EgressPolicy, is_wildcard_bind};
 
 impl ServerStreams {
     /// The shared checks for `udp-connect`/`udp-listen`.
-    pub(super) fn admit_udp(&self, app: &str, call: &str) -> Result<()> {
-        if !self.granted(app, Capability::Udp) {
+    pub(super) async fn admit_udp(&self, app: &str, call: &str) -> Result<()> {
+        if !self.granted(app, Capability::Udp).await {
             return Err(BridgeError::unsupported(format!(
                 "{call}: a datagram socket needs the `udp` capability"
             )));
         }
-        if !self.granted(app, Capability::Streams) {
+        if !self.granted(app, Capability::Streams).await {
             return Err(BridgeError::unsupported(format!(
                 "{call}: the socket surface needs the `streams` capability"
             )));
@@ -23,13 +23,13 @@ impl ServerStreams {
         Ok(())
     }
 
-    pub(super) fn admit_raw(&self, app: &str, call: &str) -> Result<()> {
-        if !self.granted(app, Capability::RawSockets) {
+    pub(super) async fn admit_raw(&self, app: &str, call: &str) -> Result<()> {
+        if !self.granted(app, Capability::RawSockets).await {
             return Err(BridgeError::unsupported(format!(
                 "{call}: a raw socket needs the `raw-sockets` capability"
             )));
         }
-        if !self.granted(app, Capability::Streams) {
+        if !self.granted(app, Capability::Streams).await {
             return Err(BridgeError::unsupported(format!(
                 "{call}: the socket surface needs the `streams` capability"
             )));
@@ -45,8 +45,8 @@ impl ServerStreams {
     /// it the default allow-list applies and a private target is refused, which
     /// is the rule the byte streams and the HTTP client already enforce
     /// (WASM-005).
-    pub(super) fn datagram_policy(&self, app: &str) -> EgressPolicy {
-        let unrestricted = self.granted(app, Capability::HttpUnrestricted);
+    pub(super) async fn datagram_policy(&self, app: &str) -> EgressPolicy {
+        let unrestricted = self.granted(app, Capability::HttpUnrestricted).await;
         EgressPolicy::from_env(unrestricted, unrestricted)
     }
 
@@ -54,8 +54,8 @@ impl ServerStreams {
     /// interface. That is an operator decision, so it needs
     /// `http-unrestricted`; loopback (the default) and an explicitly declared
     /// address need nothing extra.
-    pub(super) fn admit_bind(&self, app: &str, host: &str, call: &str) -> Result<()> {
-        if is_wildcard_bind(host) && !self.granted(app, Capability::HttpUnrestricted) {
+    pub(super) async fn admit_bind(&self, app: &str, host: &str, call: &str) -> Result<()> {
+        if is_wildcard_bind(host) && !self.granted(app, Capability::HttpUnrestricted).await {
             return Err(BridgeError::unsupported(format!(
                 "{call}: binding `{host}` publishes the socket on every interface and needs \
                  `http-unrestricted`; bind `127.0.0.1` (the default) or declare one address"

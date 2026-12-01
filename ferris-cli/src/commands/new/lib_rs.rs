@@ -13,6 +13,15 @@ use std::path::Path;
 /// only *demonstrates* the four surfaces a new app almost always needs: a
 /// DocType, an HTTP route, an API method and a background job. The rest are
 /// honest stubs, so the first `cargo check` is warning-free.
+///
+/// Since contract 0.4.0 every export *and every import* is `async func`, so
+/// the generated `Guest` trait declares the nine as `async fn` and every call
+/// into `ferris::framework::*` is awaited. `generate!` takes no `async:`
+/// option — the WIT drives the lift kind. The app's request and response
+/// bodies are `stream<u8>`: `handle_request` drains `req.body`, and a reply
+/// hands back a stream whose writer lives in a spawned child task (writing
+/// before returning deadlocks). That spawn is why `wit-bindgen` enables the
+/// `async-spawn` feature in `Cargo.toml`.
 // One large scaffold template by design: readability of the rendered crate
 // beats the arbitrary line budget of a code generator.
 #[allow(clippy::too_many_lines)]
@@ -49,14 +58,32 @@ use ferris::framework::{{
     streams, types,
 }};
 
+/// A response whose body is a `stream<u8>`.
+///
+/// The writer cannot write before this export returns: `write_all` only
+/// completes when the host reads, and the host cannot read a stream it has not
+/// received yet. So the writer lives in a spawned child task and the reader is
+/// returned immediately; dropping the writer at the end of the task closes the
+/// stream. `wit_stream` is emitted by `generate!` for the `stream<u8>` bodies.
+fn response(status: u16, headers: Vec<(String, String)>, body: Vec<u8>) -> Response {{
+    let (mut writer, reader) = wit_stream::new::<u8>();
+    wit_bindgen::spawn_local(async move {{
+        // A short write means the host closed the reader early; that is a
+        // valid cancellation, so the leftover is discarded.
+        let _leftover = writer.write_all(body).await;
+        drop(writer);
+    }});
+    Response {{
+        status,
+        headers,
+        body: reader,
+    }}
+}}
+
 /// A plain 200 reply; the host defaults `content-type` to
 /// `text/plain; charset=utf-8` when the response sets none.
 fn text(body: impl Into<String>) -> Response {{
-    Response {{
-        status: 200,
-        headers: Vec::new(),
-        body: body.into().into_bytes(),
-    }}
+    response(200, Vec::new(), body.into().into_bytes())
 }}
 
 /// An empty query: every row, no filter, no order.
@@ -79,7 +106,7 @@ impl Guest for MyComponent {{
     /// kind: each entry is a `Declaration::{{Route, Doctype, Method, …}}` and
     /// the host builds its registries by matching on the variant. An absent
     /// kind is an empty section, never a filled-in default.
-    fn describe() -> Result<descriptor::Descriptor, Error> {{
+    async fn describe() -> Result<descriptor::Descriptor, Error> {{
         Ok(descriptor::Descriptor {{
             capabilities: vec![
                 types::Capability::Routes,
@@ -196,8 +223,18 @@ impl Guest for MyComponent {{
     /// Dispatch one inbound HTTP request. `route_id` is the id the host
     /// matched (`method:<name>` for a declared API method), so one export
     /// serves every endpoint. `req.path` is already relative to the app
-    /// prefix; the body is raw bytes.
-    fn handle_request(route_id: String, req: Request) -> Result<Response, Error> {{
+    /// prefix; the body is a `stream<u8>`.
+    async fn handle_request(route_id: String, req: Request) -> Result<Response, Error> {{
+        let Request {{
+            method,
+            path,
+            body: inbound,
+            ..
+        }} = req;
+        // Drain the body before dispatching: the host keeps writing the
+        // request stream until the guest reads it, so even a route that
+        // ignores the body must consume it or the writer hangs.
+        let body = String::from_utf8_lossy(&inbound.collect().await).into_owned();
         if let Some(method) = route_id.strip_prefix("method:") {{
             return match method {{
                 "{name}.ping" => Ok(text("pong")),
@@ -205,13 +242,12 @@ impl Guest for MyComponent {{
             }};
         }}
 
-        let body = String::from_utf8_lossy(&req.body).into_owned();
-        match (req.method.as_str(), req.path.as_str()) {{
+        match (method.as_str(), path.as_str()) {{
             (_, "/" | "/ping") => Ok(text("pong")),
             // Who is calling. Session authentication binds the caller; a
             // public route still reports the anonymous guest.
             ("GET", "/whoami") => {{
-                let user = platform::current_user()?;
+                let user = platform::current_user().await?;
                 Ok(text(format!(
                     "{{}} <{{}}> [{{}}]",
                     user.name,
@@ -222,7 +258,7 @@ impl Guest for MyComponent {{
             // Read the app's rows with the typed query. The engine authorizes
             // every row as the caller.
             ("GET", "/tasks") => {{
-                let tasks = data::list("Task", &all())?;
+                let tasks = data::list("Task".to_string(), all()).await?;
                 Ok(text(format!("{{}} task(s)", tasks.len())))
             }}
             // Upsert one Task from the JSON body. `EmitEvents` runs the
@@ -236,30 +272,43 @@ impl Guest for MyComponent {{
                     data: Some(body),
                     disposition: data::WriteDisposition::EmitEvents,
                 }};
-                match data::write(&write)? {{
+                match data::write(write).await? {{
                     Some(doc) => Ok(text(doc.name)),
                     None => Err(Error::Internal("upsert returned no document".to_string())),
                 }}
             }}
             // The host allocates naming series (`TASK-.-YYYY-####`).
-            ("GET", "/next-name") => Ok(text(data::next_name("TASK-.-YYYY-####")?)),
+            ("GET", "/next-name") => {{
+                Ok(text(data::next_name("TASK-.-YYYY-####".to_string()).await?))
+            }}
             // In-app notification through the host's delivery.
             ("POST", "/notify") => {{
-                events::notify("Administrator", "in-app", "Task", &body)?;
+                events::notify(
+                    "Administrator".to_string(),
+                    "in-app".to_string(),
+                    "Task".to_string(),
+                    body,
+                )
+                .await?;
                 Ok(text("sent"))
             }}
             // Fan out to live subscribers on the declared channel.
             ("POST", "/broadcast") => {{
-                events::publish("app:announcements", "message", &body)?;
+                events::publish(
+                    "app:announcements".to_string(),
+                    "message".to_string(),
+                    body,
+                )
+                .await?;
                 Ok(text("broadcast"))
             }}
-            _ => Err(Error::NotFound(format!("unknown route: {{}}", req.path))),
+            _ => Err(Error::NotFound(format!("unknown route: {{path}}"))),
         }}
     }}
 
     /// DocType lifecycle event; `data` is the document as JSON. Returning an
     /// error aborts a `before-*` point.
-    fn doctype_event(
+    async fn doctype_event(
         event: String,
         doctype: String,
         name: String,
@@ -268,7 +317,8 @@ impl Guest for MyComponent {{
         match event.as_str() {{
             // `data.get` is positional: entry 0 is `name`, or `none`.
             "after-save" => {{
-                let stored = data::get(&doctype, &[name.clone()])?
+                let stored = data::get(doctype.clone(), vec![name.clone()])
+                    .await?
                     .into_iter()
                     .next()
                     .flatten();
@@ -284,8 +334,10 @@ impl Guest for MyComponent {{
             // one-shot equivalent.
             "created" => {{
                 jobs::schedule(
-                    r#"{{"cron":"0 3 * * *","job_name":"{name}.task_nightly","payload":{{"doctype":"Task"}}}}"#,
-                )?;
+                    r#"{{"cron":"0 3 * * *","job_name":"{name}.task_nightly","payload":{{"doctype":"Task"}}}}"#
+                        .to_string(),
+                )
+                .await?;
             }}
             _ => {{}}
         }}
@@ -294,26 +346,36 @@ impl Guest for MyComponent {{
 
     /// One frame of a live stream. Open/close/error arrive through
     /// `handle_stream_event`; `streams::describe` names the transport.
-    fn handle_stream(stream_id: String, chunk: Vec<u8>) -> Result<Vec<u8>, Error> {{
-        let info = streams::describe(&stream_id)?;
+    async fn handle_stream(stream_id: String, chunk: Vec<u8>) -> Result<Vec<u8>, Error> {{
+        let info = streams::describe(stream_id).await?;
         if info.transport == "websocket" {{
-            events::publish("app:announcements", "frame", &String::from_utf8_lossy(&chunk))?;
+            events::publish(
+                "app:announcements".to_string(),
+                "frame".to_string(),
+                String::from_utf8_lossy(&chunk).into_owned(),
+            )
+            .await?;
         }}
         Ok(chunk)
     }}
 
     /// Stream lifecycle: `opened`, then chunks, then `closed`/`error`.
-    fn handle_stream_event(stream_id: String, event: StreamEvent) -> Result<(), Error> {{
+    async fn handle_stream_event(stream_id: String, event: StreamEvent) -> Result<(), Error> {{
         let payload = match event {{
             StreamEvent::Opened => format!("opened {{stream_id}}"),
             StreamEvent::Closed => format!("closed {{stream_id}}"),
             StreamEvent::Error(reason) => format!("error {{stream_id}}: {{reason}}"),
         }};
-        events::publish("app:announcements", "stream_event", &payload)
+        events::publish(
+            "app:announcements".to_string(),
+            "stream_event".to_string(),
+            payload,
+        )
+        .await
     }}
 
     /// One inbound datagram (UDP/raw); return bytes to answer the peer.
-    fn handle_datagram(
+    async fn handle_datagram(
         _stream_id: String,
         data: Vec<u8>,
         _peer: String,
@@ -323,7 +385,7 @@ impl Guest for MyComponent {{
 
     /// Run one background job. The worker retries a returned error, then
     /// dead-letters it; there is no silent fallback.
-    fn handle_job(job_type: String, payload: String) -> Result<String, Error> {{
+    async fn handle_job(job_type: String, payload: String) -> Result<String, Error> {{
         match job_type.as_str() {{
             "{name}.task_nightly" => Ok(format!("task_nightly ran with {{payload}}")),
             other => Err(Error::NotFound(format!("unknown job: {{other}}"))),
@@ -332,12 +394,12 @@ impl Guest for MyComponent {{
 
     /// Serve one UI asset (script, style, image) same-origin at
     /// `/plugins/{name}/asset/<path>`.
-    fn ui_asset(path: String) -> Result<Vec<u8>, Error> {{
+    async fn ui_asset(path: String) -> Result<Vec<u8>, Error> {{
         Err(Error::NotFound(format!("ui asset not found: {{path}}")))
     }}
 
     /// SSR markup for one dashboard/website widget.
-    fn ui_widget(widget: String, _params: Vec<(String, String)>) -> Result<String, Error> {{
+    async fn ui_widget(widget: String, _params: Vec<(String, String)>) -> Result<String, Error> {{
         Err(Error::NotFound(format!("widget not found: {{widget}}")))
     }}
 }}

@@ -143,6 +143,7 @@ async fn load_into(store: &PluginStore) -> bool {
     }
     store
         .swap_load_with_name(probe_ok(), "probe")
+        .await
         .expect("probe-ok must instantiate");
     true
 }
@@ -183,10 +184,11 @@ async fn anonymous_request_without_certificate_is_denied() {
     if !load_into(&store).await {
         return;
     }
-    // The host's `docstore` import blocks on the runtime (`host.rs`), exactly as
-    // the real router does it from `block_in_place`; the test must do the same
-    // on a multi-thread runtime or `block_on` panics.
-    let resp = tokio::task::block_in_place(|| store.handle_request("probe", &request(None)))
+    // The host's `docstore` import is a real future now: the guest call is
+    // awaited directly, exactly as the router does it.
+    let resp = store
+        .handle_request("probe", &request(None))
+        .await
         .expect("/write-eq answers (it reports the denial in its body)");
     let body = String::from_utf8_lossy(&resp.body);
     assert_eq!(
@@ -212,10 +214,10 @@ async fn certificate_authenticated_request_is_denied_without_a_mapped_principal(
     if !load_into(&store).await {
         return;
     }
-    let resp = tokio::task::block_in_place(|| {
-        store.handle_request("probe", &request(Some(verified_identity())))
-    })
-    .expect("/write-eq answers");
+    let resp = store
+        .handle_request("probe", &request(Some(verified_identity())))
+        .await
+        .expect("/write-eq answers");
     let body = String::from_utf8_lossy(&resp.body);
     assert_eq!(
         resp.status, 403,

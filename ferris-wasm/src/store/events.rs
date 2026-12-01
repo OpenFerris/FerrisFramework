@@ -1,5 +1,11 @@
-//! Lifecycle-event dispatch: the synchronous before-points and the deferred
-//! queue drained by a dedicated thread.
+//! Lifecycle-event dispatch: the before-points and the deferred queue drained
+//! by a dedicated thread.
+//!
+//! Both the direct and the queued path are `async` now; the drainer thread
+//! drives each dispatch with [`crate::setup::block_on`], which is the same
+//! runtime the CLI's load path uses. Re-entrancy (a guest call triggering a
+//! `doctype_event` on the same instance) is tracked with a task-local, because
+//! the component-model event loop may resume a call on another worker thread.
 
 use std::sync::{Arc, mpsc};
 
@@ -10,6 +16,18 @@ use ferris_auth::User;
 
 use super::registry::PluginStore;
 use crate::Plugin;
+
+tokio::task_local! {
+    /// True while this task is already dispatching a `doctype_event`. A guest
+    /// that writes a document from inside its own event handler would
+    /// otherwise re-enter the same instance and deadlock on the store lock.
+    pub(super) static DISPATCHING: bool;
+}
+
+/// Whether the current task is already dispatching a plugin event.
+pub(super) fn dispatching() -> bool {
+    DISPATCHING.try_with(|inside| *inside).unwrap_or(false)
+}
 
 impl PluginStore {
     /// Forward a `DocType` lifecycle event to the app that owns `doctype`
@@ -32,7 +50,7 @@ impl PluginStore {
     /// # Errors
     ///
     /// Returns an error when the owning plugin's `doctype_event` export fails.
-    pub fn on_doctype_event(
+    pub async fn on_doctype_event(
         &self,
         event: &str,
         doctype: &str,
@@ -44,22 +62,20 @@ impl PluginStore {
             self.note_unowned_doctype(doctype);
             return Ok(());
         };
-        let reentrant = DISPATCHING.with(|d| {
-            if d.get() {
-                true
-            } else {
-                d.set(true);
-                false
-            }
-        });
-        if reentrant {
+        if dispatching() {
             self.enqueue(event, doctype, name, data, user);
             return Ok(());
         }
-        let _guard = DispatchingGuard;
         let plugin_name = plugin.name().to_string();
-        let res = plugin.try_on_doctype_event(event, doctype, name, data, user.clone());
-        let dispatched = match self.guard_trap(res, &plugin_name) {
+        let dispatched = DISPATCHING
+            .scope(true, async {
+                let res = plugin
+                    .try_on_doctype_event(event, doctype, name, data, user.clone())
+                    .await;
+                self.guard_trap(res, &plugin_name).await
+            })
+            .await;
+        let dispatched = match dispatched {
             Ok(v) => v,
             Err(e) => {
                 error!(event, doctype, name, error=%e, "try_on_doctype_event failed");
@@ -96,7 +112,7 @@ impl PluginStore {
     /// Returns the plugin's rejection when its `doctype_event` export fails, and
     /// a validation error when a `before-*` point cannot run because the guest
     /// instance is already executing.
-    pub fn on_doctype_event_pre(
+    pub async fn on_doctype_event_pre(
         &self,
         event: &str,
         doctype: &str,
@@ -124,15 +140,7 @@ impl PluginStore {
                 "inside the plugin's own guest call",
             ));
         }
-        let reentrant = DISPATCHING.with(|d| {
-            if d.get() {
-                true
-            } else {
-                d.set(true);
-                false
-            }
-        });
-        if reentrant {
+        if dispatching() {
             return Err(Self::before_unavailable(
                 &plugin,
                 event,
@@ -141,10 +149,15 @@ impl PluginStore {
                 "while another doctype event is already dispatching",
             ));
         }
-        let _guard = DispatchingGuard;
         let plugin_name = plugin.name().to_string();
-        let res = plugin.on_doctype_event(event, doctype, name, data, user);
-        self.guard_trap(res, &plugin_name)
+        DISPATCHING
+            .scope(true, async {
+                let res = plugin
+                    .on_doctype_event(event, doctype, name, data, user)
+                    .await;
+                self.guard_trap(res, &plugin_name).await
+            })
+            .await
     }
 
     /// The typed refusal for a `before-*` point that cannot be dispatched.
@@ -218,11 +231,13 @@ impl PluginStore {
         }
     }
 
-    /// Start the dedicated event drainer once. It owns its own tokio runtime
-    /// because queued dispatches block on the instance lock while the guest
-    /// host imports resolve via `Handle::current().block_on`. Safe to call
-    /// from any context (dev startup, hot reload) -- building a runtime
-    /// requires an empty reactor, and both of those are outside one.
+    /// Start the dedicated event drainer once.
+    ///
+    /// The thread owns no runtime: each queued dispatch is driven with
+    /// [`crate::setup::block_on`], the one multi-thread runtime the plugin layer
+    /// shares. Called from any context (dev startup, hot reload); building a
+    /// runtime here would require an empty reactor and would duplicate the
+    /// setup pool.
     pub(super) fn start_drainer(self: &Arc<Self>) {
         if self.wake.get().is_some() {
             return;
@@ -232,56 +247,43 @@ impl PluginStore {
         let store = self.clone();
         std::thread::Builder::new()
             .name("ferris-plugin-events".into())
-            .spawn(move || {
-                let rt = match tokio::runtime::Builder::new_multi_thread()
-                    .enable_all()
-                    .build()
-                {
-                    Ok(rt) => rt,
-                    Err(e) => {
-                        tracing::error!(error = %e, "failed to start plugin event drainer runtime");
-                        return;
-                    }
-                };
-                rt.block_on(drain_loop(store, rx));
-            })
+            .spawn(move || drain_loop(&store, &rx))
             .ok();
     }
 
-    /// Deliver one queued event to the app that owns its `DocType`. Runs on the
-    /// dedicated drainer thread and blocks on the instance lock; the
-    /// re-entrancy guard re-queues anything this dispatch itself triggers. An
-    /// event whose owner disappeared (or never existed) is dropped — the queue
-    /// must not fall back to the most recently loaded app.
-    fn dispatch_queued(&self, event: QueuedEvent) {
+    /// Deliver one queued event to the app that owns its `DocType`. The drainer
+    /// drives it with [`crate::setup::block_on`]; the re-entrancy flag
+    /// re-queues anything this dispatch itself triggers. An event whose owner
+    /// disappeared (or never existed) is dropped — the queue must not fall back
+    /// to the most recently loaded app.
+    async fn dispatch_queued(&self, event: QueuedEvent) {
         let Some(plugin) = self.owner_plugin(&event.doctype) else {
             self.note_unowned_doctype(&event.doctype);
             return;
         };
-        let reentrant = DISPATCHING.with(|d| {
-            if d.get() {
-                true
-            } else {
-                d.set(true);
-                false
-            }
-        });
-        if reentrant {
+        if dispatching() {
             self.pending.lock().push_back(event);
             return;
         }
-        let _guard = DispatchingGuard;
         let plugin_name = plugin.name().to_string();
-        let res = plugin.on_doctype_event(
-            &event.event,
-            &event.doctype,
-            &event.name,
-            &event.data,
-            event.user.clone(),
-        );
+        let res = DISPATCHING
+            .scope(true, async {
+                plugin
+                    .on_doctype_event(
+                        &event.event,
+                        &event.doctype,
+                        &event.name,
+                        &event.data,
+                        event.user.clone(),
+                    )
+                    .await
+            })
+            .await;
         match res {
             Err(crate::WasmError::Trap { .. }) => {
-                if event.attempts >= MAX_TRAP_RETRIES || !self.recover_after_trap(&plugin_name) {
+                if event.attempts >= MAX_TRAP_RETRIES
+                    || !self.recover_after_trap(&plugin_name).await
+                {
                     tracing::warn!(
                         event = %event.event,
                         doctype = %event.doctype,
@@ -340,36 +342,20 @@ const MAX_TRAP_RETRIES: u8 = 2;
 /// drains everything queued against whatever plugin is currently loaded.
 /// Self-triggered events fired from inside a dispatch are re-queued by the
 /// re-entrancy guard instead of deadlocking the single instance.
-///
-/// Stays `async` (though it never awaits) so the caller can drive it with
-/// `block_on`: the `block_in_place` calls inside only work from inside a
-/// multithreaded tokio runtime context.
-#[allow(clippy::unused_async)]
-async fn drain_loop(store: Arc<PluginStore>, rx: mpsc::Receiver<()>) {
+fn drain_loop(store: &Arc<PluginStore>, rx: &mpsc::Receiver<()>) {
     loop {
-        let rx = &rx;
-        let wake = tokio::task::block_in_place(move || rx.recv());
-        if wake.is_err() {
+        if rx.recv().is_err() {
             return;
         }
         while let Some(event) = { store.pending.lock().pop_front() } {
-            let store = store.clone();
-            tokio::task::block_in_place(move || store.dispatch_queued(event));
+            let store = Arc::clone(store);
+            // Outside any runtime this runs the future on the drainer thread;
+            // inside one it moves to the setup runtime. Either way one queued
+            // event is one guest call, and the next is not started until it
+            // finished.
+            crate::setup::block_on(store.dispatch_queued(event));
         }
     }
-}
-
-/// Re-entrancy guard: reset on drop even if the wasm call unwinds.
-struct DispatchingGuard;
-
-impl Drop for DispatchingGuard {
-    fn drop(&mut self) {
-        DISPATCHING.with(|d| d.set(false));
-    }
-}
-
-thread_local! {
-    pub(super) static DISPATCHING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(test)]
@@ -413,8 +399,8 @@ mod tests {
         let ok = fixture("probe-ok", "probe_ok")?;
         let trap = fixture("probe-trap", "probe_trap")?;
         let store = store().await;
-        store.swap_load_with_name(&ok, "a").expect("load a");
-        store.swap_load_with_name(&trap, "b").expect("load b");
+        store.swap_load_with_name(&ok, "a").await.expect("load a");
+        store.swap_load_with_name(&trap, "b").await.expect("load b");
         assert_eq!(store.name().as_deref(), Some("b"));
         Some(store)
     }
@@ -438,9 +424,11 @@ mod tests {
 
         store
             .on_doctype_event("created", "Owned", "1", "{}", None)
+            .await
             .expect("the owner accepts the event");
         store
             .on_doctype_event_pre("before-save", "Owned", "1", "{}", None)
+            .await
             .expect("the owner gates the write");
         assert!(
             store.pending.lock().is_empty(),
@@ -457,9 +445,11 @@ mod tests {
         };
         store
             .on_doctype_event("created", "Nobody", "1", "{}", None)
+            .await
             .expect("an unowned doctype is a no-op, not an error");
         store
             .on_doctype_event_pre("before-save", "Nobody", "1", "{}", None)
+            .await
             .expect("no owner means no plugin gate");
         assert!(store.pending.lock().is_empty());
     }
@@ -471,14 +461,16 @@ mod tests {
         let Some(store) = two_apps().await else {
             return;
         };
-        store.dispatch_queued(QueuedEvent {
-            event: "created".to_string(),
-            doctype: "Nobody".to_string(),
-            name: "1".to_string(),
-            data: "{}".to_string(),
-            user: None,
-            attempts: 0,
-        });
+        store
+            .dispatch_queued(QueuedEvent {
+                event: "created".to_string(),
+                doctype: "Nobody".to_string(),
+                name: "1".to_string(),
+                data: "{}".to_string(),
+                user: None,
+                attempts: 0,
+            })
+            .await;
         assert!(store.pending.lock().is_empty());
     }
 
@@ -489,14 +481,16 @@ mod tests {
             return;
         };
         declare(&store, "a", "Owned");
-        store.dispatch_queued(QueuedEvent {
-            event: "created".to_string(),
-            doctype: "Owned".to_string(),
-            name: "1".to_string(),
-            data: "{}".to_string(),
-            user: None,
-            attempts: 0,
-        });
+        store
+            .dispatch_queued(QueuedEvent {
+                event: "created".to_string(),
+                doctype: "Owned".to_string(),
+                name: "1".to_string(),
+                data: "{}".to_string(),
+                user: None,
+                attempts: 0,
+            })
+            .await;
         assert!(store.pending.lock().is_empty());
     }
 }

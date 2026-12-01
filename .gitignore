@@ -124,3 +124,6 @@ flamegraph.svg
 
 # npm debug logs when HOME is not writable inside the container
 .npm/
+
+# Bench-local wasmtime compile cache
+.cache/

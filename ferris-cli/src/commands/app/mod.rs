@@ -526,8 +526,6 @@ fn install_component(
 /// against an in-memory host moves the failure to the install command, before
 /// the catalogue (and every site that will copy it) is touched.
 pub(super) fn validate_component(path: &Path, name: &str) -> Result<serde_json::Value> {
-    // `plugin_boot::load` parks a worker with `block_in_place`, which a
-    // current-thread runtime rejects; the runtime must be multi-threaded.
     let rt = crate::runtime::block_on_runtime(Some(2))?;
     let pool = rt.block_on(ferris_db::memory_db())?;
     // The guest's `filesystem` capability becomes a WASI preopen, so a store
@@ -535,23 +533,23 @@ pub(super) fn validate_component(path: &Path, name: &str) -> Result<serde_json::
     // scaffold does). Give the probe a throwaway world, then delete it.
     let worlds = std::env::temp_dir().join(format!("ferris-validate-{}", uuid::Uuid::new_v4()));
     ferris_core::plugins::ensure_world_at(&worlds, name)?;
-    let store = super::plugin_boot::new_store(pool, Some(&worlds))?;
-    let result = super::plugin_boot::load(
-        &rt,
-        &store,
-        &super::plugin_boot::AppComponent {
-            name: name.to_string(),
-            path: path.to_path_buf(),
-        },
-    )
-    .with_context(|| {
-        format!(
-            "`{}` is not compatible with this ferris binary; rebuild it against \
+    let store = super::plugin_boot::new_store(pool, Some(&worlds), None)?;
+    let result = rt
+        .block_on(super::plugin_boot::load(
+            &store,
+            &super::plugin_boot::AppComponent {
+                name: name.to_string(),
+                path: path.to_path_buf(),
+            },
+        ))
+        .with_context(|| {
+            format!(
+                "`{}` is not compatible with this ferris binary; rebuild it against \
              `wit/ferris.wit` from the same release",
-            path.display()
-        )
-    });
-    let described = result.and_then(|()| store.describe_json_for(name));
+                path.display()
+            )
+        });
+    let described = result.and_then(|()| rt.block_on(store.describe_json_for(name)));
     let _ = fs::remove_dir_all(&worlds);
     described
         .with_context(|| format!("`{}` did not describe itself", path.display()))

@@ -8,7 +8,7 @@ use crate::ferris::framework::http as wit_http;
 use crate::ferris::framework::types as wit_types;
 use crate::host::{Capability, HostState, OutboundHttpRequest, OutboundTls, TlsProtocol};
 
-use super::block_on;
+use super::{classify, with_state};
 
 /// Read a PEM file named by `tls-material.secret` from the app's world.
 ///
@@ -25,40 +25,56 @@ fn read_world_secret(world: &std::path::Path, path: &str) -> Result<String, wit_
         .map_err(|e| wit_types::Error::NotFound(format!("tls-material.secret `{path}`: {e}")))
 }
 
-impl crate::ferris::framework::http::Host for HostState {
-    fn send(&mut self, request: wit_http::Request) -> Result<wit_http::Response, wit_types::Error> {
-        // Outbound egress is a capability, not a default. `http` keeps the host
-        // allow-list; `http-unrestricted` ignores it and only an app granted it
-        // may widen the declaration, so a call asking to widen it is refused.
-        self.require(Capability::Http)?;
-        let unrestricted = self.grant_set().contains(Capability::HttpUnrestricted);
-        if request.policy.as_ref().is_some_and(|p| p.allow_credentials) {
-            // Forwarding `Authorization`/`Cookie` needs `http-unrestricted`,
-            // exactly as `http-policy.allow-credentials` documents. The header
-            // hygiene in the host service is what actually drops them.
-            self.require(Capability::HttpUnrestricted)?;
-        }
-        if request.tls.is_some() {
-            self.require(Capability::TlsClient)?;
-        }
-        let mut outbound = OutboundHttpRequest::from(request.clone());
-        outbound.unrestricted = unrestricted;
-        // The manifest's `allowed-hosts` list is the request; the operator's
-        // `grants.toml` is the grant. A sandboxed call needs both to name the
-        // host. `http-unrestricted` keeps its documented meaning of skipping
-        // the host allow-list, and is already operator-gated above.
-        if !unrestricted
-            && let Some(host) = reqwest::Url::parse(outbound.url.trim())
-                .ok()
-                .and_then(|url| url.host_str().map(str::to_string))
-        {
-            self.require_http_host(&host, &outbound.allowed_hosts)?;
-        }
-        // Resolve the TLS material *here*: reading a `secret` key is a
-        // capability check on the app's config store, and the transport that
-        // builds the config has no database identity of its own.
-        outbound.tls = self.resolve_outbound_tls(request.tls.as_ref())?;
-        block_on(async { self.api().http_request(&outbound).await.map(Into::into) })
+impl crate::ferris::framework::http::Host for HostState {}
+
+impl<T> crate::ferris::framework::http::HostWithStore<T> for wasmtime::component::HasSelf<HostState>
+where
+    T: 'static,
+{
+    async fn send(
+        accessor: &wasmtime::component::Accessor<T, Self>,
+        mut request: wit_http::Request,
+    ) -> Result<wit_http::Response, wit_types::Error> {
+        let (call, outbound) = with_state(accessor, move |state| {
+            // Outbound egress is a capability, not a default. `http` keeps the host
+            // allow-list; `http-unrestricted` ignores it and only an app granted it
+            // may widen the declaration, so a call asking to widen it is refused.
+            state.require(Capability::Http)?;
+            let unrestricted = state.grant_set().contains(Capability::HttpUnrestricted);
+            if request.policy.as_ref().is_some_and(|p| p.allow_credentials) {
+                // Forwarding `Authorization`/`Cookie` needs `http-unrestricted`,
+                // exactly as `http-policy.allow-credentials` documents. The header
+                // hygiene in the host service is what actually drops them.
+                state.require(Capability::HttpUnrestricted)?;
+            }
+            if request.tls.is_some() {
+                state.require(Capability::TlsClient)?;
+            }
+            // The TLS record is the one field the bridge resolves itself: take it
+            // out of the request (no clone) before the record is consumed.
+            let tls = request.tls.take();
+            // By value: method, URL, headers and body are moved into the host
+            // record, so a large upload body is not copied here.
+            let mut outbound = OutboundHttpRequest::from_wit(request);
+            outbound.unrestricted = unrestricted;
+            // The manifest's `allowed-hosts` list is the request; the operator's
+            // `grants.toml` is the grant. A sandboxed call needs both to name the
+            // host. `http-unrestricted` keeps its documented meaning of skipping
+            // the host allow-list, and is already operator-gated above.
+            if !unrestricted
+                && let Some(host) = reqwest::Url::parse(outbound.url.trim())
+                    .ok()
+                    .and_then(|url| url.host_str().map(str::to_string))
+            {
+                state.require_http_host(&host, &outbound.allowed_hosts)?;
+            }
+            // Resolve the TLS material *here*: reading a `secret` key is a
+            // capability check on the app's config store, and the transport that
+            // builds the config has no database identity of its own.
+            outbound.tls = state.resolve_outbound_tls(tls)?;
+            Ok((state.call(), outbound))
+        })?;
+        classify(call.api().http_request(&outbound).await).map(Into::into)
     }
 }
 
@@ -77,7 +93,7 @@ impl HostState {
     /// widening, so it is declared and auditable).
     fn resolve_outbound_tls(
         &self,
-        declared: Option<&wit_types::TlsClient>,
+        declared: Option<wit_types::TlsClient>,
     ) -> Result<Option<OutboundTls>, wit_types::Error> {
         let Some(declared) = declared else {
             return Ok(None);
@@ -87,24 +103,24 @@ impl HostState {
                 "tls-client `verify: false` needs the `http-unrestricted` capability".to_string(),
             ));
         }
-        let cert = match declared.cert.as_ref() {
-            Some(material) => Some(self.resolve_tls_material(material)?),
-            None => None,
-        };
-        let key = match declared.key.as_ref() {
-            Some(material) => Some(self.resolve_tls_material(material)?),
-            None => None,
-        };
-        let ca = match declared.ca.as_ref() {
-            Some(material) => Some(self.resolve_tls_material(material)?),
-            None => None,
-        };
+        let cert = declared
+            .cert
+            .map(|material| self.resolve_tls_material(material))
+            .transpose()?;
+        let key = declared
+            .key
+            .map(|material| self.resolve_tls_material(material))
+            .transpose()?;
+        let ca = declared
+            .ca
+            .map(|material| self.resolve_tls_material(material))
+            .transpose()?;
         Ok(Some(OutboundTls {
             cert,
             key,
             ca,
-            server_name: declared.server_name.clone(),
-            alpn: declared.alpn.clone(),
+            server_name: declared.server_name,
+            alpn: declared.alpn,
             min_version: match declared.min_version {
                 wit_types::TlsVersion::Tls12 => TlsProtocol::Tls12,
                 wit_types::TlsVersion::Tls13 => TlsProtocol::Tls13,
@@ -119,20 +135,21 @@ impl HostState {
     /// The app owns that directory, so the material rotates without a new
     /// `describe()` and never travels through a config row the host would have
     /// to make readable. The path is confined exactly like every other world
-    /// access.
+    /// access. The material is taken by value: an inline PEM is moved out of
+    /// the variant, not cloned.
     fn resolve_tls_material(
         &self,
-        material: &wit_types::TlsMaterial,
+        material: wit_types::TlsMaterial,
     ) -> Result<String, wit_types::Error> {
         match material {
-            wit_types::TlsMaterial::Pem(pem) => Ok(pem.clone()),
+            wit_types::TlsMaterial::Pem(pem) => Ok(pem),
             wit_types::TlsMaterial::Secret(path) => {
                 let Some(world) = self.world() else {
                     return Err(wit_types::Error::PermissionDenied(
                         "tls-material.secret needs the `filesystem` capability".to_string(),
                     ));
                 };
-                read_world_secret(world, path)
+                read_world_secret(world, &path)
             }
         }
     }

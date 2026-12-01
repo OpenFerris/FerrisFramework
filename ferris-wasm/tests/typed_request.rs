@@ -70,6 +70,7 @@ async fn loaded_store() -> Option<PluginStore> {
     let store = store().await;
     store
         .swap_load_with_name(probe_ok(), "probe")
+        .await
         .expect("probe-ok must instantiate (no filesystem/sockets in its imports)");
     Some(store)
 }
@@ -97,6 +98,7 @@ async fn request_crosses_and_response_passes_back() {
 
     let resp = store
         .handle_request("probe", &request)
+        .await
         .expect("/echo answers");
 
     assert_eq!(resp.status, 200);
@@ -125,11 +127,10 @@ async fn context_headers_reach_the_guest() {
     let Some(store) = loaded_store().await else {
         return;
     };
-    // `platform.context` blocks on the host runtime through the import bridge,
-    // so this needs the production shape: a multi-thread runtime plus
-    // `block_in_place` (what `run_plugin` does around the guest).
-    let resp = tokio::task::block_in_place(|| {
-        store.handle_request(
+    // `platform.context` bridges back to the host as a real future, so the
+    // call is awaited directly: no worker is parked.
+    let resp = store
+        .handle_request(
             "probe",
             &Request {
                 method: "POST".to_string(),
@@ -144,8 +145,8 @@ async fn context_headers_reach_the_guest() {
                 client_identity: None,
             },
         )
-    })
-    .expect("/context answers");
+        .await
+        .expect("/context answers");
 
     assert_eq!(
         String::from_utf8_lossy(&resp.body),
@@ -161,8 +162,8 @@ async fn a_request_without_context_headers_has_no_request_id() {
     let Some(store) = loaded_store().await else {
         return;
     };
-    let resp = tokio::task::block_in_place(|| {
-        store.handle_request(
+    let resp = store
+        .handle_request(
             "probe",
             &Request {
                 method: "GET".to_string(),
@@ -173,8 +174,8 @@ async fn a_request_without_context_headers_has_no_request_id() {
                 client_identity: None,
             },
         )
-    })
-    .expect("/context answers");
+        .await
+        .expect("/context answers");
 
     assert_eq!(
         String::from_utf8_lossy(&resp.body),
@@ -203,6 +204,7 @@ async fn guest_chooses_status_headers_and_body() {
                 client_identity: None,
             },
         )
+        .await
         .expect("/teapot answers");
 
     assert_eq!(resp.status, 418);
@@ -235,10 +237,132 @@ async fn unknown_route_still_errors() {
                 client_identity: None,
             },
         )
+        .await
         .expect_err("/nope must not answer");
     assert!(
         format!("{err}").contains("unknown route"),
         "unexpected error: {err}"
+    );
+}
+
+/// The owned entry point (`handle_request_owned`) moves the request into the
+/// guest call instead of cloning it. A 64 KiB body must still cross intact in
+/// **both** directions — this is the path the server's hot routes take
+/// (`plugin_http`/`plugin_app`/`plugin_routes`), and both bodies go through the
+/// `stream<u8>` adapter at the boundary: the host moves its byte buffer into a
+/// producer, the guest's reply is drained back into one before the lock is
+/// released.
+#[tokio::test]
+async fn owned_request_moves_a_64k_body_intact() {
+    let Some(store) = loaded_store().await else {
+        return;
+    };
+    let body = vec![0xab; 64 * 1024];
+    let request = Request {
+        method: "POST".to_string(),
+        path: "/echo".to_string(),
+        query: "a=1".to_string(),
+        headers: vec![("x-probe-key".to_string(), "yes".to_string())],
+        body: body.clone(),
+        client_identity: None,
+    };
+
+    let resp = store
+        .handle_request_owned("probe", request)
+        .await
+        .expect("POST /echo answers");
+
+    let mut expected = b"POST|a=1|yes|".to_vec();
+    expected.extend(body);
+    assert_eq!(resp.status, 200);
+    assert_eq!(
+        resp.body, expected,
+        "the owned path dropped or corrupted the 64 KiB body"
+    );
+}
+
+/// An **empty** request body is a valid `stream<u8>` of length zero: the guest
+/// reads EOF immediately and answers, rather than the body being absent or the
+/// call hanging on a stream that never completes.
+#[tokio::test]
+async fn an_empty_body_crosses_the_stream_adapter() {
+    let Some(store) = loaded_store().await else {
+        return;
+    };
+    let resp = store
+        .handle_request(
+            "probe",
+            &Request {
+                method: "POST".to_string(),
+                path: "/echo".to_string(),
+                query: String::new(),
+                headers: vec![],
+                body: vec![],
+                client_identity: None,
+            },
+        )
+        .await
+        .expect("POST /echo answers with an empty body");
+
+    assert_eq!(resp.status, 200);
+    assert_eq!(
+        resp.body, b"POST||-|",
+        "an empty body must be an empty stream, not a missing one"
+    );
+}
+
+/// The guest's response stream is drained **before the instance lock is
+/// released**: the full body is present on return and the same instance serves
+/// the next call immediately. A boundary that handed the reader back, or closed
+/// it early, would leave a truncated body or a poisoned writer behind.
+#[tokio::test]
+async fn the_response_stream_is_drained_before_the_lock_is_released() {
+    let Some(store) = loaded_store().await else {
+        return;
+    };
+    let payload = vec![0x5a; 64 * 1024];
+    let echo = store
+        .handle_request(
+            "probe",
+            &Request {
+                method: "PUT".to_string(),
+                path: "/echo".to_string(),
+                query: String::new(),
+                headers: vec![],
+                body: payload.clone(),
+                client_identity: None,
+            },
+        )
+        .await
+        .expect("the first request answers");
+    let mut expected = b"PUT||-|".to_vec();
+    expected.extend(&payload);
+    assert_eq!(
+        echo.body, expected,
+        "the response was not drained to its end before returning"
+    );
+
+    // The instance is free again: the lock was held for the drain and released
+    // after it, so this call cannot observe a half-read transmit.
+    let next = store
+        .handle_request(
+            "probe",
+            &Request {
+                method: "GET".to_string(),
+                path: "/time".to_string(),
+                query: String::new(),
+                headers: vec![],
+                body: vec![],
+                client_identity: None,
+            },
+        )
+        .await
+        .expect("the same instance answers a second call");
+    assert_eq!(next.status, 200);
+    assert!(
+        String::from_utf8_lossy(&next.body).contains('|'),
+        "unexpected /time answer: {:?}",
+        String::from_utf8_lossy(&next.body)
     );
 }
 
@@ -256,9 +380,11 @@ async fn loading_a_second_app_keeps_the_first_addressable() {
     let store = store().await;
     store
         .swap_load_with_name(probe_ok(), "probe-a")
+        .await
         .expect("first probe must instantiate");
     store
         .swap_load_with_name(probe_ok(), "probe-b")
+        .await
         .expect("second probe must instantiate");
 
     assert_eq!(store.plugins().len(), 2, "both apps stay registered");
@@ -284,6 +410,7 @@ async fn loading_a_second_app_keeps_the_first_addressable() {
                 client_identity: None,
             },
         )
+        .await
         .expect("probe-a must still answer after probe-b loaded");
     assert_eq!(resp.status, 200);
 }

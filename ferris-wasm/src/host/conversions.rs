@@ -169,41 +169,62 @@ impl From<OutboundHttpResponse> for wit_http::Response {
     }
 }
 
-impl From<wit_http::Request> for OutboundHttpRequest {
-    fn from(request: wit_http::Request) -> Self {
-        let policy = request.policy.as_ref();
+impl OutboundHttpRequest {
+    /// Build the host record from the guest's `http.request` **by value**.
+    ///
+    /// The bridge owns the WIT record (it is the `send` parameter), so method,
+    /// URL, headers and body are moved: only `tls` is left for the bridge to
+    /// resolve, and it is taken out of the request before this call. The
+    /// `From` impl below stays for the older call sites.
+    pub(crate) fn from_wit(request: wit_http::Request) -> Self {
+        let wit_http::Request {
+            method,
+            url,
+            headers,
+            body,
+            timeout_ms,
+            redirects,
+            tls: _,
+            policy,
+        } = request;
+        let policy_timeout = policy.as_ref().and_then(|p| p.timeout_ms);
+        let policy_redirects = policy.as_ref().map(|p| p.redirects);
+        let allow_private = policy.as_ref().is_some_and(|p| p.allow_private);
+        let max_body = policy.as_ref().and_then(|p| p.max_body);
+        let allow_credentials = policy.as_ref().is_some_and(|p| p.allow_credentials);
+        // Moved out of the policy record, not cloned.
+        let allowed_hosts = policy.map_or_else(Vec::new, |p| p.allowed_hosts);
+        // `timeout-ms` on the request is clamped by the host ceiling; the
+        // policy's value is the fallback when the call names none.
+        let redirects = redirects.or(policy_redirects);
         Self {
-            method: request.method,
-            url: request.url,
-            headers: request.headers,
-            body: request.body,
-            // `timeout-ms` on the request is clamped by the host ceiling; the
-            // policy's value is the fallback when the call names none.
-            timeout_ms: request
-                .timeout_ms
-                .or_else(|| policy.and_then(|p| p.timeout_ms)),
-            redirect_policy: request
-                .redirects
-                .or_else(|| policy.map(|p| p.redirects))
-                .map(|redirects| redirect_policy_name(redirects).to_string()),
+            method,
+            url,
+            headers,
+            body,
+            timeout_ms: timeout_ms.or(policy_timeout),
+            redirect_policy: redirects.map(|redirects| redirect_policy_name(redirects).to_string()),
             // A guest policy can only narrow: an empty list means "no
             // narrowing", never "any host".
-            allowed_hosts: policy.map(|p| p.allowed_hosts.clone()).unwrap_or_default(),
-            allow_private: policy.is_some_and(|p| p.allow_private),
-            max_body: policy.and_then(|p| p.max_body),
-            redirect_hops: request
-                .redirects
-                .or_else(|| policy.map(|p| p.redirects))
-                .and_then(|redirects| match redirects {
-                    wit_types::RedirectPolicy::Limited(hops) => Some(hops),
-                    _ => None,
-                }),
-            allow_credentials: policy.is_some_and(|p| p.allow_credentials),
+            allowed_hosts,
+            allow_private,
+            max_body,
+            redirect_hops: redirects.and_then(|redirects| match redirects {
+                wit_types::RedirectPolicy::Limited(hops) => Some(hops),
+                _ => None,
+            }),
+            allow_credentials,
             unrestricted: false,
             // Filled in by the bridge, which has the app identity and the
             // config store needed to resolve `tls-material.secret`.
             tls: None,
         }
+    }
+}
+
+impl From<wit_http::Request> for OutboundHttpRequest {
+    fn from(request: wit_http::Request) -> Self {
+        Self::from_wit(request)
     }
 }
 
@@ -584,5 +605,68 @@ mod tests {
         assert_eq!(delete.kind, "delete");
         assert_eq!(delete.name, "T-1");
         assert_eq!(delete.disposition, WriteDisposition::EmitEvents);
+    }
+
+    /// The bridge takes the WIT request by value: the body and headers are
+    /// moved into the host record (no clone of a possibly large body), and the
+    /// TLS record is left for the bridge to resolve.
+    #[test]
+    fn an_outbound_request_takes_the_guest_body_and_headers_by_value() {
+        let body = vec![7_u8; 1024 * 1024];
+        let request = wit_http::Request {
+            method: "POST".into(),
+            url: "https://example.test/upload".into(),
+            headers: vec![("content-type".into(), "application/octet-stream".into())],
+            body: Some(body.clone()),
+            timeout_ms: Some(2500),
+            redirects: None,
+            tls: None,
+            policy: Some(wit_types::HttpPolicy {
+                allowed_hosts: vec!["example.test".into()],
+                allow_private: true,
+                max_body: Some(2 * 1024 * 1024),
+                timeout_ms: Some(9000),
+                redirects: wit_types::RedirectPolicy::Limited(3),
+                allow_credentials: false,
+            }),
+        };
+        let outbound = OutboundHttpRequest::from_wit(request);
+        assert_eq!(outbound.method, "POST");
+        assert_eq!(outbound.url, "https://example.test/upload");
+        assert_eq!(
+            outbound.headers,
+            vec![(
+                "content-type".to_string(),
+                "application/octet-stream".to_string()
+            )]
+        );
+        assert_eq!(outbound.body.as_deref(), Some(body.as_slice()));
+        // The request's timeout wins over the policy's.
+        assert_eq!(outbound.timeout_ms, Some(2500));
+        assert_eq!(outbound.allowed_hosts, vec!["example.test".to_string()]);
+        assert!(outbound.allow_private);
+        assert_eq!(outbound.max_body, Some(2 * 1024 * 1024));
+        assert_eq!(outbound.redirect_policy.as_deref(), Some("limited"));
+        assert_eq!(outbound.redirect_hops, Some(3));
+        assert!(!outbound.allow_credentials);
+        assert!(!outbound.unrestricted);
+        assert!(
+            outbound.tls.is_none(),
+            "the bridge resolves the TLS record itself"
+        );
+
+        // The record conversion still works for the existing call sites.
+        let converted = OutboundHttpRequest::from(wit_http::Request {
+            method: "GET".into(),
+            url: "https://example.test/".into(),
+            headers: Vec::new(),
+            body: None,
+            timeout_ms: None,
+            redirects: None,
+            tls: None,
+            policy: None,
+        });
+        assert_eq!(converted.timeout_ms, None);
+        assert_eq!(converted.allowed_hosts, Vec::<String>::new());
     }
 }

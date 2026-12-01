@@ -58,17 +58,20 @@ pub(super) fn install_secret_keyring(config: &Config) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// §C4 boot seam: start the WASM epoch clock for whatever plugin store the
-/// operator configured.
+/// §C4 boot seam: make sure the WASM epoch clock is running for whatever plugin
+/// store the operator configured.
 ///
-/// The plugin host arms an epoch deadline around every plugin call, but the
+/// The plugin host arms an epoch deadline around every plugin call, and the
 /// deadline only fires while a background clock keeps bumping the shared
-/// engine's epoch (`SharedRuntime::spawn_epoch_clock`). Before C4 no
-/// production path started that clock, so a plugin in an infinite loop hung
-/// its worker forever while looking protected. [`Server::run`] calls this at
-/// boot for every configured store; keeping the returned handle for the serve
-/// lifetime and aborting on shutdown is up to the caller. Returns `None` when
-/// no plugins are configured or the store's runtime has epoch interrupts off.
+/// engine's epoch. [`PluginStore::new`] now starts that clock when it runs
+/// inside a tokio runtime, which covers the CLI's preload/`describe` work; this
+/// seam keeps `Server::run` self-sufficient for a store built elsewhere. The
+/// start is idempotent, so a store that already has a clock returns `None` and
+/// is **not** ticked twice. Keeping the returned handle for the serve lifetime
+/// and aborting on shutdown is up to the caller.
+///
+/// Returns `None` when no plugins are configured, when the store's runtime has
+/// epoch interrupts off, or when its clock is already running.
 ///
 /// Compiled only with the `wasm` feature: without a guest runtime there is no
 /// deadline to arm.
@@ -77,7 +80,7 @@ pub fn start_plugin_clock(
     plugins: Option<&Arc<PluginStore>>,
 ) -> Option<tokio::task::JoinHandle<()>> {
     match plugins {
-        Some(plugins) => plugins.runtime().spawn_epoch_clock(),
+        Some(plugins) => plugins.runtime().ensure_epoch_clock(),
         None => None,
     }
 }

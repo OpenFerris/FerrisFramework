@@ -296,9 +296,11 @@ pub(in crate::commands) fn start(settings: ServerSettings, config: &CliConfig) -
                 pool
             }
         };
-        if let Some(store) =
-            super::plugin_boot::bootstrap(&runtime, pool, &config.apps, &config.source.project_dir)?
-        {
+        if let Some(store) = runtime.block_on(super::plugin_boot::bootstrap(
+            pool,
+            &config.apps,
+            &config.source.project_dir,
+        ))? {
             settings.plugins = Some(store);
         }
     }
@@ -608,7 +610,7 @@ mod tests {
         );
 
         let pool = ferris_db::memory_db().await.unwrap();
-        settings.plugins = Some(super::super::plugin_boot::new_store(pool, None).unwrap());
+        settings.plugins = Some(super::super::plugin_boot::new_store(pool, None, None).unwrap());
         assert!(
             !needs_plugin_boot(&settings),
             "an already published store must not be replaced"

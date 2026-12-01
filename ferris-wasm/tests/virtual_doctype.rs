@@ -78,6 +78,7 @@ async fn wired_store() -> Option<Arc<PluginStore>> {
     let store = Arc::new(store().await);
     store
         .swap_load_and_wire(&bytes, "probe")
+        .await
         .expect("probe-virtual must load and wire");
     Some(store)
 }

@@ -4,61 +4,97 @@ use crate::ferris::framework::jobs as wit_jobs;
 use crate::ferris::framework::types::Error as WitError;
 use crate::host::{Capability, HostState, JobState, ScheduleInfo};
 
-use super::block_on;
+use super::{classify, with_state};
 
-impl crate::ferris::framework::jobs::Host for HostState {
-    fn schedule(&mut self, payload: String) -> Result<String, WitError> {
-        self.require(Capability::Scheduler)?;
-        let plugin = self.plugin_name.clone();
-        block_on(async { self.api().scheduler_schedule(&plugin, &payload).await })
+impl crate::ferris::framework::jobs::Host for HostState {}
+
+impl<T> crate::ferris::framework::jobs::HostWithStore<T> for wasmtime::component::HasSelf<HostState>
+where
+    T: 'static,
+{
+    async fn schedule(
+        accessor: &wasmtime::component::Accessor<T, Self>,
+        payload: String,
+    ) -> Result<String, WitError> {
+        let call = with_state(accessor, |state| {
+            state.require(Capability::Scheduler)?;
+            Ok(state.call())
+        })?;
+        classify(call.api().scheduler_schedule(call.plugin(), &payload).await)
     }
 
-    fn enqueue(&mut self, job_type: String, payload: String) -> Result<(), WitError> {
-        self.require(Capability::Scheduler)?;
-        let plugin = self.plugin_name.clone();
-        block_on(async {
-            self.api()
-                .scheduler_enqueue(&plugin, &job_type, &payload)
-                .await
-        })
+    async fn enqueue(
+        accessor: &wasmtime::component::Accessor<T, Self>,
+        job_type: String,
+        payload: String,
+    ) -> Result<(), WitError> {
+        let call = with_state(accessor, |state| {
+            state.require(Capability::Scheduler)?;
+            Ok(state.call())
+        })?;
+        classify(
+            call.api()
+                .scheduler_enqueue(call.plugin(), &job_type, &payload)
+                .await,
+        )
     }
 
-    fn enqueue_id(&mut self, job_type: String, payload: String) -> Result<String, WitError> {
-        self.require(Capability::Scheduler)?;
-        let plugin = self.plugin_name.clone();
-        block_on(async {
-            self.api()
-                .scheduler_enqueue_id(&plugin, &job_type, &payload)
-                .await
-        })
+    async fn enqueue_id(
+        accessor: &wasmtime::component::Accessor<T, Self>,
+        job_type: String,
+        payload: String,
+    ) -> Result<String, WitError> {
+        let call = with_state(accessor, |state| {
+            state.require(Capability::Scheduler)?;
+            Ok(state.call())
+        })?;
+        classify(
+            call.api()
+                .scheduler_enqueue_id(call.plugin(), &job_type, &payload)
+                .await,
+        )
     }
 
-    fn status(&mut self, job_id: String) -> Result<wit_jobs::JobState, WitError> {
-        self.require(Capability::Scheduler)?;
-        let plugin = self.plugin_name.clone();
-        block_on(async {
-            self.api()
-                .scheduler_job_status(&plugin, &job_id)
-                .await
-                .map(JobState::into_wit)
-        })
+    async fn status(
+        accessor: &wasmtime::component::Accessor<T, Self>,
+        job_id: String,
+    ) -> Result<wit_jobs::JobState, WitError> {
+        let call = with_state(accessor, |state| {
+            state.require(Capability::Scheduler)?;
+            Ok(state.call())
+        })?;
+        classify(
+            call.api()
+                .scheduler_job_status(call.plugin(), &job_id)
+                .await,
+        )
+        .map(JobState::into_wit)
     }
 
-    fn cancel(&mut self, schedule_id: String) -> Result<(), WitError> {
-        self.require(Capability::Scheduler)?;
-        let plugin = self.plugin_name.clone();
-        block_on(async { self.api().scheduler_cancel(&plugin, &schedule_id).await })
+    async fn cancel(
+        accessor: &wasmtime::component::Accessor<T, Self>,
+        schedule_id: String,
+    ) -> Result<(), WitError> {
+        let call = with_state(accessor, |state| {
+            state.require(Capability::Scheduler)?;
+            Ok(state.call())
+        })?;
+        classify(
+            call.api()
+                .scheduler_cancel(call.plugin(), &schedule_id)
+                .await,
+        )
     }
 
-    fn list(&mut self) -> Result<Vec<wit_jobs::ScheduleInfo>, WitError> {
-        self.require(Capability::Scheduler)?;
-        let plugin = self.plugin_name.clone();
-        block_on(async {
-            self.api()
-                .scheduler_list(&plugin)
-                .await
-                .map(|schedules| schedules.into_iter().map(ScheduleInfo::into_wit).collect())
-        })
+    async fn list(
+        accessor: &wasmtime::component::Accessor<T, Self>,
+    ) -> Result<Vec<wit_jobs::ScheduleInfo>, WitError> {
+        let call = with_state(accessor, |state| {
+            state.require(Capability::Scheduler)?;
+            Ok(state.call())
+        })?;
+        classify(call.api().scheduler_list(call.plugin()).await)
+            .map(|schedules| schedules.into_iter().map(ScheduleInfo::into_wit).collect())
     }
 }
 

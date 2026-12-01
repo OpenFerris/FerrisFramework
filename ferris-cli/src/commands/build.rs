@@ -1,4 +1,5 @@
-//! Build command: compile the app crate to wasm32-wasip2 component
+//! Build command: compile the app crate to its component target
+//! (`wasm32-wasip3` by default, `wasm32-wasip2` for apps that still declare it)
 //! and deposit it in `plugins/<name>.wasm`.
 
 use super::*;
@@ -135,35 +136,43 @@ pub(crate) fn package_name(project_dir: &Path) -> Result<String> {
     Ok(name.to_string())
 }
 
-/// Build the plugin for `wasm32-wasip2` and write it to `plugins/<package>.wasm`.
+/// Build the plugin for the app's component target and write it to
+/// `plugins/<package>.wasm`.
 ///
 /// Returns the package name. `deploy` calls this instead of a bare
 /// `cargo build --release`, which produced a `.wasm` that was never turned into
 /// a component and therefore never deployed.
 pub(super) fn build_plugin(project_dir: &Path, profile: &str) -> Result<String> {
     let package_name = package_name(project_dir)?;
-    info!("Building {} for wasm32-wasip2 ({profile})", package_name);
+    // Resolve once and thread the triple through: an app with no declaration
+    // but an existing wasip2 artifact builds wasip2, and the wrap below reads
+    // that artifact, not a different triple's stale file.
+    let target = super::dev::resolve_wasm_target(project_dir, &package_name);
+    info!("Building {} for {target} ({profile})", package_name);
 
-    // The app's .cargo/config.toml already sets target = "wasm32-wasip2"
-    // so a plain `cargo build` will target wasip2.
     let status = std::process::Command::new("cargo")
         .current_dir(project_dir)
-        .args(["build", "--profile", profile])
+        .args(["build", "--target", &target, "--profile", profile])
         .status()?;
     if !status.success() {
         return Err(anyhow::anyhow!("WASM build failed"));
     }
 
-    write_component(project_dir, &package_name, profile)?;
+    write_component(project_dir, &package_name, profile, &target)?;
     Ok(package_name)
 }
 
-fn write_component(project_dir: &Path, package_name: &str, profile: &str) -> Result<()> {
+fn write_component(
+    project_dir: &Path,
+    package_name: &str,
+    profile: &str,
+    target: &str,
+) -> Result<()> {
     // Where cargo actually put it. The `dev` profile lands in `debug/` and the
     // file is named after the crate, so a package called `my-app` is `my_app.wasm`;
     // looking for `target/wasm32-wasip2/dev/my-app.wasm` found nothing, and the
     // error said "Did cargo build succeed?" about a build that had.
-    let core_wasm = super::dev::app_core_wasm_path(project_dir, package_name, profile);
+    let core_wasm = super::dev::app_core_wasm_path(project_dir, target, package_name, profile);
 
     if !core_wasm.exists() {
         return Err(anyhow::anyhow!(
@@ -202,8 +211,8 @@ fn copy_artifacts(
     let out_path = Path::new(out_dir);
     fs::create_dir_all(out_path)?;
 
-    // An app crate is a `cdylib` for `wasm32-wasip2`, so cargo produces no native
-    // binary to copy. The old code asked for `CARGO_PKG_NAME` — a compile-time
+    // An app crate is a `cdylib` for a wasm component target, so cargo produces
+    // no native binary to copy. The old code asked for `CARGO_PKG_NAME` — a compile-time
     // variable read at runtime, therefore always absent, therefore always the
     // fallback name — looked for a file that never exists, and logged "Copied
     // binary" only if it did.
@@ -264,13 +273,18 @@ mod tests {
             "the plugin is named after the package"
         );
         assert_eq!(
-            super::super::dev::app_core_wasm_path(dir, "my-app", "dev"),
-            PathBuf::from("/srv/app/target/wasm32-wasip2/debug/my_app.wasm"),
+            super::super::dev::app_core_wasm_path(dir, "wasm32-wasip3", "my-app", "dev"),
+            PathBuf::from("/srv/app/target/wasm32-wasip3/debug/my_app.wasm"),
             "cargo names the file after the crate, and writes dev to debug/"
         );
         assert_eq!(
-            super::super::dev::app_core_wasm_path(dir, "my-app", "release"),
-            PathBuf::from("/srv/app/target/wasm32-wasip2/release/my_app.wasm")
+            super::super::dev::app_core_wasm_path(dir, "wasm32-wasip3", "my-app", "release"),
+            PathBuf::from("/srv/app/target/wasm32-wasip3/release/my_app.wasm")
+        );
+        assert_eq!(
+            super::super::dev::app_core_wasm_path(dir, "wasm32-wasip2", "my-app", "dev"),
+            PathBuf::from("/srv/app/target/wasm32-wasip2/debug/my_app.wasm"),
+            "a legacy app keeps its wasip2 artifact path"
         );
     }
 

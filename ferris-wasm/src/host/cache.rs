@@ -20,7 +20,7 @@
 // items `pub` would not widen their real visibility, but clippy suggests it.
 #![allow(clippy::redundant_pub_crate)]
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
@@ -63,31 +63,69 @@ impl Entry {
 #[derive(Default)]
 struct AppCache {
     entries: HashMap<String, Entry>,
+    /// Insertion order (`sequence` → key). `pop_first` evicts the oldest entry
+    /// in O(log n); the previous shape scanned every entry for the minimum on
+    /// each write.
+    order: BTreeMap<u64, String>,
+    /// TTL deadlines, earliest first (`(deadline, sequence)`, which is unique).
+    /// Purging walks only the entries that actually expired instead of
+    /// re-testing the whole app on every write.
+    expiries: BTreeSet<(Instant, u64)>,
+    /// Incremental byte total (keys plus values). Every insert, overwrite,
+    /// delete and eviction adjusts it, so no write recomputes the sum.
     bytes: usize,
     sequence: u64,
 }
 
 impl AppCache {
-    /// Drop every expired entry and recompute the byte count from what is left.
+    /// Remove `key` (if any), keeping the order index, the deadline index and
+    /// the byte total consistent.
+    fn remove_entry(&mut self, key: &str) -> Option<Entry> {
+        let entry = self.entries.remove(key)?;
+        self.bytes = self.bytes.saturating_sub(entry.size(key));
+        self.order.remove(&entry.sequence);
+        if let Some(deadline) = entry.expires_at {
+            self.expiries.remove(&(deadline, entry.sequence));
+        }
+        Some(entry)
+    }
+
+    /// Drop every entry whose deadline has passed, in deadline order.
+    ///
+    /// Only the expired prefix is visited, so a write is O(log n + expired)
+    /// instead of O(n) over the whole namespace.
     fn purge_expired(&mut self, now: Instant) {
-        self.entries.retain(|_, entry| entry.is_live(now));
-        self.bytes = self
-            .entries
-            .iter()
-            .map(|(key, entry)| entry.size(key))
-            .sum();
+        loop {
+            let Some(&(deadline, sequence)) = self.expiries.first() else {
+                return;
+            };
+            // `Entry::is_live` is `now < deadline`, so `deadline <= now` has
+            // expired.
+            if deadline > now {
+                return;
+            }
+            self.expiries.remove(&(deadline, sequence));
+            let Some(key) = self.order.get(&sequence).cloned() else {
+                continue;
+            };
+            if self
+                .entries
+                .get(&key)
+                .is_some_and(|entry| entry.sequence == sequence)
+            {
+                self.remove_entry(&key);
+            }
+        }
     }
 
     /// Remove the entry inserted first. The caller already checked that at
     /// least one entry exists.
     fn evict_oldest(&mut self) {
-        let Some((key, _)) = self.entries.iter().min_by_key(|(_, entry)| entry.sequence) else {
+        let Some((_, key)) = self.order.first_key_value() else {
             return;
         };
         let key = key.clone();
-        if let Some(entry) = self.entries.remove(&key) {
-            self.bytes = self.bytes.saturating_sub(entry.size(&key));
-        }
+        self.remove_entry(&key);
     }
 }
 
@@ -159,9 +197,7 @@ impl CacheStore {
             return Ok(Some(entry.value.clone()));
         }
         // Missing or expired: dropping an expired row here is the lazy cleanup.
-        if let Some(entry) = cache.entries.remove(key) {
-            cache.bytes = cache.bytes.saturating_sub(entry.size(key));
-        }
+        cache.remove_entry(key);
         Ok(None)
     }
 
@@ -191,9 +227,9 @@ impl CacheStore {
         let cache = apps.entry(app.to_string()).or_default();
         // Lazy cleanup: an expired row never occupies room or shows up later.
         cache.purge_expired(now);
-        if let Some(previous) = cache.entries.remove(key) {
-            cache.bytes = cache.bytes.saturating_sub(previous.size(key));
-        }
+        // Replacing a key removes the previous entry (and its size) first, so
+        // the byte total never double-counts it.
+        cache.remove_entry(key);
         while !cache.entries.is_empty()
             && (cache.entries.len() >= MAX_ENTRIES_PER_APP
                 || cache.bytes.saturating_add(size) > MAX_BYTES_PER_APP)
@@ -202,6 +238,10 @@ impl CacheStore {
         }
         cache.sequence = cache.sequence.wrapping_add(1);
         let sequence = cache.sequence;
+        cache.order.insert(sequence, key.to_string());
+        if let Some(deadline) = expires_at {
+            cache.expiries.insert((deadline, sequence));
+        }
         cache.entries.insert(
             key.to_string(),
             Entry {
@@ -220,10 +260,9 @@ impl CacheStore {
         let Some(cache) = apps.get_mut(app) else {
             return Ok(false);
         };
-        let Some(entry) = cache.entries.remove(key) else {
+        let Some(entry) = cache.remove_entry(key) else {
             return Ok(false);
         };
-        cache.bytes = cache.bytes.saturating_sub(entry.size(key));
         Ok(entry.is_live(now))
     }
 
@@ -233,6 +272,12 @@ impl CacheStore {
             .lock()
             .get(app)
             .map_or(0, |cache| cache.entries.len())
+    }
+
+    /// The incrementally maintained byte total, for the accounting test.
+    #[cfg(test)]
+    fn byte_count(&self, app: &str) -> usize {
+        self.apps.lock().get(app).map_or(0, |cache| cache.bytes)
     }
 }
 
@@ -438,6 +483,66 @@ mod tests {
         assert_eq!(store.entry_count("app"), 1);
     }
 
+    /// The byte total is maintained incrementally: an overwrite replaces the
+    /// previous size instead of adding to it, and a delete subtracts exactly
+    /// the entry it removed. A regression here would silently shrink or grow
+    /// the accounting (and therefore the eviction threshold).
+    #[test]
+    fn the_byte_total_tracks_insert_overwrite_and_delete() {
+        let store = CacheStore::new();
+        store.set("app", "k", "12345", None).expect("insert");
+        assert_eq!(store.byte_count("app"), "k".len() + 5);
+
+        store.set("app", "k", "12", None).expect("overwrite");
+        assert_eq!(
+            store.byte_count("app"),
+            "k".len() + 2,
+            "an overwrite replaces the previous entry's size"
+        );
+
+        store.set("app", "other", "abc", None).expect("second key");
+        assert_eq!(
+            store.byte_count("app"),
+            ("k".len() + 2) + ("other".len() + 3)
+        );
+
+        assert!(store.delete("app", "other").expect("delete"));
+        assert_eq!(store.byte_count("app"), "k".len() + 2);
+
+        store.clear("app");
+        assert_eq!(store.byte_count("app"), 0);
+    }
+
+    /// TTLs are purged in deadline order, not insertion order: a short-lived
+    /// key inserted after a long-lived one expires first, and the write that
+    /// notices it only drops that entry.
+    #[test]
+    fn expired_entries_are_purged_by_deadline_not_insertion_order() {
+        let store = CacheStore::new();
+        let start = Instant::now();
+        store
+            .set_at("app", "long", "v", Some(10), start)
+            .expect("long ttl");
+        store
+            .set_at("app", "short", "v", Some(1), start)
+            .expect("short ttl");
+
+        let later = start + Duration::from_secs(2);
+        store
+            .set_at("app", "new", "v", None, later)
+            .expect("write after the short deadline");
+
+        assert_eq!(
+            store.get_at("app", "short", later).expect("short is gone"),
+            None
+        );
+        assert_eq!(store.entry_count("app"), 2, "the long entry survives");
+        assert_eq!(
+            store.get_at("app", "long", later).expect("long is live"),
+            Some("v".to_string())
+        );
+    }
+
     #[test]
     fn the_entry_cap_evicts_the_oldest_entry() {
         let store = CacheStore::new();
@@ -451,6 +556,33 @@ mod tests {
         assert_eq!(store.entry_count("app"), MAX_ENTRIES_PER_APP);
         assert_eq!(store.get("app", "k0").expect("get"), None);
         assert_eq!(store.get("app", "new").expect("get").as_deref(), Some("v"));
+    }
+
+    /// Overwriting a key inserts it again at the newest position (the old
+    /// `sequence` was discarded), so the next eviction takes the entry that
+    /// has been untouched the longest.
+    #[test]
+    fn an_overwritten_key_moves_to_the_newest_position() {
+        let store = CacheStore::new();
+        for index in 0..MAX_ENTRIES_PER_APP {
+            store
+                .set("app", &format!("k{index}"), "v", None)
+                .expect("set");
+        }
+        store.set("app", "k0", "v2", None).expect("refresh");
+        store.set("app", "new", "v", None).expect("set");
+
+        assert_eq!(store.entry_count("app"), MAX_ENTRIES_PER_APP);
+        assert_eq!(
+            store.get("app", "k0").expect("get").as_deref(),
+            Some("v2"),
+            "the refreshed key is no longer the oldest"
+        );
+        assert_eq!(
+            store.get("app", "k1").expect("get"),
+            None,
+            "the entry inserted after it is the one evicted"
+        );
     }
 
     #[test]

@@ -57,8 +57,10 @@ where
 
 /// The context headers scoped for the current task, or an empty list.
 ///
-/// Read it **before** a blocking WASM call: `block_in_place` runs the closure
-/// outside the task's polling context, where the task-local is not visible.
+/// The request path copies them into the WIT request **before** awaiting the
+/// guest: a plugin call takes the identity it was handed, never the ambient
+/// task-local, so a request that resumes on another worker thread still sends
+/// the headers it arrived with.
 #[must_use]
 pub fn current_request_headers() -> Vec<(String, String)> {
     CURRENT_REQUEST_HEADERS

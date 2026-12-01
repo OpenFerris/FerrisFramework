@@ -5,6 +5,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use std::collections::HashMap;
+
 /// A document as the framework hands it to a plugin. `data` is the JSON body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocRecord {
@@ -153,6 +155,67 @@ pub fn wit_client_identity(
         fingerprint: identity.fingerprint,
         issuer: identity.issuer,
     }
+}
+
+/// An inbound HTTP request as the host hands it to an app.
+///
+/// This is the **host-facing** record: callers (the server, tests, the
+/// synthetic lifecycle/Virtual `DocType` envelopes) build it with a plain
+/// `Vec<u8>` body and no store. Only the plugin boundary converts it into the
+/// generated `types.request`, whose `body` is a `stream<u8>`; the
+/// `StreamReader` never escapes [`crate::plugin`].
+///
+/// The body is still buffered here: the server reads the inbound body before
+/// the boundary (it enforces the route's limit on the way in), and the runtime
+/// lowers the buffer into one stream producer so the guest reads it as a
+/// stream. This is not a zero-copy path for the request.
+#[derive(Clone)]
+pub struct Request {
+    pub method: String,
+    /// What follows the app prefix (`/` for the prefix itself).
+    pub path: String,
+    /// The query string without `?`.
+    pub query: String,
+    /// Ordered `(name, value)` pairs; the server lowercases names on the way in.
+    pub headers: Vec<(String, String)>,
+    /// The request bytes, moved into the guest's `stream<u8>` at the boundary.
+    pub body: Vec<u8>,
+    /// The verified client certificate, when the connection presented one.
+    pub client_identity: Option<crate::ferris::framework::types::ClientIdentity>,
+}
+
+#[allow(clippy::missing_fields_in_debug)] // the body is reported as a length on purpose
+impl std::fmt::Debug for Request {
+    /// Hand-written so a payload is never printed by a `{:?}` in a log line or
+    /// an error message; only its length is reported.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Request")
+            .field("method", &self.method)
+            .field("path", &self.path)
+            .field("query", &self.query)
+            .field("headers", &self.headers)
+            .field("body_len", &self.body.len())
+            .field("client_identity", &self.client_identity)
+            .finish()
+    }
+}
+
+/// The app's HTTP response as the host receives it.
+///
+/// The guest returns `types.response`, whose `body` is a `stream<u8>`; the
+/// plugin boundary drains that stream into this buffer **while it still holds
+/// the instance lock**, because a returned `StreamReader` is only valid for the
+/// store that produced it. The response is therefore buffered at the boundary,
+/// not forwarded to axum as a live stream: true end-to-end response streaming
+/// needs the store lock for the body's whole lifetime, which is a separate
+/// design.
+#[derive(Debug, Clone)]
+pub struct Response {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    /// The bytes drained from the guest's `stream<u8>` before the lock was
+    /// released.
+    pub body: Vec<u8>,
 }
 
 /// The signed-in user (and roles) the host attached to this request.
@@ -885,6 +948,28 @@ pub struct SchemaDoctypeMeta {
     pub is_submittable: bool,
     pub is_child_table: bool,
     pub is_single: bool,
+}
+
+/// The live stream state one host instance owns.
+///
+/// [`HostState`](super::HostState) is per instance while a stream outlives any
+/// single instance (a trap-recovered plugin must keep serving the connections
+/// the transport already accepted). This is the snapshot trap recovery hands
+/// from the poisoned instance to its replacement: the `streams` registry
+/// (`streams::info`, including the mTLS client identity) and the per-stream
+/// carry-over buffers (`streams::state`).
+#[derive(Debug, Clone, Default)]
+pub struct StreamState {
+    pub streams: HashMap<String, StreamInfo>,
+    pub buffers: HashMap<String, Vec<u8>>,
+}
+
+impl StreamState {
+    /// Whether there is anything to carry across.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.streams.is_empty() && self.buffers.is_empty()
+    }
 }
 
 #[cfg(test)]

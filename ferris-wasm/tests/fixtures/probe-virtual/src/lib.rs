@@ -117,20 +117,23 @@ fn rows() -> std::sync::MutexGuard<'static, Vec<Value>> {
     rows
 }
 
+// `response` (a streamed body) and the stream mechanics.
+include!("../../guest_support.rs");
+
 fn ok(body: String) -> Result<Response, Error> {
-    Ok(Response {
-        status: 200,
-        headers: vec![("content-type".to_string(), "application/json".to_string())],
-        body: body.into_bytes(),
-    })
+    Ok(response(
+        200,
+        vec![("content-type".to_string(), "application/json".to_string())],
+        body.into_bytes(),
+    ))
 }
 
-fn status(code: u16, message: &str) -> Result<Response, Error> {
-    Ok(Response {
-        status: code,
-        headers: vec![("content-type".to_string(), "text/plain".to_string())],
-        body: message.as_bytes().to_vec(),
-    })
+fn status(code: u16, message: impl Into<String>) -> Result<Response, Error> {
+    Ok(response(
+        code,
+        vec![("content-type".to_string(), "text/plain".to_string())],
+        message.into().into_bytes(),
+    ))
 }
 
 /// One virtual operation, dispatched from the JSON envelope.
@@ -162,7 +165,7 @@ fn virtual_call(envelope: &Value) -> Result<Response, Error> {
             }
             match rows().iter().find(|row| row["name"] == name) {
                 Some(row) => ok(serde_json::to_string(row).unwrap_or_else(|_| "null".to_string())),
-                None => status(404, &format!("no document `{name}`")),
+                None => status(404, format!("no document `{name}`")),
             }
         }
         "create" => {
@@ -182,7 +185,7 @@ fn virtual_call(envelope: &Value) -> Result<Response, Error> {
             };
             let mut rows = rows();
             let Some(index) = rows.iter().position(|row| row["name"] == name) else {
-                return status(404, &format!("no document `{name}`"));
+                return status(404, format!("no document `{name}`"));
             };
             let mut document = payload;
             document["name"] = json!(name);
@@ -195,12 +198,12 @@ fn virtual_call(envelope: &Value) -> Result<Response, Error> {
             };
             let mut rows = rows();
             let Some(index) = rows.iter().position(|row| row["name"] == name) else {
-                return status(404, &format!("no document `{name}`"));
+                return status(404, format!("no document `{name}`"));
             };
             rows.remove(index);
             ok("null".to_string())
         }
-        other => status(404, &format!("unknown virtual op `{other}`")),
+        other => status(404, format!("unknown virtual op `{other}`")),
     }
 }
 
@@ -237,22 +240,22 @@ fn virtual_field(envelope: &Value) -> Result<Response, Error> {
             "secret": document.get("api_secret").cloned().unwrap_or(Value::Null),
         })
         .to_string()),
-        (doctype, field) => status(404, &format!("no virtual field `{doctype}.{field}`")),
+        (doctype, field) => status(404, format!("no virtual field `{doctype}.{field}`")),
     }
 }
 
 struct Probe;
 
 impl Guest for Probe {
-    fn describe() -> Result<ferris::framework::descriptor::Descriptor, Error> {
+    async fn describe() -> Result<ferris::framework::descriptor::Descriptor, Error> {
         // The descriptor subset has no `is-virtual` flag, so the DocType takes
         // the `declare-doctype` escape hatch. It runs inside `describe()` and the
         // host registers it (and this app as its provider) before serving.
-        ferris::framework::schema::declare_doctype(DEFINITION)?;
-        ferris::framework::schema::declare_doctype(FIELD_DEFINITION)?;
-        ferris::framework::schema::declare_doctype(FIELD_FAILS_DEFINITION)?;
-        ferris::framework::schema::declare_doctype(FIELD_MISSING_DEFINITION)?;
-        ferris::framework::schema::declare_doctype(FIELD_REDACTED_DEFINITION)?;
+        ferris::framework::schema::declare_doctype(DEFINITION.to_string()).await?;
+        ferris::framework::schema::declare_doctype(FIELD_DEFINITION.to_string()).await?;
+        ferris::framework::schema::declare_doctype(FIELD_FAILS_DEFINITION.to_string()).await?;
+        ferris::framework::schema::declare_doctype(FIELD_MISSING_DEFINITION.to_string()).await?;
+        ferris::framework::schema::declare_doctype(FIELD_REDACTED_DEFINITION.to_string()).await?;
         Ok(ferris::framework::descriptor::Descriptor {
             capabilities: vec![
                 ferris::framework::types::Capability::Schema,
@@ -283,10 +286,15 @@ impl Guest for Probe {
         })
     }
 
-    fn handle_request(route_id: String, req: Request) -> Result<Response, Error> {
+    async fn handle_request(route_id: String, req: Request) -> Result<Response, Error> {
+        // Drain the inbound body before dispatching: the host keeps writing
+        // the request stream until the guest reads it, so a route that
+        // ignores the body still has to consume it or the writer hangs.
+        let Request { body: inbound, .. } = req;
+        let body = inbound.collect().await;
         // The host's reserved provider route.
         if route_id == "virtual-call" {
-            let envelope: Value = serde_json::from_slice(&req.body)
+            let envelope: Value = serde_json::from_slice(&body)
                 .map_err(|error| Error::ValidationFailed(format!("bad envelope: {error}")))?;
             if envelope.get("doctype").and_then(Value::as_str) != Some(DOCTYPE) {
                 return status(404, "not this app's virtual DocType");
@@ -294,14 +302,14 @@ impl Guest for Probe {
             return virtual_call(&envelope);
         }
         if route_id == "virtual-field" {
-            let envelope: Value = serde_json::from_slice(&req.body)
+            let envelope: Value = serde_json::from_slice(&body)
                 .map_err(|error| Error::ValidationFailed(format!("bad envelope: {error}")))?;
             return virtual_field(&envelope);
         }
-        status(404, &format!("unknown route `{route_id}`"))
+        status(404, format!("unknown route `{route_id}`"))
     }
 
-    fn doctype_event(
+    async fn doctype_event(
         _event: String,
         _doctype: String,
         _name: String,
@@ -310,27 +318,31 @@ impl Guest for Probe {
         Ok(())
     }
 
-    fn handle_stream(_stream_id: String, chunk: Vec<u8>) -> Result<Vec<u8>, Error> {
+    async fn handle_stream(_stream_id: String, chunk: Vec<u8>) -> Result<Vec<u8>, Error> {
         Ok(chunk)
     }
 
-    fn handle_stream_event(_stream_id: String, _event: StreamEvent) -> Result<(), Error> {
+    async fn handle_stream_event(_stream_id: String, _event: StreamEvent) -> Result<(), Error> {
         Ok(())
     }
 
-    fn handle_datagram(_stream_id: String, data: Vec<u8>, _peer: String) -> Result<Vec<u8>, Error> {
+    async fn handle_datagram(
+        _stream_id: String,
+        data: Vec<u8>,
+        _peer: String,
+    ) -> Result<Vec<u8>, Error> {
         Ok(data)
     }
 
-    fn handle_job(_job_type: String, payload: String) -> Result<String, Error> {
+    async fn handle_job(_job_type: String, payload: String) -> Result<String, Error> {
         Ok(payload)
     }
 
-    fn ui_asset(_path: String) -> Result<Vec<u8>, Error> {
+    async fn ui_asset(_path: String) -> Result<Vec<u8>, Error> {
         Err(Error::NotFound("no assets".to_string()))
     }
 
-    fn ui_widget(_widget: String, _params: Vec<(String, String)>) -> Result<String, Error> {
+    async fn ui_widget(_widget: String, _params: Vec<(String, String)>) -> Result<String, Error> {
         Err(Error::NotFound("no widget".to_string()))
     }
 }

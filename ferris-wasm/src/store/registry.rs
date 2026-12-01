@@ -1,6 +1,7 @@
 //! The store itself: the app registry, its atomic swap and the shared runtime.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 
 use anyhow::Result;
@@ -39,9 +40,23 @@ pub struct PluginStore {
     /// Wakes the drainer the moment an event is queued (set once).
     pub(super) wake: OnceLock<mpsc::Sender<()>>,
     /// Component bytes per app, so a trapped instance can be replaced by a
-    /// fresh one ([`Self::recover_after_trap`]). Absent for a component that
-    /// arrived through a path that did not go through the store.
-    pub(super) sources: Mutex<HashMap<String, Vec<u8>>>,
+    /// fresh one ([`Self::recover_after_trap`]). Shared as an `Arc<[u8]>`: the
+    /// CLI hands over the buffer it just read (`*_owned` loaders) and recovery
+    /// clones the `Arc`, never the bytes. Absent for a component that arrived
+    /// through a path that did not go through the store.
+    pub(super) sources: Mutex<HashMap<String, Arc<[u8]>>>,
+    /// Name → component compiled and link-checked once for that app.
+    ///
+    /// An unchanged reload and a trap recovery instantiate from this entry
+    /// instead of recompiling and re-typechecking the component; different
+    /// bytes (or a different linker shape) replace it, so it holds at most one
+    /// component per app. Removed by [`Self::unload`].
+    pub(super) prepared: Mutex<HashMap<String, Arc<super::prepared::PreparedApp>>>,
+    /// Component compilations performed for this store (cache misses).
+    ///
+    /// Only the unit tests read it: a reload or recovery that reuses a prepared
+    /// entry must leave it unchanged.
+    pub(super) compilations: AtomicU64,
     /// Directory that holds every app world (`plugins/`); `None` for a store
     /// that hosts no apps (tools, tests).
     pub(super) worlds: Option<std::path::PathBuf>,
@@ -54,8 +69,15 @@ pub struct PluginStore {
 
 impl PluginStore {
     /// Create an empty store over a fresh manager bound to the shared runtime.
+    ///
+    /// Starting the epoch clock here (rather than only in `Server::run`) is
+    /// what covers the boot path: the CLI compiles, instantiates and describes
+    /// every app before the server exists, and without a live clock the epoch
+    /// deadline those calls arm never fires. The call is idempotent, so the
+    /// server's boot seam is a no-op for a store that already started one.
     #[must_use]
     pub fn new(runtime: Arc<SharedRuntime>, pool: Db) -> Self {
+        let _ = runtime.ensure_epoch_clock();
         Self {
             runtime,
             pool,
@@ -65,6 +87,8 @@ impl PluginStore {
             pending: parking_lot::Mutex::new(VecDeque::new()),
             wake: OnceLock::new(),
             sources: Mutex::new(HashMap::new()),
+            prepared: Mutex::new(HashMap::new()),
+            compilations: AtomicU64::new(0),
             worlds: None,
             noticed: parking_lot::Mutex::new(HashSet::new()),
         }
@@ -108,16 +132,12 @@ impl PluginStore {
 
     /// Start the shared runtime's epoch clock, if epoch interrupts are enabled.
     ///
-    /// §C4: the host arms an epoch deadline around every plugin call
-    /// (`Plugin::invoke`), but a deadline only fires when a background clock
-    /// keeps bumping the engine's epoch. Before C4 no production path started
-    /// that clock — `spawn_epoch_clock` was only exercised from tests — so a
-    /// plugin in an infinite loop hung its worker forever while looking
-    /// protected. `ferris_server::Server::run` calls this at boot for every
-    /// store the operator configures. Each call detaches one clock task; call
-    /// it once per store, at boot. Returns `None` when interrupts are off.
+    /// Deprecated in behaviour, not in name: [`Self::new`] already calls the
+    /// same idempotent seam, so a call here returns `None` once the store's
+    /// clock is live. It stays public for callers that build a store without a
+    /// tokio context and start the clock later (the server's boot seam).
     pub fn start_epoch_clock(&self) -> Option<tokio::task::JoinHandle<()>> {
-        self.runtime.spawn_epoch_clock()
+        self.runtime.ensure_epoch_clock()
     }
 
     /// Swap in an already-instantiated plugin (e.g. pre-warmed before the
@@ -137,6 +157,33 @@ impl PluginStore {
     #[must_use]
     pub fn get(&self, name: &str) -> Option<Arc<Plugin>> {
         self.plugins.read().get(name).cloned()
+    }
+
+    /// Drop an app from the store: its live instance, the bytes trap recovery
+    /// would rebuild from, and the prepared component that made reloads cheap.
+    ///
+    /// Returns whether the app was registered. This is the one operation that
+    /// evicts a prepared entry; a reload keeps it on purpose. If the app was the
+    /// current one, the store is left without a current app instead of pointing
+    /// at an instance that no longer exists.
+    pub fn unload(&self, name: &str) -> bool {
+        let removed = self.plugins.write().remove(name).is_some();
+        self.sources
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(name);
+        // The declaration record is per app too: a name that no longer runs
+        // must not keep owning a `DocType` or a job surface.
+        self.synced
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|(app, _), _| app != name);
+        self.forget_prepared(name);
+        let mut current = self.current.write();
+        if current.as_deref() == Some(name) {
+            *current = None;
+        }
+        removed
     }
 
     /// Every registered app, **stable-ordered by name**.
@@ -165,30 +212,116 @@ impl PluginStore {
     }
 
     /// Compile a component into a plugin without publishing it.
-    pub(super) fn compile(&self, bytes: &[u8], name: &str) -> Result<Arc<Plugin>> {
+    ///
+    /// The component is compiled and its imports resolved at most once per app
+    /// ([`Self::prepared`]); a reload with the same bytes only builds the host
+    /// state, a store and the instance.
+    ///
+    /// The artifact is scanned **before** compilation, so the engine and the
+    /// shared-memory cap come from the bytes, never from the descriptor:
+    ///
+    /// * threads off + a shared memory or atomics → [`crate::WasmError::ThreadsDisabled`];
+    /// * declared shared memory above `max_shared_memory_bytes` (or without a
+    ///   maximum) → a typed rejection, before any guest code runs;
+    /// * otherwise a normal component stays on the base engine and a threaded
+    ///   one is compiled on the threaded engine.
+    ///
+    /// A component that declared shared memory is then described immediately;
+    /// [`Plugin::describe`] refuses it unless the descriptor declares `threads`
+    /// and `grants.toml` approved the capability. Doing it here, not only in
+    /// the wiring path, is what makes `swap_load_bytes`, `preload_component`
+    /// and trap recovery go through the same gate.
+    pub(super) async fn compile(&self, bytes: &[u8], name: &str) -> Result<Arc<Plugin>> {
+        self.compile_with(bytes, name, false).await
+    }
+
+    /// [`Self::compile`], with the engine override used by unit tests.
+    ///
+    /// Forcing the threaded engine on an ordinary fixture is the only way to
+    /// exercise the descriptor gate without a real threaded Rust component
+    /// (see [`crate::sandbox::shared_memory`]: no pinned target emits a
+    /// component with an unshared canonical memory plus a shared memory). The
+    /// scan still runs; the override makes the gate behave as if it had found
+    /// a shared memory.
+    #[cfg(test)]
+    pub(super) async fn compile_forced_threaded(
+        &self,
+        bytes: &[u8],
+        name: &str,
+    ) -> Result<Arc<Plugin>> {
+        self.compile_with(bytes, name, true).await
+    }
+
+    async fn compile_with(
+        &self,
+        bytes: &[u8],
+        name: &str,
+        force_threaded: bool,
+    ) -> Result<Arc<Plugin>> {
+        let scan = crate::sandbox::scan_component(bytes).map_err(|source| {
+            crate::WasmError::SharedMemoryScan {
+                name: name.to_string(),
+                source,
+            }
+        })?;
+        let threaded = crate::plugin::threads::select_engine(self.runtime.config(), &scan, name)?;
+        let threaded = threaded || force_threaded;
+        // Atomics alone need the engine but not the `threads` capability; the
+        // descriptor gate is about sharable memory. A forced test artifact
+        // behaves as if it had declared shared memory.
+        let requires_threads = scan.requires_threads_grant() || force_threaded;
+
         let mut state = RealHostState::for_pool(self.pool.clone());
         state.set_worlds_root(self.worlds.clone());
-        Ok(Arc::new(crate::Plugin::from_bytes(
-            &self.runtime,
-            state,
+        let (store, mounted_world) =
+            crate::plugin::prepare_store(&self.runtime, state, name, threaded)?;
+        let prepared = self.prepared(bytes, name, mounted_world, threaded)?;
+        let plugin = Plugin::from_instance_pre(
+            store,
             name.to_string(),
-            bytes,
-        )?))
+            prepared.instance_pre(),
+            requires_threads,
+        )
+        .await?;
+        let plugin = Arc::new(plugin);
+        if threaded {
+            // The engine gate has passed; the capability gate runs against the
+            // descriptor now, before this instance can be published by any
+            // caller of `compile`.
+            plugin.describe().await?;
+        }
+        Ok(plugin)
     }
 
     /// Keep the bytes of the app registered under `name`, so a trapped instance
     /// can be rebuilt by [`Self::recover_after_trap`] (SRV17: one source per
     /// app, not just the last one loaded).
     ///
-    /// Copying on every reload is deliberate: the alternative — re-reading the
-    /// file at recovery time — would rebuild from whatever is on disk *then*,
-    /// which may have changed or been deleted while the server runs.
-    pub(super) fn remember(&self, bytes: &[u8], name: &str) {
+    /// The source is retained rather than re-read on recovery on purpose:
+    /// rebuilding from whatever is on disk *then* would publish a component
+    /// that may have changed or been deleted while the server runs. Holding it
+    /// as an `Arc<[u8]>` lets the CLI hand its read buffer over without a copy.
+    pub(super) fn remember_arc(&self, bytes: Arc<[u8]>, name: &str) {
         let mut sources = self
             .sources
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        sources.insert(name.to_string(), bytes.to_vec());
+        sources.insert(name.to_string(), bytes);
+    }
+
+    /// [`Self::remember_arc`] for a borrowed buffer; copies once.
+    pub(super) fn remember(&self, bytes: &[u8], name: &str) {
+        self.remember_arc(Arc::from(bytes), name);
+    }
+
+    /// The retained source of `name`, if any (unit-test introspection).
+    #[cfg(test)]
+    pub(super) fn source_of(&self, name: &str) -> Option<Arc<[u8]>> {
+        self.sources
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(name)
+            .cloned()
     }
 }
 

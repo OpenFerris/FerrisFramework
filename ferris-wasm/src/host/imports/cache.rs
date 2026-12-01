@@ -6,31 +6,47 @@
 use crate::ferris::framework::types::Error as WitError;
 use crate::host::HostState;
 
-use super::block_on;
+use super::{classify, with_state};
 
-impl crate::ferris::framework::cache::Host for HostState {
-    fn get(&mut self, key: String) -> Result<Option<String>, WitError> {
-        let app = self.plugin_name.clone();
-        block_on(async { self.api().cache_get(&app, &key).await })
+impl crate::ferris::framework::cache::Host for HostState {}
+
+impl<T> crate::ferris::framework::cache::HostWithStore<T>
+    for wasmtime::component::HasSelf<HostState>
+where
+    T: 'static,
+{
+    async fn get(
+        accessor: &wasmtime::component::Accessor<T, Self>,
+        key: String,
+    ) -> Result<Option<String>, WitError> {
+        let call = with_state(accessor, |state| state.call());
+        classify(call.api().cache_get(call.plugin(), &key).await)
     }
 
-    fn set(
-        &mut self,
+    async fn set(
+        accessor: &wasmtime::component::Accessor<T, Self>,
         key: String,
         value: String,
         ttl_seconds: Option<u32>,
     ) -> Result<(), WitError> {
-        let app = self.plugin_name.clone();
-        block_on(async { self.api().cache_set(&app, &key, &value, ttl_seconds).await })
+        let call = with_state(accessor, |state| state.call());
+        classify(
+            call.api()
+                .cache_set(call.plugin(), &key, &value, ttl_seconds)
+                .await,
+        )
     }
 
-    fn delete(&mut self, key: String) -> Result<bool, WitError> {
-        let app = self.plugin_name.clone();
-        block_on(async { self.api().cache_delete(&app, &key).await })
+    async fn delete(
+        accessor: &wasmtime::component::Accessor<T, Self>,
+        key: String,
+    ) -> Result<bool, WitError> {
+        let call = with_state(accessor, |state| state.call());
+        classify(call.api().cache_delete(call.plugin(), &key).await)
     }
 
-    fn clear(&mut self) -> Result<(), WitError> {
-        let app = self.plugin_name.clone();
-        block_on(async { self.api().cache_clear(&app).await })
+    async fn clear(accessor: &wasmtime::component::Accessor<T, Self>) -> Result<(), WitError> {
+        let call = with_state(accessor, |state| state.call());
+        classify(call.api().cache_clear(call.plugin()).await)
     }
 }

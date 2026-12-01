@@ -18,12 +18,12 @@ use super::{
 };
 
 impl ServerStreams {
-    pub(in crate::plugin_net::streams) fn raw_open(
+    pub(in crate::plugin_net::streams) async fn raw_open(
         &self,
         app: &str,
         spec: &RawSpec,
     ) -> Result<String> {
-        self.admit_raw(app, "io::raw-open")?;
+        self.admit_raw(app, "io::raw-open").await?;
         self.datagrams()
             .admit("io::raw-open", super::super::MAX_DATAGRAM_SOCKETS)?;
         let protocol = match (spec.transport, spec.ip_protocol) {
@@ -43,7 +43,7 @@ impl ServerStreams {
             .map(str::trim)
             .filter(|host| !host.is_empty())
             .unwrap_or(DEFAULT_DATAGRAM_HOST);
-        self.admit_bind(app, host, "io::raw-open")?;
+        self.admit_bind(app, host, "io::raw-open").await?;
         let bind = bind_authority(Some(host), spec.port);
         let address: SocketAddr = bind
             .parse()
@@ -101,7 +101,8 @@ impl ServerStreams {
                 tasks: vec![task],
                 info,
             },
-        );
+        )
+        .await;
         Ok(id)
     }
 
@@ -112,7 +113,7 @@ impl ServerStreams {
         packet: &[u8],
         destination: Option<&str>,
     ) -> Result<()> {
-        self.admit_raw(app, "io::raw-send")?;
+        self.admit_raw(app, "io::raw-send").await?;
         let peer = match destination {
             Some(raw) => {
                 let ip = raw_destination(raw)?;
@@ -120,7 +121,7 @@ impl ServerStreams {
                 // allow-list has nothing to match; the private rule is what
                 // keeps a sandboxed app from aiming host-built packets at
                 // loopback or RFC 1918 (WASM-005).
-                if !self.datagram_policy(app).allows_address(ip) {
+                if !self.datagram_policy(app).await.allows_address(ip) {
                     return Err(BridgeError::unsupported(format!(
                         "io::raw-send: destination `{raw}` is a private address and this app does \
                          not hold `http-unrestricted`"

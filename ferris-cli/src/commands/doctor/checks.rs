@@ -598,16 +598,22 @@ pub(super) fn check_wasm_target() -> HealthCheck {
     let installed = String::from_utf8_lossy(&out.stdout).to_string();
     // Which target is installed is worth saying: the message used to claim
     // `wasm32-wasip2` whatever matched, and `wasm32-unknown-unknown` is a
-    // different target with a different loader.
-    let found = ["wasm32-wasip2", "wasm32-wasip1", "wasm32-unknown-unknown"]
-        .iter()
-        .find(|t| installed.lines().any(|line| line.trim() == **t));
+    // different target with a different loader. `wasm32-wasip3` comes first
+    // because it is what `ferris new` scaffolds.
+    let found = [
+        "wasm32-wasip3",
+        "wasm32-wasip2",
+        "wasm32-wasip1",
+        "wasm32-unknown-unknown",
+    ]
+    .iter()
+    .find(|t| installed.lines().any(|line| line.trim() == **t));
     HealthCheck {
         name: "WASM target".to_string(),
         passed: found.is_some(),
         message: match found {
             Some(target) => format!("WASM target installed ({target})"),
-            None => "no WASM target installed; run `rustup target add wasm32-wasip2`".to_string(),
+            None => "no WASM target installed; run `rustup target add wasm32-wasip3`".to_string(),
         },
         critical: false,
     }
