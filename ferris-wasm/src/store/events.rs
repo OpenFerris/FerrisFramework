@@ -342,7 +342,6 @@ const MAX_TRAP_RETRIES: u8 = 2;
 /// drains everything queued against whatever plugin is currently loaded.
 /// Self-triggered events fired from inside a dispatch are re-queued by the
 /// re-entrancy guard instead of deadlocking the single instance.
-///
 fn drain_loop(store: &Arc<PluginStore>, rx: &mpsc::Receiver<()>) {
     loop {
         if rx.recv().is_err() {
