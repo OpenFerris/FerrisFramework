@@ -10,7 +10,7 @@ mod watch;
 
 pub use run::run;
 
-pub(crate) use project::{app_core_wasm_path, target_dir};
+pub(crate) use project::{app_core_wasm_path, resolve_wasm_target, target_dir};
 
 use crate::config::CliConfig;
 

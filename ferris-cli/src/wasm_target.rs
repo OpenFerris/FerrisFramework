@@ -63,9 +63,10 @@ pub(crate) fn choose_component_target(
 
 /// The target the app itself declares, if any.
 ///
-/// Cargo's config file is authoritative; a toolchain pin is the fallback for an
-/// app that never wrote one. A pin that lists both known targets (the 0.5.0
-/// scaffold) does not prefer the legacy one: it resolves to the default.
+/// Cargo's config file is authoritative; a single component target in the
+/// toolchain pin is the fallback for an app that never wrote one. A pin that
+/// lists both known targets (the transition scaffold) settles nothing, so an
+/// existing artifact still decides.
 pub(crate) fn declared_component_target(project_dir: &Path) -> Option<String> {
     cargo_config_target(project_dir).or_else(|| toolchain_target(project_dir))
 }
@@ -86,16 +87,14 @@ fn toolchain_target(project_dir: &Path) -> Option<String> {
         .as_table_like()?
         .get("targets")?
         .as_array()?;
-    COMPONENT_TARGETS
-        .iter()
-        .copied()
-        .find(|candidate| {
-            targets.iter().any(|item| {
-                item.as_str()
-                    .is_some_and(|target| target.trim() == *candidate)
-            })
+    let mut known = COMPONENT_TARGETS.iter().copied().filter(|candidate| {
+        targets.iter().any(|item| {
+            item.as_str()
+                .is_some_and(|target| target.trim() == *candidate)
         })
-        .map(str::to_string)
+    });
+    let only = known.next()?;
+    known.next().is_none().then(|| only.to_string())
 }
 
 /// Whether either profile of `target` already holds `package_name`'s module.
@@ -229,9 +228,35 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            declared_component_target(&dir).as_deref(),
-            Some(DEFAULT_COMPONENT_TARGET),
-            "a pin that lists both resolves to the default"
+            declared_component_target(&dir),
+            None,
+            "a pin that lists both settles nothing; an artifact or the default decides"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The transition scaffold pins both triples. That listing must not hide
+    /// the artifact of an app that was last built for the legacy one.
+    #[test]
+    fn a_transition_pin_does_not_hide_an_existing_artifact() {
+        let dir = scratch("transition-pin");
+        std::fs::write(
+            dir.join("rust-toolchain.toml"),
+            format!(
+                "[toolchain]\ntargets = [\"{DEFAULT_COMPONENT_TARGET}\", \"{LEGACY_COMPONENT_TARGET}\"]\n"
+            ),
+        )
+        .unwrap();
+        let target_dir = dir.join("target");
+        std::fs::create_dir_all(target_dir.join(LEGACY_COMPONENT_TARGET).join("debug")).unwrap();
+        std::fs::write(
+            component_path(&target_dir, LEGACY_COMPONENT_TARGET, "my-app", "dev"),
+            b"\0asm",
+        )
+        .unwrap();
+        assert_eq!(
+            resolve_component_target(&dir, &target_dir, "my-app"),
+            LEGACY_COMPONENT_TARGET
         );
         std::fs::remove_dir_all(&dir).unwrap();
     }

@@ -56,8 +56,9 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
     let package_name = crate::commands::build::package_name(&project_dir)?;
     info!("Detected app: {}", package_name);
 
-    // 3. Build the app to a wasm component
-    build_app_wasm(&project_dir, &package_name, !verbose)?;
+    // 3. Build the app to a wasm component. The target it declared decides
+    // both the `cargo build --target` and where the artifact is read from.
+    let target = build_app_wasm(&project_dir, &package_name, !verbose)?;
 
     // 3b. The Desk is the Solid SPA: make sure its bundle exists (build it with
     // Bun on the first run). The server serves it at `/`, so the URL printed
@@ -99,6 +100,7 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
         &project_dir,
         &package_name,
         &config.apps,
+        &target,
     )?;
 
     // 7. Set up file watcher for hot-reload
