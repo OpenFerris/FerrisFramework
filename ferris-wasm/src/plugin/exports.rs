@@ -332,6 +332,12 @@ impl Plugin {
     /// service principal, the bound user and the request context are computed
     /// here, before the request is moved into the call.
     ///
+    /// Both bodies cross the component boundary as `stream<u8>`
+    /// (see `super::stream`): the request buffer becomes a producer, and the
+    /// guest's reply stream is **drained** into the returned [`Response`] while
+    /// this call still holds the instance. The returned body is therefore
+    /// buffered; it is not forwarded to the client as a live stream.
+    ///
     /// # Errors
     ///
     /// Returns an error when the guest rejects the request or traps.
@@ -386,8 +392,20 @@ impl Plugin {
             });
             // `call_in` resets the ambient scope when the call ends, so no
             // stale identity, service mode or request id survives. The owned
-            // `req` is moved across the boundary, never copied.
-            instance.call_handle_request(accessor, route_id, req).await
+            // `req` is moved across the boundary, never copied: its bytes
+            // become the guest's `stream<u8>` producer.
+            let request = super::stream::lower_request(accessor, req)?;
+            let response = instance
+                .call_handle_request(accessor, route_id, request)
+                .await?;
+            match response {
+                // The guest's body is a `stream<u8>` that belongs to this store:
+                // drain it inside the same concurrent pass, before `call_in`
+                // releases the instance lock. The host-facing response is
+                // therefore a byte buffer, not a live stream.
+                Ok(response) => Ok(Ok(super::stream::drain_response(accessor, response).await?)),
+                Err(error) => Ok(Err(error)),
+            }
         };
         self.invoke_bounded("handle-request", wait, call).await
     }

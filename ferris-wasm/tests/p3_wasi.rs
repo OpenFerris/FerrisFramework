@@ -28,7 +28,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use ferris_wasm::plugin::add_selective_wasi_p3;
+use ferris_wasm::plugin::{add_selective_wasi_p3, drain_response, lower_request};
 use ferris_wasm::{
     Capability, FerrisApp, GrantSet, HostState, NullHost, PluginStore, Request, Response,
     RuntimeConfig, SharedRuntime,
@@ -179,18 +179,19 @@ async fn a_mounted_world_instantiates_and_an_async_export_reads_it() {
         .await
         .expect("a p3 guest instantiates against the mounted-world linker");
 
-    // Three wasmtime layers: the event loop, the call, and the guest's own
-    // `result<response, error>`.
-    let outcome = store
+    // The raw seam: lower the host request into the generated `stream<u8>`
+    // record, then drain the guest's response stream before leaving the
+    // concurrent pass (a reader is only valid while its store is driven).
+    let response = store
         .run_concurrent(async |accessor| {
-            instance
-                .call_handle_request(accessor, "probe-p3".to_string(), get("/read"))
-                .await
+            let request = lower_request(accessor, get("/read"))?;
+            let response = instance
+                .call_handle_request(accessor, "probe-p3".to_string(), request)
+                .await??;
+            drain_response(accessor, response).await
         })
         .await
-        .expect("the concurrent event loop runs");
-    let response = outcome
-        .expect("the call itself succeeds")
+        .expect("the concurrent event loop runs")
         .expect("the guest read its world");
     let body = String::from_utf8(response.body).expect("the probe answers UTF-8");
 

@@ -56,13 +56,13 @@ pub use host::{
     HostFeatures, HostState, JobState, ListDocsQuery, ListenerTransport, MethodResolver,
     NotificationSender, NullHost, OutboundHttpRequest, OutboundHttpResponse, OutboundPolicy,
     OutboundStreamSpec, OutboundTls, PkiProvider, ProcessOutput, ProcessService, ProcessSpec,
-    RawSpec, RawTransport, RealtimeBroadcaster, RequestContext, ScheduleInfo, SchemaDoctypeMeta,
-    SchemaFieldMeta, SmsPort, SmsReceipt, StreamInfo, StreamListenerSpec, StreamService,
-    TlsProtocol, UdpListenerSpec, UdpSpec, UserContext, WriteDisposition, host_features,
-    host_has_feature, method_resolver, notification_sender, pki_provider, process_service,
-    realtime_broadcaster, set_method_resolver, set_notification_sender, set_pki_provider,
-    set_process_service, set_realtime_broadcaster, set_sms_port, set_stream_service, sms_port,
-    stream_service, wit_client_identity,
+    RawSpec, RawTransport, RealtimeBroadcaster, Request, RequestContext, Response, ScheduleInfo,
+    SchemaDoctypeMeta, SchemaFieldMeta, SmsPort, SmsReceipt, StreamInfo, StreamListenerSpec,
+    StreamService, TlsProtocol, UdpListenerSpec, UdpSpec, UserContext, WriteDisposition,
+    host_features, host_has_feature, method_resolver, notification_sender, pki_provider,
+    process_service, realtime_broadcaster, set_method_resolver, set_notification_sender,
+    set_pki_provider, set_process_service, set_realtime_broadcaster, set_sms_port,
+    set_stream_service, sms_port, stream_service, wit_client_identity,
 };
 pub use host_impl::{
     RealHostApi, RealHostState, SmsWebhookConfig, WebhookSms, install_sms_from_env,
@@ -91,15 +91,31 @@ pub use trust::{
 // call's fiber instead of parking the calling thread in `block_on`.
 // `exports: { default: async }` gives the host the `call_*_async` wrappers over
 // the same sync lift; a store with async imports rejects the sync entry point.
-wasmtime::component::bindgen!({
-    path: "wit/ferris.wit",
-    world: "ferris-app",
-    imports: { default: async },
-    exports: { default: async },
-});
+//
+// The expansion lives in a private module so the generated boundary records do
+// not take the crate-root names: `types.request`/`types.response` carry
+// `stream<u8>` bodies and are only meaningful inside a locked store, while
+// `ferris_wasm::{Request, Response}` is the host-facing pair with `Vec<u8>`
+// bodies that callers can construct without a store. The items below re-export
+// the rest of the generated surface under its historical names.
+mod bindings {
+    wasmtime::component::bindgen!({
+        path: "wit/ferris.wit",
+        world: "ferris-app",
+        imports: { default: async },
+        exports: { default: async },
+    });
+}
 
-// The world struct (`FerrisApp`) is emitted at the crate root; the record types
-// and per-interface `Host` import traits live under the WIT package namespace.
+// The WIT package namespace (`ferris::framework::…`) keeps every path working
+// exactly as it did when the expansion was at the crate root.
+pub use bindings::ferris;
+pub use bindings::{Descriptor, Error, FerrisApp, FerrisAppIndices, FerrisAppPre, StreamEvent};
+
+// The generated `bindings::{Request, Response}` aliases are deliberately not
+// re-exported: the boundary adapter in `plugin::stream` converts the host pair
+// under `ferris_wasm::{Request, Response}` on the way in and back on the way
+// out.
 pub use crate::descriptor::MethodSpec;
 pub use crate::ferris::framework::data::{
     AggregateRow, AggregateSpec, Document, Filter, OpKind, Query, Sort, WriteOp,
@@ -111,7 +127,4 @@ pub use crate::ferris::framework::types::{
     ClientAuth, ClientIdentity, HttpPolicy, RedirectPolicy, RouteAuth, StreamListen,
     StreamTransport, TlsClient, TlsMaterial, TlsServer, TlsVersion,
 };
-// `Request`, `Response`, `StreamEvent` and `Error` are emitted at the crate
-// root by `bindgen!` because the world `use`s them; they are already
-// `ferris_wasm::{Request, Response, StreamEvent, Error}`. The outbound HTTP
-// request record lives in `ferris::framework::http::Request`.
+// The outbound HTTP request record lives in `ferris::framework::http::Request`.
