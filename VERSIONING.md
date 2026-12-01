@@ -5,7 +5,7 @@ from the same place:
 
 | Where | Declared as |
 |---|---|
-| `Cargo.toml` | `[workspace.package] version = "0.4.0"` |
+| `Cargo.toml` | `[workspace.package] version = "0.5.0"` |
 | `ferris-wasm/wit/ferris.wit` | `package ferris:framework@0.5.0;` |
 | `test/wit/ferris.wit` | byte-identical copy of the contract |
 
