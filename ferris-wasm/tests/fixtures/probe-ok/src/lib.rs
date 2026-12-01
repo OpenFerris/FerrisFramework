@@ -250,7 +250,17 @@ impl Guest for Probe {
         Ok(())
     }
 
-    fn ui_asset(_path: String) -> Result<Vec<u8>, Error> {
+    /// One asset route is a probe: `current-user` answers the id of the
+    /// ambient identity the host bound for *this* call. The identity-scope
+    /// regression test drives it after a `doctype-event` bound a user, to prove
+    /// the next export starts anonymous (R2).
+    fn ui_asset(path: String) -> Result<Vec<u8>, Error> {
+        if path == "current-user" {
+            return match ferris::framework::platform::current_user() {
+                Ok(user) => Ok(user.name.into_bytes()),
+                Err(error) => Err(error),
+            };
+        }
         Err(Error::NotFound("no assets".to_string()))
     }
 

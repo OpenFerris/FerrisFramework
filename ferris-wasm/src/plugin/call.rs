@@ -1,8 +1,11 @@
 //! Entering and leaving a guest export: the instance lock, the epoch deadline
 //! and the re-entry flag.
 
+use std::sync::Arc;
+
 use crate::FerrisApp;
 use crate::error::{Result as FResult, WasmError};
+use crate::host::HostApi;
 use crate::host_impl::RealHostState;
 
 use super::instance::Plugin;
@@ -50,6 +53,44 @@ pub(super) struct OwnerGuard<'a>(pub(super) &'a super::instance::Plugin);
 impl Drop for OwnerGuard<'_> {
     fn drop(&mut self) {
         *self.0.owner.lock() = None;
+    }
+}
+
+/// Clears the ambient identity around one guest call.
+///
+/// The identity (`platform.current-user`), certificate service mode and request
+/// context are per-instance host state, not per-call arguments: an entry point
+/// that binds an identity must leave nothing behind, or the next export that
+/// binds none — `describe`, `ui-asset`, a queued `doctype-event` — runs as the
+/// previous caller. Entering clears whatever a previous call left (including a
+/// call that trapped before its own cleanup) and dropping clears whatever this
+/// call bound, so a panic in the guest call cannot leak an identity either.
+///
+/// It holds a clone of the host's [`HostApi`] rather than a borrow of the store:
+/// the closure that runs the guest needs `&mut Store`, and the reset on drop
+/// still runs if that closure unwinds.
+pub(super) struct HostScope {
+    api: Arc<dyn HostApi>,
+}
+
+impl HostScope {
+    /// Clear the instance's ambient scope and arm the reset-on-drop.
+    pub(super) fn enter(store: &wasmtime::Store<RealHostState>) -> Self {
+        let api = store.data().api().clone();
+        Self::clear(&api);
+        Self { api }
+    }
+
+    fn clear(api: &Arc<dyn HostApi>) {
+        api.set_current_user(None);
+        api.set_certificate_service(false);
+        api.set_request_context(None);
+    }
+}
+
+impl Drop for HostScope {
+    fn drop(&mut self) {
+        Self::clear(&self.api);
     }
 }
 
@@ -121,6 +162,9 @@ impl Plugin {
         let was = IN_GUEST_CALL.with(|flag| flag.replace(true));
         let _call_guard = GuestCallGuard(was);
         store.set_epoch_deadline(PER_CALL_EPOCH_BUDGET);
+        // Every guest call starts from a clean ambient scope and leaves one
+        // behind, even when the guest traps mid-call.
+        let _scope = HostScope::enter(&store);
         f(&mut store, &self.instance)
     }
 

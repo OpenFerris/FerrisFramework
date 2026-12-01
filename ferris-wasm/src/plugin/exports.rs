@@ -247,12 +247,8 @@ impl Plugin {
                 .api()
                 .set_request_context(Some(RequestContext::from_headers(&req.headers)));
             let result = instance.call_handle_request(&mut *store, route_id, req);
-            // No stale identity, service mode or request id: a later host call
-            // on the same instance starts from anonymous unless its own entry
-            // point binds one.
-            store.data().api().set_current_user(None);
-            store.data().api().set_certificate_service(false);
-            store.data().api().set_request_context(None);
+            // `invoke_on` resets the ambient scope when the call ends, so no
+            // stale identity, service mode or request id survives.
             match result {
                 Ok(Ok(resp)) => Ok(resp),
                 Ok(Err(error)) => Err(plugin_error(&self.name, "handle-request", &error)),
@@ -298,7 +294,6 @@ impl Plugin {
         user: Option<User>,
     ) -> FResult<()> {
         self.invoke(|store, instance| {
-            store.data().api().set_request_context(None);
             store.data().api().set_current_user(user);
             match instance.call_doctype_event(store, event, doctype, name, data) {
                 Ok(Ok(())) => Ok(()),
@@ -342,7 +337,9 @@ impl Plugin {
         let was = IN_GUEST_CALL.with(|flag| flag.replace(true));
         let _call_guard = GuestCallGuard(was);
         guard.set_epoch_deadline(PER_CALL_EPOCH_BUDGET);
-        guard.data().api().set_request_context(None);
+        // Same clean ambient scope as `invoke_on`: this path takes the instance
+        // lock directly, so it must reset the identity itself.
+        let _scope = super::call::HostScope::enter(&guard);
         guard.data().api().set_current_user(user);
         let store: &mut wasmtime::Store<RealHostState> = &mut guard;
         match self
@@ -374,14 +371,9 @@ impl Plugin {
     pub fn on_job(&self, job_type: &str, payload: &str, user: Option<User>) -> FResult<String> {
         self.invoke(|store, instance| {
             // A job is not an HTTP request: `platform.context.request-id` is
-            // `none`, never a stale id from a previous request on this instance.
-            store.data().api().set_request_context(None);
+            // `none` (`invoke_on` cleared the previous call's context).
             store.data().api().set_current_user(user);
-            let result = instance.call_handle_job(&mut *store, job_type, payload);
-            // No stale identity: a later host call starts from anonymous unless
-            // its own entry point binds a user.
-            store.data().api().set_current_user(None);
-            match result {
+            match instance.call_handle_job(store, job_type, payload) {
                 Ok(Ok(output)) => Ok(output),
                 Ok(Err(error)) => Err(plugin_error(&self.name, "handle-job", &error)),
                 Err(e) => Err(WasmError::Trap {
@@ -435,8 +427,9 @@ impl Plugin {
                     )
                 })
             });
-            store.data().api().set_request_context(None);
             store.data().api().set_current_user(user);
+            // The request context, certificate mode and any previous identity
+            // were cleared by `invoke_on` before this closure ran.
             store
                 .data()
                 .api()
@@ -444,10 +437,7 @@ impl Plugin {
             // Count the frame before the guest sees it, so `streams::info`
             // reports `bytes-received` including the current chunk.
             store.data().api().stream_received(stream_id, chunk.len());
-            let result = instance.call_handle_stream(&mut *store, stream_id, chunk);
-            store.data().api().set_current_user(None);
-            store.data().api().set_certificate_service(false);
-            match result {
+            match instance.call_handle_stream(&mut *store, stream_id, chunk) {
                 Ok(Ok(reply)) => Ok(reply),
                 Ok(Err(error)) => Err(plugin_error(&self.name, "handle-stream", &error)),
                 Err(e) => Err(WasmError::Trap {
@@ -521,7 +511,6 @@ impl Plugin {
                     )
                 })
             });
-            store.data().api().set_request_context(None);
             store.data().api().set_current_user(user);
             store
                 .data()
@@ -530,10 +519,7 @@ impl Plugin {
             // Count the datagram before the guest sees it, so
             // `streams::info` reports `bytes-received` including this one.
             store.data().api().stream_received(stream_id, data.len());
-            let result = instance.call_handle_datagram(&mut *store, stream_id, data, peer);
-            store.data().api().set_current_user(None);
-            store.data().api().set_certificate_service(false);
-            match result {
+            match instance.call_handle_datagram(&mut *store, stream_id, data, peer) {
                 Ok(Ok(reply)) => Ok(reply),
                 Ok(Err(error)) => Err(plugin_error(&self.name, "handle-datagram", &error)),
                 Err(e) => Err(WasmError::Trap {
@@ -593,16 +579,12 @@ impl Plugin {
                     )
                 })
             });
-            store.data().api().set_request_context(None);
             store.data().api().set_current_user(user);
             store
                 .data()
                 .api()
                 .set_certificate_service(certificate_service);
-            let result = instance.call_handle_stream_event(&mut *store, stream_id, &event);
-            store.data().api().set_current_user(None);
-            store.data().api().set_certificate_service(false);
-            match result {
+            match instance.call_handle_stream_event(&mut *store, stream_id, &event) {
                 Ok(Ok(())) => Ok(()),
                 Ok(Err(error)) => Err(plugin_error(&self.name, "handle-stream-event", &error)),
                 Err(e) => Err(WasmError::Trap {
@@ -622,9 +604,8 @@ impl Plugin {
     ///
     /// Returns an error when the guest's `ui-asset` export fails or traps.
     pub fn ui_asset(&self, path: &str) -> FResult<Vec<u8>> {
-        self.invoke(|store, instance| {
-            store.data().api().set_request_context(None);
-            match instance.call_ui_asset(store, path) {
+        self.invoke(
+            |store, instance| match instance.call_ui_asset(store, path) {
                 Ok(Ok(bytes)) => Ok(bytes),
                 Ok(Err(error)) => Err(plugin_error(&self.name, "ui-asset", &error)),
                 Err(e) => Err(WasmError::Trap {
@@ -632,8 +613,8 @@ impl Plugin {
                     call: "ui-asset",
                     source: e,
                 }),
-            }
-        })
+            },
+        )
     }
 
     /// SSR markup for a widget: ask the plugin's `ui-widget` export to render
@@ -663,11 +644,8 @@ impl Plugin {
         user: Option<User>,
     ) -> FResult<String> {
         self.invoke(|store, instance| {
-            store.data().api().set_request_context(None);
             store.data().api().set_current_user(user);
-            let result = instance.call_ui_widget(&mut *store, widget, params);
-            store.data().api().set_current_user(None);
-            match result {
+            match instance.call_ui_widget(&mut *store, widget, params) {
                 Ok(Ok(html)) => Ok(html),
                 Ok(Err(error)) => Err(plugin_error(&self.name, "ui-widget", &error)),
                 Err(e) => Err(WasmError::Trap {
