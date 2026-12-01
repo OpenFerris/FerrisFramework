@@ -1,4 +1,4 @@
-//! WASM plugin plumbing: the blocking-call guard rails and the RPC method
+//! WASM plugin plumbing: the concurrency guard rail and the RPC method
 //! handlers registered from each app's descriptor.
 
 use std::sync::{Arc, LazyLock};
@@ -12,18 +12,18 @@ use crate::client_identity::current_client_identity;
 use crate::request_context::current_request_headers;
 
 /// Hard cap on the request body we hand to a WASM plugin. Kept below the
-/// global `body_limit_mb` on purpose: plugin handlers run inside
-/// `block_in_place`, which parks a tokio worker thread for the duration of
-/// the WASM call — we don't want a giant request pinning a worker.
+/// global `body_limit_mb` on purpose: a plugin handler holds its app's store
+/// lock for the duration of the call, and we don't want a giant request
+/// stretching that window.
 pub(super) const PLUGIN_BODY_LIMIT_BYTES: usize = 1024 * 1024;
 
-/// Ceiling on concurrent blocking guest calls (SRV6).
+/// Ceiling on concurrent guest calls (SRV6).
 ///
-/// Every call parks a tokio worker for its whole duration, and `block_in_place`
-/// is not cancellable: when `TimeoutLayer` returns a 504 the guest keeps running
-/// and the thread stays parked until the WASM epoch budget traps it. Sizing the
-/// ceiling to the worker count keeps a slow or hostile guest degrading to
-/// itself instead of starving the API's worker pool.
+/// A guest call is a future now, so a slow or hostile app never parks a
+/// worker; what it does hold is its own instance, one per app. This ceiling
+/// keeps a burst of requests from queueing unboundedly in front of those
+/// per-app locks (and bounds the memory each in-flight request body pins), so
+/// one slow app degrades to itself instead of to the API's whole queue.
 static PLUGIN_CALLS: LazyLock<tokio::sync::Semaphore> = LazyLock::new(|| {
     let permits = std::thread::available_parallelism()
         .map(std::num::NonZeroUsize::get)
@@ -31,27 +31,15 @@ static PLUGIN_CALLS: LazyLock<tokio::sync::Semaphore> = LazyLock::new(|| {
     tokio::sync::Semaphore::new(permits)
 });
 
-/// Run a blocking plugin call from an async handler within [`PLUGIN_CALLS`].
+/// Run one plugin call from an async handler within [`PLUGIN_CALLS`].
 ///
 /// The semaphore is process-static and never closed, so `acquire` cannot fail;
 /// were it ever to, the call still runs (unbounded) rather than panicking the
-/// request path.
-pub(super) async fn run_plugin<T: Send>(operation: impl FnOnce() -> T + Send) -> T {
+/// request path. The future is only polled after the permit is granted, so the
+/// guest itself never starts ahead of the backpressure.
+pub(super) async fn run_plugin<T>(operation: impl std::future::Future<Output = T>) -> T {
     let _permit = PLUGIN_CALLS.acquire().await;
-    run_blocking(operation)
-}
-
-/// Run a blocking plugin call from a synchronous context (boot-time method
-/// registration).
-///
-/// Delegates to [`ferris_wasm::run_blocking`], the one seam that keeps a guest
-/// call off the runtime's polling thread: `block_in_place` on a multi-thread
-/// runtime, a runtime-entered helper thread on a current-thread one (where
-/// `block_in_place` panics), inline outside a runtime. Running the closure
-/// inline on a current-thread runtime — the previous fallback — panicked as
-/// soon as a guest import bridged with `Handle::current().block_on` (SRV15).
-pub(super) fn run_blocking<T: Send>(operation: impl FnOnce() -> T + Send) -> T {
-    ferris_wasm::run_blocking(operation)
+    operation.await
 }
 
 /// Register one [`MethodHandler`] per API method **every** loaded app declares
@@ -65,10 +53,10 @@ pub(super) fn run_blocking<T: Send>(operation: impl FnOnce() -> T + Send) -> T {
 /// authenticated caller. Registration happens once at boot: the handler itself
 /// re-verifies the descriptor on every call so a hot reload that drops a
 /// method answers `404` instead of dispatching to a stale export.
-pub(super) fn register_plugin_methods(api: &ApiState, plugins: &Arc<PluginStore>) {
+pub(super) async fn register_plugin_methods(api: &ApiState, plugins: &Arc<PluginStore>) {
     for plugin in plugins.plugins() {
         let name = plugin.name().to_string();
-        let Ok(methods) = run_blocking(|| plugins.methods_for(&name)) else {
+        let Ok(methods) = plugins.methods_for(&name).await else {
             // This app's `describe()` failed: skip it, keep the others.
             continue;
         };
@@ -129,14 +117,15 @@ impl MethodHandler for PluginMethodHandler {
         let route = format!("/api/method/{}", self.method);
 
         // The authenticated caller's identity is scoped thread-locally by the
-        // API router's `bind_ambient_user` layer; capture it before the
-        // blocking WASM call so the plugin's `session` import reports the real
-        // caller (the same user `session.can` and host docstore calls check).
+        // API router's `bind_ambient_user` layer; capture it before the guest
+        // call so the plugin's `session` import reports the real caller (the
+        // same user `session.can` and host docstore calls check).
         let user = ferris_document::current_user();
 
         // The verified client-certificate identity (mTLS) is scoped as a
-        // task-local by `bind_client_identity`; like the user it must be
-        // captured before `block_in_place`, where task-locals are not visible.
+        // task-local by `bind_client_identity`; like the user it is captured
+        // before the guest call, so the request keeps the identity it arrived
+        // with whatever thread the guest resumes on.
         let client_identity = current_client_identity();
 
         // The inbound request's context headers (`x-request-id`,
@@ -151,7 +140,7 @@ impl MethodHandler for PluginMethodHandler {
         // Re-verify the descriptor on every call: after a hot reload the plugin
         // may have dropped/renamed the method, and a stale registration must
         // answer `not-found` instead of dispatching blindly.
-        let declared = run_plugin(|| self.plugins.methods_for(&self.plugin))
+        let declared = run_plugin(self.plugins.methods_for(&self.plugin))
             .await
             .map_err(|e| map_plugin_error(&e))?;
         if declared.iter().all(|spec| spec.name != self.method) {
@@ -181,9 +170,10 @@ impl MethodHandler for PluginMethodHandler {
         // every declared method an `unknown route`).
         let plugin = self.plugin.clone();
         let method = self.method.clone();
-        let resp = run_plugin(move || {
+        let resp = run_plugin(async {
             self.plugins
                 .handle_method(&plugin, &method, &request, user)
+                .await
                 .map_err(|e| map_plugin_error(&e))
         })
         .await?;
@@ -330,10 +320,14 @@ mod tests {
         let store = Arc::new(PluginStore::new(runtime, pool.clone()));
         store
             .swap_load_with_name(&path, "probe")
+            .await
             .expect("probe-ok instantiates");
-        store.describe_of("probe").expect("probe describes itself");
+        store
+            .describe_of("probe")
+            .await
+            .expect("probe describes itself");
         let api = ApiState::new(pool);
-        register_plugin_methods(&api, &store);
+        register_plugin_methods(&api, &store).await;
         Some(api)
     }
 

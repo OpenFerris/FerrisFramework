@@ -17,8 +17,8 @@ use super::{DEFAULT_DNS_HOST, DnsListener, MAX_DNS_TCP_CONNECTIONS, MAX_QUERY, Z
 
 impl ServerStreams {
     /// The common checks for every `dns-*` call.
-    fn admit_dns(&self, app: &str, call: &str) -> Result<()> {
-        if !self.granted(app, Capability::DnsServer) {
+    async fn admit_dns(&self, app: &str, call: &str) -> Result<()> {
+        if !self.granted(app, Capability::DnsServer).await {
             return Err(BridgeError::unsupported(format!(
                 "{call}: serving DNS needs the `dns-server` capability"
             )));
@@ -37,7 +37,7 @@ impl ServerStreams {
         app: &str,
         zone: &DnsZone,
     ) -> Result<String> {
-        self.admit_dns(app, "io::dns-serve")?;
+        self.admit_dns(app, "io::dns-serve").await?;
         self.datagrams()
             .admit("io::dns-serve", super::super::MAX_DATAGRAM_SOCKETS)?;
         let parsed = Zone::parse(zone)?;
@@ -65,17 +65,18 @@ impl ServerStreams {
                 tasks: vec![udp_task, tcp_task],
                 info,
             },
-        );
+        )
+        .await;
         Ok(id)
     }
 
-    pub(in crate::plugin_net::streams) fn dns_update(
+    pub(in crate::plugin_net::streams) async fn dns_update(
         &self,
         app: &str,
         listener_id: &str,
         zone: &DnsZone,
     ) -> Result<()> {
-        self.admit_dns(app, "io::dns-update")?;
+        self.admit_dns(app, "io::dns-update").await?;
         let Some(shared) = self.zone_of(app, listener_id)? else {
             anyhow::bail!("io::dns-update: unknown or closed DNS listener `{listener_id}`");
         };

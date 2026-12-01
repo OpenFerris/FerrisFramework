@@ -13,7 +13,6 @@ use parking_lot::Mutex;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::AbortHandle;
 
-use super::super::run_guest;
 use super::io::{ChunkSink, ChunkSource};
 use super::{CLOSE_GRACE, Limits, WRITE_QUEUE};
 
@@ -49,8 +48,8 @@ pub(super) struct TransportCore {
 
 impl TransportCore {
     /// Tell the guest one stream exists.
-    fn announce(&self, app: &str, id: &str, info: StreamInfo) {
-        if let Err(e) = self.store.register_stream(app, id, info) {
+    async fn announce(&self, app: &str, id: &str, info: StreamInfo) {
+        if let Err(e) = self.store.register_stream(app, id, info).await {
             tracing::warn!(app = %app, stream = %id, error = %e, "stream registration failed");
         }
     }
@@ -58,28 +57,18 @@ impl TransportCore {
     /// Emit one lifecycle event (fire-and-await: `opened` must be ordered before
     /// the first chunk, so this is awaited).
     async fn event(&self, app: &str, id: &str, event: StreamEvent) -> Result<()> {
-        let store = Arc::clone(&self.store);
-        let app = app.to_string();
-        let id = id.to_string();
-        run_guest(move || {
-            store
-                .handle_stream_event(&app, &id, event)
-                .map_err(|e| anyhow::anyhow!("{e}"))
-        })
-        .await
+        self.store
+            .handle_stream_event(app, id, event)
+            .await
+            .map_err(|e| anyhow::anyhow!("{e}"))
     }
 
     /// Forward one chunk and return the reply.
     async fn chunk(&self, app: &str, id: &str, bytes: Vec<u8>) -> Result<Vec<u8>> {
-        let store = Arc::clone(&self.store);
-        let app = app.to_string();
-        let id = id.to_string();
-        run_guest(move || {
-            store
-                .handle_stream(&app, &id, &bytes)
-                .map_err(|e| anyhow::anyhow!("{e}"))
-        })
-        .await
+        self.store
+            .handle_stream(app, id, &bytes)
+            .await
+            .map_err(|e| anyhow::anyhow!("{e}"))
     }
 
     /// Forget `id`, release the guest's per-stream state and report how the
@@ -92,7 +81,7 @@ impl TransportCore {
         if self.entries.lock().remove(id).is_none() {
             return;
         }
-        let _ = self.store.unregister_stream(app, id);
+        let _ = self.store.unregister_stream(app, id).await;
         let event = failure.map_or(StreamEvent::Closed, StreamEvent::Error);
         if let Err(e) = self.event(app, id, event).await {
             tracing::debug!(app = %app, stream = %id, error = %e, "terminal stream event failed");
@@ -195,7 +184,7 @@ impl TransportCore {
     // the policy it enforces and the listener it belongs to. Grouping them into
     // a struct would only move the same fields one call away.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn start_stream<C, K>(
+    pub(super) async fn start_stream<C, K>(
         self: &Arc<Self>,
         app: &str,
         id: &str,
@@ -213,7 +202,7 @@ impl TransportCore {
         // first poll all see the stream.
         let (tx, rx) = mpsc::channel::<Vec<u8>>(WRITE_QUEUE);
         let (done_tx, done_rx) = oneshot::channel::<()>();
-        self.announce(app, id, info);
+        self.announce(app, id, info).await;
         self.entries.lock().insert(
             id.to_string(),
             Entry {
@@ -275,7 +264,7 @@ impl TransportCore {
             abort.abort();
         }
         if announced {
-            let _ = self.store.unregister_stream(&app, &id);
+            let _ = self.store.unregister_stream(&app, &id).await;
             let _ = self.event(&app, &id, StreamEvent::Closed).await;
         }
     }

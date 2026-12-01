@@ -60,7 +60,7 @@ pub(super) async fn plugin_describe(
     // park this worker out of the scheduler while it runs. `describe_json_for`
     // projects the typed WIT `descriptor` record onto the stable JSON surface
     // `/plugins/{name}` has served since 1.x, resolving the app by name (SRV17).
-    let desc = run_plugin(move || plugins.describe_json_for(&name)).await;
+    let desc = run_plugin(plugins.describe_json_for(&name)).await;
     match desc {
         Ok(desc) => axum::response::Response::builder()
             .header("content-type", "application/json")
@@ -106,7 +106,7 @@ pub(super) async fn plugin_ui_asset(
             });
     }
     let asset_path = path.clone();
-    let bytes = run_plugin(move || plugins.ui_asset(&name, &asset_path)).await;
+    let bytes = run_plugin(plugins.ui_asset(&name, &asset_path)).await;
     match bytes {
         Ok(bytes) => Ok(asset_response(
             &bytes,
@@ -247,7 +247,7 @@ pub(super) async fn plugin_ui_widget(
         .unwrap_or_default();
     // Bind the ambient session so SSR that reads documents is authorized as
     // the real caller — the same identity the live widget will read as.
-    let html = run_plugin(move || plugins.ui_widget_as(&name, &widget, &params, user)).await;
+    let html = run_plugin(plugins.ui_widget_as(&name, &widget, &params, user)).await;
     match html {
         Ok(html) => axum::response::Response::builder()
             .header("content-type", "text/html; charset=utf-8")
@@ -315,7 +315,7 @@ pub(super) async fn plugin_handle_request(
     };
     let request = to_wit_request(path, req, client_identity).await?;
 
-    let outcome = run_plugin(move || plugins.handle_request_as(&name, &request, user)).await;
+    let outcome = run_plugin(plugins.handle_request_as(&name, &request, user)).await;
 
     match outcome {
         Ok(reply) => Ok(plugin_response(reply)),

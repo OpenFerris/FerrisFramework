@@ -111,7 +111,7 @@ async fn run_declared_stream(
     let info = StreamInfo::new("websocket")
         .auth_required(auth_required)
         .client_identity(identity);
-    if let Err(e) = plugins.register_stream(&app, &stream_id, info) {
+    if let Err(e) = plugins.register_stream(&app, &stream_id, info).await {
         warn!(app = %app, route = %route_id, error = %e, "stream registration failed");
     }
     if let Err(e) = deliver(
@@ -179,10 +179,9 @@ async fn run_declared_stream(
             break;
         }
 
-        // The wasm call is blocking; park this worker out of the scheduler while
-        // it runs (the same pattern the `/plugins/*` stream handler uses).
+        // The guest call is a future: it is awaited, never parked.
         let reply =
-            run_plugin(|| plugins.handle_stream_as(&app, &stream_id, &chunk, user.clone())).await;
+            run_plugin(plugins.handle_stream_as(&app, &stream_id, &chunk, user.clone())).await;
         match reply {
             Ok(reply) if !reply.is_empty() => {
                 if let Err(e) = socket.send(Message::Binary(reply.into())).await {
@@ -207,7 +206,7 @@ async fn run_declared_stream(
     if let Err(e) = deliver(&plugins, &app, &stream_id, terminal, user).await {
         warn!(app = %app, stream = %stream_id, error = %e, "terminal stream event failed");
     }
-    let _ = plugins.unregister_stream(&app, &stream_id);
+    let _ = plugins.unregister_stream(&app, &stream_id).await;
 }
 
 /// Deliver one lifecycle event as the caller the stream was opened for.
@@ -221,9 +220,10 @@ async fn deliver(
     let plugins = Arc::clone(plugins);
     let app = app.to_string();
     let id = stream_id.to_string();
-    run_plugin(move || {
+    run_plugin(async {
         plugins
             .handle_stream_event_as(&app, &id, event, user)
+            .await
             .map_err(|e| anyhow::anyhow!("{e}"))
     })
     .await

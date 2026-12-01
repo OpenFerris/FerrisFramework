@@ -7,8 +7,6 @@ use ferris_wasm::PluginStore;
 use tokio::net::UdpSocket;
 use tokio::task::AbortHandle;
 
-use crate::plugin_net::run_guest;
-
 /// Pump one UDP or raw socket: receive, call `handle-datagram`, write the reply.
 /// Pump one UDP or raw socket: receive, call `handle-datagram`, write the reply.
 pub(super) fn spawn_udp_pump(
@@ -47,18 +45,10 @@ pub(super) fn spawn_udp_pump(
                 |addr| addr.to_string(),
             );
             let data = buffer[..size].to_vec();
-            let call = {
-                let store = Arc::clone(&store);
-                let app = app.clone();
-                let id = id.clone();
-                let peer_for_call = peer.clone();
-                run_guest(move || {
-                    store
-                        .handle_datagram(&app, &id, &data, &peer_for_call)
-                        .map_err(|e| anyhow::anyhow!("{e}"))
-                })
+            let call = store
+                .handle_datagram(&app, &id, &data, &peer)
                 .await
-            };
+                .map_err(|e| anyhow::anyhow!("{e}"));
             let reply = match call {
                 Ok(reply) => reply,
                 Err(error) => {

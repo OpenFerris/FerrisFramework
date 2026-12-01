@@ -153,10 +153,12 @@ impl PluginStore {
                 .await
                 .map_err(anyhow::Error::from)?;
             let declared = plugin.take_declared_doctypes();
-            wired.extend(
-                self.register_doctypes_of(plugin.name(), &described, &declared, &plugin)
-                    .await?,
-            );
+            wired.extend(self.register_doctypes_of(
+                plugin.name(),
+                &described,
+                &declared,
+                &plugin,
+            )?);
         }
         Ok(wired)
     }
@@ -185,7 +187,7 @@ impl PluginStore {
     /// registration fails.
     #[allow(clippy::significant_drop_tightening)] // `synced` is the dedup guard for the whole loop: each iteration reads and writes it.
     #[allow(clippy::too_many_lines)] // one pass: metadata validation, themes, workspaces, UI, then the per-DocType registration
-    pub async fn register_doctypes_of(
+    pub fn register_doctypes_of(
         &self,
         module: &str,
         described: &Descriptor,
@@ -345,10 +347,7 @@ impl PluginStore {
     pub(super) async fn wire_events_of(self: &Arc<Self>, plugin: &Arc<Plugin>) -> Result<()> {
         let described = plugin.descriptor().await?;
         let declared = plugin.take_declared_doctypes();
-        for doctype in self
-            .register_doctypes_of(plugin.name(), &described, &declared, plugin)
-            .await?
-        {
+        for doctype in self.register_doctypes_of(plugin.name(), &described, &declared, plugin)? {
             for (point, event) in EVENT_POINTS {
                 register_event_hook(self.clone(), &doctype, point, event);
             }

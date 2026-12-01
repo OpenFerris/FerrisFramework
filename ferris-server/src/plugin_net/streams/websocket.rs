@@ -45,7 +45,8 @@ impl ServerStreams {
         let id = format!("stream-{}", uuid::Uuid::new_v4());
         let (source, sink) = websocket_stream(socket);
         self.core
-            .start_stream(app, &id, info, source, sink, limits, None);
+            .start_stream(app, &id, info, source, sink, limits, None)
+            .await;
         Ok(id)
     }
 
@@ -89,7 +90,7 @@ impl ServerStreams {
         // A declared `tls-client` is material the app presents or a trust policy
         // it narrows, so it needs the grant; a bare `wss://` keeps the host's
         // default trust store, exactly like `https://` over `io::request`.
-        if spec.tls.is_some() && !self.granted(app, Capability::TlsClient) {
+        if spec.tls.is_some() && !self.granted(app, Capability::TlsClient).await {
             return Err(BridgeError::unsupported(
                 "io::connect-stream: a `wss` stream with a `tls-client` policy needs the \
                  `tls-client` capability",

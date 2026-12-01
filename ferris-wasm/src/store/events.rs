@@ -247,7 +247,7 @@ impl PluginStore {
         let store = self.clone();
         std::thread::Builder::new()
             .name("ferris-plugin-events".into())
-            .spawn(move || drain_loop(store, rx))
+            .spawn(move || drain_loop(&store, &rx))
             .ok();
     }
 
@@ -343,13 +343,13 @@ const MAX_TRAP_RETRIES: u8 = 2;
 /// Self-triggered events fired from inside a dispatch are re-queued by the
 /// re-entrancy guard instead of deadlocking the single instance.
 ///
-fn drain_loop(store: Arc<PluginStore>, rx: mpsc::Receiver<()>) {
+fn drain_loop(store: &Arc<PluginStore>, rx: &mpsc::Receiver<()>) {
     loop {
         if rx.recv().is_err() {
             return;
         }
         while let Some(event) = { store.pending.lock().pop_front() } {
-            let store = store.clone();
+            let store = Arc::clone(store);
             // Outside any runtime this runs the future on the drainer thread;
             // inside one it moves to the setup runtime. Either way one queued
             // event is one guest call, and the next is not started until it

@@ -520,7 +520,8 @@ impl Server {
             &modules,
             #[cfg(feature = "email")]
             email_hub.clone(),
-        );
+        )
+        .await;
 
         // The sockets an app declared. Registered before the listener
         // accepts, so an `io::connect-stream` from a request never finds the

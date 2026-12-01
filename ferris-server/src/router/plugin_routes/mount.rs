@@ -156,7 +156,7 @@ pub fn collect(plugins: &PluginStore) -> Vec<(String, NetworkSpec)> {
     let mut declarations = Vec::new();
     for plugin in plugins.plugins() {
         let name = plugin.name().to_string();
-        match crate::router::plugins::run_blocking(|| plugins.network_for(&name)) {
+        match plugins.network_for(&name) {
             Ok(network) => declarations.push((name, network)),
             Err(e) => warn!(app = %name, error = %e, "app has no network declaration"),
         }
@@ -251,7 +251,7 @@ async fn declared_route_handler(
     let app = context.app.clone();
     let route_id = context.route_id.clone();
     let outcome =
-        run_plugin(move || plugins.handle_request_for_route(&app, &route_id, &request, user)).await;
+        run_plugin(plugins.handle_request_for_route(&app, &route_id, &request, user)).await;
 
     match outcome {
         Ok(reply) => Ok(plugin_response(reply)),

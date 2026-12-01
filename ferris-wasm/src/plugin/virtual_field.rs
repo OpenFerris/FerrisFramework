@@ -69,7 +69,7 @@ impl Plugin {
     ) -> FResult<String> {
         // Checked before the request path, which would wait on the instance
         // lock the current task already holds.
-        if self.in_guest_call() {
+        if crate::plugin::in_guest_call() {
             return Err(WasmError::VirtualFieldReentry {
                 doctype: doctype.to_string(),
                 field: field.to_string(),

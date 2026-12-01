@@ -210,7 +210,10 @@ fn load_script_catalog(catalog: &Arc<super::scripts::ScriptCatalog>) {
 
 /// Fuse REST API, realtime socket.io, the public CMS and the Solid Desk SPA
 /// into a single router.
-pub fn build_router(
+///
+/// `async` because registering an app's declared API methods reads its
+/// descriptor, which is a guest call.
+pub async fn build_router(
     settings: &ServerSettings,
     pool: Db,
     auth_state: AuthState,
@@ -778,7 +781,7 @@ pub fn build_router(
         // the app like any other whitelisted method. Handlers re-check the
         // descriptor on every call, so a hot reload that drops a method answers
         // 404 instead of forwarding to a stale export.
-        register_plugin_methods(&app_state.api, plugins);
+        register_plugin_methods(&app_state.api, plugins).await;
         // `data::call-method` (the guest's `super`) resolves against this
         // registry; installing it next to the registration keeps both views of
         // the chain pointing at the same object.

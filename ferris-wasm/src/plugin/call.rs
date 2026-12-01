@@ -106,12 +106,6 @@ impl Drop for HostScope {
 pub(super) const PER_CALL_EPOCH_BUDGET: u64 = 1_000;
 
 impl Plugin {
-    /// Whether the current task is already executing a guest export of this
-    /// instance. [`Self::invoke`] would wait on its own lock forever.
-    pub(super) fn in_guest_call(&self) -> bool {
-        in_guest_call()
-    }
-
     /// Run `f` against the plugin's store, with the epoch deadline armed so a
     /// runaway plugin is trapped instead of blocking the host.
     pub(super) async fn invoke<T>(
@@ -216,6 +210,6 @@ mod tests {
 
         // A sibling task does not inherit the scope of the task that spawned it.
         let seen = tokio::spawn(async { super::in_guest_call() }).await;
-        assert_eq!(seen.expect("join"), false);
+        assert!(!seen.expect("join"));
     }
 }
