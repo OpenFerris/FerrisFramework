@@ -5,8 +5,8 @@ use crate::host_impl::RealHostState;
 use crate::runtime::SharedRuntime;
 use crate::{FerrisApp, FerrisAppPre, StreamInfo};
 use ferris_auth::User;
-use parking_lot::Mutex;
 use std::sync::Arc;
+use tokio::sync::Mutex;
 use wasmtime::component::{self, Component};
 
 /// Epoch ticks budgeted for one component **instantiation** (≈10 s at the
@@ -33,15 +33,23 @@ pub struct Description {
     pub(crate) methods: Arc<[crate::descriptor::MethodSpec]>,
     /// The `DocType` JSON staged by `schema.declare-doctype` during that same
     /// `describe` call. Drained once by the wiring pass; a second take is empty.
-    pub(crate) declared: Mutex<Vec<String>>,
+    ///
+    /// A short, synchronous lock: the vector is read and emptied, never awaited.
+    pub(crate) declared: parking_lot::Mutex<Vec<String>>,
 }
 
 /// A loaded app plugin, pinned to the shared runtime's engine.
 ///
 /// The plugin owns exactly one live instance (its `wasmtime::Store`). Calls go
-/// through a single lock, so concurrent requests to the *same* plugin are
-/// serialized while requests to *different* plugins run in parallel on the
-/// shared engine — no per-plugin runtime, no process hops, minimal latency.
+/// through a single [`tokio::sync::Mutex`], so concurrent requests to the *same*
+/// plugin are serialized while requests to *different* plugins run in parallel
+/// on the shared engine — no per-plugin runtime, no process hops, minimal
+/// latency.
+///
+/// The lock is `tokio`'s, not `parking_lot`'s: a guest call is an `.await`ed
+/// future now, and its guard has to survive suspension. A re-entrant call (a
+/// host import that reads a Virtual `DocType` of the same app) is refused by the
+/// task-scoped flag in [`super::call`], never by trying to take this lock twice.
 pub struct Plugin {
     pub(super) name: String,
     pub(super) instance: FerrisApp,
@@ -50,14 +58,6 @@ pub struct Plugin {
     /// mount routes without calling back into the guest. `None` until
     /// `describe()` has run.
     pub(super) network: parking_lot::RwLock<Option<crate::descriptor::NetworkSpec>>,
-    /// The thread currently executing a guest export on this instance, if any.
-    ///
-    /// A host-side provider (`virtual-call`) is called from inside an engine
-    /// operation that a guest may itself have started through a `data` import.
-    /// Re-entering the same instance on the same thread would deadlock on
-    /// [`Plugin::store`]; this marker turns that into a typed error while
-    /// leaving calls from *other* threads to serialize normally.
-    pub(super) owner: parking_lot::Mutex<Option<std::thread::ThreadId>>,
     /// The last successful `describe()`, cached so an API call, a
     /// `/plugins/{name}` read or a second boot consumer does not re-enter the
     /// guest. Replaced whole on every successful describe; `None` until then.
@@ -153,7 +153,7 @@ impl Plugin {
     ///
     /// Returns an error when the component does not parse, compile, or
     /// instantiate against the framework world.
-    pub fn from_bytes(
+    pub async fn from_bytes(
         runtime: &SharedRuntime,
         state: RealHostState,
         name: String,
@@ -174,7 +174,7 @@ impl Plugin {
                 name: name.clone(),
                 source: e,
             })?;
-        Self::from_instance_pre(store, name, &instance_pre)
+        Self::from_instance_pre(store, name, &instance_pre).await
     }
 
     /// Instantiate a plugin from a component whose imports the linker already
@@ -190,7 +190,7 @@ impl Plugin {
     ///
     /// The prepared component does not export the `ferris-app` world, or
     /// instantiation (including the guest's `_start`) traps.
-    pub(crate) fn from_instance_pre(
+    pub(crate) async fn from_instance_pre(
         mut store: wasmtime::Store<RealHostState>,
         name: String,
         instance_pre: &component::InstancePre<RealHostState>,
@@ -200,22 +200,21 @@ impl Plugin {
             source: e,
         })?;
         // The world has async imports (host-side only), so a store can only be
-        // instantiated through `instantiate_async`. This constructor is
-        // synchronous by contract (the CLI and the watcher call it), so the one
-        // permitted sync -> async bridge drives the instantiation future.
-        let instance = crate::setup::block_on(pre.instantiate_async(&mut store)).map_err(|e| {
-            WasmError::Instantiate {
-                name: name.clone(),
-                source: e,
-            }
-        })?;
+        // instantiated through `instantiate_async`; the caller is async all the
+        // way up now, so this is a plain `.await` with no bridge.
+        let instance =
+            pre.instantiate_async(&mut store)
+                .await
+                .map_err(|e| WasmError::Instantiate {
+                    name: name.clone(),
+                    source: e,
+                })?;
 
         Ok(Self {
             name,
             instance,
             store: Mutex::new(store),
             network: parking_lot::RwLock::new(None),
-            owner: parking_lot::Mutex::new(None),
             described: parking_lot::RwLock::new(None),
         })
     }
@@ -226,14 +225,14 @@ impl Plugin {
     ///
     /// Returns an error when the file cannot be read or the component fails to
     /// compile/instantiate.
-    pub fn from_file(
+    pub async fn from_file(
         runtime: &SharedRuntime,
         state: RealHostState,
         name: String,
         path: impl AsRef<std::path::Path>,
     ) -> FResult<Self> {
         let bytes = std::fs::read(path)?;
-        Self::from_bytes(runtime, state, name, &bytes)
+        Self::from_bytes(runtime, state, name, &bytes).await
     }
 
     pub fn name(&self) -> &str {
@@ -255,30 +254,35 @@ impl Plugin {
     /// Attach the ambient user of the operation to the host backing this
     /// plugin, so `session` imports and host docstore calls are authorized as
     /// the real caller. `None` resets to anonymous (fail-closed).
-    pub fn set_current_user(&self, user: Option<User>) {
-        self.store.lock().data().api().set_current_user(user);
+    pub async fn set_current_user(&self, user: Option<User>) {
+        self.store.lock().await.data().api().set_current_user(user);
     }
 
     /// The effective capability grant of this app, as `platform.grants`
     /// reports it.
-    #[must_use]
-    pub fn grants(&self) -> crate::host::GrantSet {
-        self.store.lock().data().grant_set().clone()
+    pub async fn grants(&self) -> crate::host::GrantSet {
+        self.store.lock().await.data().grant_set().clone()
     }
 
     /// Announce a live stream to the plugin's host so the `streams::info`
     /// import can answer for its `stream-id` (transport + peer).
-    pub fn register_stream(&self, stream_id: &str, info: StreamInfo) {
+    pub async fn register_stream(&self, stream_id: &str, info: StreamInfo) {
         self.store
             .lock()
+            .await
             .data()
             .api()
             .register_stream(stream_id, info);
     }
 
     /// Forget a closed stream: `streams::info` for its id now raises.
-    pub fn unregister_stream(&self, stream_id: &str) {
-        self.store.lock().data().api().unregister_stream(stream_id);
+    pub async fn unregister_stream(&self, stream_id: &str) {
+        self.store
+            .lock()
+            .await
+            .data()
+            .api()
+            .unregister_stream(stream_id);
     }
 
     /// Carry the live per-instance state of a trapped instance into this one.
@@ -298,8 +302,8 @@ impl Plugin {
     /// Remaining gap: only host-side state travels. State the guest kept in its
     /// own linear memory is inherently lost with the trap — recovery replaces
     /// the component instance, it does not preserve it.
-    pub(crate) fn adopt_host_state_from(&self, previous: &Self) {
-        let Some(old) = previous.store.try_lock() else {
+    pub(crate) async fn adopt_host_state_from(&self, previous: &Self) {
+        let Ok(old) = previous.store.try_lock() else {
             tracing::warn!(
                 plugin = %self.name,
                 "previous instance is still locked; live stream state is not carried across recovery"
@@ -307,7 +311,7 @@ impl Plugin {
             return;
         };
         let streams = old.data().api().take_stream_state();
-        let mut store = self.store.lock();
+        let mut store = self.store.lock().await;
         store.data_mut().inherit_enforcement_from(old.data());
         store.data().api().restore_stream_state(streams);
     }

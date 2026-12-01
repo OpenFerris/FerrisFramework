@@ -82,11 +82,12 @@ fn body(resp: ferris_wasm::Response) -> String {
     String::from_utf8(resp.body).expect("fixture response body is UTF-8")
 }
 
-/// Drive one guest route. The probe's `/contract`/`/stream` routes bridge to
-/// the host services with `Handle::current().block_on`, so the call has to run
-/// outside the polling context of the multi-thread test runtime.
-fn call(store: &PluginStore, path: &str) -> ferris_wasm::Response {
-    tokio::task::block_in_place(|| store.handle_request("probe", &get(path)))
+/// Drive one guest route. The probe's `/contract`/`/stream` routes bridge back
+/// to the host as real futures, so the call is simply awaited.
+async fn call(store: &PluginStore, path: &str) -> ferris_wasm::Response {
+    store
+        .handle_request("probe", &get(path))
+        .await
         .unwrap_or_else(|e| panic!("{path} must answer: {e}"))
 }
 
@@ -102,6 +103,7 @@ async fn a_trapped_instance_is_replaced_and_the_next_request_succeeds() {
     let store = store().await;
     store
         .swap_load_with_name(&path, "probe")
+        .await
         .expect("probe-trap must instantiate");
     let before = store.loaded().expect("plugin loaded before the trap");
 
@@ -110,13 +112,14 @@ async fn a_trapped_instance_is_replaced_and_the_next_request_succeeds() {
         body(
             store
                 .handle_request("probe", &get("/ping"))
+                .await
                 .expect("ping before the trap"),
         ),
         "pong"
     );
 
     // The guest traps deterministically on `/trap`.
-    let trapped = store.handle_request("probe", &get("/trap"));
+    let trapped = store.handle_request("probe", &get("/trap")).await;
     let err = trapped.expect_err("/trap must raise a wasm trap");
     assert!(
         format!("{err}").contains("trap"),
@@ -135,6 +138,7 @@ async fn a_trapped_instance_is_replaced_and_the_next_request_succeeds() {
         body(
             store
                 .handle_request("probe", &get("/ping"))
+                .await
                 .expect("ping after the trap"),
         ),
         "pong"
@@ -153,6 +157,7 @@ async fn recovery_is_repeatable_after_repeated_traps() {
     let store = store().await;
     store
         .swap_load_with_name(&path, "probe")
+        .await
         .expect("probe-trap must instantiate");
 
     // Two trap→recover rounds: the store keeps recovering rather than
@@ -161,7 +166,7 @@ async fn recovery_is_repeatable_after_repeated_traps() {
     let mut previous = store.loaded().expect("first plugin");
     for _ in 0..2 {
         assert!(
-            store.handle_request("probe", &get("/trap")).is_err(),
+            store.handle_request("probe", &get("/trap")).await.is_err(),
             "/trap must keep trapping"
         );
         let current = store.loaded().expect("recovered plugin");
@@ -173,6 +178,7 @@ async fn recovery_is_repeatable_after_repeated_traps() {
             body(
                 store
                     .handle_request("probe", &get("/ping"))
+                    .await
                     .expect("ping after recovery"),
             ),
             "pong"
@@ -217,6 +223,7 @@ async fn recovery_restores_the_described_contract_and_live_stream_state() {
     let store = Arc::new(store().await.with_worlds(worlds.clone()));
     store
         .swap_load_and_wire(&bytes, "probe")
+        .await
         .expect("probe-trap must load and wire");
     let before = store.loaded().expect("plugin loaded before the trap");
 
@@ -225,23 +232,24 @@ async fn recovery_restores_the_described_contract_and_live_stream_state() {
     // with the recovery.
     store
         .register_stream("probe", "probe-stream", StreamInfo::new("websocket"))
+        .await
         .expect("register the live stream");
-    assert_eq!(body(call(&store, "/set-buffer")), "ok");
+    assert_eq!(body(call(&store, "/set-buffer").await), "ok");
 
-    let contract_before = body(call(&store, "/contract"));
+    let contract_before = body(call(&store, "/contract").await);
     assert_eq!(
         contract_before,
         "streams=true;declared-denied=false;undeclared-denied=true;secret-denied=true",
         "the healthy instance enforces its declaration"
     );
     assert_eq!(
-        body(call(&store, "/stream")),
+        body(call(&store, "/stream").await),
         "websocket|partial-frame",
         "the guest sees the registered stream and its buffer"
     );
 
     // A real trap poisons the instance; the store recovers.
-    let trapped = store.handle_request("probe", &get("/trap"));
+    let trapped = store.handle_request("probe", &get("/trap")).await;
     let err = trapped.expect_err("/trap must raise a wasm trap");
     assert!(format!("{err}").contains("trap"), "expected a trap: {err}");
 
@@ -254,7 +262,7 @@ async fn recovery_restores_the_described_contract_and_live_stream_state() {
     // Grants and network surface are back (a primordial-only instance had
     // neither).
     assert!(
-        after.grants().contains(Capability::Streams),
+        after.grants().await.contains(Capability::Streams),
         "the specific `streams` grant must survive recovery"
     );
     assert!(
@@ -266,14 +274,14 @@ async fn recovery_restores_the_described_contract_and_live_stream_state() {
     // a fail-open recovery would let the guest publish anywhere and read or
     // write the operator-owned key.
     assert_eq!(
-        body(call(&store, "/contract")),
+        body(call(&store, "/contract").await),
         contract_before,
         "the recovered instance must enforce the same declaration"
     );
 
     // The live stream registry and the carry-over buffer moved with it.
     assert_eq!(
-        body(call(&store, "/stream")),
+        body(call(&store, "/stream").await),
         "websocket|partial-frame",
         "stream metadata and buffer must survive recovery"
     );
@@ -321,12 +329,14 @@ async fn recovery_refuses_to_publish_an_instance_that_cannot_describe_itself() {
     // A load path that does not describe: the component serves until it traps.
     store
         .swap_load_with_name(&path, "probe")
+        .await
         .expect("probe-describe-trap must instantiate");
     let before = store.loaded().expect("plugin loaded before the trap");
-    assert_eq!(body(call_with(&store, "/ping")), "pong");
+    assert_eq!(body(call_with(&store, "/ping").await), "pong");
 
     let err = store
         .handle_request("probe", &get("/trap"))
+        .await
         .expect_err("/trap must raise a wasm trap");
     assert!(format!("{err}").contains("trap"), "expected a trap: {err}");
 
@@ -336,15 +346,16 @@ async fn recovery_refuses_to_publish_an_instance_that_cannot_describe_itself() {
         "a candidate that cannot describe itself must not replace the trapped instance"
     );
     assert!(
-        store.handle_request("probe", &get("/ping")).is_err(),
+        store.handle_request("probe", &get("/ping")).await.is_err(),
         "the store must surface the trap instead of serving a half-enforced instance"
     );
 }
 
 /// [`call`] for a store that is not wrapped in an `Arc` (the recovery-refusal
 /// test never wires anything).
-fn call_with(store: &PluginStore, path: &str) -> ferris_wasm::Response {
+async fn call_with(store: &PluginStore, path: &str) -> ferris_wasm::Response {
     store
         .handle_request("probe", &get(path))
+        .await
         .unwrap_or_else(|e| panic!("{path} must answer: {e}"))
 }

@@ -59,12 +59,12 @@ fn probe_ok() -> PathBuf {
 }
 
 /// The guest's `platform.current-user` id, read through `ui_asset`.
-fn current_user(store: &PluginStore) -> String {
-    // `platform.current_user` bridges to the host runtime through
-    // `Handle::current().block_on`, so the guest call must run outside the
-    // polling context. The asset export binds no identity, which is the path
-    // under test.
-    let bytes = tokio::task::block_in_place(|| store.ui_asset("probe", "current-user"))
+async fn current_user(store: &PluginStore) -> String {
+    // The asset export binds no identity, which is the path under test; the
+    // guest call is a plain future now, so it is simply awaited.
+    let bytes = store
+        .ui_asset("probe", "current-user")
+        .await
         .expect("the probe answers current-user");
     String::from_utf8(bytes).expect("the user id is UTF-8")
 }
@@ -85,11 +85,12 @@ async fn a_doctype_event_does_not_leak_its_identity_into_ui_asset() {
     let store = store().await;
     store
         .swap_load_with_name(&path, "probe")
+        .await
         .expect("probe-ok must instantiate");
 
     // Anonymous baseline (`User::guest()` is the honest anonymous answer).
     assert_eq!(
-        current_user(&store),
+        current_user(&store).await,
         "guest",
         "a fresh instance is anonymous"
     );
@@ -99,14 +100,13 @@ async fn a_doctype_event_does_not_leak_its_identity_into_ui_asset() {
     alice.username = Some("alice@example".to_string());
     alice.email = "alice@example".to_string();
 
-    tokio::task::block_in_place(|| {
-        store
-            .on_doctype_event("created", "Probe", "P-1", "{}", Some(alice))
-            .expect("the probe accepts the event")
-    });
+    store
+        .on_doctype_event("created", "Probe", "P-1", "{}", Some(alice))
+        .await
+        .expect("the probe accepts the event");
 
     assert_eq!(
-        current_user(&store),
+        current_user(&store).await,
         "guest",
         "the doctype-event identity must not leak into ui_asset"
     );
@@ -126,6 +126,7 @@ async fn a_user_bound_request_does_not_leak_its_identity_either() {
     let store = store().await;
     store
         .swap_load_with_name(&path, "probe")
+        .await
         .expect("probe-ok must instantiate");
 
     let mut alice = User::guest();
@@ -133,25 +134,24 @@ async fn a_user_bound_request_does_not_leak_its_identity_either() {
     alice.username = Some("alice@example".to_string());
     alice.email = "alice@example".to_string();
 
-    tokio::task::block_in_place(|| {
-        store
-            .handle_request_as(
-                "probe",
-                &ferris_wasm::Request {
-                    method: "GET".to_string(),
-                    path: "/echo".to_string(),
-                    query: String::new(),
-                    headers: vec![],
-                    body: vec![],
-                    client_identity: None,
-                },
-                Some(alice),
-            )
-            .expect("the request answers")
-    });
+    store
+        .handle_request_as(
+            "probe",
+            &ferris_wasm::Request {
+                method: "GET".to_string(),
+                path: "/echo".to_string(),
+                query: String::new(),
+                headers: vec![],
+                body: vec![],
+                client_identity: None,
+            },
+            Some(alice),
+        )
+        .await
+        .expect("the request answers");
 
     assert_eq!(
-        current_user(&store),
+        current_user(&store).await,
         "guest",
         "the request identity must not leak into the next export"
     );

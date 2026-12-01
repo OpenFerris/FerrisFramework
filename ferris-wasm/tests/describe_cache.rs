@@ -58,7 +58,7 @@ fn fixture() -> PathBuf {
 }
 
 /// The guest's own `describe()` counter, read through `handle-request`.
-fn describe_count(store: &PluginStore) -> u32 {
+async fn describe_count(store: &PluginStore) -> u32 {
     let response = store
         .handle_request(
             "probe",
@@ -71,6 +71,7 @@ fn describe_count(store: &PluginStore) -> u32 {
                 client_identity: None,
             },
         )
+        .await
         .expect("/describe-count answers");
     String::from_utf8(response.body)
         .expect("the counter is UTF-8")
@@ -90,27 +91,31 @@ async fn several_describe_reads_enter_the_guest_once_and_drain_one_declaration()
     let store = store().await;
     store
         .swap_load_with_name(&path, "probe")
+        .await
         .expect("probe-describe must instantiate");
 
     // The shapes every boot/API consumer uses.
     for _ in 0..3 {
-        let methods = store.methods_for("probe").expect("methods_for");
+        let methods = store.methods_for("probe").await.expect("methods_for");
         assert_eq!(methods.len(), 1, "the one declared method is projected");
     }
     for _ in 0..2 {
-        let json = store.describe_json_for("probe").expect("describe_json_for");
+        let json = store
+            .describe_json_for("probe")
+            .await
+            .expect("describe_json_for");
         assert!(
             json.contains("probe.count"),
             "the projection is cached: {json}"
         );
     }
     assert!(
-        store.describe_of("probe").is_ok(),
+        store.describe_of("probe").await.is_ok(),
         "describe_of is cached too"
     );
 
     assert_eq!(
-        describe_count(&store),
+        describe_count(&store).await,
         1,
         "the guest must be described once, not once per read"
     );

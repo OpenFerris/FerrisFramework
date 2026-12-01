@@ -138,7 +138,7 @@ impl PluginStore {
     ///
     /// Returns an error when no plugin is loaded or wiring the declared schema
     /// fails.
-    pub fn register_doctypes(&self) -> Result<Vec<String>> {
+    pub async fn register_doctypes(&self) -> Result<Vec<String>> {
         let plugins = self.plugins();
         if plugins.is_empty() {
             anyhow::bail!("no plugin loaded");
@@ -147,17 +147,16 @@ impl PluginStore {
         for plugin in plugins {
             // The cache: a plugin that already described itself (boot preload,
             // wiring, a recovered instance) is not re-entered here.
-            let res = plugin.descriptor();
+            let res = plugin.descriptor().await;
             let described = self
                 .guard_trap(res, plugin.name())
+                .await
                 .map_err(anyhow::Error::from)?;
             let declared = plugin.take_declared_doctypes();
-            wired.extend(self.register_doctypes_of(
-                plugin.name(),
-                &described,
-                &declared,
-                &plugin,
-            )?);
+            wired.extend(
+                self.register_doctypes_of(plugin.name(), &described, &declared, &plugin)
+                    .await?,
+            );
         }
         Ok(wired)
     }
@@ -186,7 +185,7 @@ impl PluginStore {
     /// registration fails.
     #[allow(clippy::significant_drop_tightening)] // `synced` is the dedup guard for the whole loop: each iteration reads and writes it.
     #[allow(clippy::too_many_lines)] // one pass: metadata validation, themes, workspaces, UI, then the per-DocType registration
-    pub fn register_doctypes_of(
+    pub async fn register_doctypes_of(
         &self,
         module: &str,
         described: &Descriptor,
@@ -314,8 +313,8 @@ impl PluginStore {
     ///
     /// Returns an error when the rebuilt instance cannot describe itself or a
     /// declaration it staged is invalid.
-    pub(super) fn rebind_virtual_of(plugin: &Arc<Plugin>) -> Result<()> {
-        let described = plugin.descriptor().map_err(anyhow::Error::from)?;
+    pub(super) async fn rebind_virtual_of(plugin: &Arc<Plugin>) -> Result<()> {
+        let described = plugin.descriptor().await.map_err(anyhow::Error::from)?;
         let declared = plugin.take_declared_doctypes();
         let prepared = prepared_metas(plugin.name(), &described, &declared)?;
         bind_virtual_providers(plugin.name(), plugin, &virtual_bindings(&prepared));
@@ -329,12 +328,12 @@ impl PluginStore {
     /// # Errors
     ///
     /// Returns an error when no plugin is loaded or wiring fails.
-    pub fn wire_engine_events(self: &Arc<Self>) -> Result<()> {
+    pub async fn wire_engine_events(self: &Arc<Self>) -> Result<()> {
         self.start_drainer();
         let plugin = self
             .loaded()
             .ok_or_else(|| anyhow::anyhow!("no plugin loaded"))?;
-        self.wire_events_of(&plugin)
+        self.wire_events_of(&plugin).await
     }
 
     /// Wire the lifecycle hooks of a plugin that is not published yet. The
@@ -343,10 +342,13 @@ impl PluginStore {
     /// this plugin is not published, so a trap must fail the reload cleanly
     /// (the previous plugin stays serving) instead of
     /// [`PluginStore::recover_after_trap`] swapping in a half-wired component.
-    pub(super) fn wire_events_of(self: &Arc<Self>, plugin: &Arc<Plugin>) -> Result<()> {
-        let described = plugin.descriptor()?;
+    pub(super) async fn wire_events_of(self: &Arc<Self>, plugin: &Arc<Plugin>) -> Result<()> {
+        let described = plugin.descriptor().await?;
         let declared = plugin.take_declared_doctypes();
-        for doctype in self.register_doctypes_of(plugin.name(), &described, &declared, plugin)? {
+        for doctype in self
+            .register_doctypes_of(plugin.name(), &described, &declared, plugin)
+            .await?
+        {
             for (point, event) in EVENT_POINTS {
                 register_event_hook(self.clone(), &doctype, point, event);
             }

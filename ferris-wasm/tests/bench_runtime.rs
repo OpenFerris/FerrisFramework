@@ -277,6 +277,7 @@ async fn case_load(bytes: &[u8]) {
         let started = Instant::now();
         loaded
             .swap_load_bytes(bytes, &format!("probe{i}"))
+            .await
             .expect("the probe fixture must instantiate");
         full_samples.push(started.elapsed().as_nanos() as u64);
     }
@@ -307,6 +308,7 @@ async fn case_load(bytes: &[u8]) {
         let started = Instant::now();
         reload
             .swap_load_bytes(bytes, "probe-reload")
+            .await
             .expect("the probe fixture must instantiate");
         let nanos = started.elapsed().as_nanos() as u64;
         publish_one("load", label, bytes.len() as u64, nanos);
@@ -333,6 +335,7 @@ async fn case_warm(bytes: &[u8]) {
     let started = Instant::now();
     store_first
         .swap_load_bytes(bytes, "cold")
+        .await
         .expect("the probe fixture must instantiate");
     let cold = started.elapsed().as_nanos() as u64;
     drop(store_first);
@@ -343,6 +346,7 @@ async fn case_warm(bytes: &[u8]) {
     let started = Instant::now();
     store_second
         .swap_load_bytes(bytes, "warm")
+        .await
         .expect("the probe fixture must instantiate");
     let warm = started.elapsed().as_nanos() as u64;
 
@@ -361,6 +365,7 @@ async fn case_call(bytes: &[u8]) {
     let store = store(runtime(false), None).await;
     store
         .swap_load_bytes(bytes, "probe")
+        .await
         .expect("the probe fixture must instantiate");
     let plugin = store.loaded().expect("the probe must be loaded");
 
@@ -369,12 +374,14 @@ async fn case_call(bytes: &[u8]) {
         "call",
         "handle_request",
         0,
-        time_n(20, CALL_ITERS, || {
+        time_n(20, CALL_ITERS, async || {
             let response = store
                 .handle_request("probe", &empty)
+                .await
                 .expect("GET /echo must answer");
             assert!(!response.body.is_empty(), "the echo body must not be empty");
-        }),
+        })
+        .await,
     );
 
     let body = echo_request(64 * 1024);
@@ -382,38 +389,44 @@ async fn case_call(bytes: &[u8]) {
         "call",
         "handle_request_64k_body",
         64 * 1024,
-        time_n(10, BULK_ITERS, || {
+        time_n(10, BULK_ITERS, async || {
             let response = store
                 .handle_request("probe", &body)
+                .await
                 .expect("POST /echo must answer");
             assert!(
                 response.body.len() >= 64 * 1024,
                 "the echo must return the body"
             );
-        }),
+        })
+        .await,
     );
 
     publish(
         "call",
         "handle_method",
         0,
-        time_n(20, CALL_ITERS, || {
+        time_n(20, CALL_ITERS, async || {
             let response = store
                 .handle_method("probe", "probe.context", &empty, None)
+                .await
                 .expect("the declared method must answer");
             assert!(!response.body.is_empty());
-        }),
+        })
+        .await,
     );
 
     publish(
         "call",
         "doctype_event",
         0,
-        time_n(20, CALL_ITERS, || {
+        time_n(20, CALL_ITERS, async || {
             plugin
                 .on_doctype_event("after_insert", "Equipo", "BENCH-1", "{}", None)
+                .await
                 .expect("the guest's doctype-event export is a no-op Ok(())");
-        }),
+        })
+        .await,
     );
 }
 
@@ -423,6 +436,7 @@ async fn case_stream(bytes: &[u8]) {
     let store = store(runtime(false), None).await;
     store
         .swap_load_bytes(bytes, "probe")
+        .await
         .expect("the probe fixture must instantiate");
 
     for len in [1024usize, 64 * 1024, 512 * 1024] {
@@ -436,12 +450,14 @@ async fn case_stream(bytes: &[u8]) {
             "stream",
             "handle_stream",
             len as u64,
-            time_n(10, iters, || {
+            time_n(10, iters, async || {
                 let reply = store
                     .handle_stream("probe", "bench-stream", &chunk)
+                    .await
                     .expect("the guest echoes the chunk");
                 assert_eq!(reply.len(), len, "the echo must be the whole chunk");
-            }),
+            })
+            .await,
         );
     }
 }
@@ -453,25 +469,26 @@ async fn case_trap(bytes: &[u8]) {
     let store = store(runtime(false), None).await;
     store
         .swap_load_bytes(bytes, "probe")
+        .await
         .expect("probe-trap must instantiate");
 
     let ping = get("/ping");
     let trap = get("/trap");
-    let pong = |store: &PluginStore| {
-        let response = store.handle_request("probe", &ping).expect("ping");
+    let pong = async |store: &PluginStore| {
+        let response = store.handle_request("probe", &ping).await.expect("ping");
         assert_eq!(
             String::from_utf8_lossy(&response.body),
             "pong",
             "the guest answers `pong` on /ping"
         );
     };
-    pong(&store);
+    pong(&store).await;
 
     let mut samples = Vec::new();
     for _ in 0..5 {
         let before = store.loaded().expect("a plugin is loaded");
         let started = Instant::now();
-        let trapped = store.handle_request("probe", &trap);
+        let trapped = store.handle_request("probe", &trap).await;
         samples.push(started.elapsed().as_nanos() as u64);
         assert!(trapped.is_err(), "GET /trap must trap");
         let after = store.loaded().expect("recovery publishes a fresh instance");
@@ -479,7 +496,7 @@ async fn case_trap(bytes: &[u8]) {
             !Arc::ptr_eq(&before, &after),
             "trap recovery must replace the poisoned instance"
         );
-        pong(&store);
+        pong(&store).await;
     }
     publish("trap", "trap_plus_recovery", bytes.len() as u64, samples);
 }
@@ -487,35 +504,39 @@ async fn case_trap(bytes: &[u8]) {
 /// One app serializes its calls on the store lock; different apps run in
 /// parallel. All three cells (1×1, 1×4, 4×4) are needed to read that.
 async fn case_concurrency(bytes: &[u8]) {
-    let store = store(runtime(false), None).await;
+    let store = std::sync::Arc::new(store(runtime(false), None).await);
 
     for (apps, threads) in [(1usize, 1usize), (1, 4), (4, 4)] {
         for k in 0..apps {
             store
                 .swap_load_bytes(bytes, &format!("probe{k}"))
+                .await
                 .expect("the probe fixture must instantiate");
         }
         let per_thread = 300usize;
         let started = Instant::now();
-        std::thread::scope(|scope| {
-            for thread in 0..threads {
-                let store = &store;
-                scope.spawn(move || {
-                    let name = if apps == 1 {
-                        "probe0".to_string()
-                    } else {
-                        format!("probe{thread}")
-                    };
-                    let request = get("/echo");
-                    for _ in 0..per_thread {
-                        let response = store
-                            .handle_request(&name, &request)
-                            .expect("concurrent GET /echo must answer");
-                        assert!(!response.body.is_empty());
-                    }
-                });
-            }
-        });
+        let mut tasks = Vec::with_capacity(threads);
+        for thread in 0..threads {
+            let store = std::sync::Arc::clone(&store);
+            tasks.push(tokio::spawn(async move {
+                let name = if apps == 1 {
+                    "probe0".to_string()
+                } else {
+                    format!("probe{thread}")
+                };
+                let request = get("/echo");
+                for _ in 0..per_thread {
+                    let response = store
+                        .handle_request(&name, &request)
+                        .await
+                        .expect("concurrent GET /echo must answer");
+                    assert!(!response.body.is_empty());
+                }
+            }));
+        }
+        for task in tasks {
+            task.await.expect("concurrent request task");
+        }
         let total = started.elapsed().as_nanos() as u64;
         let calls = (threads * per_thread) as u64;
         println!(
@@ -537,6 +558,7 @@ async fn case_rss(bytes: &[u8]) {
     for k in 0..count {
         store
             .swap_load_bytes(bytes, &format!("probe{k}"))
+            .await
             .expect("the probe fixture must instantiate");
         publish_memory("after_load", k + 1);
     }
@@ -544,14 +566,14 @@ async fn case_rss(bytes: &[u8]) {
     publish_memory("after_drop_store", 0);
 }
 
-fn time_n(warmup: usize, iters: usize, mut body: impl FnMut()) -> Vec<u64> {
+async fn time_n(warmup: usize, iters: usize, mut body: impl AsyncFnMut()) -> Vec<u64> {
     for _ in 0..warmup {
-        body();
+        body().await;
     }
     let mut samples = Vec::with_capacity(iters);
     for _ in 0..iters {
         let started = Instant::now();
-        body();
+        body().await;
         samples.push(started.elapsed().as_nanos() as u64);
     }
     samples

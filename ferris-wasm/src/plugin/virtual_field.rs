@@ -50,11 +50,16 @@ impl Plugin {
     ///
     /// # Errors
     ///
-    /// Returns [`WasmError::VirtualFieldReentry`] when the calling thread is
+    /// Returns [`WasmError::VirtualFieldReentry`] when the calling task is
     /// already inside this instance, [`WasmError::PluginError`] for the typed
     /// error the guest answered (or the status it chose), and
     /// [`WasmError::Trap`] when the guest trapped or the epoch deadline
     /// interrupted it.
+    ///
+    /// Synchronous for the same reason as
+    /// [`Plugin::virtual_call`](crate::Plugin::virtual_call): the Core
+    /// `VirtualFieldContextProvider` trait is synchronous, so this is a
+    /// documented `setup::block_on` bridge, guarded before it crosses.
     pub fn virtual_field(
         &self,
         doctype: &str,
@@ -62,9 +67,9 @@ impl Plugin {
         document: &str,
         user: Option<User>,
     ) -> FResult<String> {
-        // Checked before the request path, which would block on the instance
-        // lock the current thread already holds.
-        if self.is_owner_thread() {
+        // Checked before the request path, which would wait on the instance
+        // lock the current task already holds.
+        if self.in_guest_call() {
             return Err(WasmError::VirtualFieldReentry {
                 doctype: doctype.to_string(),
                 field: field.to_string(),
@@ -94,12 +99,12 @@ impl Plugin {
             body: envelope,
             client_identity: None,
         };
-        let response = self.handle_request_with_wait(
+        let response = crate::setup::block_on(self.handle_request_with_wait(
             VIRTUAL_FIELD_ROUTE_ID,
             &request,
             user,
             Some(super::call::VIRTUAL_LOCK_BUDGET),
-        )?;
+        ))?;
         answer(&self.name, doctype, field, response)
     }
 }

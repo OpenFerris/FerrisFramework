@@ -14,13 +14,13 @@ impl PluginStore {
     /// recompiles and publishes a fresh instance before the error reaches the
     /// caller; the failing call itself still returns its error. `plugin` is the
     /// app the call went to, so only that app is rebuilt (SRV17).
-    pub(super) fn guard_trap<T>(
+    pub(super) async fn guard_trap<T>(
         &self,
         res: std::result::Result<T, crate::WasmError>,
         plugin: &str,
     ) -> std::result::Result<T, crate::WasmError> {
         if matches!(&res, Err(crate::WasmError::Trap { .. })) {
-            self.recover_after_trap(plugin);
+            self.recover_after_trap(plugin).await;
         }
         res
     }
@@ -44,7 +44,7 @@ impl PluginStore {
     /// instance to the candidate. Returns `false` — logging why — when there is
     /// no remembered source, the rebuild fails, or the rebuilt component cannot
     /// describe itself.
-    pub(super) fn recover_after_trap(&self, name: &str) -> bool {
+    pub(super) async fn recover_after_trap(&self, name: &str) -> bool {
         let remembered = self
             .sources
             .lock()
@@ -55,7 +55,7 @@ impl PluginStore {
             warn!(plugin = %name, "wasm trap but no remembered component source; cannot recover");
             return false;
         };
-        let plugin = match self.compile(&bytes, name) {
+        let plugin = match self.compile(&bytes, name).await {
             Ok(plugin) => plugin,
             Err(e) => {
                 error!(plugin = %name, error = %e, "failed to rebuild plugin after trap");
@@ -64,7 +64,7 @@ impl PluginStore {
         };
         // `describe` installs grants/subscriptions/secret keys/network and
         // fills the description cache (draining the declared `DocType`s).
-        if let Err(e) = plugin.describe() {
+        if let Err(e) = plugin.describe().await {
             error!(
                 plugin = %name,
                 error = %e,
@@ -74,7 +74,7 @@ impl PluginStore {
         }
         // Schema and hooks are properties of the app, not of one instance, so
         // only the process-wide provider bindings are refreshed here.
-        if let Err(e) = Self::rebind_virtual_of(&plugin) {
+        if let Err(e) = Self::rebind_virtual_of(&plugin).await {
             error!(
                 plugin = %name,
                 error = %e,
@@ -83,7 +83,7 @@ impl PluginStore {
             return false;
         }
         if let Some(previous) = self.get(name) {
-            plugin.adopt_host_state_from(&previous);
+            plugin.adopt_host_state_from(&previous).await;
         }
         warn!(plugin = %name, "recovering from wasm trap: publishing a fresh instance");
         self.swap(plugin);

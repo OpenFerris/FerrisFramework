@@ -17,11 +17,11 @@ impl PluginStore {
     ///
     /// Returns an error when the component fails to parse, compile, or
     /// instantiate (the previous plugin stays loaded).
-    pub fn swap_load(&self, path: impl AsRef<std::path::Path>) -> Result<Arc<Plugin>> {
+    pub async fn swap_load(&self, path: impl AsRef<std::path::Path>) -> Result<Arc<Plugin>> {
         let bytes = std::fs::read(&path)?;
         // One path for both loads: a store that knows its worlds root must not
         // lose it on the name-less convenience constructor.
-        self.swap_load_bytes(&bytes, "plugin")
+        self.swap_load_bytes(&bytes, "plugin").await
     }
 
     /// Load a component with a specific plugin name (used by `ferris dev`).
@@ -30,13 +30,13 @@ impl PluginStore {
     ///
     /// Returns an error when the file cannot be read or the component fails to
     /// compile/instantiate.
-    pub fn swap_load_with_name(
+    pub async fn swap_load_with_name(
         &self,
         path: impl AsRef<std::path::Path>,
         name: &str,
     ) -> Result<Arc<Plugin>> {
         let bytes = std::fs::read(&path)?;
-        self.swap_load_bytes(&bytes, name)
+        self.swap_load_bytes(&bytes, name).await
     }
 
     /// Load a component already in memory and atomically replace the current
@@ -51,9 +51,9 @@ impl PluginStore {
     /// # Errors
     ///
     /// Returns an error when the component fails to compile or instantiate.
-    pub fn swap_load_bytes(&self, bytes: &[u8], name: &str) -> Result<Arc<Plugin>> {
+    pub async fn swap_load_bytes(&self, bytes: &[u8], name: &str) -> Result<Arc<Plugin>> {
         self.remember(bytes, name);
-        let plugin = self.compile(bytes, name)?;
+        let plugin = self.compile(bytes, name).await?;
         self.swap(plugin.clone());
         Ok(plugin)
     }
@@ -64,10 +64,10 @@ impl PluginStore {
     /// # Errors
     ///
     /// Returns an error when the component fails to compile or instantiate.
-    pub fn swap_load_bytes_owned(&self, bytes: Vec<u8>, name: &str) -> Result<Arc<Plugin>> {
+    pub async fn swap_load_bytes_owned(&self, bytes: Vec<u8>, name: &str) -> Result<Arc<Plugin>> {
         let bytes: Arc<[u8]> = Arc::from(bytes);
         self.remember_arc(bytes.clone(), name);
-        let plugin = self.compile(&bytes, name)?;
+        let plugin = self.compile(&bytes, name).await?;
         self.swap(plugin.clone());
         Ok(plugin)
     }
@@ -83,9 +83,9 @@ impl PluginStore {
     /// # Errors
     ///
     /// The component fails to compile or instantiate.
-    pub fn preload_component(&self, bytes: &[u8], name: &str) -> Result<Arc<Plugin>> {
+    pub async fn preload_component(&self, bytes: &[u8], name: &str) -> Result<Arc<Plugin>> {
         self.remember(bytes, name);
-        self.compile(bytes, name)
+        self.compile(bytes, name).await
     }
 
     /// [`Self::preload_component`] without copying the component.
@@ -93,10 +93,10 @@ impl PluginStore {
     /// # Errors
     ///
     /// The component fails to compile or instantiate.
-    pub fn preload_component_owned(&self, bytes: Vec<u8>, name: &str) -> Result<Arc<Plugin>> {
+    pub async fn preload_component_owned(&self, bytes: Vec<u8>, name: &str) -> Result<Arc<Plugin>> {
         let bytes: Arc<[u8]> = Arc::from(bytes);
         self.remember_arc(bytes.clone(), name);
-        self.compile(&bytes, name)
+        self.compile(&bytes, name).await
     }
 
     /// Wire and publish a component already built by
@@ -109,9 +109,9 @@ impl PluginStore {
     /// # Errors
     ///
     /// Wiring fails (a `DocType` is refused, or `describe()` traps).
-    pub fn publish_component(self: &Arc<Self>, plugin: &Arc<Plugin>) -> Result<()> {
+    pub async fn publish_component(self: &Arc<Self>, plugin: &Arc<Plugin>) -> Result<()> {
         self.start_drainer();
-        self.wire_events_of(plugin)?;
+        self.wire_events_of(plugin).await?;
         self.swap(plugin.clone());
         Ok(())
     }
@@ -127,11 +127,15 @@ impl PluginStore {
     ///
     /// Returns an error when the component fails to compile or wire, or the
     /// engine rejects a declared `DocType`.
-    pub fn swap_load_and_wire(self: &Arc<Self>, bytes: &[u8], name: &str) -> Result<Arc<Plugin>> {
+    pub async fn swap_load_and_wire(
+        self: &Arc<Self>,
+        bytes: &[u8],
+        name: &str,
+    ) -> Result<Arc<Plugin>> {
         self.remember(bytes, name);
-        let plugin = self.compile(bytes, name)?;
+        let plugin = self.compile(bytes, name).await?;
         self.start_drainer();
-        self.wire_events_of(&plugin)?;
+        self.wire_events_of(&plugin).await?;
         self.swap(plugin.clone());
         Ok(plugin)
     }
@@ -143,16 +147,16 @@ impl PluginStore {
     ///
     /// Returns an error when the component fails to compile or wire, or the
     /// engine rejects a declared `DocType`.
-    pub fn swap_load_and_wire_owned(
+    pub async fn swap_load_and_wire_owned(
         self: &Arc<Self>,
         bytes: Vec<u8>,
         name: &str,
     ) -> Result<Arc<Plugin>> {
         let bytes: Arc<[u8]> = Arc::from(bytes);
         self.remember_arc(bytes.clone(), name);
-        let plugin = self.compile(&bytes, name)?;
+        let plugin = self.compile(&bytes, name).await?;
         self.start_drainer();
-        self.wire_events_of(&plugin)?;
+        self.wire_events_of(&plugin).await?;
         self.swap(plugin.clone());
         Ok(plugin)
     }

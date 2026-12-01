@@ -19,8 +19,8 @@
 //!
 //! * **re-entry** — a guest that calls `data::data.list` on its own virtual
 //!   `DocType` from inside `handle-request` would try to lock the instance it is
-//!   already running on. [`Plugin::is_owner_thread`] detects it and the call
-//!   fails with a typed error instead of deadlocking;
+//!   already running on. The task-scoped flag in [`crate::plugin`] detects it
+//!   and the call fails with a typed error instead of deadlocking;
 //! * **a trap or an expired deadline** — wasmtime returns an error, the caller
 //!   maps it to a typed `virtual-provider-failed`/`timeout`, and the process
 //!   keeps serving every other app.
@@ -49,10 +49,19 @@ impl Plugin {
     ///
     /// # Errors
     ///
-    /// Returns [`WasmError::VirtualReentry`] when the calling thread is already
+    /// Returns [`WasmError::VirtualReentry`] when the calling task is already
     /// inside this instance, [`WasmError::PluginError`] for the typed error the
     /// guest answered (or the status it chose), and [`WasmError::Trap`] when the
     /// guest trapped or the epoch deadline interrupted it.
+    ///
+    /// **Synchronous on purpose.** The Core `VirtualDoctypeProvider` trait
+    /// (`ferris_document::engine::support::virtual_fields`) is synchronous, so
+    /// this is the one bridge that still has to drive an async guest call from a
+    /// sync caller. It is the only remaining `setup::block_on` on the request
+    /// path, it runs off the caller's worker (`setup::block_on` moves the future
+    /// to the plugin-setup runtime when the caller is inside one), and the
+    /// re-entry check below happens *before* crossing it, on the caller's own
+    /// task, where the task-scoped flag is still visible.
     pub fn virtual_call(
         &self,
         op: &str,
@@ -61,9 +70,9 @@ impl Plugin {
         payload: &str,
         user: Option<User>,
     ) -> FResult<String> {
-        // Checked before the request path, which would block on the instance
-        // lock the current thread already holds.
-        if self.is_owner_thread() {
+        // Checked before the request path, which would wait on the instance
+        // lock the current task already holds.
+        if self.in_guest_call() {
             return Err(WasmError::VirtualReentry {
                 doctype: doctype.to_string(),
             });
@@ -94,12 +103,12 @@ impl Plugin {
             body: envelope,
             client_identity: None,
         };
-        let response = self.handle_request_with_wait(
+        let response = crate::setup::block_on(self.handle_request_with_wait(
             VIRTUAL_ROUTE_ID,
             &request,
             user,
             Some(super::call::VIRTUAL_LOCK_BUDGET),
-        )?;
+        ))?;
         answer(&self.name, doctype, response)
     }
 }
@@ -150,8 +159,8 @@ mod tests {
     ///
     /// The guard is checked before the instance lock, so any component proves
     /// it; `probe-ok` is the fixture every other host test already builds.
-    #[test]
-    fn a_virtual_call_from_inside_a_guest_call_is_typed() {
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_virtual_call_from_inside_a_guest_call_is_typed() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/probe-ok/target/wasm32-wasip2/debug/probe_ok.wasm");
         if !path.exists() {
@@ -175,15 +184,17 @@ mod tests {
             "probe".to_string(),
             &bytes,
         )
+        .await
         .expect("probe-ok instantiates");
 
-        // `invoke` marks this thread as the instance's owner, exactly as a
+        // `invoke` marks the task as being inside a guest call, exactly as a
         // running guest export does. The nested call must return before it
         // touches the store lock.
         let outcome = plugin
-            .invoke(|_store, _instance| {
+            .invoke(async |_store, _instance| {
                 Ok::<_, WasmError>(plugin.virtual_call("count", "ProbeVirtual", None, "{}", None))
             })
+            .await
             .expect("the guard itself must not fail");
         assert!(
             matches!(outcome, Err(WasmError::VirtualReentry { ref doctype }) if doctype == "ProbeVirtual"),

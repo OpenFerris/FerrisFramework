@@ -70,6 +70,7 @@ async fn loaded_store() -> Option<PluginStore> {
     let store = store().await;
     store
         .swap_load_with_name(probe_ok(), "probe")
+        .await
         .expect("probe-ok must instantiate (no filesystem/sockets in its imports)");
     Some(store)
 }
@@ -97,6 +98,7 @@ async fn request_crosses_and_response_passes_back() {
 
     let resp = store
         .handle_request("probe", &request)
+        .await
         .expect("/echo answers");
 
     assert_eq!(resp.status, 200);
@@ -125,11 +127,10 @@ async fn context_headers_reach_the_guest() {
     let Some(store) = loaded_store().await else {
         return;
     };
-    // `platform.context` blocks on the host runtime through the import bridge,
-    // so this needs the production shape: a multi-thread runtime plus
-    // `block_in_place` (what `run_plugin` does around the guest).
-    let resp = tokio::task::block_in_place(|| {
-        store.handle_request(
+    // `platform.context` bridges back to the host as a real future, so the
+    // call is awaited directly: no worker is parked.
+    let resp = store
+        .handle_request(
             "probe",
             &Request {
                 method: "POST".to_string(),
@@ -144,8 +145,8 @@ async fn context_headers_reach_the_guest() {
                 client_identity: None,
             },
         )
-    })
-    .expect("/context answers");
+        .await
+        .expect("/context answers");
 
     assert_eq!(
         String::from_utf8_lossy(&resp.body),
@@ -161,8 +162,8 @@ async fn a_request_without_context_headers_has_no_request_id() {
     let Some(store) = loaded_store().await else {
         return;
     };
-    let resp = tokio::task::block_in_place(|| {
-        store.handle_request(
+    let resp = store
+        .handle_request(
             "probe",
             &Request {
                 method: "GET".to_string(),
@@ -173,8 +174,8 @@ async fn a_request_without_context_headers_has_no_request_id() {
                 client_identity: None,
             },
         )
-    })
-    .expect("/context answers");
+        .await
+        .expect("/context answers");
 
     assert_eq!(
         String::from_utf8_lossy(&resp.body),
@@ -203,6 +204,7 @@ async fn guest_chooses_status_headers_and_body() {
                 client_identity: None,
             },
         )
+        .await
         .expect("/teapot answers");
 
     assert_eq!(resp.status, 418);
@@ -235,6 +237,7 @@ async fn unknown_route_still_errors() {
                 client_identity: None,
             },
         )
+        .await
         .expect_err("/nope must not answer");
     assert!(
         format!("{err}").contains("unknown route"),
@@ -256,9 +259,11 @@ async fn loading_a_second_app_keeps_the_first_addressable() {
     let store = store().await;
     store
         .swap_load_with_name(probe_ok(), "probe-a")
+        .await
         .expect("first probe must instantiate");
     store
         .swap_load_with_name(probe_ok(), "probe-b")
+        .await
         .expect("second probe must instantiate");
 
     assert_eq!(store.plugins().len(), 2, "both apps stay registered");
@@ -284,6 +289,7 @@ async fn loading_a_second_app_keeps_the_first_addressable() {
                 client_identity: None,
             },
         )
+        .await
         .expect("probe-a must still answer after probe-b loaded");
     assert_eq!(resp.status, 200);
 }

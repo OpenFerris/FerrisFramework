@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use ferris_core::hooks::HookPoint;
 
-use super::events::DISPATCHING;
+use super::events::{DISPATCHING, dispatching};
 use super::hooks::{EVENT_POINTS, aborts_on_error};
 use super::registry::PluginStore;
 use crate::LifecycleHook;
@@ -35,7 +35,7 @@ async fn empty_store_has_no_plugin() {
     let store = PluginStore::new(runtime, pool);
     assert!(store.loaded().is_none());
     assert!(store.name().is_none());
-    assert!(store.describe().is_err());
+    assert!(store.describe().await.is_err());
 }
 
 /// The Fase 1 asset channel guards its store access the same way the
@@ -43,8 +43,8 @@ async fn empty_store_has_no_plugin() {
 #[tokio::test]
 async fn empty_store_cannot_serve_ui_assets_or_widgets() {
     let store = PluginStore::new(Arc::new(SharedRuntime::default()), memory_pool().await);
-    assert!(store.ui_asset("test", "ui/app.js").is_err());
-    assert!(store.ui_widget("test", "open-tasks", &[]).is_err());
+    assert!(store.ui_asset("test", "ui/app.js").await.is_err());
+    assert!(store.ui_widget("test", "open-tasks", &[]).await.is_err());
 }
 
 /// §C4 regression: the store starts the clock when it is built, so the boot
@@ -122,11 +122,10 @@ async fn c4_a_store_with_interrupts_disabled_starts_no_clock() {
     assert!(store.start_epoch_clock().is_none());
 }
 
-/// R5: a current-thread runtime (every default `#[tokio::test]`, an embedded
-/// host) cannot `block_in_place`, and a guest import bridges back to the host
-/// with `Handle::current().block_on`. [`crate::run_blocking`] moves the guest
-/// call to a helper thread that entered the runtime, so `/context` (which calls
-/// `platform.context`) answers instead of panicking.
+/// R5: a guest import bridges back to the host as a real future, so a
+/// current-thread runtime (every default `#[tokio::test]`, an embedded host)
+/// needs no `block_in_place` at all: the call is simply awaited and
+/// `/context` (which calls `platform.context`) answers.
 #[tokio::test]
 async fn a_guest_import_runs_on_a_current_thread_runtime() {
     let Some(path) = probe_ok() else {
@@ -135,10 +134,11 @@ async fn a_guest_import_runs_on_a_current_thread_runtime() {
     let store = fixture_store().await;
     store
         .swap_load_with_name(&path, "probe")
+        .await
         .expect("load probe-ok");
 
-    let response = crate::run_blocking(|| {
-        store.handle_request(
+    let response = store
+        .handle_request(
             "probe",
             &crate::Request {
                 method: "GET".to_string(),
@@ -149,8 +149,8 @@ async fn a_guest_import_runs_on_a_current_thread_runtime() {
                 client_identity: None,
             },
         )
-    })
-    .expect("/context answers");
+        .await
+        .expect("/context answers");
 
     assert_eq!(
         String::from_utf8_lossy(&response.body),
@@ -220,9 +220,11 @@ async fn plugins_are_stable_ordered_by_name() {
     let store = fixture_store().await;
     store
         .swap_load_with_name(&path, "b-app")
+        .await
         .expect("load b-app");
     store
         .swap_load_with_name(&path, "a-app")
+        .await
         .expect("load a-app");
     let names: Vec<String> = store
         .plugins()
@@ -243,20 +245,26 @@ async fn before_event_that_cannot_dispatch_is_an_error() {
     let store = fixture_store().await;
     store
         .swap_load_with_name(&path, "probe-ok")
+        .await
         .expect("load probe-ok");
 
     // The normal path still reaches the guest.
     store
         .on_doctype_event_pre("before-save", "Probe", "P-1", "{}", None)
+        .await
         .expect("the guest accepts the event");
 
-    // Model the reentrant path: `on_doctype_event` sets this flag while it
-    // dispatches, so a nested `before-*` cannot run.
-    DISPATCHING.with(|d| d.set(true));
-    let err = store
-        .on_doctype_event_pre("before-save", "Probe", "P-1", "{}", None)
+    // Model the reentrant path: the dispatcher runs inside
+    // `DISPATCHING::scope(true, …)`, so a nested `before-*` cannot run.
+    let err = DISPATCHING
+        .scope(true, async {
+            store
+                .on_doctype_event_pre("before-save", "Probe", "P-1", "{}", None)
+                .await
+        })
+        .await
         .expect_err("a before-* that cannot run must not succeed");
-    DISPATCHING.with(|d| d.set(false));
+    assert!(dispatching() == false, "the scope must not leak");
     assert!(
         matches!(
             err,
@@ -353,6 +361,7 @@ async fn lifecycle_hooks_use_their_reserved_ids_and_carry_the_versions() {
     let store = fixture_store().await;
     store
         .swap_load_with_name(&path, "probe")
+        .await
         .expect("load probe");
 
     let response = store
@@ -362,6 +371,7 @@ async fn lifecycle_hooks_use_their_reserved_ids_and_carry_the_versions() {
             Some("0.1.0"),
             Some("0.2.0"),
         )
+        .await
         .expect("the hook is dispatched")
         .expect("the probe implements it");
     assert_eq!(response.status, 200);
@@ -375,6 +385,7 @@ async fn lifecycle_hooks_use_their_reserved_ids_and_carry_the_versions() {
     // failed command. The probe answers 500 when `from_version` is `fail`.
     let failed = store
         .lifecycle_hook("probe", LifecycleHook::Migrate, Some("fail"), Some("0.2.0"))
+        .await
         .expect("the call itself succeeds")
         .expect("the probe implements it");
     assert_eq!(failed.status, 500);
@@ -405,13 +416,18 @@ async fn an_app_without_a_lifecycle_hook_answers_not_found() {
     let store = fixture_store().await;
     // A store holds one plugin at a time, so install first, then replace it with
     // the probe that returns the typed not-found for unknown paths.
-    store.swap_load_with_name(&ok, "probe").expect("load probe");
+    store
+        .swap_load_with_name(&ok, "probe")
+        .await
+        .expect("load probe");
     store
         .swap_load_with_name(&legacy, "legacy")
+        .await
         .expect("load legacy");
     assert!(
         store
             .lifecycle_hook("legacy", LifecycleHook::Install, None, Some("0.2.0"))
+            .await
             .expect("not-found is not an error")
             .is_none(),
         "the typed not-found must mean 'this app declares no hook'"
@@ -438,6 +454,7 @@ async fn trap_recovery_rebuilds_from_the_shared_source() {
     let length = bytes.len();
     store
         .swap_load_bytes_owned(bytes, "probe")
+        .await
         .expect("probe-trap must instantiate");
     assert_eq!(
         store.compilations(),
@@ -450,6 +467,7 @@ async fn trap_recovery_rebuilds_from_the_shared_source() {
 
     let err = store
         .handle_request("probe", &get("/trap"))
+        .await
         .expect_err("/trap must trap");
     assert!(format!("{err}").contains("trap"), "expected a trap: {err}");
 
@@ -467,6 +485,7 @@ async fn trap_recovery_rebuilds_from_the_shared_source() {
         String::from_utf8(
             store
                 .handle_request("probe", &get("/ping"))
+                .await
                 .expect("ping after recovery")
                 .body
         )
@@ -532,10 +551,16 @@ async fn an_unchanged_reload_reuses_the_compiled_component() {
     let store = fixture_store().await;
     let bytes = std::fs::read(&path).expect("read probe-ok");
 
-    let first = store.swap_load_bytes(&bytes, "probe").expect("first load");
+    let first = store
+        .swap_load_bytes(&bytes, "probe")
+        .await
+        .expect("first load");
     assert_eq!(store.compilations(), 1, "a first load compiles once");
 
-    let second = store.swap_load_bytes(&bytes, "probe").expect("reload");
+    let second = store
+        .swap_load_bytes(&bytes, "probe")
+        .await
+        .expect("reload");
     assert!(
         !Arc::ptr_eq(&first, &second),
         "a reload is a fresh instance"
@@ -548,6 +573,7 @@ async fn an_unchanged_reload_reuses_the_compiled_component() {
     assert!(
         !store
             .handle_request("probe", &get("/echo"))
+            .await
             .expect("/echo answers")
             .body
             .is_empty(),
@@ -575,6 +601,7 @@ async fn an_unchanged_reload_reuses_the_compiled_component() {
 
     store
         .swap_load_bytes(&bytes, "probe")
+        .await
         .expect("load after unload");
     assert_eq!(
         store.compilations(),

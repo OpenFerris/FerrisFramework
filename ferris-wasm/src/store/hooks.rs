@@ -167,28 +167,24 @@ pub(super) fn register_event_hook(
                 let canonical: serde_json::Value =
                     serde_json::to_value(Value::Object(fields)).unwrap_or_default();
                 let data = serde_json::to_string(&canonical).unwrap_or_else(|_| "{}".to_string());
-                // The plugin call is blocking and its imports need a tokio
-                // context. `run_blocking` parks a multi-thread worker with
-                // `block_in_place` and moves the call to a helper thread on a
-                // current-thread runtime, where `block_in_place` panics.
+                // The hook contract is already a boxed `Send` future, so the
+                // guest call is simply awaited here: no worker is parked and no
+                // helper thread is needed.
                 #[allow(clippy::result_large_err)]
                 // `ferris_core::Error` is the hook contract's error; boxing it here changes nothing downstream
-                let outcome = crate::run_blocking(move || {
-                    if pre {
-                        store
-                            .on_doctype_event_pre(&event, &doctype, &name, &data, user)
-                            .map_err(|e| plugin_error_to_core(&e))
-                    } else {
-                        store
-                            .on_doctype_event(&event, &doctype, &name, &data, user)
-                            .map_err(|e| {
-                                ferris_core::Error::Job(ferris_core::JobError::Failed(
-                                    e.to_string(),
-                                ))
-                            })
-                    }
-                });
-                outcome?;
+                if pre {
+                    store
+                        .on_doctype_event_pre(&event, &doctype, &name, &data, user)
+                        .await
+                        .map_err(|e| plugin_error_to_core(&e))?;
+                } else {
+                    store
+                        .on_doctype_event(&event, &doctype, &name, &data, user)
+                        .await
+                        .map_err(|e| {
+                            ferris_core::Error::Job(ferris_core::JobError::Failed(e.to_string()))
+                        })?;
+                }
                 Ok(())
             })
         }),

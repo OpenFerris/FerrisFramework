@@ -216,12 +216,13 @@ impl PluginStore {
     /// The component is compiled and its imports resolved at most once per app
     /// ([`Self::prepared`]); a reload with the same bytes only builds the host
     /// state, a store and the instance.
-    pub(super) fn compile(&self, bytes: &[u8], name: &str) -> Result<Arc<Plugin>> {
+    pub(super) async fn compile(&self, bytes: &[u8], name: &str) -> Result<Arc<Plugin>> {
         let mut state = RealHostState::for_pool(self.pool.clone());
         state.set_worlds_root(self.worlds.clone());
         let (store, mounted_world) = crate::plugin::prepare_store(&self.runtime, state, name)?;
         let prepared = self.prepared(bytes, name, mounted_world)?;
-        let plugin = Plugin::from_instance_pre(store, name.to_string(), prepared.instance_pre())?;
+        let plugin =
+            Plugin::from_instance_pre(store, name.to_string(), prepared.instance_pre()).await?;
         Ok(Arc::new(plugin))
     }
 
