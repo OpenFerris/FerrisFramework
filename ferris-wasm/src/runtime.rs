@@ -313,6 +313,7 @@ impl Default for SharedRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
 
     #[test]
     fn default_config_is_accountable() {
@@ -507,13 +508,31 @@ mod tests {
         assert_eq!(resolve_cache_directory(None, None), None);
     }
 
+    /// A fresh directory name, unique per process **and** per call, so a
+    /// leftover from an earlier (possibly killed) run is never the directory
+    /// under test.
+    fn cache_test_dir(tag: &str) -> PathBuf {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let unique = NEXT.fetch_add(1, Ordering::Relaxed);
+        std::env::temp_dir().join(format!("ferris-wasm-{tag}-{}-{unique}", std::process::id()))
+    }
+
+    /// Remove a test directory best-effort.
+    ///
+    /// Wasmtime's compile-cache worker keeps writing and deleting its own files
+    /// after `Module::new` returns, so an immediate `remove_dir_all` can observe
+    /// the directory gaining an entry and fail with `DirectoryNotEmpty`.
+    /// Cleanup is not what these tests prove; the unique name keeps a leftover
+    /// from affecting the next run, so the removal is allowed to lose that race.
+    fn cleanup(directory: &Path) {
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
     /// An explicit directory is created, so the first compilation does not have
     /// to race the cache's own setup.
     #[test]
     fn an_explicit_cache_directory_is_created() {
-        let directory =
-            std::env::temp_dir().join(format!("ferris-wasm-cache-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&directory);
+        let directory = cache_test_dir("cache");
         let runtime = SharedRuntime::new(RuntimeConfig {
             compile_cache: true,
             compile_cache_dir: Some(directory.clone()),
@@ -525,15 +544,14 @@ mod tests {
         // A compile with the cache installed still works.
         let bytes = wat::parse_str("(module (func (export \"f\")))").expect("wat");
         wasmtime::Module::new(runtime.engine(), bytes).expect("compile with cache");
-        std::fs::remove_dir_all(&directory).unwrap();
+        cleanup(&directory);
     }
 
     /// A path that cannot be a directory downgrades to "no cache" instead of
     /// failing the boot with `CompileCache`.
     #[test]
     fn an_unusable_cache_directory_falls_back_to_no_cache() {
-        let root = std::env::temp_dir().join(format!("ferris-wasm-nocache-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = cache_test_dir("nocache");
         std::fs::create_dir_all(&root).unwrap();
         let blocker = root.join("not-a-directory");
         std::fs::write(&blocker, b"x").unwrap();
@@ -547,6 +565,6 @@ mod tests {
         .expect("an unusable cache must warn, not fail the runtime");
         let bytes = wat::parse_str("(module (func (export \"f\")))").expect("wat");
         wasmtime::Module::new(runtime.engine(), bytes).expect("compile without a cache");
-        std::fs::remove_dir_all(&root).unwrap();
+        cleanup(&root);
     }
 }
