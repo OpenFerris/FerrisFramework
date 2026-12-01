@@ -16,7 +16,7 @@ use anyhow::{Context, Result};
 use ferris_core::{AppsConfig, Value};
 use ferris_db::{Column, Db, UpsertBuilder, UpsertSet};
 use ferris_wasm::{PluginStore, RuntimeConfig, SharedRuntime, load_component};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -131,6 +131,88 @@ pub fn discover(dir: &Path, enabled: &[String]) -> Result<Vec<AppComponent>> {
     }
     selected.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(selected)
+}
+
+/// Order the discovered apps so every dependency is published before the app
+/// that declares it.
+///
+/// `requires` is each app's `descriptor.requires-apps` (the order inside a list
+/// is irrelevant). The input order is preserved for apps without a dependency
+/// between them, so two boots of the same install load the same sequence.
+///
+/// Duplicate requirements are ignored. A required app that is not in `apps`
+/// (not installed, or filtered out by `[apps] enabled`) is an error, never a
+/// skipped edge; a cycle is reported with its path.
+///
+/// # Errors
+///
+/// A required app is absent, or the graph contains a cycle.
+pub fn order_by_dependencies(
+    apps: &[AppComponent],
+    requires: &BTreeMap<String, Vec<String>>,
+) -> Result<Vec<AppComponent>> {
+    fn visit(
+        name: &str,
+        index: &BTreeMap<String, AppComponent>,
+        requires: &BTreeMap<String, Vec<String>>,
+        state: &mut BTreeMap<String, bool>,
+        stack: &mut Vec<String>,
+        ordered: &mut Vec<AppComponent>,
+    ) -> Result<()> {
+        match state.get(name) {
+            Some(true) => return Ok(()),
+            Some(false) => {
+                let start = stack.iter().position(|item| item == name).unwrap_or(0);
+                let mut cycle = stack[start..].to_vec();
+                cycle.push(name.to_string());
+                anyhow::bail!("app dependency cycle: {}", cycle.join(" -> "));
+            }
+            None => {}
+        }
+        let app = index.get(name).ok_or_else(|| {
+            anyhow::anyhow!(
+                "app `{name}` is required by another app but is not installed or enabled"
+            )
+        })?;
+        state.insert(name.to_string(), false);
+        stack.push(name.to_string());
+        let mut seen = BTreeSet::new();
+        for dependency in requires.get(name).into_iter().flatten() {
+            if !seen.insert(dependency.clone()) {
+                continue; // duplicated declaration: one edge
+            }
+            if !index.contains_key(dependency) {
+                anyhow::bail!(
+                    "app `{name}` requires app `{dependency}`, which is not installed or enabled; \
+                     install it or add it to [apps] enabled"
+                );
+            }
+            visit(dependency, index, requires, state, stack, ordered)?;
+        }
+        stack.pop();
+        state.insert(name.to_string(), true);
+        ordered.push(app.clone());
+        Ok(())
+    }
+
+    let index: BTreeMap<String, AppComponent> = apps
+        .iter()
+        .map(|app| (app.name.clone(), app.clone()))
+        .collect();
+    let mut state = BTreeMap::new();
+    let mut stack = Vec::new();
+    let mut ordered = Vec::with_capacity(apps.len());
+    for app in apps {
+        visit(
+            &app.name,
+            &index,
+            requires,
+            &mut state,
+            &mut stack,
+            &mut ordered,
+        )?;
+    }
+    Ok(ordered)
 }
 
 /// A plugin store with the shared runtime policy.
@@ -361,6 +443,9 @@ pub fn bootstrap(
     }
 
     let store = new_store(pool.clone(), Some(&dir))?;
+    // Prepare every world and config before any component is published. The
+    // preload reads each app's `requires-apps`; nothing is registered or
+    // swapped yet, so a published app can never outrun its dependency.
     for app in &discovered {
         // The app's world exists before it is loaded: its customizations,
         // files and secrets live there, and an export at runtime must not race
@@ -376,14 +461,106 @@ pub fn bootstrap(
                 .with_context(|| format!("cannot apply the config of app `{}`", app.name))?;
             debug!(app = %app.name, keys = values.len(), "app config seeded");
         }
-        load(rt, &store, app)?;
+    }
+    let (mut preloaded, requires) = preload_all(rt, &store, &discovered)?;
+    let ordered = order_by_dependencies(&discovered, &requires)?;
+    for app in &ordered {
+        let plugin = preloaded.remove(&app.name).ok_or_else(|| {
+            anyhow::anyhow!("app `{}` was not preloaded before publishing", app.name)
+        })?;
+        rt.block_on(async { tokio::task::block_in_place(|| store.publish_component(&plugin)) })
+            .with_context(|| {
+                format!(
+                    "app `{}` failed to load from {}",
+                    app.name,
+                    app.path.display()
+                )
+            })?;
+        info!(
+            app = %app.name,
+            path = %app.path.display(),
+            "app plugin loaded"
+        );
     }
     info!(
-        count = discovered.len(),
+        count = ordered.len(),
         dir = %dir.display(),
         "app plugins loaded"
     );
     Ok(Some(store))
+}
+
+/// Compile every discovered app once and read its `requires-apps`, without
+/// publishing or wiring anything.
+fn preload_all(
+    rt: &tokio::runtime::Runtime,
+    store: &Arc<PluginStore>,
+    apps: &[AppComponent],
+) -> Result<(
+    BTreeMap<String, Arc<ferris_wasm::Plugin>>,
+    BTreeMap<String, Vec<String>>,
+)> {
+    let mut preloaded = BTreeMap::new();
+    let mut requires = BTreeMap::new();
+    for app in apps {
+        let bytes = std::fs::read(&app.path)
+            .with_context(|| format!("cannot read app component {}", app.path.display()))?;
+        let plugin = rt
+            .block_on(async {
+                tokio::task::block_in_place(|| store.preload_component(&bytes, &app.name))
+            })
+            .with_context(|| {
+                format!(
+                    "app `{}` failed to load from {}",
+                    app.name,
+                    app.path.display()
+                )
+            })?;
+        let described = rt
+            .block_on(async { tokio::task::block_in_place(|| plugin.describe()) })
+            .with_context(|| format!("app `{}` failed to describe itself", app.name))?;
+        requires.insert(
+            app.name.clone(),
+            described
+                .requires_apps()
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
+        );
+        preloaded.insert(app.name.clone(), plugin);
+    }
+    Ok((preloaded, requires))
+}
+
+/// Read every app's `requires-apps` and refuse a missing dependency or a cycle,
+/// without publishing any component.
+///
+/// `ferris site install-app` calls this after copying the component so an app
+/// whose requirements are not installed/enabled fails the install instead of
+/// producing a site that cannot boot.
+///
+/// # Errors
+///
+/// A component cannot be read/compiled/described, a required app is absent, or
+/// the graph has a cycle.
+pub fn validate_dependencies(
+    rt: &tokio::runtime::Runtime,
+    pool: Db,
+    dir: &Path,
+    apps: &[AppComponent],
+) -> Result<()> {
+    let store = new_store(pool.clone(), Some(dir))?;
+    // Mirror bootstrap: `describe()` may read the app's `config.toml`, so seed
+    // the same defaults before asking for `requires-apps`.
+    for app in apps {
+        if let Some(values) = read_world_config(&dir.join(&app.name))? {
+            rt.block_on(seed_config(&pool, &app.name, &values))
+                .with_context(|| format!("cannot apply the config of app `{}`", app.name))?;
+        }
+    }
+    let (_, requires) = preload_all(rt, &store, apps)?;
+    order_by_dependencies(apps, &requires)?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -401,6 +578,92 @@ mod tests {
 
     fn touch(dir: &Path, name: &str) {
         std::fs::write(dir.join(name), b"\0asm").unwrap();
+    }
+
+    fn component(name: &str) -> AppComponent {
+        AppComponent {
+            name: name.to_string(),
+            path: PathBuf::from(format!("{name}.wasm")),
+        }
+    }
+
+    fn requires(edges: &[(&str, &[&str])]) -> BTreeMap<String, Vec<String>> {
+        edges
+            .iter()
+            .map(|(app, deps)| {
+                (
+                    (*app).to_string(),
+                    deps.iter().map(|dep| (*dep).to_string()).collect(),
+                )
+            })
+            .collect()
+    }
+
+    /// Dependencies are published before dependents; independent apps keep the
+    /// discovered order. A diamond loads its shared dependency once.
+    #[test]
+    fn dependencies_load_before_the_apps_that_require_them() {
+        let apps = vec![
+            component("a"),
+            component("b"),
+            component("c"),
+            component("d"),
+        ];
+        let requires = requires(&[("a", &["b"]), ("b", &["c"]), ("c", &[]), ("d", &["b", "c"])]);
+        let ordered = order_by_dependencies(&apps, &requires).unwrap();
+        let names: Vec<&str> = ordered.iter().map(|app| app.name.as_str()).collect();
+        assert_eq!(names, vec!["c", "b", "a", "d"]);
+    }
+
+    #[test]
+    fn apps_without_dependencies_keep_the_discovered_order() {
+        let apps = vec![component("a"), component("b"), component("c")];
+        let ordered = order_by_dependencies(&apps, &requires(&[])).unwrap();
+        let names: Vec<&str> = ordered.iter().map(|app| app.name.as_str()).collect();
+        assert_eq!(names, vec!["a", "b", "c"]);
+    }
+
+    #[test]
+    fn a_duplicate_requirement_is_one_edge() {
+        let apps = vec![component("a"), component("b")];
+        let requires = requires(&[("a", &["b", "b"])]);
+        let ordered = order_by_dependencies(&apps, &requires).unwrap();
+        let names: Vec<&str> = ordered.iter().map(|app| app.name.as_str()).collect();
+        assert_eq!(names, vec!["b", "a"]);
+    }
+
+    #[test]
+    fn a_missing_dependency_fails_with_a_clear_error() {
+        let apps = vec![component("a")];
+        let requires = requires(&[("a", &["ghost"])]);
+        let error = order_by_dependencies(&apps, &requires)
+            .expect_err("a required app that is absent must fail the boot");
+        let message = error.to_string();
+        assert!(message.contains("`a`"), "{message}");
+        assert!(message.contains("`ghost`"), "{message}");
+        assert!(message.contains("not installed or enabled"), "{message}");
+    }
+
+    #[test]
+    fn a_dependency_cycle_fails_with_its_path() {
+        let apps = vec![component("a"), component("b"), component("c")];
+        let requires = requires(&[("a", &["b"]), ("b", &["c"]), ("c", &["a"])]);
+        let error =
+            order_by_dependencies(&apps, &requires).expect_err("a cycle must fail the boot");
+        let message = error.to_string();
+        assert!(message.contains("cycle"), "{message}");
+        assert!(
+            message.contains("a -> b -> c -> a") || message.contains("a -> c -> b -> a"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn a_self_dependency_is_a_cycle() {
+        let apps = vec![component("a")];
+        let requires = requires(&[("a", &["a"])]);
+        let error = order_by_dependencies(&apps, &requires).expect_err("self-cycle");
+        assert!(error.to_string().contains("a -> a"), "{error}");
     }
 
     #[test]

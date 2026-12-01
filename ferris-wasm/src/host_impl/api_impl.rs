@@ -7,10 +7,10 @@
 
 use super::RealHostApi;
 use crate::host::{
-    DnsZone, DocAggregateRow, DocAggregateSpec, DocOp, DocRecord, HostApi, ListDocsQuery,
-    OutboundHttpRequest, OutboundHttpResponse, OutboundStreamSpec, ProcessOutput, ProcessSpec,
-    RawSpec, ScheduleInfo, SchemaDoctypeMeta, StreamInfo, StreamListenerSpec, UdpListenerSpec,
-    UdpSpec, UserContext,
+    DnsZone, DocAggregateRow, DocAggregateSpec, DocOp, DocRecord, ExecutionContext, HostApi,
+    JobState, ListDocsQuery, OutboundHttpRequest, OutboundHttpResponse, OutboundStreamSpec,
+    ProcessOutput, ProcessSpec, RawSpec, RequestContext, ScheduleInfo, SchemaDoctypeMeta,
+    StreamInfo, StreamListenerSpec, UdpListenerSpec, UdpSpec, UserContext,
 };
 use anyhow::Result;
 
@@ -20,6 +20,10 @@ impl HostApi for RealHostApi {
 
     async fn docstore_list(&self, doctype: &str, query: &ListDocsQuery) -> Result<Vec<DocRecord>> {
         RealHostApi::docstore_list(self, doctype, query).await
+    }
+
+    async fn docstore_list_json(&self, doctype: &str, request: &str) -> Result<String> {
+        RealHostApi::docstore_list_json(self, doctype, request).await
     }
 
     async fn docstore_get(&self, doctype: &str, name: &str) -> Result<DocRecord> {
@@ -34,6 +38,10 @@ impl HostApi for RealHostApi {
         RealHostApi::docstore_create(self, doctype, data).await
     }
 
+    async fn docstore_create_no_events(&self, doctype: &str, data: &str) -> Result<DocRecord> {
+        RealHostApi::docstore_create_no_events(self, doctype, data).await
+    }
+
     async fn docstore_upsert(&self, doctype: &str, data: &str) -> Result<DocRecord> {
         RealHostApi::docstore_upsert(self, doctype, data).await
     }
@@ -46,8 +54,21 @@ impl HostApi for RealHostApi {
         RealHostApi::docstore_update(self, doctype, name, data).await
     }
 
+    async fn docstore_update_no_events(
+        &self,
+        doctype: &str,
+        name: &str,
+        data: &str,
+    ) -> Result<DocRecord> {
+        RealHostApi::docstore_update_no_events(self, doctype, name, data).await
+    }
+
     async fn docstore_delete(&self, doctype: &str, name: &str) -> Result<()> {
         RealHostApi::docstore_delete(self, doctype, name).await
+    }
+
+    async fn docstore_delete_no_events(&self, doctype: &str, name: &str) -> Result<()> {
+        RealHostApi::docstore_delete_no_events(self, doctype, name).await
     }
 
     async fn docstore_count(&self, doctype: &str, query: &ListDocsQuery) -> Result<u64> {
@@ -70,6 +91,14 @@ impl HostApi for RealHostApi {
         records: &[String],
     ) -> Result<Vec<DocRecord>> {
         RealHostApi::docstore_bulk_create(self, doctype, records).await
+    }
+
+    async fn docstore_bulk_create_no_events(
+        &self,
+        doctype: &str,
+        records: &[String],
+    ) -> Result<Vec<DocRecord>> {
+        RealHostApi::docstore_bulk_create_no_events(self, doctype, records).await
     }
 
     async fn docstore_apply(&self, ops: &[DocOp]) -> Result<Vec<DocRecord>> {
@@ -120,6 +149,20 @@ impl HostApi for RealHostApi {
         RealHostApi::notification_send(self, to, channel, title, message).await
     }
 
+    // -- execution context and log ------------------------------------------
+
+    async fn execution_context(&self) -> Result<ExecutionContext> {
+        RealHostApi::execution_context(self).await
+    }
+
+    async fn log(&self, app: &str, level: &str, message: &str) -> Result<()> {
+        RealHostApi::log(self, app, level, message)
+    }
+
+    fn set_request_context(&self, context: Option<RequestContext>) {
+        RealHostApi::set_request_context(self, context);
+    }
+
     // -- identity -----------------------------------------------------------
 
     async fn naming_next(&self, series: &str) -> Result<String> {
@@ -149,6 +192,19 @@ impl HostApi for RealHostApi {
 
     async fn scheduler_enqueue(&self, plugin: &str, job_type: &str, payload: &str) -> Result<()> {
         RealHostApi::scheduler_enqueue_for(self, plugin, job_type, payload).await
+    }
+
+    async fn scheduler_enqueue_id(
+        &self,
+        plugin: &str,
+        job_type: &str,
+        payload: &str,
+    ) -> Result<String> {
+        RealHostApi::scheduler_enqueue_id_for(self, plugin, job_type, payload).await
+    }
+
+    async fn scheduler_job_status(&self, plugin: &str, job_id: &str) -> Result<JobState> {
+        RealHostApi::scheduler_job_status(self, plugin, job_id).await
     }
 
     async fn scheduler_cancel(&self, plugin: &str, schedule_id: &str) -> Result<()> {
@@ -283,6 +339,30 @@ impl HostApi for RealHostApi {
 
     async fn config_delete(&self, plugin: &str, key: &str) -> Result<()> {
         RealHostApi::config_delete(self, plugin, key).await
+    }
+
+    // -- cache --------------------------------------------------------------
+
+    async fn cache_get(&self, app: &str, key: &str) -> Result<Option<String>> {
+        RealHostApi::cache_get(self, app, key).await
+    }
+
+    async fn cache_set(
+        &self,
+        app: &str,
+        key: &str,
+        value: &str,
+        ttl_seconds: Option<u32>,
+    ) -> Result<()> {
+        RealHostApi::cache_set(self, app, key, value, ttl_seconds).await
+    }
+
+    async fn cache_delete(&self, app: &str, key: &str) -> Result<bool> {
+        RealHostApi::cache_delete(self, app, key).await
+    }
+
+    async fn cache_clear(&self, app: &str) -> Result<()> {
+        RealHostApi::cache_clear(self, app).await
     }
 
     // -- schema -------------------------------------------------------------

@@ -220,6 +220,54 @@ pub struct EmailTemplate {
 }
 
 impl EmailTemplate {
+    /// Build a template from an `Email Template` document.
+    ///
+    /// The stored row uses `template_name`, but the engine keys a template by
+    /// its own `name`; reading `name` as a fallback keeps a value from a test
+    /// or a hand-built `Value` working. A row without a name registers nothing:
+    /// there is no key the job handler could look up.
+    #[must_use]
+    pub fn from_value(value: &Value) -> Option<Self> {
+        let name = value
+            .get("template_name")
+            .and_then(Value::as_str)
+            .or_else(|| value.get("name").and_then(Value::as_str))
+            .map(str::trim)
+            .filter(|name| !name.is_empty())?
+            .to_string();
+        let text = |field: &str| {
+            value
+                .get(field)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|body| !body.is_empty())
+                .map(str::to_string)
+        };
+        let subject = value
+            .get("subject")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        // `variables` is a Small Text column: one name per line (comma is
+        // tolerated for a hand-written value).
+        let variables = value
+            .get("variables")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .split(['\n', ','])
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_string)
+            .collect();
+        Some(Self {
+            name,
+            subject,
+            html_template: text("html_template"),
+            text_template: text("text_template"),
+            variables,
+        })
+    }
+
     pub fn new(name: String, subject: String) -> Self {
         Self {
             name,
@@ -380,6 +428,24 @@ mod tests {
         assert_eq!(template.name, "test");
         assert!(template.html_template.is_some());
         assert!(template.text_template.is_some());
+    }
+
+    #[test]
+    fn a_stored_email_template_row_becomes_an_engine_template() {
+        let value = ferris_core::value!({
+            "template_name": "Welcome",
+            "subject": "Hello {{ name }}",
+            "html_template": "<p>Hello {{ name }}</p>",
+            "text_template": "Hello {{ name }}",
+            "variables": "name\ncompany",
+        });
+        let template = EmailTemplate::from_value(&value).expect("named row");
+        assert_eq!(template.name, "Welcome");
+        assert_eq!(template.variables, vec!["name", "company"]);
+        assert!(template.html_template.is_some());
+
+        let unnamed = ferris_core::value!({ "subject": "No name" });
+        assert!(EmailTemplate::from_value(&unnamed).is_none());
     }
 
     #[test]

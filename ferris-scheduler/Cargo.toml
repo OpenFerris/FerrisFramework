@@ -8,11 +8,17 @@ authors = { workspace = true }
 repository = { workspace = true }
 description = "Cron scheduler for Ferris framework"
 
+[features]
+default = []
+# Declarative native module: the feature appears in the server's one registry.
+module = ["dep:ferris-api"]
+
 [lints]
 workspace = true
 
 [dependencies]
 ferris-core = { path = "../../FerrisCore/ferris-core" }
+ferris-api = { path = "../../FerrisCore/ferris-api", optional = true }
 ferris-db = { path = "../../FerrisCore/ferris-db" }
 ferris-jobs = { path = "../ferris-jobs" }
 serde = { workspace = true }

@@ -1,3 +1,5 @@
+#![allow(unused_crate_dependencies)]
+
 //! End-to-end proof for H2: the apps `ferris serve`/`run` publish at boot.
 //!
 //! `ferris-cli` exposes its command modules as a library, so these drive the

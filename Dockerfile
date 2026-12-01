@@ -2,7 +2,7 @@
 #
 # Ferris development environment.
 #
-# The image is the contract: Rust, Node, the WebAssembly targets and the
+# The image is the contract: Rust, Bun, the WebAssembly targets and the
 # component tooling are installed here, so a checkout builds the same way on
 # Linux, macOS or Windows (with Docker) without touching the host toolchain.
 #
@@ -17,9 +17,9 @@
 # intent, the digest is what makes two builds a year apart produce the same
 # image. The digests are the OCI image index of each tag, so amd64 and arm64
 # both resolve. Bump the tag and the digest together.
-FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS node
+FROM docker.io/oven/bun:1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643 AS bun
 
-FROM rust:1.98.1-bookworm@sha256:93ce27a88655056a51dbdd8f5f2d7ddc071c7b0070fb288a37b5a285fc83971e
+FROM rust:1.100.0-bookworm@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94
 
 ARG USER_NAME=ferris
 ARG USER_ID=1000
@@ -46,25 +46,23 @@ RUN apt-get update \
         sqlite3 \
     && rm -rf /var/lib/apt/lists/*
 
-# Node 24 is copied from the official image instead of Debian's older package:
-# the Desk, the documentation site and cargo-leptos expect a current Node.
-COPY --from=node /usr/local/bin/node /usr/local/bin/node
-COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
-RUN ln -sf ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
-    && ln -sf ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
+# Bun is the one JavaScript runtime and package manager: it builds and tests
+# the Desk, runs the audit scripts and provides `bunx` for the Tailwind CLI.
+COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
+RUN ln -sf /usr/local/bin/bun /usr/local/bin/bunx
 
 # The two targets the repository uses: the Desk's browser bundle and the app
 # component target. rust-toolchain.toml pins the same versions for editors.
 RUN rustup target add wasm32-unknown-unknown wasm32-wasip2
 
-# `wasm-bindgen` must match the crate version in Cargo.lock (0.2.128). The other
+# `wasm-bindgen` must match the crate version in Cargo.lock (0.2.130). The other
 # two are the tools the CLI invokes for the desktop/component workflow, pinned to
 # an exact version (DX-17) so a rebuild months later does not silently pick a new
 # cargo-leptos/wasm-tools: `--locked` only freezes each tool's own dependency
 # graph, it does not choose the version of the tool itself.
 #   - cargo-leptos 0.3.12 (crates.io)
 #   - wasm-tools 1.263.0 (crates.io; the version the dev image already had)
-RUN cargo install wasm-bindgen-cli --version 0.2.128 --locked \
+RUN cargo install wasm-bindgen-cli --version 0.2.130 --locked \
     && cargo install cargo-leptos --version 0.3.12 --locked \
     && cargo install wasm-tools --version 1.263.0 --locked
 
@@ -74,7 +72,10 @@ RUN groupadd -g "${GROUP_ID}" "${USER_NAME}" 2>/dev/null || true \
     && useradd --create-home --uid "${USER_ID}" --gid "${GROUP_ID}" \
         --shell /bin/bash "${USER_NAME}" \
     && mkdir -p /workspace \
-    && chown -R "${USER_ID}:${GROUP_ID}" /workspace
+    && chown -R "${USER_ID}:${GROUP_ID}" /workspace \
+    # Cargo writes the registry cache while building the workspace. The tools
+    # above are installed as root, so hand the cache to the unprivileged user.
+    && chown -R "${USER_ID}:${GROUP_ID}" /usr/local/cargo
 
 USER ${USER_NAME}
 WORKDIR /workspace

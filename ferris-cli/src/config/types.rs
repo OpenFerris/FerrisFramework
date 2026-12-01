@@ -63,6 +63,12 @@ pub struct CliConfig {
     /// CLI-specific settings and feature unlocks.
     #[serde(default)]
     pub cli: CliSettings,
+    /// Which values the environment supplied. A site may rewrite the process
+    /// database/Redis, but never a value `DATABASE_URL`/`REDIS_URL` already
+    /// set: the environment wins over `site_config.json` and
+    /// `common_site_config.json`, exactly like Frappe.
+    #[serde(skip)]
+    pub env_overrides: EnvOverrides,
     pub custom: HashMap<String, serde_json::Value>,
 
     /// Where this config was read from. Not part of the config file: it is how
@@ -110,10 +116,24 @@ impl fmt::Debug for CliConfig {
             .field("secrets", &self.secrets)
             .field("i18n", &self.i18n)
             .field("cli", &self.cli)
+            .field("env_overrides", &self.env_overrides)
             .field("custom", &custom)
             .field("source", &self.source)
             .finish()
     }
+}
+
+/// The values the environment supplied before a site is applied.
+///
+/// Kept as flags rather than comparing values: an operator may legitimately
+/// set `REDIS_URL` to the same URL a site names, and the site still must not
+/// be treated as the source of truth.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct EnvOverrides {
+    /// `DATABASE_URL` was present.
+    pub database: bool,
+    /// `REDIS_URL` was present.
+    pub redis: bool,
 }
 
 /// Key names whose value is a secret wherever they appear — including inside

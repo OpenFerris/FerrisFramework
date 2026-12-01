@@ -1,8 +1,7 @@
 //! Fixtures shared by the descriptor projection tests.
 
-use crate::ferris::framework::descriptor::{
-    DocView as DeclaredView, Doctype, Field, FieldConfig, Index,
-};
+use crate::ferris::framework::descriptor_data::{Doctype, Field, FieldConfig, Index};
+use crate::ferris::framework::descriptor_ui::DocView as DeclaredView;
 
 /// A doctype with every capability closed and no indexes, opening its
 /// documents in the built-in form.
@@ -66,7 +65,7 @@ pub(super) fn config_field(name: &str, fieldtype: &str) -> Field {
 
 pub(super) fn index(fields: &[&str], unique: bool) -> Index {
     Index {
-        fields: fields.iter().map(|s| s.to_string()).collect(),
+        fields: fields.iter().map(ToString::to_string).collect(),
         unique,
     }
 }

@@ -1,3 +1,5 @@
+#![allow(unused_crate_dependencies)]
+
 //! Empirical proof for the typed `handle-request` boundary (WIT 2.0.0, P1).
 //!
 //! 1.0 passed `(route, body: string)`: method, query, headers and binary
@@ -8,8 +10,8 @@
 //! answers with a status and headers of its own.
 //!
 //! The host-side half (axum request → record, record → axum response) is
-//! covered by `ferris-server`'s and `ferris-web`'s `plugin_request_tests`
-//! and by `ferris_wasm::http::sanitize_response_headers`'s unit tests.
+//! covered by `ferris-server`'s `plugin_request_tests` and by
+//! `ferris_wasm::http::sanitize_response_headers`'s unit tests.
 //!
 //! Build the fixture first (it skips — loudly — when absent):
 //! ```sh
@@ -20,7 +22,7 @@ use std::path::{Path, PathBuf};
 
 use ferris_core::{DatabaseConfig, DatabaseType, SslMode};
 use ferris_db::create_pool;
-use ferris_wasm::{HttpRequest, PluginStore, RuntimeConfig, SharedRuntime};
+use ferris_wasm::{PluginStore, Request, RuntimeConfig, SharedRuntime};
 
 /// One dev server's plugin store on in-memory SQLite. Epoch interrupts stay
 /// off: nothing ticks the epoch in a test, so the call deadlines never fire.
@@ -81,7 +83,7 @@ async fn request_crosses_and_response_passes_back() {
         return;
     };
     let raw_body = vec![0u8, 159, 146, 150, b'O', b'K', 0xff];
-    let request = HttpRequest {
+    let request = Request {
         method: "PATCH".to_string(),
         path: "/echo".to_string(),
         query: "a=1&b=héllo+world".to_string(),
@@ -113,6 +115,74 @@ async fn request_crosses_and_response_passes_back() {
     );
 }
 
+/// The request's context headers reach `platform.context`: correlation id,
+/// locale and timezone are the guest-visible facts, so the host must hand
+/// `Request.headers` through untouched. This is the half the server's
+/// `/api/method` forwarder relies on — it now forwards those headers instead of
+/// only `content-type` (see `ferris-server`'s `request_context`).
+#[tokio::test(flavor = "multi_thread")]
+async fn context_headers_reach_the_guest() {
+    let Some(store) = loaded_store().await else {
+        return;
+    };
+    // `platform.context` blocks on the host runtime through the import bridge,
+    // so this needs the production shape: a multi-thread runtime plus
+    // `block_in_place` (what `run_plugin` does around the guest).
+    let resp = tokio::task::block_in_place(|| {
+        store.handle_request(
+            "probe",
+            &Request {
+                method: "POST".to_string(),
+                path: "/context".to_string(),
+                query: String::new(),
+                headers: vec![
+                    ("x-request-id".to_string(), "req-42".to_string()),
+                    ("accept-language".to_string(), "es-ES,es;q=0.9".to_string()),
+                    ("x-timezone".to_string(), "Europe/Madrid".to_string()),
+                ],
+                body: vec![],
+                client_identity: None,
+            },
+        )
+    })
+    .expect("/context answers");
+
+    assert_eq!(
+        String::from_utf8_lossy(&resp.body),
+        "es-ES|Europe/Madrid|req-42|false",
+        "the request id, locale and timezone must reach `platform.context`"
+    );
+}
+
+/// Off an HTTP request (no context header) the guest reports the host defaults
+/// and no correlation id, never a stale one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_without_context_headers_has_no_request_id() {
+    let Some(store) = loaded_store().await else {
+        return;
+    };
+    let resp = tokio::task::block_in_place(|| {
+        store.handle_request(
+            "probe",
+            &Request {
+                method: "GET".to_string(),
+                path: "/context".to_string(),
+                query: String::new(),
+                headers: vec![],
+                body: vec![],
+                client_identity: None,
+            },
+        )
+    })
+    .expect("/context answers");
+
+    assert_eq!(
+        String::from_utf8_lossy(&resp.body),
+        "en|UTC|-|false",
+        "no header, no request id; locale/timezone fall back to the host defaults"
+    );
+}
+
 /// The guest owns the response: an unusual status, its own content-type and
 /// a binary body survive the host boundary (1.x could only ever answer
 /// 200/text-plain).
@@ -124,7 +194,7 @@ async fn guest_chooses_status_headers_and_body() {
     let resp = store
         .handle_request(
             "probe",
-            &HttpRequest {
+            &Request {
                 method: "GET".to_string(),
                 path: "/teapot".to_string(),
                 query: String::new(),
@@ -156,7 +226,7 @@ async fn unknown_route_still_errors() {
     let err = store
         .handle_request(
             "probe",
-            &HttpRequest {
+            &Request {
                 method: "GET".to_string(),
                 path: "/nope".to_string(),
                 query: String::new(),
@@ -205,7 +275,7 @@ async fn loading_a_second_app_keeps_the_first_addressable() {
     let resp = store
         .handle_request(
             "probe-a",
-            &HttpRequest {
+            &Request {
                 method: "GET".to_string(),
                 path: "/echo".to_string(),
                 query: String::new(),

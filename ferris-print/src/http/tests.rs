@@ -67,17 +67,21 @@ async fn fixture_state() -> (ApiState, String) {
 }
 
 async fn create_format(state: &ApiState, body: serde_json::Value) -> String {
-    let meta = ferris_api::store::effective_meta(&state.pool, formats::PRINT_FORMAT)
+    create_row(state, formats::PRINT_FORMAT, body).await
+}
+
+async fn create_row(state: &ApiState, doctype: &str, body: serde_json::Value) -> String {
+    let meta = ferris_api::store::effective_meta(&state.pool, doctype)
         .await
         .unwrap()
-        .expect("Print Format is registered");
-    let mut ctx = EngineContext::new(formats::PRINT_FORMAT.to_string(), "");
+        .unwrap_or_else(|| panic!("{doctype} is registered"));
+    let mut ctx = EngineContext::new(doctype.to_string(), "");
     ctx.meta = Some(&meta);
     ctx.user = Some(system());
     let doc = DocumentEngine::new(state.pool.clone())
         .create(&ctx, Value::from_json(body))
         .await
-        .expect("Print Format row");
+        .unwrap_or_else(|error| panic!("{doctype} row: {error}"));
     doc.get("name")
         .and_then(Value::as_str)
         .unwrap_or_default()
@@ -331,6 +335,7 @@ fn a_template_never_sees_user_credentials() {
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)] // one test drives render, preview, formats and save.
 async fn the_print_base_methods_render_and_preview_through_the_registry() {
     use base64::Engine as _;
     use ferris_api::MethodRegistry;
@@ -419,4 +424,86 @@ async fn the_print_base_methods_render_and_preview_through_the_registry() {
         saved.get("format_name").and_then(Value::as_str),
         Some("Saved by method")
     );
+
+    let name = saved
+        .get("name")
+        .and_then(Value::as_str)
+        .expect("the saved name");
+    let stored = load_format(
+        &test_host(&state),
+        FIXTURE,
+        Some(name),
+        PrintSettings::default(),
+    )
+    .await
+    .expect("the saved format loads");
+    assert_eq!(stored.template, "#text[{{ doc.title | typst }}]");
+    assert_eq!(stored.engine, FormatEngine::Jinja);
+    assert_eq!(
+        stored.sample_data.get("title").and_then(Value::as_str),
+        Some("Saved sample")
+    );
+}
+
+/// The public contract names the formats method `print.formats`, while the
+/// historical `print.formats.list` stays registered for existing apps. The
+/// render method accepts `output` as an alias for the output format, and a
+/// caller without `Print` is still refused.
+#[tokio::test]
+async fn the_short_print_names_and_output_alias_work() {
+    use base64::Engine as _;
+    use ferris_api::MethodRegistry;
+    use ferris_document::with_user;
+
+    let (state, name) = fixture_state().await;
+    let host = std::sync::Arc::new(test_host(&state));
+    let methods = MethodRegistry::new();
+    methods::install(&methods, host);
+
+    let formats = with_user(
+        Some(system()),
+        methods.call(
+            methods::FORMATS_ALIAS_METHOD,
+            Value::from_json(json!({ "doctype": FIXTURE })),
+        ),
+    )
+    .await
+    .expect("print.formats");
+    assert!(formats.as_array().is_some_and(|items| !items.is_empty()));
+
+    let rendered = with_user(
+        Some(system()),
+        methods.call(
+            methods::RENDER_METHOD,
+            Value::from_json(json!({
+                "doctype": FIXTURE,
+                "name": name,
+                "format": "builtin",
+                "output": "html",
+            })),
+        ),
+    )
+    .await
+    .expect("print.render with output");
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(
+            rendered
+                .get("bytes_base64")
+                .and_then(Value::as_str)
+                .expect("base64 payload"),
+        )
+        .expect("base64 decodes");
+    assert_eq!(rendered.get("format").and_then(Value::as_str), Some("html"));
+    assert!(!bytes.is_empty(), "the builtin HTML layout renders");
+
+    let denied = with_user(
+        Some(user(&["No Print"])),
+        methods.call(
+            methods::FORMATS_ALIAS_METHOD,
+            Value::from_json(json!({ "doctype": FIXTURE })),
+        ),
+    )
+    .await
+    .expect_err("formats require Print on the DocType");
+    assert!(matches!(&denied, Error::Authz(_)), "{denied}");
 }

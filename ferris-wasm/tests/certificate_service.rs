@@ -1,3 +1,5 @@
+#![allow(unused_crate_dependencies)]
+
 //! End-to-end proof of the certificate boundary.
 //!
 //! A verified client certificate is a **device** credential, not a role. The
@@ -49,7 +51,7 @@ use ferris_db::Db;
 use ferris_document::DocumentEngine;
 use ferris_schema::{DoctypeMeta, FieldMeta, register_doctype};
 use ferris_wasm::ferris::framework::types::ClientIdentity;
-use ferris_wasm::{HttpRequest, PluginStore, RuntimeConfig, SharedRuntime};
+use ferris_wasm::{PluginStore, Request, RuntimeConfig, SharedRuntime};
 
 /// The doctype the fixture writes, registered here so the write has a table to
 /// land in and the only thing that can deny it is authorization.
@@ -145,8 +147,8 @@ async fn load_into(store: &PluginStore) -> bool {
     true
 }
 
-fn request(client_identity: Option<ClientIdentity>) -> HttpRequest {
-    HttpRequest {
+fn request(client_identity: Option<ClientIdentity>) -> Request {
+    Request {
         method: "POST".to_string(),
         path: "/write-eq".to_string(),
         query: String::new(),

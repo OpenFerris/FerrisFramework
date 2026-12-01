@@ -18,10 +18,15 @@ workspace = true
 # and only the feature pulls it in, so `--no-default-features --features api`
 # links neither Leptos nor wasmtime nor the verticals. `scheduler` and `email`
 # imply `jobs` because both run on the job queue.
+#
+# `cms` is the public-site surface (Website DocTypes + pages/forms) with no
+# Leptos. `web` is the Desk and implies it: the Website workspace links those
+# DocTypes, so a Desk build cannot leave them out.
 [features]
 default = [
     "api",
     "web",
+    "cms",
     "realtime",
     "jobs",
     "scheduler",
@@ -33,35 +38,30 @@ default = [
     "wasm",
 ]
 api = []
-web = [
-    "dep:ferris-web",
-    "dep:leptos",
-    "dep:leptos_axum",
-    "dep:leptos_config",
-    "dep:any_spawner",
-    "dep:serde",
-]
+cms = ["dep:ferris-website"]
+# The Desk is the Solid SPA: `web` adds its static terminal on top of `cms`,
+# nothing is server-rendered and no Leptos dependency is linked.
+web = ["cms", "dep:tower"]
 realtime = ["dep:ferris-realtime", "dep:socketioxide"]
-jobs = ["dep:ferris-jobs", "dep:redis", "dep:async-trait"]
+jobs = ["dep:ferris-jobs", "dep:redis"]
 scheduler = ["jobs", "dep:ferris-scheduler"]
 email = ["jobs", "dep:ferris-email"]
 files = ["dep:ferris-files"]
 print = ["dep:ferris-print"]
 report = ["dep:ferris-report"]
-integrations = ["dep:ferris-integrations"]
+integrations = ["dep:ferris-integrations", "ferris-integrations/ldap"]
 wasm = [
     "dep:ferris-wasm",
     "dep:socket2",
-    "dep:async-trait",
     "dep:futures-util",
     "dep:parking_lot",
-    "dep:serde",
     "dep:tokio-tungstenite",
     "dep:tokio-stream",
 ]
 full = [
     "api",
     "web",
+    "cms",
     "realtime",
     "jobs",
     "scheduler",
@@ -85,26 +85,30 @@ ferris-document = { path = "../../FerrisCore/ferris-document" }
 
 # Verticals: each one optional, pulled in only by its own feature.
 ferris-files = { path = "../ferris-files", features = ["http"], optional = true }
-ferris-realtime = { path = "../ferris-realtime", optional = true }
-ferris-web = { path = "../ferris-web", features = ["ssr"], optional = true }
-ferris-jobs = { path = "../ferris-jobs", optional = true }
-ferris-scheduler = { path = "../ferris-scheduler", optional = true }
+ferris-realtime = { path = "../ferris-realtime", features = ["module"], optional = true }
+ferris-website = { path = "../ferris-website", optional = true }
+ferris-jobs = { path = "../ferris-jobs", features = ["module"], optional = true }
+ferris-scheduler = { path = "../ferris-scheduler", features = ["module"], optional = true }
 ferris-email = { path = "../ferris-email", features = ["module"], optional = true }
 ferris-print = { path = "../ferris-print", features = ["http"], optional = true }
 ferris-report = { path = "../ferris-report", features = ["http"], optional = true }
 ferris-integrations = { path = "../ferris-integrations", features = ["runtime", "module"], optional = true }
 ferris-wasm = { path = "../ferris-wasm", optional = true }
+# Server Script and Script Report. Always compiled: the `Server Script` and
+# `Report` DocTypes exist in every build, and the client endpoint is part of the
+# API base. Rhai is pure Rust, so this costs no native stack.
+ferris-script = { path = "../ferris-script", features = ["module"] }
 
 # Optional dependencies that exist only for one optional subsystem: keeping them
 # non-optional would either fail `unused_crate_dependencies` in an `api`-only
 # build or link a stack (socketioxide, tungstenite, a second executor) nobody
 # asked for.
-async-trait = { workspace = true, optional = true }
-any_spawner = { workspace = true, optional = true }
+#
+# `async-trait` is not one of them: the script method implements the
+# `MethodHandler` trait, which is declared with `#[async_trait]`, in every API
+# build.
+async-trait = { workspace = true }
 futures-util = { workspace = true, optional = true }
-leptos = { workspace = true, features = ["ssr"], optional = true }
-leptos_axum = { workspace = true, optional = true }
-leptos_config = { workspace = true, optional = true }
 parking_lot = { workspace = true, optional = true }
 redis = { workspace = true, optional = true }
 socketioxide = { workspace = true, optional = true }
@@ -119,12 +123,15 @@ base64 = { workspace = true }
 rcgen = { workspace = true }
 rustls = { workspace = true }
 rustls-pemfile = { workspace = true }
-serde = { workspace = true, optional = true }
+# The framework base methods (`/api/method`) always deserialize their params,
+# so `serde` is part of the API base, not of the optional email feature.
+serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 time = { workspace = true }
 tokio = { workspace = true }
 tokio-rustls = { workspace = true }
+tower = { workspace = true, optional = true }
 tower-http = { workspace = true }
 tracing = { workspace = true }
 uuid = { workspace = true }

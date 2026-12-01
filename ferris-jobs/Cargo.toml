@@ -8,11 +8,18 @@ authors = { workspace = true }
 repository = { workspace = true }
 description = "Background job queue for Ferris framework"
 
+[features]
+default = []
+# Declarative native module: the feature appears in the server's one registry.
+# The queue/workers stay host services (see `src/module.rs`).
+module = ["dep:ferris-api"]
+
 [lints]
 workspace = true
 
 [dependencies]
 ferris-core = { path = "../../FerrisCore/ferris-core" }
+ferris-api = { path = "../../FerrisCore/ferris-api", optional = true }
 ferris-db = { path = "../../FerrisCore/ferris-db" }
 serde = { workspace = true }
 serde_json = { workspace = true }

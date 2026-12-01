@@ -62,7 +62,7 @@ pub struct HostState {
     /// denied until `ferris app install` writes the file.
     pub(super) approved: ApprovedGrants,
     /// The pubsub channels the app declared, `None` while it has not described
-    /// itself. `Some(set)` is enforcement: `io::publish` refuses a channel the
+    /// itself. `Some(set)` is enforcement: `events.publish` refuses a channel the
     /// declaration does not name.
     pub(super) subscriptions: Option<BTreeSet<String>>,
     /// Config keys the app declared as `secret`. The guest can never read one
@@ -75,7 +75,7 @@ pub struct HostState {
     worlds_root: Option<PathBuf>,
     /// The world mounted for this instance, once `mount_world` ran.
     world: Option<PathBuf>,
-    /// `DocType` documents the app declared through `schema::declare-doctype` during
+    /// `DocType` documents the app declared through `schema.declare-doctype` during
     /// `describe()`. Consumed by the plugin store after the call returns, so a
     /// declaration that fails validation never reaches the registry.
     pub(super) declared_doctypes: Vec<String>,
@@ -83,8 +83,8 @@ pub struct HostState {
     /// declared `threads` capability can be honoured. Set from
     /// [`RuntimeConfig`](crate::RuntimeConfig) at instantiation; `false` for a
     /// store that never saw an engine (a tool, a unit test), which keeps the
-    /// grant out of `platform::grants` and `threads` out of
-    /// `platform::features`.
+    /// grant out of `platform.grants` and `threads` out of
+    /// `platform.features`.
     threads_supported: bool,
 }
 
@@ -135,7 +135,7 @@ impl HostState {
         &self.api
     }
 
-    /// Take the `DocType` documents declared through `schema::declare-doctype` since the
+    /// Take the `DocType` documents declared through `schema.declare-doctype` since the
     /// last call. The vector is emptied so a second `describe()` cannot replay
     /// the same declarations.
     pub fn take_declared_doctypes(&mut self) -> Vec<String> {
@@ -180,7 +180,7 @@ impl HostState {
     /// Called once at instantiation from
     /// [`RuntimeConfig::wasm_threads`](crate::RuntimeConfig::wasm_threads).
     /// There is no import to gate: the guest starts its own threads, and this
-    /// flag is what `platform::grants`/`platform::features` report.
+    /// flag is what `platform.grants`/`platform.features` report.
     pub const fn set_threads_supported(&mut self, supported: bool) {
         self.threads_supported = supported;
     }
@@ -339,7 +339,7 @@ impl HostState {
         self.approved.grant_set()
     }
 
-    /// Record the pubsub channels the app declared, so `io::publish` can
+    /// Record the pubsub channels the app declared, so `events.publish` can
     /// enforce the declaration. `None` means "not described yet" and leaves
     /// the pre-13 behaviour in place.
     pub fn set_subscriptions(&mut self, channels: Option<BTreeSet<String>>) {

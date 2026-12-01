@@ -1,0 +1,28 @@
+[package]
+name = "ferris-script"
+version = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+rust-version = { workspace = true }
+authors = { workspace = true }
+repository = { workspace = true }
+description = "Sandboxed Rhai engine for Ferris Server Script and Script Report"
+
+[features]
+default = []
+# Declarative native module: the feature appears in the server's one registry.
+# The engine stays pure; the host owns the catalogue and its hooks.
+module = ["dep:ferris-api"]
+
+[lints]
+workspace = true
+
+[dependencies]
+ferris-core = { path = "../../FerrisCore/ferris-core" }
+ferris-api = { path = "../../FerrisCore/ferris-api", optional = true }
+# `sync` is required: the host runs the engine from blocking tasks.
+# `serde` is how `Dynamic` crosses back into `ferris_core::Value`.
+rhai = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }

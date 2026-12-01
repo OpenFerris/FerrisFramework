@@ -73,6 +73,12 @@ impl Server {
             );
         }
 
+        // Register the `sms` notification provider before any guest can call
+        // `io::notify`. A missing `FERRIS_SMS_WEBHOOK_URL` leaves the channel
+        // fail-closed; the host logs the disabled state once.
+        #[cfg(feature = "wasm")]
+        let _ = ferris_wasm::install_sms_from_env();
+
         // A config that asks for a subsystem this binary lacks is a boot error,
         // never a silent no-op: the process would otherwise report itself
         // healthy while serving less than its configuration declares.
@@ -283,6 +289,33 @@ impl Server {
             warn!("reference: could not seed a row — {line}");
         }
 
+        // LDAP login: read and validate `LDAP Settings` once, after the Singles
+        // are materialised and the secret keyring is installed (the service
+        // bind password is a recoverable `Secret`). A missing/disabled row
+        // installs no provider, so `/api/auth/login` never touches LDAP. An
+        // enabled but invalid row fails boot: starting with the directory
+        // silently disabled would leave the local password as an unintended
+        // fallback.
+        #[cfg(feature = "integrations")]
+        let session_handlers = {
+            let context = ferris_integrations::runtime::IntegrationsContext::new(pool.clone())
+                .with_features(settings.config.features.clone());
+            match ferris_integrations::runtime::ldap::provider::LdapLoginProvider::from_context(
+                &context,
+            )
+            .await
+            {
+                Ok(Some(provider)) => {
+                    info!("LDAP login enabled from LDAP Settings");
+                    session_handlers.with_external_login(Arc::new(provider))
+                }
+                Ok(None) => session_handlers,
+                Err(error) => {
+                    anyhow::bail!("LDAP Settings is enabled but invalid: {error}");
+                }
+            }
+        };
+
         // Audit sink: the events are emitted by `ferris-api` (login/logout) and
         // `ferris-files` (file reads), which cannot depend on the host. The
         // sink spawns the write so a slow insert never delays the operation it
@@ -367,11 +400,19 @@ impl Server {
                 );
             }
             if has_background_role && settings.config.features.email {
-                Some(crate::background::build_email_hub(settings, &pool).await?)
+                // Shared with `build_router`: the Desk's email routes use the
+                // one hub the worker drains, never a second queue.
+                Some(Arc::new(
+                    crate::background::build_email_hub(settings, &pool).await?,
+                ))
             } else {
                 None
             }
         };
+
+        // The `email.send` base method reaches the same `EmailTransport` the
+        // routes use; `build_router` installs it before the module methods are
+        // registered.
 
         // The default job queue is built before the modules boot, so the
         // `QueuePort` handle is available to a module's `boot` and not only to
@@ -406,7 +447,7 @@ impl Server {
         let integrations_state =
             ferris_integrations::runtime::IntegrationsContext::new(pool.clone())
                 .with_features(settings.config.features.clone())
-                .with_mailer(crate::background::integrations_mailer(email_hub.as_ref()));
+                .with_mailer(crate::background::integrations_mailer(email_hub.as_deref()));
         // The dispatcher takes its own copy of the context: `install` consumes
         // one, the worker registers handlers from the other. Both exist only when
         // both features do, so a build without a background role consumes the
@@ -477,6 +518,8 @@ impl Server {
             backend,
             session_store,
             &modules,
+            #[cfg(feature = "email")]
+            email_hub.clone(),
         );
 
         // The sockets an app declared. Registered before the listener

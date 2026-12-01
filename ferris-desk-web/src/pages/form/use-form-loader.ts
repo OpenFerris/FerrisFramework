@@ -1,0 +1,426 @@
+/**
+ * The form's loading controller: artifact, metadata, document and the core
+ * handle, plus the two reload paths (`refreshDoc` after a save and
+ * `refreshMeta` after a layout write).
+ *
+ * It owns the wasm lease and the credentials the core needs (`FormHooks`), so
+ * the page never dispatches a command against a handle it no longer owns. The
+ * actual field commands live in `use-form-actions`; this module only opens,
+ * adopts and releases the form, and writes `FormView` on every envelope.
+ *
+ * A `load()` generation is observed through `loadToken`: a slower earlier read
+ * must never paint over a newer route, and a handle opened for a lost
+ * generation is released instead of adopted.
+ */
+
+import { createSignal, type Accessor } from "solid-js";
+import { useNavigate } from "@solidjs/router";
+
+import { readTitleField } from "@/components/form/form-helpers";
+import { applyClientScripts } from "@/components/form/useClientScripts";
+import { t } from "@/app/text";
+import {
+  apiGet,
+  errorText,
+  formCommand,
+  pushToast,
+  runFormEffects,
+  type FormHooks,
+} from "@/lib/effects";
+import {
+  createClientScriptEventRegistry,
+  type ClientScriptEvent,
+  type ClientScriptEventResult,
+} from "@/lib/client-scripts";
+import { createHandleLease } from "@/lib/handle-lease";
+import { readPrefill, shouldPrefill } from "@/lib/form-query";
+import { isSingle } from "@/lib/meta";
+import { invalidateMeta, loadMeta } from "@/lib/meta-cache";
+import { translate } from "@/lib/translate";
+import { loadDesk, openForm, type FormArtifact, type WasmFailure } from "@/lib/wasm";
+import type { FormCommand, FormView, JsonValue } from "@/types/bridge";
+
+/** The Client Script writes the loader performs once the form exists. */
+export interface FormScriptPorts {
+  sendText: (field: string, text: string) => void;
+  sendCheck: (field: string, checked: boolean) => void;
+}
+
+export interface FormLoaderDeps {
+  moduleName: Accessor<string>;
+  doctype: Accessor<string>;
+  documentName: Accessor<string>;
+  isNew: Accessor<boolean>;
+  isLayout: Accessor<boolean>;
+  /** The route's query, read when a `new` document is prefilled. */
+  search: Record<string, string | string[] | undefined>;
+  /** Reset the per-opening UI state before a new load reads anything. */
+  onLoadStart: () => void;
+  /** A command-driven navigation must step past the unsaved-changes guard. */
+  bypassGuard: () => void;
+}
+
+export function useFormLoader(deps: FormLoaderDeps) {
+  const navigate = useNavigate();
+
+  const [artifact, setArtifact] = createSignal<FormArtifact | null>(null);
+  const [view, setView] = createSignal<FormView | null>(null);
+  const [doc, setDoc] = createSignal<JsonValue>(null);
+  const [metaState, setMetaState] = createSignal<unknown>(null);
+  const [titleField, setTitleField] = createSignal<string | null>(null);
+  const [failure, setFailure] = createSignal<string | null>(null);
+  const [missing, setMissing] = createSignal<WasmFailure | null>(null);
+  const [activeTab, setActiveTab] = createSignal<string | null>(null);
+
+  const lease = createHandleLease<FormArtifact>((module, opened) => {
+    module.form_close(opened);
+  });
+  let metaValue: unknown = null;
+  let disposed = false;
+  /**
+   * Handlers registered by the open form's Client Scripts. A new opening gets
+   * a fresh registry: disposed ones ignore late registrations from a script
+   * whose load already lost the race.
+   */
+  let scriptEvents = createClientScriptEventRegistry();
+  /** Increments per `load()`; a slower earlier load must not paint over it. */
+  let loadToken = 0;
+
+  const close = () => {
+    lease.releaseCurrent();
+  };
+
+  const fetchDocument = async () => {
+    if (deps.isLayout()) {
+      return null;
+    }
+    if (isSingle(metaValue) || !deps.isNew()) {
+      const path = isSingle(metaValue)
+        ? `/api/single/${encodeURIComponent(deps.doctype())}`
+        : `/api/resource/${encodeURIComponent(deps.doctype())}/${encodeURIComponent(deps.documentName())}`;
+      return apiGet(path);
+    }
+    return null;
+  };
+
+  const isOk = (outcome: Awaited<ReturnType<typeof apiGet>>): boolean =>
+    outcome.ok && outcome.status >= 200 && outcome.status < 300;
+
+  async function refreshDoc(): Promise<void> {
+    // A Single has no `:name` segment but still has a stored document; only a
+    // genuinely empty (not-yet-created) record has nothing to read.
+    if (deps.isLayout() || (deps.isNew() && !isSingle(metaValue))) {
+      setDoc(null);
+      return;
+    }
+    const outcome = await fetchDocument();
+    if (!disposed && outcome !== null && isOk(outcome) && outcome.ok) {
+      const body = outcome.body as JsonValue;
+      setDoc(body);
+      // A Client Script's `refresh` sees the same document the form now shows.
+      await scriptEvents.emit("refresh", body);
+    }
+  }
+
+  /** Re-read the metadata into the live handle (layout writes). */
+  async function refreshMeta(): Promise<void> {
+    const module = artifact();
+    const target = lease.current();
+    if (module === null || target === null) {
+      return;
+    }
+    invalidateMeta(deps.doctype());
+    const body = await loadMeta(deps.doctype());
+    // The metadata read is an await: the route may have moved on and released
+    // this handle. Never dispatch into a form the page no longer owns.
+    if (disposed || lease.current() !== target) {
+      return;
+    }
+    if (body === null) {
+      pushToast(
+        "error",
+        t("components.form.write.error.reload_meta", [["doctype", deps.doctype()]]),
+      );
+      return;
+    }
+    metaValue = body;
+    setMetaState(body);
+    setTitleField(readTitleField(body));
+    await formCommand(
+      module,
+      target,
+      { Loaded: { meta: metaValue, doc: null, is_new: false } },
+      hooks,
+    );
+  }
+
+  const hooks: FormHooks = {
+    translate,
+    navigate: (to, replace) => {
+      deps.bypassGuard();
+      void navigate(to, { replace });
+    },
+    notify: pushToast,
+    meta: () => metaValue,
+    isNew: deps.isNew,
+    reload: async () => {
+      if (deps.isLayout()) {
+        await refreshMeta();
+        return;
+      }
+      const module = artifact();
+      const target = lease.current();
+      if (module === null || target === null) {
+        return;
+      }
+      if (deps.isNew() && !isSingle(metaValue)) {
+        // A new document has nothing to fetch; re-reading the metadata is what
+        // resets the form to its declared defaults.
+        await formCommand(
+          module,
+          target,
+          { Loaded: { meta: metaValue, doc: null, is_new: true } },
+          hooks,
+        );
+        return;
+      }
+      const outcome = await fetchDocument();
+      if (outcome === null) {
+        return;
+      }
+      // A route change may have opened a newer form while the read was in
+      // flight; its handle must not receive this generation's answer.
+      if (disposed || lease.current() !== target) {
+        return;
+      }
+      if (!isOk(outcome) || !outcome.ok) {
+        pushToast("error", errorText(outcome, t("components.form.write.error.reload")));
+        return;
+      }
+      await formCommand(
+        module,
+        target,
+        { Loaded: { meta: metaValue, doc: outcome.body as JsonValue, is_new: false } },
+        hooks,
+      );
+      await refreshDoc();
+    },
+    onEnvelope: (envelope) => {
+      if (disposed) {
+        return;
+      }
+      setView(envelope.view);
+    },
+    onWrite: async (result) => {
+      // Only a successful Save runs `after_save`; submit/cancel/delete keep
+      // their server-side lifecycle and the other events are the script's own.
+      if (disposed || !result.ok || result.verb !== "save" || result.doc === null) {
+        return;
+      }
+      await scriptEvents.emit("after_save", result.doc);
+    },
+  };
+
+  const load = async (ports: FormScriptPorts) => {
+    const token = ++loadToken;
+    const stale = () => disposed || token !== loadToken;
+    const type = deps.doctype();
+    if (type === "") {
+      setFailure(t("components.form.load.no_doctype"));
+      return;
+    }
+
+    // Every opening owns its handlers. The old registry is disposed before the
+    // first await, so a slow script from the previous route cannot register
+    // into the new form.
+    scriptEvents.dispose();
+    const events = createClientScriptEventRegistry();
+    scriptEvents = events;
+
+    close();
+    setFailure(null);
+    setMissing(null);
+    setView(null);
+    setActiveTab(null);
+    deps.onLoadStart();
+    setTitleField(null);
+    metaValue = null;
+    setMetaState(null);
+    setDoc(null);
+
+    const loaded = await loadDesk("form");
+    if (stale()) {
+      return;
+    }
+    if (!loaded.ok) {
+      setMissing(loaded);
+      return;
+    }
+    setArtifact(loaded.module);
+
+    const metaBody = await loadMeta(type);
+    if (stale()) {
+      return;
+    }
+    if (metaBody === null) {
+      setFailure(
+        t("components.form.load.meta_failed", [["doctype", type]]),
+      );
+      return;
+    }
+    metaValue = metaBody;
+    setMetaState(metaBody);
+    setTitleField(readTitleField(metaBody));
+
+    const document = await fetchDocument();
+    if (stale()) {
+      return;
+    }
+    if (document !== null && (!isOk(document) || !document.ok)) {
+      setFailure(
+        errorText(
+          document,
+          t("components.form.load.document_failed", [
+            ["doctype", type],
+            ["name", deps.documentName()],
+          ]),
+        ),
+      );
+      return;
+    }
+
+    const documentBody = document !== null && document.ok ? document.body : null;
+    setDoc(documentBody as JsonValue);
+
+    const envelope = openForm(
+      loaded.module,
+      type,
+      deps.moduleName(),
+      JSON.stringify(metaValue),
+      documentBody === null ? "" : JSON.stringify(documentBody),
+      deps.isNew() && !isSingle(metaValue),
+    );
+    if (!envelope.ok) {
+      setFailure(
+        t("components.form.load.form_failed", [
+          ["code", String(envelope.error.code)],
+          ["message", envelope.error.message],
+        ]),
+      );
+      return;
+    }
+
+    const opened = envelope.value.handle;
+    // A newer `load()` (or unmount) may have won while `openForm` ran. The
+    // lease closes this generation's own handle and returns `false`; adopting
+    // it anyway would clobber — and later leak — the newer generation's form.
+    if (!lease.adopt(loaded.module, opened, stale())) {
+      return;
+    }
+    setView(envelope.value.view);
+    setActiveTab(envelope.value.view.default_tab);
+    const scoped: FormHooks = {
+      ...hooks,
+      onEnvelope: (next) => {
+        if (!stale()) {
+          setView(next.view);
+        }
+      },
+    };
+    // Still the owner? The effects are the first dispatch into the handle.
+    if (stale()) {
+      lease.release(loaded.module, opened);
+      return;
+    }
+    await runFormEffects(loaded.module, opened, envelope.value.effects, scoped);
+
+    // `/<doctype>/new?<field>=<value>`: the calendar's date and the tree's
+    // parent links seed the declared field. Only a genuinely new, non-Single
+    // document is seeded; a stored document is never rewritten from a URL.
+    if (shouldPrefill(deps.isNew(), isSingle(metaValue))) {
+      for (const seed of readPrefill(envelope.value.view.fields, deps.search)) {
+        // Each prefill is an awaited command: a route change between two seeds
+        // must stop the loop and release this handle before dispatching again.
+        if (stale()) {
+          lease.release(loaded.module, opened);
+          return;
+        }
+        const command: FormCommand =
+          seed.checked === null
+            ? {
+                SetField: {
+                  field: seed.field,
+                  value: { text: seed.text, checked: false },
+                },
+              }
+            : { SetCheck: { field: seed.field, checked: seed.checked } };
+        await formCommand(loaded.module, opened, command, scoped);
+      }
+    }
+    if (stale()) {
+      lease.release(loaded.module, opened);
+      return;
+    }
+
+    // Client Scripts run once per opening, after the form exists and after the
+    // prefill has been dispatched. A failing script is logged by the loader and
+    // never turns into a form error. The layout editor is not a document form.
+    if (!deps.isLayout()) {
+      await applyClientScripts({
+        doctype: () => type,
+        view,
+        doc,
+        isStale: stale,
+        sendText: ports.sendText,
+        sendCheck: ports.sendCheck,
+        reload: () => hooks.reload(),
+        events,
+      });
+    }
+  };
+
+  /**
+   * Run one lifecycle event for the form the page currently owns.
+   *
+   * A disposed page answers `ok` so a navigation mid-save does not paint a
+   * toast on the next screen; the registry itself already refuses new handlers.
+   */
+  const runClientScriptEvent = async (
+    event: ClientScriptEvent,
+    doc: JsonValue,
+  ): Promise<ClientScriptEventResult> => {
+    if (disposed) {
+      return { ok: true, message: null };
+    }
+    return scriptEvents.emit(event, doc);
+  };
+
+  const dispose = (): void => {
+    disposed = true;
+    scriptEvents.dispose();
+    close();
+  };
+
+  return {
+    artifact,
+    view,
+    doc,
+    metaState,
+    metaValue: () => metaValue,
+    titleField,
+    failure,
+    missing,
+    activeTab,
+    setActiveTab,
+    lease,
+    hooks,
+    load,
+    reload: () => hooks.reload(),
+    refreshMeta,
+    refreshDoc,
+    runClientScriptEvent,
+    close,
+    isDisposed: () => disposed,
+    dispose,
+  };
+}

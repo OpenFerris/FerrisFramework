@@ -1,0 +1,28 @@
+import { type ComponentProps } from "@solidjs/web"
+
+import { cn } from "@/lib/utils"
+
+type InputProps = ComponentProps<"input">
+
+const Input = (props: InputProps) => (
+  <input
+    data-slot="input"
+    {...props}
+    class={cn(
+      "h-10 rounded-lg border border-input bg-transparent px-2.5 py-1 text-base shadow-xs transition-[color,box-shadow] file:h-7 file:text-sm file:font-medium focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 md:text-sm dark:bg-input/30 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 w-full min-w-0 outline-none file:inline-flex file:border-0 file:bg-transparent file:text-foreground placeholder:text-muted-foreground disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 read-only:text-muted-foreground read-only:bg-muted/40",
+      props.class
+    )}
+  />
+)
+
+export { Input, type InputProps }
+
+
+// The Desk imports its text controls from one module. These are the Solid UI
+// implementations: `Select` is the native select (kept native because the
+// metadata drives real `<option>` lists), and `Checkbox`/`Label` are the SDK
+// primitives. New code may import the dedicated modules directly.
+export { Textarea, type TextareaProps } from "./textarea"
+export { NativeSelect as Select, type NativeSelectProps } from "./native-select"
+export { Checkbox, type CheckboxProps } from "./checkbox"
+export { Label } from "./label"

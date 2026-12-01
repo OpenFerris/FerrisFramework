@@ -10,7 +10,8 @@ use crate::config::CliConfig;
 use tracing::{error, info};
 
 pub fn run(args: super::MigrateArgs, config: &CliConfig) -> Result<()> {
-    let rt = crate::runtime::block_on_runtime(None)?;
+    let rt = crate::runtime::block_on_runtime(Some(2))?;
+    let plugins = super::plugin_world::plugins_dir(&config.source.project_dir, &config.apps);
 
     rt.block_on(async {
         let database = core_database(&config.database, config.database.name.clone())?;
@@ -79,7 +80,6 @@ pub fn run(args: super::MigrateArgs, config: &CliConfig) -> Result<()> {
         // becomes effective metadata again on a fresh database; `serve` does not
         // do it so a Desk edit made after the last export is never silently
         // reverted by a restart.
-        let plugins = super::plugin_world::plugins_dir(&config.source.project_dir, &config.apps);
         let applied = super::plugin_world::apply_all(&pool, &plugins, &config.apps.enabled).await?;
         if applied > 0 {
             info!(
@@ -89,5 +89,28 @@ pub fn run(args: super::MigrateArgs, config: &CliConfig) -> Result<()> {
         }
 
         Ok(())
-    })
+    })?;
+
+    // Schema and metadata are migrated: let every enabled app run its own
+    // `app-migrate` hook. A failure fails the command; an app that does not
+    // implement the id answers 404 and is skipped. The pool is reopened because
+    // the one above belongs to the async scope. `--dry-run` never executes a
+    // hook: it would prepare the app while the command promised not to apply
+    // anything.
+    #[cfg(feature = "wasm")]
+    {
+        if !args.dry_run {
+            let database = core_database(&config.database, config.database.name.clone())?;
+            let pool = rt.block_on(ferris_db::create_pool(&database))?;
+            super::app_hooks::run_all(
+                &rt,
+                &pool,
+                &plugins,
+                &config.apps.enabled,
+                ferris_wasm::LifecycleHook::Migrate,
+                |_| (None, None),
+            )?;
+        }
+    }
+    Ok(())
 }

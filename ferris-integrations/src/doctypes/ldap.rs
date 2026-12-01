@@ -43,5 +43,26 @@ pub fn ldap_settings_meta() -> DoctypeMeta {
                 .default_value("sn"),
         )
         .field(FieldMeta::link("default_role", "Role").label("Default Role"))
+        .field(FieldMeta::section_break("section_login").label("Login Policy"))
+        .field(
+            FieldMeta::check("auto_create_user")
+                .label("Auto Create User")
+                .default_value("1"),
+        )
+        .field(
+            FieldMeta::check("allow_local_fallback")
+                .label("Allow Local Fallback")
+                .default_value("0"),
+        )
+        .field(
+            FieldMeta::check("start_tls")
+                .label("Start TLS")
+                .default_value("0"),
+        )
+        .field(
+            FieldMeta::int("timeout_seconds")
+                .label("Timeout (seconds)")
+                .default_value("10"),
+        )
         .permission(system_manager_single())
 }

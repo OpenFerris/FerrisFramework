@@ -20,49 +20,41 @@ fn text(body: String) -> Response {
     }
 }
 
-/// The typed descriptor: one catch-all route and no doctypes/UI/methods (every
-/// list `[]`, every optional section `None`). The contract requires the capability
-/// request and the mounted routes; nothing here reaches a host service.
+/// The typed descriptor: one catch-all route, an explicit public `auth-mode`
+/// and no other declarations (each absent kind is an empty section). The
+/// contract requires the capability request and the mounted routes; nothing
+/// here reaches a host service.
 impl Guest for Probe {
     fn describe() -> Result<ferris::framework::descriptor::Descriptor, Error> {
         Ok(ferris::framework::descriptor::Descriptor {
-            locales: None,
             capabilities: vec![
                 ferris::framework::types::Capability::Routes,
                 ferris::framework::types::Capability::Filesystem,
             ],
-            routes: vec![ferris::framework::descriptor::Route {
-                id: "probe".to_string(),
-                method: "*".to_string(),
-                path: "/".to_string(),
-                kind: ferris::framework::descriptor::RouteKind::Http,
-                auth: None,
-                body_limit: None,
-                tls_server: None,
-                listener: None,
-            }],
-            auth_mode: ferris::framework::types::RouteAuth::None,
-            http_policy: None,
-            tls_client: None,
-            tls_server: None,
-            doctypes: Vec::new(),
-            themes: Vec::new(),
-            folders: Vec::new(),
-            workspaces: Vec::new(),
-            methods: Vec::new(),
-            ui_extensions: None,
-            dashboards: None,
-            widgets: None,
-            website: None,
-            assets: None,
-            subscriptions: None,
-            config: None,
-            plugin_version: None,
-            requires: None,
+            declarations: vec![
+                // The route declares no `auth`; the app default is what makes
+                // it public on the wire.
+                ferris::framework::descriptor::Declaration::AuthMode(
+                    ferris::framework::types::RouteAuth::None,
+                ),
+                ferris::framework::descriptor::Declaration::Route(
+                    ferris::framework::descriptor_network::Route {
+                        id: "probe".to_string(),
+                        method: "*".to_string(),
+                        path: "/".to_string(),
+                        kind: ferris::framework::descriptor_network::RouteKind::Http,
+                        auth: None,
+                        body_limit: None,
+                        tls_server: None,
+                        listener: None,
+                    },
+                ),
+            ],
+            version: None,
         })
     }
 
-    fn handle_request(_route_id: String, req: HttpRequest) -> Result<Response, Error> {
+    fn handle_request(_route_id: String, req: Request) -> Result<Response, Error> {
         match req.path.as_str() {
             // An absolute host path: the preopen is the only filesystem, so
             // this must never resolve.

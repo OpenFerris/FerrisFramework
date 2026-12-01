@@ -1,3 +1,5 @@
+#![allow(unused_crate_dependencies)]
+
 //! Ferris WASM — shared component runtime for app plugins.
 //!
 //! A single [`SharedRuntime`] owns one `wasmtime::Engine`, so **every** app
@@ -6,11 +8,16 @@
 //! overhead flat as plugins grow, and lets the host enforce uniform safety
 //! limits (epoch interrupts, memory/stack caps, backtraces off).
 //!
-//! The app contract lives in `wit/ferris.wit` (`ferris:framework@0.4.0`): six
-//! interfaces — `types`, `data`, `schema`, `io`, `platform` and `descriptor` —
-//! that apps **import**, plus the nine exports (`describe`, `handle-request`,
-//! `doctype-event`, `handle-stream`, `handle-stream-event`, `handle-datagram`,
-//! `handle-job`, `ui-asset`, `ui-widget`) the host calls. See [`Plugin`] and
+//! The app contract lives in `wit/ferris.wit` (`ferris:framework@0.4.0`): a
+//! package of **eighteen** interfaces — `types`, `data`, `schema`, `http`,
+//! `streams`, `datagrams`, `dns`, `platform`, `config`, `cache`, `jobs`, `pki`,
+//! `process`, `events`, `descriptor-data`, `descriptor-ui`,
+//! `descriptor-network` and `descriptor`. The `ferris-app` world imports fifteen
+//! of them and exports nine (`describe`, `handle-request`, `doctype-event`,
+//! `handle-stream`, `handle-stream-event`, `handle-datagram`, `handle-job`,
+//! `ui-asset`, `ui-widget`) the host calls. `describe()` returns
+//! `descriptor { capabilities, declarations, version }`, a flat list of
+//! `declaration` variants the host projects by kind. See [`Plugin`] and
 //! [`PluginStore`].
 //!
 //! The sandbox is explicit: every import goes through a [`Capability`] grant
@@ -21,7 +28,7 @@
 //!
 //! The contract is static even though the host is modular: the running binary
 //! says what it actually compiled through [`HostFeatures`]
-//! (`platform::features()`), and a call into an absent surface answers the
+//! (`platform.features()`), and a call into an absent surface answers the
 //! typed `unsupported` failure.
 
 pub mod component;
@@ -42,20 +49,26 @@ pub use error::PluginErrorKind;
 pub use error::WasmError;
 pub use host::{
     Capability, CertUsage, DnsRecord, DnsRecordType, DnsSoa, DnsZone, DocAggregateRow,
-    DocAggregateSpec, DocFilter, DocOp, DocRecord, GrantSet, HostApi, HostFeatures, HostState,
-    ListDocsQuery, ListenerTransport, MethodResolver, NotificationSender, NullHost,
-    OutboundHttpRequest, OutboundHttpResponse, OutboundPolicy, OutboundStreamSpec, OutboundTls,
-    PkiProvider, ProcessOutput, ProcessService, ProcessSpec, RawSpec, RawTransport,
-    RealtimeBroadcaster, ScheduleInfo, SchemaDoctypeMeta, SchemaFieldMeta, StreamInfo,
-    StreamListenerSpec, StreamService, TlsProtocol, UdpListenerSpec, UdpSpec, UserContext,
-    WriteDisposition, host_features, host_has_feature, method_resolver, notification_sender,
-    pki_provider, process_service, realtime_broadcaster, set_method_resolver,
-    set_notification_sender, set_pki_provider, set_process_service, set_realtime_broadcaster,
-    set_stream_service, stream_service, wit_client_identity,
+    DocAggregateSpec, DocFilter, DocOp, DocRecord, ExecutionContext, GrantSet, HostApi,
+    HostFeatures, HostState, JobState, ListDocsQuery, ListenerTransport, MethodResolver,
+    NotificationSender, NullHost, OutboundHttpRequest, OutboundHttpResponse, OutboundPolicy,
+    OutboundStreamSpec, OutboundTls, PkiProvider, ProcessOutput, ProcessService, ProcessSpec,
+    RawSpec, RawTransport, RealtimeBroadcaster, RequestContext, ScheduleInfo, SchemaDoctypeMeta,
+    SchemaFieldMeta, SmsPort, SmsReceipt, StreamInfo, StreamListenerSpec, StreamService,
+    TlsProtocol, UdpListenerSpec, UdpSpec, UserContext, WriteDisposition, host_features,
+    host_has_feature, method_resolver, notification_sender, pki_provider, process_service,
+    realtime_broadcaster, set_method_resolver, set_notification_sender, set_pki_provider,
+    set_process_service, set_realtime_broadcaster, set_sms_port, set_stream_service, sms_port,
+    stream_service, wit_client_identity,
 };
-pub use host_impl::{RealHostApi, RealHostState};
+pub use host_impl::{
+    RealHostApi, RealHostState, SmsWebhookConfig, WebhookSms, install_sms_from_env,
+};
 pub use http::sanitize_response_headers;
-pub use plugin::{PLUGIN_ROUTE_ID, Plugin};
+pub use plugin::{
+    APP_INSTALL_ROUTE_ID, APP_MIGRATE_ROUTE_ID, APP_UNINSTALL_ROUTE_ID, LifecycleHook,
+    PLUGIN_ROUTE_ID, Plugin, VIRTUAL_FIELD_ROUTE_ID, VIRTUAL_ROUTE_ID, lifecycle_request,
+};
 pub use runtime::{RuntimeConfig, SharedRuntime};
 pub use store::PluginStore;
 // Publisher trust: the signed manifest and the operator's key/grant sets. The
@@ -77,15 +90,60 @@ wasmtime::component::bindgen!({
 // and per-interface `Host` import traits live under the WIT package namespace.
 pub use crate::descriptor::MethodSpec;
 pub use crate::ferris::framework::data::{
-    AggregateRow, AggregateSpec, Doc, DoctypeMeta, FieldMeta, Filter, OpKind, Query, Sort, Write,
+    AggregateRow, AggregateSpec, Document, Filter, OpKind, Query, Sort, WriteOp,
 };
-pub use crate::ferris::framework::io::{ConnectSpec, Request, StreamInfo as WitStreamInfo};
+pub use crate::ferris::framework::dns::{Record as DnsWireRecord, Zone as DnsWireZone};
 pub use crate::ferris::framework::platform::User;
+pub use crate::ferris::framework::streams::{ConnectSpec, StreamInfo as WitStreamInfo};
 pub use crate::ferris::framework::types::{
     ClientAuth, ClientIdentity, HttpPolicy, RedirectPolicy, RouteAuth, StreamListen,
     StreamTransport, TlsClient, TlsMaterial, TlsServer, TlsVersion,
 };
-// `HttpRequest` and `Response` are emitted at the crate root by `bindgen!`
-// (the world `use`s both), so they are already `ferris_wasm::{HttpRequest,
-// Response}` — no re-export needed. The same holds for `StreamEvent` and
-// `Error` (the world's `use types.{error, http-request, stream-event}`).
+// `Request`, `Response`, `StreamEvent` and `Error` are emitted at the crate
+// root by `bindgen!` because the world `use`s them; they are already
+// `ferris_wasm::{Request, Response, StreamEvent, Error}`. The outbound HTTP
+// request record lives in `ferris::framework::http::Request`.
+
+/// One process-wide lock for the tests that mutate process-wide state.
+///
+/// The permission engine and the `User Permission` source are globals with no
+/// per-test reset. A test binary that installs them from two threads reads the
+/// other test's policies, so every such test takes this lock for the whole
+/// body instead of keeping a private mutex nothing else can see.
+#[cfg(test)]
+pub(crate) mod test_scope {
+    use std::cell::Cell;
+    use std::sync::{Mutex, MutexGuard, PoisonError};
+
+    static PROCESS: Mutex<()> = Mutex::new(());
+
+    thread_local! {
+        /// How many scopes this thread holds. A test that nests two fixtures
+        /// takes the process lock once instead of deadlocking on a
+        /// non-reentrant mutex.
+        static DEPTH: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// A held scope; the outermost `lock()` owns the real mutex.
+    pub(crate) struct ScopeGuard {
+        // Held for its `Drop`; never read.
+        _guard: Option<MutexGuard<'static, ()>>,
+    }
+
+    impl Drop for ScopeGuard {
+        fn drop(&mut self) {
+            DEPTH.with(|depth| depth.set(depth.get().saturating_sub(1)));
+        }
+    }
+
+    /// Hold the process-wide test lock until the returned guard is dropped.
+    pub(crate) fn lock() -> ScopeGuard {
+        let depth = DEPTH.with(|depth| {
+            let current = depth.get();
+            depth.set(current + 1);
+            current
+        });
+        let guard = (depth == 0).then(|| PROCESS.lock().unwrap_or_else(PoisonError::into_inner));
+        ScopeGuard { _guard: guard }
+    }
+}

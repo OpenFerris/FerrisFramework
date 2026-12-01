@@ -7,6 +7,11 @@ pkg/
 dist/
 out/
 build/
+
+# Vendored packages ship their built `dist`: Vite resolves `main`/`style`
+# from it, so it is source for us, not an artifact to regenerate.
+!ferris-desk-web/vendor/**/dist/
+!ferris-desk-web/vendor/**/dist/**
 *.rlib
 *.rmeta
 
@@ -51,13 +56,12 @@ test.db
 # Local test app (independent git repo, excluded from the workspace)
 test/
 
-# Node.js (for frontend)
+# JavaScript (for the frontend)
 node_modules/
+.bun/
+bun.lockb
 npm-debug.log
 yarn-error.log
-
-# Wasm
-ferris-web/pkg/
 
 # Temporary files
 tmp/
@@ -117,3 +121,6 @@ flamegraph.svg
 
 # Local editor servers
 .vscode-server/
+
+# npm debug logs when HOME is not writable inside the container
+.npm/

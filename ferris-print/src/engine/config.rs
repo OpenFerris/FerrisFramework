@@ -241,7 +241,7 @@ impl std::str::FromStr for Orientation {
 ///
 /// A format's own values win; these are what a format (or the builtin fallback)
 /// starts from when the row leaves a value empty.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PrintSettings {
     pub paper_size: PaperSize,
     pub orientation: Orientation,
@@ -378,7 +378,6 @@ pub struct PrintOptions {
     pub margins: Option<Margins>,
     pub orientation: Option<Orientation>,
     pub scale: Option<f32>,
-    pub watermark: Option<String>,
     /// Request-level overrides for the format's `parameters`.
     #[serde(default)]
     pub params: HashMap<String, Value>,
@@ -401,7 +400,6 @@ impl Default for PrintOptions {
             margins: None,
             orientation: None,
             scale: None,
-            watermark: None,
             params: HashMap::new(),
             meta: None,
             user: None,

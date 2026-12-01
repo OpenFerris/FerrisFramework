@@ -20,6 +20,7 @@ fn register_fixtures() {
             FieldMeta::data("title"),
             FieldMeta::data("region"),
             FieldMeta::data("amount"),
+            FieldMeta::data("status"),
         ],
         ..Default::default()
     });
@@ -75,6 +76,8 @@ pub(super) fn test_host(pool: ferris_db::Db) -> RealHostApi {
         streams: Mutex::new(HashMap::new()),
         stream_buffers: Mutex::new(HashMap::new()),
         current_user: Mutex::new(Some(admin())),
+        context: Mutex::new(crate::host::ExecutionContext::default()),
+        request_context: Mutex::new(crate::host::RequestContext::default()),
         certificate_service: Mutex::new(false),
         http: HttpPolicy::from_env(),
     }

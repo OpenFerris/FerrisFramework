@@ -9,7 +9,7 @@ use crate::commands::NewArgs;
 use crate::config::CliConfig;
 
 use super::cargo_files::{write_cargo_config, write_cargo_toml};
-use super::config_files::{write_app_config, write_bench_config, write_docperm};
+use super::config_files::{write_app_config, write_bench_config, write_docperm, write_locales};
 use super::git::init_git;
 use super::lib_rs::write_lib_rs;
 use super::project_docs::{write_bench_gitignore, write_gitignore, write_readme};
@@ -123,6 +123,7 @@ fn scaffold(project_dir: &Path, name: &str, wit_source: &Path, standalone: bool)
     write_gitignore(project_dir)?;
     write_readme(project_dir, name)?;
     write_docperm(project_dir, name)?;
+    write_locales(project_dir, name)?;
     Ok(())
 }
 

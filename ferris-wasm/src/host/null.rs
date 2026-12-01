@@ -6,9 +6,9 @@ use async_trait::async_trait;
 use super::api::HostApi;
 use super::error::BridgeError;
 use super::types::{
-    DnsZone, DocAggregateRow, DocAggregateSpec, DocOp, DocRecord, ListDocsQuery,
-    OutboundHttpRequest, OutboundHttpResponse, ProcessOutput, ProcessSpec, RawSpec, ScheduleInfo,
-    SchemaDoctypeMeta, StreamInfo, UdpListenerSpec, UdpSpec, UserContext,
+    DnsZone, DocAggregateRow, DocAggregateSpec, DocOp, DocRecord, ExecutionContext, JobState,
+    ListDocsQuery, OutboundHttpRequest, OutboundHttpResponse, ProcessOutput, ProcessSpec, RawSpec,
+    ScheduleInfo, SchemaDoctypeMeta, StreamInfo, UdpListenerSpec, UdpSpec, UserContext,
 };
 
 /// A host service that rejects every call.
@@ -27,6 +27,9 @@ impl HostApi for NullHost {
     ) -> Result<Vec<DocRecord>> {
         anyhow::bail!("docstore service is not enabled in this runtime")
     }
+    async fn docstore_list_json(&self, _doctype: &str, _request: &str) -> Result<String> {
+        anyhow::bail!("docstore service is not enabled in this runtime")
+    }
     async fn docstore_get(&self, _doctype: &str, _name: &str) -> Result<DocRecord> {
         anyhow::bail!("docstore service is not enabled in this runtime")
     }
@@ -34,6 +37,9 @@ impl HostApi for NullHost {
         anyhow::bail!("docstore service is not enabled in this runtime")
     }
     async fn docstore_create(&self, _doctype: &str, _data: &str) -> Result<DocRecord> {
+        anyhow::bail!("docstore service is not enabled in this runtime")
+    }
+    async fn docstore_create_no_events(&self, _doctype: &str, _data: &str) -> Result<DocRecord> {
         anyhow::bail!("docstore service is not enabled in this runtime")
     }
     async fn docstore_upsert(&self, _doctype: &str, _data: &str) -> Result<DocRecord> {
@@ -45,7 +51,18 @@ impl HostApi for NullHost {
     async fn docstore_update(&self, _doctype: &str, _name: &str, _data: &str) -> Result<DocRecord> {
         anyhow::bail!("docstore service is not enabled in this runtime")
     }
+    async fn docstore_update_no_events(
+        &self,
+        _doctype: &str,
+        _name: &str,
+        _data: &str,
+    ) -> Result<DocRecord> {
+        anyhow::bail!("docstore service is not enabled in this runtime")
+    }
     async fn docstore_delete(&self, _doctype: &str, _name: &str) -> Result<()> {
+        anyhow::bail!("docstore service is not enabled in this runtime")
+    }
+    async fn docstore_delete_no_events(&self, _doctype: &str, _name: &str) -> Result<()> {
         anyhow::bail!("docstore service is not enabled in this runtime")
     }
     async fn docstore_count(&self, _doctype: &str, _query: &ListDocsQuery) -> Result<u64> {
@@ -61,6 +78,13 @@ impl HostApi for NullHost {
         anyhow::bail!("docstore service is not enabled in this runtime")
     }
     async fn docstore_bulk_create(
+        &self,
+        _doctype: &str,
+        _records: &[String],
+    ) -> Result<Vec<DocRecord>> {
+        anyhow::bail!("docstore service is not enabled in this runtime")
+    }
+    async fn docstore_bulk_create_no_events(
         &self,
         _doctype: &str,
         _records: &[String],
@@ -109,6 +133,20 @@ impl HostApi for NullHost {
     ) -> Result<()> {
         anyhow::bail!("notification service is not enabled in this runtime")
     }
+    // -- execution context and log ------------------------------------------
+    //
+    // Logging is not a backend: a null host still emits the line to `tracing`,
+    // with the same validation the real host applies. The context has no
+    // deployment to report, so it answers the documented defaults.
+
+    async fn execution_context(&self) -> Result<ExecutionContext> {
+        Ok(ExecutionContext::default())
+    }
+
+    async fn log(&self, app: &str, level: &str, message: &str) -> Result<()> {
+        crate::host::log::write(app, level, message)
+    }
+
     async fn naming_next(&self, _series: &str) -> Result<String> {
         anyhow::bail!("naming service is not enabled in this runtime")
     }
@@ -140,6 +178,21 @@ impl HostApi for NullHost {
     ) -> Result<()> {
         anyhow::bail!("scheduler service is not enabled in this runtime")
     }
+    async fn scheduler_enqueue_id(
+        &self,
+        _plugin: &str,
+        _job_type: &str,
+        _payload: &str,
+    ) -> Result<String> {
+        Err(BridgeError::unsupported(
+            "jobs.enqueue-id (the null host owns no job queue)",
+        ))
+    }
+    async fn scheduler_job_status(&self, _plugin: &str, _job_id: &str) -> Result<JobState> {
+        Err(BridgeError::unsupported(
+            "jobs.status (the null host owns no job queue)",
+        ))
+    }
     async fn scheduler_cancel(&self, _plugin: &str, _schedule_id: &str) -> Result<()> {
         anyhow::bail!("scheduler service is not enabled in this runtime")
     }
@@ -157,16 +210,16 @@ impl HostApi for NullHost {
     }
     // Datagram sockets, DNS and host programs have no implementation here by
     // construction: a null host owns no descriptor and no child process. The
-    // typed `unsupported` failure is what `platform::features` promises a guest
+    // typed `unsupported` failure is what `platform.features` promises a guest
     // whose host cannot honour the capability.
     async fn udp_connect(&self, _app: &str, _spec: &UdpSpec) -> Result<String> {
         Err(BridgeError::unsupported(
-            "io::udp-connect (the null host owns no socket)",
+            "datagrams.udp-connect (the null host owns no socket)",
         ))
     }
     async fn udp_listen(&self, _app: &str, _spec: &UdpListenerSpec) -> Result<String> {
         Err(BridgeError::unsupported(
-            "io::udp-listen (the null host owns no socket)",
+            "datagrams.udp-listen (the null host owns no socket)",
         ))
     }
     async fn udp_send(
@@ -177,17 +230,17 @@ impl HostApi for NullHost {
         _peer: Option<&str>,
     ) -> Result<()> {
         Err(BridgeError::unsupported(
-            "io::udp-send (the null host owns no socket)",
+            "datagrams.udp-send (the null host owns no socket)",
         ))
     }
     async fn udp_close(&self, _app: &str, _stream_id: &str) -> Result<()> {
         Err(BridgeError::unsupported(
-            "io::udp-close (the null host owns no socket)",
+            "datagrams.udp-close (the null host owns no socket)",
         ))
     }
     async fn raw_open(&self, _app: &str, _spec: &RawSpec) -> Result<String> {
         Err(BridgeError::unsupported(
-            "io::raw-open (the null host owns no socket)",
+            "datagrams.raw-open (the null host owns no socket)",
         ))
     }
     async fn raw_send(
@@ -198,47 +251,47 @@ impl HostApi for NullHost {
         _destination: Option<&str>,
     ) -> Result<()> {
         Err(BridgeError::unsupported(
-            "io::raw-send (the null host owns no socket)",
+            "datagrams.raw-send (the null host owns no socket)",
         ))
     }
     async fn raw_close(&self, _app: &str, _stream_id: &str) -> Result<()> {
         Err(BridgeError::unsupported(
-            "io::raw-close (the null host owns no socket)",
+            "datagrams.raw-close (the null host owns no socket)",
         ))
     }
     async fn dns_serve(&self, _app: &str, _zone: &DnsZone) -> Result<String> {
         Err(BridgeError::unsupported(
-            "io::dns-serve (the null host serves no DNS)",
+            "dns.serve (the null host serves no DNS)",
         ))
     }
     async fn dns_update(&self, _app: &str, _listener_id: &str, _zone: &DnsZone) -> Result<()> {
         Err(BridgeError::unsupported(
-            "io::dns-update (the null host serves no DNS)",
+            "dns.update (the null host serves no DNS)",
         ))
     }
     async fn dns_stop(&self, _app: &str, _listener_id: &str) -> Result<()> {
         Err(BridgeError::unsupported(
-            "io::dns-stop (the null host serves no DNS)",
+            "dns.stop (the null host serves no DNS)",
         ))
     }
     async fn process_run(&self, _app: &str, _spec: &ProcessSpec) -> Result<ProcessOutput> {
         Err(BridgeError::unsupported(
-            "platform::process-run (the null host runs no program)",
+            "process.run (the null host runs no program)",
         ))
     }
     async fn process_spawn(&self, _app: &str, _spec: &ProcessSpec) -> Result<String> {
         Err(BridgeError::unsupported(
-            "platform::process-spawn (the null host runs no program)",
+            "process.spawn (the null host runs no program)",
         ))
     }
     async fn process_wait(&self, _app: &str, _process_id: &str) -> Result<ProcessOutput> {
         Err(BridgeError::unsupported(
-            "platform::process-wait (the null host runs no program)",
+            "process.wait (the null host runs no program)",
         ))
     }
     async fn process_kill(&self, _app: &str, _process_id: &str) -> Result<()> {
         Err(BridgeError::unsupported(
-            "platform::process-kill (the null host runs no program)",
+            "process.kill (the null host runs no program)",
         ))
     }
     async fn http_request(&self, _request: &OutboundHttpRequest) -> Result<OutboundHttpResponse> {

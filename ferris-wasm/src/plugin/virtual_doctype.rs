@@ -1,0 +1,193 @@
+//! The Virtual `DocType` bridge: dispatch to the reserved `virtual-call` route.
+//!
+//! A `DocType` an app declares with `is_virtual: true` owns no `tab…` rows; the
+//! engine delegates `list`/`get`/`create`/`update`/`delete`/`count` to the
+//! provider registered for it. [`Plugin::virtual_call`] is the host half of that
+//! provider. It rides on the existing `handle-request` export under the reserved
+//! route id [`VIRTUAL_ROUTE_ID`] instead of a new world export: a new required
+//! export makes every component compiled against the previous contract fail to
+//! instantiate (`no export 'virtual-call' found`, verified against the 0.4.0
+//! fixtures), so the provider is additive by construction this way.
+//!
+//! The request carries the operation in a JSON envelope; a `200` answer is the
+//! op's JSON, and every other status is turned back into the typed
+//! `types::error` the adapter maps onto the core taxonomy. The user binding,
+//! the call deadline and the trap guard are the ones
+//! [`Plugin::handle_request_for_route`] already owns.
+//!
+//! Two failure modes must never reach the server:
+//!
+//! * **re-entry** — a guest that calls `data::data.list` on its own virtual
+//!   `DocType` from inside `handle-request` would try to lock the instance it is
+//!   already running on. [`Plugin::is_owner_thread`] detects it and the call
+//!   fails with a typed error instead of deadlocking;
+//! * **a trap or an expired deadline** — wasmtime returns an error, the caller
+//!   maps it to a typed `virtual-provider-failed`/`timeout`, and the process
+//!   keeps serving every other app.
+
+use ferris_auth::User;
+use serde_json::json;
+
+use super::instance::Plugin;
+use crate::error::{PluginErrorKind, Result as FResult, WasmError};
+use crate::{Request, Response};
+
+/// The reserved `route-id` the host uses for a Virtual `DocType` operation.
+///
+/// No inbound request can carry it: the router only dispatches declared route
+/// ids, [`crate::PLUGIN_ROUTE_ID`] and `method:<name>`. It is documented on
+/// `handle-request` in `wit/ferris.wit`.
+pub const VIRTUAL_ROUTE_ID: &str = "virtual-call";
+
+impl Plugin {
+    /// Ask the guest for one Virtual `DocType` operation.
+    ///
+    /// `op` is the wire token (`list`/`get`/`create`/`update`/`delete`/`count`),
+    /// `payload` the JSON the contract documents, and `user` the caller the
+    /// engine authorized. The answer is the guest's JSON string, unparsed: the
+    /// adapter that knows the operation and its type parses it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WasmError::VirtualReentry`] when the calling thread is already
+    /// inside this instance, [`WasmError::PluginError`] for the typed error the
+    /// guest answered (or the status it chose), and [`WasmError::Trap`] when the
+    /// guest trapped or the epoch deadline interrupted it.
+    pub fn virtual_call(
+        &self,
+        op: &str,
+        doctype: &str,
+        name: Option<&str>,
+        payload: &str,
+        user: Option<User>,
+    ) -> FResult<String> {
+        // Checked before the request path, which would block on the instance
+        // lock the current thread already holds.
+        if self.is_owner_thread() {
+            return Err(WasmError::VirtualReentry {
+                doctype: doctype.to_string(),
+            });
+        }
+        let payload: serde_json::Value = if payload.trim().is_empty() {
+            serde_json::Value::Null
+        } else {
+            serde_json::from_str(payload).map_err(|error| WasmError::VirtualPayload {
+                doctype: doctype.to_string(),
+                message: error.to_string(),
+            })?
+        };
+        let envelope = serde_json::to_vec(&json!({
+            "op": op,
+            "doctype": doctype,
+            "name": name,
+            "payload": payload,
+        }))
+        .map_err(|error| WasmError::VirtualPayload {
+            doctype: doctype.to_string(),
+            message: error.to_string(),
+        })?;
+        let request = Request {
+            method: "POST".to_string(),
+            path: "/virtual-call".to_string(),
+            query: String::new(),
+            headers: vec![("content-type".to_string(), "application/json".to_string())],
+            body: envelope,
+            client_identity: None,
+        };
+        let response = self.handle_request_with_wait(
+            VIRTUAL_ROUTE_ID,
+            &request,
+            user,
+            Some(super::call::VIRTUAL_LOCK_BUDGET),
+        )?;
+        answer(&self.name, doctype, response)
+    }
+}
+
+/// Read the answer body, or turn the guest's status into its typed error.
+fn answer(plugin: &str, doctype: &str, response: Response) -> FResult<String> {
+    let status = response.status;
+    if (200..300).contains(&status) {
+        return String::from_utf8(response.body).map_err(|error| WasmError::VirtualPayload {
+            doctype: doctype.to_string(),
+            message: format!("the answer is not UTF-8: {error}"),
+        });
+    }
+    let message = String::from_utf8_lossy(&response.body).into_owned();
+    let message = if message.trim().is_empty() {
+        format!("the app answered HTTP {status} for a virtual-call")
+    } else {
+        message
+    };
+    let kind = match status {
+        401 | 403 => PluginErrorKind::PermissionDenied,
+        404 => PluginErrorKind::NotFound,
+        409 => PluginErrorKind::Conflict,
+        400 | 422 => PluginErrorKind::ValidationFailed,
+        429 => PluginErrorKind::RateLimited(1),
+        504 => PluginErrorKind::Timeout,
+        _ => PluginErrorKind::Internal,
+    };
+    Err(WasmError::PluginError {
+        name: plugin.to_string(),
+        call: "virtual-call",
+        kind,
+        message,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::host_impl::RealHostState;
+    use crate::runtime::{RuntimeConfig, SharedRuntime};
+    use std::path::Path;
+    use std::sync::Arc;
+
+    /// A guest that asks for its own virtual `DocType` from inside an export
+    /// cannot re-enter the instance it is running on. The bridge refuses with a
+    /// typed error instead of deadlocking on the store lock.
+    ///
+    /// The guard is checked before the instance lock, so any component proves
+    /// it; `probe-ok` is the fixture every other host test already builds.
+    #[test]
+    fn a_virtual_call_from_inside_a_guest_call_is_typed() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/probe-ok/target/wasm32-wasip2/debug/probe_ok.wasm");
+        if !path.exists() {
+            eprintln!(
+                "SKIPPED: cargo build --target wasm32-wasip2 --manifest-path ferris-wasm/tests/fixtures/probe-ok/Cargo.toml"
+            );
+            return;
+        }
+        let bytes = std::fs::read(&path).expect("read probe-ok.wasm");
+        let runtime = Arc::new(
+            SharedRuntime::new(RuntimeConfig {
+                enable_epoch_interrupts: false,
+                ..Default::default()
+            })
+            .expect("SharedRuntime"),
+        );
+        let db = crate::setup::block_on(ferris_db::memory_db()).expect("memory db");
+        let plugin = Plugin::from_bytes(
+            &runtime,
+            RealHostState::for_pool(db),
+            "probe".to_string(),
+            &bytes,
+        )
+        .expect("probe-ok instantiates");
+
+        // `invoke` marks this thread as the instance's owner, exactly as a
+        // running guest export does. The nested call must return before it
+        // touches the store lock.
+        let outcome = plugin
+            .invoke(|_store, _instance| {
+                Ok::<_, WasmError>(plugin.virtual_call("count", "ProbeVirtual", None, "{}", None))
+            })
+            .expect("the guard itself must not fail");
+        assert!(
+            matches!(outcome, Err(WasmError::VirtualReentry { ref doctype }) if doctype == "ProbeVirtual"),
+            "expected a typed re-entry refusal, got {outcome:?}"
+        );
+    }
+}

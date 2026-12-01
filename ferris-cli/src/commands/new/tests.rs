@@ -1,6 +1,8 @@
 use super::cargo_files::render_cargo_toml;
 use super::command::validate_project_name;
-use super::config_files::{render_bench_toml, render_standalone_toml};
+use super::config_files::{
+    render_app_catalogue, render_bench_toml, render_standalone_toml, write_locales,
+};
 use super::lib_rs::render_lib_rs;
 use super::project_docs::render_readme;
 use super::toolchain::render_toolchain_toml;
@@ -28,29 +30,30 @@ fn lib_rs_matches_the_world_export_signatures() {
     let src = render_lib_rs("my-app");
     assert!(src.contains("wit_bindgen::generate!"));
     assert!(src.contains("fn describe() -> Result<descriptor::Descriptor, Error>"));
-    assert!(src.contains("descriptor::Field::Name(\"subject\".to_string())"));
+    assert!(src.contains("descriptor_data::Field::Name(\"subject\".to_string())"));
     assert!(src.contains("indexes: Vec::new()"));
-    // WIT 6.0.0: a declared doctype states how its documents open; a
-    // scaffold that omits `view` does not compile against the record.
+    // A declared doctype states how its documents open; a scaffold that
+    // omits `view` does not compile against the record.
     assert!(
-        src.contains("view: descriptor::DocView::Form"),
+        src.contains("view: descriptor_ui::DocView::Form"),
         "the scaffold must declare the doctype's view kind"
     );
-    // WIT 2.0.0: the request crosses as a typed record (method/path/
-    // query/headers/body bytes) and the reply is a typed response
-    // (status/headers/body), not two `String`s.
-    // The export also takes the id of the route the host matched.
-    assert!(src.contains(
-        "fn handle_request(route_id: String, req: HttpRequest) -> Result<Response, Error>"
-    ));
+    // The request crosses as a typed record (method/path/query/headers/body
+    // bytes) and the reply as a typed response, not two `String`s. The
+    // export also takes the id of the route the host matched.
+    assert!(
+        src.contains(
+            "fn handle_request(route_id: String, req: Request) -> Result<Response, Error>"
+        )
+    );
     assert!(src.contains(") -> Result<(), Error>"));
     assert!(
         src.contains(
             "fn handle_stream(stream_id: String, chunk: Vec<u8>) -> Result<Vec<u8>, Error>"
         )
     );
-    // Stream lifecycle is its own export — open/close/error no
-    // longer ride on an empty chunk.
+    // Stream lifecycle is its own export — open/close/error no longer ride
+    // on an empty chunk.
     assert!(
         src.contains(
             "fn handle_stream_event(stream_id: String, event: StreamEvent) -> Result<(), Error>"
@@ -62,7 +65,7 @@ fn lib_rs_matches_the_world_export_signatures() {
     assert!(
         src.contains("fn handle_job(job_type: String, payload: String) -> Result<String, Error>")
     );
-    // Since WIT 0.3.0 datagrams have their own export, sibling of `handle-stream`.
+    // Datagrams have their own export, sibling of `handle-stream`.
     assert!(
         src.contains("fn handle_datagram("),
         "the scaffold must export the datagram callback"
@@ -74,10 +77,10 @@ fn lib_rs_matches_the_world_export_signatures() {
     );
     // Only events the host actually dispatches (`EVENT_POINTS` in
     // ferris-wasm/src/store.rs): no `before-*`, no `after-submit`.
-    assert!(src.contains("\"submitted\""));
+    assert!(src.contains("\"created\""));
     assert!(!src.contains("after-submit"));
     assert!(!src.contains("before-save"));
-    // The schedule payload matches what `scheduler_schedule` parses
+    // The schedule payload matches what `jobs_schedule` parses
     // (cron/job_name/payload) — not the dead `function`/`args` keys.
     assert!(src.contains("task_nightly"));
     assert!(!src.contains("app.on_submit"));
@@ -85,10 +88,11 @@ fn lib_rs_matches_the_world_export_signatures() {
 
 /// The app declares what it needs and what it serves. A scaffold that omits
 /// `capabilities` compiles but is granted nothing, so every non-primordial
-/// service call would answer `permission-denied`; one that omits `routes` never
-/// sees `handle-request` at all. Pin both, plus the consolidated service names.
+/// service call would answer `permission-denied`; one that omits a `Route`
+/// declaration never sees `handle-request` at all. Pin both, plus the flat
+/// `declarations` pattern.
 #[test]
-fn lib_rs_declares_capabilities_and_routes() {
+fn lib_rs_declares_capabilities_and_declarations() {
     let src = render_lib_rs("my-app");
     assert!(
         src.contains("capabilities: vec!["),
@@ -98,8 +102,6 @@ fn lib_rs_declares_capabilities_and_routes() {
         "types::Capability::Routes",
         "types::Capability::DocstoreRead",
         "types::Capability::DocstoreWrite",
-        "types::Capability::Filesystem",
-        "types::Capability::Streams",
         "types::Capability::Scheduler",
         "types::Capability::Notifications",
         "types::Capability::Pubsub",
@@ -113,21 +115,77 @@ fn lib_rs_declares_capabilities_and_routes() {
         !src.contains("Capability::Mqtt") && !src.contains("mqtt"),
         "MQTT is not part of the contract"
     );
-    // One HTTP route (the whole prefix) and one stream route with its listener.
-    assert!(src.contains("routes: vec!["));
-    assert!(src.contains("kind: descriptor::RouteKind::Http"));
-    assert!(src.contains("kind: descriptor::RouteKind::Stream"));
-    assert!(src.contains("listener: Some(types::StreamListen {"));
-    assert!(src.contains("auth_mode: types::RouteAuth::None"));
-    assert!(src.contains("website: None"));
-    // A published channel must be declared, or `io::publish` refuses it.
-    assert!(src.contains("subscriptions: Some(vec![descriptor::Subscription {"));
-    assert!(src.contains("channel: \"app:announcements\".to_string()"));
-    // The scaffold exercises the consolidated API it declares.
-    assert!(src.contains("data::get_docs(&doctype, &[name.clone()])"));
-    assert!(src.contains("data::next_name(series)"));
+    // One flat list of declarations, projected by kind.
+    assert!(src.contains("declarations: vec!["));
+    assert!(src.contains("descriptor::Declaration::AuthMode(types::RouteAuth::None)"));
+    assert!(src.contains("descriptor::Declaration::Route(descriptor_network::Route"));
+    assert!(src.contains("kind: descriptor_network::RouteKind::Http"));
+    assert!(src.contains("descriptor::Declaration::Doctype(descriptor_data::Doctype"));
+    assert!(src.contains("descriptor::Declaration::Method(descriptor_ui::Method"));
+    assert!(src.contains("descriptor::Declaration::Folder(descriptor_ui::Folder"));
+    assert!(src.contains("descriptor::Declaration::Workspace(descriptor_ui::Workspace"));
+    assert!(src.contains("descriptor::Declaration::Locale(\"en\".to_string())"));
+    assert!(
+        src.contains("descriptor::Declaration::Subscription(\"app:announcements\".to_string())")
+    );
+    // A published channel must be declared, or `events::publish` refuses it.
+    // The scaffold exercises the focused interfaces it declares.
+    assert!(src.contains("data::get(&doctype, &[name.clone()])"));
+    assert!(src.contains("data::list(\"Task\", &all())"));
+    assert!(src.contains("data::write(&write)"));
+    assert!(src.contains("data::next_name(\"TASK-.-YYYY-####\")"));
     assert!(src.contains("platform::current_user()"));
-    assert!(src.contains("platform::can(&[platform::PermissionCheck {"));
+    assert!(src.contains("streams::describe(&stream_id)"));
+    assert!(src.contains("events::publish("));
+    assert!(src.contains("jobs::schedule("));
+    assert!(src.contains("version: None"));
+}
+
+/// The redesign replaced the single `io`/`platform` grab bag and the many
+/// per-kind descriptor fields. A scaffold that still emits the old names
+/// compiles nowhere: pin that the template cannot regress.
+#[test]
+fn lib_rs_uses_the_focused_interfaces_only() {
+    let src = render_lib_rs("my-app");
+    for old in [
+        "data::write_doc",
+        "data::list_docs",
+        "data::get_docs",
+        "data::apply_ops",
+        "data::set_docstatus",
+        "io::",
+        "HttpRequest",
+        "platform::schedule",
+        "platform::enqueue_job",
+        "routes:",
+        "doctypes:",
+        "auth_mode:",
+        "ui_extensions:",
+        "plugin_version:",
+        "website:",
+    ] {
+        assert!(
+            !src.contains(old),
+            "the scaffold must not emit the old name `{old}`"
+        );
+    }
+    for module in [
+        "descriptor",
+        "descriptor_data",
+        "descriptor_network",
+        "descriptor_ui",
+        "data",
+        "events",
+        "jobs",
+        "platform",
+        "streams",
+        "types",
+    ] {
+        assert!(
+            src.contains(module),
+            "the scaffold must use the generated `{module}` module"
+        );
+    }
 }
 
 #[test]
@@ -154,7 +212,7 @@ fn a_standalone_app_keeps_the_plugins_layout() {
 fn toolchain_pins_the_component_target() {
     let toml = render_toolchain_toml();
     assert!(toml.contains("targets = [\"wasm32-wasip2\"]"));
-    assert!(toml.contains("channel = \"1.98.1\""));
+    assert!(toml.contains("channel = \"1.100.0\""));
 }
 
 #[test]
@@ -172,21 +230,37 @@ fn rejects_unsafe_project_names() {
 }
 
 /// The README ships to every new project, so it must describe the same contract
-/// as the scaffold: the current WIT version, its six import interfaces, and one
-/// explanation of grants versus compiled features (it used to repeat the
-/// feature-detection paragraph and name only five interfaces).
+/// as the scaffold: the current WIT version, the focused import interfaces, and
+/// one explanation of grants versus compiled features.
 #[test]
 fn the_readme_describes_the_current_contract_once() {
     let readme = render_readme("my-app");
     assert!(readme.contains("ferris:framework@0.4.0"), "{readme}");
-    assert!(readme.contains("six interfaces"), "{readme}");
-    for interface in ["types", "data", "schema", "io", "platform", "descriptor"] {
+    assert!(!readme.contains("six interfaces"), "{readme}");
+    for interface in [
+        "types",
+        "data",
+        "descriptor",
+        "http",
+        "streams",
+        "events",
+        "platform",
+        "jobs",
+    ] {
         assert!(readme.contains(&format!("`{interface}`")), "{interface}");
     }
+    assert!(
+        readme.contains("declarations"),
+        "the README must explain the flat declaration list"
+    );
     assert_eq!(
         readme.matches("platform::features()").count(),
         1,
         "the feature-detection paragraph must not be repeated"
+    );
+    assert!(
+        !readme.contains("describe().routes"),
+        "routes are `Declaration::Route` entries now"
     );
     assert!(
         !readme.contains("`streams` and `streams`"),
@@ -208,8 +282,44 @@ fn the_scaffold_route_is_mountable_and_namespaced() {
         !src.contains("path: \"/\".to_string()"),
         "a root route is refused at boot"
     );
-    assert!(src.contains("folders: vec!["));
-    assert!(src.contains("workspaces: vec!["));
-    assert!(src.contains("descriptor::WorkspaceItem"));
-    assert!(src.contains("plugin_version: Some(\"0.1.0\".to_string())"));
+    assert!(src.contains("descriptor::Declaration::Folder"));
+    assert!(src.contains("descriptor::Declaration::Workspace(descriptor_ui::Workspace"));
+    assert!(src.contains("descriptor_ui::WorkspaceItem"));
+    assert!(src.contains("version: None"));
+    // The route id is what `handle_request` receives; the scaffold matches it.
+    assert!(src.contains("id: \"app\".to_string()"));
+    assert!(src.contains("if let Some(method) = route_id.strip_prefix(\"method:\")"));
+}
+
+/// The descriptor must declare exactly the catalogues the package ships.
+/// `ferris app install` refuses a mismatch, so the scaffold cannot declare a
+/// locale it does not create (or create one it does not declare).
+#[test]
+fn the_scaffold_declares_and_ships_the_english_locale() {
+    let src = render_lib_rs("my-app");
+    assert!(
+        src.contains("descriptor::Declaration::Locale(\"en\".to_string())"),
+        "the descriptor must declare the scaffold's catalogue"
+    );
+
+    let catalogue = render_app_catalogue("my-app");
+    assert!(catalogue.contains("\"doctype.Task.label\""), "{catalogue}");
+    assert!(
+        catalogue.contains("\"field.Task.subject.label\""),
+        "{catalogue}"
+    );
+    assert!(
+        catalogue.contains("\"workspace.my-app.label\""),
+        "{catalogue}"
+    );
+
+    let dir = std::env::temp_dir().join(format!("ferris-new-locales-{}", uuid::Uuid::new_v4()));
+    write_locales(&dir, "my-app").expect("the scaffold writes its catalogue");
+    let path = dir.join("locales/en.toml");
+    let text = std::fs::read_to_string(&path).expect("locales/en.toml exists");
+    let locale = ferris_core::i18n::Locale::parse("en").expect("en is a locale tag");
+    let catalog = ferris_core::i18n::Catalog::from_toml(locale, &text)
+        .expect("the scaffold catalogue parses");
+    assert!(!catalog.is_empty(), "the catalogue cannot be empty");
+    std::fs::remove_dir_all(&dir).ok();
 }

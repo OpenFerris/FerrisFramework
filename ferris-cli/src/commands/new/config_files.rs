@@ -96,6 +96,40 @@ pub(super) fn write_app_config(app_dir: &Path, name: &str) -> Result<()> {
     Ok(())
 }
 
+/// The app's first translation catalogue.
+///
+/// The WIT descriptor must declare every tag the package ships; this scaffold
+/// declares `en` and ships exactly this file. Metadata labels use the host's
+/// `doctype.<X>.label` / `field.<X>.<field>.label` / `workspace.<X>.label`
+/// convention, so the Desk translates the app without changing identifiers.
+pub(super) fn render_app_catalogue(name: &str) -> String {
+    format!(
+        r#"# Translation catalogue for {name}.
+#
+# Add a file per tag (for example `locales/es.toml`) and the matching
+# `Declaration::Locale` in `describe()`; the installer rejects a declaration
+# and a directory that disagree.
+"doctype.Task.label" = "Task"
+"doctype.Task.description" = "A task published by {name}."
+"field.Task.subject.label" = "Subject"
+"field.Task.status.label" = "Status"
+"field.Task.due_date.label" = "Due Date"
+"workspace.{name}.label" = "{name}"
+"#
+    )
+}
+
+/// Write `locales/en.toml`, the catalogue the scaffold's descriptor declares.
+pub(super) fn write_locales(app_dir: &Path, name: &str) -> Result<()> {
+    let dir = app_dir.join(ferris_core::site::LOCALES_DIR);
+    fs::create_dir_all(&dir)?;
+    let path = dir.join("en.toml");
+    if !path.exists() {
+        fs::write(path, render_app_catalogue(name))?;
+    }
+    Ok(())
+}
+
 /// The package's access rules, applied by `ferris site install-app`.
 ///
 /// A WASM descriptor has no permissions field, so without this file the app's

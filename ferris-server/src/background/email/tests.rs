@@ -143,6 +143,8 @@ fn job(to: &str, subject: &str) -> EmailJob {
         attachments: vec![],
         priority: JobPriority::Normal,
         scheduled_at: None,
+        reference_doctype: None,
+        reference_name: None,
     }
 }
 
@@ -254,6 +256,45 @@ async fn a_sent_email_settles_its_own_row_and_logs_the_communication() {
     assert_eq!(rows(&db, "Communication").await.len(), 2);
 }
 
+/// A message sent about a document files its `Communication` under that
+/// document, not under the transport's `Email Queue` row: the timeline reads
+/// the `Communication` reference.
+#[tokio::test]
+async fn a_message_about_a_document_files_the_communication_under_it() {
+    let db = ferris_db::memory_db().await.expect("db");
+    let log = DbMailLog::new(db.clone());
+    let mut email = job("ada@example.com", "About the task");
+    email.reference_doctype = Some("ToDo".to_string());
+    email.reference_name = Some("TD-1".to_string());
+
+    let row = log.queued(&email).await.expect("queued row");
+    log.sent(Some(&row), &email, "<id@example.com>", 1)
+        .await
+        .expect("settle");
+
+    let queue = rows(&db, "Email Queue").await;
+    let entry = &queue[0];
+    assert_eq!(
+        entry.get("reference_doctype").and_then(Value::as_str),
+        Some("ToDo")
+    );
+    assert_eq!(
+        entry.get("reference_name").and_then(Value::as_str),
+        Some("TD-1")
+    );
+
+    let log_rows = rows(&db, "Communication").await;
+    let logged = &log_rows[0];
+    assert_eq!(
+        logged.get("reference_doctype").and_then(Value::as_str),
+        Some("ToDo")
+    );
+    assert_eq!(
+        logged.get("reference_name").and_then(Value::as_str),
+        Some("TD-1")
+    );
+}
+
 /// A failed delivery keeps the cause on the row. While the job queue will
 /// retry, the row stays `Queued`; the last attempt makes the failure final.
 #[tokio::test]
@@ -308,7 +349,10 @@ async fn a_group_send_reaches_members_and_skips_the_opt_outs() {
         accounts: Arc::new(accounts),
         default_account: "soporte".to_string(),
         log: Arc::new(DbMailLog::new(db.clone())),
+        templates: Arc::new(TemplateEngine::new()),
         _pollers: ImapPollers::default(),
+        #[cfg(feature = "files")]
+        attachments: None,
     };
 
     let group = create_group(
@@ -357,6 +401,62 @@ async fn a_group_send_reaches_members_and_skips_the_opt_outs() {
     assert_eq!(rows(&db, "Email Queue").await.len(), 3);
 }
 
+/// A reply asks for the mailbox that received the message; a name that is no
+/// longer configured (or came from configuration only) falls back to the
+/// default account instead of failing the send.
+#[tokio::test]
+async fn an_unknown_reply_account_falls_back_to_the_default() {
+    let db = ferris_db::memory_db().await.expect("db");
+    let settings = settings_with_account(account(None), true);
+    let hub = build_email_hub(&settings, &db).await.expect("hub");
+    let email = Email::new(
+        String::new(),
+        vec!["ada@example.com".to_string()],
+        "Re: Hello".to_string(),
+    )
+    .with_text("Body".to_string());
+    hub.queue_email_from(email.clone(), "gone")
+        .await
+        .expect("falls back to `soporte`");
+    hub.queue_email_from(email, "soporte")
+        .await
+        .expect("uses the named account");
+    assert_eq!(rows(&db, "Email Queue").await.len(), 2);
+}
+
+/// Stored `Email Template` rows join the hub's engine, so a Desk send by
+/// template and a queued templated job render the same body. Before this the
+/// worker only knew the compiled built-ins.
+#[tokio::test]
+async fn stored_email_templates_reach_the_hub_engine() {
+    let db = ferris_db::memory_db().await.expect("db");
+    ferris_email::doctypes::register_doctypes();
+    DocumentEngine::new(db.clone())
+        .create(
+            &engine_ctx("Email Template"),
+            Value::from_json(serde_json::json!({
+                "template_name": "Desk Welcome",
+                "subject": "Welcome {{ name }}",
+                "html_template": "<p>Hello {{ name }}</p>",
+                "text_template": "Hello {{ name }}",
+            })),
+        )
+        .await
+        .expect("template");
+
+    let settings = settings_with_account(account(None), true);
+    let hub = build_email_hub(&settings, &db).await.expect("hub");
+    assert!(hub.has_template("Desk Welcome"));
+    let rendered = hub
+        .render_template("Desk Welcome", &ferris_core::value!({ "name": "Ada" }))
+        .expect("renders");
+    assert_eq!(rendered.subject, "Welcome Ada");
+    assert_eq!(rendered.text.as_deref(), Some("Hello Ada"));
+    assert_eq!(rendered.html.as_deref(), Some("<p>Hello Ada</p>"));
+    // The built-ins stay registered next to the stored rows.
+    assert!(hub.has_template("welcome"));
+}
+
 /// `Email Settings.default_outgoing_account` decides which account sends; an
 /// unknown or empty value keeps the historical first-account default.
 #[tokio::test]
@@ -388,4 +488,21 @@ async fn email_settings_chooses_the_default_outgoing_account() {
         let hub = build_email_hub(&settings, &db).await.expect("hub");
         assert_eq!(hub.default_account, expected, "configured `{configured}`");
     }
+}
+
+/// The attachment picker returns the download URL for a stored file while the
+/// `files` API speaks ids; both spellings reach the same blob.
+#[cfg(feature = "files")]
+#[test]
+fn an_attachment_reference_can_be_a_file_id_or_its_download_url() {
+    let id = "0f8fad5b-d9cb-469f-a165-70867728950e";
+    for value in [
+        id.to_string(),
+        format!("/api/files/{id}"),
+        format!("/api/files/{id}?download=1"),
+        format!("/api/files/{id}#report.pdf"),
+    ] {
+        assert_eq!(attachment_file_id(&value), id, "{value}");
+    }
+    assert_eq!(attachment_file_id("  "), "");
 }

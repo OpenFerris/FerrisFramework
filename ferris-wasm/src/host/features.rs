@@ -5,7 +5,7 @@
 //! vertical at runtime. The WIT contract, however, is static: every optional
 //! interface stays declared, and the guest has to learn somehow which of them
 //! this host actually has. That is the one job of this module — it is the
-//! WIT-side equivalent of `#ifdef`, surfaced as `platform::features()`.
+//! WIT-side equivalent of `#ifdef`, surfaced as `platform.features()`.
 //!
 //! **There is exactly one feature set in the process**, and this module does not
 //! own it: [`ferris_core::host_features`] is the registry, `ferris-server` fills
@@ -27,7 +27,7 @@
 /// The process-wide compiled-feature set, as `ferris-core` defines it.
 pub use ferris_core::host_features::HostFeatures;
 
-/// What `platform::features()` answers: the installed set, or an empty one when
+/// What `platform.features()` answers: the installed set, or an empty one when
 /// nothing was installed.
 ///
 /// Read this rather than `cfg!(…)`: the runtime is one crate compiled once, while

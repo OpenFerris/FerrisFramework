@@ -23,7 +23,7 @@ impl RealHostApi {
         match stream_service() {
             Some(transport) => transport.connect(app, spec).await,
             None => Err(crate::host::BridgeError::unimplemented(
-                "io::connect-stream (no stream transport registered in this process)",
+                "streams.connect (no stream transport registered in this process)",
             )),
         }
     }
@@ -36,7 +36,7 @@ impl RealHostApi {
         match stream_service() {
             Some(transport) => transport.listen(app, spec).await,
             None => Err(crate::host::BridgeError::unimplemented(
-                "io::listen-stream (no stream transport registered in this process)",
+                "streams.listen (no stream transport registered in this process)",
             )),
         }
     }
@@ -50,7 +50,7 @@ impl RealHostApi {
         match stream_service() {
             Some(transport) => transport.send(app, stream_id, bytes).await,
             None => Err(crate::host::BridgeError::unimplemented(
-                "io::send-stream (no stream transport registered in this process)",
+                "streams.send (no stream transport registered in this process)",
             )),
         }
     }
@@ -59,7 +59,7 @@ impl RealHostApi {
         match stream_service() {
             Some(transport) => transport.close(app, stream_id).await,
             None => Err(crate::host::BridgeError::unimplemented(
-                "io::close-stream (no stream transport registered in this process)",
+                "streams.close (no stream transport registered in this process)",
             )),
         }
     }
@@ -75,7 +75,7 @@ impl RealHostApi {
         match stream_service() {
             Some(transport) => transport.udp_connect(app, spec).await,
             None => Err(crate::host::BridgeError::unsupported(
-                "io::udp-connect (no datagram transport registered in this process)",
+                "datagrams.udp-connect (no datagram transport registered in this process)",
             )),
         }
     }
@@ -84,7 +84,7 @@ impl RealHostApi {
         match stream_service() {
             Some(transport) => transport.udp_listen(app, spec).await,
             None => Err(crate::host::BridgeError::unsupported(
-                "io::udp-listen (no datagram transport registered in this process)",
+                "datagrams.udp-listen (no datagram transport registered in this process)",
             )),
         }
     }
@@ -99,7 +99,7 @@ impl RealHostApi {
         match stream_service() {
             Some(transport) => transport.udp_send(app, stream_id, datagram, peer).await,
             None => Err(crate::host::BridgeError::unsupported(
-                "io::udp-send (no datagram transport registered in this process)",
+                "datagrams.udp-send (no datagram transport registered in this process)",
             )),
         }
     }
@@ -108,7 +108,7 @@ impl RealHostApi {
         match stream_service() {
             Some(transport) => transport.udp_close(app, stream_id).await,
             None => Err(crate::host::BridgeError::unsupported(
-                "io::udp-close (no datagram transport registered in this process)",
+                "datagrams.udp-close (no datagram transport registered in this process)",
             )),
         }
     }
@@ -117,7 +117,7 @@ impl RealHostApi {
         match stream_service() {
             Some(transport) => transport.raw_open(app, spec).await,
             None => Err(crate::host::BridgeError::unsupported(
-                "io::raw-open (no raw-socket transport registered in this process)",
+                "datagrams.raw-open (no raw-socket transport registered in this process)",
             )),
         }
     }
@@ -136,7 +136,7 @@ impl RealHostApi {
                     .await
             }
             None => Err(crate::host::BridgeError::unsupported(
-                "io::raw-send (no raw-socket transport registered in this process)",
+                "datagrams.raw-send (no raw-socket transport registered in this process)",
             )),
         }
     }
@@ -145,7 +145,7 @@ impl RealHostApi {
         match stream_service() {
             Some(transport) => transport.raw_close(app, stream_id).await,
             None => Err(crate::host::BridgeError::unsupported(
-                "io::raw-close (no raw-socket transport registered in this process)",
+                "datagrams.raw-close (no raw-socket transport registered in this process)",
             )),
         }
     }
@@ -154,7 +154,7 @@ impl RealHostApi {
         match stream_service() {
             Some(transport) => transport.dns_serve(app, zone).await,
             None => Err(crate::host::BridgeError::unsupported(
-                "io::dns-serve (no DNS transport registered in this process)",
+                "dns.serve (no DNS transport registered in this process)",
             )),
         }
     }
@@ -168,7 +168,7 @@ impl RealHostApi {
         match stream_service() {
             Some(transport) => transport.dns_update(app, listener_id, zone).await,
             None => Err(crate::host::BridgeError::unsupported(
-                "io::dns-update (no DNS transport registered in this process)",
+                "dns.update (no DNS transport registered in this process)",
             )),
         }
     }
@@ -177,7 +177,7 @@ impl RealHostApi {
         match stream_service() {
             Some(transport) => transport.dns_stop(app, listener_id).await,
             None => Err(crate::host::BridgeError::unsupported(
-                "io::dns-stop (no DNS transport registered in this process)",
+                "dns.stop (no DNS transport registered in this process)",
             )),
         }
     }

@@ -30,6 +30,14 @@ pub struct Plugin {
     /// mount routes without calling back into the guest. `None` until
     /// `describe()` has run.
     pub(super) network: parking_lot::RwLock<Option<crate::descriptor::NetworkSpec>>,
+    /// The thread currently executing a guest export on this instance, if any.
+    ///
+    /// A host-side provider (`virtual-call`) is called from inside an engine
+    /// operation that a guest may itself have started through a `data` import.
+    /// Re-entering the same instance on the same thread would deadlock on
+    /// [`Plugin::store`]; this marker turns that into a typed error while
+    /// leaving calls from *other* threads to serialize normally.
+    pub(super) owner: parking_lot::Mutex<Option<std::thread::ThreadId>>,
 }
 
 impl std::fmt::Debug for Plugin {
@@ -84,7 +92,7 @@ impl Plugin {
             })?;
         // The `threads` capability has no import to gate: the guest starts its
         // own threads, and the engine switch is what decides whether it can
-        // instantiate at all. Record it so `platform::grants`/`features` answer
+        // instantiate at all. Record it so `platform.grants`/`features` answer
         // for this instance's engine; the per-instance memory ceiling above
         // still bounds shared memories, so a thread pool cannot escape it.
         state.set_threads_supported(runtime.config().wasm_threads);
@@ -134,6 +142,7 @@ impl Plugin {
             instance,
             store: Mutex::new(store),
             network: parking_lot::RwLock::new(None),
+            owner: parking_lot::Mutex::new(None),
         })
     }
 
@@ -176,7 +185,7 @@ impl Plugin {
         self.store.lock().data().api().set_current_user(user);
     }
 
-    /// The effective capability grant of this app, as `platform::grants`
+    /// The effective capability grant of this app, as `platform.grants`
     /// reports it.
     #[must_use]
     pub fn grants(&self) -> crate::host::GrantSet {

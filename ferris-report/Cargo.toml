@@ -19,7 +19,9 @@ http = [
     "dep:ferris-api",
     "dep:ferris-auth",
     "dep:ferris-document",
+    "dep:ferris-script",
     "dep:axum",
+    "dep:tokio",
 ]
 
 [dependencies]
@@ -28,13 +30,20 @@ ferris-db = { path = "../../FerrisCore/ferris-db" }
 ferris-api = { path = "../../FerrisCore/ferris-api", optional = true }
 ferris-auth = { path = "../../FerrisCore/ferris-auth", optional = true }
 ferris-document = { path = "../../FerrisCore/ferris-document", optional = true }
+# Script Report: a Rhai row is executed on a blocking thread and asks the
+# report engine for its rows through the synchronous `ScriptSql` seam.
+ferris-script = { path = "../ferris-script", optional = true }
 axum = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 chrono = { workspace = true }
+tokio = { workspace = true, optional = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
 tokio = { workspace = true }
 # The HTTP adapter tests build fixture DocTypes.
 ferris-schema = { path = "../../FerrisCore/ferris-schema" }
+# `oneshot` drives the real module router once, so the tests assert the routes,
+# extractors and response bodies instead of calling handlers directly.
+tower = { workspace = true, features = ["util"] }

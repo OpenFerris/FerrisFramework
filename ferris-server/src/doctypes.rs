@@ -286,6 +286,39 @@ pub fn view_log_meta() -> DoctypeMeta {
         .permission(audit_read())
 }
 
+/// One SMS delivery attempt made by the `sms` notification channel.
+///
+/// The row is written by the host after the provider answers (success or
+/// failure), so an operator can audit what left the installation. Like the
+/// other audit logs it is append-only from the Desk's point of view:
+/// `System Manager` may read it, no REST caller may create, edit or delete it.
+#[must_use]
+pub fn sms_log_meta() -> DoctypeMeta {
+    DoctypeMeta::new("SMS Log", MODULE)
+        .description("One SMS delivery attempt made by the notification host.")
+        .sort("creation", "desc")
+        .read_only()
+        .field(FieldMeta::section_break("section_details").label("Details"))
+        .field(
+            FieldMeta::data("sms_to")
+                .label("To")
+                .required()
+                .in_list_view(),
+        )
+        .field(FieldMeta::data("title").label("Title").in_list_view())
+        .field(FieldMeta::text("message").label("Message"))
+        .field(
+            FieldMeta::select("status", "Sent\nFailed")
+                .label("Status")
+                .default_value("Sent")
+                .in_list_view(),
+        )
+        .field(FieldMeta::data("provider").label("Provider"))
+        .field(FieldMeta::data("provider_id").label("Provider Message ID"))
+        .field(FieldMeta::text("error").label("Error"))
+        .permission(audit_read())
+}
+
 /// Every DocType this crate declares, in registration order.
 #[must_use]
 pub fn doctype_metas() -> Vec<DoctypeMeta> {
@@ -303,6 +336,7 @@ pub fn doctype_metas() -> Vec<DoctypeMeta> {
         error_log_meta(),
         api_request_log_meta(),
         view_log_meta(),
+        sms_log_meta(),
         // Reports
     ]
 }
@@ -393,6 +427,7 @@ mod tests {
             error_log_meta(),
             api_request_log_meta(),
             view_log_meta(),
+            sms_log_meta(),
         ];
         for meta in metas {
             assert!(!meta.allow_delete, "{} must not offer delete", meta.name);

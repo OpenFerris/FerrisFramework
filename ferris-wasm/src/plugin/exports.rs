@@ -7,9 +7,9 @@ use super::call::{GuestCallGuard, IN_GUEST_CALL, PER_CALL_EPOCH_BUDGET};
 use super::errors::plugin_error;
 use super::instance::Plugin;
 use crate::error::{PluginErrorKind, Result as FResult, WasmError};
-use crate::host::{Capability, GrantSet};
+use crate::host::{Capability, GrantSet, RequestContext};
 use crate::host_impl::{RealHostApi, RealHostState};
-use crate::{HttpRequest, Response, StreamEvent};
+use crate::{Request, Response, StreamEvent};
 
 /// The route id the host hands to `handle-request` for the app-wide
 /// `/plugins/{app}` surface.
@@ -35,7 +35,7 @@ impl Plugin {
     ///
     /// A successful description also installs the app's **capability grant**:
     /// the declaration is intersected with the operator profile and becomes
-    /// what `platform::grants` reports and what every import checks. Doing it
+    /// what `platform.grants` reports and what every import checks. Doing it
     /// here means a reload re-computes the grant from the component that is
     /// actually running, rather than from a stale file on disk.
     ///
@@ -56,7 +56,7 @@ impl Plugin {
         Ok(described)
     }
 
-    /// Drain the `DocType` documents the guest declared through `schema::declare-doctype`
+    /// Drain the `DocType` documents the guest declared through `schema.declare-doctype`
     /// during the last `describe()`.
     ///
     /// Consuming the list is the point: a reload re-runs `describe()`, and a
@@ -84,16 +84,15 @@ impl Plugin {
         &self,
         described: &crate::ferris::framework::descriptor::Descriptor,
     ) -> FResult<()> {
-        let subscriptions = described.subscriptions.as_ref().map(|channels| {
-            channels
-                .iter()
-                .map(|channel| channel.channel.clone())
-                .collect()
-        });
+        let channels: std::collections::BTreeSet<String> = described
+            .subscriptions()
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        let subscriptions = (!channels.is_empty()).then_some(channels);
         let secret_keys = described
-            .config
-            .iter()
-            .flatten()
+            .config()
+            .into_iter()
             .filter(|item| item.value_type == "secret")
             .map(|item| item.key.clone())
             .collect();
@@ -118,7 +117,7 @@ impl Plugin {
         drop(store);
 
         if !grants.contains(Capability::Overrides)
-            && described.methods.iter().any(|method| method.overrides)
+            && described.methods().iter().any(|method| method.overrides)
         {
             return Err(WasmError::Instantiate {
                 name: self.name.clone(),
@@ -127,6 +126,31 @@ impl Plugin {
                     self.name
                 )),
             });
+        }
+        // `virtual-call` is the host's dispatch id for a Virtual DocType and
+        // `virtual-field` the one for a Virtual DocField. The lifecycle ids are
+        // the host's install/migrate/uninstall hooks. An app route with any of
+        // them would receive synthetic calls and its own requests under one
+        // label, so the collision fails the load instead of being resolved by
+        // guessing.
+        for (reserved, purpose) in [
+            (super::VIRTUAL_ROUTE_ID, "Virtual DocTypes"),
+            (super::VIRTUAL_FIELD_ROUTE_ID, "Virtual DocFields"),
+            (super::APP_INSTALL_ROUTE_ID, "the install lifecycle hook"),
+            (super::APP_MIGRATE_ROUTE_ID, "the migrate lifecycle hook"),
+            (
+                super::APP_UNINSTALL_ROUTE_ID,
+                "the uninstall lifecycle hook",
+            ),
+        ] {
+            if described.routes().iter().any(|route| route.id == reserved) {
+                return Err(WasmError::Instantiate {
+                    name: self.name.clone(),
+                    source: wasmtime::Error::msg(format!(
+                        "route id `{reserved}` is reserved by the host for {purpose}"
+                    )),
+                });
+            }
         }
 
         *self.network.write() = Some(crate::descriptor::NetworkSpec::from(described));
@@ -140,7 +164,7 @@ impl Plugin {
     /// # Errors
     ///
     /// Returns an error when the guest rejects the request or traps.
-    pub fn handle_request(&self, req: &HttpRequest) -> FResult<Response> {
+    pub fn handle_request(&self, req: &Request) -> FResult<Response> {
         self.handle_request_for_route(PLUGIN_ROUTE_ID, req, None)
     }
 
@@ -150,7 +174,7 @@ impl Plugin {
     /// # Errors
     ///
     /// Returns an error when the guest rejects the request or traps.
-    pub fn handle_request_as(&self, req: &HttpRequest, user: Option<User>) -> FResult<Response> {
+    pub fn handle_request_as(&self, req: &Request, user: Option<User>) -> FResult<Response> {
         self.handle_request_for_route(PLUGIN_ROUTE_ID, req, user)
     }
 
@@ -176,10 +200,28 @@ impl Plugin {
     pub fn handle_request_for_route(
         &self,
         route_id: &str,
-        req: &HttpRequest,
+        req: &Request,
         user: Option<User>,
     ) -> FResult<Response> {
-        self.invoke(|store, instance| {
+        self.handle_request_with_wait(route_id, req, user, None)
+    }
+
+    /// [`Self::handle_request_for_route`] with an optional bound on how long it
+    /// waits for the instance lock.
+    ///
+    /// Only the Virtual `DocType` bridge passes a bound (`virtual-call`): the
+    /// instance serializes its calls, and a cycle between two apps that read
+    /// each other's virtual `DocType`s must answer a retryable timeout instead
+    /// of parking a worker forever.
+    #[allow(clippy::option_if_let_else)] // `call` is FnOnce and moved into either branch; `map_or_else` cannot share it
+    pub(super) fn handle_request_with_wait(
+        &self,
+        route_id: &str,
+        req: &Request,
+        user: Option<User>,
+        wait: Option<std::time::Duration>,
+    ) -> FResult<Response> {
+        let call = |store: &mut wasmtime::Store<RealHostState>, instance: &crate::FerrisApp| {
             // A verified client certificate with no session authenticates a
             // *device*, not a user. Bind the service principal derived from
             // the certificate facts; a real session user always wins over it.
@@ -197,12 +239,20 @@ impl Plugin {
                 .data()
                 .api()
                 .set_certificate_service(certificate_service);
+            // The request's own facts feed `platform.context`: the correlation
+            // id it carried, and the locale/timezone it asked for. The host
+            // configured the site; a header cannot choose it.
+            store
+                .data()
+                .api()
+                .set_request_context(Some(RequestContext::from_headers(&req.headers)));
             let result = instance.call_handle_request(&mut *store, route_id, req);
-            // No stale identity or service mode: a later host call on the same
-            // instance starts from anonymous unless its own entry point binds
-            // one.
+            // No stale identity, service mode or request id: a later host call
+            // on the same instance starts from anonymous unless its own entry
+            // point binds one.
             store.data().api().set_current_user(None);
             store.data().api().set_certificate_service(false);
+            store.data().api().set_request_context(None);
             match result {
                 Ok(Ok(resp)) => Ok(resp),
                 Ok(Err(error)) => Err(plugin_error(&self.name, "handle-request", &error)),
@@ -212,7 +262,11 @@ impl Plugin {
                     source: e,
                 }),
             }
-        })
+        };
+        match wait {
+            Some(budget) => self.invoke_bounded(budget, call),
+            None => self.invoke(call),
+        }
     }
 
     /// Route a declared API method into `handle-request` under the reserved
@@ -224,7 +278,7 @@ impl Plugin {
     pub fn handle_method(
         &self,
         method: &str,
-        req: &HttpRequest,
+        req: &Request,
         user: Option<User>,
     ) -> FResult<Response> {
         self.handle_request_for_route(&format!("method:{method}"), req, user)
@@ -244,6 +298,7 @@ impl Plugin {
         user: Option<User>,
     ) -> FResult<()> {
         self.invoke(|store, instance| {
+            store.data().api().set_request_context(None);
             store.data().api().set_current_user(user);
             match instance.call_doctype_event(store, event, doctype, name, data) {
                 Ok(Ok(())) => Ok(()),
@@ -279,9 +334,15 @@ impl Plugin {
         let Some(mut guard) = self.store.try_lock() else {
             return Ok(None);
         };
+        // This path holds the instance lock without going through `invoke`;
+        // mark it owned so a virtual DocType reached from the event handler is
+        // refused instead of deadlocking on the same lock.
+        *self.owner.lock() = Some(std::thread::current().id());
+        let _owner_guard = super::call::OwnerGuard(self);
         let was = IN_GUEST_CALL.with(|flag| flag.replace(true));
         let _call_guard = GuestCallGuard(was);
         guard.set_epoch_deadline(PER_CALL_EPOCH_BUDGET);
+        guard.data().api().set_request_context(None);
         guard.data().api().set_current_user(user);
         let store: &mut wasmtime::Store<RealHostState> = &mut guard;
         match self
@@ -312,6 +373,9 @@ impl Plugin {
     /// Returns an error when the guest's `handle-job` export fails or traps.
     pub fn on_job(&self, job_type: &str, payload: &str, user: Option<User>) -> FResult<String> {
         self.invoke(|store, instance| {
+            // A job is not an HTTP request: `platform.context.request-id` is
+            // `none`, never a stale id from a previous request on this instance.
+            store.data().api().set_request_context(None);
             store.data().api().set_current_user(user);
             let result = instance.call_handle_job(&mut *store, job_type, payload);
             // No stale identity: a later host call starts from anonymous unless
@@ -371,6 +435,7 @@ impl Plugin {
                     )
                 })
             });
+            store.data().api().set_request_context(None);
             store.data().api().set_current_user(user);
             store
                 .data()
@@ -456,6 +521,7 @@ impl Plugin {
                     )
                 })
             });
+            store.data().api().set_request_context(None);
             store.data().api().set_current_user(user);
             store
                 .data()
@@ -527,6 +593,7 @@ impl Plugin {
                     )
                 })
             });
+            store.data().api().set_request_context(None);
             store.data().api().set_current_user(user);
             store
                 .data()
@@ -555,8 +622,9 @@ impl Plugin {
     ///
     /// Returns an error when the guest's `ui-asset` export fails or traps.
     pub fn ui_asset(&self, path: &str) -> FResult<Vec<u8>> {
-        self.invoke(
-            |store, instance| match instance.call_ui_asset(store, path) {
+        self.invoke(|store, instance| {
+            store.data().api().set_request_context(None);
+            match instance.call_ui_asset(store, path) {
                 Ok(Ok(bytes)) => Ok(bytes),
                 Ok(Err(error)) => Err(plugin_error(&self.name, "ui-asset", &error)),
                 Err(e) => Err(WasmError::Trap {
@@ -564,8 +632,8 @@ impl Plugin {
                     call: "ui-asset",
                     source: e,
                 }),
-            },
-        )
+            }
+        })
     }
 
     /// SSR markup for a widget: ask the plugin's `ui-widget` export to render
@@ -595,6 +663,7 @@ impl Plugin {
         user: Option<User>,
     ) -> FResult<String> {
         self.invoke(|store, instance| {
+            store.data().api().set_request_context(None);
             store.data().api().set_current_user(user);
             let result = instance.call_ui_widget(&mut *store, widget, params);
             store.data().api().set_current_user(None);

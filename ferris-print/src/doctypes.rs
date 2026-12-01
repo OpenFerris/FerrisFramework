@@ -217,4 +217,15 @@ mod tests {
         assert!(get_doctype("Print Format").is_some());
         assert!(get_doctype("Print Settings").is_some());
     }
+
+    #[test]
+    fn print_settings_keeps_only_the_page_geometry() {
+        let settings = print_settings_meta();
+        let fields: Vec<&str> = settings
+            .fields
+            .iter()
+            .map(|field| field.fieldname.as_str())
+            .collect();
+        assert_eq!(fields, vec!["paper_size", "orientation", "scale"]);
+    }
 }

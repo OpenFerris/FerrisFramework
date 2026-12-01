@@ -16,6 +16,12 @@ fn wit_error_parts(error: &crate::ferris::framework::types::Error) -> (PluginErr
             "rate limited".to_string(),
         ),
         WitError::Timeout(message) => (PluginErrorKind::Timeout, message.clone()),
+        // `unsupported`/`unimplemented` are the host's own report to a guest.
+        // A guest that returns one is a plugin fault from the host's side, so
+        // it keeps the internal kind rather than inventing a new HTTP status.
+        WitError::Unsupported(message) | WitError::Unimplemented(message) => {
+            (PluginErrorKind::Internal, message.clone())
+        }
         WitError::Internal(message) => (PluginErrorKind::Internal, message.clone()),
     }
 }

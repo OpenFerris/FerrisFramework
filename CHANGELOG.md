@@ -9,6 +9,68 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Añadido
 
+- **Server Script y Script Report con Rhai**: nuevo crate `ferris-script`
+  (sandbox sin imports, `eval`, red, ficheros ni runtime; presupuesto de
+  operaciones, pila, tamaños y 2 s). `Server Script` ejecuta sus filas
+  `DocType Event` en los hooks Before/After Insert/Save/Submit/Cancel/Delete;
+  `Before Save`/`After Save` también rodean el alta, porque el motor emite
+  puntos de inserción distintos. Las filas `API` se publican como
+  `/api/method/script.<script_name>`; el catálogo se recarga al guardar/borrar
+  una fila. La sintaxis se valida al guardar el `Server Script` o el `Report`
+  (un error es `400`), y una fila inválida heredada se omite con aviso en vez
+  de tumbar el hook. `Report` con `report_type = "Script Report"` ejecuta su
+  Rhai y su `query(sql)` pasa por `ReportEngine`, conservando la sentencia
+  única de solo lectura, el tope de filas, el deadline y el permiso `Report`;
+  la definición no publica ni SQL ni script. Los campos `script` de
+  `Server Script` y `Report` declaran `Rhai`.
+- **Client Script cargado por el Desk**: `GET /api/scripts/client/{doctype}`
+  (autenticado) entrega los `name`/`script` enabled para el DocType. `FormPage`
+  los ejecuta una vez por apertura como módulo blob con `import()`, nunca con
+  `eval`/`new Function`, y expone la API mínima `ferris`: `doc`, `get_value`,
+  `set_value`, `refresh`, `call`, `notify` y `log`. Cada escritura pasa por los
+  comandos del core del formulario; un script que falla se registra y se salta
+  sin tumbar el documento. El servidor no ejecuta el JavaScript.
+- **Workspace pages**: `/workspace/:name` abre la página guardada de un
+  `Workspace` con shortcuts, tarjetas de links, charts, number cards, quick
+  lists y bloques de HTML saneado. Cada bloque lee su propio documento; si falta
+  la configuración se declara y enlaza a donde se edita, y un chart pinta un
+  agregado real en lugar de una serie inventada. `GET /api/workspaces` lista las
+  páginas visibles (ocultas incluidas), `GET /api/workspace/{name}` lee una,
+  `PUT` guarda y regenera `content` desde las columnas, `DELETE` rechaza las
+  `standard` y `POST /api/workspace/{name}/reset` reaplica la declaración.
+  Ajustes → Workspaces gestiona la lista y enlaza al formulario genérico; el
+  rail añade la sección «More in <module>» con los workspaces hermanos. Sin dock
+  v16 ni editor visual.
+- **Portal raw con `Web Page` y `Web Form`**: ambos DocTypes guardan `html`,
+  `javascript` y `css`; una ruta publicada sirve ese HTML como documento propio,
+  con el CSS en `<head>`, el JS en `<body>` y el nonce CSP en **todos** los
+  `<script>`. No hay `Web Form Field`, constructor de campos ni render desde
+  metadata: el editor es el formulario genérico del DocType. El `POST` de la
+  ruta de un `Web Form` acepta JSON o form-urlencoded, crea **un** documento en
+  `doc_type`, rechaza columnas del motor (`owner`, `name`, `docstatus`, …) y
+  responde `{ "ok": true, "name": … }`; un invitado solo escribe si
+  `allow_guest` está activo, la fila no exige login y el destino es
+  `Lead`/`Contact`. El sitio mantiene `robots.txt`/`sitemap.xml`, y sus scripts
+  usan `/api/resource` con la sesión. El portal autenticado, los endpoints
+  `/api/website/*` y la página `/desk/portal/:form` se retiran. Faltan adjuntos,
+  formularios multi-paso y un editor visual de HTML.
+- **API de email mínima**: `POST /api/email/send`,
+  `/api/email/inbox/{name}/reply`, `/api/email/inbox/{name}/status` y
+  `/api/email/groups/{name}/send` envían, responden, archivan y escriben a un
+  grupo con CSRF, rol `System Manager`, remitente de la cuenta configurada y
+  límite por usuario. La UI es el listado/formulario genérico de los DocTypes
+  (`Inbound Email`, `Email Template`, …): no hay `ReplyDialog`, composer, inbox
+  propio ni alias `/desk/email/inbox`. Las filas de `Email Template` se cargan
+  en el motor de plantillas al arrancar. Siguen fuera los adjuntos salientes y
+  entrantes, el unsubscribe público firmado, las carpetas IMAP y un
+  composer/bandeja dedicados.
+- **System Console de solo lectura**: `GET /api/console/methods` publica los
+  handlers Rust registrados y `POST /api/console/query` ejecuta una sentencia
+  `SELECT`/`WITH` por el runner de `ferris-report`. Solo `System Manager` o
+  `Administrator`, con CSRF, 100 KiB de SQL, 10 000 filas, 15 s y 10
+  consultas/minuto. `/desk/console` ofrece editor, límite, resultados dinámicos
+  y catálogo de métodos con insertar/copiar, enlazado desde Ajustes. No evalúa
+  JavaScript ni Python y no guarda historial ni exporta.
 - **Ventana de inactividad configurable**: `[auth] session_idle_timeout_minutes`
   (30 por defecto) es la ventana deslizante; `session_timeout_minutes` sigue
   siendo la vida absoluta.
@@ -33,9 +95,134 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `email_verification_key`, `email_verification_expires_at`,
   `reset_password_expires_at` y de los campos de `User Invitation`; se elimina
   la clave huérfana `field.User Invitation.expires_on.label`.
+- **Desk Solid completo (M7)**: páginas de app, páginas `bare` y con parámetro,
+  dashboards y widgets de código, y vista de documento declarada (`form.view`),
+  servidos desde `/api/ui-extensions` con carga de assets por app.
+- **Barra superior global**: `useTopBar` publica título, insignia, acción
+  principal y acciones de icono desde cada ruta; las vistas de colección usan
+  `useCollectionActions`. Buscador, notificaciones y cuenta siguen visibles
+  cuando una ruta posee la barra, también en móvil (solo iconos).
+- **Seguridad de cuenta en Ajustes**: sesiones activas con revocación, cambio de
+  contraseña, API keys (alta una vez y revocación) y MFA.
+- **Constructor de DocTypes**: catálogo de fieldtypes y módulos, búsqueda
+  global, campos de layout/rol y borrado seguro (`DELETE` con comprobaciones).
+- **Rendimiento de entrega**: Brotli/gzip en el router y `Cache-Control`
+  inmutable para los assets con hash; `index.html` sigue `no-cache`.
+- **Print Center mínimo**: el formulario elige Print Format guardado o el
+  builtin, salida PDF/HTML, previsualiza contra `POST /api/print/preview/{doctype}`
+  y descarga/imprime el render real de `POST /api/print/{doctype}/{name}`. La
+  geometría (papel, márgenes, orientación y escala) se edita en el `Print
+  Format` genérico; el diálogo no la duplica.
+- **Sidebar personalizable**: cada usuario reordena, oculta y restaura las
+  entradas de su workspace desde el menú de workspaces. La preferencia vive en
+  `User.sidebar_preferences` y viaja por `GET/PUT /api/auth/preferences`;
+  `ferris.sidebar.preferences` es solo la cache local del primer paint y la
+  definición compartida del workspace no se modifica.
+- **Report Builder (List Report)**: panel de informes guardados en la ruta de
+  informe con columnas, filtros, orden y límite; la definición versionada vive
+  en `Report.query`, se ejecuta por el endpoint de lista y exporta CSV.
+  Script Report se ejecuta por su propio camino Rhai; Custom Report se lista y
+  se declara no ejecutable.
+- **Query Report en el Desk**: `GET /api/report` y `GET /api/report/{name}`
+  publican la definición de un `Report` sin su SQL, incluidos los filtros
+  `:placeholder` que declara; el panel pinta un control por filtro (tipo y
+  opciones tomados del DocType) y ejecuta por `POST /api/report/{name}/run`,
+  con export CSV por `/api/report/{name}/export`. El motor de `ferris-report`
+  sigue siendo el único que valida (solo lectura, permisos, tope de filas y
+  deadline). Script Report tiene su propio runner Rhai; Custom Report sigue
+  declarado como no ejecutable.
+- **Importación con mapping visual**: cada columna del CSV se asigna a un campo
+  del DocType (o se ignora), con mapping inicial por fieldname/etiqueta y vista
+  previa del resultado antes de importar.
+- **Matriz de paridad**: la página de paridad de FerrisDocs declara lo
+  implementado, lo parcial y el gap restante frente a Frappe, enlaza las
+  decisiones de arquitectura y está enlazada desde el README.
+- **Preferencias completas en User**: tema, sidebar, layout móvil, vistas
+  guardadas, estado del árbol e historial/búsquedas del palette son campos de
+  `User` (`theme`, `sidebar_preferences`, `mobile_preferences`,
+  `view_preferences`, `tree_preferences`, `search_preferences`) y se leen y
+  escriben por `GET/PUT /api/auth/preferences`; el formulario de User las
+  muestra en su pestaña Preferences. La UI sigue leyendo `localStorage` para el
+  primer paint, pero el servidor es la fuente de verdad y limpia las claves que
+  la cuenta ya no tiene.
+- **User Permissions como DocType**: Ajustes → Permisos ya no mantiene un editor
+  paralelo; enlaza a la lista y al formulario del DocType `User Permission`, que
+  usa la validación, los hooks y el refresco de reglas del motor. La API admin
+  `GET/POST/DELETE /api/authz/user-permissions` sigue disponible para
+  administración programática, con catálogo de usuarios/DocTypes, estados de
+  carga/vacío/error y refresco inmediato del snapshot.
+- **Un solo editor de Tags**: el campo `tags` deja de pintarse en el cuerpo del
+  formulario; el panel del sidebar sigue siendo el único control, con el mismo
+  valor y permisos.
+- **Historial y versiones fusionados**: la sección History tiene pestañas
+  Versions/Activity; cada versión se expande en el sitio y muestra actor, fecha,
+  tipo y diff por campo, y restaurar aplica el snapshot mediante el motor,
+  registra una versión nueva y avisa de que el formulario debe recargarse.
+- **Telemetría fuera del historial**: `last_login`, `login_count` y cualquier
+  campo `read_only`/virtual ya no cuentan como edición ni se restauran desde un
+  snapshot; `record_login` escribe el contador con un `UPDATE` atómico, sin
+  crear una versión por inicio de sesión. Las versiones antiguas sin cambios
+  visibles se ocultan en el panel.
+- **Entrada única en `/desk`**: `/` ya no renderiza un dashboard; redirige a
+  `/desk` con `replace`, así que la barra de direcciones y el historial no
+  conservan una portada intermedia.
+- **Identidad Ferris Foundry**: paleta de porcelana, tinta y cobre; rail oscuro,
+  top bar translúcido, retícula técnica, tarjetas con sombra de papel y barra
+  móvil flotante. Los temas built-in se pintan con los tokens CSS y la paridad
+  pasa a comprobar nombres, no valores (ADR 0010).
+- **Formularios y listas reestructurados**: el formulario agrupa cada sección en
+  una tarjeta, las tabs quedan pegadas al scroll y el sidebar es una tarjeta
+  propia; la lista usa una barra de búsqueda/acciones separada de los filtros
+  rápidos, y la tabla vive en su superficie. La cabecera móvil del formulario
+  deja una sola línea de título para que Save y el menú respiren.
+- **Movimiento de respuesta**: barra activa del sidebar, píldora de la barra
+  móvil y hover de filas/tarjetas animan la acción, con `prefers-reduced-motion`
+  respetado.
+- **Pasada de UI/UX en todo el Desk**: `PageHeader`, `Notice` y `PageLoading`
+  unifican títulos, banners y primeras lecturas; las pantallas de calendario,
+  Kanban, árbol, Gantt, informes, dashboards, escritorio y ajustes comparten
+  jerarquía y estados vacíos con un siguiente paso. Los controles móviles y los
+  cierres de diálogos/sheets tienen objetivos de 40 px, y las tablas, agendas y
+  barras de acciones ya no desbordan en pantallas pequeñas.
 
 ### Cambiado
 
+- **Documentación en FerrisDocs**: la matriz de paridad, las ADR y el backlog de
+  refactor salen del repositorio y viven en el sitio público, con una página de
+  decisiones que resume las catorce ADR. El README, `VERSIONING.md` y el README
+  del Desk apuntan a las páginas publicadas. `docs/` queda eliminado.
+- **Refactor del Desk cerrado**: los 19 archivos TypeScript/TSX que superaban
+  600 líneas se parten en módulos cohesivos con fachadas compatibles; solo los
+  dos catálogos CSS (`app.css`, `components.css`) siguen por encima del umbral.
+- **Rust 1.100.0**: `rust-toolchain.toml`, la imagen de desarrollo (`rust:1.100.0`),
+  CI, `rust-version` del workspace y el scaffold de `ferris new` suben del
+  1.98.1 al 1.100.0. Los targets wasm y el resto del toolchain no cambian.
+- **Frontend sobre Bun**: `ferris-desk-web` usa Bun 1.4.5 con `bun.lock`;
+  desaparece `package-lock.json`. La imagen de desarrollo, CI, `sh ./build` y
+  `ferris dev` instalan con `bun install --frozen-lockfile` y compilan con
+  `bun run build`; las auditorías y el E2E se ejecutan con `bun`. Bun es el
+  único runtime JavaScript de la imagen.
+- **Desk Leptos eliminado**: se retira el crate `ferris-web`, su catálogo
+  `style/`, sus scripts y el job de paridad visual. El workspace queda en 16
+  crates y 6 miembros por defecto; la guarda de prefijos del servidor lee ahora
+  la tabla de rutas Solid (`ferris-desk-web/src/App.tsx`). Se eliminan las
+  dependencias de workspace que solo usaba el Desk Leptos (`leptos`,
+  `leptos_config`, `any_spawner`, `validator`, `sqlx`, `axum-macros`,
+  `data-encoding`, `metrics`/OpenTelemetry) y `tower` pasa a ser opcional
+  (`web`). Los builds de `api`, `full` y `check-cli` quedan sin warnings
+  propios; solo permanece el aviso de `async fn` en el trait de Core.
+- **`ferris-print` mínimo**: el crate queda en el motor (Jinja/Typst →
+  PDF/SVG/PNG/HTML) y tres endpoints: `GET /api/print/formats/{doctype}`,
+  `POST /api/print/preview/{doctype}` y `POST /api/print/{doctype}/{name}`. Se
+  retiran el DocType `Letterhead` y su enlace en el workspace Printing, los
+  campos `letterhead`/`watermark` de `Print Format` y `Print Settings`, los
+  endpoints `/api/print/letterheads` y `/api/print/presets`, los
+  `PRESETS`/`TemplatePreset`, el render de cabecera, pie, logo y marca de agua,
+  y el constructor visual del Desk (`PrintFormatBuilder*`) con sus selectores.
+  `Print Format` conserva engine, plantilla, parámetros, datos de ejemplo,
+  papel, márgenes, orientación y escala; se edita con el formulario genérico.
+  `Print Settings` solo papel, orientación y escala. Sin migración destructiva:
+  las columnas existentes dejan de leerse.
 - **Cookie de sesión**: `__Host-ferris_session` con `Secure` cuando hay TLS
   configurado **o** `[server] external_url` es `https://`; en caso contrario,
   `ferris_session` sin `Secure` (solo desarrollo). El borrado usa el mismo
@@ -52,6 +239,94 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Varias réplicas**: el bloqueo de login y el paso TOTP se persisten en la
   fila del usuario, el `state` de OAuth en `tab_oauth_state` y la instantánea de
   `User Permission` se refresca cada 30 s por instancia.
+- **Sin slots de extensión**: no se portan `shell.*`, `form.toolbar.*`,
+  `list.*` ni sus anclas; el JS de la app modifica el DOM con el contrato
+  estable de ADR 0007. Se conservan páginas, dashboards/widgets y `form.view`.
+- **Tabla virtualizada**: cabecera y filas comparten una plantilla de columnas
+  medida (etiqueta + valor más ancho). La primera columna se limita en móvil
+  para que el título siga visible; el UUID completo queda en el `title`.
+- **Formularios estilo Frappe**: tabs compactas alineadas a la izquierda con
+  subrayado activo y línea completa, secciones largas en dos columnas desde
+  `md`, checks en línea con su etiqueta y densidad vertical más ajustada.
+- **Form Tours**: los tours guardados en `Form Tour` se ofrecen en el menú del
+  formulario y se pintan con foco sobre el campo, tarjeta de paso, teclado
+  (flechas/Escape), salto y guardado al finalizar (`save_on_completion`).
+- **Importación de datos**: el botón Importar de la lista lee CSV/JSON, permite
+  asignar cada columna a un campo, muestra una vista previa y llama a
+  `POST /api/data/import/{doctype}`; el informe por fila se pinta en el diálogo.
+- **Edición masiva**: la selección de la lista ofrece "Bulk edit" para aplicar
+  un campo a todos los documentos seleccionados mediante
+  `POST /api/data/bulk-update/{doctype}`, con el resultado por fila.
+- **Links**: el campo muestra el nombre humano del documento seleccionado, no
+  el UUID; la lupa y el botón de limpiar son visibles, el placeholder nombra el
+  DocType destino y `User.roles` usa un selector múltiple con chips en lugar del
+  JSON crudo.
+- **Historial del formulario**: los actores se resuelven en una sola consulta
+  batch, los ids históricos sin cuenta muestran «Unknown user» y los comentarios
+  cargan con una línea de estado en vez de un bloque gris.
+
+### Corregido
+
+- **Memoria de arranque del servidor**: `Router::layer` clona su estado por
+  cada ruta; el logger de peticiones y el guard de páginas públicas recibían
+  `AppState` por valor y multiplicaban el registro de métodos, i18n y OpenAPI
+  por el número de rutas. Ahora comparten `Arc<AppState>`: un servidor
+  `api+web+realtime` idle baja de ~1,15 GB a ~0,52 GB de RSS.
+- **Sesión anónima**: `principal_from_extensions` ya no hace `flush()` de una
+  sesión sin id, que hacía que `tower-sessions` avisara en cada petición sin
+  cookie.
+- **Contrato del artefacto wasm**: antes de inicializar, cada feature comprueba
+  que su artefacto exporta `form_*`/`list_*`; un build viejo o cruzado falla con
+  un mensaje que pide `sh scripts/build-wasm.sh` en vez de un error opaco en el
+  primer dispatch.
+- **Handles wasm por generación**: un formulario o una lista libera su handle
+  exactamente una vez y una carga obsoleta ya no cierra el estado de la
+  generación nueva al cambiar de ruta.
+- **401 transitorio**: la sesión revalida con `probeSession()` antes de abrir el
+  diálogo de relogin; un 401 de un keep-alive o un proxy no expulsa al usuario,
+  y un cambio de identidad invalida la navegación cacheada.
+- **Etiquetas accesibles i18n**: breadcrumb, combobox, command palette y spinner
+  usan claves en/es, y la cabecera de la lista muestra «Cargando…» en lugar de
+  «0 of 0» mientras carga.
+- **Lecturas de arranque**: la política de idioma y la navegación se comparten
+  por pestaña (una petición, no una por consumidor); un fallo no se cachea.
+- **Columnas desalineadas en móvil**: cada fila y la cabecera resolvían
+  `max-content` por separado; ahora reciben los mismos `minmax(<px>, 1fr)`.
+- **Acciones de ruta desaparecían**: notificaciones y cuenta se mantienen en la
+  barra aunque una vista de formulario/colección publique las suyas.
+- **Barra superior en móvil**: etiquetas largas pasan a icon-only y las
+  acciones no desbordan la cabecera.
+- **DocTypes personalizados al arrancar**: el registro carga todas las filas,
+  no solo la primera página; regresión cubierta en `ferris-document`.
+- **Informe, Kanban, árbol, Gantt, calendario y dashboard**: corregidos el
+  apilado de la tabla de informe, la búsqueda de Kanban, el reintento del
+  catálogo, el revertir de permisos y los guards de colaboración al crear.
+- **Bloqueos `database is locked`**: en SQLite las transacciones de escritura
+  abren con `BEGIN IMMEDIATE` (evita `SQLITE_BUSY_SNAPSHOT`) y las escrituras de
+  esquema se serializan; el E2E deja de ver 500 intermitentes.
+- **`docstatus` en widgets y vistas custom**: el widget de tabla y
+  `data-docstatus` leen la palabra (`draft`/`submitted`/`cancelled`) en vez de
+  convertirla con `Number()`/`as_i64`.
+- **Portada sin dashboards**: estado vacío de producto con «Open the Desk» en
+  lugar de la explicación de `describe()`; el CTA lleva al escritorio.
+- **Fechas y tarjetas**: el informe muestra la fecha local legible, la tarjeta
+  Kanban etiqueta la fecha de creación con icono y edad relativa, y el Gantt
+  marca los cambios de mes en el eje.
+- **Calendario y accesibilidad**: días con nombre completo traducido, etiqueta
+  «crear el {date}», error y reintento al cargar la lista de DocTypes, y sin
+  doble estado vacío.
+- **Búsqueda global**: `listbox`/`option` con `aria-activedescendant`, Escape
+  cierra, limpia y devuelve el foco; el subtítulo de recientes usa la etiqueta
+  del DocType.
+- **Permisos, Gantt y ajustes i18n**: catálogo de derechos DocPerm, zoom del
+  Gantt y pestaña DocTypes ya existen en en/es (antes caían al inglés).
+- **Controles**: campos de solo lectura con fondo atenuado, «Copiar JSON»
+  deshabilitado en documentos nuevos, Tags oculto si el DocType no lo declara,
+  motivo en Print/Filters deshabilitados y elementos de sidebar sin ruta ya no
+  navegan a `#`.
+- **Barra móvil**: los accesos globales (búsqueda, notificaciones, cuenta) viven
+  en la barra inferior/menú lateral; la barra superior deja sitio a las acciones
+  de ruta y ya no recorta iconos.
 
 ### Seguridad
 
@@ -387,12 +662,12 @@ is in [`VERSIONING.md`](VERSIONING.md).
   compatibilidad (patch sin WIT, minor retrocompatible, major rompe). Un test de
   `ferris-wasm` falla si las dos copias del contrato o la versión de Cargo
   divergen. La política vive en `VERSIONING.md` y en
-  `docs-site/src/content/docs/referencia/versionado.md`.
+  [`FerrisDocs — Versionado`](https://openferris.github.io/FerrisDocs/referencia/versionado/).
 - **Documentación versionada**: `starlight-versions` publica la copia actual en
   `/` y archiva cada versión en `/<slug>/` con un selector en la cabecera. La
   versión se lee de `Cargo.toml` y se inyecta en el sitio; no hay una cifra
   duplicada en las páginas.
-- **Wiki completa en `docs-site/`**: sitio Astro 7 + Starlight (Vite) en español
+- **Wiki completa en FerrisDocs**: sitio Astro 7 + Starlight (Vite) en español
   con la arquitectura de las 21 crates, DocTypes/campos/naming/docstatus,
   virtual fields y virtual DocTypes, controladores, permisos, Actions/Links,
   Customize, workflows, CLI completa, `config/ferris.toml`, API HTTP, Desk y

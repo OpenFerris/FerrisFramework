@@ -5,10 +5,10 @@ use async_trait::async_trait;
 
 use super::error::BridgeError;
 use super::types::{
-    CertUsage, DnsZone, DocAggregateRow, DocAggregateSpec, DocOp, DocRecord, ListDocsQuery,
-    OutboundHttpRequest, OutboundHttpResponse, OutboundStreamSpec, ProcessOutput, ProcessSpec,
-    RawSpec, ScheduleInfo, SchemaDoctypeMeta, StreamInfo, StreamListenerSpec, UdpListenerSpec,
-    UdpSpec, UserContext,
+    CertUsage, DnsZone, DocAggregateRow, DocAggregateSpec, DocOp, DocRecord, ExecutionContext,
+    JobState, ListDocsQuery, OutboundHttpRequest, OutboundHttpResponse, OutboundStreamSpec,
+    ProcessOutput, ProcessSpec, RawSpec, RequestContext, ScheduleInfo, SchemaDoctypeMeta,
+    StreamInfo, StreamListenerSpec, UdpListenerSpec, UdpSpec, UserContext,
 };
 
 /// The services the framework offers to plugins. This is the host side of the
@@ -20,18 +20,43 @@ use super::types::{
 pub trait HostApi: Send + Sync + 'static {
     // -- docstore -----------------------------------------------------------
     async fn docstore_list(&self, doctype: &str, query: &ListDocsQuery) -> Result<Vec<DocRecord>>;
+    /// Advanced list through the framework's own list runner.
+    ///
+    /// `request` is the JSON body `POST /api/resource/{doctype}/list` accepts
+    /// (`ListRequest`), and the answer is that route's serialized response
+    /// envelope, so OR groups, `search` and the Desk's filter grammar reach the
+    /// guest without a second query implementation. The engine and its
+    /// per-row permissions are the same ones `data.list` and the route use.
+    async fn docstore_list_json(&self, doctype: &str, request: &str) -> Result<String>;
     async fn docstore_get(&self, doctype: &str, name: &str) -> Result<DocRecord>;
     /// Fetch many documents by name in one call. The result follows `names`
     /// order and omits names that do not exist (unlike `docstore_get`).
     async fn docstore_get_many(&self, doctype: &str, names: &[String]) -> Result<Vec<DocRecord>>;
     async fn docstore_create(&self, doctype: &str, data: &str) -> Result<DocRecord>;
+    /// Create a document with the plugin `doctype-event` forwarder suppressed:
+    /// the row is written and stamped normally, but no guest handler re-enters
+    /// on it (`write-disposition.silent`). The explicit sibling of
+    /// [`docstore_create`](Self::docstore_create).
+    async fn docstore_create_no_events(&self, doctype: &str, data: &str) -> Result<DocRecord>;
     /// Create-or-update by the `name` in `data` (idempotent upsert).
     async fn docstore_upsert(&self, doctype: &str, data: &str) -> Result<DocRecord>;
     /// Upsert that suppresses the plugin `doctype-event` forwarder: the row is
     /// written and stamped normally, but no guest handler re-enters on it.
     async fn docstore_write_no_events(&self, doctype: &str, data: &str) -> Result<DocRecord>;
     async fn docstore_update(&self, doctype: &str, name: &str, data: &str) -> Result<DocRecord>;
+    /// Update a document with the plugin `doctype-event` forwarder suppressed
+    /// (`write-disposition.silent`).
+    async fn docstore_update_no_events(
+        &self,
+        doctype: &str,
+        name: &str,
+        data: &str,
+    ) -> Result<DocRecord>;
     async fn docstore_delete(&self, doctype: &str, name: &str) -> Result<()>;
+    /// Delete a document with the plugin `doctype-event` forwarder suppressed
+    /// (`write-disposition.silent`); the row is removed and the engine hooks
+    /// still run, but the guest does not re-enter on its own deletion.
+    async fn docstore_delete_no_events(&self, doctype: &str, name: &str) -> Result<()>;
     /// Count the documents matching `query` without materialising the rows.
     async fn docstore_count(&self, doctype: &str, query: &ListDocsQuery) -> Result<u64>;
     /// Group and aggregate the documents matching `query` (bounded scan).
@@ -43,6 +68,15 @@ pub trait HostApi: Send + Sync + 'static {
         aggregates: &[DocAggregateSpec],
     ) -> Result<Vec<DocAggregateRow>>;
     async fn docstore_bulk_create(
+        &self,
+        doctype: &str,
+        records: &[String],
+    ) -> Result<Vec<DocRecord>>;
+    /// [`docstore_bulk_create`](Self::docstore_bulk_create) with the plugin
+    /// `doctype-event` forwarder suppressed for the whole batch
+    /// (`write-disposition.silent`). A create-only `data.apply` uses this when
+    /// every op asked for silence.
+    async fn docstore_bulk_create_no_events(
         &self,
         doctype: &str,
         records: &[String],
@@ -81,6 +115,32 @@ pub trait HostApi: Send + Sync + 'static {
         message: &str,
     ) -> Result<()>;
 
+    // -- execution context and log ------------------------------------------
+    /// The site, caller locale/timezone and request id of the current call.
+    ///
+    /// A host with no deployment context answers the safe defaults (`default`,
+    /// `en`, `UTC`, no request id) rather than failing an informational read.
+    async fn execution_context(&self) -> Result<ExecutionContext>;
+
+    /// Write one guest log line through the host's `tracing` subscriber,
+    /// tagged with the calling `app`.
+    ///
+    /// The implementation validates the level and message (see
+    /// [`crate::host::log`]) and emits exactly one event; it must never
+    /// reinterpret the guest's text as a secret-bearing payload.
+    async fn log(&self, app: &str, level: &str, message: &str) -> Result<()>;
+
+    /// Attach the request-scoped facts of the operation about to run, so
+    /// `execution_context` can report the caller's correlation id, locale and
+    /// timezone. `None` clears them for a job, a stream or a background call.
+    ///
+    /// Defaults to a no-op: a host that cannot observe an inbound request keeps
+    /// its configured defaults and reports no request id, which is the honest
+    /// answer.
+    fn set_request_context(&self, context: Option<RequestContext>) {
+        let _ = context;
+    }
+
     // -- identity -----------------------------------------------------------
     async fn naming_next(&self, series: &str) -> Result<String>;
     async fn session_current(&self) -> Result<UserContext>;
@@ -100,7 +160,29 @@ pub trait HostApi: Send + Sync + 'static {
     // -- scheduler ----------------------------------------------------------
     /// Register the calling plugin's cron schedule; returns its id.
     async fn scheduler_schedule(&self, plugin: &str, record: &str) -> Result<String>;
+    /// Enqueue a one-shot job and discard its id (`jobs.enqueue`).
+    ///
+    /// Kept for compatibility; `scheduler_enqueue_id` is the call that reveals
+    /// the queue-assigned id so `scheduler_job_status` can observe it.
     async fn scheduler_enqueue(&self, plugin: &str, job_type: &str, payload: &str) -> Result<()>;
+    /// Enqueue a one-shot job and return the queue-assigned id
+    /// (`jobs.enqueue-id`).
+    ///
+    /// A runtime with no queue backend must fail with
+    /// [`BridgeError::unsupported`](super::BridgeError): returning an id that
+    /// names no job would be a fabricated success.
+    async fn scheduler_enqueue_id(
+        &self,
+        plugin: &str,
+        job_type: &str,
+        payload: &str,
+    ) -> Result<String>;
+    /// The state of a job the calling plugin owns (`jobs.status`).
+    ///
+    /// A job whose type belongs to another app is `permission-denied`; an
+    /// unknown id is `not-found`; a bare (unprefixed) type belongs to no app
+    /// and is not queryable.
+    async fn scheduler_job_status(&self, plugin: &str, job_id: &str) -> Result<JobState>;
     /// Remove one of the calling plugin's schedules.
     async fn scheduler_cancel(&self, plugin: &str, schedule_id: &str) -> Result<()>;
     /// The calling plugin's schedules, as `(id, job_name, cron, enabled)`.
@@ -112,7 +194,7 @@ pub trait HostApi: Send + Sync + 'static {
     async fn streams_state(&self, stream_id: &str) -> Result<Vec<u8>>;
     /// Replace the stream's carry-over buffer.
     async fn streams_set_state(&self, stream_id: &str, pending: &[u8]) -> Result<()>;
-    /// Push `bytes` to the peer of a live stream (`io::send-stream`).
+    /// Push `bytes` to the peer of a live stream (`streams.send`).
     ///
     /// Defaults to [`BridgeError::Unimplemented`]: writing to a live socket is
     /// the transport's job, and the runtime has no transport of its own.
@@ -120,20 +202,20 @@ pub trait HostApi: Send + Sync + 'static {
     async fn streams_send(&self, app: &str, stream_id: &str, bytes: &[u8]) -> Result<()> {
         let _ = (app, stream_id, bytes);
         Err(BridgeError::unimplemented(
-            "io::send-stream (no stream transport in this runtime)",
+            "streams.send (no stream transport in this runtime)",
         ))
     }
     /// Close a live stream or stop accepting on a listener
-    /// (`io::close-stream`). Defaults to [`BridgeError::Unimplemented`] for the
+    /// (`streams.close`). Defaults to [`BridgeError::Unimplemented`] for the
     /// same reason as [`streams_send`](Self::streams_send).
     async fn streams_close(&self, app: &str, stream_id: &str) -> Result<()> {
         let _ = (app, stream_id);
         Err(BridgeError::unimplemented(
-            "io::close-stream (no stream transport in this runtime)",
+            "streams.close (no stream transport in this runtime)",
         ))
     }
 
-    /// Open an outbound stream for `app` (`io::connect-stream`) and return its
+    /// Open an outbound stream for `app` (`streams.connect`) and return its
     /// host-assigned id.
     ///
     /// The sockets live in the running server, so the default refuses with
@@ -147,11 +229,11 @@ pub trait HostApi: Send + Sync + 'static {
     async fn streams_connect(&self, app: &str, spec: &OutboundStreamSpec) -> Result<String> {
         let _ = (app, spec);
         Err(BridgeError::unimplemented(
-            "io::connect-stream (no stream transport in this runtime)",
+            "streams.connect (no stream transport in this runtime)",
         ))
     }
 
-    /// Bind a listener for `app` (`io::listen-stream`) and return its id.
+    /// Bind a listener for `app` (`streams.listen`) and return its id.
     ///
     /// Defaults to [`BridgeError::Unimplemented`], like
     /// [`streams_connect`](Self::streams_connect).
@@ -163,7 +245,7 @@ pub trait HostApi: Send + Sync + 'static {
     async fn streams_listen(&self, app: &str, spec: &StreamListenerSpec) -> Result<String> {
         let _ = (app, spec);
         Err(BridgeError::unimplemented(
-            "io::listen-stream (no stream transport in this runtime)",
+            "streams.listen (no stream transport in this runtime)",
         ))
     }
 
@@ -177,24 +259,24 @@ pub trait HostApi: Send + Sync + 'static {
     // a datagram transport overrides them. `app` scopes every operation to the
     // calling plugin, so one app can never write to another app's socket.
 
-    /// Open a connected UDP socket for `app` (`io::udp-connect`) and return its
+    /// Open a connected UDP socket for `app` (`datagrams.udp-connect`) and return its
     /// host-assigned `stream-id`.
     async fn udp_connect(&self, app: &str, spec: &UdpSpec) -> Result<String> {
         let _ = (app, spec);
         Err(BridgeError::unsupported(
-            "io::udp-connect (no datagram transport in this runtime)",
+            "datagrams.udp-connect (no datagram transport in this runtime)",
         ))
     }
 
-    /// Bind a UDP listener for `app` (`io::udp-listen`) and return its id.
+    /// Bind a UDP listener for `app` (`datagrams.udp-listen`) and return its id.
     async fn udp_listen(&self, app: &str, spec: &UdpListenerSpec) -> Result<String> {
         let _ = (app, spec);
         Err(BridgeError::unsupported(
-            "io::udp-listen (no datagram transport in this runtime)",
+            "datagrams.udp-listen (no datagram transport in this runtime)",
         ))
     }
 
-    /// Send one datagram on a socket or listener (`io::udp-send`); `peer`
+    /// Send one datagram on a socket or listener (`datagrams.udp-send`); `peer`
     /// overrides the destination for a connected socket and is required for a
     /// listener.
     async fn udp_send(
@@ -206,7 +288,7 @@ pub trait HostApi: Send + Sync + 'static {
     ) -> Result<()> {
         let _ = (app, stream_id, datagram, peer);
         Err(BridgeError::unsupported(
-            "io::udp-send (no datagram transport in this runtime)",
+            "datagrams.udp-send (no datagram transport in this runtime)",
         ))
     }
 
@@ -215,19 +297,19 @@ pub trait HostApi: Send + Sync + 'static {
     async fn udp_close(&self, app: &str, stream_id: &str) -> Result<()> {
         let _ = (app, stream_id);
         Err(BridgeError::unsupported(
-            "io::udp-close (no datagram transport in this runtime)",
+            "datagrams.udp-close (no datagram transport in this runtime)",
         ))
     }
 
-    /// Open a raw/ICMP socket for `app` (`io::raw-open`) and return its id.
+    /// Open a raw/ICMP socket for `app` (`datagrams.raw-open`) and return its id.
     async fn raw_open(&self, app: &str, spec: &RawSpec) -> Result<String> {
         let _ = (app, spec);
         Err(BridgeError::unsupported(
-            "io::raw-open (no raw-socket transport in this runtime)",
+            "datagrams.raw-open (no raw-socket transport in this runtime)",
         ))
     }
 
-    /// Send one guest-built packet (`io::raw-send`); `destination` overrides
+    /// Send one guest-built packet (`datagrams.raw-send`); `destination` overrides
     /// the peer the packet goes to.
     async fn raw_send(
         &self,
@@ -238,7 +320,7 @@ pub trait HostApi: Send + Sync + 'static {
     ) -> Result<()> {
         let _ = (app, stream_id, packet, destination);
         Err(BridgeError::unsupported(
-            "io::raw-send (no raw-socket transport in this runtime)",
+            "datagrams.raw-send (no raw-socket transport in this runtime)",
         ))
     }
 
@@ -246,24 +328,24 @@ pub trait HostApi: Send + Sync + 'static {
     async fn raw_close(&self, app: &str, stream_id: &str) -> Result<()> {
         let _ = (app, stream_id);
         Err(BridgeError::unsupported(
-            "io::raw-close (no raw-socket transport in this runtime)",
+            "datagrams.raw-close (no raw-socket transport in this runtime)",
         ))
     }
 
-    /// Serve `zone` authoritatively (`io::dns-serve`) and return the listener
+    /// Serve `zone` authoritatively (`dns.serve`) and return the listener
     /// id. The host binds UDP and TCP on the same port.
     async fn dns_serve(&self, app: &str, zone: &DnsZone) -> Result<String> {
         let _ = (app, zone);
         Err(BridgeError::unsupported(
-            "io::dns-serve (no DNS transport in this runtime)",
+            "dns.serve (no DNS transport in this runtime)",
         ))
     }
 
-    /// Replace the records of a live DNS listener atomically (`io::dns-update`).
+    /// Replace the records of a live DNS listener atomically (`dns.update`).
     async fn dns_update(&self, app: &str, listener_id: &str, zone: &DnsZone) -> Result<()> {
         let _ = (app, listener_id, zone);
         Err(BridgeError::unsupported(
-            "io::dns-update (no DNS transport in this runtime)",
+            "dns.update (no DNS transport in this runtime)",
         ))
     }
 
@@ -271,7 +353,7 @@ pub trait HostApi: Send + Sync + 'static {
     async fn dns_stop(&self, app: &str, listener_id: &str) -> Result<()> {
         let _ = (app, listener_id);
         Err(BridgeError::unsupported(
-            "io::dns-stop (no DNS transport in this runtime)",
+            "dns.stop (no DNS transport in this runtime)",
         ))
     }
 
@@ -281,14 +363,14 @@ pub trait HostApi: Send + Sync + 'static {
     // the runtime has no fork, no pipe and no deadline of its own, so the
     // defaults refuse with `unsupported` and the server (which owns the
     // process supervisor) overrides them. A host that never wires them keeps
-    // answering the truth; `platform::features` reports `process` only when it
+    // answering the truth; `platform.features` reports `process` only when it
     // can.
 
     /// Run `spec` to completion and return its captured output.
     async fn process_run(&self, app: &str, spec: &ProcessSpec) -> Result<ProcessOutput> {
         let _ = (app, spec);
         Err(BridgeError::unsupported(
-            "platform::process-run (no process supervisor in this runtime)",
+            "process.run (no process supervisor in this runtime)",
         ))
     }
 
@@ -296,7 +378,7 @@ pub trait HostApi: Send + Sync + 'static {
     async fn process_spawn(&self, app: &str, spec: &ProcessSpec) -> Result<String> {
         let _ = (app, spec);
         Err(BridgeError::unsupported(
-            "platform::process-spawn (no process supervisor in this runtime)",
+            "process.spawn (no process supervisor in this runtime)",
         ))
     }
 
@@ -304,7 +386,7 @@ pub trait HostApi: Send + Sync + 'static {
     async fn process_wait(&self, app: &str, process_id: &str) -> Result<ProcessOutput> {
         let _ = (app, process_id);
         Err(BridgeError::unsupported(
-            "platform::process-wait (no process supervisor in this runtime)",
+            "process.wait (no process supervisor in this runtime)",
         ))
     }
 
@@ -312,7 +394,7 @@ pub trait HostApi: Send + Sync + 'static {
     async fn process_kill(&self, app: &str, process_id: &str) -> Result<()> {
         let _ = (app, process_id);
         Err(BridgeError::unsupported(
-            "platform::process-kill (no process supervisor in this runtime)",
+            "process.kill (no process supervisor in this runtime)",
         ))
     }
 
@@ -328,6 +410,51 @@ pub trait HostApi: Send + Sync + 'static {
     /// Keys of the calling plugin's namespace.
     async fn config_list(&self, plugin: &str) -> Result<Vec<String>>;
     async fn config_delete(&self, plugin: &str, key: &str) -> Result<()>;
+
+    // -- cache --------------------------------------------------------------
+    //
+    // The cache is a process-local, per-app facility, not a durable service:
+    // the default rejects, and the runtime's real host forwards to the
+    // process-wide store in `host::cache`. Capacity pressure is eviction, so
+    // the only failures are validation ones.
+
+    /// Read `key` from `app`'s cache namespace.
+    async fn cache_get(&self, app: &str, key: &str) -> Result<Option<String>> {
+        let _ = (app, key);
+        Err(BridgeError::unimplemented(
+            "platform::cache-get (no cache backend in this runtime)",
+        ))
+    }
+
+    /// Store `value` under `key` in `app`'s cache namespace.
+    async fn cache_set(
+        &self,
+        app: &str,
+        key: &str,
+        value: &str,
+        ttl_seconds: Option<u32>,
+    ) -> Result<()> {
+        let _ = (app, key, value, ttl_seconds);
+        Err(BridgeError::unimplemented(
+            "platform::cache-set (no cache backend in this runtime)",
+        ))
+    }
+
+    /// Remove `key` from `app`'s cache namespace.
+    async fn cache_delete(&self, app: &str, key: &str) -> Result<bool> {
+        let _ = (app, key);
+        Err(BridgeError::unimplemented(
+            "platform::cache-delete (no cache backend in this runtime)",
+        ))
+    }
+
+    /// Drop every entry of `app`'s cache namespace.
+    async fn cache_clear(&self, app: &str) -> Result<()> {
+        let _ = app;
+        Err(BridgeError::unimplemented(
+            "platform::cache-clear (no cache backend in this runtime)",
+        ))
+    }
 
     // -- schema -------------------------------------------------------------
     async fn schema_get_doctype(&self, doctype: &str) -> Result<SchemaDoctypeMeta>;

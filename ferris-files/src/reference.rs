@@ -232,6 +232,61 @@ impl FileReferenceManager {
         Ok(row.as_ref().map(row_to_file_ref))
     }
 
+    /// Resolve a stored file by its **storage path** (`file_refs.path`, for
+    /// example `uploads/<id>.pdf`).
+    ///
+    /// This is what `/private/files/<path>` addresses: the path is a key in the
+    /// metadata table, never a filesystem path, so a caller cannot use `..` to
+    /// escape the store. The caller still has to enforce the file ACL.
+    ///
+    /// # Errors
+    ///
+    /// Returns the database error when the metadata query fails.
+    // Same crate-wide `Result` as every other manager method; boxing only this
+    // one would change its call sites for no benefit.
+    #[allow(clippy::result_large_err)]
+    pub async fn get_file_ref_by_path(&self, path: &str) -> Result<Option<FileRef>> {
+        if path.trim().is_empty() {
+            return Ok(None);
+        }
+        let row = self
+            .db
+            .fetch_optional(&Stmt::new(
+                format!(
+                    "SELECT * FROM {FILE_REFS} WHERE path = ? \
+                     ORDER BY created_at DESC LIMIT 1"
+                ),
+                vec![Value::from(path)],
+            ))
+            .await?;
+
+        Ok(row.as_ref().map(row_to_file_ref))
+    }
+
+    /// Resolve a stored file by its display name.
+    ///
+    /// The `File` picker works with ids, but a caller composing an email may
+    /// know only the name it sees. Names are not unique, so the most recently
+    /// uploaded match wins; the ACL still decides whether the caller may read
+    /// the bytes. An empty name is a miss, never a wildcard.
+    pub async fn get_file_ref_by_name(&self, filename: &str) -> Result<Option<FileRef>> {
+        let filename = filename.trim();
+        if filename.is_empty() {
+            return Ok(None);
+        }
+        let row = self
+            .db
+            .fetch_optional(&Stmt::new(
+                format!(
+                    "SELECT * FROM {FILE_REFS} WHERE filename = ? \
+                     ORDER BY created_at DESC LIMIT 1"
+                ),
+                vec![Value::from(filename)],
+            ))
+            .await?;
+        Ok(row.as_ref().map(row_to_file_ref))
+    }
+
     /// Delete file reference (and file if no more references)
     pub async fn delete_file_ref(&self, file_id: &str) -> Result<bool> {
         let file = self.get_file_ref(file_id).await?.ok_or_else(|| {
@@ -445,6 +500,27 @@ mod tests {
             )
             .await
             .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_file_can_be_resolved_by_its_display_name() {
+        let (_, store, manager) = fixture().await;
+        let file_ref = upload(&store, "attachments").await;
+
+        let found = manager
+            .get_file_ref_by_name("invoice.pdf")
+            .await
+            .unwrap()
+            .expect("the uploaded name resolves");
+        assert_eq!(found.id, file_ref.id);
+        assert!(manager.get_file_ref_by_name("  ").await.unwrap().is_none());
+        assert!(
+            manager
+                .get_file_ref_by_name("missing.pdf")
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[tokio::test]

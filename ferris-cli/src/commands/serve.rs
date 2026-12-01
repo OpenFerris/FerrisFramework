@@ -9,26 +9,24 @@ use super::ServeArgs;
 use crate::config::{CliConfig, DatabaseConfig};
 use crate::features;
 
-pub fn run(args: ServeArgs, config: &CliConfig) -> Result<()> {
+pub fn run(mut args: ServeArgs, config: &CliConfig) -> Result<()> {
     if args.all_sites {
         return super::multi_site::run(args, config);
     }
+    // A bare `ferris serve` uses `ferris site use`'s selection or the common
+    // `default_site`. An explicit `--site`/`--tenant` (and an enclosing site,
+    // which `context::prepare` already turned into `--site`) always wins.
+    if args.site.is_none() && args.tenant.is_none() {
+        args.site = super::site::default_site_name(config)?;
+    }
     let roles = roles_from_flags(&args, config)?;
 
-    // `--cors-origin` flags extend (and imply) the config-driven allow-list.
-    let mut effective = config.clone();
-    if !args.cors_origin.is_empty() {
-        effective.server.enable_cors = true;
-        effective
-            .server
-            .cors_origins
-            .extend(args.cors_origin.iter().cloned());
-    }
     // A site/tenant rewrites the process-wide data locations *before* any
     // settings are built, which is what makes "one instance per site" real: the
     // pool, the files root and the published apps never see another site's
     // values. `--site` also installs the site's `Host` allow-list, so the
     // file-driven installation below must not run on that path.
+    let mut effective = config.clone();
     if let Some(name) = args.site.as_deref() {
         super::site::apply_site_by_name(&mut effective, name)?;
     } else {
@@ -40,6 +38,16 @@ pub fn run(args: ServeArgs, config: &CliConfig) -> Result<()> {
             super::tenant::apply_tenant_by_id(&mut effective, id)?;
         }
         apply_allowed_hosts(&effective)?;
+    }
+    // `--cors-origin` flags extend (and imply) the config-driven allow-list and
+    // win over a site's `allow_cors`, because the flag is the more specific
+    // instruction for this process.
+    if !args.cors_origin.is_empty() {
+        effective.server.enable_cors = true;
+        effective
+            .server
+            .cors_origins
+            .extend(args.cors_origin.iter().cloned());
     }
     // A site serves its own copies (`sites/<site>/plugins/<app>/locales`), so a
     // per-site install translates that site only; a bench without a site reads
@@ -228,6 +236,7 @@ fn build_core_config(cli_config: &CliConfig) -> Result<CoreConfig> {
             password_require_lowercase: cli_config.auth.password_require_lowercase,
             password_require_numbers: cli_config.auth.password_require_numbers,
             password_require_symbols: cli_config.auth.password_require_symbols,
+            password_min_score: cli_config.auth.password_min_score,
             max_login_attempts: cli_config.auth.max_login_attempts,
             lockout_duration_minutes: cli_config.auth.lockout_duration_minutes,
             mfa_issuer: cli_config.auth.mfa_issuer.clone(),

@@ -188,6 +188,7 @@ fn catalogue(zone: &Zone) -> &'static [&'static str] {
             "shell",
             "benchmark",
             "role-permissions",
+            "use",
             "info",
             "doctor",
             "config",
@@ -323,9 +324,12 @@ pub fn prepare(zone: &Zone, command: &mut Commands, config: &mut CliConfig) -> R
         | Commands::Restore(_)
         | Commands::Shell(_)
         | Commands::RolePermissions(_)
-        | Commands::Doctor
         | Commands::Info
         | Commands::Config(_) => {
+            crate::commands::site::apply_site_by_name(config, name)?;
+        }
+        #[cfg(feature = "wasm")]
+        Commands::Doctor => {
             crate::commands::site::apply_site_by_name(config, name)?;
         }
         Commands::Site(args) => match &mut args.command {
@@ -337,7 +341,10 @@ pub fn prepare(zone: &Zone, command: &mut Commands, config: &mut CliConfig) -> R
             | SiteCommand::UninstallApp { site, .. } => {
                 site.get_or_insert_with(|| name.clone());
             }
-            SiteCommand::New { .. } | SiteCommand::List | SiteCommand::Delete { .. } => {}
+            SiteCommand::New { .. }
+            | SiteCommand::List
+            | SiteCommand::Use { .. }
+            | SiteCommand::Delete { .. } => {}
         },
         _ => {}
     }
@@ -392,9 +399,11 @@ fn command_name(command: &Commands) -> &'static str {
         Commands::Deploy(_) => "deploy",
         Commands::Tenant(_) => "tenant",
         Commands::Site(_) => "site",
+        Commands::Use(_) => "use",
         Commands::Shell(_) => "shell",
         Commands::Benchmark(_) => "benchmark",
         Commands::Info => "info",
+        #[cfg(feature = "wasm")]
         Commands::Doctor => "doctor",
         Commands::Config(_) => "config",
         Commands::RolePermissions(_) => "role-permissions",
@@ -405,6 +414,7 @@ fn site_command_name(command: &SiteCommand) -> &'static str {
     match command {
         SiteCommand::New { .. } => "new",
         SiteCommand::List => "list",
+        SiteCommand::Use { .. } => "use",
         SiteCommand::Info { .. } => "info",
         SiteCommand::Delete { .. } => "delete",
         SiteCommand::Enable { .. } => "enable",

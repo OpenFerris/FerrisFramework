@@ -11,7 +11,7 @@ pub mod signed_url;
 pub mod store;
 
 #[cfg(feature = "module")]
-pub use module::FilesModule;
+pub use module::{FilesModule, PrivateFilesModule};
 pub use optimizer::{ImageOptimizer, OptimizationOptions};
 pub use reference::{FileReferenceManager, FileVersion};
 pub use signed_url::{

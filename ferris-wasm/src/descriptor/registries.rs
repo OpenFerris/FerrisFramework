@@ -1,4 +1,4 @@
-//! Adaptation of the declared themes, folders, workspaces, UI extensions,
+//! Adaptation of the declared themes, folders, workspaces, form views,
 //! dashboards and website onto the `ferris-core` registry specs.
 
 use std::collections::HashMap;
@@ -12,8 +12,10 @@ use ferris_core::ui_extensions::{
 };
 use ferris_core::workspaces::{WorkspaceFolderSpec, WorkspaceItemSpec, WorkspaceSpec};
 
-use crate::ferris::framework::descriptor::{
-    Dashboard, Folder, Theme, UiExtension, WebsiteRoute, Workspace, WorkspaceItem,
+use crate::ferris::framework::descriptor_ui::{
+    Dashboard, DashboardStyle as WitDashboardStyle, Folder, FormView, GridSize,
+    StyleSpec as WitStyleSpec, Theme, WebsiteRoute, WidgetDef, WidgetInstance, Workspace,
+    WorkspaceItem,
 };
 
 impl From<&Theme> for ThemeSpec {
@@ -51,22 +53,29 @@ pub fn workspace_spec(workspace: &Workspace) -> WorkspaceSpec {
     }
 }
 
-/// One declared UI extension, adapted to the spec type `ferris-core`'s
-/// registry (`register_app_ui`) stores and the Desk mounts into its slots.
+/// The **only** slot the Solid Desk mounts (ADR 0007): it replaces the body of
+/// a `DocType` form, never the route, top bar, save or permissions.
+pub const DESK_MOUNTED_SLOT: &str = "form.view";
+
+/// One declared form view, adapted to the spec type `ferris-core`'s registry
+/// (`register_app_ui`) stores and the Desk mounts into `form.view`.
+///
+/// `form-view` is the sole declaration of this kind: the contract carries no
+/// free-form slot, so there is nothing to drop or warn about here.
 #[must_use]
-pub fn ui_extension_spec(extension: &UiExtension) -> UiExtensionSpec {
+pub fn form_view_spec(view: &FormView) -> UiExtensionSpec {
     UiExtensionSpec {
-        slot: extension.slot.clone(),
-        doctype: extension.doctype.clone(),
-        component: extension.component.clone(),
-        label: extension.label.clone(),
-        props: extension.props.clone(),
-        requires: extension.requires.clone(),
+        slot: DESK_MOUNTED_SLOT.to_string(),
+        doctype: view.doctype.clone(),
+        component: view.component.clone(),
+        label: view.label.clone(),
+        props: view.props.clone(),
+        requires: view.requires.clone(),
     }
 }
 
 /// The WIT footprint hint as the spec shape.
-const fn grid_size_spec(size: crate::ferris::framework::descriptor::GridSize) -> GridSizeSpec {
+const fn grid_size_spec(size: GridSize) -> GridSizeSpec {
     GridSizeSpec {
         span: size.span,
         rows: size.rows,
@@ -80,7 +89,7 @@ const fn grid_size_spec(size: crate::ferris::framework::descriptor::GridSize) ->
 /// optional and the two vocabularies are the same one, so there is nothing to
 /// translate — the function exists so the projection is named in one place and a
 /// future type change breaks here rather than silently dropping a field.
-fn style_spec(style: &crate::ferris::framework::descriptor::StyleSpec) -> StyleSpec {
+fn style_spec(style: &WitStyleSpec) -> StyleSpec {
     StyleSpec {
         background: style.background.clone(),
         background_custom: style.background_custom.clone(),
@@ -94,7 +103,7 @@ fn style_spec(style: &crate::ferris::framework::descriptor::StyleSpec) -> StyleS
 
 /// The board appearance a WIT `dashboard-style` declares, projected onto the
 /// registry's spec type. Same pass-through reasoning as [`style_spec`].
-fn dashboard_style(style: &crate::ferris::framework::descriptor::DashboardStyle) -> DashboardStyle {
+fn dashboard_style(style: &WitDashboardStyle) -> DashboardStyle {
     DashboardStyle {
         background: style.background.clone(),
         background_custom: style.background_custom.clone(),
@@ -107,7 +116,7 @@ fn dashboard_style(style: &crate::ferris::framework::descriptor::DashboardStyle)
 
 /// One reusable widget definition, adapted to the spec type the registry
 /// stores. These make up the app's contribution to the global widget catalog.
-pub fn widget_def_spec(widget: &crate::ferris::framework::descriptor::WidgetDef) -> WidgetDefSpec {
+pub fn widget_def_spec(widget: &WidgetDef) -> WidgetDefSpec {
     WidgetDefSpec {
         name: widget.name.clone(),
         label: widget.label.clone(),
@@ -151,9 +160,7 @@ pub fn widget_def_spec(widget: &crate::ferris::framework::descriptor::WidgetDef)
 
 /// One widget *instance* inside a dashboard, adapted to the spec type the
 /// registry stores (a reference plus its per-placement configuration).
-fn widget_instance_spec(
-    instance: &crate::ferris::framework::descriptor::WidgetInstance,
-) -> WidgetInstanceSpec {
+fn widget_instance_spec(instance: &WidgetInstance) -> WidgetInstanceSpec {
     WidgetInstanceSpec {
         id: instance.id.clone(),
         widget: instance.widget.clone(),
@@ -182,11 +189,10 @@ pub fn dashboard_spec(dashboard: &Dashboard) -> DashboardSpec {
 /// The app's website publishing declaration, adapted to the spec type the
 /// registry stores.
 ///
-/// The descriptor carries `website: option<list<
-/// website-route>>`: there is no wrapper object left, so an empty declaration
-/// and "no website" are distinguished by the descriptor's `Option`, not here.
+/// The descriptor carries one `website` declaration per route: an empty slice is
+/// "no website", never an empty wrapper object.
 #[must_use]
-pub fn website_spec(routes: &[WebsiteRoute]) -> WebsiteSpec {
+pub fn website_spec(routes: &[&WebsiteRoute]) -> WebsiteSpec {
     WebsiteSpec {
         routes: routes
             .iter()
@@ -247,25 +253,27 @@ fn workspace_item_tree(rows: &[WorkspaceItem]) -> Vec<WorkspaceItemSpec> {
         }
     }
 
-    fn build(
-        i: usize,
-        specs: &[WorkspaceItemSpec],
-        parents: &HashMap<usize, usize>,
-    ) -> WorkspaceItemSpec {
-        let mut spec = specs[i].clone();
-        for (child, parent) in parents {
-            if *parent == i {
-                spec.children.push(build(*child, specs, parents));
-            }
-        }
-        spec
-    }
-
     let mut roots = Vec::new();
     for i in 0..specs.len() {
         if !parents.contains_key(&i) {
-            roots.push(build(i, &specs, &parents));
+            roots.push(build_workspace_item(i, &specs, &parents));
         }
     }
     roots
+}
+
+/// Recursively attach children to one row; `parents` was validated above.
+fn build_workspace_item(
+    i: usize,
+    specs: &[WorkspaceItemSpec],
+    parents: &HashMap<usize, usize>,
+) -> WorkspaceItemSpec {
+    let mut spec = specs[i].clone();
+    for (child, parent) in parents {
+        if *parent == i {
+            spec.children
+                .push(build_workspace_item(*child, specs, parents));
+        }
+    }
+    spec
 }

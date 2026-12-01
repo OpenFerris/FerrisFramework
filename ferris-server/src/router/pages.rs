@@ -1,5 +1,15 @@
-//! Plugin-declared desk/website pages and the public CMS/forms stored in the
-//! database: the live catch-all guard that serves them on a direct load.
+//! Public CMS pages/forms stored in the database and the Solid Desk terminal.
+//!
+//! A direct load of a stored `Web Page`/`Web Form` is served here as the raw
+//! `html` document the administrator authored with `ferris-website`; every
+//! other browser path is answered with the built SPA's `index.html`, which is
+//! what lets the client router resolve the route. API paths never reach this
+//! catch-all and keep their JSON 404.
+//!
+//! A `Web Form` is not rendered from metadata. The `GET` is the stored page;
+//! the `POST` is a minimal JSON/form endpoint that creates one document and
+//! answers `{ "ok": true, "name": … }`. The page's own JavaScript decides what
+//! to show.
 //!
 //! There are two route sources with very different lifetimes:
 //!
@@ -16,20 +26,48 @@
 //! taken without the splat route (JSON for API-shaped callers, the small HTML
 //! page for browsers). A published page is server-rendered HTML with its stored
 //! content sanitised; a draft is a 404, never a preview.
+//!
+//! # Public form abuse controls
+//!
+//! A submission is limited twice: by the TCP peer (before the body is read) and
+//! by the caller identity (the session user). Forwarding headers are **not**
+//! trusted — they are caller-controlled — so a deployment behind a reverse
+//! proxy sees the proxy's address in the IP bucket and every client shares it.
+//! The identity bucket still separates accounts; an operator that needs a real
+//! per-client IP must terminate the proxy in a layer that provides
+//! `ConnectInfo` with the client address (or add a trusted-proxy extractor
+//! here).
+//!
+//! # Trust boundary of the raw page
+//!
+//! `html`, `css` and `javascript` are authored by a `System Manager`; they are
+//! the site's code, not caller data, and they are served **unsanitised**. The
+//! CSP is the control: [`apply_security_headers`](super::security) mints one
+//! nonce per response and this module stamps every `<script>` with it. Inline
+//! event handlers (`onclick=…`) and a script served without the nonce stay
+//! blocked by design; site code belongs in `<script>` or in the `javascript`
+//! field.
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
 
+use axum::Json;
+use axum::body::to_bytes;
 use axum::extract::{ConnectInfo, Form, FromRequest, Request, State};
 use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use ferris_api::types::ApiError;
 use ferris_auth::RateLimiter;
-use ferris_core::{DocumentError, Error};
-use ferris_web::website::{PublicRoute, WebForm, WebPage, normalize_route, resolve_public_route};
+use ferris_core::{AuthError, Error, ValidationError, Value};
+use ferris_website::website::{
+    PublicRoute, SiteSettings, WebPage, normalize_route, published_routes, resolve_public_route,
+    site_settings,
+};
 use tracing::warn;
 
 use super::fallback::not_found_fallback;
+use super::security::CspNonce;
 use super::state::AppState;
 
 /// Submissions allowed per caller and form inside the limiter window.
@@ -42,92 +80,37 @@ const FORM_WINDOW_SECONDS: u64 = 120;
 static FORM_LIMITER: std::sync::LazyLock<RateLimiter> =
     std::sync::LazyLock::new(|| RateLimiter::new(FORM_SUBMISSIONS, FORM_WINDOW_SECONDS));
 
-/// Fase 2: the axum paths for the dashboards and website pages the loaded
-/// plugins declare. The registry (`ferris_core::ui_extensions`) is populated
-/// when each plugin's `describe()` registers — in the dev flow that happens
-/// before this router is built, so the routes are known at boot.
-pub(super) fn plugin_page_paths() -> Vec<String> {
-    let mut paths = Vec::new();
-    for app in ferris_core::ui_extensions::registered_ui() {
-        for dashboard in &app.dashboards {
-            paths.push(axum_page_path(&dashboard.route));
-        }
-        if let Some(website) = &app.website {
-            for route in &website.routes {
-                paths.push(axum_page_path(&route.path));
-            }
-        }
-    }
-    paths
-}
-
-/// A declared plugin path (`/blog/:slug`) in axum's pattern syntax
-/// (`/blog/{slug}`); empty segments collapse and a bare `"/"` stays `"/"`.
-/// Already-converted segments (`{slug}`) pass through untouched.
-pub(super) fn axum_page_path(declared: &str) -> String {
-    let segments: Vec<String> = declared
-        .split('/')
-        .filter(|part| !part.is_empty())
-        .map(|segment| {
-            if let Some(name) = segment.strip_prefix(':') {
-                format!("{{{name}}}")
-            } else if let Some(name) = segment.strip_prefix('*') {
-                format!("{{*{name}}}")
-            } else {
-                segment.to_string()
-            }
-        })
-        .collect();
-    if segments.is_empty() {
-        "/".to_string()
-    } else {
-        format!("/{}", segments.join("/"))
-    }
-}
-
-/// Fase 3: the guarded `/{*rest}` handler. A path the live registry declares
-/// right now — a plugin's dashboard or website page, including one
-/// registered after boot — runs the Leptos handler and SSRs the shell (the
-/// client finishes resolution with its own catch-all). Everything else gets
-/// the exact `not_found_fallback` it would have hit without this route:
-/// JSON for API-shaped callers, the small HTML page for browsers — and the
-/// outermost socket.io layer still sees `/socket.io` before any routing
-/// runs (riesgo R2: the guard sits inside every global layer, and is the
-/// only thing the splat route added).
-pub(super) async fn live_page_guard(request: Request, next: Next) -> Response {
-    if is_declared_page(request.uri().path()) {
-        next.run(request).await
-    } else {
-        not_found_fallback(request).await
-    }
-}
-
-/// The guard the web router mounts: stored routes first, then the registry-only
-/// guard above.
-///
-/// Kept apart from [`live_page_guard`] so the public-site lookup needs
-/// `AppState` (the database) while the registry rule stays testable on its own
-/// and unchanged. A route that is neither stored nor declared still ends in
-/// `live_page_guard`, which is what preserves the fallback contract.
+/// The guard the CMS surface mounts: a stored public page or form first, then
+/// the SPA terminal (`cms_page`). A path nothing claims still ends in the same
+/// terminal, so an API 404 stays JSON and a browser gets the Desk shell.
 pub(super) async fn public_page_guard(
-    State(state): State<AppState>,
+    State(state): State<std::sync::Arc<AppState>>,
     request: Request,
     next: Next,
 ) -> Response {
     let path = request.uri().path().to_owned();
-    if !is_declared_page(&path) && could_be_stored_route(&path) {
+    let nonce = csp_nonce(&request);
+    if could_be_stored_route(&path) {
         match resolve_public_route(&state.api.pool, &path).await {
             Ok(PublicRoute::Page(page)) => {
                 return match *request.method() {
-                    Method::GET | Method::HEAD => page_response(&page),
+                    Method::GET | Method::HEAD => page_response(&state, &page, &nonce).await,
                     _ => method_not_allowed(),
                 };
             }
             Ok(PublicRoute::Form(form)) => {
-                return form_response(&state, request, &form, next).await;
+                return match *request.method() {
+                    // The stored document is the page. A form is not generated.
+                    Method::GET | Method::HEAD => {
+                        html_response(StatusCode::OK, form.render_raw(&nonce))
+                    }
+                    // The POST is the minimal submission handler mounted by
+                    // `build.rs`; the guard only resolved the route.
+                    Method::POST => next.run(request).await,
+                    _ => method_not_allowed(),
+                };
             }
-            // A Desk dashboard document: the SSR shell is the answer, exactly
-            // as for a plugin-declared one.
+            // A Desk dashboard document: the SPA resolves it client-side.
             Ok(PublicRoute::Dashboard) => return next.run(request).await,
             // A storage failure is a 404 for this request, never a 200 with an
             // empty page.
@@ -137,54 +120,7 @@ pub(super) async fn public_page_guard(
             Ok(PublicRoute::NotFound) => {}
         }
     }
-    live_page_guard(request, next).await
-}
-
-/// Whether the live registry (`ferris_core::ui_extensions`, read per
-/// request) declares a page at `path`. The registry is populated when each
-/// plugin's `describe()` registers, so a dev hot-reload that adds a route
-/// serves without a restart — the whole point of the guard over the
-/// boot-time `plugin_page_paths()` snapshot. Dashboard routes cannot sit
-/// on a reserved prefix (rejected at registration), so a match here never
-/// shadows an API, static or desk path.
-fn is_declared_page(path: &str) -> bool {
-    ferris_core::ui_extensions::registered_ui()
-        .iter()
-        .any(|app| {
-            app.dashboards
-                .iter()
-                .any(|dashboard| page_path_matches(&dashboard.route, path))
-                || app.website.as_ref().is_some_and(|website| {
-                    website
-                        .routes
-                        .iter()
-                        .any(|route| page_path_matches(&route.path, path))
-                })
-        })
-}
-
-/// A declared pattern (`/blog/:slug`, `/docs/*rest`) against a request
-/// path, segment by segment: `:name` consumes one segment, `*rest` the
-/// remainder (it is always the last declared segment, axum's rule too), a
-/// literal only itself. Empty segments collapse on both sides — the same
-/// normalization [`axum_page_path`] does on the way in.
-pub(super) fn page_path_matches(declared: &str, path: &str) -> bool {
-    let declared: Vec<&str> = declared
-        .split('/')
-        .filter(|part| !part.is_empty())
-        .collect();
-    let actual: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
-    let mut taken = 0;
-    for (index, segment) in declared.iter().enumerate() {
-        if segment.starts_with('*') {
-            return index == declared.len() - 1;
-        }
-        match actual.get(taken) {
-            Some(&value) if segment.starts_with(':') || *segment == value => taken += 1,
-            _ => return false,
-        }
-    }
-    taken == actual.len()
+    next.run(request).await
 }
 
 /// Whether a path could name a stored public route at all.
@@ -212,42 +148,58 @@ fn method_not_allowed() -> Response {
         .into_response()
 }
 
-/// The stored page as a complete HTML document.
-fn page_response(page: &WebPage) -> Response {
-    let rendered = ferris_web::website::WebsiteRouter::new().render_page(page);
+/// The CSP nonce minted for this response by the security layer.
+///
+/// A request that never reached that layer (a direct handler unit test) has no
+/// nonce; raw pages are then served without one and the CSP blocks their
+/// scripts, which is the safe failure.
+fn csp_nonce(request: &Request) -> String {
+    request
+        .extensions()
+        .get::<CspNonce>()
+        .map(|nonce| nonce.0.to_string())
+        .unwrap_or_default()
+}
+
+/// The stored page as a complete HTML document with the site chrome.
+async fn page_response(state: &AppState, page: &WebPage, nonce: &str) -> Response {
+    let settings = site_settings_or_default(&state.api.pool).await;
+    let rendered =
+        ferris_website::website::WebsiteRouter::new().render_page_with(page, &settings, nonce);
     html_response(StatusCode::OK, rendered.html)
 }
 
-/// GET renders the form; POST is the submission handler; anything else is a
-/// 405 with the methods the route supports. A form is never served on a method
-/// that could create a document without going through the submission gate.
-async fn form_response(
-    _state: &AppState,
-    request: Request,
-    form: &WebForm,
-    next: Next,
-) -> Response {
-    match *request.method() {
-        Method::GET | Method::HEAD => {
-            let token = ferris_auth::login::csrf_from_extensions(request.extensions()).await;
-            let action = request.uri().path().to_string();
-            html_response(
-                StatusCode::OK,
-                form.render_html(&action, token.as_deref(), None),
-            )
-        }
-        Method::POST => next.run(request).await,
-        _ => method_not_allowed(),
+/// The terminal of the browser catch-all.
+///
+/// [`public_page_guard`] already answered every stored `Web Page`/`Web Form`.
+/// What is left is a Desk route (or an unknown path): with the `web` role and a
+/// bundle on disk, the SPA's `index.html` is the answer and its client router
+/// resolves the route. Without a bundle — a `cms`-only build, or a deployment
+/// that did not build the Desk — the ordinary 404 stands, through
+/// [`not_found_fallback`] so an API-shaped caller still gets JSON.
+#[cfg(feature = "cms")]
+pub(super) async fn cms_page(State(state): State<AppState>, request: Request) -> Response {
+    #[cfg(feature = "web")]
+    if let Some(desk) = &state.desk {
+        return desk.serve(request).await;
     }
+    let _ = &state;
+    not_found_fallback(request).await
 }
+
+/// Upper bound on a public-form body. A form submission is a small JSON object;
+/// the global request limit still applies, and this keeps one endpoint from
+/// buffering a large payload before parsing it.
+const MAX_SUBMISSION_BYTES: usize = 256 * 1024;
 
 /// The POST handler for a published `Web Form`.
 ///
-/// Gate order matters: route (404), rate limit (429), body (400), honeypot
-/// (acknowledged without writing), CSRF (403), login requirement (403), then
-/// validation (400, with the message rendered back). Every rejection is an
-/// HTML response the person can read, because this endpoint is reached by a
-/// plain `<form>` and never by the Desk's JSON client.
+/// Gate order matters: route (404), rate limit (429), body (400), CSRF (403),
+/// authorization (401), then the engine's validation/write. The answer is JSON
+/// in every case; the raw page decides what to display.
+// The submission handler is a long, ordered gate; splitting it would hide the
+// order the security decisions are applied in.
+#[allow(clippy::too_many_lines, clippy::large_futures)]
 pub(super) async fn website_form_submit(
     State(state): State<AppState>,
     request: Request,
@@ -257,8 +209,7 @@ pub(super) async fn website_form_submit(
         return not_found_fallback(request).await;
     };
     // Resolve the caller and the session's CSRF proof before the request is
-    // split: both live in request extensions, and `Form::from_request`
-    // consumes the reconstructed request below.
+    // consumed by the body parser.
     let session_csrf = ferris_auth::login::csrf_from_extensions(request.extensions()).await;
     let user = ferris_auth::middleware::resolve_principal(
         request.headers(),
@@ -266,94 +217,274 @@ pub(super) async fn website_form_submit(
         &state.auth,
     )
     .await;
-    let (parts, body) = request.into_parts();
-    let headers = parts.headers.clone();
-    let peer = parts
-        .extensions
+    let peer = request
+        .extensions()
         .get::<ConnectInfo<SocketAddr>>()
         .map(|info| info.0);
-    let limiter_key = format!("website-form:{path}:{}", caller_key(peer));
-    if FORM_LIMITER.is_blocked(&limiter_key) {
-        return html_response(
-            StatusCode::TOO_MANY_REQUESTS,
-            form.render_html(
-                &path,
-                None,
-                Some("Too many submissions; try again in a few minutes."),
-            ),
-        );
+    let headers = request.headers().clone();
+    // Two buckets: the TCP peer (cheap flood guard) and the session account.
+    // Neither can multiply the budget by rotating a forwarding header.
+    let ip_key = format!("website-form:{path}:ip:{}", caller_key(peer));
+    if FORM_LIMITER.is_blocked(&ip_key) {
+        return rate_limited();
     }
-    let Ok(Form(fields)) =
-        Form::<HashMap<String, String>>::from_request(Request::from_parts(parts, body), &state)
-            .await
-    else {
-        return html_response(
-            StatusCode::BAD_REQUEST,
-            form.render_html(&path, None, Some("The form data could not be read.")),
-        );
-    };
-    // Honeypot: a bot fills the hidden field. Acknowledge without writing so it
-    // learns nothing, and without counting it as a real attempt.
-    if fields
-        .get("_website")
-        .is_some_and(|value| !value.trim().is_empty())
+    let identity_key = user
+        .as_ref()
+        .map(|user| format!("website-form:{path}:user:{}", user.id));
+    if let Some(key) = &identity_key
+        && FORM_LIMITER.is_blocked(key)
     {
-        return html_response(StatusCode::OK, form.render_success());
+        return rate_limited();
     }
+    let (submission, field_csrf) = match parse_submission(&state, request).await {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            FORM_LIMITER.record_failure(&ip_key);
+            return ferris_api::router::error_response(error);
+        }
+    };
     if !csrf_ok(
         &state,
         &headers,
         session_csrf.as_deref(),
-        fields.get("_csrf").map(String::as_str),
-    )
-    .await
-    {
-        FORM_LIMITER.record_failure(&limiter_key);
-        return html_response(
-            StatusCode::FORBIDDEN,
-            form.render_html(
-                &path,
-                None,
-                Some("The security token is missing or invalid. Reload the page and try again."),
-            ),
-        );
+        field_csrf.as_deref(),
+    ) {
+        FORM_LIMITER.record_failure(&ip_key);
+        if let Some(key) = &identity_key {
+            FORM_LIMITER.record_failure(key);
+        }
+        return ferris_api::router::error_response(Error::Authz(
+            ferris_core::AuthzError::PermissionDenied {
+                action: "submit".to_string(),
+                resource: form.name.clone(),
+            },
+        ));
     }
     if !form.can_submit(user.as_ref()) {
-        FORM_LIMITER.record_failure(&limiter_key);
-        return html_response(
-            StatusCode::FORBIDDEN,
-            form.render_html(&path, None, Some("Sign in to submit this form.")),
-        );
+        FORM_LIMITER.record_failure(&ip_key);
+        if let Some(key) = &identity_key {
+            FORM_LIMITER.record_failure(key);
+        }
+        return ferris_api::router::error_response(Error::Auth(AuthError::InvalidCredentials));
     }
-    let submission = form.submission_from_fields(&fields);
     match form
         .submit(&state.api.pool, user.as_ref(), &submission)
         .await
     {
-        Ok(_) => {
-            FORM_LIMITER.record_success(&limiter_key);
-            html_response(StatusCode::OK, form.render_success())
+        Ok(document) => {
+            FORM_LIMITER.record_success(&ip_key);
+            if let Some(key) = &identity_key {
+                FORM_LIMITER.record_success(key);
+            }
+            let name = document.get("name").cloned().unwrap_or(Value::Null);
+            let mut payload = ferris_core::Map::new();
+            payload.insert("ok".to_string(), Value::Bool(true));
+            payload.insert("name".to_string(), name);
+            Json(Value::Object(payload)).into_response()
         }
         Err(error) => {
-            FORM_LIMITER.record_failure(&limiter_key);
-            let message = match &error {
-                // A validation problem belongs to the caller and is safe to
-                // show; a storage/permission error is not.
-                Error::Validation(problem) => problem.to_string(),
-                Error::Document(DocumentError::NotFound { .. }) => {
-                    "The form target no longer exists.".to_string()
-                }
-                _ => {
-                    warn!(%error, route = %path, "public form submission failed");
-                    "The submission could not be saved.".to_string()
-                }
-            };
-            html_response(
-                StatusCode::BAD_REQUEST,
-                form.render_html(&path, None, Some(&message)),
-            )
+            FORM_LIMITER.record_failure(&ip_key);
+            if let Some(key) = &identity_key {
+                FORM_LIMITER.record_failure(key);
+            }
+            if matches!(
+                &error,
+                Error::Document(ferris_core::DocumentError::NotFound { .. })
+            ) {
+                warn!(%error, route = %path, "public form target no longer exists");
+            }
+            ferris_api::router::error_response(error)
         }
     }
+}
+
+/// Parse a submission body: JSON (`application/json`, including `+json`) or
+/// form-urlencoded. A form body's `_csrf` is returned separately and is not
+/// part of the document, exactly like the `_website` honeypot used to be.
+#[allow(clippy::result_large_err)] // `Error` is the crate-wide type; boxing it would leak into every caller.
+async fn parse_submission(
+    state: &AppState,
+    request: Request,
+) -> Result<(Value, Option<String>), Error> {
+    let content_type = request
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if content_type.contains("json") {
+        let bytes = to_bytes(request.into_body(), MAX_SUBMISSION_BYTES)
+            .await
+            .map_err(|_| {
+                Error::Validation(ValidationError::Invalid(
+                    "the submission body could not be read".to_string(),
+                ))
+            })?;
+        let value: Value = serde_json::from_slice(&bytes).map_err(|_| {
+            Error::Validation(ValidationError::Invalid(
+                "the submission body is not valid JSON".to_string(),
+            ))
+        })?;
+        return Ok((value, None));
+    }
+    if !content_type.is_empty() && !content_type.contains("application/x-www-form-urlencoded") {
+        return Err(Error::Validation(ValidationError::Invalid(
+            "the submission must be JSON or form-urlencoded".to_string(),
+        )));
+    }
+    let Ok(Form(fields)) = Form::<HashMap<String, String>>::from_request(request, state).await
+    else {
+        return Err(Error::Validation(ValidationError::Invalid(
+            "the form data could not be read".to_string(),
+        )));
+    };
+    let csrf = fields.get("_csrf").cloned();
+    let mut object = ferris_core::Map::new();
+    for (key, value) in fields {
+        if key == "_csrf" {
+            continue;
+        }
+        object.insert(key, Value::String(value));
+    }
+    Ok((Value::Object(object), csrf))
+}
+
+/// One JSON error for a rate-limited submission.
+fn rate_limited() -> Response {
+    (
+        StatusCode::TOO_MANY_REQUESTS,
+        Json(ApiError::new(
+            "too_many_requests",
+            "too many submissions; try again later",
+        )),
+    )
+        .into_response()
+}
+
+/// The install-wide site chrome, or its defaults when the Single cannot be
+/// read. A settings failure must not turn a public page into a 500.
+async fn site_settings_or_default(pool: &ferris_db::Db) -> SiteSettings {
+    match site_settings(pool).await {
+        Ok(settings) => settings,
+        Err(error) => {
+            warn!(%error, "Website Settings could not be read; using defaults");
+            SiteSettings::default()
+        }
+    }
+}
+
+/// `GET /robots.txt`, built from `Website Settings`.
+///
+/// A stored `robots.txt` wins verbatim (the operator owns the file); without
+/// one the response disallows the API/Desk and advertises the sitemap. Turning
+/// `enable_google_indexing` off short-circuits to a full disallow, which is the
+/// only interpretation that honours the flag.
+pub(super) async fn robots_txt(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let settings = site_settings_or_default(&state.api.pool).await;
+    let base = public_base_url(&state, &headers);
+    let body = match robots_body(&settings) {
+        RobotsBody::Custom(text) => text,
+        RobotsBody::DisallowAll => "User-agent: *\nDisallow: /\n".to_string(),
+        RobotsBody::Default => format!(
+            "User-agent: *\nDisallow: /api/\nDisallow: /desk/\nSitemap: {base}/sitemap.xml\n"
+        ),
+    };
+    text_response(StatusCode::OK, "text/plain; charset=utf-8", body)
+}
+
+/// `GET /sitemap.xml` over the published `Web Page`/`Web Form` routes.
+///
+/// The base URL is the configured `[server] external_url` when present,
+/// otherwise the request `Host` over `http`. A reverse proxy that terminates
+/// TLS and does not set `external_url` therefore advertises `http://` URLs; the
+/// forwarded scheme is not trusted (it is caller-controlled unless the proxy is
+/// listed in `trusted_proxies`).
+pub(super) async fn sitemap_xml(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let routes = published_routes(&state.api.pool)
+        .await
+        .unwrap_or_else(|error| {
+            warn!(%error, "sitemap routes could not be read");
+            Vec::new()
+        });
+    let base = public_base_url(&state, &headers);
+    text_response(
+        StatusCode::OK,
+        "application/xml; charset=utf-8",
+        sitemap_body(&routes, &base),
+    )
+}
+
+enum RobotsBody {
+    Custom(String),
+    DisallowAll,
+    Default,
+}
+
+fn robots_body(settings: &SiteSettings) -> RobotsBody {
+    if !settings.enable_google_indexing {
+        return RobotsBody::DisallowAll;
+    }
+    if !settings.robots_txt.trim().is_empty() {
+        let mut text = settings.robots_txt.trim_end().to_string();
+        text.push('\n');
+        return RobotsBody::Custom(text);
+    }
+    RobotsBody::Default
+}
+
+/// The base URL a sitemap entry is absolute against.
+fn public_base_url(state: &AppState, headers: &HeaderMap) -> String {
+    if let Some(origin) = state
+        .api_log_base_origin
+        .as_deref()
+        .map(str::trim)
+        .filter(|origin| !origin.is_empty())
+    {
+        return origin.trim_end_matches('/').to_string();
+    }
+    let host = headers
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|host| !host.is_empty() && !host.chars().any(char::is_control))
+        .unwrap_or("localhost");
+    format!("http://{host}")
+}
+
+/// The `sitemap.xml` document for `routes`.
+fn sitemap_body(routes: &[String], base_url: &str) -> String {
+    let base = base_url.trim_end_matches('/');
+    let mut xml = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+    xml.push_str("<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n");
+    for route in routes {
+        xml.push_str("  <url><loc>");
+        xml.push_str(&escape_xml(&format!("{base}{route}")));
+        xml.push_str("</loc></url>\n");
+    }
+    xml.push_str("</urlset>\n");
+    xml
+}
+
+fn escape_xml(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
+/// A complete text response with an explicit media type.
+fn text_response(status: StatusCode, content_type: &'static str, body: String) -> Response {
+    (
+        status,
+        [
+            (header::CONTENT_TYPE, content_type),
+            (header::CACHE_CONTROL, "public, max-age=300"),
+        ],
+        body,
+    )
+        .into_response()
 }
 
 /// Whether the submission carries a valid anti-CSRF proof.
@@ -363,7 +494,7 @@ pub(super) async fn website_form_submit(
 /// credential to ride, so there is nothing a forged cross-site request could
 /// gain — but the browser `Origin` is still compared with `Host` when present,
 /// which is the cheap check that catches a cross-origin form post.
-async fn csrf_ok(
+fn csrf_ok(
     state: &AppState,
     headers: &HeaderMap,
     session_csrf: Option<&str>,
@@ -458,9 +589,33 @@ mod tests {
     #[test]
     fn a_published_page_is_served_and_a_draft_is_absent() {
         let page = WebPage::from_value(&stored_page(true)).expect("published page resolves");
-        let response = page_response(&page);
-        assert_eq!(response.status(), StatusCode::OK);
+        let html = ferris_website::website::WebsiteRouter::new()
+            .render_page(&page)
+            .html;
+        assert!(html.contains("<p>Hello</p>"));
         assert!(WebPage::from_value(&stored_page(false)).is_none());
+    }
+
+    /// A stored `html` document is served as authored; the CSS and JavaScript
+    /// columns are injected and the per-response nonce reaches every script.
+    #[test]
+    #[allow(clippy::literal_string_with_formatting_args)]
+    fn a_raw_page_is_served_with_its_code_and_the_nonce() {
+        let row = ferris_core::value!({
+            "route": "/raw",
+            "title": "Raw",
+            "published": true,
+            "html": "<!doctype html><html><head></head><body><p>Hi</p></body></html>",
+            "css": "p{color:red}",
+            "javascript": "boot()",
+        });
+        let page = WebPage::from_value(&row).expect("published page resolves");
+        let html = ferris_website::website::WebsiteRouter::new()
+            .render_page_with(&page, &SiteSettings::default(), "nonce-1")
+            .html;
+        assert!(html.contains("<style>p{color:red}</style>"));
+        assert!(html.contains("<script nonce=\"nonce-1\">boot()</script>"));
+        assert!(html.contains("<p>Hi</p>"));
     }
 
     /// A missing route and an unpublished one are indistinguishable: both
@@ -520,5 +675,37 @@ mod tests {
         assert!(!could_be_stored_route("/static/desk.css"));
         assert!(!could_be_stored_route("/favicon.ico"));
         assert!(!could_be_stored_route("/"));
+    }
+
+    /// `robots.txt` follows the Single: a stored body wins, the flag can
+    /// disallow everything, and the generated default advertises the sitemap.
+    #[test]
+    fn robots_follows_the_website_settings() {
+        let mut settings = SiteSettings {
+            enable_google_indexing: true,
+            ..SiteSettings::default()
+        };
+        assert!(matches!(robots_body(&settings), RobotsBody::Default));
+        settings.robots_txt = "User-agent: GPTBot\nDisallow: /".to_string();
+        match robots_body(&settings) {
+            RobotsBody::Custom(text) => {
+                assert!(text.starts_with("User-agent: GPTBot"));
+                assert!(text.ends_with('\n'));
+            }
+            _ => panic!("a stored body must win"),
+        }
+        settings.enable_google_indexing = false;
+        assert!(matches!(robots_body(&settings), RobotsBody::DisallowAll));
+    }
+
+    #[test]
+    fn the_sitemap_is_absolute_and_escaped() {
+        let xml = sitemap_body(
+            &["/".to_string(), "/about?a=1&b=2".to_string()],
+            "https://example.test/",
+        );
+        assert!(xml.contains("<loc>https://example.test/</loc>"));
+        assert!(xml.contains("<loc>https://example.test/about?a=1&amp;b=2</loc>"));
+        assert!(!xml.contains("https://example.test//about"));
     }
 }

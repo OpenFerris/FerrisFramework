@@ -1,31 +1,68 @@
 #!/bin/sh
-# Bundle hidratado de ferris-web + binario del host.
+# Builds the two halves of the product:
 #
-# El perfil del wasm y la ruta que lee `wasm-bindgen` tienen que coincidir: si
-# se compila sin `--release`, el artefacto vive en `debug/` y no en `release/`.
-# Ese desajuste era el `failed reading
-# 'target/wasm32-unknown-unknown/release/ferris_web.wasm'`.
+#   1. the Solid Desk SPA (`ferris-desk-web` -> `ferris-desk-web/dist`);
+#   2. the `ferris` binary, which serves that bundle (and the API) from one
+#      address.
 #
-#   sh ./build                 # perfil debug (iteración rápida)
-#   PROFILE=release sh ./build # bundle de release (más pequeño)
+# Uso:
+#   sh ./build
+#   PROFILE=release sh ./build
 set -eu
 
-profile="${PROFILE:-debug}"
-target="wasm32-unknown-unknown"
-bundle="ferris-web/pkg"
-wasm="target/$target/$profile/ferris_web.wasm"
-
-release_flag=""
-if [ "$profile" = "release" ]; then
-    release_flag="--release"
+# Un lanzamiento accidental con sudo deja artefactos root en target/ y en el
+# caché de Bun.
+if [ "$(id -u)" -eq 0 ]; then
+    echo "Error: no ejecutes este script como root; usa tu usuario normal." >&2
+    exit 1
 fi
 
-rm -rf "$bundle"
-# --locked: the bundle must come from the committed Cargo.lock, never from a
-# freshly resolved dependency graph. $release_flag stays unquoted on purpose
-# (it expands to one word, or to nothing in the debug profile).
-cargo build --locked -p ferris-web --lib $release_flag --no-default-features --features hydrate --target "$target"
-wasm-bindgen --target web --out-dir "$bundle" --out-name ferris-web "$wasm"
-# The host binary follows the same profile as the bundle: a "release" bundle
-# carrying a debug server was DX-16.
-cargo build --locked -p ferris-cli --bin ferris $release_flag --features full
+PROFILE="${PROFILE:-debug}"
+desk="ferris-desk-web"
+
+# El script usa el toolchain de la imagen de desarrollo, no el del host. Fallar
+# aquí evita compilar el wasm y morir después en el paso de Bun.
+missing=""
+command -v cargo >/dev/null 2>&1 || missing="cargo"
+command -v bun >/dev/null 2>&1 || missing="${missing:+$missing, }bun"
+command -v wasm-bindgen >/dev/null 2>&1 || missing="${missing:+$missing, }wasm-bindgen"
+if [ -n "$missing" ]; then
+    echo "Error: falta el toolchain del proyecto ($missing)." >&2
+    echo "Ejecuta el script dentro del contenedor de desarrollo:" >&2
+    echo "  docker compose run --rm ferris sh ./build" >&2
+    echo "Si la imagen es antigua, reconstruyela antes: docker compose build" >&2
+    exit 1
+fi
+
+# Same resolution Cargo uses: `CARGO_TARGET_DIR` or the manifest/config value.
+TARGET_DIR=$(cargo metadata --format-version 1 --no-deps 2>/dev/null \
+    | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p' | head -n 1)
+if [ -z "$TARGET_DIR" ]; then
+    TARGET_DIR="${CARGO_TARGET_DIR:-target}"
+fi
+
+PROFILE_ARGS=""
+if [ "$PROFILE" = "release" ]; then
+    PROFILE_ARGS="--release"
+fi
+
+echo "==> Compilando el núcleo del Desk a wasm (una variante por feature)"
+# The SPA imports `/pkg/desk_{form,list}.js` + their `.wasm`; Vite copies the
+# repository `pkg/` into `dist/pkg/`. Building the SPA before the wasm would
+# ship an `index.html` that cannot boot, so this step comes first and fails
+# loudly when the target or wasm-bindgen is missing.
+sh "$desk/scripts/build-wasm.sh"
+
+echo "==> Construyendo el Desk (Solid + Vite, perfil de producción)"
+if [ ! -d "$desk/node_modules" ]; then
+    (cd "$desk" && bun install --frozen-lockfile)
+fi
+(cd "$desk" && bun run build)
+
+echo "==> Compilando el binario ferris ($PROFILE)"
+# shellcheck disable=SC2086
+cargo build --locked -p ferris-cli --bin ferris --target-dir "$TARGET_DIR" $PROFILE_ARGS --features full
+
+echo "==> Build completado:"
+echo "    Desk:   $desk/dist/index.html"
+echo "    Binario: $TARGET_DIR/$PROFILE/ferris"

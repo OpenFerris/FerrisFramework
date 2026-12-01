@@ -50,3 +50,23 @@ pub const BUILTIN_TEMPLATES: &[(&str, &str, &str)] = &[
         include_str!("templates/salary_slip.typ"),
     ),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_generic_layout_is_a_typst_table_of_the_document() {
+        assert!(GENERIC_TEMPLATE.contains("_ferris_data"));
+        assert!(GENERIC_TEMPLATE.contains("#table("));
+    }
+
+    #[test]
+    fn every_builtin_layout_has_a_stem_and_source() {
+        for (stem, name, source) in BUILTIN_TEMPLATES {
+            assert!(!stem.is_empty());
+            assert!(!name.is_empty(), "{stem}");
+            assert!(!source.trim().is_empty(), "{stem}");
+        }
+    }
+}

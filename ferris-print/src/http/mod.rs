@@ -12,10 +12,10 @@
 //! * **Formats live in one place.** A `Print Format` row references its
 //!   `doc_type`, chooses `jinja` or `typst`, carries the template, default
 //!   parameters and sample data, and owns its paper/margins/orientation/scale.
-//!   There is no second registry.
+//!   There is no second registry and no visual builder: the row is the format.
 //! * **Every option is honoured or rejected.** `paper_size`, `margins`,
-//!   `orientation`, `scale`, `watermark` and the output `format` reach the Typst
-//!   source; an unusable value is a typed error instead of a silent no-op.
+//!   `orientation`, `scale` and the output `format` reach the Typst source; an
+//!   unusable value is a typed error instead of a silent no-op.
 
 use std::sync::{Arc, OnceLock};
 
@@ -160,6 +160,9 @@ impl ferris_api::Module for PrintModule {
             )
     }
 
+    // The fragment is one literal per path: keeping it in one place is easier
+    // to audit than splitting it into helpers.
+    #[allow(clippy::too_many_lines)]
     fn openapi(&self) -> OpenApiFragment {
         OpenApiFragment {
             paths: vec![

@@ -6,9 +6,10 @@ use std::sync::{Arc, LazyLock};
 use async_trait::async_trait;
 use ferris_api::{ApiState, MethodHandler};
 use ferris_core::Value;
-use ferris_wasm::{HttpRequest, PluginErrorKind, PluginStore, WasmError};
+use ferris_wasm::{PluginErrorKind, PluginStore, Request as PluginRequest, WasmError};
 
 use crate::client_identity::current_client_identity;
+use crate::request_context::current_request_headers;
 
 /// Hard cap on the request body we hand to a WASM plugin. Kept below the
 /// global `body_limit_mb` on purpose: plugin handlers run inside
@@ -142,6 +143,15 @@ impl MethodHandler for PluginMethodHandler {
         // captured before `block_in_place`, where task-locals are not visible.
         let client_identity = current_client_identity();
 
+        // The inbound request's context headers (`x-request-id`,
+        // `accept-language`, `x-timezone`, …) are scoped by
+        // `bind_request_context` for the same reason. They are the only
+        // inbound headers the guest sees on this path; cookies and
+        // `authorization` are never copied, so `platform.context` gets its
+        // correlation id and locale without leaking a credential.
+        let mut headers = vec![("content-type".to_string(), "application/json".to_string())];
+        headers.extend(current_request_headers());
+
         // Re-verify the descriptor on every call: after a hot reload the plugin
         // may have dropped/renamed the method, and a stale registration must
         // answer `not-found` instead of dispatching blindly.
@@ -158,12 +168,14 @@ impl MethodHandler for PluginMethodHandler {
         }
 
         // The RPC path is always a JSON POST; the guest sees the same shape a
-        // REST caller would (method/query/headers were invisible in 1.0).
-        let request = HttpRequest {
+        // REST caller would (method/query/headers were invisible in 1.0). The
+        // context headers ride along so `platform.context` reports the caller's
+        // correlation id, locale and timezone.
+        let request = PluginRequest {
             method: "POST".to_string(),
             path: route,
             query: String::new(),
-            headers: vec![("content-type".to_string(), "application/json".to_string())],
+            headers,
             body,
             client_identity: client_identity.map(ferris_wasm::wit_client_identity),
         };
@@ -270,5 +282,158 @@ fn map_plugin_error(err: &anyhow::Error) -> ferris_core::Error {
         })
     } else {
         ferris_core::Error::Job(ferris_core::JobError::Failed(msg))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+
+    use axum::{
+        Router,
+        body::Body,
+        extract::State,
+        http::{Request, StatusCode},
+        middleware::from_fn,
+        response::{IntoResponse, Response},
+        routing::post,
+    };
+    use ferris_api::ApiState;
+    use ferris_wasm::{PluginStore, RuntimeConfig, SharedRuntime};
+    use tower::ServiceExt;
+
+    use super::register_plugin_methods;
+    use crate::request_context::bind_request_context;
+
+    fn fixture() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../ferris-wasm/tests/fixtures/probe-ok/target/wasm32-wasip2/debug/probe_ok.wasm")
+    }
+
+    /// An `ApiState` with `probe-ok`'s declared `probe.context` method
+    /// registered, or `None` when the fixture was never built (say so instead
+    /// of failing on a fresh checkout).
+    async fn api_with_probe() -> Option<ApiState> {
+        let path = fixture();
+        if !path.exists() {
+            eprintln!(
+                "SKIPPED: cargo build --target wasm32-wasip2 \
+                 --manifest-path ferris-wasm/tests/fixtures/probe-ok/Cargo.toml"
+            );
+            return None;
+        }
+        let runtime = Arc::new(
+            SharedRuntime::new(RuntimeConfig {
+                enable_epoch_interrupts: false,
+                ..Default::default()
+            })
+            .expect("SharedRuntime"),
+        );
+        let pool = ferris_db::memory_db().await.expect("in-memory sqlite pool");
+        let store = Arc::new(PluginStore::new(runtime, pool.clone()));
+        store
+            .swap_load_with_name(&path, "probe")
+            .expect("probe-ok instantiates");
+        store.describe_of("probe").expect("probe describes itself");
+        let api = ApiState::new(pool);
+        register_plugin_methods(&api, &store);
+        Some(api)
+    }
+
+    /// The `/api/method` shape: the registry carries the call to the plugin
+    /// handler, which forwards to the guest. `MethodRegistry::call` checks the
+    /// ambient caller, so the test binds one exactly as `bind_ambient_user`
+    /// does in production.
+    async fn dispatch(State(api): State<ApiState>) -> Response {
+        let user = ferris_auth::user::User::system_user(
+            "context-test@ferris.local".to_string(),
+            "Context Test".to_string(),
+        );
+        let called = ferris_document::with_user(Some(user), async {
+            api.methods
+                .call(
+                    "probe.context",
+                    ferris_core::Value::from_json(serde_json::json!({})),
+                )
+                .await
+        })
+        .await;
+        match called {
+            Ok(value) => (
+                StatusCode::OK,
+                value.as_str().unwrap_or_default().to_string(),
+            )
+                .into_response(),
+            Err(error) => (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response(),
+        }
+    }
+
+    fn app(api: ApiState) -> Router {
+        Router::new()
+            .route("/api/method/probe.context", post(dispatch))
+            .with_state(api)
+            .layer(from_fn(bind_request_context))
+    }
+
+    /// The regression this pins: the synthetic `Request` used to carry only
+    /// `content-type`, so the guest read `request-id = none`. A `/api/method`
+    /// call now carries the inbound context headers into `platform.context`
+    /// without ever forwarding the caller's cookies or `authorization`.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_method_call_carries_the_request_context_to_the_guest() {
+        let Some(api) = api_with_probe().await else {
+            return;
+        };
+        let response = app(api)
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/method/probe.context")
+                    .header("x-request-id", "rid-123")
+                    .header("accept-language", "es-ES,es;q=0.9")
+                    .header("x-timezone", "Europe/Madrid")
+                    // Never forwarded to the guest.
+                    .header("cookie", "session=secret")
+                    .header("authorization", "Bearer secret")
+                    .body(Body::from("{}"))
+                    .expect("request builds"),
+            )
+            .await
+            .expect("router answers");
+
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), 1 << 16)
+            .await
+            .expect("body reads");
+        assert_eq!(
+            String::from_utf8_lossy(&body),
+            "es-ES|Europe/Madrid|rid-123|false",
+            "the request id, locale and timezone reach the guest; credentials do not"
+        );
+    }
+
+    /// A call with no context header leaves the guest on the host defaults and
+    /// reports no correlation id, never a stale one.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_method_call_without_context_headers_reports_no_request_id() {
+        let Some(api) = api_with_probe().await else {
+            return;
+        };
+        let response = app(api)
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/method/probe.context")
+                    .body(Body::from("{}"))
+                    .expect("request builds"),
+            )
+            .await
+            .expect("router answers");
+
+        let body = axum::body::to_bytes(response.into_body(), 1 << 16)
+            .await
+            .expect("body reads");
+        assert_eq!(String::from_utf8_lossy(&body), "en|UTC|-|false");
     }
 }

@@ -32,6 +32,25 @@ mod log;
 pub use log::{DbMailLog, LoggedEmailHandler, settings_default_account};
 
 const EMAIL_QUEUE: &str = "email";
+/// A group send is one message per member; unbounded, a single request could
+/// enqueue an arbitrary number of jobs. The route reports the refusal.
+const MAX_GROUP_RECIPIENTS: usize = 500;
+/// A single attachment may not exceed this size. The queue carries the encoded
+/// bytes, so an unbounded file would turn one request into an arbitrary memory
+/// allocation.
+#[cfg(feature = "files")]
+const MAX_ATTACHMENT_BYTES: u64 = 10 * 1024 * 1024;
+
+/// Read access to the shared file store, for the attachments a Desk send names.
+///
+/// The store is opened from `[files]` with the same factory the files module
+/// uses; the manager resolves a picker id to its row and the store enforces the
+/// caller's `AccessContext`. It is built once with the hub, not per request.
+#[cfg(feature = "files")]
+pub struct AttachmentAccess {
+    store: Arc<ferris_files::FileStore>,
+    manager: Arc<ferris_files::FileReferenceManager>,
+}
 
 /// The email transport bits the server wires together once and shares.
 ///
@@ -48,9 +67,18 @@ pub struct EmailHub {
     /// configured account, else the first one.
     default_account: String,
     log: Arc<DbMailLog>,
+    /// Built-ins plus the rows stored in `Email Template`, loaded once at boot.
+    /// The worker and the Desk send share this registry, so a templated email
+    /// renders the same way whichever path queued it.
+    templates: Arc<TemplateEngine>,
     /// Per-account inbound pollers. Drop aborts them; each also stops on the
     /// process shutdown signal.
     _pollers: ImapPollers,
+    /// The file store used to attach already-uploaded files to an email.
+    /// `None` when the `files` feature is off or the store could not open; a
+    /// send that names an attachment is then refused with a clear error.
+    #[cfg(feature = "files")]
+    attachments: Option<AttachmentAccess>,
 }
 
 /// The IMAP pollers the server started, one task per configured mailbox.
@@ -143,14 +171,74 @@ pub async fn build_email_hub(settings: &ServerSettings, pool: &Db) -> Result<Ema
     if accounts.list_accounts().is_empty() {
         warn!("no email accounts configured; queued send jobs will fail until one is added");
     }
+    // Stored templates join the compiled built-ins. A read failure is logged and
+    // leaves the built-ins working: a deployment without the row (or before the
+    // table exists) must still be able to send its password reset.
+    let templates = Arc::new(TemplateEngine::new());
+    match log::load_email_templates(pool, &templates).await {
+        Ok(0) => {}
+        Ok(count) => info!("loaded {count} stored email template(s)"),
+        Err(error) => warn!(%error, "could not load Email Template rows; using the built-ins only"),
+    }
     let pollers = start_imap_pollers(settings, pool);
+    #[cfg(feature = "files")]
+    let attachments = open_attachment_access(settings, pool).await;
     Ok(EmailHub {
         queue: Arc::new(queue),
         accounts: Arc::new(accounts),
         default_account,
         log: Arc::new(DbMailLog::new(pool.clone())),
+        templates,
         _pollers: pollers,
+        #[cfg(feature = "files")]
+        attachments,
     })
+}
+
+/// Open the store attachments are read from, once per hub.
+///
+/// A failure is logged and leaves `None`: sending text still works, and the
+/// route answers a clear "attachments unavailable" error instead of failing
+/// the whole email subsystem over an optional capability.
+#[cfg(feature = "files")]
+async fn open_attachment_access(settings: &ServerSettings, pool: &Db) -> Option<AttachmentAccess> {
+    if !settings.config.features.files {
+        return None;
+    }
+    let store = match ferris_files::FileStore::open_configured(&settings.config.files).await {
+        Ok(store) => Arc::new(store.with_db(pool.clone())),
+        Err(error) => {
+            warn!(%error, "email: file store unavailable; attachments are disabled");
+            return None;
+        }
+    };
+    if let Err(error) = store.init().await {
+        warn!(%error, "email: file store schema init failed; attachments are disabled");
+        return None;
+    }
+    let manager =
+        Arc::new(ferris_files::FileReferenceManager::new(pool.clone()).with_store(store.clone()));
+    if let Err(error) = manager.init().await {
+        warn!(%error, "email: file reference schema init failed; attachments are disabled");
+        return None;
+    }
+    Some(AttachmentAccess { store, manager })
+}
+
+/// The file id a Desk attachment value names.
+///
+/// The attachment registry stores the download URL (`/api/files/<id>`), while
+/// the picker works with the id itself; accepting both keeps the API honest
+/// without a second client-side convention.
+#[cfg(feature = "files")]
+fn attachment_file_id(raw: &str) -> String {
+    let clean = raw.split(['?', '#']).next().unwrap_or(raw).trim();
+    if let Some(index) = clean.find("/api/files/") {
+        return clean[index + "/api/files/".len()..]
+            .trim_matches('/')
+            .to_string();
+    }
+    clean.rsplit('/').next().unwrap_or(clean).to_string()
 }
 
 #[cfg(feature = "email")]
@@ -164,6 +252,169 @@ impl EmailHub {
             self.default_account.clone(),
         )
         .with_log(self.log.clone())
+    }
+
+    /// Queue one message on the shared `email` queue.
+    ///
+    /// # Errors
+    ///
+    /// No configured account, or a queue/storage failure.
+    pub async fn queue_email(&self, email: ferris_email::Email) -> Result<String> {
+        Ok(self.email_queue().queue_email(email).await?)
+    }
+
+    /// Resolve an already-uploaded file into an email attachment.
+    ///
+    /// The caller must be allowed to read the file: the store's `AccessContext`
+    /// is built from the session user, so a private file belonging to someone
+    /// else is refused exactly as `GET /api/files/{id}` would refuse it. Both a
+    /// bare file id and the `/api/files/<id>` URL the attachment sidebar stores
+    /// are accepted.
+    ///
+    /// # Errors
+    ///
+    /// Attachments are unavailable (no files feature/store), the reference is
+    /// empty or unknown, the caller may not read the file, or it exceeds
+    /// [`MAX_ATTACHMENT_BYTES`].
+    #[cfg(feature = "files")]
+    pub async fn attachment(
+        &self,
+        user: &ferris_core::User,
+        reference: &str,
+    ) -> ferris_core::Result<ferris_email::Attachment> {
+        let Some(access) = self.attachments.as_ref() else {
+            return Err(ferris_core::Error::Validation(
+                ferris_core::ValidationError::Invalid(
+                    "attachments are unavailable: the file store is not configured".to_string(),
+                ),
+            ));
+        };
+        let id = attachment_file_id(reference);
+        if id.is_empty() {
+            return Err(ferris_core::Error::Validation(
+                ferris_core::ValidationError::Required("attachment file id".to_string()),
+            ));
+        }
+        // An id (or its download URL) is the normal case; a caller that only
+        // knows the display name is resolved to the newest match. The ACL below
+        // still refuses a file the session may not read.
+        let file = match access.manager.get_file_ref(&id).await? {
+            Some(file) => Some(file),
+            None => {
+                access
+                    .manager
+                    .get_file_ref_by_name(reference.trim())
+                    .await?
+            }
+        }
+        .ok_or_else(|| {
+            ferris_core::Error::File(ferris_core::FileError::NotFound(format!(
+                "file `{}` not found",
+                reference.trim()
+            )))
+        })?;
+        if file.size > MAX_ATTACHMENT_BYTES {
+            return Err(ferris_core::Error::Validation(
+                ferris_core::ValidationError::Invalid(format!(
+                    "attachment `{}` is larger than {} bytes",
+                    file.filename, MAX_ATTACHMENT_BYTES
+                )),
+            ));
+        }
+        let bytes = access
+            .store
+            .download(&file, &ferris_files::AccessContext::for_user(user))
+            .await?;
+        Ok(ferris_email::Attachment::new(
+            file.filename,
+            file.content_type,
+            bytes,
+        ))
+    }
+
+    /// Queue one message from `account` when it is configured, else from the
+    /// default.
+    ///
+    /// A reply uses this: the mailbox that received the message is the right
+    /// `From`, but an inbound account may come from configuration alone or be
+    /// gone by the time the user answers. Falling back to the default keeps the
+    /// answer deliverable instead of failing on a stale name.
+    ///
+    /// # Errors
+    ///
+    /// No configured account, or a queue/storage failure.
+    pub async fn queue_email_from(
+        &self,
+        email: ferris_email::Email,
+        account: &str,
+    ) -> Result<String> {
+        let account = self
+            .accounts
+            .list_accounts()
+            .iter()
+            .any(|candidate| candidate.config.name == account)
+            .then_some(account)
+            .unwrap_or(self.default_account.as_str());
+        Ok(self
+            .email_queue()
+            .queue_email_with_account(email, account)
+            .await?)
+    }
+
+    /// Render a stored or built-in template by name.
+    ///
+    /// The body keys are the ones the worker looks up (`.html`/`.txt`); the
+    /// subject is the row's own when it was loaded from `Email Template`, so a
+    /// caller that leaves `subject` empty still gets the stored one.
+    ///
+    /// # Errors
+    ///
+    /// The template has no registered body, or a substitution fails.
+    pub fn render_template(
+        &self,
+        name: &str,
+        context: &ferris_core::Value,
+    ) -> ferris_core::Result<ferris_email::EmailRender> {
+        let html = self
+            .templates
+            .get_template(&format!("{name}.html"))
+            .map(|template| self.templates.render_str(&template, context, true))
+            .transpose()?;
+        let text = self
+            .templates
+            .get_template(&format!("{name}.txt"))
+            .map(|template| self.templates.render_str(&template, context, false))
+            .transpose()?;
+        if html.is_none() && text.is_none() {
+            return Err(ferris_core::Error::Email(
+                ferris_core::EmailError::NotFound(format!(
+                    "email template `{name}` has no html or text body"
+                )),
+            ));
+        }
+        let subject = self
+            .templates
+            .get_template(&format!("{name}.subject"))
+            .map(|template| self.templates.render_str(&template, context, false))
+            .transpose()?
+            .unwrap_or_default();
+        Ok(ferris_email::EmailRender {
+            subject,
+            html,
+            text,
+        })
+    }
+
+    /// Whether this hub can resolve `name` to a template body.
+    #[must_use]
+    pub fn has_template(&self, name: &str) -> bool {
+        self.templates
+            .get_template(&format!("{name}.html"))
+            .is_some()
+            || self
+                .templates
+                .get_template(&format!("{name}.txt"))
+                .is_some()
     }
 
     /// Queue `email` to every member of `group`, skipping the opt-outs, and
@@ -180,6 +431,12 @@ impl EmailHub {
             anyhow::bail!("no email account configured: cannot send to `{group}`");
         }
         let recipients = self.log.group_recipients(group).await?;
+        if recipients.len() > MAX_GROUP_RECIPIENTS {
+            anyhow::bail!(
+                "email group `{group}` has {} recipients; the limit is {MAX_GROUP_RECIPIENTS}",
+                recipients.len()
+            );
+        }
         let queue = self.email_queue();
         let mut queued = 0;
         for recipient in recipients {
@@ -201,6 +458,70 @@ impl EmailHub {
     /// An empty address, a group that does not exist, or a write failure.
     pub async fn unsubscribe(&self, group: &str, address: &str) -> Result<bool> {
         Ok(self.log.unsubscribe(group, address).await?)
+    }
+}
+
+/// The host side of the email HTTP module.
+///
+/// `ferris-email` owns the routes but cannot name this hub: the hub is built by
+/// the server and shares the job queue, the accounts and the delivery log with
+/// the worker. Implementing the crate's transport trait keeps the route layer
+/// free of host types and lets a test install a fake.
+#[async_trait::async_trait]
+#[allow(clippy::use_self)]
+impl ferris_email::EmailTransport for EmailHub {
+    fn render_template(
+        &self,
+        name: &str,
+        context: &ferris_core::Value,
+    ) -> ferris_core::Result<ferris_email::EmailRender> {
+        EmailHub::render_template(self, name, context)
+    }
+
+    async fn attachment(
+        &self,
+        user: &ferris_core::User,
+        reference: &str,
+    ) -> ferris_core::Result<ferris_email::Attachment> {
+        #[cfg(feature = "files")]
+        {
+            EmailHub::attachment(self, user, reference).await
+        }
+        #[cfg(not(feature = "files"))]
+        {
+            let _ = (user, reference);
+            Err(ferris_core::Error::Validation(
+                ferris_core::ValidationError::Invalid(
+                    "attachments are unavailable: this build has no file store".to_string(),
+                ),
+            ))
+        }
+    }
+
+    async fn queue_email(&self, email: ferris_email::Email) -> Result<String, String> {
+        EmailHub::queue_email(self, email)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    async fn queue_email_from(
+        &self,
+        email: ferris_email::Email,
+        account: &str,
+    ) -> Result<String, String> {
+        EmailHub::queue_email_from(self, email, account)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    async fn send_to_group(
+        &self,
+        group: &str,
+        email: ferris_email::Email,
+    ) -> Result<usize, String> {
+        EmailHub::send_to_group(self, group, email)
+            .await
+            .map_err(|error| error.to_string())
     }
 }
 
@@ -228,8 +549,10 @@ pub fn start_email_worker(settings: &ServerSettings, hub: &EmailHub) -> WorkerPo
     let email_cfg = &settings.config.email;
     let jobs_cfg = &settings.config.jobs;
 
+    // The worker renders from the same registry the Desk send uses: built-ins
+    // plus the `Email Template` rows loaded when the hub was built.
     let handler = LoggedEmailHandler::new(
-        EmailJobHandler::new(hub.accounts.clone(), Arc::new(TemplateEngine::new())),
+        EmailJobHandler::new(hub.accounts.clone(), hub.templates.clone()),
         hub.log.clone(),
     );
 

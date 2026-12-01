@@ -13,7 +13,7 @@ use super::i18n::I18nConfig;
 use super::project::ProjectConfig;
 use super::redis::RedisConfig;
 use super::server::{ServerConfig, default_body_limit_mb};
-use super::types::{CliConfig, ConfigSource};
+use super::types::{CliConfig, ConfigSource, EnvOverrides};
 
 /// Placeholder values that ship with `CliConfig::default()`. The database
 /// defaults below are only bootstrap examples for a local dev database.
@@ -66,6 +66,7 @@ impl Default for CliConfig {
                 password_require_lowercase: true,
                 password_require_numbers: true,
                 password_require_symbols: false,
+                password_min_score: 0,
                 session_idle_timeout_minutes: 30,
                 session_timeout_minutes: 60,
                 max_login_attempts: 5,
@@ -86,6 +87,7 @@ impl Default for CliConfig {
             secrets: ferris_core::SecretsConfig::default(),
             i18n: I18nConfig::default(),
             cli: CliSettings::default(),
+            env_overrides: EnvOverrides::default(),
             custom: HashMap::new(),
             source: ConfigSource::default(),
         }

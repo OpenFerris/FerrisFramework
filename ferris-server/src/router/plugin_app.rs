@@ -13,17 +13,17 @@
 //! immediately (one catch-all) but its `/desk/<app>` pages need a restart, like
 //! every declared route (`plugin_routes::mod`).
 
-use std::sync::Arc;
-
+#[cfg(feature = "web")]
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{Path, Request, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{any, get};
+use axum::routing::any;
+#[cfg(feature = "web")]
 use ferris_auth::User;
 use ferris_wasm::descriptor::{NetworkSpec, RouteSpec};
-use ferris_wasm::{HttpRequest, PluginStore, RouteAuth};
+use ferris_wasm::{PluginStore, Request as PluginRequest, RouteAuth};
 
 use super::plugin_http::{PluginUser, plugin_response, to_wit_request_with_limit};
 use super::plugins::run_plugin;
@@ -51,68 +51,12 @@ pub(super) fn api_router() -> Router<AppState> {
     Router::new().route("/api/plugins/{app}/{*rest}", any(api_dispatch))
 }
 
-/// Build the per-app page routes. Each app gets a **static** first segment
-/// (`/desk/<app>`), which is the only shape that can coexist with the Desk's
-/// `/desk/{module}/{doctype}` parameter routes.
-///
-/// A name that is already a `DocType` or a module is refused: `/desk/<that>`
-/// is the framework's, and a static route would shadow the list/form pages of
-/// the doctype. The refusal is logged (fail-closed), never silently mounted.
-#[cfg(feature = "web")]
-pub(super) fn desk_router(plugins: &Arc<PluginStore>) -> Router<AppState> {
-    let mut router = Router::new();
-    for plugin in plugins.plugins() {
-        let name = plugin.name().to_string();
-        if let Err(reason) = page_namespace_available(&name) {
-            tracing::warn!(app = %name, %reason, "app page namespace not mounted");
-            continue;
-        }
-        router = router
-            .route(&format!("/desk/{name}"), get(page_dispatch))
-            .route(&format!("/desk/{name}/{{*rest}}"), get(page_dispatch));
-    }
-    router
-}
-
-/// Why `/desk/<name>` cannot be an app namespace, if it cannot.
-#[cfg(feature = "web")]
-fn page_namespace_available(name: &str) -> Result<(), String> {
-    if ferris_schema::get_doctype(name).is_some() {
-        return Err(format!("a DocType called `{name}` defines /desk/<name>"));
-    }
-    if module_exists(name) {
-        return Err(format!("a module called `{name}` defines /desk/<name>/*"));
-    }
-    Ok(())
-}
-
-/// Whether `name` is the module segment of any registered doctype
-/// (`/desk/<module>/<doctype>`).
-#[cfg(feature = "web")]
-fn module_exists(name: &str) -> bool {
-    ferris_schema::list_doctypes_metas()
-        .iter()
-        .any(|meta| meta.module.eq_ignore_ascii_case(name))
-}
-
 async fn api_dispatch(
     State(app): State<AppState>,
     Path((name, rest)): Path<(String, String)>,
     req: Request<Body>,
 ) -> Response {
     dispatch(&app, &name, rest, req, true).await
-}
-
-#[cfg(feature = "web")]
-async fn page_dispatch(
-    State(app): State<AppState>,
-    Path((name, rest)): Path<(String, String)>,
-    req: Request<Body>,
-) -> Response {
-    // Pages are a document surface: a session is required (`web_auth_guard`
-    // is applied where the router is mounted) and the guest gets the same
-    // caller identity the Desk has.
-    dispatch(&app, &name, rest, req, false).await
 }
 
 /// The auth policy for `path`, from the app's declared routes.
@@ -292,7 +236,7 @@ async fn dispatch(
     // No plugin-specific byte cap: the request is bounded by the host's global
     // body limit (`[server] body_limit_mb`), the same ceiling every other route
     // of this process has. A cap here would silently truncate an app's API.
-    let request: HttpRequest =
+    let request: PluginRequest =
         match to_wit_request_with_limit(path, req, client_identity, usize::MAX).await {
             Ok(request) => request,
             Err(status) => return status.into_response(),

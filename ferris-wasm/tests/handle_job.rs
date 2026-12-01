@@ -1,3 +1,5 @@
+#![allow(unused_crate_dependencies)]
+
 //! The `handle-job` callback (WIT 4.0.0): a scheduled/enqueued job re-enters the
 //! guest.
 //!

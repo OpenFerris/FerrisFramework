@@ -1,11 +1,22 @@
 # `ferris-wasm`, `ferris-server` and `ferris-cli` are deliberately left out of
 # the workspace `default-members`: they pull wasmtime/cranelift, and because
 # cargo unifies features across the packages of a single invocation, listing
-# `ferris-cli` here would turn `ferris-web/ssr` back on for a plain
-# `cargo check` and undo what the feature split buys.
+# `ferris-cli` here would pull that stack into a plain `cargo check` and undo
+# what the feature split buys.
 #
 # So the CLI is checked in its own invocation instead, where the extra cost
 # lands only on whoever asks for it.
 [alias]
 # Check the crates a plain `cargo check` skips, including the CLI binary.
 check-cli = "check -p ferris-cli -p ferris-server -p ferris-wasm --all-targets"
+
+[env]
+# `ts-rs` writes the TypeScript declarations of every `#[ts(export)]` type here
+# when `cargo test` runs its generated export tests. The Desk web app imports
+# this directory directly, so the Rust DTOs are the single source of truth for
+# the TypeScript shapes and the editor autocompletes them.
+TS_RS_EXPORT_DIR = { value = "bindings", relative = true }
+# `serde_json` writes `i64`/`u64` as a plain JSON number, and `JSON.parse`
+# returns a `number`. ts-rs defaults to `bigint`, which would describe a value
+# the wire never carries.
+TS_RS_LARGE_INT = "number"

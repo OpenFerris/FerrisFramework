@@ -1,3 +1,5 @@
+#![allow(unused_crate_dependencies)]
+
 //! Ferris CLI - library surface.
 //!
 //! The command modules and argument types are exposed so the CLI can be driven

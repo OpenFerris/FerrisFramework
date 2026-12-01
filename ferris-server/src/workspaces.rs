@@ -54,6 +54,7 @@ pub fn system_workspace() -> WorkspaceSpec {
                 Item::doctype("Access Log"),
                 Item::doctype("API Request Log"),
                 Item::doctype("View Log"),
+                Item::doctype("SMS Log"),
             ],
         )
         .group("Reports", vec![])
@@ -101,6 +102,7 @@ mod tests {
             "Path Log",
             "RQ Job",
             "RQ Worker",
+            "SMS Log",
             "Scheduled Job Log",
             "Scheduled Job Type",
             "System Settings",

@@ -1,0 +1,261 @@
+
+import { ariaBool } from "@/lib/aria";
+/**
+ * The board appearance drawer: gap, padding, radius, background token and the
+ * full-screen title flag — for this board, and (when the server allows it) for
+ * the Desk's global base.
+ *
+ * Colours are semantic tokens by default. The custom field accepts a theme
+ * token (`--card`) or a colour the board can validate (`appearance.ts` never
+ * escapes the value into a class name), so the contract's
+ * `background_custom` is actually reachable from this drawer.
+ */
+
+import { For, Show } from "solid-js";
+
+import { AppSheet as Sheet } from "@/components/ui/sheet";
+import { Button } from "@/components/ui/button";
+import { Input, Select } from "@/components/ui/input";
+import { Checkbox } from "@/components/ui/checkbox";
+import { t } from "@/app/text";
+import {
+  MAX_GAP,
+  MAX_PADDING,
+  MAX_RADIUS,
+  SURFACE_TOKENS,
+  type DashboardStyle,
+} from "@/lib/dashboard";
+
+export interface BoardSettingsProps {
+  open: boolean;
+  /** Which style the drawer edits; the parent owns it so the board previews it. */
+  scope: "board" | "global";
+  boardDraft: DashboardStyle;
+  globalDraft: DashboardStyle;
+  globalEditable: boolean;
+  onScopeChange: (scope: "board" | "global") => void;
+  onBoardChange: (patch: Partial<DashboardStyle>) => void;
+  onGlobalChange: (patch: Partial<DashboardStyle>) => void;
+  onApply: () => void;
+  onSaveGlobal: () => void;
+  onRestore: (scope: "board" | "global") => void;
+  onClose: () => void;
+}
+
+export function BoardSettings(props: BoardSettingsProps) {
+  const style = (): DashboardStyle =>
+    props.scope === "global" ? props.globalDraft : props.boardDraft;
+  const change = (patch: Partial<DashboardStyle>): void => {
+    if (props.scope === "global") {
+      props.onGlobalChange(patch);
+    } else {
+      props.onBoardChange(patch);
+    }
+  };
+
+  return (
+    <Sheet
+      open={props.open}
+      title={props.scope === "global" ? t("views.dashboard.global_config") : t("views.dashboard.configuration")}
+      description={props.scope === "global" ? t("views.dashboard.global_note") : undefined}
+      onClose={props.onClose}
+      closeLabel={t("views.dashboard.close_config")}
+      class="w-[min(24rem,100vw)]"
+      footer={
+        <div class="flex items-center gap-2">
+          <Button
+            variant="ghost"
+            size="sm"
+            class="mr-auto"
+            onClick={() => props.onRestore(props.scope)}
+          >
+            {props.scope === "global"
+              ? t("views.dashboard.restore_defaults")
+              : t("views.dashboard.restore_global")}
+          </Button>
+          <Button variant="ghost" size="sm" onClick={props.onClose}>
+            {t("common.cancel")}
+          </Button>
+          <Button
+            variant="default"
+            size="sm"
+            onClick={() => (props.scope === "global" ? props.onSaveGlobal() : props.onApply())}
+          >
+            {props.scope === "global" ? t("views.dashboard.save_global") : t("views.common.apply")}
+          </Button>
+        </div>
+      }
+    >
+      <Show when={props.globalEditable}>
+        <div
+          role="group"
+          aria-label={t("views.dashboard.scope_aria")}
+          class="grid grid-cols-2 gap-1 rounded-md bg-muted p-1"
+        >
+          <ScopeButton
+            active={props.scope === "board"}
+            label={t("views.dashboard.scope_board")}
+            onClick={() => props.onScopeChange("board")}
+          />
+          <ScopeButton
+            active={props.scope === "global"}
+            label={t("views.dashboard.scope_global")}
+            onClick={() => props.onScopeChange("global")}
+          />
+        </div>
+      </Show>
+
+      <section class="flex flex-col gap-3">
+        <h3 class="text-[0.65rem] font-medium tracking-wide text-muted-foreground uppercase">
+          {t("views.dashboard.section_layout")}
+        </h3>
+        <NumberField
+          label={t("views.dashboard.style.gap")}
+          hint={t("views.dashboard.style.gap_hint")}
+          value={style().gap_px}
+          max={MAX_GAP}
+          onChange={(value) => change({ gap_px: value })}
+        />
+        <NumberField
+          label={t("views.dashboard.style.padding")}
+          hint={t("views.dashboard.style.padding_hint")}
+          value={style().padding_px}
+          max={MAX_PADDING}
+          onChange={(value) => change({ padding_px: value })}
+        />
+        <NumberField
+          label={t("views.dashboard.style.radius")}
+          hint={t("views.dashboard.style.radius_hint")}
+          value={style().border_radius}
+          max={MAX_RADIUS}
+          onChange={(value) => change({ border_radius: value })}
+        />
+      </section>
+
+      <section class="flex flex-col gap-3">
+        <h3 class="text-[0.65rem] font-medium tracking-wide text-muted-foreground uppercase">
+          {t("views.dashboard.section_color")}
+        </h3>
+        <label class="flex flex-col gap-1.5">
+          <span class="text-xs font-medium">{t("views.dashboard.style.board_background")}</span>
+          <Select
+            value={style().background ?? ""}
+            onChange={(event) => {
+              const value = event.currentTarget.value;
+              change({
+                background: value === "" ? undefined : value,
+                background_custom: undefined,
+              });
+            }}
+          >
+            <option value="">{t("views.dashboard.style.default")}</option>
+            <option value="none">{t("views.dashboard.style.no_background")}</option>
+            <For each={SURFACE_TOKENS}>
+              {([token, key]) => <option value={token}>{t(key)}</option>}
+            </For>
+          </Select>
+        </label>
+        <label class="flex flex-col gap-1.5">
+          <span class="text-xs font-medium">{t("views.dashboard.style.custom_color")}</span>
+          <Input
+            value={displayCustom(style().background_custom)}
+            placeholder="--token"
+            onInput={(event) => {
+              const value = normaliseCustom(event.currentTarget.value);
+              change({ background: undefined, background_custom: value });
+            }}
+          />
+          <span class="text-[0.65rem] text-muted-foreground">
+            {t("views.dashboard.style.custom_hint")}
+          </span>
+        </label>
+      </section>
+
+      <section class="flex flex-col gap-3">
+        <h3 class="text-[0.65rem] font-medium tracking-wide text-muted-foreground uppercase">
+          {t("views.dashboard.section_fullscreen")}
+        </h3>
+        <label class="flex items-center gap-2 text-xs">
+          <Checkbox
+            checked={style().title_full_screen ?? true}
+            onCheckedChange={(checked) => change({ title_full_screen: checked })}
+          />
+          <span>{t("views.dashboard.show_title_fullscreen")}</span>
+        </label>
+        <p class="text-[0.65rem] text-muted-foreground">
+          {t("views.dashboard.fullscreen_note")}
+        </p>
+      </section>
+    </Sheet>
+  );
+}
+
+/**
+ * The `background_custom` value a typed answer means.
+ *
+ * `--token` references a theme token and becomes `var(--token)`; a hex, a
+ * colour function or a keyword is handed to the board's validator unchanged.
+ */
+function normaliseCustom(value: string): string | undefined {
+  const clean = value.trim();
+  if (clean === "") {
+    return undefined;
+  }
+  return /^--[A-Za-z0-9-]+$/.test(clean) ? `var(${clean})` : clean;
+}
+
+/** The editor shows a token as the operator typed it, not wrapped in `var()`. */
+function displayCustom(value: string | undefined): string {
+  const match = /^var\((--[A-Za-z0-9-]+)\)$/.exec((value ?? "").trim());
+  return match?.[1] ?? value ?? "";
+}
+
+function ScopeButton(props: { active: boolean; label: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={ariaBool(props.active)}
+      class={["h-8 rounded-sm px-3 text-xs font-medium focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none", {
+        "bg-card text-foreground shadow-xs": props.active,
+        "text-muted-foreground": !props.active,
+      }]}
+      onClick={props.onClick}
+    >
+      {props.label}
+    </button>
+  );
+}
+
+function NumberField(props: {
+  label: string;
+  hint?: string;
+  value: number | undefined;
+  max: number;
+  onChange: (value: number | undefined) => void;
+}) {
+  return (
+    <label class="flex flex-col gap-1.5">
+      <span class="text-xs font-medium">{props.label}</span>
+      <Input
+        type="number"
+        min="0"
+        max={String(props.max)}
+        value={props.value === undefined ? "" : String(props.value)}
+        onInput={(event) => {
+          const raw = event.currentTarget.value.trim();
+          if (raw === "") {
+            props.onChange(undefined);
+            return;
+          }
+          const parsed = Number.parseInt(raw, 10);
+          if (Number.isFinite(parsed)) {
+            props.onChange(Math.min(Math.max(parsed, 0), props.max));
+          }
+        }}
+      />
+      <Show when={props.hint !== undefined}>
+        <span class="text-[0.65rem] text-muted-foreground">{props.hint}</span>
+      </Show>
+    </label>
+  );
+}

@@ -24,6 +24,19 @@ fn every_name_is_a_declared_server_feature() {
     assert_eq!(unique.len(), Feature::ALL.len(), "duplicate feature name");
 }
 
+/// `Feature::ALL` is the server's `FEATURES` minus the `full` alias, in the
+/// same order: the two lists cannot drift by omission or reordering.
+#[test]
+fn the_cli_view_matches_the_server_list_exactly() {
+    let expected: Vec<&str> = ferris_server::host_features::FEATURES
+        .iter()
+        .copied()
+        .filter(|name| *name != "full")
+        .collect();
+    let actual: Vec<&str> = Feature::ALL.iter().map(|feature| feature.name()).collect();
+    assert_eq!(actual, expected);
+}
+
 #[test]
 fn the_compiled_set_comes_from_the_server() {
     let compiled = compiled();

@@ -24,7 +24,7 @@ pub(crate) use load::find_bench_root;
 pub use project::ProjectConfig;
 pub use redis::{RedisConfig, redact_url};
 pub use server::ServerConfig;
-pub use types::{CliConfig, ConfigSource};
+pub use types::{CliConfig, ConfigSource, EnvOverrides};
 
 pub(crate) use load::merge_toml;
 

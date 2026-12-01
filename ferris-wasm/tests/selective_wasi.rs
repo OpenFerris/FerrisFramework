@@ -1,3 +1,5 @@
+#![allow(unused_crate_dependencies)]
+
 //! Empirical proof for the selective WASI linker.
 //!
 //! `plugin::add_selective_wasi` links clocks/random/stdio/environment but no
@@ -18,7 +20,7 @@ use std::path::{Path, PathBuf};
 
 use ferris_core::{DatabaseConfig, DatabaseType, SslMode};
 use ferris_db::create_pool;
-use ferris_wasm::{HttpRequest, PluginStore, Response, RuntimeConfig, SharedRuntime};
+use ferris_wasm::{PluginStore, Request, Response, RuntimeConfig, SharedRuntime};
 
 /// One dev server's plugin store. Epoch interrupts stay off: nothing ticks the
 /// epoch in a test, so the load/call deadlines never fire.
@@ -26,11 +28,12 @@ async fn store() -> PluginStore {
     // The reference guest now exercises its world (it writes and reads a file),
     // so the shared store is mounted on one. The world is an internal grant:
     // every app gets its own directory, and the preopen is the boundary.
-    let worlds = std::env::temp_dir().join(format!(
-        "ferris-worlds-test-{}-{}",
-        std::process::id(),
-        "shared"
-    ));
+    // A per-call suffix keeps tests that share this helper from deleting each
+    // other's world root when they run in parallel.
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let worlds =
+        std::env::temp_dir().join(format!("ferris-worlds-test-{}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&worlds);
     std::fs::create_dir_all(&worlds).expect("worlds root");
     store_with_worlds_opt(Some(worlds)).await
@@ -78,8 +81,8 @@ fn fixture(rel: &str) -> PathBuf {
 
 /// The typed request the 2.0 contract hands the guest: a plain GET with no
 /// query, headers or body.
-fn get(path: &str) -> HttpRequest {
-    HttpRequest {
+fn get(path: &str) -> Request {
+    Request {
         method: "GET".to_string(),
         path: path.to_string(),
         query: String::new(),
@@ -114,7 +117,7 @@ async fn reference_component_instantiates_and_describes() {
         .describe()
         .expect("describe() over the selective linker");
     assert!(
-        !desc.workspaces.is_empty(),
+        !desc.workspaces().is_empty(),
         "reference guest must declare workspaces, got {desc:?}"
     );
 }

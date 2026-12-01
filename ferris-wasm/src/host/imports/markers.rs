@@ -1,12 +1,15 @@
-//! Empty marker traits the component linker requires for the data-only WIT
-//! interfaces.
+//! Marker impls for the data-only imported interfaces.
 //!
-//! `types` and `descriptor` carry records, enums and variants but no
-//! functions; `bindgen!` still emits a `Host` trait per imported interface, so
-//! the store type has to implement them to satisfy the link.
+//! `types`, `descriptor` and its three sub-interfaces carry records and
+//! variants but no functions the guest can call; the host still has to satisfy
+//! each empty `Host` trait so the component links.
 
-use crate::host::HostState;
+impl crate::ferris::framework::types::Host for crate::host::HostState {}
 
-impl crate::ferris::framework::types::Host for HostState {}
+impl crate::ferris::framework::descriptor::Host for crate::host::HostState {}
 
-impl crate::ferris::framework::descriptor::Host for HostState {}
+impl crate::ferris::framework::descriptor_data::Host for crate::host::HostState {}
+
+impl crate::ferris::framework::descriptor_ui::Host for crate::host::HostState {}
+
+impl crate::ferris::framework::descriptor_network::Host for crate::host::HostState {}

@@ -1,3 +1,5 @@
+#![allow(unused_crate_dependencies)]
+
 //! Audit of the host's DocType declarations.
 //!
 //! The registry validates *app* DocTypes (non-empty name, canonical fieldtype,

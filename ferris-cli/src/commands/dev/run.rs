@@ -2,20 +2,18 @@
 
 use anyhow::Result;
 use ferris_server::{ServerRole, ServerRoles};
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 use tracing::{error, info};
 
-use crate::commands::dev_css::{self, DESK_CSS_DEV_ENV};
 use crate::commands::plugin_boot;
-use crate::commands::{DevArgs, HotReloadMode, serve};
+use crate::commands::{DevArgs, serve};
 use crate::config::CliConfig;
 
 use super::artifact::artifact_is_current;
-use super::hydrate::ensure_hydrate_bundle;
+use super::desk::ensure_desk_bundle;
 use super::project::{build_app_wasm, check_ferris_project, load_plugin, rebuild_and_reload};
 use super::seed::seed_dev_admin;
 use super::watch::{start_watcher, watch_and_reload};
@@ -35,7 +33,7 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
 
     // Resolve the app before anything reads the working directory: starting at
     // the bench root (`ferris dev --app billing`, or the only app in `apps/`)
-    // moves to the app directory once, so the build, watcher, hydrate bundle
+    // moves to the app directory once, so the build, watcher, Desk bundle
     // and frontend supervisor all see the same crate.
     let app_dir = crate::commands::build::resolve_app_dir(&config, args.app.as_deref())?;
     let invocation = std::env::current_dir()?;
@@ -50,16 +48,6 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
         config.apps.wasm_dir = config.source.bench_root.join(&config.apps.wasm_dir);
     }
 
-    // `--hot-reload front` turns this process into a supervisor: the desk
-    // (ferris-web) is rebuilt on change and the dev server is restarted as a
-    // child, because SSR code lives inside the server binary.
-    //
-    // `dev_frontend` only re-enters this function with `hot_reload = App` (see
-    // its `run_app_only` fallback), so there is no recursion to guard against.
-    if matches!(args.hot_reload, HotReloadMode::Front | HotReloadMode::Both) {
-        return crate::commands::dev_frontend::run(args, &config, verbose);
-    }
-
     // 1. Verify we're in a ferris project
     let project_dir = std::env::current_dir()?;
     check_ferris_project(&project_dir)?;
@@ -71,11 +59,10 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
     // 3. Build the app to a wasm component
     build_app_wasm(&project_dir, &package_name, !verbose)?;
 
-    // 3b. Make sure the hydrate wasm bundle is present under ./pkg so the web
-    // role serves it at /pkg. It is read from disk (the framework checkout, the
-    // cargo-leptos output or `FERRIS_HYDRATE_DIR`); when none of them exists the
-    // Desk still renders server-side and the call warns once instead of failing.
-    ensure_hydrate_bundle(&project_dir)?;
+    // 3b. The Desk is the Solid SPA: make sure its bundle exists (build it with
+    // Bun on the first run). The server serves it at `/`, so the URL printed
+    // below is the Desk itself.
+    ensure_desk_bundle()?;
 
     // 4. Prepare server settings (roles + database from project config)
     let roles = ServerRoles::parse(&[
@@ -129,18 +116,6 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
     // must not be cached by the browser (see `ServerSettings::dev`).
     settings.dev = true;
 
-    // Serve `desk.css` live from the generated stylesheet file so theme edits
-    // apply without recompiling the framework. The stylesheet is compiled before
-    // the server starts, because the server reads this setting once, at boot.
-    if config.cli.unlock_source {
-        if let Some(css) =
-            css_dev_path().or_else(|| std::env::var_os(DESK_CSS_DEV_ENV).map(PathBuf::from))
-        {
-            info!(css = %css.display(), "Desk stylesheet served from disk");
-            settings.desk_css_dev = Some(css);
-        }
-    }
-
     // 8. Spawn hot-reload task (std thread, since we're not in tokio runtime yet)
     let reload_runtime = runtime_handle.clone();
     // The watcher outlives `run`, so it needs its own copy of the grant
@@ -182,14 +157,4 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
     info!("Starting development server on {}:{}", host, port);
     info!(database = %settings.database.name, "using shared project database");
     serve::start(settings, &config)
-}
-
-/// Start the live stylesheet and report where it is written.
-///
-/// `None` when the framework sources cannot be located or Tailwind is not
-/// installed: the server then serves the stylesheet baked into the binary, the
-/// same as before. Neither is worth failing a dev server over.
-fn css_dev_path() -> Option<PathBuf> {
-    let framework = crate::framework::framework_root().ok()?;
-    dev_css::spawn(&framework.join("ferris-web"))
 }

@@ -6,9 +6,8 @@ use serde::Serialize;
 use ferris_schema::contract::{DashboardView, DocView, DocumentFormat};
 use ferris_schema::{DoctypeMeta, FieldMeta, IndexMeta};
 
-use crate::ferris::framework::descriptor::{
-    DocView as DeclaredView, Doctype, Field, FieldConfig, Index,
-};
+use crate::ferris::framework::descriptor_data::{Doctype, Field, FieldConfig, Index};
+use crate::ferris::framework::descriptor_ui::DocView as DeclaredView;
 
 /// Doctype section of the descriptor, as the dev endpoint serializes it.
 ///

@@ -6,7 +6,7 @@ use tracing::warn;
 use ferris_auth::User;
 
 use super::registry::PluginStore;
-use crate::{HttpRequest, Response, StreamEvent, StreamInfo};
+use crate::{Request, Response, StreamEvent, StreamInfo};
 
 impl PluginStore {
     /// Forward an HTTP request to the loaded plugin (dev-only route), checking
@@ -19,7 +19,7 @@ impl PluginStore {
     ///
     /// Returns an error when no plugin is loaded, the requested name does not
     /// match the loaded plugin, or the guest rejects the request.
-    pub fn handle_request(&self, name: &str, req: &HttpRequest) -> Result<Response> {
+    pub fn handle_request(&self, name: &str, req: &Request) -> Result<Response> {
         self.handle_request_as(name, req, None)
     }
 
@@ -36,7 +36,7 @@ impl PluginStore {
     pub fn handle_request_as(
         &self,
         name: &str,
-        req: &HttpRequest,
+        req: &Request,
         user: Option<User>,
     ) -> Result<Response> {
         self.handle_request_for_route(name, crate::PLUGIN_ROUTE_ID, req, user)
@@ -54,7 +54,7 @@ impl PluginStore {
         &self,
         name: &str,
         route_id: &str,
-        req: &HttpRequest,
+        req: &Request,
         user: Option<User>,
     ) -> Result<Response> {
         let Some(plugin) = self.get(name) else {
@@ -76,7 +76,7 @@ impl PluginStore {
         &self,
         name: &str,
         method: &str,
-        req: &HttpRequest,
+        req: &Request,
         user: Option<User>,
     ) -> Result<Response> {
         let Some(plugin) = self.get(name) else {
@@ -84,6 +84,56 @@ impl PluginStore {
         };
         let res = plugin.handle_method(method, req, user);
         self.guard_trap(res, name).map_err(anyhow::Error::from)
+    }
+
+    /// Ask the loaded app to run one lifecycle hook under the reserved
+    /// `app-install`/`app-migrate`/`app-uninstall` id.
+    ///
+    /// `Ok(None)` means the app does not declare the hook (it answered `404` or
+    /// the typed `not-found`); callers treat that as success. Any other answer
+    /// is returned verbatim so the command can fail with the guest's status and
+    /// message.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when no plugin is loaded, the requested name does not
+    /// match the loaded plugin, or the guest traps/rejects the call.
+    pub fn lifecycle_hook(
+        &self,
+        name: &str,
+        hook: crate::LifecycleHook,
+        from_version: Option<&str>,
+        to_version: Option<&str>,
+    ) -> Result<Option<Response>> {
+        self.lifecycle_hook_for(name, name, hook, from_version, to_version)
+    }
+
+    /// Like [`lifecycle_hook`](Self::lifecycle_hook), but the instance may be
+    /// registered under a different name than the app the envelope names.
+    ///
+    /// The global catalogue keeps `world/` beside the component, so its
+    /// throwaway store mounts that directory as the instance `world` while the
+    /// hook still reports the app's real name. Site and legacy callers use the
+    /// same name for both and need not know this exists.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when no plugin is loaded under `store_name`, or the
+    /// guest traps/rejects the call.
+    pub fn lifecycle_hook_for(
+        &self,
+        store_name: &str,
+        app: &str,
+        hook: crate::LifecycleHook,
+        from_version: Option<&str>,
+        to_version: Option<&str>,
+    ) -> Result<Option<Response>> {
+        let Some(plugin) = self.get(store_name) else {
+            anyhow::bail!("plugin `{store_name}` is not loaded");
+        };
+        let res = plugin.lifecycle_hook(hook, app, from_version, to_version);
+        self.guard_trap(res, store_name)
+            .map_err(anyhow::Error::from)
     }
 
     /// Announce a live stream (an accepted raw WebSocket, a gRPC/TCP
@@ -239,7 +289,7 @@ impl PluginStore {
     /// [`PluginStore::loaded`]: with N apps the last-loaded one used to run
     /// every app's jobs, so a schedule of app A executed B's code (or failed
     /// there) and any app could claim any type it liked through
-    /// `platform::enqueue-job` (WASM-007/SEC-11). See
+    /// `jobs.enqueue` (WASM-007/SEC-11). See
     /// [`PluginStore::owner_of_job`] for the naming rule.
     ///
     /// There is **no fallback**: with no app loaded, or no app owning the type,

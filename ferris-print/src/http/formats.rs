@@ -25,7 +25,7 @@ pub async fn available_formats(host: &PrintHost, doctype: &str) -> Result<Vec<Va
     let docs = print_format_docs(host, doctype).await?;
     let mut out: Vec<Value> = docs
         .iter()
-        .map(|doc| match format_from_doc(doc, doctype, settings) {
+        .map(|doc| match format_from_doc(doc, doctype, &settings) {
             Ok(format) => {
                 let mut entry = summary(&format, "db", true, None);
                 set_title(&mut entry, doc);
@@ -110,26 +110,30 @@ pub async fn load_format(
     requested: Option<&str>,
     settings: PrintSettings,
 ) -> Result<PrintFormatDef> {
-    if requested == Some(BUILTIN_FORMAT) {
-        return Ok(builtin_format(doctype, settings));
-    }
-    let docs = print_format_docs(host, doctype).await?;
-    let chosen = match requested {
-        Some(name) => docs.iter().find(|doc| doc_str(doc, "name") == name),
-        None => docs.iter().find(|doc| format_is_enabled(doc)),
+    let format = if requested == Some(BUILTIN_FORMAT) {
+        builtin_format(doctype, &settings)
+    } else {
+        let docs = print_format_docs(host, doctype).await?;
+        let chosen = match requested {
+            Some(name) => docs.iter().find(|doc| doc_str(doc, "name") == name),
+            None => docs.iter().find(|doc| format_is_enabled(doc)),
+        };
+        match chosen {
+            Some(doc) => format_from_doc(doc, doctype, &settings)?,
+            None => match requested {
+                Some(name) => {
+                    return Err(Error::Document(DocumentError::NotFound {
+                        doctype: PRINT_FORMAT.to_string(),
+                        name: name.to_string(),
+                    }));
+                }
+                // No layout configured is the normal state of a fresh DocType,
+                // not an error: print the generic table instead of refusing.
+                None => builtin_format(doctype, &settings),
+            },
+        }
     };
-    match chosen {
-        Some(doc) => format_from_doc(doc, doctype, settings),
-        None => match requested {
-            Some(name) => Err(Error::Document(DocumentError::NotFound {
-                doctype: PRINT_FORMAT.to_string(),
-                name: name.to_string(),
-            })),
-            // No layout configured is the normal state of a fresh DocType, not
-            // an error: print the generic table instead of refusing.
-            None => Ok(builtin_format(doctype, settings)),
-        },
-    }
+    Ok(format)
 }
 
 /// Every `Print Format` row whose `doc_type` is `doctype`, newest first.
@@ -164,7 +168,7 @@ fn format_is_enabled(doc: &Value) -> bool {
 }
 
 /// Map a stored `Print Format` row onto the engine's definition.
-fn format_from_doc(doc: &Value, doctype: &str, settings: PrintSettings) -> Result<PrintFormatDef> {
+fn format_from_doc(doc: &Value, doctype: &str, settings: &PrintSettings) -> Result<PrintFormatDef> {
     let name = doc_str(doc, "name");
     if !format_is_enabled(doc) {
         return Err(unsupported(format!("print format `{name}` is disabled")));
@@ -237,7 +241,7 @@ fn resolve_engine(doc: &Value, template: &str) -> Result<FormatEngine> {
 }
 
 /// The generic layout used when the `DocType` has no `Print Format`.
-fn builtin_format(doctype: &str, settings: PrintSettings) -> PrintFormatDef {
+fn builtin_format(doctype: &str, settings: &PrintSettings) -> PrintFormatDef {
     let mut format = PrintFormatDef::new(
         BUILTIN_FORMAT.to_string(),
         doctype.to_string(),

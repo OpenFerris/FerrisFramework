@@ -3,7 +3,10 @@
 use super::super::RealHostApi;
 use super::super::http::HttpPolicy;
 use super::helpers::{admin, memory_pool, plain_user, test_host};
-use crate::host::{DocAggregateRow, DocAggregateSpec, DocFilter, ListDocsQuery};
+use crate::host::{
+    DocAggregateRow, DocAggregateSpec, DocFilter, DocOp, ListDocsQuery, WriteDisposition,
+};
+use ferris_core::hooks::{DocumentHook, HookContext, HookPoint, HookRegistry};
 use ferris_document::engine::{DocumentEngine, EngineContext, ListQuery};
 use parking_lot::Mutex;
 use std::collections::HashMap;
@@ -25,6 +28,8 @@ async fn notify_in_app_persists_as_a_notification_doc() {
         streams: Mutex::new(HashMap::new()),
         stream_buffers: Mutex::new(HashMap::new()),
         current_user: Mutex::new(None),
+        context: Mutex::new(crate::host::ExecutionContext::default()),
+        request_context: Mutex::new(crate::host::RequestContext::default()),
         certificate_service: Mutex::new(false),
         http: HttpPolicy::from_env(),
     };
@@ -53,6 +58,290 @@ async fn notify_in_app_persists_as_a_notification_doc() {
         docs[0].get("user").and_then(|v| v.as_str()),
         Some("admin@local")
     );
+}
+
+/// `data.list-json` is the advanced list: OR groups, full-text search and the
+/// same pagination envelope `POST /api/resource/{doctype}/list` serves.
+///
+/// The assertion on `total` (not just the page length) is the point: the JSON
+/// path must delegate to the one list runner, not page a truncated set.
+#[tokio::test]
+#[allow(clippy::large_futures)] // the list runner is deliberately a full store call
+async fn list_docs_json_supports_or_search_and_pagination() {
+    let host = test_host(memory_pool().await);
+    for (name, title, region) in [
+        ("P-1", "alpha", "east"),
+        ("P-2", "beta", "east"),
+        ("P-3", "alpha", "west"),
+        ("P-4", "gamma", "west"),
+    ] {
+        host.docstore_create(
+            "Probe",
+            &format!(r#"{{"name":"{name}","title":"{title}","region":"{region}"}}"#),
+        )
+        .await
+        .expect("seed row");
+    }
+
+    // OR group: `title=alpha` OR `region=west`.
+    let body = serde_json::json!({
+        "limit_start": 0,
+        "limit_page_length": 20,
+        "filters": r#"[["title","equals","alpha",false],["region","equals","west",true]]"#,
+    });
+    let raw = host
+        .docstore_list_json("Probe", &body.to_string())
+        .await
+        .expect("OR list");
+    let response: serde_json::Value = serde_json::from_str(&raw).expect("json response");
+    assert_eq!(response["total"], 3, "P-1, P-3 and P-4 match the OR");
+    assert_eq!(response["data"].as_array().map(Vec::len), Some(3));
+
+    // Search: case-insensitive substring over the document.
+    let raw = host
+        .docstore_list_json("Probe", r#"{"limit_page_length":20,"search":"ALPHA"}"#)
+        .await
+        .expect("search list");
+    let response: serde_json::Value = serde_json::from_str(&raw).expect("json response");
+    assert_eq!(response["total"], 2, "search finds both alpha rows");
+
+    // Pagination: the page holds the window; `total` still counts every match.
+    let raw = host
+        .docstore_list_json(
+            "Probe",
+            r#"{"limit_start":2,"limit_page_length":2,"order_by":"name asc"}"#,
+        )
+        .await
+        .expect("paginated list");
+    let response: serde_json::Value = serde_json::from_str(&raw).expect("json response");
+    assert_eq!(response["total"], 4);
+    assert_eq!(response["page"], 2);
+    assert_eq!(response["page_size"], 2);
+    assert_eq!(response["offset"], 2);
+    assert_eq!(response["data"].as_array().map(Vec::len), Some(2));
+}
+
+/// The JSON list runs through the same permission policy as the typed one: a
+/// caller without a read grant sees no rows, not the administrator's rows.
+#[tokio::test]
+#[allow(clippy::large_futures)]
+async fn list_docs_json_is_filtered_by_the_caller_permissions() {
+    let host = test_host(memory_pool().await);
+    host.docstore_create("Probe", r#"{"name":"P-1","title":"secret"}"#)
+        .await
+        .expect("seed row");
+
+    host.set_current_user(Some(plain_user("stranger@local")));
+    let raw = host
+        .docstore_list_json("Probe", r#"{"limit_page_length":20}"#)
+        .await
+        .expect("the query itself is allowed");
+    let response: serde_json::Value = serde_json::from_str(&raw).expect("json response");
+    assert_eq!(response["total"], 0, "no DocPerm means no row");
+    assert_eq!(response["data"].as_array().map(Vec::len), Some(0));
+}
+
+/// A request that is not `ListRequest` JSON is the typed validation failure,
+/// never an empty page.
+#[tokio::test]
+#[allow(clippy::large_futures)]
+async fn list_docs_json_rejects_invalid_json() {
+    let host = test_host(memory_pool().await);
+    let error = host
+        .docstore_list_json("Probe", "{not json")
+        .await
+        .expect_err("malformed JSON must fail");
+    assert!(
+        matches!(
+            crate::host::classify_host_error(&error),
+            crate::host::HostError::ValidationFailed(_)
+        ),
+        "expected validation-failed, got {error:?}"
+    );
+}
+
+/// The typed `query` gained `search` and `or-groups`: they are mapped onto the
+/// same `ListRequest` runner, so `filters AND (g1 OR g2)` is evaluated by the
+/// one list implementation and the page stays honest.
+#[tokio::test]
+#[allow(clippy::large_futures)] // the list runner is deliberately a full store call
+async fn typed_list_supports_and_or_search_and_pagination() {
+    let host = test_host(memory_pool().await);
+    for (name, title, region, status) in [
+        ("P-1", "alpha", "east", "open"),
+        ("P-2", "beta", "east", "open"),
+        ("P-3", "alpha", "west", "closed"),
+        ("P-4", "gamma", "west", "open"),
+    ] {
+        host.docstore_create(
+            "Probe",
+            &format!(
+                r#"{{"name":"{name}","title":"{title}","region":"{region}","status":"{status}"}}"#
+            ),
+        )
+        .await
+        .expect("seed row");
+    }
+
+    let and_or = ListDocsQuery {
+        filters: vec![DocFilter {
+            field: "status".into(),
+            op: "eq".into(),
+            value: "open".into(),
+        }],
+        or_groups: vec![
+            vec![DocFilter {
+                field: "title".into(),
+                op: "eq".into(),
+                value: "alpha".into(),
+            }],
+            vec![DocFilter {
+                field: "region".into(),
+                op: "eq".into(),
+                value: "west".into(),
+            }],
+        ],
+        ..Default::default()
+    };
+    let mut rows = host
+        .docstore_list("Probe", &and_or)
+        .await
+        .expect("AND + OR list");
+    rows.sort_by(|a, b| a.name.cmp(&b.name));
+    assert_eq!(
+        rows.iter().map(|row| row.name.as_str()).collect::<Vec<_>>(),
+        vec!["P-1", "P-4"],
+        "status=open AND (title=alpha OR region=west)"
+    );
+    assert_eq!(
+        host.docstore_count("Probe", &and_or).await.expect("count"),
+        2,
+        "the count uses the same filters as the list"
+    );
+
+    // Inside one OR group the filters are ANDed: east AND alpha is P-1 only,
+    // not every east row plus every alpha row.
+    let conjunction = ListDocsQuery {
+        or_groups: vec![vec![
+            DocFilter {
+                field: "region".into(),
+                op: "eq".into(),
+                value: "east".into(),
+            },
+            DocFilter {
+                field: "title".into(),
+                op: "eq".into(),
+                value: "alpha".into(),
+            },
+        ]],
+        ..Default::default()
+    };
+    let rows = host
+        .docstore_list("Probe", &conjunction)
+        .await
+        .expect("inner conjunction");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].name, "P-1");
+
+    // Search is the Desk term: case-insensitive over the document.
+    let search = ListDocsQuery {
+        search: Some("ALPHA".into()),
+        ..Default::default()
+    };
+    let rows = host.docstore_list("Probe", &search).await.expect("search");
+    assert_eq!(rows.len(), 2, "both alpha rows, regardless of case");
+    assert_eq!(
+        host.docstore_count("Probe", &search).await.expect("count"),
+        2
+    );
+
+    // Pagination is applied to the filtered set, not before it.
+    let page = ListDocsQuery {
+        filters: vec![DocFilter {
+            field: "status".into(),
+            op: "eq".into(),
+            value: "open".into(),
+        }],
+        order_by: vec![("name".into(), "asc".into())],
+        limit: Some(1),
+        offset: Some(1),
+        ..Default::default()
+    };
+    let rows = host.docstore_list("Probe", &page).await.expect("page");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].name, "P-2");
+}
+
+/// The advanced typed list cannot express `ne`/`between` through the structural
+/// grammar, so the combination is refused with `validation-failed` and points
+/// at the complete escape hatch instead of silently dropping the predicate.
+#[tokio::test]
+async fn typed_list_rejects_serial_ops_with_advanced_fields() {
+    let host = test_host(memory_pool().await);
+    let query = ListDocsQuery {
+        filters: vec![DocFilter {
+            field: "title".into(),
+            op: "ne".into(),
+            value: "drop".into(),
+        }],
+        search: Some("keep".into()),
+        ..Default::default()
+    };
+    let error = host
+        .docstore_list("Probe", &query)
+        .await
+        .expect_err("ne + search is not representable in ListRequest");
+    assert!(
+        matches!(
+            crate::host::classify_host_error(&error),
+            crate::host::HostError::ValidationFailed(_)
+        ),
+        "expected validation-failed, got {error:?}"
+    );
+}
+
+/// An empty OR group is a malformed query: it would otherwise mean "match
+/// everything" by accident.
+#[tokio::test]
+async fn typed_list_rejects_an_empty_or_group() {
+    let host = test_host(memory_pool().await);
+    let query = ListDocsQuery {
+        or_groups: vec![Vec::new()],
+        ..Default::default()
+    };
+    let error = host
+        .docstore_list("Probe", &query)
+        .await
+        .expect_err("an empty group is invalid");
+    assert!(
+        matches!(
+            crate::host::classify_host_error(&error),
+            crate::host::HostError::ValidationFailed(_)
+        ),
+        "expected validation-failed, got {error:?}"
+    );
+}
+
+/// Advanced typed filters run with the caller's permissions, exactly like the
+/// JSON list and the typed simple list.
+#[tokio::test]
+#[allow(clippy::large_futures)]
+async fn typed_list_advanced_is_filtered_by_the_caller_permissions() {
+    let host = test_host(memory_pool().await);
+    host.docstore_create("Probe", r#"{"name":"P-1","title":"secret"}"#)
+        .await
+        .expect("seed row");
+
+    host.set_current_user(Some(plain_user("stranger@local")));
+    let query = ListDocsQuery {
+        search: Some("secret".into()),
+        ..Default::default()
+    };
+    let rows = host
+        .docstore_list("Probe", &query)
+        .await
+        .expect("the query itself is allowed");
+    assert!(rows.is_empty(), "no DocPerm means no row");
 }
 
 /// R-4: `upsert` creates on the first call and updates the same row on a
@@ -298,6 +587,86 @@ async fn session_can_does_not_reveal_whether_a_row_exists() {
     );
 }
 
+/// C5: `platform.can(read, name)` must agree with `get`/`list` when a `User
+/// Permission` narrows the row through a `Link` to another DocType.
+#[tokio::test]
+async fn session_can_applies_link_scoped_user_permissions() {
+    use ferris_core::permissions::{
+        Permission, PermissionEngine, Policy, PolicyStatement, Principal, Resource,
+        UserPermissionRule, UserPermissionRules, UserPermissionSource, set_global_engine,
+        set_user_permission_source,
+    };
+    use ferris_schema::{DoctypeMeta, FieldMeta};
+    use std::sync::Arc;
+
+    let _guard = crate::test_scope::lock();
+
+    struct Rules(Vec<UserPermissionRule>);
+    impl UserPermissionSource for Rules {
+        fn rules_for(&self, user: &str) -> UserPermissionRules {
+            UserPermissionRules::from(
+                self.0
+                    .iter()
+                    .filter(|rule| rule.user == user)
+                    .cloned()
+                    .collect::<Vec<_>>(),
+            )
+        }
+    }
+
+    ferris_schema::register_doctype(DoctypeMeta {
+        name: "UPCustomer".into(),
+        fields: vec![FieldMeta::data("title")],
+        ..Default::default()
+    });
+    ferris_schema::register_doctype(DoctypeMeta {
+        name: "UPOrder".into(),
+        fields: vec![FieldMeta::link("customer", "UPCustomer")],
+        ..Default::default()
+    });
+
+    let previous = ferris_core::permissions::global_engine_ref()
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    let mut engine = PermissionEngine::default();
+    engine.add_policy(Policy::new(vec![PolicyStatement::allow(
+        vec![Principal::role("Sales")],
+        vec![Permission::Read],
+        vec![Resource::new("UPOrder", "*")],
+    )]));
+    set_global_engine(engine);
+    set_user_permission_source(Arc::new(Rules(vec![
+        UserPermissionRule::new("sales@local", "UPCustomer", "CUST-A")
+            .with_applicable_for("UPOrder"),
+    ])));
+
+    let host = test_host(memory_pool().await);
+    host.docstore_create("UPOrder", r#"{"name":"SO-A","customer":"CUST-A"}"#)
+        .await
+        .expect("allowed order seeds");
+    host.docstore_create("UPOrder", r#"{"name":"SO-B","customer":"CUST-B"}"#)
+        .await
+        .expect("blocked order seeds");
+
+    let mut sales = plain_user("sales@local");
+    sales.roles = vec!["Sales".to_string()];
+    host.set_current_user(Some(sales));
+    let allowed = host
+        .session_can("UPOrder", "read", Some("SO-A"))
+        .await
+        .expect("an allowed row is a verdict");
+    let denied = host
+        .session_can("UPOrder", "read", Some("SO-B"))
+        .await
+        .expect("a narrowed row is a verdict");
+    assert!(allowed, "the row links CUST-A, which the user may reach");
+    assert!(!denied, "the row links CUST-B, outside the rule");
+
+    ferris_core::permissions::clear_user_permission_source();
+    set_global_engine(previous);
+}
+
 /// A Permission Type (`approve`, `download`, …) is resolved through the same
 /// effective `Custom DocPerm` rules as the Desk. An unknown-to-the-built-ins
 /// action is a verdict, never the "unknown permission" error the old parser
@@ -312,4 +681,128 @@ async fn a_custom_permission_name_is_a_verdict_not_an_error() {
         .await
         .expect("a custom permission type is a valid question");
     assert!(!verdict, "no Custom DocPerm rule grants it");
+}
+
+/// B7: `write-disposition.silent` is honoured by **create** and **update**, not
+/// only by `upsert`. The host must still persist and stamp the row; what it
+/// suppresses is the plugin `doctype-event` forwarder, which is observable
+/// through `HookContext::suppress_events` inside any global hook.
+#[tokio::test]
+async fn silent_create_and_update_mark_the_engine_context() {
+    use std::sync::Arc;
+    use std::sync::Mutex as StdMutex;
+
+    const DOCTYPE: &str = "B7SilentProbe";
+    ferris_schema::register_doctype(ferris_schema::DoctypeMeta {
+        name: DOCTYPE.to_string(),
+        fields: vec![ferris_schema::FieldMeta::data("title")],
+        ..Default::default()
+    });
+
+    let seen: Arc<StdMutex<Vec<bool>>> = Arc::new(StdMutex::new(Vec::new()));
+    for point in [HookPoint::BeforeInsert, HookPoint::BeforeSave] {
+        let seen = Arc::clone(&seen);
+        HookRegistry::replace_global(
+            &format!("b7-silent-{}", point.as_str()),
+            DOCTYPE.to_string(),
+            point,
+            Box::new(move |ctx: &mut HookContext, _doc: &mut dyn DocumentHook| {
+                let seen = Arc::clone(&seen);
+                let suppressed = ctx.suppress_events();
+                Box::pin(async move {
+                    seen.lock().unwrap().push(suppressed);
+                    Ok(())
+                })
+            }),
+            0,
+            None,
+        );
+    }
+
+    let host = test_host(memory_pool().await);
+    let quiet = host
+        .docstore_create_no_events(DOCTYPE, r#"{"name":"Q-1","title":"quiet"}"#)
+        .await
+        .expect("a silent create still persists");
+    assert_eq!(quiet.name, "Q-1");
+    let loud = host
+        .docstore_create(DOCTYPE, r#"{"name":"L-1","title":"loud"}"#)
+        .await
+        .expect("a normal create persists");
+    assert_eq!(loud.name, "L-1");
+
+    host.docstore_update_no_events(DOCTYPE, "Q-1", r#"{"title":"quiet-2"}"#)
+        .await
+        .expect("a silent update still persists");
+    host.docstore_update(DOCTYPE, "L-1", r#"{"title":"loud-2"}"#)
+        .await
+        .expect("a normal update persists");
+
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [true, false, true, false],
+        "create and update must pass `suppress_events` when disposition is silent"
+    );
+    // The writes themselves happened: suppression is not a skipped write.
+    let stored = host.docstore_get(DOCTYPE, "Q-1").await.expect("row exists");
+    assert!(stored.data.contains("quiet-2"), "{}", stored.data);
+}
+
+/// B7: a `data.data.apply` delete is no longer silent. The engine runs both
+/// post-delete points after the batch commits; the host path reaches them with
+/// the op's own context.
+#[tokio::test]
+async fn apply_ops_delete_emits_the_post_delete_hooks() {
+    use std::sync::Arc;
+    use std::sync::Mutex as StdMutex;
+
+    const DOCTYPE: &str = "B7BatchDeleteProbe";
+    ferris_schema::register_doctype(ferris_schema::DoctypeMeta {
+        name: DOCTYPE.to_string(),
+        fields: vec![ferris_schema::FieldMeta::data("title")],
+        ..Default::default()
+    });
+
+    let log: Arc<StdMutex<Vec<String>>> = Arc::new(StdMutex::new(Vec::new()));
+    for point in [HookPoint::OnTrash, HookPoint::AfterDelete] {
+        let log = Arc::clone(&log);
+        let event = point.as_str().to_string();
+        HookRegistry::replace_global(
+            &format!("b7-apply-delete-{event}"),
+            DOCTYPE.to_string(),
+            point,
+            Box::new(move |_ctx: &mut HookContext, _doc: &mut dyn DocumentHook| {
+                let log = Arc::clone(&log);
+                let event = event.clone();
+                Box::pin(async move {
+                    log.lock().unwrap().push(event);
+                    Ok(())
+                })
+            }),
+            0,
+            None,
+        );
+    }
+
+    let host = test_host(memory_pool().await);
+    let created = host
+        .docstore_create(DOCTYPE, r#"{"name":"D-1","title":"delete me"}"#)
+        .await
+        .expect("seed row");
+
+    host.docstore_apply(&[DocOp {
+        kind: "delete".into(),
+        doctype: DOCTYPE.into(),
+        name: created.name.clone(),
+        data: None,
+        disposition: WriteDisposition::EmitEvents,
+    }])
+    .await
+    .expect("the batch delete commits");
+
+    assert_eq!(
+        *log.lock().unwrap(),
+        ["on_trash".to_string(), "after_delete".to_string()],
+        "a batched delete must emit OnTrash and AfterDelete"
+    );
 }

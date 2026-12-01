@@ -17,6 +17,10 @@ pub struct AuthConfig {
     pub password_require_numbers: bool,
     #[serde(default)]
     pub password_require_symbols: bool,
+    /// Minimum local strength score (0–4). `0` keeps the composition-only
+    /// policy.
+    #[serde(default)]
+    pub password_min_score: u8,
     /// Sliding idle window for a session, in minutes. `30` is the value the
     /// server used before the key existed.
     #[serde(default = "default_session_idle_timeout_minutes")]
@@ -62,6 +66,7 @@ impl fmt::Debug for AuthConfig {
             )
             .field("password_require_numbers", &self.password_require_numbers)
             .field("password_require_symbols", &self.password_require_symbols)
+            .field("password_min_score", &self.password_min_score)
             .field(
                 "session_idle_timeout_minutes",
                 &self.session_idle_timeout_minutes,

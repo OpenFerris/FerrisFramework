@@ -188,7 +188,7 @@ fn csv_cell(value: &str) -> String {
 /// formula-adjacent) is evaluated when the exported file is opened. Prefixing
 /// such a cell with a single quote preserves the value while making it inert.
 /// This mirrors the client-side export in
-/// `ferris-web/src/api/export.rs::push_csv_field`, which already defended
+/// the retired Leptos exporter (`push_csv_field`), which already defended
 /// against the same attack.
 fn neutralise_formula(value: &str) -> String {
     if value

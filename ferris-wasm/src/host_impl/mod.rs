@@ -6,6 +6,7 @@
 
 mod aggregate;
 mod api_impl;
+mod cache;
 mod config;
 mod context;
 mod docstore;
@@ -19,10 +20,12 @@ mod query;
 mod real;
 mod scheduler;
 mod schema;
+mod sms;
 mod state;
 mod streams;
 #[cfg(test)]
 mod tests;
 
 pub use real::RealHostApi;
+pub use sms::{SmsWebhookConfig, WebhookSms, install_sms_from_env};
 pub use state::RealHostState;

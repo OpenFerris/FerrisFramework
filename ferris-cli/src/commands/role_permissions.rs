@@ -48,6 +48,7 @@ pub fn run(args: super::RolePermissionsArgs, config: &CliConfig) -> Result<()> {
                 report,
                 import,
                 export,
+                set_user_permissions,
                 if_owner,
                 all_doctypes,
             } => {
@@ -68,6 +69,7 @@ pub fn run(args: super::RolePermissionsArgs, config: &CliConfig) -> Result<()> {
                     report,
                     import,
                     export,
+                    set_user_permissions,
                     if_owner,
                     apply_to_all_doctypes: all_doctypes,
                 };

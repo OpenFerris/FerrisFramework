@@ -211,6 +211,7 @@ fn trusted_proxy_snapshot() -> Vec<TrustedProxy> {
 }
 
 /// Create on first sight, update afterwards.
+#[cfg(any(feature = "jobs", feature = "scheduler", feature = "report"))]
 async fn upsert(
     pool: &Db,
     mirrors: &mut Mirrors,
@@ -256,6 +257,7 @@ async fn upsert(
     }
 }
 
+#[cfg(any(feature = "jobs", feature = "scheduler", feature = "report"))]
 async fn engine_update(pool: &Db, doctype: &str, name: &str, data: serde_json::Value) {
     let engine = DocumentEngine::new(pool.clone());
     let ctx = system_ctx(doctype);

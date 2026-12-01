@@ -12,11 +12,12 @@
 //! `User` or a role, exactly like any other principal.
 
 use super::RealHostApi;
-use crate::host::UserContext;
+use crate::host::{ExecutionContext, RequestContext, UserContext};
 use anyhow::Result;
 use ferris_auth::user::User;
 use ferris_core::Value;
 use ferris_document::engine::EngineContext;
+use ferris_schema::DoctypeMeta;
 
 impl RealHostApi {
     /// The host user behind the current operation (plugin ambient identity).
@@ -99,6 +100,24 @@ impl RealHostApi {
         ctx
     }
 
+    /// [`Self::ctx`] carrying the registered declaration of `doctype`.
+    ///
+    /// The engine needs the metadata to recognize a **Virtual `DocType`** (it
+    /// has no `tab…` shape to read, so without it the engine would query an
+    /// empty table instead of calling the provider — audit A9) and to apply
+    /// field level read policy to the rows the provider answers. `meta` is the
+    /// registry handle and must outlive the context, which every caller gets by
+    /// declaring the lookup before the context.
+    pub(super) fn doc_context<'a>(
+        &'a self,
+        doctype: &str,
+        meta: Option<&'a DoctypeMeta>,
+    ) -> EngineContext<'a> {
+        let mut ctx = self.ctx(doctype);
+        ctx.meta = meta;
+        ctx
+    }
+
     /// The user as plugins see it. Anonymous means an honest guest — never a
     /// fabricated administrator.
     pub(super) fn to_user_context(user: Option<User>) -> UserContext {
@@ -116,6 +135,35 @@ impl RealHostApi {
                 roles: guest.roles,
             }
         }
+    }
+
+    // -- execution context and log ------------------------------------------
+
+    /// The deployment defaults merged with the current request's facts.
+    ///
+    /// The site is always the host's configured tenant: a caller header cannot
+    /// rename it. Locale and timezone fall back to the defaults when the
+    /// request did not carry a usable value, and the request id is exactly the
+    /// inbound one (or `None` off an HTTP request).
+    pub(super) async fn execution_context(&self) -> Result<ExecutionContext> {
+        let base = self.context.lock().clone();
+        let request = self.request_context.lock().clone();
+        Ok(ExecutionContext {
+            site: base.site,
+            locale: request.locale.unwrap_or(base.locale),
+            timezone: request.timezone.unwrap_or(base.timezone),
+            request_id: request.request_id,
+        })
+    }
+
+    /// Write the guest's line through the host's tracing subscriber.
+    pub(super) fn log(&self, app: &str, level: &str, message: &str) -> Result<()> {
+        crate::host::log::write(app, level, message)
+    }
+
+    /// Bind the request-scoped facts for the operation about to run.
+    pub(super) fn set_request_context(&self, context: Option<RequestContext>) {
+        *self.request_context.lock() = context.unwrap_or_default();
     }
 
     /// The service principal plugin-side in-app notifications are written as —

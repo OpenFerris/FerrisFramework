@@ -94,7 +94,7 @@ fn request_peer(request: &Request) -> Option<IpAddr> {
 /// `X-Forwarded-For`/`X-Real-IP` are read only when that peer is listed in
 /// `[server] trusted_proxies` (SEC-08).
 pub async fn record_request(
-    State(state): State<AppState>,
+    State(state): State<std::sync::Arc<AppState>>,
     request: Request,
     next: Next,
 ) -> Response {

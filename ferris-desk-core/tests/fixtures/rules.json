@@ -1,0 +1,58 @@
+[
+  {
+    "name": "a status gate hides the field until the document matches",
+    "rule": "visible",
+    "expression": "doc.status == 'Open'",
+    "fields": [{ "fieldname": "status", "fieldtype": "Data", "value": { "text": "Draft" } }],
+    "expected": false
+  },
+  {
+    "name": "the same gate shows the field when the status matches",
+    "rule": "visible",
+    "expression": "doc.status == 'Open'",
+    "fields": [{ "fieldname": "status", "fieldtype": "Data", "value": { "text": "Open" } }],
+    "expected": true
+  },
+  {
+    "name": "a check box compares as the 1/0 the engine stores",
+    "rule": "visible",
+    "expression": "doc.enabled == '1'",
+    "fields": [{ "fieldname": "enabled", "fieldtype": "Check", "value": { "checked": true } }],
+    "expected": true
+  },
+  {
+    "name": "a typo fails open: a malformed expression never hides a control",
+    "rule": "visible",
+    "expression": "doc.count ==",
+    "fields": [{ "fieldname": "count", "fieldtype": "Data", "value": { "text": "10" } }],
+    "expected": true
+  },
+  {
+    "name": "read-only is added by its expression",
+    "rule": "read_only",
+    "expression": "doc.locked",
+    "fields": [{ "fieldname": "locked", "fieldtype": "Check", "value": { "checked": true } }],
+    "expected": true
+  },
+  {
+    "name": "a declared read-only field stays read-only when the expression is false",
+    "rule": "read_only",
+    "expression": "doc.locked",
+    "fields": [{ "fieldname": "locked", "fieldtype": "Check", "value": { "checked": false } }],
+    "expected": false
+  },
+  {
+    "name": "mandatory is added by its expression",
+    "rule": "mandatory",
+    "expression": "doc.kind == 'invoice'",
+    "fields": [{ "fieldname": "kind", "fieldtype": "Data", "value": { "text": "invoice" } }],
+    "expected": true
+  },
+  {
+    "name": "a section collapses when its expression is truthy",
+    "rule": "collapsed",
+    "expression": "doc.compact",
+    "fields": [{ "fieldname": "compact", "fieldtype": "Check", "value": { "checked": true } }],
+    "expected": true
+  }
+]

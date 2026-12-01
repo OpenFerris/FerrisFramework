@@ -18,9 +18,9 @@ FerrisFramework builds inside the **pinned image** defined by this repository.
 | Image | `ferris-dev`, built from `Dockerfile` |
 | Orchestration | `compose.yaml` (service `ferris`, PostgreSQL, Redis) |
 | Workspace | this repository at `/workspace`; **FerrisCore at `/FerrisCore`** |
-| Toolchain | `rust-toolchain.toml` pins **1.98.1** |
+| Toolchain | `rust-toolchain.toml` pins **1.100.0** |
 | Targets | `wasm32-unknown-unknown`, `wasm32-wasip2` |
-| Also inside | Node 24, `wasm-bindgen-cli` 0.2.128, `cargo-leptos`, `wasm-tools` |
+| Also inside | Bun 1.4.5, `wasm-bindgen-cli` 0.2.130, `cargo-leptos`, `wasm-tools` |
 | User | non-root `ferris`; `USER_ID`/`GROUP_ID` are build args (default 1000) |
 
 ### Canonical way to run a command
@@ -42,17 +42,17 @@ directly; the workspace and toolchain are the same.
 ### Session sanity check (run first)
 
 ```bash
-docker compose run --rm ferris sh -lc 'rustc -V && cargo -V && node -v && rustup target list --installed'
+docker compose run --rm ferris sh -lc 'rustc -V && cargo -V && bun --version && rustup target list --installed'
 ```
 
-Must print `1.98.1` for both `rustc` and `cargo`, a Node 24 version and both
+Must print `1.100.0` for both `rustc` and `cargo`, a Bun 1.4.5 version and both
 WASM targets. If the image is stale, rebuild it (`docker compose build --no-cache`);
 do not install a second toolchain on the host.
 
 ### Forbidden
 
 - **Never** run `cargo`, `rustc`, `rustup`, `cargo-leptos`, `trunk`,
-  `wasm-bindgen`, `node`, `npm`, `npx`, `tailwindcss` or `ferris` on the host.
+  `wasm-bindgen`, `bun`, `bunx`, `tailwindcss` or `ferris` on the host.
 - **Never** run them in another checkout or container with a different toolchain.
 - **Never** hand-edit `target/` or copy build artifacts between host and
   container.
@@ -85,26 +85,48 @@ what you did not verify. Keep it small but lossless.
 
 ## 2. What this repository is
 
-FerrisFramework is the product layer. It contains 12 crates and **depends on
+FerrisFramework is the product layer. It contains 16 crates and **depends on
 FerrisCore by relative path**.
 
 | Crate | Responsibility |
 |---|---|
-| `ferris-web` | The Desk application: routes, state, `DocStore` facade, entry points, CSS. |
+| `ferris-desk-core` | Pure Desk state machine: metadata rules, form/list reducers and effects. No UI, no I/O, no runtime (ADR 0002). |
+| `ferris-desk-ports` | Infrastructure traits the Desk adapters implement: HTTP, local store, realtime, clock, messages. |
+| `ferris-desk-wasm` | wasm-bindgen facade for the Desk core, one artifact per form/list feature. |
+| `ferris-website` | CMS/public-site surface: `Website` DocTypes, its workspace, Markdown and page rendering. No Leptos, so the server serves the public site without the Desk UI. |
 | `ferris-realtime` | WebSocket/events. |
 | `ferris-jobs` | Redis-backed queue and worker. |
 | `ferris-scheduler` | Cron scheduler. |
 | `ferris-files` | Object storage (S3-compatible), reference `Module` migration. |
 | `ferris-email` | Email vertical (declarations + host-wired mailer). |
 | `ferris-print` | Print vertical (routed module). |
-| `ferris-report` | Report vertical (routed module). |
+| `ferris-report` | Report vertical (routed module). Runs Query Reports and, through `ferris-script`, Rhai Script Reports. |
+| `ferris-script` | Sandboxed Rhai (`sync`, `serde`): document-event mutations, Script Report `query(sql)` and value scripts. No network, files or runtime. |
 | `ferris-integrations` | OAuth/Google/LDAP/webhook DocTypes and runtime adapters. |
 | `ferris-wasm` | Native wasmtime **host** + `wit/ferris.wit` component contract. |
-| `ferris-server` | axum router, server roles, module composition root, feature gate. |
+| `ferris-server` | axum router, server roles, module composition root, feature gate. The `web` role serves the Solid Desk SPA (static files) and the CMS. |
 | `ferris-cli` | `ferris init/new/dev/serve/run/build/app/migrate/generate/deploy/tenant/shell/benchmark/info/doctor/config/role-permissions`, with the available commands selected by the working directory (bench root, site, app or none). |
 
-Workspace: `resolver = "2"`, edition 2024, version **0.4.0**, Rust **1.98.1**,
+Workspace: `resolver = "2"`, edition 2024, version **0.4.0**, Rust **1.100.0**,
 MIT.
+
+### The Desk is the Solid SPA
+
+The product Desk is `ferris-desk-web/` (SolidJS 2 + Vite, CSR) over
+`ferris-desk-core` (pure Rust, compiled to wasm by feature). The server does
+**not** server-render it: the `web` role serves the built bundle and one
+`index.html`, and the browser resolves the route and calls `/api`.
+
+- Build: `cd ferris-desk-web && bun install --frozen-lockfile && bun run build` (or `sh ./build`, which
+  builds the wasm handles, the SPA and the `ferris` binary). Output: `dist/`
+  with `index.html`, hashed `assets/` and `pkg/*.wasm`.
+- Serve: the bundle is resolved from `FERRIS_DESK_DIR`, then `./desk`, then the
+  workspace `ferris-desk-web/dist` (compile-time sibling). A deployment ships
+  `desk/index.html` beside the binary or sets the variable.
+- Routes: `/` and the client prefixes (`/desk`, `/login`, `/settings`, `/report`,
+  `/kanban`, `/calendar`, `/tree`, `/gantt`, …) answer `index.html`. Stored
+  `Web Page`/`Web Form` rows win over the shell; a missing asset is a **404**,
+  never the HTML shell.
 
 ### Document storage is columnar
 
@@ -117,6 +139,12 @@ child table is a write error. JSON survives only as a value in itself: declared
 `JSON` fields keep a JSON column, and `tab_version.data` (plus the tombstone in
 `Deleted Document`) keeps a historical snapshot of the reconstructed document.
 There is no legacy blob to backfill and no migration for old databases.
+
+The rule also runs the other way for a derived field: `Workspace.content` is a
+cache rebuilt from the child tables on every write
+(`FerrisCore/ferris-api/src/workspace_store.rs::prepare_write`), not an authored
+blob. Edit the columns and the child rows; a hand-edited `content` is
+overwritten.
 
 ### Sibling Core is mandatory
 
@@ -133,36 +161,32 @@ ferris-core = { path = "../../FerrisCore/ferris-core" }
   `/workspace/ferris-server/../../FerrisCore` resolves correctly.
 - CI checks the framework repository out at `framework/` and `FerrisCore` at
   `FerrisCore`; from `framework/ferris-<crate>`, `../../FerrisCore` resolves to
-  that sibling. Every Rust job checks out both repositories, and so does the
-  `Tailwind` job (it builds `ferris-web/style/desk.css` from the Core UI
-  sources).
+  that sibling. Every Rust job checks out both repositories.
 - **Framework depends on Core, never the reverse.** A primitive belongs in Core;
   a vertical-specific piece stays here.
 
 ### Feature split is load-bearing
 
-`default-members` is deliberately cheap and includes **5 crates**: `ferris-web`,
-`ferris-realtime`, `ferris-jobs`, `ferris-scheduler`,
-`ferris-integrations`. It excludes `ferris-files`, `ferris-email`,
-`ferris-print`, `ferris-report`, `ferris-wasm`, `ferris-server` and
-`ferris-cli`, because wasmtime/cranelift makes the build expensive.
+`default-members` is deliberately cheap and includes **6 crates**:
+`ferris-desk-core`, `ferris-desk-ports`, `ferris-realtime`, `ferris-jobs`,
+`ferris-scheduler`, `ferris-integrations`. It excludes `ferris-files`, `ferris-email`,
+`ferris-print`, `ferris-report`, `ferris-script`, `ferris-wasm`,
+`ferris-server` and `ferris-cli`, because the script engine and
+wasmtime/cranelift make the build expensive.
 
 ```bash
 cargo check-cli   # check -p ferris-cli -p ferris-server -p ferris-wasm --all-targets
 ```
 
-`ferris-web` features: `default = []` (platform-neutral Desk typecheck), `ssr`
-(native engine bridge), `wasm-runtime` (wasmtime + HTTP stack, only
-`src/bin/ssr.rs`), `hydrate` (wasm32/browser). Keep the library free of
-native-only imports so `unused_crate_dependencies` stays honest.
-
 ### Compile-time features and the boot matrix
 
 `ferris-server` and `ferris-cli` expose one Cargo feature per subsystem, with
-the **same names and default set**: `api` (base, always on), `web`, `realtime`,
+the **same names and default set**: `api` (base, always on), `web` (the Solid
+Desk SPA, which implies `cms`), `cms` (the public-site/CMS surface), `realtime`,
 `jobs`, `scheduler`, `email`, `files`, `print`, `report`, `integrations`, `wasm`,
-plus `full` as a convenience alias. `--no-default-features --features api,web` is
-the minimal server.
+plus `full` as a convenience alias. `--no-default-features --features api,cms`
+serves the public website alone; `--no-default-features --features api,web` is
+the minimal Desk server (API + CMS + SPA terminal).
 
 - A feature is compile-time. `false` removes a role/route that was compiled in
   (`ferris-server::server::gate_roles`); `true` never adds a subsystem that was
@@ -204,15 +228,24 @@ preopen is the sandbox. `ferris migrate` applies every enabled world's
 
 ### WIT contract and extensibility
 
-The contract is `ferris-wasm/wit/ferris.wit` (`ferris:framework@0.4.0`; six
-interfaces: `types`, `data`, `schema`, `io`, `platform`, `descriptor`). **The
-WIT package version and the workspace version are the same number** in both
-`Cargo.toml` files, both WIT copies and `FerrisDocs/project.json`, guarded by
-`ferris-wasm/tests/wit_version.rs`.
+The contract is `ferris-wasm/wit/ferris.wit` (`ferris:framework@0.4.0`;
+eighteen interfaces: `types`, `data`, `schema`, `http`, `streams`, `datagrams`,
+`dns`, `platform`, `config`, `cache`, `jobs`, `pki`, `process`, `events` and
+`descriptor`, which composes `descriptor-data`, `descriptor-ui` and
+`descriptor-network`). The `ferris-app` world imports fifteen of them and exports
+nine (`describe`, `handle-request`, `doctype-event`, `handle-stream`,
+`handle-stream-event`, `handle-datagram`, `handle-job`, `ui-asset`,
+`ui-widget`). `describe()` returns `descriptor { capabilities, declarations,
+version }`: one flat list of `declaration` variants (route, doctype, theme,
+folder, workspace, method, form-view, widget, dashboard, website, config, locale,
+asset, subscription, auth-mode, http-policy, tls-client, tls-server,
+requires-app). **The WIT package version and the workspace version are the same
+number** in both `Cargo.toml` files, both WIT copies and
+`FerrisDocs/project.json`, guarded by `ferris-wasm/tests/wit_version.rs`.
 
-An app declares the locales it translates (`descriptor.locales`) and ships the
-messages as `locales/<tag>.toml` next to `plugin.toml`; `app install` and
-`site install-app` validate and copy them, and boot merges them over the
+An app declares the locales it translates with the `locale` declaration and
+ships the messages as `locales/<tag>.toml` next to `plugin.toml`; `app install`
+and `site install-app` validate and copy them, and boot merges them over the
 embedded catalogues. Metadata labels are resolved server-side through the
 `doctype.<X>.label` / `field.<X>.<field>.label` / `workspace.<X>.label`
 convention, never by translating identifiers.
@@ -220,7 +253,7 @@ convention, never by translating identifiers.
 Capabilities are primordial (always granted: world, routes, outbound HTTP,
 document store, config, schema, scheduler, notifications, pubsub) or specific
 (granted by declaring them). The host owns every descriptor. API methods are
-inheritable via `descriptor.method.overrides` + `data::call-method`, resolved by
+inheritable via `method.overrides` + `data.call`, resolved by
 `ferris_api::MethodRegistry` (Core).
 
 ### Native modules and the API seam
@@ -237,50 +270,126 @@ the API routes inside the shared layers.
 - Document notifications go through `ferris_api::notify::Notifier`.
 - A module that needs background work consumes `ferris_core::ports` (queue,
   mailer), never SMTP/Redis credentials.
+- The System Console (`/api/console/*`, `/desk/console`) is **read-only**, for
+  `System Manager`/`Administrator` only, and reuses
+  `ferris_report::ReportEngine::run`; never add JavaScript/Python evaluation
+  or a second SQL runner beside it.
 - `ferris-api/tests/architecture.rs` fails if the API manifest regains a direct
   vertical dependency.
+- **Native surfaces are deliberately minimal.** `Web Page`/`Web Form` are raw
+  `html`/`javascript`/`css` with one submission endpoint; Print is the engine
+  plus `GET /api/print/formats/{doctype}`, `POST /api/print/preview/{doctype}`
+  and `POST /api/print/{doctype}/{name}` with a simple dialog; Email is the
+  `/api/email/*` API over the DocTypes with no inbox or composer of its own. Do
+  not add a visual portal/print/email builder to a native feature: a builder is
+  an app that reads and writes the same DocTypes and endpoints.
+- **A WASM app extends by published methods.** To replace a host capability it
+  declares `method.overrides` and resolves the chain with `data.call`; it does
+  not duplicate or patch the native surfaces.
 
 ---
 
-## 3. Frontend rules (Desk / Leptos)
+## 3. Frontend rules (Solid Desk)
 
-Applies to `ferris-web` here and to `ferris-web-ui` / `ferris-web-shared` in
-Core.
+> **Migración ejecutada en el servidor (ADR 0002/0003).** `ferris serve` sirve el
+> Desk Solid (`ferris-desk-web/dist`); el Desk Leptos ya no existe en el árbol.
+> El núcleo puro vive en `ferris-desk-core` y no puede depender de Leptos,
+> `web-sys`, `tokio` ni `reqwest` (lo prueba
+> `ferris-desk-core/tests/architecture.rs`).
 
-- **Dependency direction**: `ferris-web → ferris-web-ui → ferris-web-shared`.
-  Never invert it.
-- **Reuse the global component library.** Before writing markup, check
-  `ferris-web-ui/src/components/ui/` (~90 components). A new primitive goes
-  *into* that crate and is exported from `ui/mod.rs`, never inline in a view.
-  Hooks live in `components/hooks/`.
-- **Buttons** use `<Button variant=… size=…>`; variants are declared with
-  `variants!` and literal classes in `button.rs`. Never build class strings at
-  runtime. Caller `class` merges via `tw_merge!` and may only override
-  layout/size.
-- **Colors**: only global semantic tokens (`bg-background`, `text-foreground`,
-  `bg-primary`, `border-border`, status tokens, Desk chrome). Forbidden
-  everywhere: `#hex`, `rgb()`, `hsl()`, `oklch()`, inline `style=`, palette
-  classes with a shade (`bg-zinc-200`, `text-white`, …) and raw color words.
-- **Component catalog**: colour decisions for built-ins live in
-  `ferris-web/style/components.css` as `.ferris-*` classes, with the class list
-  in `ferris_web_ui::catalog`. Add both together; `design_system` asserts they
-  match. No literal colours in `components.css`, only `var(--token)`.
-- **Do not use `dark:` for colour**: runtime themes paint `:root`; the token
-  already switches.
-- **CSS pipeline**: source `ferris-web/style/tailwind.css`, output
-  `ferris-web/style/desk.css`,
-  `cd ferris-web && node_modules/.bin/tailwindcss -i style/tailwind.css -o style/desk.css --minify`.
-  Commit the regenerated `desk.css`. `@source "../../ferris-web-ui/src";` must
-  stay in `tailwind.css`.
-- **Metadata-driven, never hardcoded**: views read `DynMeta`/`DynField` from the
-  `/api/*` contract and render generically.
-- **Data access only through `DocStore`** (`ferris-web/src/api/store.rs`):
-  `Server` for SSR, `Client` for hydrate. No direct `fetch`/`reqwest` in a view.
-- **SSR/hydrate parity**: browser globals only in islands/effects or behind the
-  client store. No `cfg(feature = "hydrate")` branches in views.
-- Accessibility is part of "done": labels, roles, `aria-*`, keyboard paths,
-  focus trapping, no information by color alone. Every data view handles
-  loading, empty and error states.
+Rules for the product UI (`ferris-desk-web`), on **SolidJS 2** (`solid-js`
+2.0, `@solidjs/web`, `@solidjs/router` 2, `@solidjs/vite-plugin`):
+
+- **Ferris Foundry identity** (ADR 0010). The token *names* are the contract;
+  their values are the Desk's palette in `tokens.css`/`app.css` (porcelain,
+  ink, copper, dark rail). Built-in themes paint through CSS; only an
+  app-registered theme may inject variables. Token names are load-bearing;
+  value overrides are intentional.
+- **DocType-first settings** (ADR 0009). Durable user or install data belongs
+  in a DocType field and is edited by that DocType's generic form/list; a
+  dedicated page is justified only by an operation the form cannot do (print
+  preview, permission matrix, script runner). User preferences live on `User`
+  (`theme`, `sidebar_preferences`, `mobile_preferences`, …) and are served by
+  `GET/PUT /api/auth/preferences`; `localStorage` is only an instant-paint
+  cache. Do not add a second editor or a second storage key for the same data.
+- **New effects use the split form** `createEffect(compute, apply)`. The
+  `createTrackedEffect` calls left by the 1.x migration are a documented bridge
+  (ADR 0004); do not add new ones.
+- **JSX types come from `@solidjs/web`**; `render` too. Use lowercase HTML
+  attributes (`tabindex`, `readonly`, `colspan`), `ariaBool`/`boolAttr` for
+  ARIA/boolean attributes, and `class` with string/object/array — never
+  `classList` or `class:`.
+- **Routes are config objects** in `App.tsx` (`createRouter({ routes })`); links
+  are plain `<a href>`, never `<A>`. Redirects call `useNavigate` in
+  `onSettled`, not `<Navigate>`.
+- **Props are lazy memos.** Do not read a prop for the first time inside a
+  tracked effect or `onSettled`; read it in the compute phase or during render.
+- **Writes during render are forbidden.** Publish route bar state from an
+  effect, never directly in the component body.
+- **Primitives are Solid UI** (`solidui-cli@1.0`, Vega preset): `Button`,
+  `Input`, `NativeSelect`, `Checkbox`, `Switch`, `Field`, `Dialog`, `Sheet`,
+  `DropdownMenu`, `Popover`, `Tabs`, `Table`, `Toast`, … live in
+  `src/components/ui`. Extend a generated component in place when the Desk
+  needs an API it lacks (`AppDialog`, `AppSheet`, the virtualized `Table`); do
+  not reintroduce the retired hand-written primitives. ADR 0005 owns the
+  theme and the Solid UI component contract.
+- **One `fetch`**: `ferris-desk-web/src/lib/effects.ts` (plus the shell's
+  session/catalogue bootstrap). A component dispatches a command/effect; it
+  never calls the network directly.
+- **The top bar is the only route-action system.** A view publishes title,
+  badge, primary action and icon actions through `FormBarProvider`/`useTopBar`
+  (public aliases `TopBarProvider`, `TopBarState`, `TopBarRegistry`); collection
+  views go through `useCollectionActions`. Do not add a second action row in
+  the page body. Search, notifications and the account menu stay global even
+  when a route owns the bar.
+- **No extension slots.** The Leptos slot anchors (`shell.*`,
+  `form.toolbar.*`, `form.*`, `list.*`) are deliberately not ported (ADR 0007).
+  The supported extension surfaces are app pages, dashboards/code widgets and
+  the declared `form.view`; an app that needs to touch the DOM does so from its
+  own JavaScript against the stable hooks in ADR 0007. Never reintroduce
+  `UiSlot`/`UiHeaderSlot` or product `data-slot` anchors.
+- **Table columns share one measured template.** The virtualized list sizes a
+  row from its own grid, so the header and every row must receive the same
+  `minmax(<measured>px, 1fr)` tracks; do not go back to `max-content`, which
+  resolves per grid and misaligns a phone. The first column is capped on
+  mobile so the title stays visible.
+- **The form follows Frappe's density.** Tabs are a left-aligned line strip with
+  a full hairline and an active underline; sections keep the declared column
+  count and long one-column sections use two columns from `md` up; `Check`
+  fields are one inline row; Links show the linked document's human label, name
+  the target in the placeholder and offer search/clear; `User.roles` is a
+  multi-select over `Role`, not raw JSON.
+- **Guided tours are metadata.** `Form Tour`/`Form Tour Step` rows are read from
+  `/api/doctype/form-tours/{doctype}` and rendered by `FormTour`; the form menu
+  lists the stored tours. Never hardcode a tour in the UI.
+- **Bulk data uses the server runner.** Import and bulk update post to
+  `/api/data/import/{doctype}` and `/api/data/bulk-update/{doctype}`; the list
+  gates the actions on `allow_import` and on a non-empty selection. The server
+  authorizes every row/document; the UI never loops writes itself.
+- **Types from `bindings/`**, generated by `ts-rs`; the server contract comes
+  from OpenAPI. Do not hand-write a DTO that a generated one covers.
+- **Tokens, not colours**: `src/styles/tokens.css` + the `.ferris-*` catalogue
+  in `src/styles/components.css`; no literal colour, no `dark:`.
+- **No rules in the UI**: validation, permissions and `depends_on` evaluation
+  live in `ferris-desk-core` or the server; the UI paints `ViewState`.
+- **Desk role checks are affordances.** Hiding a route, a button or a column
+  keeps the UI honest, but the server reauthorizes every write and query: a
+  `403`/`404` from `/api` is the only authority, so never treat a hidden
+  control as enforcement.
+- **Unmigrated views are declared**, never filled with fake data or a silent
+  404.
+- **Native surfaces have no bespoke UI.** The portal is raw
+  `html`/`javascript`/`css` (the generic DocType form is the editor), Print has
+  no builder (only the simple format/preview/print dialog), and Email has no
+  inbox/composer/Reply UI (the generic DocType list/form is the surface).
+  `Client Script` is the one loader: `/api/scripts/client/{doctype}` imported
+  as a blob module, never `eval` or `new Function`. A new feature that needs a
+  visual constructor extends through a WASM app's published methods, not
+  through a second native surface.
+
+- **Accessibility is part of "done"**: labels, roles, `aria-*`, keyboard
+  paths, focus trapping, no information by colour alone. Every data view
+  handles loading, empty and error states.
 
 ---
 
@@ -295,21 +404,22 @@ All commands run inside the dev container via `dx '…'`.
 | Typecheck | `cargo check --all-targets` | always |
 | Heavy crates | `cargo check-cli` | if you touched `ferris-cli`, `ferris-server` or `ferris-wasm` |
 | Feature matrix | `cargo check -p ferris-cli --no-default-features --features api` and `--features full` | if you touched `features.rs` or a `[features]` table |
-| Hydrate | `cargo check -p ferris-web --features hydrate --target wasm32-unknown-unknown` | if you touched browser Desk code |
-| SSR binary | `cargo check -p ferris-web --bin ferris-web-ssr --features ssr,wasm-runtime` | if you touched the SSR bridge or a `ferris-wasm` type it matches on |
-| SSR | `cargo check -p ferris-web --features ssr` | if you touched SSR/engine bridge paths |
-| Tests | `cargo test --workspace -j 2 -- --test-threads=1` (add `--lib` for a fast loop) | always |
+| Desk SPA | `cd ferris-desk-web && bun run typecheck && bun run test && bun run build` | if you touched the product UI |
+| Desk i18n | `bun ferris-desk-web/scripts/i18n-audit.mjs` | always when a UI string or a Core catalogue changed |
+| Tests | `cargo test --workspace -j 2` (add `--lib` for a fast loop) | always |
 | Version guard | `cargo test -p ferris-wasm --test wit_version` | always, and on every release |
 | Module contract | `cargo test -p ferris-api --test architecture` (Core) and `cargo test -p ferris-server --lib router::tests::modules` | if you touched the module seam |
 | Vertical HTTP | `cargo test -p ferris-print --features http` and `-p ferris-report --features http` | if you touched a vertical adapter |
-| Style | `cd ferris-web && node_modules/.bin/tailwindcss -i style/tailwind.css -o style/desk.css --minify` | if classes or `tailwind.css` changed |
+| Script engine | `cargo test -p ferris-script` | if you touched `ferris-script` |
 | Diff review | `git diff` | always |
 
 Notes:
 
-- The SSR *binary* is not part of `--all-targets`; it needs `ssr,wasm-runtime`.
-- The test suite runs with `-j 2 -- --test-threads=1` because full parallelism
-  exceeds the available memory. A memory limit, not a flaky workaround.
+- Tests are independent: the binaries run their tests in parallel. `-j 2`
+  bounds the **build** (compiling the workspace in full parallelism is what
+  exceeds memory); it is not a test-order workaround. Anything that touches a
+  process-wide registry or the permission engine takes the shared
+  `test_scope::lock()` of its crate instead of a private mutex.
 - `ferris-api` lives in Core: run its architecture test in the Core checkout
   whenever the module seam changes, before the Framework PR.
 - If a gate cannot be run, say so and report it as **unverified**.
@@ -330,11 +440,13 @@ Notes:
 
 - Protected branches: direct pushes to `master` and `develop` are disabled; a
   PR and the `CI` workflow are required. The required checks are `Format`,
-  `Check`, `Wasm (hydrate + ssr)`, `Test` and `Tailwind`.
+  `Check`, `Desk SPA` and `Test`.
 - Commit subjects: `feat(scope): …`, `fix(scope): …`, `refactor(…): …`,
   `docs(…): …`, `wip: …`. The body states what changed and why.
 - `Cargo.lock` is **tracked** and updated by `cargo`, never by hand.
-- Never commit `target/`, `ferris-web/pkg/`, `node_modules/`, `plugins/`,
+- `bun.lock` (in `ferris-desk-web`) is **tracked** and updated by
+  `bun install`, never by hand; `package-lock.json` is gone.
+- Never commit `target/`, `node_modules/`, `plugins/`,
   `ferris-files/tus_uploads/` or `test.db`.
 - `vendor/serde`, `vendor/serde_core` are `[patch.crates-io]` overrides: keep
   them.
@@ -400,17 +512,20 @@ result, and anything left unverified or knowingly skipped.
 ## 9. One-page checklist
 
 - [ ] Everything ran inside the dev container (or was read-only on the host).
-- [ ] Sanity check printed `1.98.1`; the sibling `../FerrisCore` is present.
+- [ ] Sanity check printed `1.100.0`; the sibling `../FerrisCore` is present.
 - [ ] `cargo fmt --all -- --check` clean.
 - [ ] `cargo clippy --all-targets` adds no new warnings; `cargo check-cli` if the
       heavy crates were touched.
-- [ ] `cargo check --all-targets` passes; hydrate/SSR combos checked if relevant.
-- [ ] Tests pass with `-j 2 -- --test-threads=1`, plus a regression test for any
+- [ ] `cargo check --all-targets` passes; `cargo check-cli` if the heavy
+      crates were touched.
+- [ ] Tests pass with `-j 2`, plus a regression test for any
       bug fixed.
 - [ ] WIT fixture rebuilt and both `ferris.wit` copies identical if the contract
       changed; `wit_version` green when the version moved.
-- [ ] Front end: reused global components; `Button`/`variants!`; only semantic
-      tokens; `desk.css` rebuilt; no hardcoded doctypes; data via `DocStore`.
+- [ ] Front end: reused Solid UI primitives; only semantic tokens; no
+      hardcoded doctypes; data through `lib/effects.ts`.
+- [ ] Desk i18n: `bun ferris-desk-web/scripts/i18n-audit.mjs` clean (en/es key
+      parity and every literal key present).
 - [ ] No new `unwrap`/`expect`/panic on request paths; errors go through the
       `ferris-core` taxonomy.
 - [ ] No `unsafe`, no new dependency without justification.

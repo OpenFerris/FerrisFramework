@@ -170,6 +170,18 @@ pub trait InboundStore: Send + Sync {
     }
 }
 
+/// The Desk route for a stored `Inbound Email`.
+///
+/// The document lives in the `Email` module, so its canonical Desk path is
+/// `/desk/email/Inbound Email/{name}`. The notification used to point at
+/// `/app/Inbound Email/{name}`, a route the Solid Desk never resolves: clicking
+/// it fell through to the app catch-all. `Inbound Email` names are generated
+/// (a UUID), so no segment needs escaping.
+#[must_use]
+pub fn inbox_route(name: &str) -> String {
+    format!("/desk/email/Inbound Email/{name}")
+}
+
 /// What processing one message produced.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProcessedInbound {
@@ -224,7 +236,7 @@ impl<S: InboundStore> InboundProcessor<S> {
         let mut notified = false;
         if let Some(recipient) = email.notify_user.as_deref().filter(|u| !u.is_empty()) {
             let description = format!("{} — {}", email.from, email.title());
-            let route = format!("/app/Inbound Email/{name}");
+            let route = inbox_route(&name);
             match self
                 .store
                 .notify(recipient, &email.title(), &description, &route)

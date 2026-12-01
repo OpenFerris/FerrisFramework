@@ -15,6 +15,7 @@ use axum::{
 /// `provide_desk_context` to stamp every inline `<script>` with the same value
 /// the header advertises.
 #[derive(Clone, Debug)]
+#[cfg_attr(not(feature = "web"), allow(dead_code))]
 pub(super) struct CspNonce(pub(super) Arc<str>);
 
 /// What the process knows about its own transport, fixed at boot.
@@ -38,10 +39,10 @@ impl SecurityPolicy {
 
 /// Content-Security-Policy built per response.
 ///
-/// Strict default-deny. `script-src` keeps `'self'` for the hydration bundle
-/// and adds a per-response `'nonce-…'` for the inline scripts the `Desk` emits
-/// (Leptos' streaming bootstrap, the `leptos_meta` globals and the component
-/// tooling); `'wasm-unsafe-eval'` lets the same-origin wasm bundle instantiate.
+/// Strict default-deny. `script-src` keeps `'self'` for the SPA bundle and
+/// adds a per-response `'nonce-…'` for the inline scripts the server emits
+/// (the public-site bootstrap and the document globals);
+/// `'wasm-unsafe-eval'` lets the same-origin wasm bundle instantiate.
 /// Styles stay `'unsafe-inline'` (the SSR output styles inline),
 /// storage/report embeds use `data:`/`blob:`, and `img-src` additionally names
 /// the one remote host the `Geolocation` widget loads map tiles from — a
@@ -100,11 +101,10 @@ fn must_not_be_cached(path: &str) -> bool {
 /// terminates TLS (`SecurityPolicy::tls`).
 ///
 /// The CSP carries a fresh nonce minted here and smuggled to the render on the
-/// request: the render cannot write response headers, and this layer cannot see
-/// the nonce `leptos_axum` generates internally, so the framework mints its own
-/// and `provide_desk_context` overrides Leptos' with it. Without that, the
-/// strict `script-src` would block Leptos' own inline bootstrap and nothing in
-/// the Desk would ever hydrate.
+/// request: the render cannot write response headers, so the framework mints
+/// the nonce and `provide_desk_context` stamps the inline scripts with it.
+/// Without that, the strict `script-src` would block the server-rendered
+/// public-site scripts.
 async fn apply_security_headers(
     mut request: Request,
     next: Next,

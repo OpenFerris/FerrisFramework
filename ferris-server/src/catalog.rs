@@ -34,9 +34,6 @@ pub fn register_doctype_catalog(modules: &ferris_api::ModuleRegistry) {
     ferris_document::doctypes::register_doctypes();
     // The identity and access-control surface (Users).
     ferris_auth::doctypes::register_doctypes();
-    // The CMS/public-site surface (pages, web forms, website/portal settings).
-    #[cfg(feature = "web")]
-    ferris_web::doctypes::register_doctypes();
     // The unified server's System DocTypes.
     crate::doctypes::register_doctypes();
     // Optional verticals own their declarations: the registry is the only list
@@ -81,8 +78,6 @@ pub fn register_workspace_catalog(modules: &ferris_api::ModuleRegistry) {
         "ferris-auth",
         ferris_auth::workspaces::register_workspaces(),
     ));
-    #[cfg(feature = "web")]
-    registered.push(("ferris-web", ferris_web::workspaces::register_workspaces()));
     registered.push(("ferris-api", ferris_api::workspaces::register_workspaces()));
     registered.push(("ferris-server", crate::workspaces::register_workspaces()));
 
@@ -132,7 +127,7 @@ mod tests {
         let mut names = vec!["build", "data", "geo", "system", "users"];
         #[cfg(feature = "email")]
         names.push("email");
-        #[cfg(feature = "web")]
+        #[cfg(feature = "cms")]
         names.push("website");
         #[cfg(feature = "print")]
         names.push("printing");
