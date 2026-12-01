@@ -1,0 +1,26 @@
+# Probe guest for the WASIp3 selective linker test (`tests/p3_wasi.rs`).
+#
+# It is a real `wasm32-wasip3` component: `std::fs` makes it import
+# `wasi:filesystem/{types,preopens}@0.3.0`, `SystemTime` imports
+# `wasi:clocks/*@0.3.0` and `uuid` v4 imports `wasi:random/random@0.3.0`; it
+# never touches `std::net`, so no `wasi:sockets` appears. The target is set in
+# `.cargo/config.toml`, so the fixture is built with
+#   cargo build --target wasm32-wasip3 --manifest-path ferris-wasm/tests/fixtures/probe-p3/Cargo.toml
+# (the explicit `--target` also keeps a stray host build from reaching `tests/`).
+[package]
+name = "probe-p3"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wit-bindgen = "0.62"
+# v4 pulls `getrandom`; 1.29 uses getrandom 0.4, whose wasi backend implements
+# the preview-3 `wasi:random/random@0.3.0` import (0.3 only knew preview 2).
+uuid = { version = "1.29", features = ["v4"] }
+
+# Standalone: fixtures are not workspace members.
+[workspace]
