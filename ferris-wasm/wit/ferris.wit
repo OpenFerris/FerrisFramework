@@ -12,6 +12,15 @@
 // actually contains; a call into an absent surface fails with the typed
 // `unsupported` error instead of a fabricated success.
 //
+// Every imported function is `async func`, and so is every world export: the
+// host drives each call as a concurrent guest task, so an import may suspend on
+// a WASI p3 filesystem, stream or socket operation instead of parking a host
+// worker. The bodies of the app's own HTTP request and response are
+// `stream<u8>` (`types.request.body` / `types.response.body`), so a route
+// streams its upload and its reply without buffering the whole payload in one
+// guest allocation. Outbound HTTP (`http.request.body` / `http.response.body`)
+// is not streamed and stays `list<u8>` inside the host policy caps.
+//
 // Capabilities are either primordial or specific. The primordial set is always
 // granted and never configured: the app's own world (its files, blobs and
 // `secrets/.env`), its routes including HTTPS, outbound HTTP under policy, the
@@ -89,15 +98,26 @@ interface types {
 
     /// An inbound HTTP request. `path` is what follows the app prefix (`/` for the prefix
     /// itself), handed over verbatim once a route prefix matched; parsing the rest is the
-    /// plugin's job. `query` arrives without `?`, `body` is raw bytes capped by the route's
-    /// `body-limit`.
+    /// plugin's job. `query` arrives without `?`. `body` is the request byte stream: the host
+    /// enforces the route's `body-limit` as the guest reads it, so a large upload is never
+    /// buffered whole inside the guest.
     record request {
         method: string,
         path: string,
         query: string,
         headers: headers,
-        body: list<u8>,
+        body: stream<u8>,
         client-identity: option<client-identity>,
+    }
+
+    /// The app's HTTP response. `status` is the status code, `headers` the ordered pairs the
+    /// host forwards (hop-by-hop and framework-owned headers are filtered) and `body` the byte
+    /// stream the host relays to the client. This is the **app** response; the outbound
+    /// `http.response` keeps a `list<u8>` body under the host's policy caps.
+    record response {
+        status: u16,
+        headers: headers,
+        body: stream<u8>,
     }
 
     /// What an app may reach. Capabilities are either **primordial** (always granted:
@@ -453,7 +473,7 @@ interface data {
     /// combined with `or-groups`/`search` here; for the Desk's full structural
     /// filter grammar, use `list-json`. Both read through the same engine
     /// with the same user permissions.
-    %list: func(doctype: string, query: query) -> result<list<document>, error>;
+    %list: async func(doctype: string, query: query) -> result<list<document>, error>;
 
     /// Advanced list: `request` is the exact JSON body `POST
     /// /api/resource/{doctype}/list` accepts (`ListRequest`: `limit_start`,
@@ -472,30 +492,30 @@ interface data {
     /// A `request` that is not valid `ListRequest` JSON is `validation-failed`.
     /// Requires `docstore-read`; the engine still authorizes every row as the
     /// invoking user.
-    list-json: func(doctype: string, request: string) -> result<string, error>;
+    list-json: async func(doctype: string, request: string) -> result<string, error>;
 
     /// Fetch documents by name in one call. The result is **positional**: entry *i* is the
     /// document named `names[i]`, or `none` when that row does not exist. A missing row is not
     /// an error; a caller needing strictness turns its `none` into `not-found` itself. This
     /// one call covers the single fetch and the batch.
-    get: func(doctype: string, names: list<string>) -> result<list<option<document>>, error>;
+    get: async func(doctype: string, names: list<string>) -> result<list<option<document>>, error>;
 
     /// Write one document; `none` for `delete`.
-    write: func(write: write-op) -> result<option<document>, error>;
+    write: async func(write: write-op) -> result<option<document>, error>;
 
     /// Apply a batch of writes as **one transaction**: if any op fails (validation,
     /// authorization, conflict, missing row) the whole batch rolls back. Positional result,
     /// `none` for a `delete`. This is the only batch primitive: a `create` op is just a write
     /// whose `write-op` is `create`.
-    apply: func(ops: list<write-op>) -> result<list<option<document>>, error>;
+    apply: async func(ops: list<write-op>) -> result<list<option<document>>, error>;
 
     /// Count without materialising rows: the host pushes predicates and the count into SQL
     /// whenever they are column-backed. `limit`/`offset`/`fields` are ignored.
-    count: func(doctype: string, query: query) -> result<u64, error>;
+    count: async func(doctype: string, query: query) -> result<u64, error>;
 
     /// Aggregate the set `query` selects (`limit`/`offset`/`fields` ignored). `group-by` lists
     /// the key fields in order; empty yields one grand-total row.
-    aggregate: func(
+    aggregate: async func(
         doctype: string,
         query: query,
         group-by: list<string>,
@@ -504,18 +524,18 @@ interface data {
 
     /// Next value of a series such as `SAL-.-YYYY-MM-####`. Requires `docstore-write`: a series
     /// allocates, it does not read.
-    next-name: func(series: string) -> result<string, error>;
+    next-name: async func(series: string) -> result<string, error>;
 
     /// Rename a document's primary key (`allow-rename` still applies). The engine runs the
     /// `before-rename`/`after-rename` controller points and moves the version/share rows in the
     /// same transaction. Returns the renamed document.
-    rename: func(doctype: string, name: string, new-name: string) -> result<document, error>;
+    rename: async func(doctype: string, name: string, new-name: string) -> result<document, error>;
 
     /// Move a document through its lifecycle. `submit` and `cancel` return the updated document
     /// (`draft → submitted → cancelled`); `amend` clones it into a fresh draft named
     /// `NAME-1`, `NAME-2`, … and returns the copy. Transition legality, workflow, permission
     /// and `allow-on-submit` are enforced exactly as on `POST /api/resource/.../{action}`.
-    set-status: func(doctype: string, name: string, action: docstatus) -> result<document, error>;
+    set-status: async func(doctype: string, name: string, action: docstatus) -> result<document, error>;
 
     /// The complete **effective** DocType metadata as JSON: the registry definition with the
     /// site's custom fields/property setters and `Custom DocPerm` overrides applied, plus the
@@ -523,21 +543,21 @@ interface data {
     /// `virtual`, `mask`, `allow-on-submit`, `permlevel`, naming, views and the form/list
     /// settings). This is the shape `GET /api/doctype/meta/{doctype}` serves; a guest reads it
     /// instead of hardcoding a field list.
-    meta: func(doctype: string) -> result<string, error>;
+    meta: async func(doctype: string) -> result<string, error>;
 
     /// The canonical fieldtype vocabulary (`Data`, `Link`, `Table`, …), sorted. A descriptor
     /// field whose `fieldtype` is outside this list is refused at load.
-    field-types: func() -> result<list<string>, error>;
+    field-types: async func() -> result<list<string>, error>;
 
     /// Every DocType the schema registry knows, sorted.
-    doctypes: func() -> result<list<string>, error>;
+    doctypes: async func() -> result<list<string>, error>;
 
     /// Run the handler below the caller's own entry in the chain of `name`: the base
     /// implementation when the app overrides it, or the next app when two apps override the
     /// same name. JSON in, JSON out, like the body `handle-request` receives. Scoped to the
     /// caller: a method the app does not override is `permission-denied`, and re-entering the
     /// caller's own entry is impossible.
-    call: func(name: string, params: string) -> result<string, error>;
+    call: async func(name: string, params: string) -> result<string, error>;
 }
 
 /// Declarative schema for an app that needs the full DocType shape.
@@ -560,7 +580,7 @@ interface schema {
     /// every `fieldtype` must be in `data.field-types`. A declaration that
     /// fails any check fails `describe()` itself, so a half-declared schema can
     /// never serve traffic.
-    declare-doctype: func(definition: string) -> result<_, error>;
+    declare-doctype: async func(definition: string) -> result<_, error>;
 }
 
 /// One outbound HTTP call. The host owns the socket and enforces the policy; the guest controls
@@ -591,7 +611,7 @@ interface http {
 
     /// Perform an outbound call under the effective policy. The host caps sizes and timeouts
     /// and never forwards host credentials.
-    send: func(request: request) -> result<response, error>;
+    send: async func(request: request) -> result<response, error>;
 }
 
 /// Byte streams the app owns or opens: WebSocket upgrades, TCP and TLS. The host performs the
@@ -645,29 +665,29 @@ interface streams {
 
     /// Open an outbound stream and return its `stream-id`; frames arrive after
     /// `handle-stream-event` reports `opened`.
-    connect: func(spec: connect-spec) -> result<string, error>;
+    connect: async func(spec: connect-spec) -> result<string, error>;
 
     /// Bind a listener the app owns and return its id. Requires `streams-listen`; `tls`
     /// additionally requires `tls-server`. Accepted connections arrive as new `stream-id`s.
-    listen: func(spec: stream-listen) -> result<string, error>;
+    listen: async func(spec: stream-listen) -> result<string, error>;
 
     /// Send one chunk on a stream the app owns.
-    send: func(stream-id: string, bytes: list<u8>) -> result<_, error>;
+    send: async func(stream-id: string, bytes: list<u8>) -> result<_, error>;
 
     /// Close a stream, or stop accepting on a listener id; the host emits `closed` for every
     /// connection it tears down as a result.
-    close: func(stream-id: string) -> result<_, error>;
+    close: async func(stream-id: string) -> result<_, error>;
 
     /// Raises once the host closed the stream.
-    describe: func(stream-id: string) -> result<stream-info, error>;
+    describe: async func(stream-id: string) -> result<stream-info, error>;
 
     /// The carry-over buffer: the byte tail the guest chose not to consume on the previous
     /// chunk, so a frame straddling two chunks can be reassembled. Empty until the guest writes
     /// one; released on close.
-    read-state: func(stream-id: string) -> result<list<u8>, error>;
+    read-state: async func(stream-id: string) -> result<list<u8>, error>;
 
     /// Replace the carry-over buffer; an empty list clears it.
-    write-state: func(stream-id: string, pending: list<u8>) -> result<_, error>;
+    write-state: async func(stream-id: string, pending: list<u8>) -> result<_, error>;
 }
 
 /// Datagram sockets the host holds: connected UDP sockets, UDP listeners and raw/ICMP sockets.
@@ -722,37 +742,37 @@ interface datagrams {
 
     /// Open a connected UDP socket and return its `stream-id`; inbound datagrams from the
     /// connected peer arrive through `handle-datagram`. Requires `udp`.
-    udp-connect: func(spec: udp-spec) -> result<string, error>;
+    udp-connect: async func(spec: udp-spec) -> result<string, error>;
 
     /// Bind a UDP listener the app owns and return its id; every datagram reaches
     /// `handle-datagram`. Requires `udp`. The port is inferred when `none`/`0` and reported by
     /// `streams.describe`.
-    udp-listen: func(spec: udp-listener) -> result<string, error>;
+    udp-listen: async func(spec: udp-listener) -> result<string, error>;
 
     /// Send one datagram on a socket or listener opened here. `peer` overrides the
     /// destination (`"address:port"`) for a connected socket and is required for a listener.
     /// The host caps the datagram size; a larger one is `validation-failed`, never truncated.
-    udp-send: func(stream-id: string, datagram: list<u8>, peer: option<string>) -> result<_, error>;
+    udp-send: async func(stream-id: string, datagram: list<u8>, peer: option<string>) -> result<_, error>;
 
     /// Close a UDP socket, or stop accepting on a UDP listener. Idempotent: an unknown or
     /// already closed id is a no-op, because `handle-stream-event`'s `closed` is the
     /// authoritative signal and the bind failure was reported by the open call already.
-    udp-close: func(stream-id: string);
+    udp-close: async func(stream-id: string);
 
     /// Open a raw or ICMP socket and return its `stream-id`; inbound packets arrive through
     /// `handle-datagram` and replies are the bytes the export returns. Requires
     /// `raw-sockets`; a `transport` other than `raw`/`icmp` is `validation-failed`.
-    raw-open: func(spec: raw-spec) -> result<string, error>;
+    raw-open: async func(spec: raw-spec) -> result<string, error>;
 
     /// Send one packet the guest built. `destination` overrides the peer address the packet
     /// goes to (a bare IP, or `"address:port"` when the encapsulated protocol has a port and
     /// the packet's header carries it — the host does not rewrite the packet, so the guest owns
     /// its headers). A packet the host refuses (size, protocol or policy) is
     /// `permission-denied` or `validation-failed`, never silently dropped.
-    raw-send: func(stream-id: string, packet: list<u8>, destination: option<string>) -> result<_, error>;
+    raw-send: async func(stream-id: string, packet: list<u8>, destination: option<string>) -> result<_, error>;
 
     /// Close a raw socket. Idempotent, like `udp-close`.
-    raw-close: func(stream-id: string);
+    raw-close: async func(stream-id: string);
 }
 
 /// One authoritative DNS zone the host binds and answers from the records the guest supplies.
@@ -821,16 +841,16 @@ interface dns {
     /// records, including `update` replacements. Returns the listener id. Requires
     /// `dns-server`; a zone the host cannot encode (a record type it does not support, two
     /// SOA declarations) is `validation-failed`, never a partially served zone.
-    serve: func(zone: zone) -> result<string, error>;
+    serve: async func(zone: zone) -> result<string, error>;
 
     /// Replace the records of a live DNS listener atomically: a query in flight is answered
     /// from the old zone or the new one, never a half-applied mix. The listener keeps its
     /// address and port. Requires `dns-server`.
-    update: func(listener-id: string, zone: zone) -> result<_, error>;
+    update: async func(listener-id: string, zone: zone) -> result<_, error>;
 
     /// Stop answering for a DNS listener and release the UDP and TCP sockets. Idempotent: an
     /// unknown id is a no-op.
-    stop: func(listener-id: string);
+    stop: async func(listener-id: string);
 }
 
 /// Who is calling and what the running host compiled. Config, cache, jobs, PKI and process have
@@ -872,17 +892,17 @@ interface platform {
 
     /// The signed-in user, or the anonymous guest when no session is bound. Reading the
     /// caller's own identity needs no capability.
-    current-user: func() -> result<user, error>;
+    current-user: async func() -> result<user, error>;
 
     /// Ask many permission questions in one call; one boolean per check, in order. Without a
     /// `name` a check is DocType-wide, with one it is row-level, so `if_owner` grants are
     /// honoured instead of the app working blind over rows the user cannot see. A single
     /// question is a list of one.
-    can: func(checks: list<permission-check>) -> result<list<bool>, error>;
+    can: async func(checks: list<permission-check>) -> result<list<bool>, error>;
 
     /// The effective grant: the primordial set plus the specific capabilities the app
     /// declared. An app branches on this instead of probing for failures.
-    grants: func() -> result<grant-set, error>;
+    grants: async func() -> result<grant-set, error>;
 
     /// The host features compiled into the running binary, sorted by name: `api`, `web`,
     /// `realtime`, `jobs`, `scheduler`, `email`, `files`, `print`, `report`, `integrations`,
@@ -897,7 +917,7 @@ interface platform {
     /// `grants` says which of them this app may reach. An app needs both to decide whether to
     /// show a surface. `threads` is the only entry with no import: the guest starts its own
     /// threads and the host only reports whether the engine allows it.
-    features: func() -> result<list<string>, error>;
+    features: async func() -> result<list<string>, error>;
 
     /// The execution context of the current call: site, caller locale,
     /// timezone and request id. Reading it needs no capability and reveals no
@@ -907,7 +927,7 @@ interface platform {
     ///
     /// `request-id` is `none` outside an HTTP request (a job, a stream event, a
     /// DocType event): the host never invents one.
-    context: func() -> result<execution-context, error>;
+    context: async func() -> result<execution-context, error>;
 
     /// Write one log line through the host's `tracing` subscriber, tagged with
     /// the calling app. `level` is exactly `debug`, `info`, `warn` or `error`
@@ -918,7 +938,7 @@ interface platform {
     /// The guest decides the text: never put a secret, a token, a password or a
     /// credential in it. The host records the app name itself, so the message
     /// need not repeat it.
-    log: func(level: string, message: string) -> result<_, error>;
+    log: async func(level: string, message: string) -> result<_, error>;
 }
 
 /// The app's own non-secret configuration keys. The host owns storage and resolves declared
@@ -928,16 +948,16 @@ interface config {
 
     /// Read one key. A key the app declared with `value-type = "secret"` is operator-owned and
     /// answers `permission-denied`.
-    get: func(key: string) -> result<option<string>, error>;
+    get: async func(key: string) -> result<option<string>, error>;
 
     /// Write one non-secret key.
-    set: func(key: string, value: string) -> result<_, error>;
+    set: async func(key: string, value: string) -> result<_, error>;
 
     /// Every non-secret key the app holds, sorted. (`%list` because `list` is a WIT keyword.)
-    %list: func() -> result<list<string>, error>;
+    %list: async func() -> result<list<string>, error>;
 
     /// Remove one non-secret key.
-    delete: func(key: string) -> result<_, error>;
+    delete: async func(key: string) -> result<_, error>;
 }
 
 /// The calling app's process-local, ephemeral cache. The namespace is the app and the host
@@ -947,18 +967,18 @@ interface cache {
 
     /// Read a value. Values are text — JSON is the common case — and the host does not
     /// interpret them. No capability is required: the cache is primordial.
-    get: func(key: string) -> result<option<string>, error>;
+    get: async func(key: string) -> result<option<string>, error>;
 
     /// Store `value` under `key`. `ttl-seconds` bounds the entry's lifetime; `none` and `0`
     /// mean "until evicted". A key is at most 256 bytes, a value at most 64 KiB and
     /// `ttl-seconds` at most 86 400; violating any is `validation-failed`.
-    set: func(key: string, value: string, ttl-seconds: option<u32>) -> result<_, error>;
+    set: async func(key: string, value: string, ttl-seconds: option<u32>) -> result<_, error>;
 
     /// Remove `key`. Returns `true` when the entry existed and had not expired.
-    delete: func(key: string) -> result<bool, error>;
+    delete: async func(key: string) -> result<bool, error>;
 
     /// Drop every entry of the calling app's cache. No other app's entries are touched.
-    clear: func() -> result<_, error>;
+    clear: async func() -> result<_, error>;
 }
 
 /// The app's cron schedules and one-shot jobs. The worker re-enters the app through
@@ -988,30 +1008,30 @@ interface jobs {
     /// and an optional `payload`, e.g.
     /// `{"cron":"0 3 * * *","job_name":"app.monthly","queue":"default"}`. Returns the
     /// schedule id.
-    schedule: func(payload: string) -> result<string, error>;
+    schedule: async func(payload: string) -> result<string, error>;
 
     /// Enqueue a one-shot job; the worker re-enters the app through `handle-job` with this
     /// `job-type` and payload. The id is discarded; use `enqueue-id` when the app needs to
     /// observe the job afterwards.
-    enqueue: func(job-type: string, payload: string) -> result<_, error>;
+    enqueue: async func(job-type: string, payload: string) -> result<_, error>;
 
     /// Enqueue a one-shot job and return the queue-assigned id, which `status` accepts.
     /// The type must be the app's own `<app>.<job>` (or a bare name on a single-app
     /// install, like `enqueue`). Without a job backend the call fails with `unsupported`:
     /// an id that names no queued job would be a fabricated success.
-    enqueue-id: func(job-type: string, payload: string) -> result<string, error>;
+    enqueue-id: async func(job-type: string, payload: string) -> result<string, error>;
 
     /// The state of one job this app enqueued. A job of another app is `permission-denied`
     /// and an unknown id is `not-found`, so the call never reveals another app's queue.
     /// A bare (unprefixed) job type belongs to no app and is not queryable.
-    status: func(job-id: string) -> result<job-state, error>;
+    status: async func(job-id: string) -> result<job-state, error>;
 
     /// Remove one of this app's schedules. Succeeds when it is already gone; rejects an id that
     /// belongs to another app.
-    cancel: func(schedule-id: string) -> result<_, error>;
+    cancel: async func(schedule-id: string) -> result<_, error>;
 
     /// This app's schedules. (`%list` because `list` is a WIT keyword.)
-    %list: func() -> result<list<schedule-info>, error>;
+    %list: async func() -> result<list<schedule-info>, error>;
 }
 
 /// The host CA: sign, read and revoke the certificates the app itself requested.
@@ -1028,18 +1048,18 @@ interface pki {
     /// `csr-der-b64` is the base64 DER CSR; `ttl-seconds` bounds the validity. Certificates are
     /// scoped to the calling app: the host records the issuer, and a `revoke` from another
     /// app is `permission-denied`. The CA private key never crosses into the guest.
-    sign: func(csr-der-b64: string, ttl-seconds: u32, usage: cert-usage) -> result<string, error>;
+    sign: async func(csr-der-b64: string, ttl-seconds: u32, usage: cert-usage) -> result<string, error>;
 
     /// The CA certificate in PEM, so a client can be provisioned to trust what the host issues.
-    ca: func() -> result<string, error>;
+    ca: async func() -> result<string, error>;
 
     /// Revoke by lowercase hex SHA-256 fingerprint, the value `client-identity.fingerprint`
     /// reports. Refused for a certificate this app did not issue.
-    revoke: func(fingerprint: string) -> result<_, error>;
+    revoke: async func(fingerprint: string) -> result<_, error>;
 
     /// Whether a fingerprint is revoked. The answer is scoped to the certificates this app
     /// issued.
-    is-revoked: func(fingerprint: string) -> result<bool, error>;
+    is-revoked: async func(fingerprint: string) -> result<bool, error>;
 }
 
 /// Programs the host runs on the app's behalf. The host owns the fork, pipes, deadline and
@@ -1080,21 +1100,21 @@ interface process {
     /// killed (children included) and returned with `timed-out`, so a guest never leaks a
     /// process. Requires `process`; the program is looked up inside the app's world and the
     /// declared `cwd`, never on the host's `PATH` outside it.
-    run: func(spec: process-spec) -> result<process-output, error>;
+    run: async func(spec: process-spec) -> result<process-output, error>;
 
     /// Start `spec` without waiting and return its id. The process is a child of the host, not
     /// of the guest: it keeps running across guest calls until `wait` reaps it or `kill`
     /// stops it, and it dies with the instance. Requires `process`.
-    spawn: func(spec: process-spec) -> result<string, error>;
+    spawn: async func(spec: process-spec) -> result<string, error>;
 
     /// Wait for a spawned process and return its captured output. Waiting twice is
     /// `not-found` — the output is handed over once, like a consumed channel — and waiting on
     /// a live process blocks until it exits or its `timeout-ms` fires.
-    wait: func(process-id: string) -> result<process-output, error>;
+    wait: async func(process-id: string) -> result<process-output, error>;
 
     /// Stop a spawned process and every child the host can attribute to it. Idempotent for a
     /// process that already exited; an unknown id is `not-found`. Requires `process`.
-    kill: func(process-id: string) -> result<_, error>;
+    kill: async func(process-id: string) -> result<_, error>;
 }
 
 /// Publish to the app's declared pubsub channels and notify users through the host's delivery
@@ -1105,13 +1125,13 @@ interface events {
     /// Publish `payload` (JSON) tagged with `event-type` to `channel`; consumers subscribe to
     /// the room `channel:<channel>`. The host refuses a channel the app did not declare as a
     /// `subscription` declaration, so the declaration is enforcement, not documentation.
-    publish: func(channel: string, event-type: string, payload: string) -> result<_, error>;
+    publish: async func(channel: string, event-type: string, payload: string) -> result<_, error>;
 
     /// Send `title`/`message` to `to` over `channel` (`"email"`, `"push"`, `"in-app"`,
     /// `"webhook"`, `"sms"` or `"all"`). Delivery infrastructure is the host's; the app never
     /// manages a server. `"sms"` requires a host SMS provider and fails closed when none is
     /// configured.
-    notify: func(to: string, channel: string, title: string, message: string) -> result<_, error>;
+    notify: async func(to: string, channel: string, title: string, message: string) -> result<_, error>;
 }
 
 /// The data half of a declaration: one DocType and its fields.
@@ -1529,12 +1549,14 @@ interface descriptor {
 ///
 /// Since 0.4.0 every export is `async func`: the host drives each call as a concurrent guest
 /// task, so an implementation may suspend (on a WASI p3 filesystem/stream/socket operation, for
-/// example) and the host worker is never parked. The imports stay synchronous; a guest calls
-/// them exactly as before. The lift kind is part of the contract — a sync-lifted export that
-/// blocks a p3 I/O task traps — so a guest implements these nine as `async fn`.
+/// example) and the host worker is never parked. Every imported function is `async func` too,
+/// so a host-side service may await its own I/O while the guest is suspended; the guest awaits
+/// them instead of blocking. The lift kind is part of the contract — a sync-lifted export that
+/// blocks a p3 I/O task traps — so a guest implements these nine as `async fn`. The app's
+/// request and response bodies are `stream<u8>` (`types.request` / `types.response`); outbound
+/// `http` bodies stay `list<u8>` under the host's policy caps.
 world ferris-app {
-    use types.{error, request, stream-event};
-    use http.{response};
+    use types.{error, request, response, stream-event};
     use descriptor.{descriptor};
 
     import types;
@@ -1566,9 +1588,10 @@ world ferris-app {
 
     /// Dispatch one inbound HTTP request. `route-id` names the matched route (or
     /// `method:<name>` for a declared API method), so one export serves every endpoint without
-    /// the guest re-deriving which route the host picked. The response goes back verbatim after
-    /// filtering hop-by-hop headers, the framework-owned `Content-Length`/`Set-Cookie` and a
-    /// conflicting session cookie.
+    /// the guest re-deriving which route the host picked. The response status and headers go
+    /// back after filtering hop-by-hop headers, the framework-owned `Content-Length`/`Set-Cookie`
+    /// and a conflicting session cookie; the body is relayed from the returned `stream<u8>`, so
+    /// a large reply is streamed instead of materialised in one guest buffer.
     ///
     /// The host also reserves **`virtual-call`** for the data source of a `DocType` the app
     /// declares with `"is_virtual": true` through `schema.declare-doctype` (the descriptor
