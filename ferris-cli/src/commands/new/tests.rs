@@ -29,7 +29,7 @@ fn cargo_toml_is_a_standalone_component() {
 fn lib_rs_matches_the_world_export_signatures() {
     let src = render_lib_rs("my-app");
     assert!(src.contains("wit_bindgen::generate!"));
-    assert!(src.contains("fn describe() -> Result<descriptor::Descriptor, Error>"));
+    assert!(src.contains("async fn describe() -> Result<descriptor::Descriptor, Error>"));
     assert!(src.contains("descriptor_data::Field::Name(\"subject\".to_string())"));
     assert!(src.contains("indexes: Vec::new()"));
     // A declared doctype states how its documents open; a scaffold that
@@ -41,33 +41,29 @@ fn lib_rs_matches_the_world_export_signatures() {
     // The request crosses as a typed record (method/path/query/headers/body
     // bytes) and the reply as a typed response, not two `String`s. The
     // export also takes the id of the route the host matched.
-    assert!(
-        src.contains(
-            "fn handle_request(route_id: String, req: Request) -> Result<Response, Error>"
-        )
-    );
+    assert!(src.contains(
+        "async fn handle_request(route_id: String, req: Request) -> Result<Response, Error>"
+    ));
     assert!(src.contains(") -> Result<(), Error>"));
-    assert!(
-        src.contains(
-            "fn handle_stream(stream_id: String, chunk: Vec<u8>) -> Result<Vec<u8>, Error>"
-        )
-    );
+    assert!(src.contains(
+        "async fn handle_stream(stream_id: String, chunk: Vec<u8>) -> Result<Vec<u8>, Error>"
+    ));
     // Stream lifecycle is its own export — open/close/error no longer ride
     // on an empty chunk.
     assert!(
         src.contains(
-            "fn handle_stream_event(stream_id: String, event: StreamEvent) -> Result<(), Error>"
+            "async fn handle_stream_event(stream_id: String, event: StreamEvent) -> Result<(), Error>"
         ),
         "the scaffold must export the stream lifecycle callback"
     );
     // The job callback (the cron re-entry): `job-type` + JSON `payload` in,
     // a result `String` out.
-    assert!(
-        src.contains("fn handle_job(job_type: String, payload: String) -> Result<String, Error>")
-    );
+    assert!(src.contains(
+        "async fn handle_job(job_type: String, payload: String) -> Result<String, Error>"
+    ));
     // Datagrams have their own export, sibling of `handle-stream`.
     assert!(
-        src.contains("fn handle_datagram("),
+        src.contains("async fn handle_datagram("),
         "the scaffold must export the datagram callback"
     );
     // The WIT error is the typed `types::Error`, never `String`.
@@ -84,6 +80,26 @@ fn lib_rs_matches_the_world_export_signatures() {
     // (cron/job_name/payload) — not the dead `function`/`args` keys.
     assert!(src.contains("task_nightly"));
     assert!(!src.contains("app.on_submit"));
+    // Contract 0.5.0 lifts every export asynchronously, so all nine must be
+    // `async fn`. `generate!` carries no `async: true`: that flag would also
+    // force the *imports* async and destroy the synchronous import lift.
+    for export in [
+        "describe",
+        "handle_request",
+        "doctype_event",
+        "handle_stream",
+        "handle_stream_event",
+        "handle_datagram",
+        "handle_job",
+        "ui_asset",
+        "ui_widget",
+    ] {
+        assert!(
+            src.contains(&format!("async fn {export}(")),
+            "`{export}` must be an `async fn`"
+        );
+    }
+    assert!(!src.contains("async: true"));
 }
 
 /// The app declares what it needs and what it serves. A scaffold that omits
@@ -235,7 +251,7 @@ fn rejects_unsafe_project_names() {
 #[test]
 fn the_readme_describes_the_current_contract_once() {
     let readme = render_readme("my-app");
-    assert!(readme.contains("ferris:framework@0.4.0"), "{readme}");
+    assert!(readme.contains("ferris:framework@0.5.0"), "{readme}");
     assert!(!readme.contains("six interfaces"), "{readme}");
     for interface in [
         "types",

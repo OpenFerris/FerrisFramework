@@ -187,6 +187,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Cambiado
 
+- **WIT 0.5.0 — exports de app asíncronos**: el contrato sube a
+  `ferris:framework@0.5.0` y las nueve funciones del mundo `ferris-app`
+  (`describe`, `handle-request`, `doctype-event`, `handle-stream`,
+  `handle-stream-event`, `handle-datagram`, `handle-job`, `ui-asset` y
+  `ui-widget`) pasan a `async func`. El host conduce cada llamada como tarea
+  concurrente del invitado (`Store::run_concurrent`), que es lo que permite
+  suspenderse en E/S de WASI p3 sin bloquear el worker; las interfaces
+  importadas siguen siendo síncronas y el invitado las llama igual que antes.
+  Un invitado implementa las nueve como `async fn`; `wit_bindgen::generate!` no
+  lleva `async: true` y el tipo de lift lo decide el WIT. Es un cambio de
+  contrato: pre-1.0, dos `0.x` distintos no enlazan. Los invitados y el
+  scaffold siguen compilando para `wasm32-wasip2` en este cambio; el target
+  `wasm32-wasip3` llega en una fase posterior. El workspace sube a 0.5.0;
+  FerrisCore permanece en 0.4.0 hasta su propia release y el merge exige
+  publicarla antes (una sola versión compartida).
 - **Documentación en FerrisDocs**: la matriz de paridad, las ADR y el backlog de
   refactor salen del repositorio y viven en el sitio público, con una página de
   decisiones que resume las catorce ADR. El README, `VERSIONING.md` y el README

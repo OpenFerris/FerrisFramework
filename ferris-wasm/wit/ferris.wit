@@ -1,4 +1,4 @@
-// ferris:framework@0.4.0 — the app contract.
+// ferris:framework@0.5.0 — the app contract.
 //
 // An app imports the focused interfaces it needs — `types`, `data`, `schema`,
 // `http`, `streams`, `datagrams`, `dns`, `platform`, `config`, `cache`, `jobs`,
@@ -48,7 +48,7 @@
 // `/desk/<app>/*` and routes freely inside them; a declared root path still
 // goes through the host's validated, fail-closed route table.
 
-package ferris:framework@0.4.0;
+package ferris:framework@0.5.0;
 
 /// Wire types and the policy vocabulary every other interface shares.
 interface types {
@@ -1526,6 +1526,12 @@ interface descriptor {
 /// processes or files directly. A surface the running host did not compile answers the typed
 /// `unsupported` failure; `platform.features` is how the guest learns that before it calls
 /// anything.
+///
+/// Since 0.5.0 every export is `async func`: the host drives each call as a concurrent guest
+/// task, so an implementation may suspend (on a WASI p3 filesystem/stream/socket operation, for
+/// example) and the host worker is never parked. The imports stay synchronous; a guest calls
+/// them exactly as before. The lift kind is part of the contract — a sync-lifted export that
+/// blocks a p3 I/O task traps — so a guest implements these nine as `async fn`.
 world ferris-app {
     use types.{error, request, stream-event};
     use http.{response};
@@ -1556,7 +1562,7 @@ world ferris-app {
     /// host to re-describe itself per request. A reload is a new instance and
     /// describes itself again; an app that needs a changed declaration must be
     /// reloaded.
-    export describe: func() -> result<descriptor, error>;
+    export describe: async func() -> result<descriptor, error>;
 
     /// Dispatch one inbound HTTP request. `route-id` names the matched route (or
     /// `method:<name>` for a declared API method), so one export serves every endpoint without
@@ -1607,8 +1613,8 @@ world ferris-app {
     ///
     /// A virtual `DocType` whose app does not handle this id answers `not-found`; the engine
     /// reports a typed provider error and never falls back to a `tab…` table. The call is
-    /// synchronous and takes the instance lock, so calling back into the same app's virtual
-    /// `DocType` from inside `handle-request` (or another export) fails with a typed error
+    /// serialized per instance and takes the instance lock, so calling back into the same app's
+    /// virtual `DocType` from inside `handle-request` (or another export) fails with a typed error
     /// instead of deadlocking; a trap or an expired deadline is a typed timeout/failure and the
     /// server keeps running.
     ///
@@ -1654,10 +1660,10 @@ world ferris-app {
     ///
     /// A declared route whose id is `virtual-call`, `virtual-field`, `app-install`,
     /// `app-migrate` or `app-uninstall` is refused at load: the host owns those ids, and a
-    /// collision would mix synthetic calls with the app's own requests. The call is
-    /// synchronous, takes the instance lock and refuses re-entry from inside the same instance
+    /// collision would mix synthetic calls with the app's own requests. The call is serialized
+    /// per instance, takes the instance lock and refuses re-entry from inside the same instance
     /// with a typed error instead of deadlocking.
-    export handle-request: func(route-id: string, req: request) -> result<response, error>;
+    export handle-request: async func(route-id: string, req: request) -> result<response, error>;
 
     /// DocType lifecycle event (`data` is the document as JSON), forwarded once per
     /// engine `HookPoint`:
@@ -1681,19 +1687,19 @@ world ferris-app {
     /// persisted document. A `before-*` the host cannot dispatch (the write came
     /// from inside the guest's own call) refuses the write rather than skipping
     /// validation; `data.write-disposition.silent` is the explicit opt-out.
-    export doctype-event: func(event: string, doctype: string, name: string, data: string) -> result<_, error>;
+    export doctype-event: async func(event: string, doctype: string, name: string, data: string) -> result<_, error>;
 
     /// One chunk of an inbound or outbound stream. `stream-id` is a connection the host
     /// accepted for a declared route/listener or one the guest opened with
     /// `streams.connect`. Returns bytes to relay back (empty means ack/drop). **Chunks are
     /// data only**: open and close arrive through `handle-stream-event`, so an empty frame is a
     /// legitimate frame.
-    export handle-stream: func(stream-id: string, chunk: list<u8>) -> result<list<u8>, error>;
+    export handle-stream: async func(stream-id: string, chunk: list<u8>) -> result<list<u8>, error>;
 
     /// Lifecycle of a stream, once per stream and in order: `opened`, then any number of
     /// chunks, then `closed` or `error`. Per-connection state is created here and released on
     /// close; no cleanup is inferred from a chunk.
-    export handle-stream-event: func(stream-id: string, event: stream-event) -> result<_, error>;
+    export handle-stream-event: async func(stream-id: string, event: stream-event) -> result<_, error>;
 
     /// One inbound datagram on a UDP socket or a raw/ICMP socket opened with
     /// `datagrams.udp-connect`, `datagrams.udp-listen` or `datagrams.raw-open`. `stream-id` is
@@ -1704,13 +1710,13 @@ world ferris-app {
     /// call. The guest owns the payload and, on a raw socket, the packet header: the host only
     /// moves the bytes. Byte streams keep using `handle-stream`, and a DNS zone is answered by
     /// the host, so no query ever reaches this export.
-    export handle-datagram: func(stream-id: string, data: list<u8>, peer: string) -> result<list<u8>, error>;
+    export handle-datagram: async func(stream-id: string, data: list<u8>, peer: string) -> result<list<u8>, error>;
 
     /// Run one background job as the app: the worker claims jobs carrying a `job-type` (from a
     /// schedule or `jobs.enqueue`) and routes each here with its JSON payload. The
     /// returned string is the job's result. A claimed job no loaded plugin handles fails loudly
     /// (retry, then dead-letter) rather than being dropped.
-    export handle-job: func(job-type: string, payload: string) -> result<string, error>;
+    export handle-job: async func(job-type: string, payload: string) -> result<string, error>;
 
     /// Serve one UI asset: `path` names a script, stylesheet or image inside the plugin and the
     /// guest answers with raw bytes, relayed verbatim at `/plugins/{name}/asset/{path}` with a
@@ -1721,11 +1727,11 @@ world ferris-app {
     /// and call `/api/*` with the caller's session. An asset is trusted code the app ships,
     /// *not* sandboxed guest code — the sandbox covers the component's imports, not the
     /// JavaScript the app asks the browser to run.
-    export ui-asset: func(path: string) -> result<list<u8>, error>;
+    export ui-asset: async func(path: string) -> result<list<u8>, error>;
 
     /// SSR markup for one widget definition with the parameters of the instance being rendered,
     /// served at `/plugins/{name}/widget/{widget}?params=<urlencoded pairs>`. The mounted
     /// element receives the same reference in `data-widget` and the parameters in
     /// `data-params`, so server HTML and client upgrade share one contract.
-    export ui-widget: func(widget: string, params: list<tuple<string, string>>) -> result<string, error>;
+    export ui-widget: async func(widget: string, params: list<tuple<string, string>>) -> result<string, error>;
 }

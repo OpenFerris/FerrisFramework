@@ -74,7 +74,7 @@ struct Probe;
 /// below: declaring a capability is a request the operator may refuse, and the
 /// host then answers `permission-denied` instead of silently narrowing.
 impl Guest for Probe {
-    fn describe() -> Result<ferris::framework::descriptor::Descriptor, Error> {
+    async fn describe() -> Result<ferris::framework::descriptor::Descriptor, Error> {
         Ok(ferris::framework::descriptor::Descriptor {
             capabilities: vec![
                 ferris::framework::types::Capability::Routes,
@@ -135,7 +135,7 @@ impl Guest for Probe {
     /// matches the prefix, the guest owns the rest. The id is deliberately not validated: the host also dispatches an
     /// app-wide request under its own reserved id, and a fixture that rejected
     /// anything but its declared id would fail that path for no reason.
-    fn handle_request(_route_id: String, req: Request) -> Result<Response, Error> {
+    async fn handle_request(_route_id: String, req: Request) -> Result<Response, Error> {
         match req.path.as_str() {
             "/time" => {
                 let unix_ms = std::time::SystemTime::now()
@@ -241,7 +241,7 @@ impl Guest for Probe {
         }
     }
 
-    fn doctype_event(
+    async fn doctype_event(
         _event: String,
         _doctype: String,
         _name: String,
@@ -254,7 +254,7 @@ impl Guest for Probe {
     /// ambient identity the host bound for *this* call. The identity-scope
     /// regression test drives it after a `doctype-event` bound a user, to prove
     /// the next export starts anonymous (R2).
-    fn ui_asset(path: String) -> Result<Vec<u8>, Error> {
+    async fn ui_asset(path: String) -> Result<Vec<u8>, Error> {
         if path == "current-user" {
             return match ferris::framework::platform::current_user() {
                 Ok(user) => Ok(user.name.into_bytes()),
@@ -264,7 +264,7 @@ impl Guest for Probe {
         Err(Error::NotFound("no assets".to_string()))
     }
 
-    fn ui_widget(_widget: String, _params: Vec<(String, String)>) -> Result<String, Error> {
+    async fn ui_widget(_widget: String, _params: Vec<(String, String)>) -> Result<String, Error> {
         Err(Error::NotFound("no widget".to_string()))
     }
 
@@ -272,13 +272,13 @@ impl Guest for Probe {
     /// `handle-stream` → the bytes the host relays to the peer. The guest keeps
     /// no per-connection state, which is enough to tell "the frame crossed" from
     /// "the host dropped it".
-    fn handle_stream(_stream_id: String, chunk: Vec<u8>) -> Result<Vec<u8>, Error> {
+    async fn handle_stream(_stream_id: String, chunk: Vec<u8>) -> Result<Vec<u8>, Error> {
         Ok(chunk)
     }
 
     /// Chunks are data only; open/close/error arrive here. The probe
     /// has no per-connection state, so it only proves the export is dispatched.
-    fn handle_stream_event(_stream_id: String, _event: StreamEvent) -> Result<(), Error> {
+    async fn handle_stream_event(_stream_id: String, _event: StreamEvent) -> Result<(), Error> {
         Ok(())
     }
 
@@ -286,13 +286,17 @@ impl Guest for Probe {
     /// a UDP or raw socket can prove the datagram crossed the boundary. The
     /// probe declares no datagram capability, so this is only reachable when
     /// the host itself calls the export.
-    fn handle_datagram(_stream_id: String, data: Vec<u8>, _peer: String) -> Result<Vec<u8>, Error> {
+    async fn handle_datagram(
+        _stream_id: String,
+        data: Vec<u8>,
+        _peer: String,
+    ) -> Result<Vec<u8>, Error> {
         Ok(data)
     }
 
     /// Echo the job back so the host test can prove both the `job-type` and the
     /// JSON `payload` crossed the boundary intact.
-    fn handle_job(job_type: String, payload: String) -> Result<String, Error> {
+    async fn handle_job(job_type: String, payload: String) -> Result<String, Error> {
         Ok(format!("{job_type}|{payload}"))
     }
 }

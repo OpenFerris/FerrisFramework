@@ -23,13 +23,13 @@ fn text(body: String) -> Response {
 struct ProbeDescribeTrap;
 
 impl Guest for ProbeDescribeTrap {
-    fn describe() -> Result<ferris::framework::descriptor::Descriptor, Error> {
+    async fn describe() -> Result<ferris::framework::descriptor::Descriptor, Error> {
         // A real wasm trap: the host observes `wasmtime::Error::Trap`, exactly
         // like a runaway guest, never a typed rejection.
         core::arch::wasm32::unreachable()
     }
 
-    fn handle_request(_route_id: String, req: Request) -> Result<Response, Error> {
+    async fn handle_request(_route_id: String, req: Request) -> Result<Response, Error> {
         match req.path.as_str() {
             "/ping" => Ok(text("pong".to_string())),
             "/trap" => core::arch::wasm32::unreachable(),
@@ -37,7 +37,7 @@ impl Guest for ProbeDescribeTrap {
         }
     }
 
-    fn doctype_event(
+    async fn doctype_event(
         _event: String,
         _doctype: String,
         _name: String,
@@ -46,23 +46,23 @@ impl Guest for ProbeDescribeTrap {
         Ok(())
     }
 
-    fn ui_asset(_path: String) -> Result<Vec<u8>, Error> {
+    async fn ui_asset(_path: String) -> Result<Vec<u8>, Error> {
         Err(Error::NotFound("no assets".to_string()))
     }
 
-    fn ui_widget(_widget: String, _params: Vec<(String, String)>) -> Result<String, Error> {
+    async fn ui_widget(_widget: String, _params: Vec<(String, String)>) -> Result<String, Error> {
         Err(Error::NotFound("no widget".to_string()))
     }
 
-    fn handle_stream(_stream_id: String, _chunk: Vec<u8>) -> Result<Vec<u8>, Error> {
+    async fn handle_stream(_stream_id: String, _chunk: Vec<u8>) -> Result<Vec<u8>, Error> {
         Ok(Vec::new())
     }
 
-    fn handle_stream_event(_stream_id: String, _event: StreamEvent) -> Result<(), Error> {
+    async fn handle_stream_event(_stream_id: String, _event: StreamEvent) -> Result<(), Error> {
         Ok(())
     }
 
-    fn handle_datagram(
+    async fn handle_datagram(
         _stream_id: String,
         _data: Vec<u8>,
         _peer: String,
@@ -70,7 +70,7 @@ impl Guest for ProbeDescribeTrap {
         Ok(Vec::new())
     }
 
-    fn handle_job(_job_type: String, _payload: String) -> Result<String, Error> {
+    async fn handle_job(_job_type: String, _payload: String) -> Result<String, Error> {
         Ok(String::new())
     }
 }

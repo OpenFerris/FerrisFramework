@@ -1852,7 +1852,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-cli"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1912,7 +1912,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-desk-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "ferris-schema",
  "ferris-web-shared",
@@ -1923,7 +1923,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-desk-ports"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "ferris-desk-core",
@@ -1934,7 +1934,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-desk-wasm"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "ferris-desk-core",
  "serde_json",
@@ -1960,7 +1960,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-email"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -1988,7 +1988,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-files"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -2013,7 +2013,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-integrations"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -2037,7 +2037,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-jobs"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -2066,7 +2066,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-print"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -2094,7 +2094,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-realtime"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -2117,7 +2117,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-report"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "axum",
  "chrono",
@@ -2137,7 +2137,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-scheduler"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -2168,7 +2168,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-script"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "ferris-api",
  "ferris-core",
@@ -2180,7 +2180,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-server"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2230,7 +2230,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-wasm"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2279,7 +2279,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-website"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "chrono",
  "ferris-api",

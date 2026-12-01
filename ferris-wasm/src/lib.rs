@@ -8,7 +8,7 @@
 //! overhead flat as plugins grow, and lets the host enforce uniform safety
 //! limits (epoch interrupts, memory/stack caps, backtraces off).
 //!
-//! The app contract lives in `wit/ferris.wit` (`ferris:framework@0.4.0`): a
+//! The app contract lives in `wit/ferris.wit` (`ferris:framework@0.5.0`): a
 //! package of **eighteen** interfaces — `types`, `data`, `schema`, `http`,
 //! `streams`, `datagrams`, `dns`, `platform`, `config`, `cache`, `jobs`, `pki`,
 //! `process`, `events`, `descriptor-data`, `descriptor-ui`,

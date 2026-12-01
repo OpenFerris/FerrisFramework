@@ -13,6 +13,11 @@ use std::path::Path;
 /// only *demonstrates* the four surfaces a new app almost always needs: a
 /// DocType, an HTTP route, an API method and a background job. The rest are
 /// honest stubs, so the first `cargo check` is warning-free.
+///
+/// Since contract 0.5.0 every export is `async func`, so the generated `Guest`
+/// trait declares the nine as `async fn` and this impl must match. The imports
+/// stay synchronous: nothing in the bodies is awaited, and `generate!` takes no
+/// `async:` option — the WIT drives the lift kind.
 // One large scaffold template by design: readability of the rendered crate
 // beats the arbitrary line budget of a code generator.
 #[allow(clippy::too_many_lines)]
@@ -79,7 +84,7 @@ impl Guest for MyComponent {{
     /// kind: each entry is a `Declaration::{{Route, Doctype, Method, …}}` and
     /// the host builds its registries by matching on the variant. An absent
     /// kind is an empty section, never a filled-in default.
-    fn describe() -> Result<descriptor::Descriptor, Error> {{
+    async fn describe() -> Result<descriptor::Descriptor, Error> {{
         Ok(descriptor::Descriptor {{
             capabilities: vec![
                 types::Capability::Routes,
@@ -197,7 +202,7 @@ impl Guest for MyComponent {{
     /// matched (`method:<name>` for a declared API method), so one export
     /// serves every endpoint. `req.path` is already relative to the app
     /// prefix; the body is raw bytes.
-    fn handle_request(route_id: String, req: Request) -> Result<Response, Error> {{
+    async fn handle_request(route_id: String, req: Request) -> Result<Response, Error> {{
         if let Some(method) = route_id.strip_prefix("method:") {{
             return match method {{
                 "{name}.ping" => Ok(text("pong")),
@@ -259,7 +264,7 @@ impl Guest for MyComponent {{
 
     /// DocType lifecycle event; `data` is the document as JSON. Returning an
     /// error aborts a `before-*` point.
-    fn doctype_event(
+    async fn doctype_event(
         event: String,
         doctype: String,
         name: String,
@@ -294,7 +299,7 @@ impl Guest for MyComponent {{
 
     /// One frame of a live stream. Open/close/error arrive through
     /// `handle_stream_event`; `streams::describe` names the transport.
-    fn handle_stream(stream_id: String, chunk: Vec<u8>) -> Result<Vec<u8>, Error> {{
+    async fn handle_stream(stream_id: String, chunk: Vec<u8>) -> Result<Vec<u8>, Error> {{
         let info = streams::describe(&stream_id)?;
         if info.transport == "websocket" {{
             events::publish("app:announcements", "frame", &String::from_utf8_lossy(&chunk))?;
@@ -303,7 +308,7 @@ impl Guest for MyComponent {{
     }}
 
     /// Stream lifecycle: `opened`, then chunks, then `closed`/`error`.
-    fn handle_stream_event(stream_id: String, event: StreamEvent) -> Result<(), Error> {{
+    async fn handle_stream_event(stream_id: String, event: StreamEvent) -> Result<(), Error> {{
         let payload = match event {{
             StreamEvent::Opened => format!("opened {{stream_id}}"),
             StreamEvent::Closed => format!("closed {{stream_id}}"),
@@ -313,7 +318,7 @@ impl Guest for MyComponent {{
     }}
 
     /// One inbound datagram (UDP/raw); return bytes to answer the peer.
-    fn handle_datagram(
+    async fn handle_datagram(
         _stream_id: String,
         data: Vec<u8>,
         _peer: String,
@@ -323,7 +328,7 @@ impl Guest for MyComponent {{
 
     /// Run one background job. The worker retries a returned error, then
     /// dead-letters it; there is no silent fallback.
-    fn handle_job(job_type: String, payload: String) -> Result<String, Error> {{
+    async fn handle_job(job_type: String, payload: String) -> Result<String, Error> {{
         match job_type.as_str() {{
             "{name}.task_nightly" => Ok(format!("task_nightly ran with {{payload}}")),
             other => Err(Error::NotFound(format!("unknown job: {{other}}"))),
@@ -332,12 +337,12 @@ impl Guest for MyComponent {{
 
     /// Serve one UI asset (script, style, image) same-origin at
     /// `/plugins/{name}/asset/<path>`.
-    fn ui_asset(path: String) -> Result<Vec<u8>, Error> {{
+    async fn ui_asset(path: String) -> Result<Vec<u8>, Error> {{
         Err(Error::NotFound(format!("ui asset not found: {{path}}")))
     }}
 
     /// SSR markup for one dashboard/website widget.
-    fn ui_widget(widget: String, _params: Vec<(String, String)>) -> Result<String, Error> {{
+    async fn ui_widget(widget: String, _params: Vec<(String, String)>) -> Result<String, Error> {{
         Err(Error::NotFound(format!("widget not found: {{widget}}")))
     }}
 }}
