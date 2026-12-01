@@ -46,7 +46,7 @@ impl wasmtime::component::HasData for IoTable {
 /// * **Removed:** `wasi:sockets/*` (the host owns every socket).
 ///
 /// Everything is linked from the **async** bindings (`p2::bindings`, not
-/// `p2::bindings::sync`). The guest exports are async-lifted since 0.5.0, so a
+/// `p2::bindings::sync`). The guest exports are async-lifted since 0.4.0, so a
 /// host function that awaits is driven by the store's event loop and suspends
 /// the guest task; the `sync` flavour would instead wrap every call in
 /// `wasmtime_wasi::runtime::in_tokio`, which calls `Handle::block_on` and
@@ -117,7 +117,7 @@ pub(crate) fn add_selective_wasi<T: WasiView>(
 ///
 /// The split follows what a `wasm32-wasip3` `std` guest imports. Verified on
 /// the fixture `tests/fixtures/probe-p3` with `wasm-tools component wit`
-/// (0.5.0, rustc 1.100.0):
+/// (0.4.0, rustc 1.100.0):
 ///
 /// * **Always:** `wasi:cli/{environment,exit,types,stdin,stdout,stderr,terminal-*}`
 ///   and `wasi:clocks/{types,monotonic-clock,system-clock}` — the std runtime
@@ -131,7 +131,7 @@ pub(crate) fn add_selective_wasi<T: WasiView>(
 ///   preview 2, there is no `wasi:io/{error,poll,streams}` shim at all.
 ///
 /// p3 host functions are all async, so a guest that performs p3 I/O must have
-/// **async-lifted** exports (the 0.5.0 contract does) and the call must be
+/// **async-lifted** exports (the 0.4.0 contract does) and the call must be
 /// driven by tokio — `Store::run_concurrent`/`call_async` — never a blocking
 /// executor.
 ///

@@ -21,7 +21,7 @@ pub(super) fn render_toolchain_toml() -> String {
     format!(
         "# `{DEFAULT_COMPONENT_TARGET}` is the target `ferris build`/`ferris dev`\n\
          # compile the component with. `{LEGACY_COMPONENT_TARGET}` stays pinned so the\n\
-         # same checkout can still build a pre-0.5.0 app; keep `channel` in sync\n\
+         # same checkout can still build a pre-0.4.0 app; keep `channel` in sync\n\
          # with the framework's rust-toolchain.toml.\n\
          [toolchain]\n\
          channel = \"1.100.0\"\n\

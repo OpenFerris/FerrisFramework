@@ -50,7 +50,7 @@ pub(super) fn write_cargo_toml(project_dir: &Path, name: &str) -> Result<()> {
 /// produces the core module the framework wraps into a component.
 ///
 /// The file is the app's declaration of its target: an app scaffolded before
-/// 0.5.0 keeps `wasm32-wasip2` here and `ferris build`/`ferris dev` build it
+/// 0.4.0 keeps `wasm32-wasip2` here and `ferris build`/`ferris dev` build it
 /// there (see [`crate::wasm_target`]).
 pub(super) fn render_cargo_config() -> String {
     format!(

@@ -59,7 +59,7 @@ site's pinned component until it is reinstalled with `--force`.
 
 ## What the app declares
 
-The app contract is `ferris:framework@0.5.0` (`wit/ferris.wit`). Its imports are
+The app contract is `ferris:framework@0.4.0` (`wit/ferris.wit`). Its imports are
 focused by concern — `types`, `data`, `schema`, `http`, `streams`, `datagrams`,
 `dns`, `platform`, `config`, `cache`, `jobs`, `pki`, `process`, `events` and
 `descriptor` — and an app imports only the ones it calls. Nothing is configured

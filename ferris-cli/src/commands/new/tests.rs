@@ -85,7 +85,7 @@ fn lib_rs_matches_the_world_export_signatures() {
     // (cron/job_name/payload) — not the dead `function`/`args` keys.
     assert!(src.contains("task_nightly"));
     assert!(!src.contains("app.on_submit"));
-    // Contract 0.5.0 lifts every export asynchronously, so all nine must be
+    // Contract 0.4.0 lifts every export asynchronously, so all nine must be
     // `async fn`. `generate!` carries no `async: true`: that flag would also
     // force the *imports* async and destroy the synchronous import lift.
     for export in [
@@ -269,7 +269,7 @@ fn rejects_unsafe_project_names() {
 #[test]
 fn the_readme_describes_the_current_contract_once() {
     let readme = render_readme("my-app");
-    assert!(readme.contains("ferris:framework@0.5.0"), "{readme}");
+    assert!(readme.contains("ferris:framework@0.4.0"), "{readme}");
     assert!(readme.contains("wasm32-wasip3"), "{readme}");
     assert!(!readme.contains("six interfaces"), "{readme}");
     for interface in [

@@ -8,7 +8,7 @@
 //! shape.
 //!
 //! No `async: true` in `generate!`: the nine exports are `async func` in the
-//! WIT (0.5.0), so wit-bindgen already emits `async fn`. Passing `async: true`
+//! WIT (0.4.0), so wit-bindgen already emits `async fn`. Passing `async: true`
 //! would force imports *and* exports async and destroy the WIT-driven lift.
 
 wit_bindgen::generate!({

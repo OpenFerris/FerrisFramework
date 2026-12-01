@@ -128,7 +128,7 @@ fn the_probe_imports_the_p3_surfaces_and_no_sockets() {
         !imports.iter().any(|name| name.starts_with("wasi:sockets/")),
         "the probe must not import wasi:sockets: {imports:?}"
     );
-    // The ferris contract is still the 0.5.0 one: the probe implements the same
+    // The ferris contract is still the 0.4.0 one: the probe implements the same
     // nine async exports the host binds.
     assert!(
         imports

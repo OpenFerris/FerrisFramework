@@ -1,4 +1,4 @@
-// ferris:framework@0.5.0 — the app contract.
+// ferris:framework@0.4.0 — the app contract.
 //
 // An app imports the focused interfaces it needs — `types`, `data`, `schema`,
 // `http`, `streams`, `datagrams`, `dns`, `platform`, `config`, `cache`, `jobs`,
@@ -48,7 +48,7 @@
 // `/desk/<app>/*` and routes freely inside them; a declared root path still
 // goes through the host's validated, fail-closed route table.
 
-package ferris:framework@0.5.0;
+package ferris:framework@0.4.0;
 
 /// Wire types and the policy vocabulary every other interface shares.
 interface types {
@@ -1527,7 +1527,7 @@ interface descriptor {
 /// `unsupported` failure; `platform.features` is how the guest learns that before it calls
 /// anything.
 ///
-/// Since 0.5.0 every export is `async func`: the host drives each call as a concurrent guest
+/// Since 0.4.0 every export is `async func`: the host drives each call as a concurrent guest
 /// task, so an implementation may suspend (on a WASI p3 filesystem/stream/socket operation, for
 /// example) and the host worker is never parked. The imports stay synchronous; a guest calls
 /// them exactly as before. The lift kind is part of the contract — a sync-lifted export that

@@ -12,7 +12,7 @@ documentation; public changes still belong in `FerrisDocs`.
 
 | Topic | Decision |
 |---|---|
-| WASIp3 / async | Migrate in phases. Phase 1 keeps WIT 0.4 and `wasm32-wasip2` guests and makes the host async. Phase 2 moves our nine exports to WIT `async func` and bumps the contract to 0.5.0. Phase 4 adds the WASIp3 p3 linker and `wasm32-wasip3` guests. |
+| WASIp3 / async | Migrate in phases. Phase 1 keeps WIT 0.4 and `wasm32-wasip2` guests and makes the host async. Phase 2 moves our nine exports to WIT `async func` under the 0.4.0 development contract. Phase 4 adds the WASIp3 p3 linker and `wasm32-wasip3` guests. |
 | Threads | Opt-in. The host scans the component before instantiation, selects a threaded engine only when the artifact actually uses shared memory/atomics, caps declared shared memory, and requires the app to declare the `threads` capability. |
 | Instance pool | Not now. One instance per app is the correct unit until per-call identity and stream registries are moved out of `RealHostApi`. The high-ROI reuse is the compiled component and its `InstancePre`. |
 | AOT | Use wasmtime's serialized-code cache, keyed by the component and engine/compiler state. Explicit `.cwasm` loading needs `Component::deserialize`, which is `unsafe` in wasmtime 49 and is forbidden by the repository contract. |
@@ -133,7 +133,7 @@ app, and `handle-stream` needs session affinity.
 3. Prepared components and linker bank (`713a7a2`).
 4. Host imports as futures (`547ff5b`).
 5. Async `Plugin`/`PluginStore` and server/CLI call sites (`651511e`, `27caf57`, `742c129`, `dc61e03`).
-6. WIT 0.5 with async-lifted exports + regenerated fixtures/templates (`9fd86cd`, `a965350`, merged in `eab8e18`); `&Accessor`/`run_concurrent` adaptation (`86180e5`); async p2 WASI shape (`fa732f6`).
+6. WIT 0.4 with async-lifted exports + regenerated fixtures/templates (`9fd86cd`, `a965350`, merged in `eab8e18`); `&Accessor`/`run_concurrent` adaptation (`86180e5`); async p2 WASI shape (`fa732f6`).
 7. WASIp3 p3 linker and `wasm32-wasip3` target (`97106ac`, `5d4704a`, integrated in `1a1d312`, `b045402`, `427c568`).
 8. Threads integration: scanner + two engines + cap + `threads` gate (`db1a226`, `3bbb371`, `a9ec0a5`).
 9. Copy reductions (asset, headers, stream frames, datagrams, outbound HTTP, cache; merge `cab6307`).
@@ -180,6 +180,6 @@ app, and `handle-stream` needs session affinity.
   baseline is `benchmarks/wasm/baseline.json`.
 - Numbers are single-session observations unless stated; a final median-of-three
   run is still required.
-- FerrisCore remains at 0.4.0 while FerrisFramework is 0.5.0. The shared-version
-  policy requires a Core release at merge time; this branch does not edit the
-  Core checkout.
+- FerrisCore and FerrisFramework both remain at 0.4.0 during development. The
+  shared-version policy fixes the number at release time; this branch does not
+  edit the Core checkout.

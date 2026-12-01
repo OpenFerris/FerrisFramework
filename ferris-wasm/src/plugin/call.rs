@@ -111,7 +111,7 @@ pub(super) const PER_CALL_EPOCH_BUDGET: u64 = 1_000;
 impl Plugin {
     /// Run one guest export as a concurrent task of this instance.
     ///
-    /// The nine `ferris-app` exports are `async func` (WIT 0.5.0), so the
+    /// The nine `ferris-app` exports are `async func` (WIT 0.4.0), so the
     /// generated `call_*` methods take an [`Accessor`] and have to run inside
     /// [`wasmtime::Store::run_concurrent`]. `f` receives that accessor plus the
     /// instance, returns the guest's own `result<_, error>` lifted into the

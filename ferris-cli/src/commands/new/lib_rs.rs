@@ -14,7 +14,7 @@ use std::path::Path;
 /// DocType, an HTTP route, an API method and a background job. The rest are
 /// honest stubs, so the first `cargo check` is warning-free.
 ///
-/// Since contract 0.5.0 every export is `async func`, so the generated `Guest`
+/// Since contract 0.4.0 every export is `async func`, so the generated `Guest`
 /// trait declares the nine as `async fn` and this impl must match. The imports
 /// stay synchronous: nothing in the bodies is awaited, and `generate!` takes no
 /// `async:` option — the WIT drives the lift kind.

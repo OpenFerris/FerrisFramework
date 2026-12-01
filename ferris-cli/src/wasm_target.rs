@@ -1,7 +1,7 @@
 //! Which WebAssembly target triple an app's component is built for.
 //!
 //! A new app is scaffolded for `WASIp3` (`wasm32-wasip3`). Apps scaffolded before
-//! 0.5.0 declare `wasm32-wasip2` in their `.cargo/config.toml` and keep
+//! 0.4.0 declare `wasm32-wasip2` in their `.cargo/config.toml` and keep
 //! building there: the declaration wins, so upgrading `ferris` never silently
 //! moves an existing app to another target.
 //!
@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 /// The triple `ferris new` scaffolds.
 pub(crate) const DEFAULT_COMPONENT_TARGET: &str = "wasm32-wasip3";
 
-/// The triple apps scaffolded before 0.5.0 declare.
+/// The triple apps scaffolded before 0.4.0 declare.
 pub(crate) const LEGACY_COMPONENT_TARGET: &str = "wasm32-wasip2";
 
 /// Known component triples, newest first. When an app has artifacts for more

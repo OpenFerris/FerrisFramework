@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 use wit_parser::{Resolve, Type, TypeDefKind, TypeOwner, WorldItem, WorldKey};
 
 /// Package version every copy of the contract must declare.
-const PACKAGE: &str = "package ferris:framework@0.5.0;";
+const PACKAGE: &str = "package ferris:framework@0.4.0;";
 
 /// The interfaces the contract declares, in declaration order.
 const SERVICES: [&str; 18] = [
@@ -475,7 +475,7 @@ fn framework_wit_parses() {
     );
 }
 
-/// 0.5.0 makes the nine world exports `async func`; the imported interfaces stay
+/// 0.4.0 makes the nine world exports `async func`; the imported interfaces stay
 /// synchronous.
 ///
 /// The lift kind is part of the contract: the host drives an async export as a

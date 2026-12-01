@@ -107,7 +107,7 @@ FerrisCore by relative path**.
 | `ferris-server` | axum router, server roles, module composition root, feature gate. The `web` role serves the Solid Desk SPA (static files) and the CMS. |
 | `ferris-cli` | `ferris init/new/dev/serve/run/build/app/migrate/generate/deploy/tenant/shell/benchmark/info/doctor/config/role-permissions`, with the available commands selected by the working directory (bench root, site, app or none). |
 
-Workspace: `resolver = "2"`, edition 2024, version **0.5.0**, Rust **1.100.0**,
+Workspace: `resolver = "2"`, edition 2024, version **0.4.0**, Rust **1.100.0**,
 MIT.
 
 ### The Desk is the Solid SPA
@@ -228,7 +228,7 @@ preopen is the sandbox. `ferris migrate` applies every enabled world's
 
 ### WIT contract and extensibility
 
-The contract is `ferris-wasm/wit/ferris.wit` (`ferris:framework@0.5.0`;
+The contract is `ferris-wasm/wit/ferris.wit` (`ferris:framework@0.4.0`;
 eighteen interfaces: `types`, `data`, `schema`, `http`, `streams`, `datagrams`,
 `dns`, `platform`, `config`, `cache`, `jobs`, `pki`, `process`, `events` and
 `descriptor`, which composes `descriptor-data`, `descriptor-ui` and
