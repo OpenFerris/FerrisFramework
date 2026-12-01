@@ -140,6 +140,7 @@ fn a_non_websocket_uri_is_refused_instead_of_guessed() {
 
 // -- the source/sink contract behind the pump --------------------------------
 
+use super::core::inbound_frames;
 use super::io::{ChunkSink, ChunkSource, byte_stream, websocket_stream};
 use futures_util::{SinkExt, StreamExt};
 use tokio::io::{AsyncWriteExt, duplex};
@@ -238,4 +239,32 @@ async fn a_websocket_source_moves_frames_into_the_scratch_buffer() {
         .await
         .expect("close frame");
     assert!(!source.next(&mut scratch).await.expect("close is EOF"));
+}
+
+/// The pump's `max_frame` split never truncates a peer chunk: every slice fits
+/// the cap and concatenating them reproduces the message exactly. An empty
+/// chunk produces no guest call.
+#[test]
+fn an_inbound_frame_is_split_without_losing_or_truncating_a_byte() {
+    let chunk: Vec<u8> = (0..3 * 1024 + 7)
+        .map(|i| u8::try_from(i % 251).expect("`i % 251` fits a byte"))
+        .collect();
+    for max_frame in [1_usize, 1024, 64 * 1024] {
+        let slices: Vec<&[u8]> = inbound_frames(&chunk, max_frame).collect();
+        assert!(
+            slices.iter().all(|slice| slice.len() <= max_frame),
+            "no slice exceeds the cap"
+        );
+        assert_eq!(slices.concat(), chunk, "the slices reassemble the frame");
+        assert_eq!(
+            slices.len(),
+            chunk.len().div_ceil(max_frame),
+            "the frame is delivered in the minimum number of slices"
+        );
+    }
+    assert_eq!(
+        inbound_frames(&[], 1024).count(),
+        0,
+        "an empty chunk is not delivered to the guest"
+    );
 }

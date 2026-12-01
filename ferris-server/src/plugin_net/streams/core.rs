@@ -36,6 +36,16 @@ pub(super) struct Entry {
     pub(super) parent: Option<String>,
 }
 
+/// Split one peer chunk into the slices `handle-stream` receives.
+///
+/// A peer message larger than the cap (a WebSocket frame is not bounded by the
+/// socket's buffer) is delivered in `max_frame` slices: the guest reassembles
+/// with the carry-over buffer, and the frame is never silently truncated. A
+/// zero-length chunk yields no slice, so the guest is not called for it.
+pub(super) fn inbound_frames(chunk: &[u8], max_frame: usize) -> impl Iterator<Item = &[u8]> {
+    chunk.chunks(max_frame.max(1))
+}
+
 /// The state every task of the transport shares.
 ///
 /// A single `Arc` of this is what makes the ownership work: the pump task, the
@@ -148,16 +158,7 @@ impl TransportCore {
                         }
                         Ok(Ok(false)) => break,
                         Ok(Ok(true)) => {
-                            // A peer message larger than the cap (a WebSocket
-                            // frame is not bounded by the socket's buffer) is
-                            // delivered in `max_frame` slices: the guest
-                            // reassembles with the carry-over buffer, and the
-                            // frame is never silently truncated. A zero-length
-                            // frame carries no data and is not delivered.
-                            if scratch.is_empty() {
-                                continue;
-                            }
-                            for slice in scratch.chunks(max_frame) {
+                            for slice in inbound_frames(&scratch, max_frame) {
                                 let reply = match self.chunk(&app, &id, slice).await {
                                     Ok(reply) => reply,
                                     Err(e) => {
