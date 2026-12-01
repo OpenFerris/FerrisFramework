@@ -12,7 +12,7 @@ documentation; public changes still belong in `FerrisDocs`.
 
 | Topic | Decision |
 |---|---|
-| WASIp3 / async | Migrate in phases. Phase 1 keeps WIT 0.4 and `wasm32-wasip2` guests and makes the host async. Phase 2 moves our nine exports to WIT `async func` under the 0.4.0 development contract. Phase 4 adds the WASIp3 p3 linker and `wasm32-wasip3` guests. |
+| WASIp3 / async | The development contract stays at `ferris:framework@0.4.0`. All 63 Ferris imports and the nine exports are `async func`; request/response bodies are `stream<u8>`; the host is async end-to-end. WASIp3 adds the p3 linker and `wasm32-wasip3` guests. No 0.5.0/0.6.0 bump is created for this dev wave. |
 | Threads | Opt-in. The host scans the component before instantiation, selects a threaded engine only when the artifact actually uses shared memory/atomics, caps declared shared memory, and requires the app to declare the `threads` capability. |
 | Instance pool | Not now. One instance per app is the correct unit until per-call identity and stream registries are moved out of `RealHostApi`. The high-ROI reuse is the compiled component and its `InstancePre`. |
 | AOT | Use wasmtime's serialized-code cache, keyed by the component and engine/compiler state. Explicit `.cwasm` loading needs `Component::deserialize`, which is `unsafe` in wasmtime 49 and is forbidden by the repository contract. |
@@ -48,38 +48,47 @@ They are indicative, not a controlled benchmark lab.
 
 | Case | Time |
 |---|---|
-| Cold cache, full load (`probe_ok`, ~5.8–6.1 MiB) | 521–949 ms |
-| Warm cache, new `Engine` | 25.5–39.0 ms |
-| Ratio | **20–29×** |
+| Cold cache, full load (release `probe_ok`, 256 KiB) | **139 ms** |
+| Warm cache, new `Engine` | **10.1 ms** |
+| Ratio | **13.8×** |
+
+The earlier debug-fixture baseline measured 521–949 ms cold and 25–39 ms warm
+(20–29×); the release guest is much smaller and faster to compile. The ratio is
+still the same in-process warm-cache win.
 
 ### Prepared component / linker bank
 
-| Case | Before | After | Delta |
+| Case | First load | After | Delta |
 |---|---|---|---|
-| Reload with identical bytes | 569.1 ms | **14.4 ms** | **39.6×** |
-| Trap + recovery | 503.9 ms | **9.1 ms** | **55.7×** |
-| Cold load with new bytes | 371–381 ms | ~unchanged | cache miss |
+| Reload with identical bytes | 125.5 ms | **6.63 ms** | **18.9×** |
+| Trap + recovery | 503.9–848 ms (pre-prepared) | **4.85 ms** | **~100–175×** |
+| Cold load with new bytes | 128–137 ms | ~unchanged | cache miss |
 
-The win survives the async-import change (`reload_same_bytes_cached` 13.8 ms,
-`trap_plus_recovery` 9.0 ms at `547ff5b`).
+The win survives every later change: the prepared component is reused by hot
+reload and trap recovery without recompiling or re-typechecking.
 
-### Per-call latency (release host + release guest, empty body unless stated)
+### Per-call latency (release host + release guest, stream bodies)
 
 | Operation | Time |
 |---|---|
-| `handle_request` | 7.15–13.1 µs |
-| `handle_request`, 64 KiB body (borrowed) | 20.8–50.9 µs |
-| `handle_request`, 64 KiB body (owned) | 19.6–37.3 µs |
-| `handle_method` | 7.0–13.5 µs |
-| `doctype_event` | 4.1–11.6 µs |
+| `handle_request` | 13.25 µs |
+| `handle_request`, 64 KiB body (borrowed) | 33.65 µs |
+| `handle_request`, 64 KiB body (owned) | 31.63 µs |
+| `handle_method` | 12.08 µs |
+| `doctype_event` | 3.48 µs |
+
+The stream contract adds a fixed ~10–15 µs per round trip versus the previous
+list-body path (empty request was ~7 µs). That is the price of the
+`stream<u8>` request/response contract; it is not the async ABI. The 64 KiB
+body cost is ~32–34 µs, still well below the old debug-fixture 323 µs.
 
 ### Streams and datagrams
 
 | Case | Time |
 |---|---|
-| Stream 1 KiB | 5.1–18.5 µs |
-| Stream 64 KiB | 18.9–64.6 µs |
-| Stream 512 KiB | 108.5–451.5 µs |
+| Stream 1 KiB | 6.51 µs |
+| Stream 64 KiB | 17.56 µs |
+| Stream 512 KiB | 82.37 µs |
 | Datagram 512 B | 5.15 µs |
 | Datagram 65 536 B | refused by the 65 535-byte protocol cap |
 
@@ -87,10 +96,10 @@ The win survives the async-import change (`reload_same_bytes_cached` 13.8 ms,
 
 | Case | Per-call | Peak RSS (VmHWM) |
 |---|---|---|
-| 1 app × 1 thread | 19.8–20.4 µs | 51.3 MB at 1 app |
-| 1 app × 4 threads | 21.8–36.9 µs (lock serializes) | — |
-| 4 apps × 4 threads | 14.4–27.2 µs | 65.3 MB at 4 apps |
-| 8 apps | — | 69.6 MB |
+| 1 app × 1 thread | 22.1 µs | 55.8 MB at 1 app |
+| 1 app × 4 threads | 23.5 µs (lock serializes) | — |
+| 4 apps × 4 threads | 13.9 µs | 68.7 MB at 4 apps |
+| 8 apps | — | 74.0 MB |
 
 ### The opt-level trap
 
@@ -107,6 +116,30 @@ The single-app 4-thread slowdown is the expected cost of one `Store` per app. It
 is why the pool is deferred: `RealHostApi` still holds `current_user`,
 `request_context`, `certificate_service`, `streams` and `stream_buffers` per
 app, and `handle-stream` needs session affinity.
+
+## Async imports and streamed app bodies
+
+- WIT 0.4.0 now marks all 63 Ferris imports `async func`; guests `.await` every
+  call. The nine app exports remain `async func`.
+- `types.request.body` and the new `types.response.body` are `stream<u8>`.
+  Outbound `http.request`/`http.response` bodies stay `list<u8>`; `handle-stream`
+  and `handle-datagram` keep their list payloads.
+- Guest pattern: `wit_stream::new::<u8>()` yields `(writer, reader)`; keep the
+  writer, `wit_bindgen::spawn_local` the write and return the reader immediately.
+  The guest crate enables `wit-bindgen` feature `async-spawn`. A guest that
+  writes the body and only then returns the reader deadlocks: a stream write is
+  a rendezvous with the host consumer.
+- Host pattern: `Request`/`Response` are host records with `body: Vec<u8>`; the
+  adapter lowers the request into a `StreamReader<u8>` inside the `Accessor` and
+  drains the response `StreamReader<u8>` inside the same `run_concurrent` pass,
+  before the store lock is released.
+- Current boundary limits: the server still buffers the request (enforcing the
+  body limit) and the response is drained into a `Vec` before returning to axum.
+  This is not zero-copy end-to-end; true response streaming needs the store lock
+  for the body lifetime and is a separate design.
+- A stream timeout cannot rely on the epoch timer (a guest parked on a stream is
+  not interrupted); a timed-out stream call must replace the instance, like a
+  trap.
 
 ## Threads and WASIp3: current limits
 
@@ -133,13 +166,13 @@ app, and `handle-stream` needs session affinity.
 3. Prepared components and linker bank (`713a7a2`).
 4. Host imports as futures (`547ff5b`).
 5. Async `Plugin`/`PluginStore` and server/CLI call sites (`651511e`, `27caf57`, `742c129`, `dc61e03`).
-6. WIT 0.4 with async-lifted exports + regenerated fixtures/templates (`9fd86cd`, `a965350`, merged in `eab8e18`); `&Accessor`/`run_concurrent` adaptation (`86180e5`); async p2 WASI shape (`fa732f6`).
+6. WIT 0.4 with async-lifted exports (`9fd86cd`, `a965350`, merged in `eab8e18`); `&Accessor`/`run_concurrent` adaptation (`86180e5`); async p2 WASI shape (`fa732f6`). Later, all imports became async and app bodies became `stream<u8>` (`f6fc822`, `4dbf16f`, `1b346bc`, `8f64a6a`, `76823d6`, `996b8c3`, merged in `bd77456`).
 7. WASIp3 p3 linker and `wasm32-wasip3` target (`97106ac`, `5d4704a`, integrated in `1a1d312`, `b045402`, `427c568`).
 8. Threads integration: scanner + two engines + cap + `threads` gate (`db1a226`, `3bbb371`, `a9ec0a5`).
 9. Copy reductions (asset, headers, stream frames, datagrams, outbound HTTP, cache; merge `cab6307`).
 10. CLI/template target switch (`486eea2`, `d3de928`, merge `e569888`).
 11. Benchmark/opt-level correction and owned request path (`f67df21`, `5ab7654`, `d068613`).
-12. Final gates and docs; `FerrisDocs` branch `feature/wasip3-async-docs` (`b359d15`).
+12. Final gates and docs; `FerrisDocs` branch `feature/wasip3-async-docs` (`3c56fed`).
 
 ## WASIp3 evidence
 
