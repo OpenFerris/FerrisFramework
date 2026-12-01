@@ -258,11 +258,11 @@ impl HostState {
         let mut builder = WasiCtxBuilder::new();
         builder.inherit_stdout();
         builder.inherit_stderr();
-        // The guest's filesystem call runs on the blocking thread that already
-        // hosts the whole plugin call (`run_blocking`); without this flag
-        // wasmtime-wasi tries to start a second runtime on that thread and
-        // panics. There is no async work to yield to: a world read is a read.
-        builder.allow_blocking_current_thread(true);
+        // The world is linked through the async WASI flavour, so a filesystem
+        // call is an awaited host future: let wasmtime-wasi run the syscall on
+        // its blocking pool instead of stalling the worker that drives the
+        // guest's event loop.
+        builder.allow_blocking_current_thread(false);
         builder.preopened_dir(&world, GUEST_WORLD, FsPerms::ReadWrite)?;
         self.wasi_ctx = builder.build();
         self.world = Some(world);

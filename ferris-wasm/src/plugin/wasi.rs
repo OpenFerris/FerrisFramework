@@ -38,9 +38,13 @@ impl wasmtime::component::HasData for IoTable {
 ///   this module exists for.
 /// * **Removed:** `wasi:sockets/*` (the host owns every socket).
 ///
-/// The bodies mirror wasmtime-wasi 49's private `add_nonblocking_to_linker`
-/// and `add_sync_wasi_io`, minus filesystem and sockets, so the kept
-/// interfaces behave exactly as they did under `add_to_linker_sync`.
+/// Everything is linked from the **async** bindings (`p2::bindings`, not
+/// `p2::bindings::sync`). The guest exports are async-lifted since 0.5.0, so a
+/// host function that awaits is driven by the store's event loop and suspends
+/// the guest task; the `sync` flavour would instead wrap every call in
+/// `wasmtime_wasi::runtime::in_tokio`, which calls `Handle::block_on` and
+/// panics ("cannot start a runtime from within a runtime") on the worker that
+/// drives `Store::run_concurrent`.
 pub(crate) fn add_selective_wasi<T: WasiView>(
     linker: &mut wasmtime::component::Linker<T>,
     with_filesystem: bool,
@@ -48,7 +52,7 @@ pub(crate) fn add_selective_wasi<T: WasiView>(
     use wasmtime_wasi::cli::{WasiCli, WasiCliView as _};
     use wasmtime_wasi::clocks::{WasiClocks, WasiClocksView as _};
     use wasmtime_wasi::filesystem::{WasiFilesystem, WasiFilesystemView as _};
-    use wasmtime_wasi::p2::bindings::{cli, clocks, filesystem, random};
+    use wasmtime_wasi::p2::bindings::{cli, clocks, filesystem, io, random};
     use wasmtime_wasi::random::{WasiRandom, WasiRandomView as _};
 
     let l = linker;
@@ -78,23 +82,18 @@ pub(crate) fn add_selective_wasi<T: WasiView>(
 
     // wasi:filesystem — only with a mounted world. `preopens` answers the
     // guest's directory list and `types` resolves every open through it, so the
-    // preopen is the whole boundary; `sync` mirrors the `io` flavour below.
+    // preopen is the whole boundary.
     if with_filesystem {
         filesystem::preopens::add_to_linker::<T, WasiFilesystem>(l, T::filesystem)?;
-        wasmtime_wasi::p2::bindings::sync::filesystem::types::add_to_linker::<T, WasiFilesystem>(
-            l,
-            T::filesystem,
-        )?;
+        filesystem::types::add_to_linker::<T, WasiFilesystem>(l, T::filesystem)?;
     }
 
-    // wasi:io — sync flavour, mirroring `add_sync_wasi_io`. `error` comes from
-    // `wasmtime-wasi-io`, where the generated bindings' `with: { "wasi:io/error"
-    // }` mapping points (poll/streams are re-exported by `bindings::sync::io`).
+    // wasi:io — async flavour. `error` comes from `wasmtime-wasi-io`, where the
+    // generated bindings' `with: { "wasi:io/error" }` mapping points;
+    // poll/streams are re-exported from the async `p2::bindings::io`.
     wasmtime_wasi_io::bindings::wasi::io::error::add_to_linker::<T, IoTable>(l, |t| t.ctx().table)?;
-    wasmtime_wasi::p2::bindings::sync::io::poll::add_to_linker::<T, IoTable>(l, |t| t.ctx().table)?;
-    wasmtime_wasi::p2::bindings::sync::io::streams::add_to_linker::<T, IoTable>(l, |t| {
-        t.ctx().table
-    })?;
+    io::poll::add_to_linker::<T, IoTable>(l, |t| t.ctx().table)?;
+    io::streams::add_to_linker::<T, IoTable>(l, |t| t.ctx().table)?;
 
     Ok(())
 }
