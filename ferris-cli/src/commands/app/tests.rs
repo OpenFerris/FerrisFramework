@@ -210,6 +210,49 @@ fn a_bare_component_is_wrapped_installed_and_the_package_removed() {
     let _ = fs::remove_dir_all(&root);
 }
 
+/// The metadata tree travels with the package: the catalogue keeps a template
+/// copy and `site install-app` copies it into the instance world the host
+/// reads.
+#[test]
+fn the_metadata_tree_travels_with_the_package_into_the_site() {
+    let (root, catalogue) = scratch("metadata-copy");
+    let source = package(&root, "facturacion");
+    fs::create_dir_all(source.join("world/doctypes")).expect("doctypes template");
+    fs::write(
+        source.join("world/doctypes/task.json"),
+        r#"{"name": "Task", "fields": [{"fieldname": "subject", "fieldtype": "Data"}]}"#,
+    )
+    .expect("declaration");
+    fs::write(
+        source.join("world/hooks.json"),
+        r#"{"doc_events": {}, "scheduler": {}}"#,
+    )
+    .expect("hooks");
+
+    catalogue.install_global_app(&source).expect("install");
+    let installed = catalogue.global_app_dir("facturacion").unwrap();
+    assert!(
+        installed.join("world/doctypes/task.json").is_file(),
+        "the catalogue keeps the template the site copies"
+    );
+
+    let mut site = SiteConfig::new("erp");
+    site.host_name = "erp.example.com".to_string();
+    catalogue.create(site).expect("site");
+    catalogue
+        .install_app("erp", "facturacion", false)
+        .expect("install into the site");
+
+    let instance = catalogue.instance_world("erp", "facturacion").unwrap();
+    assert!(
+        instance.join("doctypes/task.json").is_file(),
+        "the site's world is what the host reads"
+    );
+    assert!(instance.join("hooks.json").is_file());
+
+    let _ = fs::remove_dir_all(&root);
+}
+
 /// The catalogue refuses to drop a template a site still lists, and names
 /// the site so the operator knows what to uninstall first.
 #[test]

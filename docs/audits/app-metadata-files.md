@@ -1,0 +1,180 @@
+# Metadata de app en archivos — contrato
+
+**Estado:** diseño aprobado (2026-12-01)
+**Sustituye:** declaración de DocTypes/reports/print formats/scripts dentro de
+`describe()` y `schema.declare-doctype`.
+**Versión del contrato:** `ferris:framework@0.4.0` (dev; puede romper).
+
+---
+
+## 1. Principio
+
+La metadata durable de una app vive en **archivos dentro de su mundo**
+(`plugins/<app>/`) y el host la lee, valida y aplica. `describe()` queda para lo
+que es código y runtime: capabilities, rutas, métodos, widgets, dashboards,
+website, config, locales, dependencias, auth y red.
+
+Reglas:
+
+- La app **no** puede autoaprobarse permisos ni roles; los archivos declaran y
+  el operador aprueba.
+- Los archivos son la **fuente de verdad**. Reaplicar es idempotente.
+- Quitar un archivo **no borra** datos ni DocTypes: sólo deja de gestionarlos.
+  El borrado es explícito y auditado (`ferris app prune`, futuro).
+- Toda validación ocurre **antes** de cualquier efecto, y un fallo no deja
+  metadata a medias.
+- Los nombres de DocType de framework son reservados (`ferris-schema`).
+
+## 2. Árbol
+
+La app declara su metadata **en el origen** (junto a `plugin.toml`) y el host
+la lee **en el mundo**. Son el mismo árbol en dos momentos:
+
+```
+Origen (la app / el paquete)      Mundo (lo que el host lee)
+apps/<app>/                       plugins/<app>/
+  plugin.toml                       data/ files/ secrets/       (existente)
+  <app>.wasm                        customizations/             (existente)
+  doctypes/*.json                  → doctypes/*.json
+  fixtures/*.json                  → fixtures/*.json
+  hooks.json                       → hooks.json
+  reports/*.json                   → reports/*.json
+  print_formats/*.json             → print_formats/*.json
+  server_scripts/*.json            → server_scripts/*.json
+  client_scripts/*.json            → client_scripts/*.json
+  world/                           (plantilla de paquete)
+```
+
+- **Desarrollo**: el mundo de la app es su propio directorio, `apps/<app>/`
+  (`[apps] wasm_dir = "apps"`); no hay copia, la app edita y `serve`/`dev` leen
+  el mismo árbol.
+- **Paquete**: `ferris build` copia el árbol al `world/` de la plantilla, y
+  `ferris app install` lo copia desde el paquete al mundo del catálogo
+  (`apps/<app>/` y `apps/<app>/world/`, que es lo que un site copia).
+- **Site**: `ferris site install-app` copia la plantilla `world/` a
+  `sites/<site>/plugins/<app>/`; ese es el mundo que el host lee.
+- **Instalación plana** (`[apps] wasm_dir = "plugins"`): el mundo es
+  `plugins/<app>/`, al que `ferris app install` copia el árbol del paquete.
+
+Un archivo por registro. El nombre del archivo es informativo; manda el campo
+`name` (para DocTypes, `name` del `DoctypeMeta`).
+
+Reaplicar es idempotente y el mundo es la fuente de verdad: una entrada que
+desaparece del origen deja de gestionarse, pero no borra la fila ni el DocType.
+
+## 3. Formatos
+
+### 3.1 `doctypes/*.json`
+
+El JSON completo que ya acepta `DoctypeMeta` (incluye `fields`, `permissions`,
+`is_submittable`, `is_child_table`, `is_single`, `is_virtual`, `naming_*`,
+`indexes`, etc.). Campos mínimos: `name`.
+
+- `is_virtual: true` sigue permitido; el proveedor de datos se expone como ruta
+  `virtual-call`/`virtual-field` desde el código.
+- Se prohíben nombres reservados y DocTypes de otra app (validación existente).
+- Duplicados dentro del bundle: error.
+
+### 3.2 `fixtures/*.json`
+
+Dos formas aceptadas:
+
+```json
+[
+  { "doctype": "Currency", "name": "EUR", "enabled": 1 },
+  { "doctype": "UOM", "name": "Hour" }
+]
+```
+
+```json
+{
+  "doctype": "Currency",
+  "records": [ { "name": "EUR", "enabled": 1 } ]
+}
+```
+
+- Upsert por `name`; nunca borra.
+- `doctype` debe existir (framework o de la app) antes de aplicar.
+- Los campos de sistema (`owner`, `creation`, `docstatus`) se ignoran salvo que
+  el operador use el modo de importación privilegiado (futuro).
+- Orden: el del nombre de archivo (lexicográfico), estable.
+
+### 3.3 `hooks.json`
+
+```json
+{
+  "doc_events": {
+    "Sales Invoice": {
+      "validate": ["myapp.invoice.validate"],
+      "on_submit": ["server_script:Post Invoice"]
+    }
+  },
+  "scheduler": {
+    "daily": ["myapp.tasks.cleanup"],
+    "cron:0 3 * * *": ["myapp.tasks.nightly"]
+  }
+}
+```
+
+- Claves de evento: las del `HookPoint` de Core (`before_insert`, `validate`,
+  `before_save`, `after_save`, `before_submit`, `on_submit`, `before_cancel`,
+  `on_cancel`, `on_trash`, `after_delete`).
+- Un handler es `app.modulo.funcion` (método publicado) o `server_script:<name>`
+  (fila de Server Script).
+- `scheduler` sólo admite métodos publicados; el scheduler del host los encola.
+- Un handler inexistente es error de validación, no un no-op.
+
+### 3.4 `reports|print_formats|server_scripts|client_scripts/*.json`
+
+Una fila del DocType homónimo, con los campos que ya define Core/Framework.
+`name` obligatorio; el resto, igual que la API. Se aplican como upsert.
+
+## 4. Aplicación
+
+Orden fijo por app:
+
+1. `doctypes/*.json` — registrar metadata y crear tablas.
+2. `customizations/*.json` — Custom Field / Property Setter.
+3. `fixtures/*.json` — filas de referencia.
+4. `reports/`, `print_formats/`, `server_scripts/`, `client_scripts/`.
+5. `hooks.json` — registrar doc events y scheduler.
+6. `locales/*.toml`.
+
+Se ejecuta en `app install`, `site install-app` y `ferris migrate`; `serve`
+valida al arrancar y falla si el bundle es inválido. Reaplicar es idempotente.
+
+**Atomicidad:** primero se parsea y valida el bundle completo (incluido que los
+`doctype` de fixtures/hooks/scripts existan tras el paso 1). Sólo entonces se
+aplica. Si un paso falla, se aborta la app y se reporta el archivo y el campo.
+
+## 5. Impacto en WIT 0.4.0
+
+- Se elimina la interfaz `schema` y `Capability::Schema`.
+- Se elimina la variante `doctype(doctype)` de `declaration` y el uso de
+  `descriptor-data.doctype` como declaración. Los tipos de `descriptor-data`
+  que usa la UI (`doc-view`) permanecen.
+- `describe()` conserva: capabilities, route, theme, folder, workspace, method,
+  form-view, widget, dashboard, website, config, locale, asset, subscription,
+  auth-mode, http-policy, tls-client, tls-server, requires-app.
+- El scaffold `ferris new` deja de generar DocTypes en código y genera
+  `plugins/<app>/doctypes/<name>.json` + `fixtures/`, `hooks.json` vacíos.
+- `wit_version` sigue en 0.4.0 (dev). Sin alias legacy.
+
+## 6. Compatibilidad y migración
+
+- No hay migración de apps 0.4.0 anteriores: el contrato es dev y se corta
+  limpio. Un descriptor que aún declare `doctype` falla con error tipado que
+  nombra la app y la variante retirada.
+- Los DocTypes ya registrados en una base existente se conservan; los archivos
+  los reafirman.
+- `Version` de app y `tab_version` de documento no se tocan.
+
+## 7. Aceptación
+
+- Una app con `doctypes/`, `fixtures/`, `hooks.json`, `reports/` y scripts
+  instala y migra de forma idempotente.
+- Un JSON inválido, un duplicado, un DocType reservado o un handler inexistente
+  aborta **antes** de registrar nada.
+- Un descriptor con `doctype`/`schema` se rechaza con error claro.
+- `ferris new` genera el árbol de archivos y el proyecto compila a wasm.
+- Los tests de host, CLI y fixtures pasan; la suite sigue en paralelo.

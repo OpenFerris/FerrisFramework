@@ -3,12 +3,9 @@
 //! Describe-cache regression (R3).
 //!
 //! `describe()` used to be re-entered per API call and per `/plugins/{name}`
-//! read, and each call restaged the `DocType`s declared through
-//! `schema.declare-doctype` into a vector nothing drained — once per call.
-//! The `probe-describe` fixture counts its own `describe()` invocations and
-//! declares one `DocType`, so this test pins both halves: several
-//! `methods_for`/`describe_json_for` reads enter the guest **once**, and the
-//! declaration is drained **once** (a second take is empty).
+//! read. The `probe-describe` fixture counts its own `describe()` invocations,
+//! so this test pins that several `methods_for`/`describe_json_for` reads enter
+//! the guest **once**.
 //!
 //! The fixture is built on demand:
 //!
@@ -80,7 +77,7 @@ async fn describe_count(store: &PluginStore) -> u32 {
 }
 
 #[tokio::test]
-async fn several_describe_reads_enter_the_guest_once_and_drain_one_declaration() {
+async fn several_describe_reads_enter_the_guest_once() {
     let path = fixture();
     if !path.exists() {
         eprintln!(
@@ -118,22 +115,5 @@ async fn several_describe_reads_enter_the_guest_once_and_drain_one_declaration()
         describe_count(&store).await,
         1,
         "the guest must be described once, not once per read"
-    );
-
-    let plugin = store.loaded().expect("probe loaded");
-    let declared = plugin.take_declared_doctypes();
-    assert_eq!(
-        declared.len(),
-        1,
-        "exactly one declaration was staged by the one describe"
-    );
-    assert!(
-        declared[0].contains("ProbeDescribe"),
-        "the drained declaration is the guest's DocType: {}",
-        declared[0]
-    );
-    assert!(
-        plugin.take_declared_doctypes().is_empty(),
-        "a second take must be empty; nothing restages on a cached read"
     );
 }

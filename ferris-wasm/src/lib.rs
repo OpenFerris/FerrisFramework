@@ -9,16 +9,17 @@
 //! limits (epoch interrupts, memory/stack caps, backtraces off).
 //!
 //! The app contract lives in `wit/ferris.wit` (`ferris:framework@0.4.0`): a
-//! package of **eighteen** interfaces — `types`, `data`, `schema`, `http`,
+//! package of **sixteen** interfaces — `types`, `data`, `http`,
 //! `streams`, `datagrams`, `dns`, `platform`, `config`, `cache`, `jobs`, `pki`,
-//! `process`, `events`, `descriptor-data`, `descriptor-ui`,
-//! `descriptor-network` and `descriptor`. The `ferris-app` world imports fifteen
-//! of them and exports nine (`describe`, `handle-request`, `doctype-event`,
-//! `handle-stream`, `handle-stream-event`, `handle-datagram`, `handle-job`,
+//! `process`, `events`, `descriptor-ui`, `descriptor-network` and
+//! `descriptor`. The `ferris-app` world imports fourteen of them and exports
+//! nine (`describe`, `handle-request`, `doctype-event`, `handle-stream`,
+//! `handle-stream-event`, `handle-datagram`, `handle-job`,
 //! `ui-asset`, `ui-widget`) the host calls. `describe()` returns
 //! `descriptor { capabilities, declarations, version }`, a flat list of
-//! `declaration` variants the host projects by kind. See [`Plugin`] and
-//! [`PluginStore`].
+//! `declaration` variants the host projects by kind. `DocType` metadata and the rest of
+//! the durable metadata are files under the app's world, not declarations.
+//! See [`Plugin`] and [`PluginStore`].
 //!
 //! The sandbox is explicit: every import goes through a [`Capability`] grant
 //! ([`GrantSet`]), and a call outside the effective grant is the typed

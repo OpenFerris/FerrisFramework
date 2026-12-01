@@ -1,12 +1,9 @@
 //! Probe guest for the describe-cache regression test.
 //!
-//! `describe()` counts its own invocations in a per-instance static and stages
-//! one `DocType` through `schema.declare-doctype`; `handle-request` exposes the
-//! counter at `/describe-count`. The host test drives several
-//! `methods_for`/`describe_json_for` reads and asserts the guest was described
-//! **once** and the declaration drained **once** (the second take is empty),
-//! instead of re-describing on every call and accumulating a staged
-//! declaration per call.
+//! `describe()` counts its own invocations in a per-instance static;
+//! `handle-request` exposes the counter at `/describe-count`. The host test
+//! drives several `methods_for`/`describe_json_for` reads and asserts the guest
+//! was described **once**, instead of re-describing on every call.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -18,15 +15,6 @@ wit_bindgen::generate!({
 /// How many times the host entered `describe()` on this instance.
 static DESCRIBES: AtomicU32 = AtomicU32::new(0);
 
-/// The one `DocType` the app declares through the escape hatch.
-const DEFINITION: &str = r#"{
-    "name": "ProbeDescribe",
-    "module": "probe",
-    "fields": [
-        {"fieldname": "title", "fieldtype": "Data", "label": "Title"}
-    ]
-}"#;
-
 // `text` (a 200 with a streamed body) and the stream mechanics.
 include!("../../guest_support.rs");
 
@@ -35,12 +23,8 @@ struct ProbeDescribe;
 impl Guest for ProbeDescribe {
     async fn describe() -> Result<ferris::framework::descriptor::Descriptor, Error> {
         DESCRIBES.fetch_add(1, Ordering::SeqCst);
-        ferris::framework::schema::declare_doctype(DEFINITION.to_string()).await?;
         Ok(ferris::framework::descriptor::Descriptor {
-            capabilities: vec![
-                ferris::framework::types::Capability::Routes,
-                ferris::framework::types::Capability::Schema,
-            ],
+            capabilities: vec![ferris::framework::types::Capability::Routes],
             declarations: vec![
                 ferris::framework::descriptor::Declaration::AuthMode(
                     ferris::framework::types::RouteAuth::None,

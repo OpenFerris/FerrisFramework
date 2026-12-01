@@ -1858,6 +1858,7 @@ dependencies = [
  "clap",
  "color-eyre",
  "dialoguer",
+ "ferris-api",
  "ferris-auth",
  "ferris-core",
  "ferris-db",

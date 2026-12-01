@@ -30,30 +30,23 @@ pub const PLUGIN_ROUTE_ID: &str = "plugins";
 pub const MAX_DATAGRAM_BYTES: usize = 65_535;
 
 impl Plugin {
-    /// What the app advertises: `DocTypes`, themes, workspaces, folders and
+    /// What the app advertises: themes, workspaces, folders and
     /// API methods, as the typed WIT `descriptor` record. Nothing is
     /// parsed from a JSON string by the host anymore.
     ///
     /// A successful description installs the app's **capability grant** (the
     /// declaration intersected with the operator profile, so `platform.grants`
-    /// and every import see it), publishes the cached [`Description`] and
-    /// drains the `DocType`s staged through `schema.declare-doctype` **in the
-    /// same guest call**. Consuming them here is what closes the unbounded
-    /// growth the previous split drain left behind: every other reader now goes
-    /// through [`Self::descriptor`]/[`Self::methods_cached`] and never re-enters
-    /// the guest.
+    /// and every import see it) and publishes the cached [`Description`].
+    /// DocTypes are not part of this call: durable metadata lives as files
+    /// under `plugins/<app>/` and is registered by the host.
     ///
     /// # Errors
     ///
     /// Returns an error when the guest's `describe` export fails or traps.
     pub async fn describe(&self) -> FResult<crate::ferris::framework::descriptor::Descriptor> {
-        let (described, declared) = self
+        let described = self
             .invoke("describe", async |accessor, instance| {
-                let describe = instance.call_describe(accessor).await?;
-                // The declarations are staged in this instance's host state
-                // during the same call; drain them before returning.
-                let declared = accessor.with(|mut access| access.get().take_declared_doctypes());
-                Ok(describe.map(|describe| (describe, declared)))
+                instance.call_describe(accessor).await
             })
             .await?;
         self.install_grants(&described).await?;
@@ -65,7 +58,6 @@ impl Plugin {
         *self.described.write() = Some(Arc::new(Description {
             descriptor: Arc::new(described.clone()),
             methods,
-            declared: parking_lot::Mutex::new(declared),
         }));
         Ok(described)
     }
@@ -115,21 +107,6 @@ impl Plugin {
             },
             |cached| Ok(Arc::clone(cached)),
         )
-    }
-
-    /// Drain the `DocType` documents the guest declared through `schema.declare-doctype`
-    /// during the last `describe()`.
-    ///
-    /// The declarations were drained out of the guest's host state inside
-    /// `describe()` itself and kept in the cached [`Description`]; this takes
-    /// them from there, so a second take is empty. A plugin that has not
-    /// described itself has nothing staged.
-    #[must_use]
-    pub fn take_declared_doctypes(&self) -> Vec<String> {
-        self.described
-            .read()
-            .as_ref()
-            .map_or_default(|description| std::mem::take(&mut *description.declared.lock()))
     }
 
     /// Install the grant the app's declaration earns under the operator

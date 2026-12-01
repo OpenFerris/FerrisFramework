@@ -8,7 +8,6 @@
 //! change at one seam:
 //!
 //! - `data` — documents, naming series, schema metadata;
-//! - `schema` — the full `DocType` declaration escape hatch;
 //! - `http` — outbound calls;
 //! - `streams` — byte streams (WebSocket, TCP, TLS);
 //! - `datagrams` — UDP and raw/ICMP sockets;
@@ -43,7 +42,6 @@ mod markers;
 mod pki;
 mod platform;
 mod process;
-mod schema;
 mod streams;
 
 /// Classify a host-service failure into the WIT `types.error` variant.
@@ -141,7 +139,6 @@ mod tests {
                     + crate::ferris::framework::pki::HostWithStore<T>
                     + crate::ferris::framework::platform::HostWithStore<T>
                     + crate::ferris::framework::process::HostWithStore<T>
-                    + crate::ferris::framework::schema::HostWithStore<T>
                     + crate::ferris::framework::streams::HostWithStore<T>,
         {
         }

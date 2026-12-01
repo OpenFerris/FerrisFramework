@@ -67,6 +67,11 @@ full = [
 ferris-core = { path = "../../FerrisCore/ferris-core" }
 ferris-db = { path = "../../FerrisCore/ferris-db" }
 ferris-auth = { path = "../../FerrisCore/ferris-auth" }
+# The file-based app metadata bundle (`doctypes/`, `fixtures/`, `hooks.json`, …)
+# is loaded, validated and applied by this crate: `app install`, `site
+# install-app` and `ferris migrate` are the deploy-time seam and `serve`/`dev`
+# apply it before publishing a component. `ferris-api` owns the contract.
+ferris-api = { path = "../../FerrisCore/ferris-api" }
 ferris-schema = { path = "../../FerrisCore/ferris-schema" }
 # `ferris doctor` scans the stored blob for `Secret` values that predate
 # encryption (H3). Already in this crate's graph through `ferris-auth`, so the

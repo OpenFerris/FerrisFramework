@@ -32,6 +32,17 @@ use ferris_db::create_pool;
 use ferris_document::engine::{DocumentEngine, EngineContext, ListQuery};
 use ferris_wasm::{PluginStore, RuntimeConfig, SharedRuntime};
 
+/// The virtual DocType the host registers from the app's `doctypes/` bundle.
+const DEFINITION: &str = r#"{
+    "name": "ProbeVirtual",
+    "module": "probe",
+    "is_virtual": true,
+    "fields": [
+        {"fieldname": "title", "fieldtype": "Data", "label": "Title"},
+        {"fieldname": "idx", "fieldtype": "Int", "label": "Index"}
+    ]
+}"#;
+
 async fn store() -> PluginStore {
     let runtime = Arc::new(
         SharedRuntime::new(RuntimeConfig {
@@ -65,7 +76,8 @@ fn fixture() -> PathBuf {
         .join("tests/fixtures/probe-virtual/target/wasm32-wasip2/debug/probe_virtual.wasm")
 }
 
-/// Load the fixture and wire its schema (which registers the virtual provider).
+/// Load the fixture and register its schema (which registers the virtual
+/// provider).
 async fn wired_store() -> Option<Arc<PluginStore>> {
     let path = fixture();
     if !path.exists() {
@@ -80,6 +92,9 @@ async fn wired_store() -> Option<Arc<PluginStore>> {
         .swap_load_and_wire(&bytes, "probe")
         .await
         .expect("probe-virtual must load and wire");
+    store
+        .register_app_doctypes("probe", vec![DEFINITION.to_string()])
+        .expect("the app's DocType metadata must register");
     Some(store)
 }
 

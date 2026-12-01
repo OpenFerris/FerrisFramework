@@ -27,7 +27,6 @@ fn primordial_capabilities_need_no_declaration() {
         Capability::DocstoreRead,
         Capability::DocstoreWrite,
         Capability::Config,
-        Capability::Schema,
         Capability::Scheduler,
         Capability::Notifications,
         Capability::Pubsub,

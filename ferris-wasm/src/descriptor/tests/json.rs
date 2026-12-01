@@ -1,6 +1,5 @@
 //! `DescriptorJson`: the wire shape `/plugins/{name}` serves.
 
-use super::support::{bare, wit_doctype};
 use crate::descriptor::json::DescriptorJson;
 use crate::ferris::framework::descriptor::{Declaration, Descriptor};
 use crate::ferris::framework::descriptor_network::{Route, RouteKind};
@@ -19,7 +18,6 @@ fn base_fixture() -> Descriptor {
         capabilities: Vec::new(),
         declarations: vec![
             Declaration::AuthMode(RouteAuth::None),
-            Declaration::Doctype(wit_doctype("Task", vec![bare("subject")])),
             Declaration::Theme(Theme {
                 id: "dark".into(),
                 label: "Dark".into(),
@@ -67,7 +65,6 @@ fn descriptor_json_keeps_the_base_shape_when_slots_are_empty() {
     assert!(obj.contains_key("capabilities"));
     assert!(obj.contains_key("routes"));
     assert!(obj.contains_key("auth_mode"));
-    assert!(obj.contains_key("doctypes"));
     assert!(obj.contains_key("themes"));
     assert!(obj.contains_key("folders"));
     assert!(obj.contains_key("workspaces"));

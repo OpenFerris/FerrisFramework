@@ -4,36 +4,35 @@
 //! advertises capabilities and one flat list of [`Declaration`]s. This module
 //! adapts that list to the host surfaces that consume it:
 //!
-//! - doctypes → `ferris_schema::DoctypeMeta` (`doctype_meta`/`plugin_field_meta`),
 //! - themes / folders / workspaces → the `ferris-core` registries,
 //! - methods → [`MethodSpec`],
 //! - the whole descriptor → [`DescriptorJson`], the stable host-side JSON the
 //!   dev endpoint `/plugins/{name}` serves (projected from typed data, not by
 //!   echoing the guest's payload back).
 //!
+//! `DocType` declarations are deliberately absent: durable metadata lives as files under
+//! `plugins/<app>/` and is registered by the host, never declared here.
+//!
 //! Nothing here **decodes** app JSON: the plugin boundary is the generated
 //! records. The accessors below are the one place that turns the declaration
-//! list into the sections the rest of the host reads (`doctypes()`, `routes()`,
-//! `themes()`, …), so a new declaration kind is added here instead of being
-//! duplicated in every consumer.
+//! list into the sections the rest of the host reads (`routes()`, `themes()`,
+//! …), so a new declaration kind is added here instead of being duplicated in
+//! every consumer.
 //!
-//! Split by concern: `doctype` projects a declaration into schema metadata,
-//! `registries` adapts the theme/workspace/widget specs, `json` is the wire
-//! mirror the dev endpoint serializes, and `method` is the API method spec.
+//! Split by concern: `registries` adapts the theme/workspace/widget specs,
+//! `json` is the wire mirror the dev endpoint serializes, and `method` is the
+//! API method spec.
 
 use crate::ferris::framework::{
-    descriptor as wit, descriptor_data as data, descriptor_network as network, descriptor_ui as ui,
-    types,
+    descriptor as wit, descriptor_network as network, descriptor_ui as ui, types,
 };
 
-mod doctype;
 mod json;
 mod method;
 #[path = "network.rs"]
 mod network_spec;
 mod registries;
 
-pub use doctype::{ConfigDoctype, ConfigField, ConfigIndex, FieldInput, doctype_meta};
 pub use json::{
     ConfigJson, DescriptorJson, HttpPolicyJson, RouteJson, SubscriptionJson, TlsClientJson,
     TlsServerJson,
@@ -53,18 +52,6 @@ pub use registries::{
 /// `http-policy`, `tls-client`, `tls-server`) resolve to the first declaration
 /// so a repeated one cannot silently change the surface halfway through.
 impl wit::Descriptor {
-    /// Every `doctype` declaration, in order.
-    #[must_use]
-    pub fn doctypes(&self) -> Vec<&data::Doctype> {
-        self.declarations
-            .iter()
-            .filter_map(|declaration| match declaration {
-                wit::Declaration::Doctype(doctype) => Some(doctype),
-                _ => None,
-            })
-            .collect()
-    }
-
     /// Every `route` declaration, in order.
     #[must_use]
     pub fn routes(&self) -> Vec<&network::Route> {

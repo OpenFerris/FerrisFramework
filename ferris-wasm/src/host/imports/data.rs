@@ -6,7 +6,7 @@
 //! - the **capability gate** ([`HostState::require`](crate::host::HostState::require)):
 //!   a call the app was not granted fails with `permission-denied` before the
 //!   service is touched — reads need `docstore-read`, writes `docstore-write`,
-//!   series allocation `docstore-write`, metadata `schema`;
+//!   series allocation `docstore-write`;
 //! - the **shape adaptation**: `write`/`apply` take the typed `write-op` record
 //!   (kind + optional name/data + disposition) and `get` is positional (`none`
 //!   for a missing row), so the guest needs neither a single-document `get` nor
@@ -262,7 +262,7 @@ where
         doctype: String,
     ) -> Result<String, WitError> {
         let call = with_state(accessor, |state| {
-            state.require(Capability::Schema)?;
+            state.require(Capability::DocstoreRead)?;
             Ok(state.call())
         })?;
         classify(call.api().docstore_doctype_json(&doctype).await)
@@ -272,7 +272,7 @@ where
         accessor: &wasmtime::component::Accessor<T, Self>,
     ) -> Result<Vec<String>, WitError> {
         let call = with_state(accessor, |state| {
-            state.require(Capability::Schema)?;
+            state.require(Capability::DocstoreRead)?;
             Ok(state.call())
         })?;
         Ok(call.api().field_types().await)
@@ -282,7 +282,7 @@ where
         accessor: &wasmtime::component::Accessor<T, Self>,
     ) -> Result<Vec<String>, WitError> {
         let call = with_state(accessor, |state| {
-            state.require(Capability::Schema)?;
+            state.require(Capability::DocstoreRead)?;
             Ok(state.call())
         })?;
         classify(call.api().schema_list_doctypes().await)

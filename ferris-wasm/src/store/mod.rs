@@ -3,10 +3,10 @@
 //! Split by concern: `registry` owns the store struct and the name → instance
 //! map, `prepared` keeps each app's compiled component for reloads and trap
 //! recovery, `load` publishes a component atomically, `describe` reads what an
-//! app declares, `requests` forwards HTTP/stream/job/UI calls, `doctypes` wires
-//! the declared schema and lifecycle hooks, `events` owns the deferred event
-//! queue, `hooks` adapts a store call to an engine hook, and `recovery` rebuilds
-//! an instance that trapped.
+//! app declares, `requests` forwards HTTP/stream/job/UI calls, `doctypes`
+//! registers the app's durable DocTypes and lifecycle hooks, `events` owns the
+//! deferred event queue, `hooks` adapts a store call to an engine hook, and
+//! `recovery` rebuilds an instance that trapped.
 
 mod describe;
 mod doctypes;

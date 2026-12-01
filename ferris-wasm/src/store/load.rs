@@ -40,10 +40,10 @@ impl PluginStore {
     }
 
     /// Load a component already in memory and atomically replace the current
-    /// plugin, without touching the schema registry or the engine hooks.
+    /// plugin, without touching the theme/workspace/UI registries or the engine
+    /// hooks.
     ///
-    /// Hot reloads want [`Self::swap_load_and_wire`] instead: this one leaves the
-    /// `DocTypes` of the new component unregistered.
+    /// Hot reloads want [`Self::swap_load_and_wire`] instead.
     ///
     /// On failure the previous plugin is kept and the error returned. Returns
     /// the fresh plugin on success.
@@ -102,13 +102,13 @@ impl PluginStore {
     /// Wire and publish a component already built by
     /// [`Self::preload_component`].
     ///
-    /// Wiring registers the app's `DocType`s and lifecycle events **before** the
-    /// swap, so no request reaches a plugin whose schema is not registered. A
-    /// failure leaves every previously published app serving.
+    /// Wiring installs the app's runtime registries and lifecycle hooks
+    /// **before** the swap, so no request reaches a plugin whose surface is not
+    /// registered. A failure leaves every previously published app serving.
     ///
     /// # Errors
     ///
-    /// Wiring fails (a `DocType` is refused, or `describe()` traps).
+    /// Wiring fails (`describe()` traps or a registry refuses a declaration).
     pub async fn publish_component(self: &Arc<Self>, plugin: &Arc<Plugin>) -> Result<()> {
         self.start_drainer();
         self.wire_events_of(plugin).await?;
@@ -121,12 +121,11 @@ impl PluginStore {
     /// On any failure the previously loaded plugin stays in place and is the one
     /// serving requests. This is the path every hot reload takes: swapping first
     /// and wiring afterwards left a window where the new component was live but
-    /// its `DocTypes` were neither in the registry nor hooked into the engine.
+    /// its runtime registries were not installed.
     ///
     /// # Errors
     ///
-    /// Returns an error when the component fails to compile or wire, or the
-    /// engine rejects a declared `DocType`.
+    /// Returns an error when the component fails to compile or wire.
     pub async fn swap_load_and_wire(
         self: &Arc<Self>,
         bytes: &[u8],
@@ -145,8 +144,7 @@ impl PluginStore {
     ///
     /// # Errors
     ///
-    /// Returns an error when the component fails to compile or wire, or the
-    /// engine rejects a declared `DocType`.
+    /// Returns an error when the component fails to compile or wire.
     pub async fn swap_load_and_wire_owned(
         self: &Arc<Self>,
         bytes: Vec<u8>,

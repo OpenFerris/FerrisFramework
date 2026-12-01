@@ -18,11 +18,9 @@ const INSTANTIATE_EPOCH_BUDGET: u64 = 1_000;
 /// What one successful `describe()` published for this instance.
 ///
 /// The host consumed the guest's `describe` export several times per boot and
-/// once per `/api/method` call, and every call restaged the `DocType`s declared
-/// through `schema.declare-doctype` into a vector nothing drained. Holding the
-/// answer here makes `describe` the one refresh primitive: it drains the
-/// declarations in the same guest call, projects the methods once, and later
-/// readers (`Plugin::descriptor`, `Plugin::methods_cached`, the store's
+/// once per `/api/method` call. Holding the answer here makes `describe` the one
+/// refresh primitive: it projects the methods once, and later readers
+/// (`Plugin::descriptor`, `Plugin::methods_cached`, the store's
 /// `describe_of`/`methods_for`) read the cache instead of re-entering the guest.
 pub struct Description {
     /// The typed descriptor the guest answered.
@@ -31,11 +29,6 @@ pub struct Description {
     ///
     /// [`MethodSpec`]: crate::descriptor::MethodSpec
     pub(crate) methods: Arc<[crate::descriptor::MethodSpec]>,
-    /// The `DocType` JSON staged by `schema.declare-doctype` during that same
-    /// `describe` call. Drained once by the wiring pass; a second take is empty.
-    ///
-    /// A short, synchronous lock: the vector is read and emptied, never awaited.
-    pub(crate) declared: parking_lot::Mutex<Vec<String>>,
 }
 
 /// A loaded app plugin, pinned to the engine its artifact selected (the base

@@ -274,10 +274,18 @@ fn cache_directory(project_dir: Option<&Path>) -> Option<PathBuf> {
 
 /// Compile, wire and publish one component.
 ///
-/// Reliability: `swap_load_and_wire` registers the app's `DocType`s and lifecycle
-/// events *before* publishing it, so no request ever reaches a plugin whose
-/// schema is not registered yet, and a component that fails to wire leaves the
-/// previously loaded apps serving.
+/// Reliability: `swap_load_and_wire` installs the app's runtime registries and
+/// lifecycle hooks *before* publishing it, so no request ever reaches a plugin
+/// whose surfaces are not registered yet, and a component that fails to wire
+/// leaves the previously loaded apps serving.
+///
+/// The app's **files** go first: its world (`plugins/<app>/`) is read, the
+/// metadata bundle is validated and applied, and every `DocType` is registered
+/// with [`PluginStore::register_app_doctypes`] before the component is
+/// published — so the engine's lifecycle hooks and virtual providers are wired
+/// with a schema that already exists. `hooks.json` is parsed and validated
+/// there but its handlers are not registered yet (see the TODO in
+/// [`super::plugin_world`]).
 ///
 /// Capabilities are no longer configured: the component's own `describe()`
 /// declaration installs the primordial set plus the specific capabilities it
@@ -285,12 +293,13 @@ fn cache_directory(project_dir: Option<&Path>) -> Option<PathBuf> {
 ///
 /// # Errors
 ///
-/// The file cannot be read, is not a valid component, or its `describe()`/
-/// `DocType` registration fails.
-///
+/// The file cannot be read, is not a valid component, its metadata bundle is
+/// invalid (the error names the file and field), or its `describe()`
+/// registration fails.
 pub async fn load(store: &Arc<PluginStore>, app: &AppComponent) -> Result<()> {
     let component = load_component(&app.path)
         .with_context(|| format!("cannot read app component {}", app.path.display()))?;
+    let definitions = apply_files(store, app).await?;
     store
         .swap_load_and_wire_owned(component, &app.name)
         .await
@@ -301,12 +310,62 @@ pub async fn load(store: &Arc<PluginStore>, app: &AppComponent) -> Result<()> {
                 app.path.display()
             )
         })?;
+    // The component is live now: a virtual DocType/field provider can be bound
+    // to its instance. Registration is the same call, keyed by fingerprint, so
+    // this only rebinds; it never re-registers the schema.
+    if let Some(definitions) = definitions {
+        store
+            .register_app_doctypes(&app.name, definitions)
+            .with_context(|| format!("cannot bind the DocTypes of app `{}`", app.name))?;
+    }
     info!(
         app = %app.name,
         path = %app.path.display(),
         "app plugin loaded"
     );
     Ok(())
+}
+
+/// Apply the metadata bundle of `app`'s world and register its `DocTypes`.
+///
+/// `Ok(None)` when the store knows no world for the app (a store built without
+/// a worlds root): there are no files to read, so there is nothing to apply.
+/// The definitions are returned so the caller can rebind the virtual providers
+/// once the component is published.
+async fn apply_files(store: &Arc<PluginStore>, app: &AppComponent) -> Result<Option<Vec<String>>> {
+    let Some(world) = store.world_of(&app.name) else {
+        return Ok(None);
+    };
+    let applied = super::plugin_world::apply_world_metadata(
+        store.pool(),
+        &world,
+        super::plugin_world::Customizations::Skip,
+    )
+    .await
+    .with_context(|| {
+        format!(
+            "app `{}` has invalid metadata in {}",
+            app.name,
+            world.display()
+        )
+    })?;
+    let definitions = super::plugin_world::doctype_definitions(&applied.bundle)
+        .with_context(|| format!("cannot register the DocTypes of app `{}`", app.name))?;
+    store
+        .register_app_doctypes(&app.name, definitions.clone())
+        .with_context(|| format!("cannot register the DocTypes of app `{}`", app.name))?;
+    if applied.is_empty() {
+        debug!(app = %app.name, "app world declares no file metadata");
+    } else {
+        info!(
+            app = %app.name,
+            doctypes = applied.report.doctypes.total(),
+            fixtures = applied.report.fixtures.total(),
+            reports = applied.report.reports.total(),
+            "app metadata applied from files"
+        );
+    }
+    Ok(Some(definitions))
 }
 
 /// Read the `[config]` table of a world's `config.toml`, as the strings the guest
@@ -425,13 +484,16 @@ pub async fn seed_config(pool: &Db, app: &str, values: &BTreeMap<String, String>
 ///
 /// Each app's world `config.toml` is applied to `tabAppConfig` before the
 /// component is loaded (see [`read_world_config`]), so a plugin's effective
-/// configuration comes from the site's file rather than from defaults.
+/// configuration comes from the site's file rather than from defaults. The
+/// app's metadata bundle (`doctypes/`, `fixtures/`, `hooks.json`, reports and
+/// scripts) is validated and applied before **any** component is published.
 ///
 /// # Errors
 ///
 /// The plugin store's wasmtime engine cannot be configured, the directory cannot
 /// be read, an app listed in [`AppsConfig::enabled`] is missing, a world's
-/// `config.toml` is invalid, or a component fails to load.
+/// `config.toml` is invalid, a metadata bundle is invalid (the error names the
+/// file and field), or a component fails to load.
 pub async fn bootstrap(
     pool: Db,
     apps: &AppsConfig,
@@ -467,26 +529,119 @@ pub async fn bootstrap(
     // Prepare every world and config before any component is published. The
     // preload reads each app's `requires-apps`; nothing is registered or
     // swapped yet, so a published app can never outrun its dependency.
-    for app in &discovered {
-        // The app's world exists before it is loaded: its customizations,
-        // files and secrets live there, and an export at runtime must not race
-        // the first boot.
-        let world = ferris_core::plugins::ensure_world_at(&dir, &app.name)
+    let worlds = prepare_worlds(&pool, &dir, &discovered).await?;
+    let (mut preloaded, requires) = preload_all(&store, &discovered).await?;
+    let ordered = order_by_dependencies(&discovered, &requires)?;
+
+    // The files come before any component is published. Each app's bundle is
+    // validated and applied in dependency order, so a fixture or a hook that
+    // targets a dependency's DocType finds it registered, and a bundle with a
+    // bad file stops the boot naming that file instead of leaving the Desk
+    // with an app whose schema does not exist.
+    //
+    // This runs *before* `Server::run`: its `sync_registry` calls
+    // `DoctypeStore::load_into_registry`, which would register these names as
+    // framework-origin rows and make every later bundle look reserved.
+    let mut definitions = apply_metadata_files(&store, &pool, &ordered, &worlds).await?;
+    publish_ordered(&store, &ordered, &mut preloaded, &mut definitions).await?;
+    info!(
+        count = ordered.len(),
+        dir = %dir.display(),
+        "app plugins loaded"
+    );
+    Ok(Some(store))
+}
+
+/// Ensure the world of every discovered app exists and seed its `[config]`.
+///
+/// A world must exist before its component is loaded: its customizations,
+/// files, secrets and metadata live there, and an export at runtime must not
+/// race the first boot. `config.toml` is applied before `describe()`, so the
+/// guest and the first `config-get` already see the operator's values.
+async fn prepare_worlds(
+    pool: &Db,
+    dir: &Path,
+    discovered: &[AppComponent],
+) -> Result<BTreeMap<String, PathBuf>> {
+    let mut worlds = BTreeMap::new();
+    for app in discovered {
+        let world = ferris_core::plugins::ensure_world_at(dir, &app.name)
             .with_context(|| format!("cannot prepare the world for app `{}`", app.name))?;
         debug!(app = %app.name, world = %world.display(), "app world ready");
-        // The world's `config.toml` is the app's effective configuration in this
-        // site, applied before `load` so `describe()` and the first `config-get`
-        // already see the operator's values.
         if let Some(values) = read_world_config(&world)? {
-            seed_config(&pool, &app.name, &values)
+            seed_config(pool, &app.name, &values)
                 .await
                 .with_context(|| format!("cannot apply the config of app `{}`", app.name))?;
             debug!(app = %app.name, keys = values.len(), "app config seeded");
         }
+        worlds.insert(app.name.clone(), world);
     }
-    let (mut preloaded, requires) = preload_all(&store, &discovered).await?;
-    let ordered = order_by_dependencies(&discovered, &requires)?;
-    for app in &ordered {
+    Ok(worlds)
+}
+
+/// Validate and apply every app's metadata bundle, in dependency order, and
+/// register its `DocType`s with the store.
+///
+/// Returns the `DocType` JSON of each app so the caller can rebind the virtual
+/// providers once the component is published (registration before the swap is
+/// what wires the engine's lifecycle hooks).
+async fn apply_metadata_files(
+    store: &Arc<PluginStore>,
+    pool: &Db,
+    ordered: &[AppComponent],
+    worlds: &BTreeMap<String, PathBuf>,
+) -> Result<BTreeMap<String, Vec<String>>> {
+    let mut definitions = BTreeMap::new();
+    for app in ordered {
+        let world = worlds
+            .get(&app.name)
+            .ok_or_else(|| anyhow::anyhow!("the world of app `{}` was not prepared", app.name))?;
+        let applied = super::plugin_world::apply_world_metadata(
+            pool,
+            world,
+            super::plugin_world::Customizations::Skip,
+        )
+        .await
+        .with_context(|| {
+            format!(
+                "app `{}` has invalid metadata in {}",
+                app.name,
+                world.display()
+            )
+        })?;
+        let app_definitions = super::plugin_world::doctype_definitions(&applied.bundle)
+            .with_context(|| format!("cannot register the DocTypes of app `{}`", app.name))?;
+        store
+            .register_app_doctypes(&app.name, app_definitions.clone())
+            .with_context(|| format!("cannot register the DocTypes of app `{}`", app.name))?;
+        if applied.is_empty() {
+            debug!(app = %app.name, "app world declares no file metadata");
+        } else {
+            info!(
+                app = %app.name,
+                doctypes = applied.report.doctypes.total(),
+                fixtures = applied.report.fixtures.total(),
+                reports = applied.report.reports.total(),
+                "app metadata applied from files"
+            );
+        }
+        definitions.insert(app.name.clone(), app_definitions);
+    }
+    Ok(definitions)
+}
+
+/// Publish each preloaded component, in dependency order.
+///
+/// The instance is live after `publish_component`, which is when a virtual
+/// `DocType`/field provider can be bound to it; the registration is keyed by
+/// fingerprint, so the second call only rebinds.
+async fn publish_ordered(
+    store: &Arc<PluginStore>,
+    ordered: &[AppComponent],
+    preloaded: &mut BTreeMap<String, Arc<ferris_wasm::Plugin>>,
+    definitions: &mut BTreeMap<String, Vec<String>>,
+) -> Result<()> {
+    for app in ordered {
         let plugin = preloaded.remove(&app.name).ok_or_else(|| {
             anyhow::anyhow!("app `{}` was not preloaded before publishing", app.name)
         })?;
@@ -497,18 +652,18 @@ pub async fn bootstrap(
                 app.path.display()
             )
         })?;
+        if let Some(app_definitions) = definitions.remove(&app.name) {
+            store
+                .register_app_doctypes(&app.name, app_definitions)
+                .with_context(|| format!("cannot bind the DocTypes of app `{}`", app.name))?;
+        }
         info!(
             app = %app.name,
             path = %app.path.display(),
             "app plugin loaded"
         );
     }
-    info!(
-        count = ordered.len(),
-        dir = %dir.display(),
-        "app plugins loaded"
-    );
-    Ok(Some(store))
+    Ok(())
 }
 
 /// Compile every discovered app once and read its `requires-apps`, without

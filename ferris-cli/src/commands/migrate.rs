@@ -75,16 +75,25 @@ pub fn run(args: super::MigrateArgs, config: &CliConfig) -> Result<()> {
             return Err(anyhow::anyhow!("{failed} migration(s) failed"));
         }
 
-        // The app's own copy of its customizations wins at deploy time, the way
-        // Frappe applies fixtures on migrate. This is where an exported world
-        // becomes effective metadata again on a fresh database; `serve` does not
-        // do it so a Desk edit made after the last export is never silently
-        // reverted by a restart.
-        let applied = super::plugin_world::apply_all(&pool, &plugins, &config.apps.enabled).await?;
-        if applied > 0 {
+        // The app's file metadata is the source of truth at deploy time:
+        // `doctypes/`, its exported `customizations/` and the fixtures/reports/
+        // scripts rows are applied in the contract's order, one report per app.
+        // `serve` only applies the bundle, so a Desk edit not yet exported is
+        // never reverted by a restart.
+        let applied = super::plugin_world::apply_all_metadata(
+            &pool,
+            &plugins,
+            &config.apps.enabled,
+            super::plugin_world::Customizations::Apply,
+        )
+        .await?;
+        for world in &applied {
             info!(
-                "Applied {applied} plugin customization(s) from {}.",
-                plugins.display()
+                "Applied app `{}` metadata from {}: {}; {} customization(s).",
+                world.bundle.app,
+                plugins.display(),
+                super::plugin_world::counters_line(&world.report),
+                world.customizations
             );
         }
 

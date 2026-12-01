@@ -85,10 +85,6 @@ pub struct HostState {
     worlds_root: Option<PathBuf>,
     /// The world mounted for this instance, once `mount_world` ran.
     world: Option<PathBuf>,
-    /// `DocType` documents the app declared through `schema.declare-doctype` during
-    /// `describe()`. Consumed by the plugin store after the call returns, so a
-    /// declaration that fails validation never reaches the registry.
-    pub(super) declared_doctypes: Vec<String>,
     /// Whether the shared engine has the WebAssembly threads proposal on, so a
     /// declared `threads` capability can be honoured. Set from
     /// [`RuntimeConfig`](crate::RuntimeConfig) at instantiation; `false` for a
@@ -133,7 +129,6 @@ impl HostState {
             subscriptions: None,
             described: false,
             secret_config_keys: BTreeSet::new(),
-            declared_doctypes: Vec::new(),
             worlds_root: None,
             world: None,
             threads_supported: false,
@@ -144,13 +139,6 @@ impl HostState {
     #[must_use]
     pub fn api(&self) -> &std::sync::Arc<dyn HostApi> {
         &self.api
-    }
-
-    /// Take the `DocType` documents declared through `schema.declare-doctype` since the
-    /// last call. The vector is emptied so a second `describe()` cannot replay
-    /// the same declarations.
-    pub fn take_declared_doctypes(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.declared_doctypes)
     }
 
     /// Per-instance resource ceiling the store applies.
@@ -429,7 +417,7 @@ impl HostState {
     ///   host looked for.
     ///
     /// **Primordial** capabilities (`routes`, `http`, `docstore-read`,
-    /// `docstore-write`, `filesystem`, `config`, `schema`, `scheduler`,
+    /// `docstore-write`, `filesystem`, `config`, `scheduler`,
     /// `notifications`, `pubsub`) keep the old rule — the manifest alone —
     /// because they are the services an app needs to exist and the host's own
     /// policy already bounds them. Requiring a per-app approval for them would
@@ -607,7 +595,6 @@ mod tests {
             Capability::DocstoreRead,
             Capability::DocstoreWrite,
             Capability::Config,
-            Capability::Schema,
             Capability::Scheduler,
             Capability::Notifications,
             Capability::Pubsub,

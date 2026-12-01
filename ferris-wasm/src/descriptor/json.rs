@@ -13,7 +13,6 @@ use ferris_core::themes::ThemeSpec;
 use ferris_core::ui_extensions::{DashboardSpec, UiExtensionSpec, WebsiteSpec, WidgetDefSpec};
 use ferris_core::workspaces::{WorkspaceFolderSpec, WorkspaceSpec};
 
-use super::doctype::ConfigDoctype;
 use super::method::MethodSpec;
 use super::registries::{
     dashboard_spec, form_view_spec, website_spec, widget_def_spec, workspace_spec,
@@ -131,7 +130,6 @@ pub struct DescriptorJson {
     pub tls_client: Option<TlsClientJson>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tls_server: Option<TlsServerJson>,
-    pub doctypes: Vec<ConfigDoctype>,
     pub themes: Vec<ThemeSpec>,
     pub folders: Vec<WorkspaceFolderSpec>,
     pub workspaces: Vec<WorkspaceSpec>,
@@ -180,11 +178,6 @@ impl From<&Descriptor> for DescriptorJson {
             http_policy: described.http_policy().map(http_policy_json),
             tls_client: described.tls_client().map(tls_client_json),
             tls_server: described.tls_server().map(tls_server_json),
-            doctypes: described
-                .doctypes()
-                .into_iter()
-                .map(ConfigDoctype::from)
-                .collect(),
             themes: described
                 .themes()
                 .into_iter()

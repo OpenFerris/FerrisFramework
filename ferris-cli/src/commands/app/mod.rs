@@ -23,7 +23,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use ferris_core::plugins::{WORLD_DIRS, ensure_world_at, is_valid_app_name};
-use ferris_core::site::{AppManifest, SiteManager};
+use ferris_core::site::{AppManifest, SiteManager, TEMPLATE_WORLD};
 use ferris_wasm::LifecycleHook;
 use ferris_wasm::trust::{self, GrantSet, TrustStore};
 use toml_edit::{Array, DocumentMut, Item, Table, Value};
@@ -393,6 +393,10 @@ fn install_package(
         // against this binary must not replace a working one and take every
         // site down on its next boot.
         let package = AppManifest::read(source)?;
+        // The files are the source of truth: a malformed/contract-breaking
+        // bundle aborts the install before the catalogue (and every site that
+        // copies it) is touched.
+        check_package_metadata(source)?;
         let requested = verified
             .as_ref()
             .map_or_else(GrantSet::default, |verified| verified.grants.clone());
@@ -417,6 +421,13 @@ fn install_package(
             .map(|manifest| manifest.version);
         let manifest = catalogue.install_global_app(source)?;
         let destination = catalogue.global_app_dir(&manifest.name)?;
+        // The metadata tree travels with the package. It lands at the catalogue
+        // root (a bench that serves the catalogue directly reads that as its
+        // dev world) and in the `world/` template a site copies into its
+        // instance. Both layouts are accepted: next to `plugin.toml` or inside
+        // the template, which is what `ferris build` writes.
+        super::plugin_world::ship_metadata(source, &destination)?;
+        super::plugin_world::ship_metadata(source, &destination.join(TEMPLATE_WORLD))?;
         if verified.is_some() {
             fs::copy(
                 source.join(trust::SIGNATURE_FILE),
@@ -445,11 +456,12 @@ fn install_package(
         write_grants(&destination.join("world"), &GrantSet::default())?;
         (manifest, None)
     };
-    // The world is now in place: let the app prepare its data/schema before the
-    // command reports success. An app that does not implement `app-install`
-    // answers 404 and is skipped; a real failure fails the install visibly.
-    // There is no site database here, so this pass gets a throwaway in-memory
-    // pool — the durable per-site work runs again from `site install-app`.
+    // The world is now in place. Let the app prepare its data/schema before
+    // the command reports success: loading it applies the world's metadata
+    // bundle to a throwaway in-memory database (there is no site database at
+    // this scope; the durable work runs again from `site install-app` and
+    // `ferris migrate`). An app that does not implement `app-install` answers
+    // 404 and is skipped; a real failure fails the install visibly.
     let destination = catalogue.global_app_dir(&manifest.name)?;
     super::app_hooks::run_standalone(
         &destination.join(format!("{}.wasm", manifest.name)),
@@ -557,6 +569,30 @@ pub(super) fn validate_component(path: &Path, name: &str) -> Result<serde_json::
             serde_json::from_str(&json)
                 .with_context(|| format!("`{}` described an unreadable projection", path.display()))
         })
+}
+
+/// Validate the metadata a package ships before anything is copied.
+///
+/// A package may carry the tree next to `plugin.toml`, inside its `world/`
+/// template, or both; each location is a complete bundle on its own and is
+/// validated where it is, so a parse/contract error names the operator's own
+/// file — not a temporary copy. The applying pass itself (`DocType` registration,
+/// fixtures, reports and scripts) runs when the component is loaded with its
+/// world, which is the one path `serve`/`dev`/`site install-app` also use.
+fn check_package_metadata(package: &Path) -> Result<()> {
+    let template = package.join(TEMPLATE_WORLD);
+    if template.is_dir() {
+        super::plugin_world::read_world_metadata(&template)
+            .with_context(|| format!("the metadata in {} is invalid", template.display()))?;
+    }
+    if super::plugin_world::METADATA_ENTRIES
+        .iter()
+        .any(|entry| package.join(entry).exists())
+    {
+        super::plugin_world::read_world_metadata(package)
+            .with_context(|| format!("the metadata in {} is invalid", package.display()))?;
+    }
+    Ok(())
 }
 
 /// Assemble the one-app package `install_global_app` expects.
@@ -727,6 +763,9 @@ fn install(
     if source.is_dir() {
         let verified = verify_source(source, options)?;
         let package = AppManifest::read(source)?;
+        // The metadata bundle is validated before the component is published:
+        // a malformed file must not replace a working app.
+        check_package_metadata(source)?;
         let requested = verified
             .as_ref()
             .map_or_else(GrantSet::default, |verified| verified.grants.clone());
@@ -742,6 +781,10 @@ fn install(
         publish_component(dir, &package.name, &bytes)?;
         ensure_world_at(dir, &package.name)?;
         let world = dir.join(&package.name);
+        // The metadata the package ships lands in the world the runtime reads;
+        // loading the component (in `finish_install`) applies it to a throwaway
+        // database before the app's install hook runs.
+        super::plugin_world::ship_metadata(source, &world)?;
         if verified.is_some() {
             fs::copy(
                 source.join(trust::SIGNATURE_FILE),
@@ -803,7 +846,8 @@ fn publish_component(dir: &Path, name: &str, bytes: &[u8]) -> Result<()> {
 }
 
 fn finish_install(dir: &Path, config_path: &Path, enabled: &[String], name: &str) -> Result<()> {
-    // The component and the world are in place; let the app prepare itself.
+    // Let the app prepare itself. Loading it applies its world's metadata
+    // bundle to a throwaway database and fails with the file if it is invalid.
     // A `404` (no hook) is success; a real failure fails the command.
     super::app_hooks::run_standalone(
         &dir.join(format!("{name}.wasm")),

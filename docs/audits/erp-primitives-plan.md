@@ -1,0 +1,261 @@
+# Primitivas ERP para Ferris — verificación y plan
+
+**Fecha:** 2026-12-01
+**Repos:** FerrisFramework `815127de` (`develop`) · FerrisCore `28928ce` (`develop`) · FerrisDocs `fcb5f9b7`
+**Método:** lectura de código (`archivo:línea`), sin compilar ni ejecutar tests.
+**Alcance:** contrastar las 15 primitivas propuestas con el contrato 0.4.0 real y
+ordenar el trabajo. Las cifras de ERPNext (537 DocTypes, 1.729 reglas, etc.) son
+externas y **no** se han verificado aquí.
+
+---
+
+## 1. Veredicto por primitiva
+
+| # | Primitiva | Veredicto | Brecha real |
+|---|---|---|---|
+| P0.1 | Identidad de servicio | **Parcial** | `handle_job` pasa `None`; `JobContext.user_id` existe y **nunca se rellena**; lifecycle anónimo; no hay roles de app ni auditoría. `None` no es Guest en el motor: es anónimo con default-deny. |
+| P0.2 | `apply` + transición | **Parcial** | `ApplyKind` tiene 3 variantes, pero el WIT `op-kind` ya tiene 4 (`create`). `set_docstatus_in_tx` existe y es privado. Los `after-*` de `apply` corren **dentro** de la transacción (eventos fantasma). Naming sólo se quema en los caminos `create`. |
+| P0.3 | Declaración masiva | **Parcial** | `describe()` tiene presupuesto propio (~10 s), pero **todas** las declaraciones comparten ese único presupuesto. El descriptor ya admite N DocTypes (subset). Validación previa, registro incremental. `declare-doctype` fuera de `describe` se acepta y se pierde. No hay detección de duplicados intra-lote. |
+| P0.4 | Concurrencia real | **Confirmado** | Un `Plugin` = un `wasmtime::Store` tras `tokio::sync::Mutex`. `.instances(8)` es un `StoreLimits`, no un pool. No hay config `instances`. `threads` existe pero no se puede activar por configuración. |
+| P0.5 | Entrega duradera | **Confirmado** | Cola en memoria `MAX_PENDING = 1024` **por store** (no por app), descarta el evento nuevo con `warn!`; reintento sólo ante trap (2); sin outbox, DLQ ni backpressure. |
+| P1.6 | Reglas | **Parcial** | Soporta `== != > < ... && \|\| !`, `in`, listas. No soporta `===`, `!==`, `__islocal`, `__unsaved`, `parent.`, `.length`, `.includes`. **Lo grave:** varios de esos se resuelven como campo vacío y desactivan la regla en silencio; sólo `===`, `!==` y `.includes(...)` fallan. `depends_on` no se evalúa en servidor por diseño. |
+| P1.7 | Defaults / `fetch_from` | **Parcial** | `Today/Now/__user/:Company` no existen (0 ocurrencias). Defaults de servidor sólo para `Single`; en el resto se guardan literales o no se aplican. `fetch_from` sólo en el Desk. No hay `DefaultProvider`. |
+| P1.8 | `select` / Links / `link_filters` | **Parcial** | No hay `Permission::Select`; el flag `select` de `Custom DocPerm` es un override de reglas, no el derecho. `validate_link` es un **no-op** que dice lo contrario en su comentario; un Link inexistente se guarda. `link_filters` no existe. |
+| P1.9 | Decimal/moneda | **Parcial** | El DDL es `NUMERIC(21,9)`/`DECIMAL`, no `DOUBLE`, pero el bind, la lectura y los agregados son `f64`: la precisión se pierde en Rust. No hay `rust_decimal`; `bigdecimal` entra sólo por `sqlx`. |
+| P1.10 | Client Script campo/grid | **Parcial** | Existe API (`doc`, `get_value`, `set_value`, `refresh`, `call`, `on/off`) y 4 eventos (`validate`, `before_save`, `after_save`, `refresh`). No hay `on_field_change`, eventos de fila, `refresh_field` ni `set_field_property`. |
+| P1.11 | Reportes grandes | **Parcial** | `Report` no declara filtros; Query Report los pinta desde placeholders, Script Report recibe `{}`. `PreparedReport` es andamiaje: tabla + `prepare` síncrono llamado sólo por un test, sin job ni ruta de creación. Topes 10k/50k y 30 s. |
+| P1.12 | Presupuestos | **Parcial** | `PER_CALL_EPOCH_BUDGET = 1.000` ticks (~10 s) para todo, incluido `handle-job`. El job tiene `timeout = 300 s`, pero el guest muere a los ~10 s. Sin presupuestos por export ni por rol. |
+| P1.13 | Import/export por cursor | **Parcial** | `MAX_IMPORT_ROWS = 1.000`, `MAX_EXPORT_ROWS = 10.000`, `OFFSET` confirmado. Sin keyset ni checkpoint persistido; el export pagina por offset. |
+| P1.14 | Observabilidad por app | **Parcial** | Logs con método/path/status/duración/user/ip, **sin app**. `request-id` llega al guest HTTP pero no a los logs; `job-id` no llega al guest. Dependencias de métricas/OTel declaradas y sin usar. |
+| P1.15 | DocTypes de framework | **Parcial** | Existen, con esquema distinto. `Version` es la versión de la app, **no** el historial (eso es `tab_version`). `Role Profile`/`Module Profile` no se expanden. `Has Role` no autoriza. Faltan nombres en la lista de reservados (`Communication`, `Email Queue`, `Notification`, `ToDo`, `Tag`). |
+
+---
+
+## 2. Correcciones al análisis
+
+1. **`None` no es Guest en el motor.** Es Guest en `platform.current-user`/`can`
+   (`host_impl/context.rs:121-138`) y anónimo con default-deny en `data.*`
+   (`ferris-document/src/engine/support/perm.rs:439-450`). Hoy `can` puede decir
+   «sí» y `get` devolver `permission-denied` en la misma llamada.
+2. **`JobContext.user_id` no se ignora: nunca se rellena.** Sólo se usa
+   `with_attempt` en el worker; ningún llamador invoca `with_user`
+   (`ferris-jobs/src/job.rs:228-264`, `worker/processing.rs:93-94`).
+3. **Los lifecycle hooks anónimos contradicen el WIT**, que promete «the site
+   operator» y que son el lugar para sembrar datos
+   (`ferris-wasm/wit/ferris.wit:1663-1682` vs `plugin/lifecycle.rs:95,120`).
+   Hoy un `app-install` sólo puede escribir `config` y `/world`.
+4. **`write-op` tiene cuatro variantes**, no tres: `create` además de
+   `update/upsert/delete` (`ferris.wit:427-436`). `ApplyKind` es un tipo interno.
+5. **`describe()` no comparte el presupuesto de la petición**: tiene el suyo
+   (~10 s). Lo cierto es que todas las declaraciones comparten ese único
+   presupuesto (`plugin/call.rs:98-109,170-189`).
+6. **Los `after-*` no siempre van post-commit.** `apply` upsert/update,
+   `create_bulk` y `set-status` los ejecutan antes o dentro de la transacción.
+   Un lote revertido puede emitir eventos de filas que no existen.
+7. **El naming no se quema en `apply`** (mint in-tx), pero sí en `create` y
+   `create_bulk`, que mintean antes de abrir la transacción.
+8. **`validate_link` no valida.** El comentario dice que lo hace el engine; no
+   hay comprobación de existencia en `engine/write` ni en `validation`.
+9. **`Currency` no es `DOUBLE` en el DDL**, pero sí `f64` en bind, lectura y
+   agregados: el problema es Rust, no el tipo SQL.
+10. **`declare-doctype` fuera de `describe()` no falla**: devuelve `Ok` y se
+    pierde porque el drenaje ocurre una sola vez (`host/imports/schema.rs:41-52`).
+11. **La cola de eventos es por store, no por app**; una app ruidosa consume el
+    cupo de las demás (`store/registry.rs:37-41`, `store/events.rs:331-333`).
+12. **`threads` no se puede activar por configuración**: sólo por
+    `RuntimeConfig` programático; el CLI usa `Default`
+    (`plugin_boot.rs:245-249`).
+13. **`Version` no es el `Version` de Frappe.** El historial real es
+    `tab_version` (`ferris-document/src/versioning.rs:10-42`); el DocType
+    `Version` es la release de la app (`ferris-server/src/doctypes.rs:95-114`).
+
+---
+
+## 3. Plan por fases
+
+Cada fase es un PR independiente, con gates de §4 de `AGENTS.md`. El esfuerzo
+es de orden de magnitud (ingeniero senior, sin QA ni migración).
+
+### Fase 0 — Corrección de bugs de contrato (Core, ~1 semana)
+
+No añade primitivas; elimina comportamientos que invalidarían cualquier cosa
+construida encima.
+
+- Mover los `after-*` de `apply`/`create_bulk`/`set_docstatus` a **post-commit**,
+  recolectando documentos antes de encolar (`engine/write/apply.rs`,
+  `insert.rs`, `docstatus.rs`). Test de regresión: lote revertido no emite
+  eventos; `submitted` es visible para el propio handler.
+- Rechazar `schema.declare-doctype` después del primer `describe()` con
+  `validation-failed` (3 líneas, sin WIT).
+- Detectar duplicados intra-lote en `prepared_metas`.
+- Corregir el WIT donde miente: principal de lifecycle y alcance de
+  `declare-doctype` (sin cambio de tipos).
+
+**Aceptación:** ningún evento describe una fila revertida; un `declare-doctype`
+tardío falla con error tipado; un lote con dos DocTypes iguales se rechaza.
+
+### Fase 1 — P0.1 Identidad de servicio (1–2 semanas)
+
+- Rellenar `JobContext.user_id` al encolar desde una petición autenticada y
+  resolverlo en `PluginJobHandler::handle` → `handle_job_as`.
+- Principal de servicio `app:<name>` para cron y lifecycle, con roles declarados
+  en `plugin.toml` y **aprobados por el operador** en `grants.toml` (contrato
+  nuevo, aditivo). La app no puede autoconcederse roles.
+- `lifecycle_hook_for(..., principal)` y CLI pasando el operador del site.
+- Auditoría: `jobs.created_by` (la tabla ya tiene `metadata`) y evento
+  `AppInstalled`/`AppMigrated`.
+- Alinear `platform.current-user`, `platform.can` y el motor: un mismo `None`
+  no puede ser Guest en un plano y anónimo en otro.
+
+**Aceptación:** un job escribe en sus DocTypes con permisos de servicio;
+`current-user` devuelve `app:<name>` en cron y el usuario en jobs de petición;
+un job no puede actuar como usuario arbitrario; el operador ve y aprueba roles;
+queda traza app/job/principal.
+
+**Riesgo:** dar principal de sistema a lifecycle sin aprobación convierte
+`app install` en ejecución arbitraria sobre DocTypes.
+
+### Fase 2 — P1.9 Decimal exacto (**bloqueo de contabilidad**, 30–45 días)
+
+Va **antes** de P0.2 si el ERP va a postear asientos. `apply` con submit/cancel
+produce GL/SLE; hacerlo sobre `f64` es construir sobre arena.
+
+- Escalar decimal en `Value` (o string canónico) y fieldtype `Decimal`/`Money`.
+- Bind/lectura exactos en SQLite (texto o unidades mínimas) y
+  `NUMERIC`/`DECIMAL` en Postgres/MySQL.
+- Agregados, reportes, validación, bindings TS y formato del Desk.
+- Migración documentada de `Currency`.
+
+**Aceptación:** `0.1 + 0.2 = 0.3`; sumas de 10.000 líneas no derivan; redondeo
+configurable; ningún importe contable usa `f64`.
+
+### Fase 3 — P0.2 `apply` con transición (2–3 semanas)
+
+Depende de Fase 0 (hooks post-commit) y Fase 2 (importes).
+
+- Exponer `set_docstatus_in_tx` como `pub(in crate::engine)`.
+- Añadir `submit`/`cancel` (o `transition`) a `op-kind` y a `ApplyKind`; como
+  0.4.0 es dev, se puede plegar en 0.4.0 sin arrastrar alias. Si se prefiere
+  política estricta, es 0.5.0 + `wit_version` + scaffold + docs.
+- `write-disposition.silent` sigue significando «sin reentrada del plugin», no
+  «sin hooks».
+- Hooks `after-*` una sola vez, tras el commit.
+
+**Aceptación:** un `apply` crea factura + GL + SLE + saldo y la deja submitted
+en una transacción; si falla una línea no queda nada; `cancel` revierte en la
+misma transacción; el naming no se quema al revertir.
+
+### Fase 4 — P0.3 Declaración masiva (1 semana)
+
+Paralelizable con Fase 1. No necesita WIT nuevo: `schema.declare-doctype` acepta
+un array JSON en el mismo `string`.
+
+- Validar el lote completo contra el registry **y contra sí mismo**.
+- Registro en staging y publicación en bloque (o DDL idempotente + rollback).
+- Presupuesto propio de `describe` configurable (`describe_budget_ms`), con
+  techo del operador.
+
+**Aceptación:** 537 DocTypes describen dentro del presupuesto; un DocType
+inválido no registra ninguno; el error nombra DocType y campo.
+
+### Fase 5 — P0.5 Entrega duradera de eventos (1–2 semanas)
+
+Depende de Fase 0 (sin fantasmas) y Fase 1 (identidad).
+
+- Outbox en tabla del host, drenaje idempotente, reintentos con backoff y
+  dead-letter reprocesable.
+- Cola/cupo por app, no por store.
+- Métricas: pendientes, entregados, fallidos, descartados.
+
+**Aceptación:** una ráfaga de 10.000 eventos no pierde ninguno; un trap va a
+reintento o DLQ; el operador ve y reprocesa la DLQ.
+
+### Fase 6 — P1.6/P1.7/P1.8 Núcleo funcional ERP (5–7 semanas, en paralelo)
+
+- **P1.6 primero, 1–2 días:** que toda construcción no soportada sea
+  `RuleError`. Hoy `parent.`, `.length`, `__islocal` desactivan reglas en
+  silencio. Después, gramática JS-like y contexto `parent` (8–12 días).
+- **P1.8, 5–8 días:** `validate_link` real en batch (respetando
+  `ignore_user_permissions` y `Dynamic Link`), `Permission::Select` separado del
+  flag de override, `link_filters` en metadata y picker.
+- **P1.7, 10–15 días:** `DefaultProvider` (fecha/hora/zona, usuario, tenant),
+  defaults en create para todos los DocTypes, `fetch_from` server-side con una
+  lectura por campo y autorización del destino.
+
+Nota: P1.8 y P1.7 dependen de Fase 1 para `__user`, y de Fase 2 si tocan
+importes.
+
+### Fase 7 — P0.4 Pool de instancias (3–4 semanas, decisión de producto)
+
+- Contrato multi-réplica documentado primero (Postgres/MySQL, sesiones
+  compartidas, un scheduler, sin estado de negocio en memoria).
+- Pool opcional `[apps.<name>] instances = N`, round-robin/least-busy,
+  recuperación de trap por instancia, `describe`/registro una sola vez,
+  caché por instancia.
+- `threads` sigue reservado: no hay target Rust que emita un componente
+  threaded válido.
+
+**Umbral:** si el objetivo es <5 usuarios concurrentes por app, esto es P1 y va
+después de Fase 6.
+
+### Fase 8 — Reportes, presupuestos y migraciones (6–10 semanas)
+
+- **P1.12, 5–8 días:** presupuesto por export (`http_call_budget_ms`,
+  `job_call_budget_ms`, `describe_budget_ms`, `lifecycle_budget_ms`); pasar
+  `job.timeout` al epoch. Es prerrequisito de P1.11.
+- **P1.11, 12–18 días:** `filters` declarativos en `Report`, pintado en Script
+  Report, `PreparedReport` como job real con ruta y resultado paginado.
+- **P1.13, 10–15 días:** cursor/keyset en list/export y checkpoint persistido
+  para import/export por lotes.
+
+### Fase 9 — Producto y operación (8–12 semanas)
+
+- **P1.10** Client Script: `on_field_change`, `refresh_field`, eventos de fila y
+  API de grid limitada; el servidor sigue siendo la autoridad.
+- **P1.14** Observabilidad por app: duración/espera de lock/memoria/traps/cola,
+  `request_id` en logs, `job-id` en el contexto, endpoint de métricas.
+- **P1.15** Compatibilidad de DocTypes: desambiguar `Version`, decidir
+  `Role Profile`/`Module Profile` (expandir o retirar), completar la lista de
+  reservados y la tabla de campos de `User`/`Report`/`Print Format`.
+
+---
+
+## 4. Orden recomendado
+
+1. **Fase 0** (1 semana): sin esto, eventos y declaraciones mienten.
+2. **Fase 1** P0.1 (1–2 semanas): desbloquea jobs y lifecycle.
+3. **Fase 4** P0.3 (1 semana): paralelizable, desbloquea esquemas grandes.
+4. **Fase 2** P1.9 (6–9 semanas): obligatorio antes de contabilidad.
+5. **Fase 3** P0.2 (2–3 semanas): encima de decimal y hooks correctos.
+6. **Fase 6** P1.6/7/8 (5–7 semanas): corrección funcional del ERP.
+7. **Fase 5** P0.5 (1–2 semanas): durabilidad de eventos.
+8. **Fase 8** (6–10 semanas): reportes, presupuestos y migraciones.
+9. **Fase 7** P0.4 (3–4 semanas): sólo si el objetivo de concurrencia lo exige.
+10. **Fase 9** (8–12 semanas): producto y compatibilidad.
+
+**Lo que cambiaría del orden propuesto por el usuario:** P1.9 (decimal) sube a
+P0 porque P0.2 postea asientos, y P1.6 (fallo silencioso de reglas) y P1.8
+(`validate_link` inexistente) entran en la primera tanda funcional: son bugs de
+corrección, no mejoras.
+
+---
+
+## 5. Lo que NO haría (confirmado)
+
+- Runtime Python embebido: no resuelve Frappe y multiplica el coste.
+- SQL libre para apps WASM: rompe permisos y portabilidad.
+- Módulos nativos de ERP: todo lo anterior es genérico.
+- Portar la UI de Frappe: formularios genéricos + `form.view`.
+- Prometer paridad literal con ERPNext: compatible en datos y flujos.
+
+---
+
+## 6. No verificado
+
+- No se ejecutaron tests, compilación ni bases de datos; todo es lectura.
+- No se comprobó la matriz de features en boot ni el DDL físico real de
+  `Currency` en SQLite/Postgres/MySQL.
+- No se verificaron las cifras externas de ERPNext ni la compatibilidad de sus
+  fixtures.
+- El checkout de Core auditado fue `feature/desk-solid-i18n` (`d91a8b8`), ya
+  mergeado en `develop` (`28928ce`); los paths siguen siendo válidos.

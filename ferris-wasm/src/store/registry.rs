@@ -337,9 +337,9 @@ impl PluginStore {
 impl PluginStore {
     /// The app that declared `doctype`, or `None` when no loaded app did.
     ///
-    /// The declaration record is `synced`: [`PluginStore::register_doctypes_of`]
-    /// writes one `(app, doctype)` entry per `DocType` it actually registered
-    /// from the app's `describe()`, so ownership is the wiring the engine's
+    /// The declaration record is `synced`: [`PluginStore::register_app_doctypes`]
+    /// writes one `(app, doctype)` entry per DocType it actually registered
+    /// from the app's files, so ownership is the wiring the engine's
     /// hooks were built from — no extra guest call, and therefore safe to
     /// resolve from inside a document write.
     ///
@@ -461,7 +461,7 @@ mod tests {
     }
 
     /// Record an app `DocType` the way the wiring path does, without a guest:
-    /// `register_doctypes_of` writes exactly this `(app, doctype)` entry.
+    /// `register_app_doctypes` writes exactly this `(app, doctype)` entry.
     fn declare(store: &PluginStore, app: &str, doctype: &str) {
         store
             .synced

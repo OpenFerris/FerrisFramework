@@ -19,10 +19,9 @@ use wit_parser::{Resolve, Type, TypeDefKind, TypeOwner, WorldItem, WorldKey};
 const PACKAGE: &str = "package ferris:framework@0.4.0;";
 
 /// The interfaces the contract declares, in declaration order.
-const SERVICES: [&str; 18] = [
+const SERVICES: [&str; 16] = [
     "types",
     "data",
-    "schema",
     "http",
     "streams",
     "datagrams",
@@ -34,17 +33,15 @@ const SERVICES: [&str; 18] = [
     "pki",
     "process",
     "events",
-    "descriptor-data",
     "descriptor-ui",
     "descriptor-network",
     "descriptor",
 ];
 
 /// The interfaces the world imports, in declaration order.
-const IMPORTS: [&str; 15] = [
+const IMPORTS: [&str; 14] = [
     "types",
     "data",
-    "schema",
     "http",
     "streams",
     "datagrams",
@@ -389,10 +386,6 @@ fn framework_wit_parses() {
             "call",
         ]
     );
-    assert_eq!(
-        interface_fns(&ctx, &imports, "schema"),
-        vec!["declare-doctype"]
-    );
     assert_eq!(interface_fns(&ctx, &imports, "http"), vec!["send"]);
     assert_eq!(
         interface_fns(&ctx, &imports, "streams"),
@@ -685,7 +678,6 @@ fn describe_is_typed() {
         variant_cases(&ctx, descriptor, "declaration"),
         vec![
             ("route", Some("route".to_string())),
-            ("doctype", Some("doctype".to_string())),
             ("theme", Some("theme".to_string())),
             ("folder", Some("folder".to_string())),
             ("workspace", Some("workspace".to_string())),
@@ -734,7 +726,6 @@ fn capabilities_and_routes_are_declarative() {
             "pki",
             "scheduler",
             "config",
-            "schema",
             "notifications",
             "pubsub",
             "udp",
@@ -1432,7 +1423,6 @@ fn stream_lifecycle_has_its_own_export() {
 #[test]
 fn descriptor_shapes_are_pinned() {
     let ctx = resolve();
-    let data = interface(&ctx, "descriptor-data");
     let ui = interface(&ctx, "descriptor-ui");
 
     assert_eq!(
@@ -1456,11 +1446,6 @@ fn descriptor_shapes_are_pinned() {
         );
     }
 
-    let doctype = record_fields(&ctx, data, "doctype");
-    assert!(
-        doctype.iter().any(|(n, t)| *n == "view" && t == "doc-view"),
-        "doctype must carry `view: doc-view`: found {doctype:?}"
-    );
     assert_eq!(
         variant_cases(&ctx, ui, "doc-view"),
         vec![

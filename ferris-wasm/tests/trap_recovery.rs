@@ -30,6 +30,16 @@ use ferris_db::create_pool;
 use ferris_document::engine::{DocumentEngine, EngineContext};
 use ferris_wasm::{Capability, PluginStore, Request, RuntimeConfig, SharedRuntime, StreamInfo};
 
+/// The virtual DocType the host registers from the app's `doctypes/` bundle.
+const VIRTUAL_DEFINITION: &str = r#"{
+    "name": "ProbeTrapVirtual",
+    "module": "probe",
+    "is_virtual": true,
+    "fields": [
+        {"fieldname": "title", "fieldtype": "Data", "label": "Title"}
+    ]
+}"#;
+
 /// One dev server's plugin store. Epoch interrupts stay off: nothing ticks the
 /// epoch in a test, so the load/call deadlines never fire and the trap comes
 /// solely from the guest's explicit `unreachable`.
@@ -225,6 +235,9 @@ async fn recovery_restores_the_described_contract_and_live_stream_state() {
         .swap_load_and_wire(&bytes, "probe")
         .await
         .expect("probe-trap must load and wire");
+    store
+        .register_app_doctypes("probe", vec![VIRTUAL_DEFINITION.to_string()])
+        .expect("the app's virtual DocType metadata must register");
     let before = store.loaded().expect("plugin loaded before the trap");
 
     // A live connection the transport already accepted, plus a carry-over

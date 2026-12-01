@@ -12,9 +12,9 @@
 //! * one pubsub `subscription` and one `secret` config key, reported by
 //!   `/contract` (a fail-open recovery would let the guest publish to any
 //!   channel and read/write the secret);
-//! * a virtual `DocType` declared through `schema.declare-doctype` and served
-//!   on the reserved `virtual-call` route, so the test can run an engine read
-//!   after the trap.
+//! * a virtual `DocType` (`ProbeTrapVirtual`) registered by the host from the
+//!   app's files and served on the reserved `virtual-call` route, so the test
+//!   can run an engine read after the trap.
 
 wit_bindgen::generate!({
     world: "ferris-app",
@@ -26,16 +26,6 @@ include!("../../guest_support.rs");
 
 /// The stream id the test registers on the host before trapping.
 const STREAM: &str = "probe-stream";
-
-/// The virtual `DocType` served through the reserved `virtual-call` route.
-const VIRTUAL_DEFINITION: &str = r#"{
-    "name": "ProbeTrapVirtual",
-    "module": "probe",
-    "is_virtual": true,
-    "fields": [
-        {"fieldname": "title", "fieldtype": "Data", "label": "Title"}
-    ]
-}"#;
 
 /// Whether `publish` was refused for the *declaration*, not for the missing
 /// realtime backend (which is an internal error in this test host).
@@ -98,14 +88,11 @@ struct ProbeTrap;
 
 impl Guest for ProbeTrap {
     async fn describe() -> Result<ferris::framework::descriptor::Descriptor, Error> {
-        // The descriptor subset has no `is-virtual` flag, so the virtual
-        // DocType takes the `declare-doctype` escape hatch and is drained by
-        // the same `describe()` call.
-        ferris::framework::schema::declare_doctype(VIRTUAL_DEFINITION.to_string()).await?;
+        // The virtual DocType is registered by the host from the app's
+        // `plugins/<app>/doctypes/*.json` bundle; `describe()` is runtime-only.
         Ok(ferris::framework::descriptor::Descriptor {
             capabilities: vec![
                 ferris::framework::types::Capability::Routes,
-                ferris::framework::types::Capability::Schema,
                 // A specific capability: a recovered instance that lost its
                 // grant answers `platform.grants` without it and refuses
                 // every stream import.

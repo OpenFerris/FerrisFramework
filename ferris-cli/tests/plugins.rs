@@ -182,3 +182,81 @@ fn the_build_output_directory_is_what_serve_reads() {
 
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+/// A world's file metadata is applied before its component is published: a
+/// valid bundle registers its `DocTypes` and upserts its fixtures into the
+/// boot pool.
+#[test]
+fn a_valid_bundle_registers_its_doctypes_at_boot() {
+    let root = scratch_dir("metadata-ok");
+    if !fixtures(&root) {
+        return;
+    }
+    let suffix = uuid::Uuid::new_v4().simple().to_string();
+    let doctype = format!("Probe Meta {suffix}");
+    let world = root.join("plugins/probe-ok");
+    std::fs::create_dir_all(world.join("doctypes")).unwrap();
+    std::fs::write(
+        world.join("doctypes/probe.json"),
+        format!(
+            r#"{{"name": "{doctype}", "fields": [
+                {{"fieldname": "title", "fieldtype": "Data"}}
+            ]}}"#
+        ),
+    )
+    .unwrap();
+    std::fs::create_dir_all(world.join("fixtures")).unwrap();
+    std::fs::write(
+        world.join("fixtures/probe.json"),
+        format!(r#"[{{"doctype": "{doctype}", "name": "row-1", "title": "one"}}]"#),
+    )
+    .unwrap();
+
+    let rt = runtime();
+    let pool = rt.block_on(ferris_db::memory_db()).unwrap();
+    rt.block_on(plugin_boot::bootstrap(
+        pool.clone(),
+        &AppsConfig::default(),
+        &root,
+    ))
+    .expect("a valid bundle boots");
+
+    assert!(
+        ferris_schema::get_doctype(&doctype).is_some(),
+        "the app DocType is registered before the component is published"
+    );
+    let table = ferris_schema::migration::document_table(&doctype).unwrap();
+    let rows: i64 = rt
+        .block_on(pool.fetch_scalar(&ferris_db::Stmt::raw(format!(
+            "SELECT COUNT(*) FROM \"{table}\""
+        ))))
+        .unwrap()
+        .unwrap();
+    assert_eq!(rows, 1, "the fixture row was upserted");
+
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// `ferris serve` refuses to boot an app whose world carries an invalid
+/// metadata bundle, and the error names the file an operator has to fix.
+#[test]
+fn an_invalid_metadata_bundle_fails_the_boot() {
+    let root = scratch_dir("metadata-broken");
+    if !fixtures(&root) {
+        return;
+    }
+    let world = root.join("plugins/probe-ok");
+    std::fs::create_dir_all(world.join("doctypes")).unwrap();
+    std::fs::write(world.join("doctypes/broken.json"), "{not json").unwrap();
+
+    let rt = runtime();
+    let pool = rt.block_on(ferris_db::memory_db()).unwrap();
+    let err = rt
+        .block_on(plugin_boot::bootstrap(pool, &AppsConfig::default(), &root))
+        .expect_err("a malformed metadata file must stop the boot");
+    let message = format!("{err:#}");
+    assert!(message.contains("broken.json"), "{message}");
+    assert!(message.contains("probe-ok"), "{message}");
+
+    std::fs::remove_dir_all(&root).unwrap();
+}

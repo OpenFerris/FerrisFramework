@@ -63,7 +63,8 @@ impl PluginStore {
             }
         };
         // `describe` installs grants/subscriptions/secret keys/network and
-        // fills the description cache (draining the declared `DocType`s).
+        // fills the description cache. DocTypes are app metadata (registered
+        // from the app's files), so they survive the instance unchanged.
         if let Err(e) = plugin.describe().await {
             error!(
                 plugin = %name,
@@ -74,7 +75,7 @@ impl PluginStore {
         }
         // Schema and hooks are properties of the app, not of one instance, so
         // only the process-wide provider bindings are refreshed here.
-        if let Err(e) = Self::rebind_virtual_of(&plugin).await {
+        if let Err(e) = self.rebind_virtual_of(&plugin) {
             error!(
                 plugin = %name,
                 error = %e,

@@ -2,8 +2,8 @@
 //! `app-uninstall` ids of `handle-request`.
 //!
 //! Installing an app is more than copying its component: it may need to seed
-//! rows, declare schema or run a migration that only makes sense at that
-//! moment. A new required world export would make every existing component
+//! rows or run a migration that only makes sense at that moment. A new
+//! required world export would make every existing component
 //! fail to instantiate (as the Virtual `DocType` bridge documents), so the hooks
 //! ride on the export every app already provides. The host sends a synthetic
 //! `POST /<id>` with the app name and the versions around the transition; an

@@ -35,6 +35,44 @@ use ferris_db::create_pool;
 use ferris_document::engine::{DocumentEngine, EngineContext};
 use ferris_wasm::{PluginStore, RuntimeConfig, SharedRuntime};
 
+/// The stored DocTypes (one virtual field each) the host registers from the
+/// app's `doctypes/` bundle.
+const DEFINITIONS: [&str; 4] = [
+    r#"{
+    "name": "ProbeField",
+    "module": "probe",
+    "fields": [
+        {"fieldname": "title", "fieldtype": "Data", "label": "Title"},
+        {"fieldname": "upper", "fieldtype": "Data", "label": "Upper", "virtual": true}
+    ]
+}"#,
+    r#"{
+    "name": "ProbeFieldFails",
+    "module": "probe",
+    "fields": [
+        {"fieldname": "title", "fieldtype": "Data", "label": "Title"},
+        {"fieldname": "explode", "fieldtype": "Data", "label": "Explode", "virtual": true}
+    ]
+}"#,
+    r#"{
+    "name": "ProbeFieldMissing",
+    "module": "probe",
+    "fields": [
+        {"fieldname": "title", "fieldtype": "Data", "label": "Title"},
+        {"fieldname": "unhandled", "fieldtype": "Data", "label": "Unhandled", "virtual": true}
+    ]
+}"#,
+    r#"{
+    "name": "ProbeFieldRedacted",
+    "module": "probe",
+    "fields": [
+        {"fieldname": "title", "fieldtype": "Data", "label": "Title"},
+        {"fieldname": "api_secret", "fieldtype": "Password", "label": "API Secret"},
+        {"fieldname": "leak", "fieldtype": "Data", "label": "Leak", "virtual": true}
+    ]
+}"#,
+];
+
 async fn store() -> PluginStore {
     let runtime = Arc::new(
         SharedRuntime::new(RuntimeConfig {
@@ -68,8 +106,8 @@ fn fixture() -> PathBuf {
         .join("tests/fixtures/probe-virtual/target/wasm32-wasip2/debug/probe_virtual.wasm")
 }
 
-/// Load the fixture and wire its schema (which registers every virtual field
-/// provider).
+/// Load the fixture and register its schema (which registers every virtual
+/// field provider).
 async fn wired_store() -> Option<Arc<PluginStore>> {
     let path = fixture();
     if !path.exists() {
@@ -84,6 +122,15 @@ async fn wired_store() -> Option<Arc<PluginStore>> {
         .swap_load_and_wire(&bytes, "probe")
         .await
         .expect("probe-virtual must load and wire");
+    store
+        .register_app_doctypes(
+            "probe",
+            DEFINITIONS
+                .iter()
+                .map(|definition| (*definition).to_string())
+                .collect(),
+        )
+        .expect("the app's DocType metadata must register");
     Some(store)
 }
 

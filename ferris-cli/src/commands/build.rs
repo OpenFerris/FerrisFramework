@@ -115,6 +115,10 @@ fn write_package(app_dir: &Path, package_name: &str) -> Result<()> {
             }
         }
     }
+    // The durable metadata tree travels in the template too, so the package is
+    // the one shape a site copies: `doctypes/`, `fixtures/`, `hooks.json`,
+    // `reports/`, `print_formats/`, `server_scripts/` and `client_scripts/`.
+    super::plugin_world::ship_metadata(app_dir, &world)?;
     std::fs::create_dir_all(app_dir.join("assets"))?;
     Ok(())
 }
