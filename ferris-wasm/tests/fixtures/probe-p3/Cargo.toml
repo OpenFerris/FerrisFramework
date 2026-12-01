@@ -17,7 +17,9 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-wit-bindgen = "0.62"
+# `async-spawn` is what lets a guest return a `stream<u8>` body: the writer
+# lives in a spawned child task, because writing before returning deadlocks.
+wit-bindgen = { version = "0.62", features = ["async-spawn"] }
 # v4 pulls `getrandom`; 1.29 uses getrandom 0.4, whose wasi backend implements
 # the preview-3 `wasi:random/random@0.3.0` import (0.3 only knew preview 2).
 uuid = { version = "1.29", features = ["v4"] }

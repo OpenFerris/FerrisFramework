@@ -27,20 +27,15 @@ const DEFINITION: &str = r#"{
     ]
 }"#;
 
-fn text(body: String) -> Response {
-    Response {
-        status: 200,
-        headers: vec![],
-        body: body.into_bytes(),
-    }
-}
+// `text` (a 200 with a streamed body) and the stream mechanics.
+include!("../../guest_support.rs");
 
 struct ProbeDescribe;
 
 impl Guest for ProbeDescribe {
     async fn describe() -> Result<ferris::framework::descriptor::Descriptor, Error> {
         DESCRIBES.fetch_add(1, Ordering::SeqCst);
-        ferris::framework::schema::declare_doctype(DEFINITION)?;
+        ferris::framework::schema::declare_doctype(DEFINITION.to_string()).await?;
         Ok(ferris::framework::descriptor::Descriptor {
             capabilities: vec![
                 ferris::framework::types::Capability::Routes,
@@ -77,10 +72,19 @@ impl Guest for ProbeDescribe {
     }
 
     async fn handle_request(_route_id: String, req: Request) -> Result<Response, Error> {
-        match req.path.as_str() {
-            "/ping" => Ok(text("pong".to_string())),
+        // Drain the inbound body before dispatching: the host keeps writing
+        // the request stream until the guest reads it, so a route that
+        // ignores the body still has to consume it or the writer hangs.
+        let Request {
+            path,
+            body: inbound,
+            ..
+        } = req;
+        let _body = inbound.collect().await;
+        match path.as_str() {
+            "/ping" => Ok(text("pong")),
             "/describe-count" => Ok(text(DESCRIBES.load(Ordering::SeqCst).to_string())),
-            _ => Err(Error::NotFound(format!("unknown route: {}", req.path))),
+            _ => Err(Error::NotFound(format!("unknown route: {path}"))),
         }
     }
 

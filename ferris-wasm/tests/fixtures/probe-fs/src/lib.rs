@@ -11,14 +11,8 @@ wit_bindgen::generate!({
 
 struct Probe;
 
-/// A 200 text reply (the host defaults the content-type).
-fn text(body: String) -> Response {
-    Response {
-        status: 200,
-        headers: vec![],
-        body: body.into_bytes(),
-    }
-}
+// `response`/`text` (a 200 with a streamed body) and the stream mechanics.
+include!("../../guest_support.rs");
 
 /// The typed descriptor: one catch-all route, an explicit public `auth-mode`
 /// and no other declarations (each absent kind is an empty section). The
@@ -55,7 +49,16 @@ impl Guest for Probe {
     }
 
     async fn handle_request(_route_id: String, req: Request) -> Result<Response, Error> {
-        match req.path.as_str() {
+        let Request {
+            path,
+            body: inbound,
+            ..
+        } = req;
+        // Drain the inbound body before dispatching: the host keeps writing
+        // the request stream until the guest reads it, so a route that
+        // ignores the body still has to consume it or the writer hangs.
+        let _body = inbound.collect().await;
+        match path.as_str() {
             // An absolute host path: the preopen is the only filesystem, so
             // this must never resolve.
             "/fs" => std::fs::read_to_string("/definitely/not/here")
@@ -80,7 +83,7 @@ impl Guest for Probe {
                 Ok(content) => Ok(text(format!("ESCAPED:{content}"))),
                 Err(e) => Ok(text(format!("refused:{e}"))),
             },
-            _ => Err(Error::NotFound(format!("unknown route: {}", req.path))),
+            _ => Err(Error::NotFound(format!("unknown route: {path}"))),
         }
     }
 

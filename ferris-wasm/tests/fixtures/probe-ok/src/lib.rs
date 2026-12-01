@@ -17,23 +17,16 @@ wit_bindgen::generate!({
     path: "../../../wit/ferris.wit",
 });
 
-/// A 200 text reply; the host supplies `content-type: text/plain` when the
-/// response sets none.
-fn text(body: String) -> Response {
-    Response {
-        status: 200,
-        headers: vec![],
-        body: body.into_bytes(),
-    }
-}
+// `response`/`text` (a 200 with a streamed body) and the stream mechanics.
+include!("../../guest_support.rs");
 
 /// `locale|timezone|request-id|credential-seen` for the current call, read
 /// from `platform.context`. The last field proves the host never forwards
 /// cookies or `authorization` on the `/api/method` path.
-fn context_answer(req: &Request) -> String {
-    match ferris::framework::platform::context() {
+async fn context_answer(headers: &[(String, String)]) -> String {
+    match ferris::framework::platform::context().await {
         Ok(context) => {
-            let credential = req.headers.iter().any(|(name, _)| {
+            let credential = headers.iter().any(|(name, _)| {
                 name.eq_ignore_ascii_case("cookie") || name.eq_ignore_ascii_case("authorization")
             });
             format!(
@@ -136,7 +129,19 @@ impl Guest for Probe {
     /// app-wide request under its own reserved id, and a fixture that rejected
     /// anything but its declared id would fail that path for no reason.
     async fn handle_request(_route_id: String, req: Request) -> Result<Response, Error> {
-        match req.path.as_str() {
+        let Request {
+            method,
+            path,
+            query,
+            headers,
+            body: inbound,
+            client_identity: _,
+        } = req;
+        // Drain the inbound body before dispatching: the host keeps writing
+        // the request stream until the guest reads it, so a route that
+        // ignores the body still has to consume it or the writer hangs.
+        let body = inbound.collect().await;
+        match path.as_str() {
             "/time" => {
                 let unix_ms = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
@@ -161,19 +166,18 @@ impl Guest for Probe {
             // Typed request in, typed response out: `METHOD|QUERY|header|`
             // followed by the raw body bytes (binary-safe both ways).
             "/echo" => {
-                let header = req
-                    .headers
+                let header = headers
                     .iter()
                     .find(|(name, _)| name == "x-probe-key")
                     .map(|(_, value)| value.clone())
                     .unwrap_or_else(|| "-".to_string());
-                let mut body = format!("{}|{}|{}|", req.method, req.query, header).into_bytes();
-                body.extend(req.body);
-                Ok(Response {
-                    status: 200,
-                    headers: vec![("x-probe".to_string(), "echo".to_string())],
-                    body,
-                })
+                let mut reply = format!("{method}|{query}|{header}|").into_bytes();
+                reply.extend(body);
+                Ok(response(
+                    200,
+                    vec![("x-probe".to_string(), "echo".to_string())],
+                    reply,
+                ))
             }
             // H7 proof: the guest performs the exact host-side write the
             // SolmecBOX hot path does (a `data.write` on its own doctype) and
@@ -185,22 +189,22 @@ impl Guest for Probe {
             // stamps the row but re-enters none of the app's own handlers,
             // which is what a guest call the host cannot re-enter needs.
             "/write-eq" => {
-                let body = r#"{"name":"H7-1","probe":"ok"}"#;
+                let payload = r#"{"name":"H7-1","probe":"ok"}"#;
                 let write = ferris::framework::data::WriteOp {
                     kind: ferris::framework::data::OpKind::Upsert,
                     doctype: "Equipo".to_string(),
                     name: None,
-                    data: Some(body.to_string()),
+                    data: Some(payload.to_string()),
                     disposition: ferris::framework::data::WriteDisposition::Silent,
                 };
-                match ferris::framework::data::write(&write) {
+                match ferris::framework::data::write(write).await {
                     Ok(Some(doc)) => Ok(text(format!("ok|{}", doc.name))),
                     Ok(None) => Err(Error::Internal("upsert returned no document".to_string())),
-                    Err(e) => Ok(Response {
-                        status: 403,
-                        headers: vec![("content-type".to_string(), "text/plain".to_string())],
-                        body: format!("denied|{e}").into_bytes(),
-                    }),
+                    Err(e) => Ok(response(
+                        403,
+                        vec![("content-type".to_string(), "text/plain".to_string())],
+                        format!("denied|{e}").into_bytes(),
+                    )),
                 }
             }
             // Lifecycle hooks: the host sends `POST /app-install`,
@@ -208,36 +212,36 @@ impl Guest for Probe {
             // echo proves the reserved id and the body crossed; the `fail`
             // marker lets a host test pin that a non-2xx answer is propagated.
             "/app-install" | "/app-migrate" | "/app-uninstall" => {
-                let body = String::from_utf8_lossy(&req.body).into_owned();
-                if req.path == "/app-migrate" && body.contains("\"from_version\":\"fail\"") {
-                    return Ok(Response {
-                        status: 500,
-                        headers: vec![(
+                let body = String::from_utf8_lossy(&body).into_owned();
+                if path == "/app-migrate" && body.contains("\"from_version\":\"fail\"") {
+                    return Ok(response(
+                        500,
+                        vec![(
                             "content-type".to_string(),
                             "text/plain; charset=utf-8".to_string(),
                         )],
-                        body: b"migration failed".to_vec(),
-                    });
+                        b"migration failed".to_vec(),
+                    ));
                 }
-                Ok(text(format!("{}|{}", req.path, body)))
+                Ok(text(format!("{path}|{body}")))
             }
             // The request's `platform.context`: locale, timezone, correlation
             // id and whether a credential header ever crossed. `/context` is
             // the host-level probe; `/api/method/probe.context` is the same
             // answer for the synthetic `/api/method` forward, wrapped as a JSON
             // string because the RPC path hands the reply back as a `Value`.
-            "/context" => Ok(text(context_answer(&req))),
-            "/api/method/probe.context" => Ok(text(json_string(&context_answer(&req)))),
+            "/context" => Ok(text(context_answer(&headers).await)),
+            "/api/method/probe.context" => Ok(text(json_string(&context_answer(&headers).await))),
             // A status and headers of the guest's own choosing.
-            "/teapot" => Ok(Response {
-                status: 418,
-                headers: vec![(
+            "/teapot" => Ok(response(
+                418,
+                vec![(
                     "content-type".to_string(),
                     "text/teapot; charset=utf-8".to_string(),
                 )],
-                body: b"short and stout".to_vec(),
-            }),
-            _ => Err(Error::NotFound(format!("unknown route: {}", req.path))),
+                b"short and stout".to_vec(),
+            )),
+            _ => Err(Error::NotFound(format!("unknown route: {path}"))),
         }
     }
 
@@ -256,7 +260,7 @@ impl Guest for Probe {
     /// the next export starts anonymous (R2).
     async fn ui_asset(path: String) -> Result<Vec<u8>, Error> {
         if path == "current-user" {
-            return match ferris::framework::platform::current_user() {
+            return match ferris::framework::platform::current_user().await {
                 Ok(user) => Ok(user.name.into_bytes()),
                 Err(error) => Err(error),
             };

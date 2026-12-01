@@ -18,14 +18,8 @@ wit_bindgen::generate!({
 
 struct Probe;
 
-/// A 200 text reply (the host defaults the content-type).
-fn text(body: String) -> Response {
-    Response {
-        status: 200,
-        headers: vec![],
-        body: body.into_bytes(),
-    }
-}
+// `response`/`text` (a 200 with a streamed body) and the stream mechanics.
+include!("../../guest_support.rs");
 
 /// The typed descriptor: one catch-all route, an explicit public `auth-mode`
 /// and the filesystem capability the probe exercises.
@@ -58,7 +52,16 @@ impl Guest for Probe {
     }
 
     async fn handle_request(_route_id: String, req: Request) -> Result<Response, Error> {
-        match req.path.as_str() {
+        let Request {
+            path,
+            body: inbound,
+            ..
+        } = req;
+        // Drain the inbound body before dispatching: the host keeps writing
+        // the request stream until the guest reads it, so a route that
+        // ignores the body still has to consume it or the writer hangs.
+        let _body = inbound.collect().await;
+        match path.as_str() {
             // Read the file the host preopened at `/world`, then prove the
             // clock and random imports are live. The async lift is what allows
             // a p3 filesystem call at all.
@@ -71,7 +74,7 @@ impl Guest for Probe {
                 let id = uuid::Uuid::new_v4();
                 Ok(text(format!("{world}|{}|{id}", now.as_nanos())))
             }
-            _ => Err(Error::NotFound(format!("unknown route: {}", req.path))),
+            _ => Err(Error::NotFound(format!("unknown route: {path}"))),
         }
     }
 

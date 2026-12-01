@@ -12,13 +12,8 @@ wit_bindgen::generate!({
     path: "../../../wit/ferris.wit",
 });
 
-fn text(body: String) -> Response {
-    Response {
-        status: 200,
-        headers: vec![],
-        body: body.into_bytes(),
-    }
-}
+// `response`/`text` (a 200 with a streamed body) and the stream mechanics.
+include!("../../guest_support.rs");
 
 struct ProbeDescribeTrap;
 
@@ -30,10 +25,19 @@ impl Guest for ProbeDescribeTrap {
     }
 
     async fn handle_request(_route_id: String, req: Request) -> Result<Response, Error> {
-        match req.path.as_str() {
-            "/ping" => Ok(text("pong".to_string())),
+        let Request {
+            path,
+            body: inbound,
+            ..
+        } = req;
+        // Drain the inbound body before dispatching: the host keeps writing
+        // the request stream until the guest reads it, so a route that
+        // ignores the body still has to consume it or the writer hangs.
+        let _body = inbound.collect().await;
+        match path.as_str() {
+            "/ping" => Ok(text("pong")),
             "/trap" => core::arch::wasm32::unreachable(),
-            _ => Err(Error::NotFound(format!("unknown route: {}", req.path))),
+            _ => Err(Error::NotFound(format!("unknown route: {path}"))),
         }
     }
 

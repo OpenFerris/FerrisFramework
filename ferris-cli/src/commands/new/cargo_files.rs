@@ -27,7 +27,9 @@ path = "src/lib.rs"
 # and implements every export of the `ferris-app` world (`describe`, the
 # request/stream/job handlers and the UI hooks).
 [dependencies]
-wit-bindgen = "0.62"
+# `async-spawn` provides `wit_bindgen::spawn_local`: a streamed response body
+# is written from a child task, because writing before returning deadlocks.
+wit-bindgen = {{ version = "0.62", features = ["async-spawn"] }}
 
 # `ferris dev` builds this guest with the dev profile. At opt-level 0 the async
 # WIT lift's allocator/copy path costs ~3–4 ns/byte, so a 64 KiB echo spends
