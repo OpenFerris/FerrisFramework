@@ -599,10 +599,7 @@ async fn session_can_applies_link_scoped_user_permissions() {
     use ferris_schema::{DoctypeMeta, FieldMeta};
     use std::sync::Arc;
 
-    static SERIALISE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _guard = SERIALISE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _guard = crate::test_scope::lock();
 
     struct Rules(Vec<UserPermissionRule>);
     impl UserPermissionSource for Rules {

@@ -11,15 +11,13 @@ use super::{bootstrap_authz, gate_roles};
 use crate::host_features;
 use crate::roles::{ServerRole, ServerRoles};
 
-/// Serialise the engine-touching tests in this binary against each other:
-/// the schema registry and the global engine are both process-wide.
-static SERIALISE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
+/// The schema registry and the global engine are process-wide; the suite
+/// shares one lock per binary.
 /// Isolates an engine-touching test: holds the serialise lock and restores
 /// the engine the test replaced. Both the schema registry and the global
 /// engine are process-wide.
 struct BootGuard {
-    _serialised: std::sync::MutexGuard<'static, ()>,
+    _serialised: crate::test_scope::ScopeGuard,
     previous: ferris_auth::permissions::PermissionEngine,
 }
 impl Drop for BootGuard {
@@ -29,7 +27,7 @@ impl Drop for BootGuard {
 }
 
 async fn isolated() -> (ferris_db::Db, BootGuard) {
-    let _serialised = SERIALISE.lock().unwrap_or_else(|e| e.into_inner());
+    let _serialised = crate::test_scope::lock();
     let pool = ferris_db::memory_db().await.unwrap();
     let previous = ferris_auth::permissions::global_engine_ref()
         .read()

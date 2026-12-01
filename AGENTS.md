@@ -406,7 +406,7 @@ All commands run inside the dev container via `dx '…'`.
 | Feature matrix | `cargo check -p ferris-cli --no-default-features --features api` and `--features full` | if you touched `features.rs` or a `[features]` table |
 | Desk SPA | `cd ferris-desk-web && bun run typecheck && bun run test && bun run build` | if you touched the product UI |
 | Desk i18n | `bun ferris-desk-web/scripts/i18n-audit.mjs` | always when a UI string or a Core catalogue changed |
-| Tests | `cargo test --workspace -j 2 -- --test-threads=1` (add `--lib` for a fast loop) | always |
+| Tests | `cargo test --workspace -j 2` (add `--lib` for a fast loop) | always |
 | Version guard | `cargo test -p ferris-wasm --test wit_version` | always, and on every release |
 | Module contract | `cargo test -p ferris-api --test architecture` (Core) and `cargo test -p ferris-server --lib router::tests::modules` | if you touched the module seam |
 | Vertical HTTP | `cargo test -p ferris-print --features http` and `-p ferris-report --features http` | if you touched a vertical adapter |
@@ -415,8 +415,11 @@ All commands run inside the dev container via `dx '…'`.
 
 Notes:
 
-- The test suite runs with `-j 2 -- --test-threads=1` because full parallelism
-  exceeds the available memory. A memory limit, not a flaky workaround.
+- Tests are independent: the binaries run their tests in parallel. `-j 2`
+  bounds the **build** (compiling the workspace in full parallelism is what
+  exceeds memory); it is not a test-order workaround. Anything that touches a
+  process-wide registry or the permission engine takes the shared
+  `test_scope::lock()` of its crate instead of a private mutex.
 - `ferris-api` lives in Core: run its architecture test in the Core checkout
   whenever the module seam changes, before the Framework PR.
 - If a gate cannot be run, say so and report it as **unverified**.
@@ -515,7 +518,7 @@ result, and anything left unverified or knowingly skipped.
       heavy crates were touched.
 - [ ] `cargo check --all-targets` passes; `cargo check-cli` if the heavy
       crates were touched.
-- [ ] Tests pass with `-j 2 -- --test-threads=1`, plus a regression test for any
+- [ ] Tests pass with `-j 2`, plus a regression test for any
       bug fixed.
 - [ ] WIT fixture rebuilt and both `ferris.wit` copies identical if the contract
       changed; `wit_version` green when the version moved.

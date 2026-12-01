@@ -261,7 +261,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: framework
-      - run: cargo test --workspace -j 2 -- --test-threads=1
+      - run: cargo test --workspace -j 2
         working-directory: framework
       # `ferris-db` lives in the sibling Core workspace, so the framework
       # workspace run does not execute its tests. This is the live Postgres

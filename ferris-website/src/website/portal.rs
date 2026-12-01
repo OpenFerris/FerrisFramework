@@ -62,7 +62,10 @@ struct CachedRoute {
     at: Instant,
 }
 
-static ROUTE_CACHE: LazyLock<RwLock<HashMap<String, CachedRoute>>> =
+/// Keyed by `(Db::id, route)`: two pools can hold different `Web Page` rows
+/// for the same path, and a cache keyed by path alone would serve one site's
+/// page on the other. The id is process-unique per pool, clones share it.
+static ROUTE_CACHE: LazyLock<RwLock<HashMap<(u64, String), CachedRoute>>> =
     LazyLock::new(|| RwLock::new(HashMap::new()));
 
 /// What the database stores at `path`, through the short-lived cache.
@@ -76,11 +79,12 @@ static ROUTE_CACHE: LazyLock<RwLock<HashMap<String, CachedRoute>>> =
 /// must not cache that answer.
 #[allow(clippy::result_large_err)] // `Error` is the crate-wide type; boxing it would leak into every caller.
 pub async fn resolve_public_route(pool: &Db, path: &str) -> Result<PublicRoute, Error> {
-    let key = normalize_route(path);
+    let route_key = normalize_route(path);
+    let key = (pool.id(), route_key.clone());
     if let Some(route) = cached_route(&key) {
         return Ok(route);
     }
-    let route = lookup_stored(pool, &key).await?;
+    let route = lookup_stored(pool, &route_key).await?;
     remember_route(key, &route);
     Ok(route)
 }
@@ -265,7 +269,7 @@ async fn list_rows(pool: &Db, doctype: &str) -> Result<Vec<Value>, Error> {
     Ok(rows)
 }
 
-fn cached_route(key: &str) -> Option<PublicRoute> {
+fn cached_route(key: &(u64, String)) -> Option<PublicRoute> {
     let cache = ROUTE_CACHE
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -275,7 +279,7 @@ fn cached_route(key: &str) -> Option<PublicRoute> {
         .map(|entry| entry.route.clone())
 }
 
-fn remember_route(key: String, route: &PublicRoute) {
+fn remember_route(key: (u64, String), route: &PublicRoute) {
     let mut cache = ROUTE_CACHE
         .write()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
