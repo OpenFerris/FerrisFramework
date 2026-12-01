@@ -15,7 +15,10 @@ use crate::ferris::framework::types::Error as WitError;
 use crate::host::{Capability, HostState};
 
 impl wit_schema::Host for HostState {
-    fn declare_doctype(&mut self, definition: String) -> Result<(), WitError> {
+    // Validation and staging are local; the trait is async because the rest of
+    // the world's imports await host services.
+    #[allow(clippy::unused_async_trait_impl)]
+    async fn declare_doctype(&mut self, definition: String) -> Result<(), WitError> {
         // A declaration is a schema write: `schema` is primordial, but the
         // capability check keeps the seam explicit and future-proof.
         self.require(Capability::Schema)?;
@@ -60,11 +63,12 @@ mod tests {
         serde_json::to_string(&meta).expect("the fixture serializes")
     }
 
-    #[test]
-    fn a_valid_declaration_is_staged_and_drained_once() {
+    #[tokio::test]
+    async fn a_valid_declaration_is_staged_and_drained_once() {
         let mut state = state();
         state
             .declare_doctype(definition("Parity Note", "Data"))
+            .await
             .expect("a valid declaration is accepted");
         let declared = state.take_declared_doctypes();
         assert_eq!(declared.len(), 1);
@@ -72,11 +76,12 @@ mod tests {
         assert!(state.take_declared_doctypes().is_empty(), "consumed once");
     }
 
-    #[test]
-    fn an_unknown_fieldtype_is_refused_before_registration() {
+    #[tokio::test]
+    async fn an_unknown_fieldtype_is_refused_before_registration() {
         let mut state = state();
         let error = state
             .declare_doctype(definition("Bad Field", "Sparkle"))
+            .await
             .expect_err("an unknown fieldtype is refused");
         assert!(
             matches!(&error, WitError::ValidationFailed(message) if message.contains("Sparkle")),
@@ -85,11 +90,12 @@ mod tests {
         assert_eq!(state.take_declared_doctypes(), Vec::<String>::new());
     }
 
-    #[test]
-    fn a_reserved_framework_doctype_is_refused() {
+    #[tokio::test]
+    async fn a_reserved_framework_doctype_is_refused() {
         let mut state = state();
         let error = state
             .declare_doctype(definition("DocType", "Data"))
+            .await
             .expect_err("a framework DocType is reserved");
         assert!(matches!(error, WitError::ValidationFailed(_)));
     }

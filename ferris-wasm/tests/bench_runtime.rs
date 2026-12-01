@@ -271,11 +271,11 @@ async fn case_load(bytes: &[u8]) {
         compile_samples,
     );
 
-    let store = store(runtime.clone(), None).await;
+    let loaded = store(runtime.clone(), None).await;
     let mut full_samples = Vec::new();
     for i in 0..5 {
         let started = Instant::now();
-        store
+        loaded
             .swap_load_bytes(bytes, &format!("probe{i}"))
             .expect("the probe fixture must instantiate");
         full_samples.push(started.elapsed().as_nanos() as u64);
@@ -302,10 +302,10 @@ async fn case_load(bytes: &[u8]) {
     // first load compiles and prepares the component; the second must only
     // build a fresh store and instance. Before the prepared-component cache
     // both samples were a full compile, so the pair isolates the reuse win.
-    let store = store(runtime.clone(), None).await;
+    let reload = store(runtime.clone(), None).await;
     for label in ["reload_first_bytes", "reload_same_bytes_cached"] {
         let started = Instant::now();
-        store
+        reload
             .swap_load_bytes(bytes, "probe-reload")
             .expect("the probe fixture must instantiate");
         let nanos = started.elapsed().as_nanos() as u64;

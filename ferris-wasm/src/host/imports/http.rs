@@ -8,7 +8,7 @@ use crate::ferris::framework::http as wit_http;
 use crate::ferris::framework::types as wit_types;
 use crate::host::{Capability, HostState, OutboundHttpRequest, OutboundTls, TlsProtocol};
 
-use super::block_on;
+use super::classify;
 
 /// Read a PEM file named by `tls-material.secret` from the app's world.
 ///
@@ -26,7 +26,10 @@ fn read_world_secret(world: &std::path::Path, path: &str) -> Result<String, wit_
 }
 
 impl crate::ferris::framework::http::Host for HostState {
-    fn send(&mut self, request: wit_http::Request) -> Result<wit_http::Response, wit_types::Error> {
+    async fn send(
+        &mut self,
+        request: wit_http::Request,
+    ) -> Result<wit_http::Response, wit_types::Error> {
         // Outbound egress is a capability, not a default. `http` keeps the host
         // allow-list; `http-unrestricted` ignores it and only an app granted it
         // may widen the declaration, so a call asking to widen it is refused.
@@ -58,7 +61,7 @@ impl crate::ferris::framework::http::Host for HostState {
         // capability check on the app's config store, and the transport that
         // builds the config has no database identity of its own.
         outbound.tls = self.resolve_outbound_tls(request.tls.as_ref())?;
-        block_on(async { self.api().http_request(&outbound).await.map(Into::into) })
+        classify(self.api().http_request(&outbound).await).map(Into::into)
     }
 }
 

@@ -7,10 +7,10 @@
 use crate::ferris::framework::types::Error as WitError;
 use crate::host::{Capability, HostState};
 
-use super::block_on;
+use super::classify;
 
 impl crate::ferris::framework::config::Host for HostState {
-    fn get(&mut self, key: String) -> Result<Option<String>, WitError> {
+    async fn get(&mut self, key: String) -> Result<Option<String>, WitError> {
         self.require(Capability::Config)?;
         if self.is_secret_config_key(&key) {
             return Err(WitError::PermissionDenied(format!(
@@ -18,10 +18,10 @@ impl crate::ferris::framework::config::Host for HostState {
             )));
         }
         let plugin = self.plugin_name.clone();
-        block_on(async { self.api().config_get(&plugin, &key).await })
+        classify(self.api().config_get(&plugin, &key).await)
     }
 
-    fn set(&mut self, key: String, value: String) -> Result<(), WitError> {
+    async fn set(&mut self, key: String, value: String) -> Result<(), WitError> {
         self.require(Capability::Config)?;
         if self.is_secret_config_key(&key) {
             return Err(WitError::PermissionDenied(format!(
@@ -29,16 +29,16 @@ impl crate::ferris::framework::config::Host for HostState {
             )));
         }
         let plugin = self.plugin_name.clone();
-        block_on(async { self.api().config_set(&plugin, &key, &value).await })
+        classify(self.api().config_set(&plugin, &key, &value).await)
     }
 
-    fn list(&mut self) -> Result<Vec<String>, WitError> {
+    async fn list(&mut self) -> Result<Vec<String>, WitError> {
         self.require(Capability::Config)?;
         let plugin = self.plugin_name.clone();
-        block_on(async { self.api().config_list(&plugin).await })
+        classify(self.api().config_list(&plugin).await)
     }
 
-    fn delete(&mut self, key: String) -> Result<(), WitError> {
+    async fn delete(&mut self, key: String) -> Result<(), WitError> {
         self.require(Capability::Config)?;
         if self.is_secret_config_key(&key) {
             return Err(WitError::PermissionDenied(format!(
@@ -46,6 +46,6 @@ impl crate::ferris::framework::config::Host for HostState {
             )));
         }
         let plugin = self.plugin_name.clone();
-        block_on(async { self.api().config_delete(&plugin, &key).await })
+        classify(self.api().config_delete(&plugin, &key).await)
     }
 }

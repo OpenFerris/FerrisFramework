@@ -50,8 +50,8 @@ impl Plugin {
     /// Returns an error when the guest's `describe` export fails or traps.
     pub fn describe(&self) -> FResult<crate::ferris::framework::descriptor::Descriptor> {
         let (described, declared) =
-            self.invoke(
-                |store, instance| match instance.call_describe(&mut *store) {
+            self.invoke(|store, instance| {
+                match super::call::block_on_guest(instance.call_describe(&mut *store)) {
                     Ok(Ok(describe)) => {
                         let declared = store.data_mut().take_declared_doctypes();
                         Ok((describe, declared))
@@ -62,8 +62,8 @@ impl Plugin {
                         call: "describe",
                         source: e,
                     }),
-                },
-            )?;
+                }
+            })?;
         self.install_grants(&described)?;
         let methods = described
             .methods()
@@ -319,7 +319,11 @@ impl Plugin {
                 .data()
                 .api()
                 .set_request_context(Some(RequestContext::from_headers(&req.headers)));
-            let result = instance.call_handle_request(&mut *store, route_id, req);
+            let result = super::call::block_on_guest(instance.call_handle_request(
+                &mut *store,
+                route_id,
+                req,
+            ));
             // `invoke_on` resets the ambient scope when the call ends, so no
             // stale identity, service mode or request id survives.
             match result {
@@ -368,7 +372,9 @@ impl Plugin {
     ) -> FResult<()> {
         self.invoke(|store, instance| {
             store.data().api().set_current_user(user);
-            match instance.call_doctype_event(store, event, doctype, name, data) {
+            match super::call::block_on_guest(
+                instance.call_doctype_event(store, event, doctype, name, data),
+            ) {
                 Ok(Ok(())) => Ok(()),
                 Ok(Err(error)) => Err(plugin_error(&self.name, "doctype-event", &error)),
                 Err(e) => Err(WasmError::Trap {
@@ -415,10 +421,10 @@ impl Plugin {
         let _scope = super::call::HostScope::enter(&guard);
         guard.data().api().set_current_user(user);
         let store: &mut wasmtime::Store<RealHostState> = &mut guard;
-        match self
-            .instance
-            .call_doctype_event(store, event, doctype, name, data)
-        {
+        match super::call::block_on_guest(
+            self.instance
+                .call_doctype_event(store, event, doctype, name, data),
+        ) {
             Ok(Ok(())) => Ok(Some(())),
             Ok(Err(error)) => Err(plugin_error(&self.name, "doctype-event", &error)),
             Err(e) => Err(WasmError::Trap {
@@ -446,7 +452,7 @@ impl Plugin {
             // A job is not an HTTP request: `platform.context.request-id` is
             // `none` (`invoke_on` cleared the previous call's context).
             store.data().api().set_current_user(user);
-            match instance.call_handle_job(store, job_type, payload) {
+            match super::call::block_on_guest(instance.call_handle_job(store, job_type, payload)) {
                 Ok(Ok(output)) => Ok(output),
                 Ok(Err(error)) => Err(plugin_error(&self.name, "handle-job", &error)),
                 Err(e) => Err(WasmError::Trap {
@@ -510,7 +516,11 @@ impl Plugin {
             // Count the frame before the guest sees it, so `streams::info`
             // reports `bytes-received` including the current chunk.
             store.data().api().stream_received(stream_id, chunk.len());
-            match instance.call_handle_stream(&mut *store, stream_id, chunk) {
+            match super::call::block_on_guest(instance.call_handle_stream(
+                &mut *store,
+                stream_id,
+                chunk,
+            )) {
                 Ok(Ok(reply)) => Ok(reply),
                 Ok(Err(error)) => Err(plugin_error(&self.name, "handle-stream", &error)),
                 Err(e) => Err(WasmError::Trap {
@@ -592,7 +602,12 @@ impl Plugin {
             // Count the datagram before the guest sees it, so
             // `streams::info` reports `bytes-received` including this one.
             store.data().api().stream_received(stream_id, data.len());
-            match instance.call_handle_datagram(&mut *store, stream_id, data, peer) {
+            match super::call::block_on_guest(instance.call_handle_datagram(
+                &mut *store,
+                stream_id,
+                data,
+                peer,
+            )) {
                 Ok(Ok(reply)) => Ok(reply),
                 Ok(Err(error)) => Err(plugin_error(&self.name, "handle-datagram", &error)),
                 Err(e) => Err(WasmError::Trap {
@@ -657,7 +672,11 @@ impl Plugin {
                 .data()
                 .api()
                 .set_certificate_service(certificate_service);
-            match instance.call_handle_stream_event(&mut *store, stream_id, &event) {
+            match super::call::block_on_guest(instance.call_handle_stream_event(
+                &mut *store,
+                stream_id,
+                &event,
+            )) {
                 Ok(Ok(())) => Ok(()),
                 Ok(Err(error)) => Err(plugin_error(&self.name, "handle-stream-event", &error)),
                 Err(e) => Err(WasmError::Trap {
@@ -677,8 +696,8 @@ impl Plugin {
     ///
     /// Returns an error when the guest's `ui-asset` export fails or traps.
     pub fn ui_asset(&self, path: &str) -> FResult<Vec<u8>> {
-        self.invoke(
-            |store, instance| match instance.call_ui_asset(store, path) {
+        self.invoke(|store, instance| {
+            match super::call::block_on_guest(instance.call_ui_asset(store, path)) {
                 Ok(Ok(bytes)) => Ok(bytes),
                 Ok(Err(error)) => Err(plugin_error(&self.name, "ui-asset", &error)),
                 Err(e) => Err(WasmError::Trap {
@@ -686,8 +705,8 @@ impl Plugin {
                     call: "ui-asset",
                     source: e,
                 }),
-            },
-        )
+            }
+        })
     }
 
     /// SSR markup for a widget: ask the plugin's `ui-widget` export to render
@@ -718,7 +737,8 @@ impl Plugin {
     ) -> FResult<String> {
         self.invoke(|store, instance| {
             store.data().api().set_current_user(user);
-            match instance.call_ui_widget(&mut *store, widget, params) {
+            match super::call::block_on_guest(instance.call_ui_widget(&mut *store, widget, params))
+            {
                 Ok(Ok(html)) => Ok(html),
                 Ok(Err(error)) => Err(plugin_error(&self.name, "ui-widget", &error)),
                 Err(e) => Err(WasmError::Trap {

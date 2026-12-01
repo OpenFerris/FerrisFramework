@@ -78,9 +78,8 @@ async fn log_accepts_documented_levels_and_rejects_unknown_ones() {
 /// The bridge and the null host apply the same checks, so a runtime with no
 /// backend still refuses an empty or oversized message instead of logging it.
 ///
-/// The bridge blocks on the host future the way a component import does; a
-/// multi-thread runtime plus `block_in_place` is the production shape
-/// (`run_plugin` → `block_in_place` → guest → import).
+/// The bridge is a real future now, so this awaits it on a multi-thread
+/// runtime — the same shape a guest import runs in.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_null_bridge_keeps_the_same_log_limits() {
     use crate::ferris::framework::platform as wit_platform;
@@ -91,27 +90,27 @@ async fn the_null_bridge_keeps_the_same_log_limits() {
     let mut state = HostState::new(Arc::new(NullHost));
     state.set_plugin_name("demo");
 
-    let context = tokio::task::block_in_place(|| {
-        wit_platform::Host::context(&mut state).expect("default context")
-    });
+    let context = wit_platform::Host::context(&mut state)
+        .await
+        .expect("default context");
     assert_eq!(context.site, "default");
     assert_eq!(context.locale, "en");
     assert_eq!(context.timezone, "UTC");
     assert_eq!(context.request_id, None);
 
-    tokio::task::block_in_place(|| {
-        wit_platform::Host::log(&mut state, "info".to_string(), "hello".to_string())
-            .expect("a valid line");
-        for (level, message) in [
-            ("trace".to_string(), "hello".to_string()),
-            ("info".to_string(), "   ".to_string()),
-        ] {
-            let error = wit_platform::Host::log(&mut state, level, message)
-                .expect_err("the null bridge validates too");
-            assert!(
-                matches!(error, WitError::ValidationFailed(_)),
-                "expected validation-failed, got {error:?}"
-            );
-        }
-    });
+    wit_platform::Host::log(&mut state, "info".to_string(), "hello".to_string())
+        .await
+        .expect("a valid line");
+    for (level, message) in [
+        ("trace".to_string(), "hello".to_string()),
+        ("info".to_string(), "   ".to_string()),
+    ] {
+        let error = wit_platform::Host::log(&mut state, level, message)
+            .await
+            .expect_err("the null bridge validates too");
+        assert!(
+            matches!(error, WitError::ValidationFailed(_)),
+            "expected validation-failed, got {error:?}"
+        );
+    }
 }

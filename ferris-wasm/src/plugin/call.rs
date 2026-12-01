@@ -1,6 +1,14 @@
 //! Entering and leaving a guest export: the instance lock, the epoch deadline
 //! and the re-entry flag.
+//!
+//! The WIT exports keep their synchronous lift, but the host imports are real
+//! futures (`imports: { default: async }`), and a store with async imports only
+//! accepts the `*_async` entry points. [`block_on_guest`] turns the generated
+//! export future back into the synchronous `Plugin` API at the call site, so
+//! wasmtime drives the host futures on the call's fiber instead of parking a
+//! worker per import.
 
+use std::future::Future;
 use std::sync::Arc;
 
 use crate::FerrisApp;
@@ -26,6 +34,11 @@ thread_local! {
     /// cannot re-enter the already-locked instance, so that hook is skipped
     /// instead of deadlocking on the store lock.
     pub(super) static IN_GUEST_CALL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+
+    /// True while this thread is driving a guest call's future. A nested call
+    /// (a host import that reads a Virtual `DocType`) must not enter the tokio
+    /// runtime a second time; [`block_on_guest`] moves it to the setup runtime.
+    static DRIVING_CALL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Whether the current thread is inside a guest export (on any plugin). Lets
@@ -43,6 +56,61 @@ impl Drop for GuestCallGuard {
     fn drop(&mut self) {
         let previous = self.0;
         IN_GUEST_CALL.with(|flag| flag.set(previous));
+    }
+}
+
+/// Restores [`DRIVING_CALL`] on drop, so a panicking call cannot leave the
+/// thread marked as a driver.
+struct DrivingGuard;
+
+impl DrivingGuard {
+    fn enter() -> Self {
+        DRIVING_CALL.with(|flag| flag.set(true));
+        Self
+    }
+}
+
+impl Drop for DrivingGuard {
+    fn drop(&mut self) {
+        DRIVING_CALL.with(|flag| flag.set(false));
+    }
+}
+
+/// Drive one guest-export future to completion on the caller's thread when that
+/// is legal, and on a helper thread when it is not.
+///
+/// * A multi-thread runtime hands the worker's core to another thread with
+///   `block_in_place`, so the reactor keeps running while this thread waits.
+///   When the caller already came through [`crate::run_blocking`] this is free.
+/// * A current-thread runtime (every default `#[tokio::test]`, an embedded
+///   host) cannot block its only reactor thread, so the call runs on a scoped
+///   helper that entered the runtime handle.
+/// * Outside a runtime there is no reactor to protect and the setup runtime
+///   drives it.
+/// * A nested call from inside another guest call cannot enter the runtime
+///   again; the setup runtime moves it to its own thread.
+pub(super) fn block_on_guest<T: Send>(future: impl Future<Output = T> + Send) -> T {
+    if DRIVING_CALL.with(std::cell::Cell::get) {
+        return crate::setup::block_on(future);
+    }
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+            tokio::task::block_in_place(|| {
+                let _driving = DrivingGuard::enter();
+                handle.block_on(future)
+            })
+        }
+        Ok(handle) => std::thread::scope(|scope| {
+            scope
+                .spawn(move || {
+                    let _driving = DrivingGuard::enter();
+                    let _entered = handle.enter();
+                    handle.block_on(future)
+                })
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+        }),
+        Err(_) => crate::setup::block_on(future),
     }
 }
 
@@ -174,5 +242,47 @@ impl Plugin {
         self.owner
             .lock()
             .is_some_and(|owner| owner == std::thread::current().id())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::block_on_guest;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{Duration, Instant};
+
+    /// The guest call is driven with `block_in_place`, not by parking the only
+    /// runtime thread: a sibling task keeps ticking while the future (here a
+    /// host-style `sleep`, the shape of an import that really awaits) is
+    /// pending. This is the host-side half of the spike's measured result.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn a_pending_guest_future_does_not_park_the_runtime() {
+        let ticks = Arc::new(AtomicU64::new(0));
+        let counter = Arc::clone(&ticks);
+        let ticker = tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+                counter.fetch_add(1, Ordering::Relaxed);
+            }
+        });
+
+        let started = Instant::now();
+        let answer = block_on_guest(async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            7_u32
+        });
+        let elapsed = started.elapsed();
+        ticker.abort();
+
+        assert_eq!(answer, 7);
+        assert!(
+            elapsed >= Duration::from_millis(45),
+            "the future must have really been awaited, took {elapsed:?}"
+        );
+        assert!(
+            ticks.load(Ordering::Relaxed) > 0,
+            "a sibling task never ran: the guest call parked the only worker"
+        );
     }
 }

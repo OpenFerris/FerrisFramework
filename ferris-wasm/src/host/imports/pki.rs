@@ -6,10 +6,10 @@ use crate::ferris::framework::types::Error as WitError;
 use crate::host::conversions::cert_usage_from_wit;
 use crate::host::{Capability, CertUsage, HostState};
 
-use super::block_on;
+use super::classify;
 
 impl crate::ferris::framework::pki::Host for HostState {
-    fn sign(
+    async fn sign(
         &mut self,
         csr_der_b64: String,
         ttl_seconds: u32,
@@ -23,26 +23,26 @@ impl crate::ferris::framework::pki::Host for HostState {
             self.require(Capability::TlsServer)?;
         }
         let plugin = self.plugin_name.clone();
-        block_on(async {
+        classify(
             self.api()
                 .pki_sign_csr_usage(&plugin, &csr_der_b64, ttl_seconds, usage)
-                .await
-        })
+                .await,
+        )
     }
 
-    fn ca(&mut self) -> Result<String, WitError> {
+    async fn ca(&mut self) -> Result<String, WitError> {
         self.require(Capability::Pki)?;
-        block_on(async { self.api().pki_ca_cert().await })
+        classify(self.api().pki_ca_cert().await)
     }
 
-    fn revoke(&mut self, fingerprint: String) -> Result<(), WitError> {
+    async fn revoke(&mut self, fingerprint: String) -> Result<(), WitError> {
         self.require(Capability::Pki)?;
         let plugin = self.plugin_name.clone();
-        block_on(async { self.api().pki_revoke(&plugin, &fingerprint).await })
+        classify(self.api().pki_revoke(&plugin, &fingerprint).await)
     }
 
-    fn is_revoked(&mut self, fingerprint: String) -> Result<bool, WitError> {
+    async fn is_revoked(&mut self, fingerprint: String) -> Result<bool, WitError> {
         self.require(Capability::Pki)?;
-        block_on(async { self.api().pki_is_revoked(&fingerprint).await })
+        classify(self.api().pki_is_revoked(&fingerprint).await)
     }
 }

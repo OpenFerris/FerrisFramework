@@ -86,9 +86,18 @@ pub use trust::{
 // Bindings generated from `wit/ferris.wit` at compile time. The world
 // (`ferris-app`) defines the exports every plugin must provide and the
 // imports the host must satisfy.
+//
+// Host-side async only: the WIT is unchanged, so every guest export keeps its
+// synchronous lift and no guest has to be rebuilt. `imports: { default: async }`
+// turns every WIT-sync import into a real Rust future, driven by wasmtime on the
+// call's fiber instead of parking the calling thread in `block_on`.
+// `exports: { default: async }` gives the host the `call_*_async` wrappers over
+// the same sync lift; a store with async imports rejects the sync entry point.
 wasmtime::component::bindgen!({
     path: "wit/ferris.wit",
     world: "ferris-app",
+    imports: { default: async },
+    exports: { default: async },
 });
 
 // The world struct (`FerrisApp`) is emitted at the crate root; the record types

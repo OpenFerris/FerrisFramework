@@ -199,12 +199,16 @@ impl Plugin {
             name: name.clone(),
             source: e,
         })?;
-        let instance = pre
-            .instantiate(&mut store)
-            .map_err(|e| WasmError::Instantiate {
+        // The world has async imports (host-side only), so a store can only be
+        // instantiated through `instantiate_async`. This constructor is
+        // synchronous by contract (the CLI and the watcher call it), so the one
+        // permitted sync -> async bridge drives the instantiation future.
+        let instance = crate::setup::block_on(pre.instantiate_async(&mut store)).map_err(|e| {
+            WasmError::Instantiate {
                 name: name.clone(),
                 source: e,
-            })?;
+            }
+        })?;
 
         Ok(Self {
             name,

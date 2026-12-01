@@ -3,10 +3,10 @@
 use crate::ferris::framework::types as wit_types;
 use crate::host::{Capability, HostState};
 
-use super::block_on;
+use super::classify;
 
 impl crate::ferris::framework::events::Host for HostState {
-    fn publish(
+    async fn publish(
         &mut self,
         channel: String,
         event_type: String,
@@ -21,14 +21,14 @@ impl crate::ferris::framework::events::Host for HostState {
                 "channel `{channel}` is not declared as a subscription"
             )));
         }
-        block_on(async {
+        classify(
             self.api()
                 .pubsub_publish(&channel, &event_type, &payload)
-                .await
-        })
+                .await,
+        )
     }
 
-    fn notify(
+    async fn notify(
         &mut self,
         to: String,
         channel: String,
@@ -36,10 +36,10 @@ impl crate::ferris::framework::events::Host for HostState {
         message: String,
     ) -> Result<(), wit_types::Error> {
         self.require(Capability::Notifications)?;
-        block_on(async {
+        classify(
             self.api()
                 .notification_send(&to, &channel, &title, &message)
-                .await
-        })
+                .await,
+        )
     }
 }

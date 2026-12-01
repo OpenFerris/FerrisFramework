@@ -19,148 +19,141 @@ use crate::host::{
     WriteDisposition,
 };
 
-use super::block_on;
+use super::{bridge, classify};
 
 impl crate::ferris::framework::data::Host for HostState {
-    fn list(
+    async fn list(
         &mut self,
         doctype: String,
         query: wit_data::Query,
     ) -> Result<Vec<wit_data::Document>, WitError> {
         self.require(Capability::DocstoreRead)?;
         let query = ListDocsQuery::from_wit(query);
-        block_on(async {
-            self.api()
-                .docstore_list(&doctype, &query)
-                .await
-                .map(|docs| docs.into_iter().map(DocRecord::into_wit).collect())
-        })
+        classify(self.api().docstore_list(&doctype, &query).await)
+            .map(|docs| docs.into_iter().map(DocRecord::into_wit).collect())
     }
 
-    fn list_json(&mut self, doctype: String, request: String) -> Result<String, WitError> {
+    async fn list_json(&mut self, doctype: String, request: String) -> Result<String, WitError> {
         self.require(Capability::DocstoreRead)?;
-        block_on(async { self.api().docstore_list_json(&doctype, &request).await })
+        classify(self.api().docstore_list_json(&doctype, &request).await)
     }
 
-    fn get(
+    async fn get(
         &mut self,
         doctype: String,
         names: Vec<String>,
     ) -> Result<Vec<Option<wit_data::Document>>, WitError> {
         self.require(Capability::DocstoreRead)?;
-        block_on(async {
-            let found = self.api().docstore_get_many(&doctype, &names).await?;
-            // The host service answers with the rows that exist, in `names`
-            // order; the wire contract is *positional*, so a missing name
-            // becomes `none` instead of shifting every later entry.
-            let by_name: std::collections::HashMap<String, DocRecord> = found
-                .into_iter()
-                .map(|doc| (doc.name.clone(), doc))
-                .collect();
-            // A repeated name answers the same row every time: the map is read,
-            // never drained.
-            Ok(names
-                .into_iter()
-                .map(|name| by_name.get(&name).cloned().map(DocRecord::into_wit))
-                .collect())
-        })
+        let found = classify(self.api().docstore_get_many(&doctype, &names).await)?;
+        // The host service answers with the rows that exist, in `names`
+        // order; the wire contract is *positional*, so a missing name
+        // becomes `none` instead of shifting every later entry.
+        let by_name: std::collections::HashMap<String, DocRecord> = found
+            .into_iter()
+            .map(|doc| (doc.name.clone(), doc))
+            .collect();
+        // A repeated name answers the same row every time: the map is read,
+        // never drained.
+        Ok(names
+            .into_iter()
+            .map(|name| by_name.get(&name).cloned().map(DocRecord::into_wit))
+            .collect())
     }
 
-    fn write(&mut self, write: wit_data::WriteOp) -> Result<Option<wit_data::Document>, WitError> {
+    async fn write(
+        &mut self,
+        write: wit_data::WriteOp,
+    ) -> Result<Option<wit_data::Document>, WitError> {
         self.require(Capability::DocstoreWrite)?;
         let op = DocOp::from_wit(write);
-        block_on(async {
-            let api = self.api();
-            match op.kind.as_str() {
-                "create" => {
-                    let data = require_data(&op)?;
-                    let stored = match op.disposition {
-                        WriteDisposition::Silent => {
-                            api.docstore_create_no_events(&op.doctype, data).await?
-                        }
-                        WriteDisposition::EmitEvents => {
-                            api.docstore_create(&op.doctype, data).await?
-                        }
-                    };
-                    Ok(Some(stored.into_wit()))
-                }
-                "upsert" => {
-                    let data = require_data(&op)?;
-                    let stored = match op.disposition {
-                        WriteDisposition::Silent => {
-                            api.docstore_write_no_events(&op.doctype, data).await?
-                        }
-                        WriteDisposition::EmitEvents => {
-                            api.docstore_upsert(&op.doctype, data).await?
-                        }
-                    };
-                    Ok(Some(stored.into_wit()))
-                }
-                "update" => {
-                    let name = require_name(&op)?;
-                    let data = require_data(&op)?;
-                    let stored = match op.disposition {
-                        WriteDisposition::Silent => {
-                            api.docstore_update_no_events(&op.doctype, name, data)
-                                .await?
-                        }
-                        WriteDisposition::EmitEvents => {
-                            api.docstore_update(&op.doctype, name, data).await?
-                        }
-                    };
-                    Ok(Some(stored.into_wit()))
-                }
-                "delete" => {
-                    let name = require_name(&op)?;
-                    match op.disposition {
-                        WriteDisposition::Silent => {
-                            api.docstore_delete_no_events(&op.doctype, name).await?;
-                        }
-                        WriteDisposition::EmitEvents => {
-                            api.docstore_delete(&op.doctype, name).await?;
-                        }
+        let api = self.api();
+        match op.kind.as_str() {
+            "create" => {
+                let data = require_data(&op).map_err(bridge)?;
+                let stored = match op.disposition {
+                    WriteDisposition::Silent => {
+                        classify(api.docstore_create_no_events(&op.doctype, data).await)?
                     }
-                    Ok(None)
-                }
-                other => Err(BridgeError::unsupported(format!(
-                    "data.write with unknown op `{other}`"
-                ))),
+                    WriteDisposition::EmitEvents => {
+                        classify(api.docstore_create(&op.doctype, data).await)?
+                    }
+                };
+                Ok(Some(stored.into_wit()))
             }
-        })
+            "upsert" => {
+                let data = require_data(&op).map_err(bridge)?;
+                let stored = match op.disposition {
+                    WriteDisposition::Silent => {
+                        classify(api.docstore_write_no_events(&op.doctype, data).await)?
+                    }
+                    WriteDisposition::EmitEvents => {
+                        classify(api.docstore_upsert(&op.doctype, data).await)?
+                    }
+                };
+                Ok(Some(stored.into_wit()))
+            }
+            "update" => {
+                let name = require_name(&op).map_err(bridge)?;
+                let data = require_data(&op).map_err(bridge)?;
+                let stored = match op.disposition {
+                    WriteDisposition::Silent => {
+                        classify(api.docstore_update_no_events(&op.doctype, name, data).await)?
+                    }
+                    WriteDisposition::EmitEvents => {
+                        classify(api.docstore_update(&op.doctype, name, data).await)?
+                    }
+                };
+                Ok(Some(stored.into_wit()))
+            }
+            "delete" => {
+                let name = require_name(&op).map_err(bridge)?;
+                match op.disposition {
+                    WriteDisposition::Silent => {
+                        classify(api.docstore_delete_no_events(&op.doctype, name).await)?;
+                    }
+                    WriteDisposition::EmitEvents => {
+                        classify(api.docstore_delete(&op.doctype, name).await)?;
+                    }
+                }
+                Ok(None)
+            }
+            other => Err(bridge(BridgeError::Unsupported(format!(
+                "data.write with unknown op `{other}`"
+            )))),
+        }
     }
 
-    fn apply(
+    async fn apply(
         &mut self,
         ops: Vec<wit_data::WriteOp>,
     ) -> Result<Vec<Option<wit_data::Document>>, WitError> {
         self.require(Capability::DocstoreWrite)?;
         let ops: Vec<DocOp> = ops.into_iter().map(DocOp::from_wit).collect();
-        block_on(async {
-            if ops.iter().all(|op| op.kind == "create") {
-                // A create-only batch is `create_bulk`: one transaction, one
-                // DocType. The engine's batch primitive is upsert/update/delete,
-                // and pretending a create were an upsert would turn a name
-                // conflict into a silent overwrite.
-                return create_batch(self.api(), &ops).await;
-            }
-            if ops.iter().any(|op| op.kind == "create") {
-                return Err(BridgeError::unsupported(
-                    "data.apply mixing `create` with upsert/update/delete \
-                     (send the creates as their own batch)",
-                ));
-            }
-            let stored = self.api().docstore_apply(&ops).await?;
-            Ok(align_apply_result(&ops, stored))
-        })
+        if ops.iter().all(|op| op.kind == "create") {
+            // A create-only batch is `create_bulk`: one transaction, one
+            // DocType. The engine's batch primitive is upsert/update/delete,
+            // and pretending a create were an upsert would turn a name
+            // conflict into a silent overwrite.
+            return classify(create_batch(self.api(), &ops).await);
+        }
+        if ops.iter().any(|op| op.kind == "create") {
+            return Err(bridge(BridgeError::Unsupported(
+                "data.apply mixing `create` with upsert/update/delete \
+                 (send the creates as their own batch)"
+                    .to_string(),
+            )));
+        }
+        let stored = classify(self.api().docstore_apply(&ops).await)?;
+        Ok(align_apply_result(&ops, stored))
     }
 
-    fn count(&mut self, doctype: String, query: wit_data::Query) -> Result<u64, WitError> {
+    async fn count(&mut self, doctype: String, query: wit_data::Query) -> Result<u64, WitError> {
         self.require(Capability::DocstoreRead)?;
         let query = ListDocsQuery::from_wit(query);
-        block_on(async { self.api().docstore_count(&doctype, &query).await })
+        classify(self.api().docstore_count(&doctype, &query).await)
     }
 
-    fn aggregate(
+    async fn aggregate(
         &mut self,
         doctype: String,
         query: wit_data::Query,
@@ -173,36 +166,32 @@ impl crate::ferris::framework::data::Host for HostState {
             .into_iter()
             .map(DocAggregateSpec::from_wit)
             .collect();
-        block_on(async {
+        classify(
             self.api()
                 .docstore_aggregate(&doctype, &query, &group_by, &aggregates)
-                .await
-                .map(|rows| rows.into_iter().map(Into::into).collect())
-        })
+                .await,
+        )
+        .map(|rows| rows.into_iter().map(Into::into).collect())
     }
 
-    fn next_name(&mut self, series: String) -> Result<String, WitError> {
+    async fn next_name(&mut self, series: String) -> Result<String, WitError> {
         // A series allocates a number; it does not read a document.
         self.require(Capability::DocstoreWrite)?;
-        block_on(async { self.api().naming_next(&series).await })
+        classify(self.api().naming_next(&series).await)
     }
 
-    fn rename(
+    async fn rename(
         &mut self,
         doctype: String,
         name: String,
         new_name: String,
     ) -> Result<wit_data::Document, WitError> {
         self.require(Capability::DocstoreWrite)?;
-        block_on(async {
-            self.api()
-                .docstore_rename(&doctype, &name, &new_name)
-                .await
-                .map(DocRecord::into_wit)
-        })
+        classify(self.api().docstore_rename(&doctype, &name, &new_name).await)
+            .map(DocRecord::into_wit)
     }
 
-    fn set_status(
+    async fn set_status(
         &mut self,
         doctype: String,
         name: String,
@@ -214,30 +203,30 @@ impl crate::ferris::framework::data::Host for HostState {
             wit_data::Docstatus::Cancel => "cancel",
             wit_data::Docstatus::Amend => "amend",
         };
-        block_on(async {
+        classify(
             self.api()
                 .docstore_set_docstatus(&doctype, &name, action)
-                .await
-                .map(DocRecord::into_wit)
-        })
+                .await,
+        )
+        .map(DocRecord::into_wit)
     }
 
-    fn meta(&mut self, doctype: String) -> Result<String, WitError> {
+    async fn meta(&mut self, doctype: String) -> Result<String, WitError> {
         self.require(Capability::Schema)?;
-        block_on(async { self.api().docstore_doctype_json(&doctype).await })
+        classify(self.api().docstore_doctype_json(&doctype).await)
     }
 
-    fn field_types(&mut self) -> Result<Vec<String>, WitError> {
+    async fn field_types(&mut self) -> Result<Vec<String>, WitError> {
         self.require(Capability::Schema)?;
-        block_on(async { Ok(self.api().field_types().await) })
+        Ok(self.api().field_types().await)
     }
 
-    fn doctypes(&mut self) -> Result<Vec<String>, WitError> {
+    async fn doctypes(&mut self) -> Result<Vec<String>, WitError> {
         self.require(Capability::Schema)?;
-        block_on(async { self.api().schema_list_doctypes().await })
+        classify(self.api().schema_list_doctypes().await)
     }
 
-    fn call(&mut self, name: String, params: String) -> Result<String, WitError> {
+    async fn call(&mut self, name: String, params: String) -> Result<String, WitError> {
         // No capability of its own: the resolver refuses a name the calling app
         // does not override, and the ambient user is the one the outer
         // `handle-request` already runs as, so `super` cannot escalate.
@@ -247,7 +236,7 @@ impl crate::ferris::framework::data::Host for HostState {
             ));
         };
         let app = self.plugin_name.clone();
-        block_on(async move { resolver.call_next(&app, &name, &params).await })
+        classify(resolver.call_next(&app, &name, &params).await)
     }
 }
 

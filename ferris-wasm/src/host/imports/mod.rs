@@ -40,16 +40,45 @@ mod process;
 mod schema;
 mod streams;
 
-/// Drive a host-service future from a synchronous import callback.
+/// Classify a host-service failure into the WIT `types.error` variant.
 ///
-/// The component model calls imports synchronously while the guest is running,
-/// so the bridge parks on the current tokio runtime; the service errors are
-/// classified into the WIT `types.error` variant exactly once, here.
-pub(super) fn block_on<T>(
-    future: impl std::future::Future<Output = anyhow::Result<T>>,
-) -> Result<T, WitError> {
-    let runtime = tokio::runtime::Handle::current();
-    runtime
-        .block_on(future)
-        .map_err(|e| crate::host::to_wit_error(&e))
+/// Every bridge is an `async fn` driven by the component model as a real
+/// future, so the only thing left to do once a service answers is the one-time
+/// mapping from the host's `anyhow` taxonomy to the guest's typed error.
+pub(super) fn classify<T>(result: anyhow::Result<T>) -> Result<T, WitError> {
+    result.map_err(|e| crate::host::to_wit_error(&e))
+}
+
+/// The guest-facing form of a bridge-shape refusal (`unsupported` /
+/// `unimplemented`).
+pub(super) fn bridge(error: crate::host::BridgeError) -> WitError {
+    crate::host::to_wit_error(&anyhow::Error::from(error))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::host::{HostState, NullHost};
+    use std::sync::Arc;
+
+    fn assert_send<T: Send>(_: T) {}
+
+    /// The world's imports are real futures now, and wasmtime drives them on
+    /// the call's fiber — which may resume on another worker thread. A future
+    /// that stopped being `Send` (a `parking_lot` guard held across an `await`,
+    /// an `Rc` reached through the store) would fail to compile here rather
+    /// than at the first guest call.
+    #[test]
+    fn every_import_future_is_send() {
+        let mut state = HostState::new(Arc::new(NullHost));
+        assert_send(crate::ferris::framework::platform::Host::context(
+            &mut state,
+        ));
+        assert_send(crate::ferris::framework::platform::Host::current_user(
+            &mut state,
+        ));
+        assert_send(crate::ferris::framework::schema::Host::declare_doctype(
+            &mut state,
+            "{}".to_string(),
+        ));
+    }
 }
