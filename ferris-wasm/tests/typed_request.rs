@@ -246,9 +246,12 @@ async fn unknown_route_still_errors() {
 }
 
 /// The owned entry point (`handle_request_owned`) moves the request into the
-/// guest call instead of cloning it. A 64 KiB body must still cross intact —
-/// this is the path the server's hot routes take
-/// (`plugin_http`/`plugin_app`/`plugin_routes`).
+/// guest call instead of cloning it. A 64 KiB body must still cross intact in
+/// **both** directions — this is the path the server's hot routes take
+/// (`plugin_http`/`plugin_app`/`plugin_routes`), and both bodies go through the
+/// `stream<u8>` adapter at the boundary: the host moves its byte buffer into a
+/// producer, the guest's reply is drained back into one before the lock is
+/// released.
 #[tokio::test]
 async fn owned_request_moves_a_64k_body_intact() {
     let Some(store) = loaded_store().await else {
@@ -275,6 +278,91 @@ async fn owned_request_moves_a_64k_body_intact() {
     assert_eq!(
         resp.body, expected,
         "the owned path dropped or corrupted the 64 KiB body"
+    );
+}
+
+/// An **empty** request body is a valid `stream<u8>` of length zero: the guest
+/// reads EOF immediately and answers, rather than the body being absent or the
+/// call hanging on a stream that never completes.
+#[tokio::test]
+async fn an_empty_body_crosses_the_stream_adapter() {
+    let Some(store) = loaded_store().await else {
+        return;
+    };
+    let resp = store
+        .handle_request(
+            "probe",
+            &Request {
+                method: "POST".to_string(),
+                path: "/echo".to_string(),
+                query: String::new(),
+                headers: vec![],
+                body: vec![],
+                client_identity: None,
+            },
+        )
+        .await
+        .expect("POST /echo answers with an empty body");
+
+    assert_eq!(resp.status, 200);
+    assert_eq!(
+        resp.body, b"POST||-|",
+        "an empty body must be an empty stream, not a missing one"
+    );
+}
+
+/// The guest's response stream is drained **before the instance lock is
+/// released**: the full body is present on return and the same instance serves
+/// the next call immediately. A boundary that handed the reader back, or closed
+/// it early, would leave a truncated body or a poisoned writer behind.
+#[tokio::test]
+async fn the_response_stream_is_drained_before_the_lock_is_released() {
+    let Some(store) = loaded_store().await else {
+        return;
+    };
+    let payload = vec![0x5a; 64 * 1024];
+    let echo = store
+        .handle_request(
+            "probe",
+            &Request {
+                method: "PUT".to_string(),
+                path: "/echo".to_string(),
+                query: String::new(),
+                headers: vec![],
+                body: payload.clone(),
+                client_identity: None,
+            },
+        )
+        .await
+        .expect("the first request answers");
+    let mut expected = b"PUT||-|".to_vec();
+    expected.extend(&payload);
+    assert_eq!(
+        echo.body, expected,
+        "the response was not drained to its end before returning"
+    );
+
+    // The instance is free again: the lock was held for the drain and released
+    // after it, so this call cannot observe a half-read transmit.
+    let next = store
+        .handle_request(
+            "probe",
+            &Request {
+                method: "GET".to_string(),
+                path: "/time".to_string(),
+                query: String::new(),
+                headers: vec![],
+                body: vec![],
+                client_identity: None,
+            },
+        )
+        .await
+        .expect("the same instance answers a second call");
+    assert_eq!(next.status, 200);
+    assert!(
+        String::from_utf8_lossy(&next.body).contains('|'),
+        "unexpected /time answer: {:?}",
+        String::from_utf8_lossy(&next.body)
     );
 }
 

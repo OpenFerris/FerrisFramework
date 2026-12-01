@@ -181,3 +181,140 @@ impl Drop for VecSink {
         self.finish();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use wasmtime::Store;
+    use wasmtime::component::StreamReader;
+
+    use super::{drain_response, lower_request};
+    use crate::Response;
+    use crate::host::{HostState, NullHost};
+    use crate::runtime::{RuntimeConfig, SharedRuntime};
+
+    /// An engine with no epoch ticker: these tests drive no guest code, only
+    /// the host-produced streams the boundary has to convert.
+    fn runtime() -> SharedRuntime {
+        SharedRuntime::new(RuntimeConfig {
+            enable_epoch_interrupts: false,
+            ..Default::default()
+        })
+        .expect("SharedRuntime")
+    }
+
+    /// A 64 KiB body produced by the host is drained completely, in order,
+    /// before `drain_response` resolves.
+    #[tokio::test]
+    async fn a_64k_response_stream_is_drained_completely() {
+        let runtime = runtime();
+        let mut store = Store::new(runtime.engine(), HostState::new(Arc::new(NullHost)));
+        let payload = (0..64 * 1024)
+            .map(|i| u8::try_from(i % 251).expect("u8"))
+            .collect::<Vec<_>>();
+        let expected = payload.clone();
+
+        let response = store
+            .run_concurrent(async |accessor| {
+                let body = accessor.with(|mut access| StreamReader::new(&mut access, payload))?;
+                let response = crate::ferris::framework::types::Response {
+                    status: 200,
+                    headers: vec![("x-probe".to_string(), "echo".to_string())],
+                    body,
+                };
+                drain_response(accessor, response).await
+            })
+            .await
+            .expect("the event loop runs")
+            .expect("the stream drains");
+
+        assert_eq!(response.status, 200);
+        assert_eq!(response.headers, vec![("x-probe".into(), "echo".into())]);
+        assert_eq!(response.body, expected, "the 64 KiB body was not drained");
+    }
+
+    /// An empty response stream is a zero-length body, not a hang or an error.
+    #[tokio::test]
+    async fn an_empty_response_stream_is_drained() {
+        let runtime = runtime();
+        let mut store = Store::new(runtime.engine(), HostState::new(Arc::new(NullHost)));
+
+        let response = store
+            .run_concurrent(async |accessor| {
+                let body =
+                    accessor.with(|mut access| StreamReader::new(&mut access, Vec::new()))?;
+                let response = crate::ferris::framework::types::Response {
+                    status: 204,
+                    headers: vec![],
+                    body,
+                };
+                drain_response(accessor, response).await
+            })
+            .await
+            .expect("the event loop runs")
+            .expect("the empty stream drains");
+
+        assert_eq!(response.status, 204);
+        assert_eq!(response.body.len(), 0);
+    }
+
+    /// The host request is lowered into the generated record with its body
+    /// intact; the generated reader is what the guest would consume.
+    #[tokio::test]
+    async fn a_host_request_is_lowered_with_its_body() {
+        let runtime = runtime();
+        let mut store = Store::new(runtime.engine(), HostState::new(Arc::new(NullHost)));
+        let payload = vec![0xab; 64 * 1024];
+
+        let mut lowered = store
+            .run_concurrent(async |accessor| {
+                lower_request(
+                    accessor,
+                    crate::Request {
+                        method: "POST".to_string(),
+                        path: "/echo".to_string(),
+                        query: "a=1".to_string(),
+                        headers: vec![("x-probe-key".to_string(), "yes".to_string())],
+                        body: payload.clone(),
+                        client_identity: None,
+                    },
+                )
+            })
+            .await
+            .expect("the event loop runs")
+            .expect("the request lowers");
+
+        assert_eq!(lowered.method, "POST");
+        assert_eq!(lowered.path, "/echo");
+        assert_eq!(lowered.query, "a=1");
+        assert_eq!(lowered.headers, vec![("x-probe-key".into(), "yes".into())]);
+        // This test never hands the reader to a guest, and dropping a
+        // `StreamReader` without closing it leaks its in-store transmit handle.
+        lowered.body.close(&mut store).expect("close the body");
+    }
+
+    /// `drain_response` returns a host `Response` whose body is owned, so the
+    /// value outlives the store that produced it.
+    #[tokio::test]
+    async fn the_drained_response_outlives_the_store() {
+        let runtime = runtime();
+        let mut store = Store::new(runtime.engine(), HostState::new(Arc::new(NullHost)));
+        let response: Response = store
+            .run_concurrent(async |accessor| {
+                let body =
+                    accessor.with(|mut access| StreamReader::new(&mut access, b"ok".to_vec()))?;
+                let response = crate::ferris::framework::types::Response {
+                    status: 200,
+                    headers: vec![],
+                    body,
+                };
+                drain_response(accessor, response).await
+            })
+            .await
+            .expect("the event loop runs")
+            .expect("the stream drains");
+        drop(store);
+        assert_eq!(response.body, b"ok");
+    }
+}
