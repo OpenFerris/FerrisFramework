@@ -13,6 +13,11 @@ fn cargo_toml_is_a_standalone_component() {
     assert!(manifest.contains("name = \"my-app\""));
     assert!(manifest.contains("crate-type = [\"cdylib\"]"));
     assert!(manifest.contains("wit-bindgen = \"0.62\""));
+    assert!(
+        manifest.contains("[profile.dev]\nopt-level = 1"),
+        "dev guests must not build at opt-level 0 (the async lift's allocator \
+         path costs ~3–4 ns/byte):\n{manifest}"
+    );
     assert!(manifest.contains("[workspace]"));
     assert!(
         !manifest

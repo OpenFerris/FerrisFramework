@@ -29,6 +29,13 @@ path = "src/lib.rs"
 [dependencies]
 wit-bindgen = "0.62"
 
+# `ferris dev` builds this guest with the dev profile. At opt-level 0 the async
+# WIT lift's allocator/copy path costs ~3–4 ns/byte, so a 64 KiB echo spends
+# hundreds of microseconds in guest glue rather than in the app; opt-level 1
+# keeps dev builds fast to compile and removes that profile artefact.
+[profile.dev]
+opt-level = 1
+
 [workspace]
 "#
     )
