@@ -219,26 +219,56 @@ pub fn order_by_dependencies(
 ///
 /// `compile_cache` is on for the same reason `ferris dev` set it: reloads and
 /// multi-app boots compile each artifact once instead of re-running cranelift
-/// over the whole component. The WASM epoch clock is deliberately **not**
-/// started here — `ferris_server::Server::run` owns it for the process lifetime
-/// (C4), and a second clock would make every call deadline fire sooner.
+/// over the whole component. When a project directory is known, the cache lives
+/// in it (`<project>/.cache/wasmtime`) instead of the operator's home; a
+/// `FERRIS_WASM_CACHE_DIR` in the environment still wins, and a directory that
+/// cannot be used downgrades to "no cache" with a warning rather than failing
+/// the boot.
+///
+/// The WASM epoch clock is started by [`PluginStore::new`] (idempotently), so
+/// the guest calls this module makes during boot — compile, `describe`, wiring —
+/// are covered by the same deadline as a request. `rt` is entered for that
+/// call, because the CLI builds the store from a synchronous function and
+/// [`PluginStore::new`] needs a tokio context to spawn the clock.
 ///
 /// # Errors
 ///
 /// The wasmtime engine cannot be configured.
-pub fn new_store(pool: Db, worlds: Option<&Path>) -> Result<Arc<PluginStore>> {
+pub fn new_store(
+    rt: Option<&tokio::runtime::Runtime>,
+    pool: Db,
+    worlds: Option<&Path>,
+    project_dir: Option<&Path>,
+) -> Result<Arc<PluginStore>> {
     // The WIT `platform::features()` import must answer before the first
     // `describe()` below, not only after `Server::run` publishes the same set.
     let _ = ferris_server::host_features::install_compiled();
     let runtime = Arc::new(SharedRuntime::new(RuntimeConfig {
         compile_cache: true,
+        compile_cache_dir: cache_directory(project_dir),
         ..Default::default()
     })?);
+    // Entering the handle is what lets `PluginStore::new` start the epoch clock
+    // from a synchronous boot path; without it the clock would only start at
+    // `Server::run`, after every boot-time guest call.
+    let _guard = rt.map(tokio::runtime::Runtime::enter);
     let store = PluginStore::new(runtime, pool);
     Ok(Arc::new(match worlds {
         Some(dir) => store.with_worlds(dir),
         None => store,
     }))
+}
+
+/// Compile-cache directory for a project: `<project>/.cache/wasmtime`.
+///
+/// `None` when no project is known (the runtime's default applies) or when the
+/// operator pinned `FERRIS_WASM_CACHE_DIR`, which the runtime reads itself and
+/// which must not be shadowed by this bench-local path.
+fn cache_directory(project_dir: Option<&Path>) -> Option<PathBuf> {
+    if std::env::var_os(ferris_wasm::CACHE_DIR_ENV).is_some() {
+        return None;
+    }
+    project_dir.map(|dir| dir.join(".cache").join("wasmtime"))
 }
 
 /// Compile, wire and publish one component.
@@ -442,7 +472,7 @@ pub fn bootstrap(
         return Ok(None);
     }
 
-    let store = new_store(pool.clone(), Some(&dir))?;
+    let store = new_store(Some(rt), pool.clone(), Some(&dir), Some(project_dir))?;
     // Prepare every world and config before any component is published. The
     // preload reads each app's `requires-apps`; nothing is registered or
     // swapped yet, so a published app can never outrun its dependency.
@@ -549,7 +579,7 @@ pub fn validate_dependencies(
     dir: &Path,
     apps: &[AppComponent],
 ) -> Result<()> {
-    let store = new_store(pool.clone(), Some(dir))?;
+    let store = new_store(Some(rt), pool.clone(), Some(dir), None)?;
     // Mirror bootstrap: `describe()` may read the app's `config.toml`, so seed
     // the same defaults before asking for `requires-apps`.
     for app in apps {

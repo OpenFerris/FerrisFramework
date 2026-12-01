@@ -47,11 +47,10 @@ async fn empty_store_cannot_serve_ui_assets_or_widgets() {
     assert!(store.ui_widget("test", "open-tasks", &[]).is_err());
 }
 
-/// §C4 regression: the seam `ferris_server::Server::run` calls at boot must
-/// genuinely interrupt a guest that never returns. The host arms a finite
-/// epoch deadline around every plugin call, and the clock started here is
-/// what fires those deadlines — before C4 no production path started the
-/// clock, so the same guest hung its worker forever.
+/// §C4 regression: the store starts the clock when it is built, so the boot
+/// path (CLI compile/instantiate/describe) is covered before `Server::run`
+/// exists. The host arms a finite epoch deadline around every plugin call, and
+/// this clock is what fires those deadlines.
 #[tokio::test]
 async fn c4_a_started_epoch_clock_interrupts_a_runaway_guest() {
     let runtime = Arc::new(
@@ -62,15 +61,12 @@ async fn c4_a_started_epoch_clock_interrupts_a_runaway_guest() {
         })
         .unwrap(),
     );
+    // `PluginStore::new` is the one seam that starts the clock.
     let store = PluginStore::new(runtime.clone(), memory_pool().await);
-
-    // The boot seam `Server::run` uses:
-    let clock = store
-        .start_epoch_clock()
-        .expect("a store with epoch interrupts enabled must start the clock");
-    // The clock task runs for the process lifetime, not until its handle
-    // is dropped.
-    assert!(!clock.is_finished());
+    assert!(
+        store.start_epoch_clock().is_none(),
+        "a store already has its clock: a second one would double the tick rate"
+    );
 
     // A guest that never returns, under the same deadline the host arms on
     // every plugin call (`Plugin::invoke`).

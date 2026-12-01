@@ -110,14 +110,14 @@ impl Server {
 
         // §C4: the WASM CPU cap for app plugins only exists while a clock keeps
         // bumping the engine's epoch. The host arms an epoch deadline around
-        // every plugin call, and `start_plugin_clock` is what fires it; before
-        // C4 no production path started that clock, so a plugin in an infinite
-        // loop hung its worker forever while looking protected.
+        // every plugin call, and `start_plugin_clock` is what fires it.
         //
-        // Started *before* anything can call into a plugin — `build_router` runs
-        // each app's `describe()` to register its methods and routes, which is
-        // already guest code. Starting it after the router left that boot-time
-        // work uncapped.
+        // Idempotent by design: a store built by `ferris serve`/`ferris dev`
+        // already started the clock during its preload, so this is a no-op
+        // there and only a safety net for a store built elsewhere. It runs
+        // *before* `build_router`, which calls each app's `describe()` to
+        // register its methods and routes, so that boot-time guest work is
+        // capped in both cases.
         #[cfg(feature = "wasm")]
         let epoch_clock = start_plugin_clock(settings.plugins.as_ref());
 

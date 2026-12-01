@@ -163,16 +163,15 @@ async fn the_boot_path_loads_persisted_role_permissions() {
     assert!(denied.contains("no matching statement"), "{denied}");
 }
 
-/// §C4 regression: `Server::run` reaches for this seam at boot — a store
-/// with epoch interrupts enabled must get a live clock. That clock is what
-/// makes the CPU cap real: the host arms an epoch deadline around every
-/// plugin call, and before C4 nothing bumped the engine's epoch, so a
-/// plugin in an infinite loop hung its worker forever while looking
-/// protected. The guest below never returns; it completes (and the test
-/// fails) only when no clock was started.
+/// §C4 regression: the plugin store starts the epoch clock when it is built, so
+/// `Server::run`'s boot seam is idempotent and a store handed in by
+/// `ferris serve`/`ferris dev` (already clocked during the CLI's preload) is not
+/// double-ticked. The clock is what makes the CPU cap real: the host arms an
+/// epoch deadline around every plugin call, and the guest below never returns —
+/// it completes (and the test fails) only when no clock is running.
 #[cfg(feature = "wasm")]
 #[tokio::test]
-async fn c4_the_boot_starts_a_clock_that_interrupts_runaway_guests() {
+async fn c4_the_boot_clock_interrupts_runaway_guests_and_is_not_started_twice() {
     let (pool, _guard) = isolated().await;
     let runtime = Arc::new(
         SharedRuntime::new(RuntimeConfig {
@@ -182,12 +181,14 @@ async fn c4_the_boot_starts_a_clock_that_interrupts_runaway_guests() {
         })
         .unwrap(),
     );
+    // Building the store starts the clock (the CLI preload path).
     let store = Arc::new(PluginStore::new(runtime.clone(), pool));
 
-    // The seam `Server::run` calls at boot:
-    let clock = start_plugin_clock(Some(&store))
-        .expect("a store with epoch interrupts enabled must get a boot clock");
-    assert!(!clock.is_finished(), "the boot clock must stay alive");
+    // The seam `Server::run` calls at boot: a no-op for an already clocked store.
+    assert!(
+        start_plugin_clock(Some(&store)).is_none(),
+        "the server must not start a second clock"
+    );
 
     // A guest that never returns, under the same deadline the host arms on
     // every plugin call. The clock keeps bumping the engine's epoch from

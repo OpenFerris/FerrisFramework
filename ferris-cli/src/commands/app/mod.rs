@@ -535,7 +535,7 @@ pub(super) fn validate_component(path: &Path, name: &str) -> Result<serde_json::
     // scaffold does). Give the probe a throwaway world, then delete it.
     let worlds = std::env::temp_dir().join(format!("ferris-validate-{}", uuid::Uuid::new_v4()));
     ferris_core::plugins::ensure_world_at(&worlds, name)?;
-    let store = super::plugin_boot::new_store(pool, Some(&worlds))?;
+    let store = super::plugin_boot::new_store(Some(&rt), pool, Some(&worlds), None)?;
     let result = super::plugin_boot::load(
         &rt,
         &store,

@@ -167,7 +167,7 @@ fn run_instance(
         rt.block_on(plugin_boot::seed_config(&pool, store_name, &values))
             .with_context(|| format!("cannot apply the config of app `{app}`"))?;
     }
-    let store = plugin_boot::new_store(pool, Some(worlds))?;
+    let store = plugin_boot::new_store(Some(rt), pool, Some(worlds), None)?;
     plugin_boot::load(
         rt,
         &store,

@@ -56,8 +56,15 @@ pub struct PluginStore {
 
 impl PluginStore {
     /// Create an empty store over a fresh manager bound to the shared runtime.
+    ///
+    /// Starting the epoch clock here (rather than only in `Server::run`) is
+    /// what covers the boot path: the CLI compiles, instantiates and describes
+    /// every app before the server exists, and without a live clock the epoch
+    /// deadline those calls arm never fires. The call is idempotent, so the
+    /// server's boot seam is a no-op for a store that already started one.
     #[must_use]
     pub fn new(runtime: Arc<SharedRuntime>, pool: Db) -> Self {
+        let _ = runtime.ensure_epoch_clock();
         Self {
             runtime,
             pool,
@@ -110,16 +117,12 @@ impl PluginStore {
 
     /// Start the shared runtime's epoch clock, if epoch interrupts are enabled.
     ///
-    /// §C4: the host arms an epoch deadline around every plugin call
-    /// (`Plugin::invoke`), but a deadline only fires when a background clock
-    /// keeps bumping the engine's epoch. Before C4 no production path started
-    /// that clock — `spawn_epoch_clock` was only exercised from tests — so a
-    /// plugin in an infinite loop hung its worker forever while looking
-    /// protected. `ferris_server::Server::run` calls this at boot for every
-    /// store the operator configures. Each call detaches one clock task; call
-    /// it once per store, at boot. Returns `None` when interrupts are off.
+    /// Deprecated in behaviour, not in name: [`Self::new`] already calls the
+    /// same idempotent seam, so a call here returns `None` once the store's
+    /// clock is live. It stays public for callers that build a store without a
+    /// tokio context and start the clock later (the server's boot seam).
     pub fn start_epoch_clock(&self) -> Option<tokio::task::JoinHandle<()>> {
-        self.runtime.spawn_epoch_clock()
+        self.runtime.ensure_epoch_clock()
     }
 
     /// Swap in an already-instantiated plugin (e.g. pre-warmed before the

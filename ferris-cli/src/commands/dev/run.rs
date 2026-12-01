@@ -87,8 +87,10 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
     // Store policy (compile cache, epoch interrupts) lives in `plugin_boot`, so
     // dev and production instantiate the same runtime the same way.
     let plugins = plugin_boot::new_store(
+        Some(runtime_handle.as_ref()),
         pool.clone(),
         Some(&plugin_boot::plugins_dir(&project_dir, &config.apps)),
+        Some(&project_dir),
     )?;
 
     // 6. Load the initial component, registering its DocTypes + lifecycle

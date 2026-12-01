@@ -1,5 +1,17 @@
+use std::ffi::OsString;
 use std::num::NonZeroUsize;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::Duration;
+
+use tracing::warn;
+
+/// Environment variable that pins the wasmtime compile-cache directory.
+///
+/// Read here, not by each caller, so a deployment can move the cache without a
+/// code path knowing about it. An explicit [`RuntimeConfig::compile_cache_dir`]
+/// wins over it.
+pub const CACHE_DIR_ENV: &str = "FERRIS_WASM_CACHE_DIR";
 
 /// Tunables applied to the one shared `wasmtime::Engine`.
 ///
@@ -33,6 +45,13 @@ pub struct RuntimeConfig {
     /// loaded over and over and recompiling it from cranelift every time was
     /// the bulk of a hot reload (~800 ms for a 3.5 MiB app).
     pub compile_cache: bool,
+    /// Directory for the compile cache; `None` means wasmtime's default.
+    ///
+    /// [`CACHE_DIR_ENV`] overrides the default too, but this field wins over
+    /// the variable. The directory is created when missing; if it cannot be
+    /// created, written to, or opened as a cache, the engine is built **without**
+    /// a cache and a warning is logged — a read-only home must not stop a boot.
+    pub compile_cache_dir: Option<PathBuf>,
     /// Enable the WebAssembly threads proposal (atomics and shared memories),
     /// which is what lets a guest that starts its own threads instantiate.
     ///
@@ -40,9 +59,12 @@ pub struct RuntimeConfig {
     /// does not import shared memory compiles exactly as before, and the
     /// per-instance [`wasmtime::StoreLimits`] still bounds every memory
     /// (shared ones included), so a thread pool cannot escape the memory
-    /// ceiling. The `threads` capability is granted separately, per app; this
-    /// switch is the engine-side half of that decision, and
-    /// `platform.features` reports `threads` only while it is on.
+    /// ceiling. It also turns on `Config::shared_memory`, which wasmtime keeps
+    /// off by default even when the proposal compiles: without it a guest with
+    /// a shared memory compiles and then fails to instantiate. The `threads`
+    /// capability is granted separately, per app; this switch is the
+    /// engine-side half of that decision, and `platform.features` reports
+    /// `threads` only while it is on.
     pub wasm_threads: bool,
 }
 
@@ -57,6 +79,7 @@ impl Default for RuntimeConfig {
             opt_level: wasmtime::OptLevel::SpeedAndSize,
             nan_canonicalization: false,
             compile_cache: false,
+            compile_cache_dir: None,
             wasm_threads: true,
         }
     }
@@ -64,7 +87,11 @@ impl Default for RuntimeConfig {
 
 impl RuntimeConfig {
     /// Apply these settings onto an off-the-shelf `wasmtime::Config`.
-    fn apply(&self, config: &mut wasmtime::Config) -> crate::error::Result<()> {
+    ///
+    /// No setting is fatal here: an unusable compile-cache directory downgrades
+    /// to "no cache" with a warning, so a read-only home cannot stop a boot.
+    /// `Engine::new` is still the place a config the engine rejects surfaces.
+    fn apply(&self, config: &mut wasmtime::Config) {
         config
             .max_wasm_stack(self.max_wasm_stack_bytes)
             .cranelift_opt_level(self.opt_level)
@@ -78,6 +105,10 @@ impl RuntimeConfig {
         // fails to instantiate without this, and the capability decides per app
         // whether the surface is granted.
         config.wasm_threads(self.wasm_threads);
+        // `wasm_threads` only lets the proposal *compile*. Creating a shared
+        // memory at instantiation is a separate knob that is off by default, so
+        // a guest with a shared memory would compile and then fail to start.
+        config.shared_memory(self.wasm_threads);
 
         if self.collect_backtraces {
             config.wasm_backtrace_max_frames(NonZeroUsize::new(32));
@@ -85,15 +116,97 @@ impl RuntimeConfig {
             config.wasm_backtrace_details(wasmtime::WasmBacktraceDetails::Disable);
         }
 
-        if self.compile_cache {
-            let cache_config = wasmtime::CacheConfig::new();
-            let cache = wasmtime::Cache::new(cache_config)
-                .map_err(|e| crate::error::WasmError::CompileCache(anyhow::anyhow!(e)))?;
+        if self.compile_cache
+            && let Some(cache) = self.cache()
+        {
             config.cache(Some(cache));
         }
-
-        Ok(())
     }
+
+    /// The resolved cache directory, before any filesystem work.
+    fn cache_directory(&self) -> Option<PathBuf> {
+        resolve_cache_directory(
+            self.compile_cache_dir.as_deref(),
+            std::env::var_os(CACHE_DIR_ENV),
+        )
+    }
+
+    /// Build the wasmtime cache, or `None` when the directory is unusable.
+    ///
+    /// A cache is an optimisation: an unwritable home, a path that is a file,
+    /// or a relative path that cannot be made absolute downgrades to compiling
+    /// every artifact instead of failing the boot with a compile-cache error.
+    fn cache(&self) -> Option<wasmtime::Cache> {
+        let directory = match self.cache_directory() {
+            Some(directory) => match std::path::absolute(&directory) {
+                Ok(directory) => Some(directory),
+                Err(error) => {
+                    warn!(
+                        directory = %directory.display(),
+                        %error,
+                        "wasmtime compile cache path cannot be resolved; continuing without a cache"
+                    );
+                    return None;
+                }
+            },
+            None => None,
+        };
+
+        if let Some(directory) = &directory
+            && let Err(error) = prepare_cache_directory(directory)
+        {
+            warn!(
+                directory = %directory.display(),
+                %error,
+                "wasmtime compile cache directory is not usable; continuing without a cache"
+            );
+            return None;
+        }
+
+        let mut cache_config = wasmtime::CacheConfig::new();
+        if let Some(directory) = directory {
+            cache_config.with_directory(directory);
+        }
+        match wasmtime::Cache::new(cache_config) {
+            Ok(cache) => Some(cache),
+            Err(error) => {
+                warn!(
+                    %error,
+                    "wasmtime compile cache could not be initialised; continuing without a cache"
+                );
+                None
+            }
+        }
+    }
+}
+
+/// Pick the compile-cache directory: an explicit one wins over the environment,
+/// and an empty variable means "unset".
+fn resolve_cache_directory(explicit: Option<&Path>, from_env: Option<OsString>) -> Option<PathBuf> {
+    if let Some(explicit) = explicit {
+        return Some(explicit.to_path_buf());
+    }
+    match from_env {
+        Some(value) if !value.is_empty() => Some(PathBuf::from(value)),
+        _ => None,
+    }
+}
+
+/// Create `directory` and prove it accepts a file.
+///
+/// `wasmtime::Cache::new` does not touch the directory until compilation, so a
+/// read-only path would otherwise surface much later, on the first guest call.
+fn prepare_cache_directory(directory: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(directory)?;
+    let probe = directory.join(format!(".ferris-cache-probe-{}", std::process::id()));
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(&probe)?;
+    // A leftover probe is harmless; the directory has already proven writable.
+    let _ = std::fs::remove_file(&probe);
+    Ok(())
 }
 
 /// The shared runtime. Create **one** per process and hand clones of it to
@@ -101,6 +214,8 @@ impl RuntimeConfig {
 pub struct SharedRuntime {
     engine: wasmtime::Engine,
     config: RuntimeConfig,
+    /// Claimed by the one epoch-clock task this runtime may have.
+    clock: OnceLock<()>,
 }
 
 impl std::fmt::Debug for SharedRuntime {
@@ -116,13 +231,17 @@ impl SharedRuntime {
     ///
     /// # Errors
     ///
-    /// Returns an error when the settings cannot be applied to the wasmtime
-    /// engine (for example, an unsupported optimization level).
+    /// Returns an error when the engine rejects the resulting configuration
+    /// (for example, a stack cap larger than `async_stack_size`).
     pub fn new(config: RuntimeConfig) -> crate::error::Result<Self> {
         let mut wasm_config = wasmtime::Config::new();
-        config.apply(&mut wasm_config)?;
+        config.apply(&mut wasm_config);
         let engine = wasmtime::Engine::new(&wasm_config)?;
-        Ok(Self { engine, config })
+        Ok(Self {
+            engine,
+            config,
+            clock: OnceLock::new(),
+        })
     }
 
     /// The single shared engine. Passed to every component instantiation.
@@ -137,20 +256,35 @@ impl SharedRuntime {
         &self.config
     }
 
-    /// Start the epoch clock if interrupts are enabled.
+    /// Start the epoch clock once for this runtime, if interrupts are enabled.
     ///
-    /// Returns `None` when interrupts are off. The task increments the shared
-    /// engine's epoch every `epoch_increment_ms`, so any plugin that exceeds a
-    /// deadline is interrupted at the next checkpoint. The handle is detached
-    /// (runs for the process lifetime) unless the caller keeps it.
+    /// Returns `Some` only for the call that actually spawns the task. It
+    /// returns `None` when:
+    ///
+    /// * epoch interrupts are off — there is no deadline to fire;
+    /// * the call is outside a tokio runtime — the slot is **not** consumed, so
+    ///   a later in-runtime call can still start the clock;
+    /// * a clock was already started for this runtime — starting a second one
+    ///   would double the tick rate and fire every call deadline sooner.
+    ///
+    /// The task increments the shared engine's epoch every
+    /// `epoch_increment_ms`, so any plugin that exceeds a deadline is
+    /// interrupted at the next checkpoint. The handle is detached (runs for the
+    /// process lifetime) unless the caller keeps it.
     #[must_use]
-    pub fn spawn_epoch_clock(&self) -> Option<tokio::task::JoinHandle<()>> {
+    pub fn ensure_epoch_clock(&self) -> Option<tokio::task::JoinHandle<()>> {
         if !self.config.enable_epoch_interrupts {
+            return None;
+        }
+        // Checked *before* claiming the slot: a call from a synchronous boot
+        // path must not burn the runtime's one chance to start the clock.
+        let handle = tokio::runtime::Handle::try_current().ok()?;
+        if self.clock.set(()).is_err() {
             return None;
         }
         let engine = self.engine.clone();
         let period = Duration::from_millis(self.config.epoch_increment_ms);
-        Some(tokio::spawn(async move {
+        Some(handle.spawn(async move {
             let mut ticker = tokio::time::interval(period);
             ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             loop {
@@ -158,6 +292,15 @@ impl SharedRuntime {
                 engine.increment_epoch();
             }
         }))
+    }
+
+    /// Start the epoch clock if interrupts are enabled.
+    ///
+    /// Kept for callers written against the pre-idempotent API; it is exactly
+    /// [`Self::ensure_epoch_clock`], so a second call returns `None`.
+    #[must_use]
+    pub fn spawn_epoch_clock(&self) -> Option<tokio::task::JoinHandle<()>> {
+        self.ensure_epoch_clock()
     }
 }
 
@@ -183,11 +326,20 @@ mod tests {
     }
 
     /// `wasm_threads` is the engine-side half of the `threads` capability: when
-    /// it is on a guest with a shared memory instantiates, and when it is off
-    /// the same module is refused at compile time (no silent coercion).
+    /// it is on a guest with a shared memory compiles **and instantiates**, and
+    /// when it is off the same component is refused at compile time (no silent
+    /// coercion).
+    ///
+    /// Instantiation matters: `wasm_threads(true)` on its own only lets the
+    /// proposal compile. Creating a shared memory needs `Config::shared_memory`,
+    /// which wasmtime leaves off by default, so a compile-only assertion passed
+    /// while a real threaded guest still failed to start.
     #[test]
-    fn the_threads_switch_decides_whether_shared_memory_compiles() {
-        let shared = r#"(module (memory 1 1 shared))"#;
+    fn the_threads_switch_decides_whether_shared_memory_instantiates() {
+        let shared = r#"(component
+            (core module $m
+                (memory (export "mem") 1 1 shared))
+            (core instance $i (instantiate $m)))"#;
 
         let on = SharedRuntime::new(RuntimeConfig {
             enable_epoch_interrupts: false,
@@ -195,11 +347,12 @@ mod tests {
             ..Default::default()
         })
         .unwrap();
-        let bytes = wat::parse_str(shared).expect("sample wat");
-        assert!(
-            wasmtime::Module::new(on.engine(), bytes).is_ok(),
-            "a shared memory must compile when threads are enabled"
-        );
+        let component = wasmtime::component::Component::new(on.engine(), shared)
+            .expect("a shared memory must compile when threads are enabled");
+        let mut store = wasmtime::Store::new(on.engine(), ());
+        wasmtime::component::Linker::new(on.engine())
+            .instantiate(&mut store, &component)
+            .expect("a shared memory must instantiate when threads are enabled");
 
         let off = SharedRuntime::new(RuntimeConfig {
             enable_epoch_interrupts: false,
@@ -207,10 +360,37 @@ mod tests {
             ..Default::default()
         })
         .unwrap();
-        let bytes = wat::parse_str(shared).expect("sample wat");
         assert!(
-            wasmtime::Module::new(off.engine(), bytes).is_err(),
+            wasmtime::component::Component::new(off.engine(), shared).is_err(),
             "a shared memory must be refused when threads are disabled"
+        );
+    }
+
+    /// The compile knob alone is not enough: wasmtime requires
+    /// `Config::shared_memory(true)` to instantiate, which `RuntimeConfig::apply`
+    /// now ties to `wasm_threads`. This pins the failure a compile-only test
+    /// missed.
+    #[test]
+    fn threads_alone_do_not_instantiate_a_shared_memory() {
+        let shared = r#"(component
+            (core module $m
+                (memory (export "mem") 1 1 shared))
+            (core instance $i (instantiate $m)))"#;
+
+        let mut config = wasmtime::Config::new();
+        config.wasm_threads(true);
+        // `shared_memory` is deliberately left at its `false` default.
+        let engine = wasmtime::Engine::new(&config).unwrap();
+
+        let started = wasmtime::component::Component::new(&engine, shared).and_then(|component| {
+            let mut store = wasmtime::Store::new(&engine, ());
+            wasmtime::component::Linker::new(&engine)
+                .instantiate(&mut store, &component)
+                .map(|_| ())
+        });
+        assert!(
+            started.is_err(),
+            "without `Config::shared_memory(true)` a shared memory must not instantiate"
         );
     }
 
@@ -244,26 +424,129 @@ mod tests {
         assert_eq!(add.call(&mut store, (2, 40)).unwrap(), 42);
     }
 
+    /// The clock is started at most once per runtime: a second `ensure` is a
+    /// no-op, so `PluginStore::new` and the server boot seam can both call it.
     #[test]
-    fn epoch_clock_is_spawned_only_when_enabled() {
+    fn the_epoch_clock_starts_once_per_runtime() {
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_time()
             .build()
             .unwrap();
+        let runtime = SharedRuntime::new(RuntimeConfig::default()).unwrap();
+        rt.block_on(async {
+            assert!(
+                runtime.ensure_epoch_clock().is_some(),
+                "the first call must spawn the clock"
+            );
+            assert!(
+                runtime.ensure_epoch_clock().is_none(),
+                "a second clock would double the tick rate"
+            );
+            assert!(
+                runtime.spawn_epoch_clock().is_none(),
+                "the compatibility wrapper is the same idempotent seam"
+            );
+        });
+    }
 
-        let on = SharedRuntime::new(RuntimeConfig::default()).unwrap();
+    /// A call from a synchronous boot path must not consume the runtime's one
+    /// chance: the clock starts on the later in-runtime call.
+    #[test]
+    fn a_call_outside_a_runtime_leaves_the_clock_available() {
+        let runtime = SharedRuntime::new(RuntimeConfig::default()).unwrap();
+        assert!(
+            runtime.ensure_epoch_clock().is_none(),
+            "there is no reactor to spawn on"
+        );
 
-        let off = SharedRuntime::new(RuntimeConfig {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            assert!(
+                runtime.ensure_epoch_clock().is_some(),
+                "the earlier sync call must not have claimed the slot"
+            );
+        });
+    }
+
+    /// No interrupts, no clock — not even the first time.
+    #[test]
+    fn a_runtime_with_interrupts_off_starts_no_clock() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let runtime = SharedRuntime::new(RuntimeConfig {
             enable_epoch_interrupts: false,
             ..Default::default()
         })
         .unwrap();
         rt.block_on(async {
-            assert!(on.spawn_epoch_clock().is_some());
+            assert!(runtime.ensure_epoch_clock().is_none());
         });
+    }
 
-        rt.block_on(async {
-            assert!(off.spawn_epoch_clock().is_none());
-        });
+    #[test]
+    fn an_explicit_cache_directory_wins_over_the_environment() {
+        let explicit = PathBuf::from("/tmp/explicit-cache");
+        assert_eq!(
+            resolve_cache_directory(Some(&explicit), Some(OsString::from("/tmp/env-cache"))),
+            Some(explicit)
+        );
+        assert_eq!(
+            resolve_cache_directory(None, Some(OsString::from("/tmp/env-cache"))),
+            Some(PathBuf::from("/tmp/env-cache"))
+        );
+        assert_eq!(
+            resolve_cache_directory(None, Some(OsString::new())),
+            None,
+            "an empty variable means unset"
+        );
+        assert_eq!(resolve_cache_directory(None, None), None);
+    }
+
+    /// An explicit directory is created, so the first compilation does not have
+    /// to race the cache's own setup.
+    #[test]
+    fn an_explicit_cache_directory_is_created() {
+        let directory =
+            std::env::temp_dir().join(format!("ferris-wasm-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        let runtime = SharedRuntime::new(RuntimeConfig {
+            compile_cache: true,
+            compile_cache_dir: Some(directory.clone()),
+            enable_epoch_interrupts: false,
+            ..Default::default()
+        })
+        .expect("an explicit cache directory must not fail the runtime");
+        assert!(directory.is_dir(), "the cache directory must be created");
+        // A compile with the cache installed still works.
+        let bytes = wat::parse_str("(module (func (export \"f\")))").expect("wat");
+        wasmtime::Module::new(runtime.engine(), bytes).expect("compile with cache");
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    /// A path that cannot be a directory downgrades to "no cache" instead of
+    /// failing the boot with `CompileCache`.
+    #[test]
+    fn an_unusable_cache_directory_falls_back_to_no_cache() {
+        let root = std::env::temp_dir().join(format!("ferris-wasm-nocache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let blocker = root.join("not-a-directory");
+        std::fs::write(&blocker, b"x").unwrap();
+
+        let runtime = SharedRuntime::new(RuntimeConfig {
+            compile_cache: true,
+            compile_cache_dir: Some(blocker.join("child")),
+            enable_epoch_interrupts: false,
+            ..Default::default()
+        })
+        .expect("an unusable cache must warn, not fail the runtime");
+        let bytes = wat::parse_str("(module (func (export \"f\")))").expect("wat");
+        wasmtime::Module::new(runtime.engine(), bytes).expect("compile without a cache");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

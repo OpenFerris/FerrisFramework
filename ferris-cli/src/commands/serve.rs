@@ -608,7 +608,8 @@ mod tests {
         );
 
         let pool = ferris_db::memory_db().await.unwrap();
-        settings.plugins = Some(super::super::plugin_boot::new_store(pool, None).unwrap());
+        settings.plugins =
+            Some(super::super::plugin_boot::new_store(None, pool, None, None).unwrap());
         assert!(
             !needs_plugin_boot(&settings),
             "an already published store must not be replaced"
