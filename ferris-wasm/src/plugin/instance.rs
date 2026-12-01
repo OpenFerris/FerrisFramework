@@ -158,12 +158,11 @@ pub fn prepare_store(
     let mut store = wasmtime::Store::new(&engine, state);
     store.limiter(|host| host.limits_mut());
 
-    // wasmtime 49 arms new stores with a deadline of 0 — "already elapsed" —
-    // when epoch interruption is on, and component instantiation runs the
-    // canonical-ABI `_start`, so without this the first checkpoint traps on
-    // every load. Give the load a generous one-time budget; `invoke` re-arms
-    // the per-call deadline before every guest call.
-    store.set_epoch_deadline(INSTANTIATE_EPOCH_BUDGET);
+    // The instantiation deadline is armed by `from_instance_pre`, immediately
+    // before `instantiate_async`, not here. A store may be created before a
+    // compile or a long boot job; an armed deadline would expire while no guest
+    // code is running. wasmtime 49's default of 0 is "already elapsed", so the
+    // arm right before instantiate is mandatory.
     Ok((store, mounted_world))
 }
 
@@ -250,6 +249,11 @@ impl Plugin {
             name: name.clone(),
             source: e,
         })?;
+        // wasmtime 49 arms a new store with a deadline of 0 — "already elapsed" —
+        // and instantiation runs the canonical-ABI `_start`. Arm the one-time
+        // budget here, after any compile/preload wait, so a slow boot job cannot
+        // expire a deadline that was set when the store was created.
+        store.set_epoch_deadline(INSTANTIATE_EPOCH_BUDGET);
         // The world has async imports (host-side only), so a store can only be
         // instantiated through `instantiate_async`; the caller is async all the
         // way up now, so this is a plain `.await` with no bridge.
