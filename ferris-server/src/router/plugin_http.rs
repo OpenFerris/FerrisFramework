@@ -109,7 +109,7 @@ pub(super) async fn plugin_ui_asset(
     let bytes = run_plugin(plugins.ui_asset(&name, &asset_path)).await;
     match bytes {
         Ok(bytes) => Ok(asset_response(
-            &bytes,
+            bytes,
             content_type,
             &path,
             uri.query(),
@@ -135,14 +135,18 @@ const ASSET_CACHE_REVALIDATE: &str = "public, max-age=300, must-revalidate";
 /// The `ETag` is a weak digest of the uncompressed bytes: the server may gzip
 /// or brotli the body, so a strong validator would be a lie. `If-None-Match`
 /// still lets a revalidation answer `304` without a body.
+///
+/// The asset is **moved** into the response body: the digest is computed from
+/// the borrow first, so a `100 KiB`–`2 MiB` bundle is not copied a second time
+/// per `GET`.
 fn asset_response(
-    bytes: &[u8],
+    bytes: Vec<u8>,
     content_type: &'static str,
     path: &str,
     query: Option<&str>,
     if_none_match: Option<&HeaderValue>,
 ) -> axum::response::Response {
-    let etag = asset_etag(bytes);
+    let etag = asset_etag(&bytes);
     let cache = asset_cache_control(path, query);
     let not_modified = if_none_match.is_some_and(|value| etag_matches(value, &etag));
     let mut builder = axum::response::Response::builder()
@@ -156,12 +160,10 @@ fn asset_response(
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
         });
     }
-    builder
-        .body(Body::from(bytes.to_vec()))
-        .unwrap_or_else(|error| {
-            tracing::error!(%error, "building the plugin asset response failed");
-            StatusCode::INTERNAL_SERVER_ERROR.into_response()
-        })
+    builder.body(Body::from(bytes)).unwrap_or_else(|error| {
+        tracing::error!(%error, "building the plugin asset response failed");
+        StatusCode::INTERNAL_SERVER_ERROR.into_response()
+    })
 }
 
 /// Weak `ETag` over the asset bytes.
@@ -354,9 +356,14 @@ pub(super) fn plugin_response(resp: PluginResponse) -> axum::response::Response 
         StatusCode::INTERNAL_SERVER_ERROR
     });
     let mut builder = axum::response::Response::builder().status(status);
-    if !headers.iter().any(|(name, _)| name == "content-type") {
+    if !headers
+        .iter()
+        .any(|(name, _)| *name == header::CONTENT_TYPE)
+    {
         builder = builder.header(header::CONTENT_TYPE, "text/plain; charset=utf-8");
     }
+    // The pairs are already validated `HeaderName`/`HeaderValue`s, so the
+    // builder does not parse (or copy) them a second time.
     for (name, value) in headers {
         builder = builder.header(name, value);
     }
@@ -440,12 +447,54 @@ mod tests {
             .to_string()
     }
 
+    /// A plugin response keeps duplicate headers (the builder appends, it does
+    /// not replace) and gets the documented text/plain default only when the
+    /// guest named no `content-type`.
+    #[test]
+    fn a_plugin_response_keeps_duplicates_and_defaults_the_content_type() {
+        let response = plugin_response(PluginResponse {
+            status: 201,
+            headers: vec![
+                ("X-Multi".to_string(), "one".to_string()),
+                ("x-multi".to_string(), "two".to_string()),
+            ],
+            body: b"ok".to_vec(),
+        });
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let values = response
+            .headers()
+            .get_all("x-multi")
+            .iter()
+            .map(|value| value.to_str().expect("ASCII test value"))
+            .collect::<Vec<_>>();
+        assert_eq!(values, vec!["one", "two"]);
+        assert_eq!(
+            response.headers().get(header::CONTENT_TYPE).unwrap(),
+            "text/plain; charset=utf-8"
+        );
+
+        let typed = plugin_response(PluginResponse {
+            status: 200,
+            headers: vec![("Content-Type".to_string(), "application/json".to_string())],
+            body: Vec::new(),
+        });
+        assert_eq!(
+            typed.headers().get_all(header::CONTENT_TYPE).iter().count(),
+            1,
+            "the default is not appended beside the guest's content-type"
+        );
+        assert_eq!(
+            typed.headers().get(header::CONTENT_TYPE).unwrap(),
+            "application/json"
+        );
+    }
+
     /// An unhashed URL revalidates; a hashed one is immutable. Both carry a
     /// stable weak ETag computed from the bytes.
     #[test]
     fn assets_carry_a_stable_etag_and_a_cache_policy() {
         let plain = asset_response(
-            b"console.log(1)",
+            b"console.log(1)".to_vec(),
             "application/javascript; charset=utf-8",
             "ui/app.js",
             None,
@@ -459,7 +508,7 @@ mod tests {
         assert!(request_etag(&plain).starts_with("W/\""));
 
         let hashed = asset_response(
-            b"console.log(1)",
+            b"console.log(1)".to_vec(),
             "application/javascript; charset=utf-8",
             "ui/app.3f2a1b9c.js",
             None,
@@ -476,7 +525,7 @@ mod tests {
         );
 
         let query = asset_response(
-            b"body{}",
+            b"body{}".to_vec(),
             "text/css; charset=utf-8",
             "ui/app.css",
             Some("v=3f2a1b9c"),
@@ -488,10 +537,29 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_matching_if_none_match_is_304_without_a_body() {
+    /// A `200` moves the asset into the body unchanged: the `ETag` is computed
+    /// from the borrow, the bytes are not copied again.
+    #[tokio::test]
+    async fn a_200_moves_the_asset_bytes_into_the_body() {
+        let bytes = b"console.log(1)".to_vec();
+        let response = asset_response(
+            bytes.clone(),
+            "application/javascript; charset=utf-8",
+            "ui/app.js",
+            None,
+            None,
+        );
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("the asset body is readable");
+        assert_eq!(&body[..], bytes.as_slice());
+    }
+
+    #[tokio::test]
+    async fn a_matching_if_none_match_is_304_without_a_body() {
         let first = asset_response(
-            b"body",
+            b"body".to_vec(),
             "application/javascript; charset=utf-8",
             "ui/app.js",
             None,
@@ -499,7 +567,7 @@ mod tests {
         );
         let etag = HeaderValue::from_str(&request_etag(&first)).unwrap();
         let cached = asset_response(
-            b"body",
+            b"body".to_vec(),
             "application/javascript; charset=utf-8",
             "ui/app.js",
             None,
@@ -507,6 +575,10 @@ mod tests {
         );
         assert_eq!(cached.status(), StatusCode::NOT_MODIFIED);
         assert_eq!(request_etag(&cached), request_etag(&first));
+        let body = axum::body::to_bytes(cached.into_body(), usize::MAX)
+            .await
+            .expect("the 304 body is readable");
+        assert!(body.is_empty(), "a 304 carries no body");
     }
 
     #[test]

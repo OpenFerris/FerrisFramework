@@ -101,6 +101,9 @@ async fn run_plugin_stream(
         )
         .await;
 
+    // One scratch buffer for the whole session: a frame is copied into it and
+    // the guest call borrows it, so a busy stream allocates no `Vec` per frame.
+    let mut chunk: Vec<u8> = Vec::new();
     let mut shutdown = ferris_api::shutdown::subscribe();
     loop {
         if *shutdown.borrow() {
@@ -117,12 +120,18 @@ async fn run_plugin_stream(
         };
         let Some(frame) = frame else { break };
         let Ok(frame) = frame else { break };
-        let chunk = match frame {
-            Message::Text(text) => text.as_str().as_bytes().to_vec(),
-            Message::Binary(bytes) => bytes.to_vec(),
+        match frame {
+            Message::Text(text) => {
+                chunk.clear();
+                chunk.extend_from_slice(text.as_str().as_bytes());
+            }
+            Message::Binary(bytes) => {
+                chunk.clear();
+                chunk.extend_from_slice(&bytes);
+            }
             Message::Close(_) => break,
             Message::Ping(_) | Message::Pong(_) => continue,
-        };
+        }
 
         // The guest call is a future: it is awaited, never parked.
         let reply = run_plugin(async {

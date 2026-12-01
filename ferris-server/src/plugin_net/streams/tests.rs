@@ -137,3 +137,134 @@ fn a_non_websocket_uri_is_refused_instead_of_guessed() {
     assert!(parse_ws_uri("ws://").is_err());
     assert!(parse_ws_uri("ws://host:notaport/").is_err());
 }
+
+// -- the source/sink contract behind the pump --------------------------------
+
+use super::core::inbound_frames;
+use super::io::{ChunkSink, ChunkSource, byte_stream, websocket_stream};
+use futures_util::{SinkExt, StreamExt};
+use tokio::io::{AsyncWriteExt, duplex};
+use tokio_tungstenite::WebSocketStream;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::protocol::Role;
+
+/// A TCP/TLS read half fills the pump's scratch buffer up to `max_frame`,
+/// yields the peer's bytes in the same order and reports EOF exactly once.
+/// This is the contract that makes the `max_frame` slicing in the pump
+/// lossless: the source never truncates a read.
+#[tokio::test]
+async fn a_byte_source_fills_one_scratch_buffer_and_preserves_every_byte() {
+    const MAX_FRAME: usize = 64 * 1024;
+    let (mut peer, local) = duplex(4 * MAX_FRAME);
+    let (mut source, _sink) = byte_stream(local, MAX_FRAME);
+    let payload: Vec<u8> = (0..3 * MAX_FRAME + 123)
+        .map(|i| u8::try_from(i % 251).expect("`i % 251` fits a byte"))
+        .collect();
+    let expected = payload.clone();
+    let writer = tokio::spawn(async move {
+        peer.write_all(&payload).await.expect("write the payload");
+        peer.shutdown().await.expect("half-close");
+    });
+
+    let mut scratch: Vec<u8> = Vec::with_capacity(MAX_FRAME);
+    let mut received: Vec<u8> = Vec::with_capacity(expected.len());
+    let mut reads = 0;
+    loop {
+        let more = source.next(&mut scratch).await.expect("read the peer");
+        if !more {
+            break;
+        }
+        reads += 1;
+        assert!(!scratch.is_empty(), "a successful read carries bytes");
+        assert!(
+            scratch.len() <= MAX_FRAME,
+            "one read never exceeds the buffer the source was built with"
+        );
+        assert!(
+            scratch.capacity() <= MAX_FRAME,
+            "the scratch buffer is reused, never grown per frame"
+        );
+        received.extend_from_slice(&scratch);
+    }
+    writer.await.expect("writer");
+    assert!(reads >= 3, "the payload spans several frames: {reads}");
+    assert_eq!(received, expected, "concatenating the frames is lossless");
+
+    // The second read past the end is still a clean EOF, not an error.
+    assert!(!source.next(&mut scratch).await.expect("second EOF"));
+}
+
+/// A WebSocket frame of any kind lands in the same scratch buffer, an empty
+/// binary frame is distinguishable from EOF, and a Close frame ends the stream.
+#[tokio::test]
+async fn a_websocket_source_moves_frames_into_the_scratch_buffer() {
+    let (client_half, server_half) = duplex(64 * 1024);
+    let client = WebSocketStream::from_raw_socket(client_half, Role::Client, None).await;
+    let mut server = WebSocketStream::from_raw_socket(server_half, Role::Server, None).await;
+    let (mut source, mut sink) = websocket_stream(client);
+
+    let mut scratch = Vec::new();
+    server
+        .send(Message::Text("hola".into()))
+        .await
+        .expect("text frame");
+    assert!(source.next(&mut scratch).await.expect("text"));
+    assert_eq!(scratch, b"hola".to_vec());
+
+    server
+        .send(Message::Binary(vec![0_u8, 1, 2, 255].into()))
+        .await
+        .expect("binary frame");
+    assert!(source.next(&mut scratch).await.expect("binary"));
+    assert_eq!(scratch, vec![0, 1, 2, 255]);
+
+    // An empty frame is "a chunk with no bytes", not the end of the stream;
+    // the pump skips the guest call for it.
+    server
+        .send(Message::Binary(Vec::new().into()))
+        .await
+        .expect("empty frame");
+    assert!(source.next(&mut scratch).await.expect("empty frame"));
+    assert_eq!(scratch, Vec::<u8>::new());
+
+    // The guest's chunk is moved into one binary frame, byte for byte.
+    sink.write(vec![9, 8, 7]).await.expect("write a chunk");
+    match server.next().await {
+        Some(Ok(Message::Binary(bytes))) => assert_eq!(bytes, vec![9, 8, 7]),
+        other => panic!("expected one binary frame, got {other:?}"),
+    }
+
+    server
+        .send(Message::Close(None))
+        .await
+        .expect("close frame");
+    assert!(!source.next(&mut scratch).await.expect("close is EOF"));
+}
+
+/// The pump's `max_frame` split never truncates a peer chunk: every slice fits
+/// the cap and concatenating them reproduces the message exactly. An empty
+/// chunk produces no guest call.
+#[test]
+fn an_inbound_frame_is_split_without_losing_or_truncating_a_byte() {
+    let chunk: Vec<u8> = (0..3 * 1024 + 7)
+        .map(|i| u8::try_from(i % 251).expect("`i % 251` fits a byte"))
+        .collect();
+    for max_frame in [1_usize, 1024, 64 * 1024] {
+        let slices: Vec<&[u8]> = inbound_frames(&chunk, max_frame).collect();
+        assert!(
+            slices.iter().all(|slice| slice.len() <= max_frame),
+            "no slice exceeds the cap"
+        );
+        assert_eq!(slices.concat(), chunk, "the slices reassemble the frame");
+        assert_eq!(
+            slices.len(),
+            chunk.len().div_ceil(max_frame),
+            "the frame is delivered in the minimum number of slices"
+        );
+    }
+    assert_eq!(
+        inbound_frames(&[], 1024).count(),
+        0,
+        "an empty chunk is not delivered to the guest"
+    );
+}

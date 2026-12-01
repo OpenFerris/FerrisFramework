@@ -36,6 +36,16 @@ pub(super) struct Entry {
     pub(super) parent: Option<String>,
 }
 
+/// Split one peer chunk into the slices `handle-stream` receives.
+///
+/// A peer message larger than the cap (a WebSocket frame is not bounded by the
+/// socket's buffer) is delivered in `max_frame` slices: the guest reassembles
+/// with the carry-over buffer, and the frame is never silently truncated. A
+/// zero-length chunk yields no slice, so the guest is not called for it.
+pub(super) fn inbound_frames(chunk: &[u8], max_frame: usize) -> impl Iterator<Item = &[u8]> {
+    chunk.chunks(max_frame.max(1))
+}
+
 /// The state every task of the transport shares.
 ///
 /// A single `Arc` of this is what makes the ownership work: the pump task, the
@@ -63,10 +73,11 @@ impl TransportCore {
             .map_err(|e| anyhow::anyhow!("{e}"))
     }
 
-    /// Forward one chunk and return the reply.
-    async fn chunk(&self, app: &str, id: &str, bytes: Vec<u8>) -> Result<Vec<u8>> {
+    /// Forward one chunk and return the reply. The chunk is borrowed from the
+    /// pump's scratch buffer, so a frame is not copied to make the call.
+    async fn chunk(&self, app: &str, id: &str, bytes: &[u8]) -> Result<Vec<u8>> {
         self.store
-            .handle_stream(app, id, &bytes)
+            .handle_stream(app, id, bytes)
             .await
             .map_err(|e| anyhow::anyhow!("{e}"))
     }
@@ -111,6 +122,10 @@ impl TransportCore {
         }
 
         let max_frame = limits.max_frame.max(1);
+        // One scratch buffer per stream: every inbound frame lands here and is
+        // reused (the guest call borrows it), so a steady stream allocates no
+        // per-frame `Vec`.
+        let mut scratch: Vec<u8> = Vec::with_capacity(max_frame);
         let mut failure: Option<String> = None;
         loop {
             tokio::select! {
@@ -125,7 +140,7 @@ impl TransportCore {
                             break;
                         }
                         Some(bytes) => {
-                            if let Err(e) = sink.write(&bytes).await {
+                            if let Err(e) = sink.write(bytes).await {
                                 failure = Some(format!("write failed: {e:#}"));
                                 break;
                             }
@@ -135,21 +150,16 @@ impl TransportCore {
                         None => break,
                     }
                 }
-                read = tokio::time::timeout(limits.idle, source.next()) => {
+                read = tokio::time::timeout(limits.idle, source.next(&mut scratch)) => {
                     match read {
                         Err(_) => {
                             failure = Some(format!("idle for {}s", limits.idle.as_secs()));
                             break;
                         }
-                        Ok(Ok(None)) => break,
-                        Ok(Ok(Some(chunk))) => {
-                            // A peer message larger than the cap (a WebSocket
-                            // frame is not bounded by the socket's buffer) is
-                            // delivered in `max_frame` slices: the guest
-                            // reassembles with the carry-over buffer, and the
-                            // frame is never silently truncated.
-                            for slice in chunk.chunks(max_frame) {
-                                let reply = match self.chunk(&app, &id, slice.to_vec()).await {
+                        Ok(Ok(false)) => break,
+                        Ok(Ok(true)) => {
+                            for slice in inbound_frames(&scratch, max_frame) {
+                                let reply = match self.chunk(&app, &id, slice).await {
                                     Ok(reply) => reply,
                                     Err(e) => {
                                         failure = Some(format!("handle-stream failed: {e}"));
@@ -157,7 +167,7 @@ impl TransportCore {
                                     }
                                 };
                                 if !reply.is_empty()
-                                    && let Err(e) = sink.write(&reply).await
+                                    && let Err(e) = sink.write(reply).await
                                 {
                                     failure = Some(format!("write failed: {e:#}"));
                                     break;

@@ -22,10 +22,9 @@ impl crate::ferris::framework::pki::Host for HostState {
             // TLS with it, so the two grants travel together.
             self.require(Capability::TlsServer)?;
         }
-        let plugin = self.plugin_name.clone();
         classify(
             self.api()
-                .pki_sign_csr_usage(&plugin, &csr_der_b64, ttl_seconds, usage)
+                .pki_sign_csr_usage(&self.plugin_name, &csr_der_b64, ttl_seconds, usage)
                 .await,
         )
     }
@@ -37,8 +36,7 @@ impl crate::ferris::framework::pki::Host for HostState {
 
     async fn revoke(&mut self, fingerprint: String) -> Result<(), WitError> {
         self.require(Capability::Pki)?;
-        let plugin = self.plugin_name.clone();
-        classify(self.api().pki_revoke(&plugin, &fingerprint).await)
+        classify(self.api().pki_revoke(&self.plugin_name, &fingerprint).await)
     }
 
     async fn is_revoked(&mut self, fingerprint: String) -> Result<bool, WitError> {

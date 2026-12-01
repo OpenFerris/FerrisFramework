@@ -235,8 +235,7 @@ impl crate::ferris::framework::data::Host for HostState {
                 "this host has no API method chain".to_string(),
             ));
         };
-        let app = self.plugin_name.clone();
-        classify(resolver.call_next(&app, &name, &params).await)
+        classify(resolver.call_next(&self.plugin_name, &name, &params).await)
     }
 }
 

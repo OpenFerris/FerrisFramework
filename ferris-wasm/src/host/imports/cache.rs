@@ -10,8 +10,7 @@ use super::classify;
 
 impl crate::ferris::framework::cache::Host for HostState {
     async fn get(&mut self, key: String) -> Result<Option<String>, WitError> {
-        let app = self.plugin_name.clone();
-        classify(self.api().cache_get(&app, &key).await)
+        classify(self.api().cache_get(&self.plugin_name, &key).await)
     }
 
     async fn set(
@@ -20,17 +19,18 @@ impl crate::ferris::framework::cache::Host for HostState {
         value: String,
         ttl_seconds: Option<u32>,
     ) -> Result<(), WitError> {
-        let app = self.plugin_name.clone();
-        classify(self.api().cache_set(&app, &key, &value, ttl_seconds).await)
+        classify(
+            self.api()
+                .cache_set(&self.plugin_name, &key, &value, ttl_seconds)
+                .await,
+        )
     }
 
     async fn delete(&mut self, key: String) -> Result<bool, WitError> {
-        let app = self.plugin_name.clone();
-        classify(self.api().cache_delete(&app, &key).await)
+        classify(self.api().cache_delete(&self.plugin_name, &key).await)
     }
 
     async fn clear(&mut self) -> Result<(), WitError> {
-        let app = self.plugin_name.clone();
-        classify(self.api().cache_clear(&app).await)
+        classify(self.api().cache_clear(&self.plugin_name).await)
     }
 }
