@@ -51,9 +51,10 @@ RUN apt-get update \
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 RUN ln -sf /usr/local/bin/bun /usr/local/bin/bunx
 
-# The two targets the repository uses: the Desk's browser bundle and the app
-# component target. rust-toolchain.toml pins the same versions for editors.
-RUN rustup target add wasm32-unknown-unknown wasm32-wasip2
+# The three targets the repository uses: the Desk's browser bundle, the app
+# component target and the WASI 0.3 probe/template target. rust-toolchain.toml
+# pins the same versions for editors.
+RUN rustup target add wasm32-unknown-unknown wasm32-wasip2 wasm32-wasip3
 
 # `wasm-bindgen` must match the crate version in Cargo.lock (0.2.130). The other
 # two are the tools the CLI invokes for the desktop/component workflow, pinned to

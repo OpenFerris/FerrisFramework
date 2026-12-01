@@ -20,3 +20,8 @@ pub use lifecycle::{
 };
 pub use virtual_doctype::VIRTUAL_ROUTE_ID;
 pub use virtual_field::VIRTUAL_FIELD_ROUTE_ID;
+// The preview-3 WASI shape lives beside the preview-2 one so the two linkers can
+// be built from the same composition root. Public because the p3 integration
+// test (`tests/p3_wasi.rs`) assembles a raw `Linker<RealHostState>` to prove the
+// fail-closed behaviour before the store's linker bank grows the p3 shape.
+pub use wasi::add_selective_wasi_p3;
