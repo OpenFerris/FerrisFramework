@@ -127,6 +127,9 @@ async fn run_declared_stream(
     }
 
     let mut failure: Option<String> = None;
+    // One scratch buffer for the whole session: a frame is copied into it and
+    // the guest call borrows it, so a busy stream allocates no `Vec` per frame.
+    let mut chunk: Vec<u8> = Vec::new();
     let mut shutdown = ferris_api::shutdown::subscribe();
     loop {
         if *shutdown.borrow() {
@@ -157,9 +160,15 @@ async fn run_declared_stream(
             }
         };
         let Some(frame) = frame else { break };
-        let chunk = match frame {
-            Ok(Message::Text(text)) => text.as_str().as_bytes().to_vec(),
-            Ok(Message::Binary(bytes)) => bytes.to_vec(),
+        match frame {
+            Ok(Message::Text(text)) => {
+                chunk.clear();
+                chunk.extend_from_slice(text.as_str().as_bytes());
+            }
+            Ok(Message::Binary(bytes)) => {
+                chunk.clear();
+                chunk.extend_from_slice(&bytes);
+            }
             Ok(Message::Close(_)) => break,
             // Ping/Pong belong to the protocol (tungstenite answers a Ping
             // itself), not to the guest's frames.
@@ -168,7 +177,7 @@ async fn run_declared_stream(
                 failure = Some(format!("reading a websocket frame: {e}"));
                 break;
             }
-        };
+        }
         if let Some(max) = limits.max_frame.filter(|max| chunk.len() > *max) {
             // A declared cap is enforcement: the frame is refused loudly, never
             // silently truncated.

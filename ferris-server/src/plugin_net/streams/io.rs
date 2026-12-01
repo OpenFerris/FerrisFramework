@@ -17,20 +17,27 @@ use tokio_tungstenite::tungstenite::Message;
 /// The reading half of one stream, whatever the wire protocol is.
 ///
 /// The pump owns the two halves separately because it polls both at once: a
-/// single value would be borrowed twice by `tokio::select!`. `next` returns
-/// `Ok(None)` for a clean end of stream (EOF, a WebSocket Close frame) and
-/// `Err` for a failure that must be reported as `error`.
+/// single value would be borrowed twice by `tokio::select!`. `next` fills the
+/// pump's scratch buffer (cleared on every call) and answers `false` for a
+/// clean end of stream (EOF, a WebSocket Close frame); `Err` is a failure that
+/// must be reported as `error`.
+///
+/// The scratch buffer is owned by the pump, so one `Vec` per stream is reused
+/// for every frame instead of allocating a fresh `Vec` per read.
 #[async_trait]
 pub(super) trait ChunkSource: Send {
-    /// The next chunk the peer sent, or `None` at a clean end of stream.
-    async fn next(&mut self) -> Result<Option<Vec<u8>>>;
+    /// Fill `out` with the next chunk and answer whether one was read.
+    async fn next(&mut self, out: &mut Vec<u8>) -> Result<bool>;
 }
 
 /// The writing half of one stream, whatever the wire protocol is.
 #[async_trait]
 pub(super) trait ChunkSink: Send {
     /// Write one chunk to the peer, awaiting the socket (backpressure).
-    async fn write(&mut self, bytes: &[u8]) -> Result<()>;
+    ///
+    /// The chunk is taken by value: the pump already owns it, so the transport
+    /// moves it into the frame instead of copying it.
+    async fn write(&mut self, bytes: Vec<u8>) -> Result<()>;
     /// Best-effort graceful close: flush the wire, then announce the end.
     async fn close(&mut self);
 }
@@ -47,16 +54,21 @@ impl<S> ChunkSource for ByteSource<S>
 where
     S: AsyncRead + AsyncWrite + Send,
 {
-    async fn next(&mut self) -> Result<Option<Vec<u8>>> {
+    async fn next(&mut self, out: &mut Vec<u8>) -> Result<bool> {
         let read = self
             .reader
             .read(&mut self.buffer)
             .await
             .context("reading from the peer")?;
         if read == 0 {
-            return Ok(None);
+            return Ok(false);
         }
-        Ok(Some(self.buffer[..read].to_vec()))
+        out.clear();
+        // Copied into the pump's scratch buffer, never allocated: a TCP read
+        // has to land somewhere, and the socket read already wrote this frame
+        // once into `self.buffer`.
+        out.extend_from_slice(&self.buffer[..read]);
+        Ok(true)
     }
 }
 
@@ -70,9 +82,9 @@ impl<S> ChunkSink for ByteSink<S>
 where
     S: AsyncRead + AsyncWrite + Send,
 {
-    async fn write(&mut self, bytes: &[u8]) -> Result<()> {
+    async fn write(&mut self, bytes: Vec<u8>) -> Result<()> {
         self.writer
-            .write_all(bytes)
+            .write_all(&bytes)
             .await
             .context("writing to the peer")
     }
@@ -111,15 +123,25 @@ impl<S> ChunkSource for WsSource<S>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send,
 {
-    async fn next(&mut self) -> Result<Option<Vec<u8>>> {
+    async fn next(&mut self, out: &mut Vec<u8>) -> Result<bool> {
+        out.clear();
         loop {
             let Some(message) = self.stream.next().await else {
-                return Ok(None);
+                return Ok(false);
             };
             match message.context("reading a websocket frame")? {
-                Message::Text(text) => return Ok(Some(text.as_str().as_bytes().to_vec())),
-                Message::Binary(bytes) => return Ok(Some(bytes.to_vec())),
-                Message::Close(_) => return Ok(None),
+                Message::Text(text) => {
+                    out.extend_from_slice(text.as_str().as_bytes());
+                    return Ok(true);
+                }
+                Message::Binary(bytes) => {
+                    // One copy into the pump's scratch buffer; the frame's
+                    // `Bytes` cannot be handed out because it is owned by this
+                    // future's loop body.
+                    out.extend_from_slice(&bytes);
+                    return Ok(true);
+                }
+                Message::Close(_) => return Ok(false),
                 // Ping/Pong are the protocol's (`tungstenite` answers a Ping
                 // itself) and a raw frame is not a message this layer creates.
                 Message::Ping(_) | Message::Pong(_) | Message::Frame(_) => {}
@@ -138,11 +160,12 @@ impl<S> ChunkSink for WsSink<S>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send,
 {
-    async fn write(&mut self, bytes: &[u8]) -> Result<()> {
+    async fn write(&mut self, bytes: Vec<u8>) -> Result<()> {
+        // `Vec<u8> -> Bytes` is the frame's own allocation, not a copy, and
         // `SinkExt::send` flushes into the socket, so a slow peer backs the
         // guest's `io::send-stream` up instead of growing a buffer here.
         self.sink
-            .send(Message::binary(bytes.to_vec()))
+            .send(Message::binary(bytes))
             .await
             .context("writing a websocket frame")
     }
