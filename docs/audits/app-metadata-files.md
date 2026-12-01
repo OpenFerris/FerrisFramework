@@ -118,11 +118,55 @@ Dos formas aceptadas:
 
 - Claves de evento: las del `HookPoint` de Core (`before_insert`, `validate`,
   `before_save`, `after_save`, `before_submit`, `on_submit`, `before_cancel`,
-  `on_cancel`, `on_trash`, `after_delete`).
-- Un handler es `app.modulo.funcion` (método publicado) o `server_script:<name>`
-  (fila de Server Script).
-- `scheduler` sólo admite métodos publicados; el scheduler del host los encola.
-- Un handler inexistente es error de validación, no un no-op.
+  `on_cancel`, `on_trash`, `after_delete`, …). Un `DocType` inexistente
+  (framework o declarado por la app) y una clave que no es un punto del motor
+  son error.
+- Un handler es `app.modulo.funcion` (método que la app publica en
+  `describe()`) o `server_script:<name>` (fila de `Server Script`).
+
+**Modelo de cableado (host).** El bundle sólo valida la *forma*; resolver los
+handlers y registrar los hooks es del host (`ferris-server::app_hooks`), porque
+necesita el `MethodRegistry` y el `HookRegistry`, que son del proceso:
+
+1. `app.module.function` → **método publicado por la propia app**. El boot
+   (después de publicar el componente y antes de servir tráfico) registra un
+   `Hook` etiquetado por `(app, doctype, event, handler)` que invoca el nombre
+   con `MethodRegistry::call` — el mismo despachador de `/api/method`. Recibe
+   `{event, doctype, name, user, is_new, docstatus, doc, request_id?, context?}`.
+   Si el método devuelve error, la escritura falla. El método ve el documento
+   en `doc`; **no** reescribe los campos en vuelo (el futuro del hook es
+   `'static` y no puede tomar prestado el `DocumentHook` a través de la llamada
+   al guest): para transformar campos en la misma escritura se usa un
+   `Server Script` (Rhai) o el método escribe la fila. La llamada pasa por la
+   política del `MethodRegistry`: una escritura sin usuario ambiente (fuera de
+   un request, un job o un script) sólo admite un método `guest`.
+   Un nombre que la app no declara es error de carga/instalación con app,
+   doctype, evento y handler — nunca un no-op.
+2. `server_script:<name>` → **sólo se valida**: la fila existe (en el propio
+   bundle o ya almacenada) y se cablea desde su `doctype_event`. El host no
+   registra un segundo hook para ella, así que el script no corre dos veces.
+3. `scheduler` → sólo admite métodos publicados (nunca `server_script:`). Se
+   valida contra el descriptor; **no se encola todavía**. `TODO`: decidir qué
+   proceso es dueño del calendario con varias réplicas y cómo se relaciona con
+   una fila `Scheduled Job`; mientras tanto el boot avisa una vez por app y una
+   app que necesite un temporizador entrega una fila `Scheduled Job`.
+
+**Idempotencia.** Cada hook se registra con
+`replace_global("ferris-app-hooks:<app>:<doctype>:<event>:<handler>", …)`, así
+que reiniciar, reinstalar o recargar en desarrollo reemplaza su entrada en vez
+de apilar otra copia. Un handler que desaparece de `hooks.json` deja de
+instalarse en el siguiente arranque (no se desregistra en caliente).
+
+**Dónde corre.** El registro ocurre en el arranque del servidor (todas las
+roles que construyen el router). En `ferris dev`, una recarga en caliente vuelve
+a publicar el componente y recablea su `hooks.json` contra el registro vivo del
+router. `ferris app install`, `ferris site install-app`
+y `ferris migrate` cargan cada componente con `plugin_boot::load`, que valida
+los handlers de método contra el `describe()` recién publicado; los
+`server_script:` se validan al aplicar el bundle, antes del primer efecto. Sin
+el host WASM (`--no-default-features`) no hay descriptor: `migrate` sigue
+validando forma, DocType y `server_script:`, y el chequeo de métodos ocurre al
+arrancar con componentes.
 
 ### 3.4 `reports|print_formats|server_scripts|client_scripts/*.json`
 
@@ -137,7 +181,8 @@ Orden fijo por app:
 2. `customizations/*.json` — Custom Field / Property Setter.
 3. `fixtures/*.json` — filas de referencia.
 4. `reports/`, `print_formats/`, `server_scripts/`, `client_scripts/`.
-5. `hooks.json` — registrar doc events y scheduler.
+5. `hooks.json` — validar sus referencias; el boot registra los doc events de
+   método y valida el scheduler (que aún no se encola).
 6. `locales/*.toml`.
 
 Se ejecuta en `app install`, `site install-app` y `ferris migrate`; `serve`
@@ -173,8 +218,10 @@ aplica. Si un paso falla, se aborta la app y se reporta el archivo y el campo.
 
 - Una app con `doctypes/`, `fixtures/`, `hooks.json`, `reports/` y scripts
   instala y migra de forma idempotente.
-- Un JSON inválido, un duplicado, un DocType reservado o un handler inexistente
-  aborta **antes** de registrar nada.
+- Un JSON inválido, un duplicado, un DocType reservado o un
+  `server_script:` inexistente aborta **antes** de aplicar nada; un handler de
+  método que la app no declara aborta la carga del componente, que no se
+  publica.
 - Un descriptor con `doctype`/`schema` se rechaza con error claro.
 - `ferris new` genera el árbol de archivos y el proyecto compila a wasm.
 - Los tests de host, CLI y fixtures pasan; la suite sigue en paralelo.

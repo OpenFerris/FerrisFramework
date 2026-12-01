@@ -283,9 +283,10 @@ fn cache_directory(project_dir: Option<&Path>) -> Option<PathBuf> {
 /// metadata bundle is validated and applied, and every `DocType` is registered
 /// with [`PluginStore::register_app_doctypes`] before the component is
 /// published — so the engine's lifecycle hooks and virtual providers are wired
-/// with a schema that already exists. `hooks.json` is parsed and validated
-/// there but its handlers are not registered yet (see the TODO in
-/// [`super::plugin_world`]).
+/// with a schema that already exists. Once the component is live, its
+/// descriptor is what tells `hooks.json`'s `app.module.function` handlers apart
+/// from a typo, so that half is validated right here and a refusal leaves the
+/// app unpublished ([`ferris_server::app_hooks`] installs the events at boot).
 ///
 /// Capabilities are no longer configured: the component's own `describe()`
 /// declaration installs the primordial set plus the specific capabilities it
@@ -294,12 +295,12 @@ fn cache_directory(project_dir: Option<&Path>) -> Option<PathBuf> {
 /// # Errors
 ///
 /// The file cannot be read, is not a valid component, its metadata bundle is
-/// invalid (the error names the file and field), or its `describe()`
-/// registration fails.
+/// invalid (the error names the file and field), a `hooks.json` handler is not
+/// a method the app declares, or its `describe()` registration fails.
 pub async fn load(store: &Arc<PluginStore>, app: &AppComponent) -> Result<()> {
     let component = load_component(&app.path)
         .with_context(|| format!("cannot read app component {}", app.path.display()))?;
-    let definitions = apply_files(store, app).await?;
+    let files = apply_files(store, app).await?;
     store
         .swap_load_and_wire_owned(component, &app.name)
         .await
@@ -311,12 +312,27 @@ pub async fn load(store: &Arc<PluginStore>, app: &AppComponent) -> Result<()> {
             )
         })?;
     // The component is live now: a virtual DocType/field provider can be bound
-    // to its instance. Registration is the same call, keyed by fingerprint, so
-    // this only rebinds; it never re-registers the schema.
-    if let Some(definitions) = definitions {
+    // to its instance, and `hooks.json` can be checked against the methods the
+    // descriptor actually publishes. Registration is the same call, keyed by
+    // fingerprint, so this only rebinds; it never re-registers the schema.
+    if let Some((definitions, applied)) = files {
         store
             .register_app_doctypes(&app.name, definitions)
             .with_context(|| format!("cannot bind the DocTypes of app `{}`", app.name))?;
+        validate_hook_targets(store, app, &applied.bundle).await?;
+        // A dev hot reload happens while the router is live: wire the world's
+        // doc events now. A command process never built a router, so
+        // `install_if_live` is a no-op there and the serving boot installs them.
+        if let Some(hooks) = &applied.bundle.hooks
+            && let Some(Err(errors)) =
+                ferris_server::app_hooks::install_if_live(&applied.bundle.app, hooks)
+        {
+            warn!(
+                app = %applied.bundle.app,
+                problems = %ferris_server::app_hooks::describe_errors(&errors),
+                "app hooks could not be rewired after the reload"
+            );
+        }
     }
     info!(
         app = %app.name,
@@ -331,8 +347,12 @@ pub async fn load(store: &Arc<PluginStore>, app: &AppComponent) -> Result<()> {
 /// `Ok(None)` when the store knows no world for the app (a store built without
 /// a worlds root): there are no files to read, so there is nothing to apply.
 /// The definitions are returned so the caller can rebind the virtual providers
-/// once the component is published.
-async fn apply_files(store: &Arc<PluginStore>, app: &AppComponent) -> Result<Option<Vec<String>>> {
+/// once the component is published; the applied world rides along because its
+/// `hooks.json` can only be checked after that publication.
+async fn apply_files(
+    store: &Arc<PluginStore>,
+    app: &AppComponent,
+) -> Result<Option<(Vec<String>, super::plugin_world::AppliedWorld)>> {
     let Some(world) = store.world_of(&app.name) else {
         return Ok(None);
     };
@@ -365,7 +385,56 @@ async fn apply_files(store: &Arc<PluginStore>, app: &AppComponent) -> Result<Opt
             "app metadata applied from files"
         );
     }
-    Ok(Some(definitions))
+    Ok(Some((definitions, applied)))
+}
+
+/// Refuse a `hooks.json` handler the app does not publish.
+///
+/// The doc events name the app's own API methods; the scheduler names jobs.
+/// Both are resolved against the descriptor the freshly published component
+/// reported, not against the whole process registry: an app wires its own
+/// methods, so a framework base or another app's name is a typo here.
+///
+/// The scheduler table is validated but **not** enqueued yet — a TODO in
+/// [`ferris_server::app_hooks::check_methods`] tracks it. The boot says so once
+/// per app instead of letting the entries look applied.
+///
+/// # Errors
+///
+/// The descriptor cannot be read, or one handler does not resolve. The message
+/// names the app, the `DocType`, the event and the handler.
+async fn validate_hook_targets(
+    store: &Arc<PluginStore>,
+    app: &AppComponent,
+    bundle: &ferris_api::app_metadata::MetadataBundle,
+) -> Result<()> {
+    let Some(hooks) = &bundle.hooks else {
+        return Ok(());
+    };
+    let declared: BTreeSet<String> = store
+        .methods_for(&app.name)
+        .await
+        .with_context(|| format!("cannot read the published methods of app `{}`", app.name))?
+        .into_iter()
+        .map(|method| method.name)
+        .collect();
+    if let Err(errors) = ferris_server::app_hooks::check_methods(&bundle.app, hooks, &declared) {
+        anyhow::bail!(
+            "app `{}` has an invalid hooks.json in {}:\n  {}",
+            bundle.app,
+            bundle.hooks_path().display(),
+            ferris_server::app_hooks::describe_errors(&errors)
+        );
+    }
+    if !hooks.scheduler.is_empty() {
+        warn!(
+            app = %bundle.app,
+            entries = hooks.scheduler.len(),
+            "hooks.json scheduler entries are validated but not enqueued yet; \
+             ship a Scheduled Job row for work that must run on a timer"
+        );
+    }
+    Ok(())
 }
 
 /// Read the `[config]` table of a world's `config.toml`, as the strings the guest
@@ -590,7 +659,7 @@ async fn apply_metadata_files(
     pool: &Db,
     ordered: &[AppComponent],
     worlds: &BTreeMap<String, PathBuf>,
-) -> Result<BTreeMap<String, Vec<String>>> {
+) -> Result<BTreeMap<String, (Vec<String>, super::plugin_world::AppliedWorld)>> {
     let mut definitions = BTreeMap::new();
     for app in ordered {
         let world = worlds
@@ -625,7 +694,7 @@ async fn apply_metadata_files(
                 "app metadata applied from files"
             );
         }
-        definitions.insert(app.name.clone(), app_definitions);
+        definitions.insert(app.name.clone(), (app_definitions, applied));
     }
     Ok(definitions)
 }
@@ -634,12 +703,15 @@ async fn apply_metadata_files(
 ///
 /// The instance is live after `publish_component`, which is when a virtual
 /// `DocType`/field provider can be bound to it; the registration is keyed by
-/// fingerprint, so the second call only rebinds.
+/// fingerprint, so the second call only rebinds. It is also the first moment
+/// the app's descriptor can answer whether every `hooks.json` method exists, so
+/// the hook targets are checked here, after publication and before the server
+/// serves a request.
 async fn publish_ordered(
     store: &Arc<PluginStore>,
     ordered: &[AppComponent],
     preloaded: &mut BTreeMap<String, Arc<ferris_wasm::Plugin>>,
-    definitions: &mut BTreeMap<String, Vec<String>>,
+    definitions: &mut BTreeMap<String, (Vec<String>, super::plugin_world::AppliedWorld)>,
 ) -> Result<()> {
     for app in ordered {
         let plugin = preloaded.remove(&app.name).ok_or_else(|| {
@@ -652,10 +724,11 @@ async fn publish_ordered(
                 app.path.display()
             )
         })?;
-        if let Some(app_definitions) = definitions.remove(&app.name) {
+        if let Some((app_definitions, applied)) = definitions.remove(&app.name) {
             store
                 .register_app_doctypes(&app.name, app_definitions)
                 .with_context(|| format!("cannot bind the DocTypes of app `{}`", app.name))?;
+            validate_hook_targets(store, app, &applied.bundle).await?;
         }
         info!(
             app = %app.name,

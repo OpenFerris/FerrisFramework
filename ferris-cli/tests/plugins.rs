@@ -260,3 +260,34 @@ fn an_invalid_metadata_bundle_fails_the_boot() {
 
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+/// `hooks.json` points at API methods the app publishes. The boot refuses a
+/// name the descriptor does not carry — with the doctype, the event and the
+/// handler.
+#[test]
+fn a_hook_handler_must_be_a_method_the_app_publishes() {
+    let root = scratch_dir("hooks-methods");
+    if !fixtures(&root) {
+        return;
+    }
+    let world = root.join("plugins/probe-ok");
+    std::fs::create_dir_all(&world).unwrap();
+
+    std::fs::write(
+        world.join("hooks.json"),
+        r#"{"doc_events": {"Notification": {"validate": ["probe.not.published"]}}, "scheduler": {}}"#,
+    )
+    .unwrap();
+    let rt = runtime();
+    let pool = rt.block_on(ferris_db::memory_db()).unwrap();
+    let err = rt
+        .block_on(plugin_boot::bootstrap(pool, &AppsConfig::default(), &root))
+        .expect_err("the app does not declare the method");
+    let message = format!("{err:#}");
+    assert!(message.contains("probe.not.published"), "{message}");
+    assert!(message.contains("Notification"), "{message}");
+    assert!(message.contains("validate"), "{message}");
+    assert!(message.contains("probe-ok"), "{message}");
+
+    std::fs::remove_dir_all(&root).unwrap();
+}

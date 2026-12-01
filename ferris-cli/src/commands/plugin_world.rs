@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use ferris_api::app_metadata::{
     self, ApplyCounters, ApplyReport, CLIENT_SCRIPTS_DIR, DOCTYPES_DIR, FIXTURES_DIR, HOOKS_FILE,
-    MetadataBundle, PRINT_FORMATS_DIR, REPORTS_DIR, SERVER_SCRIPTS_DIR,
+    MetadataBundle, PRINT_FORMATS_DIR, REPORTS_DIR, SERVER_SCRIPT_DOCTYPE, SERVER_SCRIPTS_DIR,
 };
 use ferris_db::Db;
 use ferris_schema::CustomizationStore;
@@ -178,15 +178,15 @@ pub fn read_world_metadata(world: &Path) -> Result<MetadataBundle> {
 /// The whole bundle is validated before the first write, so a bad file never
 /// leaves half the metadata applied. Re-applying converges (upserts).
 ///
-/// `hooks.json` travels in the bundle and is parsed and validated here, but its
-/// handlers are **not** registered: the `HookRegistry` and the scheduler belong
-/// to the host, and resolving an `app.module.function` handler against the
-/// published method catalogue is the next phase.
-///
-/// TODO(app-metadata-files): register `bundle.hooks` in the host's
-/// `HookRegistry` (doc events) and the scheduler after the component is
-/// published, refusing a handler that resolves to no published method or
-/// `Server Script` row.
+/// `hooks.json` travels in the bundle and is parsed and validated here. Its
+/// `server_script:<name>` references are resolved against the rows that will
+/// exist (the bundle's own `server_scripts/` plus the stored catalogue) before
+/// the first write. The method half (`app.module.function`) is the host's job:
+/// resolving it needs the component's published descriptor, so
+/// `ferris-server::app_hooks` checks it when the app is loaded and installs the
+/// doc events at boot. Registering a hook here would outlive a process that
+/// never published the method, and the scheduler is validated but not enqueued
+/// yet (see `ferris-server::app_hooks::check_methods`).
 ///
 /// # Errors
 ///
@@ -198,6 +198,24 @@ pub async fn apply_world_metadata(
     customizations: Customizations,
 ) -> Result<AppliedWorld> {
     let bundle = read_world_metadata(world)?;
+
+    // Before any effect: a `hooks.json` that names a `Server Script` row which
+    // will not exist is invalid, and applying the rest first would leave the
+    // app half-registered.
+    if let Some(hooks) = &bundle.hooks {
+        let scripts = known_server_scripts(pool, &bundle).await?;
+        if let Err(errors) =
+            ferris_server::app_hooks::check_server_scripts(&bundle.app, hooks, &scripts)
+        {
+            anyhow::bail!(
+                "app `{}` has an invalid hooks.json in {}:\n  {}",
+                bundle.app,
+                bundle.hooks_path().display(),
+                ferris_server::app_hooks::describe_errors(&errors)
+            );
+        }
+    }
+
     let mut report = ApplyReport::new(bundle.app.clone());
 
     // 1. DocTypes. Registering them before anything else is what lets the rest
@@ -442,6 +460,45 @@ fn enabled_worlds(plugins: &Path, enabled: &[String]) -> Result<Vec<PathBuf>> {
                 .is_some_and(|app| enabled.iter().any(|name| name == app))
     });
     Ok(worlds)
+}
+
+/// The `Server Script` names a `hooks.json` may reference.
+///
+/// The union of the rows already stored and the ones this bundle is about to
+/// write: a `server_script:` reference to a script the same app ships is valid
+/// even on its first install. Read before the first write so an unresolved
+/// reference aborts without leaving metadata behind.
+///
+/// # Errors
+///
+/// The table name cannot be resolved or the catalogue cannot be read.
+async fn known_server_scripts(
+    pool: &Db,
+    bundle: &MetadataBundle,
+) -> Result<std::collections::BTreeSet<String>> {
+    let mut names: std::collections::BTreeSet<String> = bundle
+        .server_scripts
+        .iter()
+        .map(|row| row.name.trim().to_string())
+        .filter(|name| !name.is_empty())
+        .collect();
+    let table = ferris_schema::migration::document_table(SERVER_SCRIPT_DOCTYPE)
+        .map_err(|error| anyhow::anyhow!("`{SERVER_SCRIPT_DOCTYPE}` has no table: {error}"))?;
+    if !pool.table_exists(&table).await? {
+        return Ok(names);
+    }
+    let rows = pool
+        .fetch_all(&ferris_db::Stmt::raw(format!(
+            "SELECT \"name\" FROM \"{table}\""
+        )))
+        .await
+        .with_context(|| format!("cannot read the `{SERVER_SCRIPT_DOCTYPE}` rows"))?;
+    for row in rows {
+        if let Some(name) = row.opt_str("name") {
+            names.insert(name);
+        }
+    }
+    Ok(names)
 }
 
 /// Read every `customizations/*.json` of one world, in file-name order.
@@ -902,6 +959,81 @@ mod tests {
         let message = err.to_string();
         assert!(message.contains("not a handler"), "{message}");
         assert!(message.contains("hooks.json"), "{message}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A world with one `DocType` and a `hooks.json` that points at `handler`.
+    fn write_hook_world(world: &Path, handler: &str) -> String {
+        let doctype = format!("Probe Hooks {}", uuid::Uuid::new_v4().simple());
+        std::fs::create_dir_all(world.join("doctypes")).unwrap();
+        std::fs::write(
+            world.join("doctypes/probe.json"),
+            format!(
+                r#"{{"name": "{doctype}", "fields": [{{"fieldname": "title", "fieldtype": "Data"}}]}}"#
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            world.join("hooks.json"),
+            format!(
+                r#"{{"doc_events": {{"{doctype}": {{"on_submit": ["{handler}"]}}}}, "scheduler": {{}}}}"#
+            ),
+        )
+        .unwrap();
+        doctype
+    }
+
+    #[tokio::test]
+    async fn a_hook_server_script_must_exist_before_anything_is_applied() {
+        let pool = ferris_db::memory_db().await.unwrap();
+        let root = scratch_dir("metadata-hook-script");
+        let world = root.join("demo");
+        let doctype = write_hook_world(&world, "server_script:No Such Script");
+
+        let err = apply_world_metadata(&pool, &world, Customizations::Skip)
+            .await
+            .expect_err("the row does not exist");
+        let message = err.to_string();
+        assert!(message.contains("demo"), "{message}");
+        assert!(message.contains("hooks.json"), "{message}");
+        assert!(message.contains(&doctype), "{message}");
+        assert!(message.contains("on_submit"), "{message}");
+        assert!(message.contains("No Such Script"), "{message}");
+        assert!(
+            ferris_schema::get_doctype(&doctype).is_none(),
+            "the check runs before the first effect, so the DocType is not registered"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn a_hook_server_script_may_ship_with_the_same_bundle() {
+        let pool = ferris_db::memory_db().await.unwrap();
+        let root = scratch_dir("metadata-hook-script-ok");
+        let world = root.join("demo");
+        let doctype = write_hook_world(&world, "server_script:Post Invoice");
+        std::fs::create_dir_all(world.join("server_scripts")).unwrap();
+        std::fs::write(
+            world.join("server_scripts/post.json"),
+            format!(
+                r#"{{"name": "Post Invoice", "script_name": "Post Invoice",
+                     "script_type": "DocType Event", "event_type": "After Submit",
+                     "reference_doctype": "{doctype}", "script": "1 + 1"}}"#
+            ),
+        )
+        .unwrap();
+
+        let applied = apply_world_metadata(&pool, &world, Customizations::Skip)
+            .await
+            .expect("the row the hooks.json names is part of the bundle");
+        assert_eq!(
+            applied.report.server_scripts.created, 1,
+            "{:?}",
+            applied.report
+        );
+        assert_eq!(applied.report.doctypes.created, 1, "{:?}", applied.report);
+
         let _ = std::fs::remove_dir_all(&root);
     }
 

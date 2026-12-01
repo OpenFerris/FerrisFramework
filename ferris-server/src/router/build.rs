@@ -43,7 +43,7 @@ use tower_http::{
     compression::CompressionLayer, limit::RequestBodyLimitLayer, timeout::TimeoutLayer,
     trace::TraceLayer,
 };
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 use crate::client_identity::bind_client_identity;
 use crate::request_context::bind_request_context;
@@ -205,6 +205,52 @@ fn load_script_catalog(catalog: &Arc<super::scripts::ScriptCatalog>) {
             });
         }
         Err(_) => warn!("server script catalogue needs a tokio runtime; the boot load was skipped"),
+    }
+}
+
+/// Wire one app's `hooks.json` doc events into the global registry.
+///
+/// The bundle was parsed and validated by the load path; this reads the same
+/// file the runtime reads (`plugins/<app>/hooks.json`, resolved from the plugin
+/// store's worlds root) and installs the method handlers. A file that no longer
+/// parses, or a handler that no longer resolves, is reported with the app and
+/// every coordinate instead of being swallowed: the point fails closed when a
+/// write reaches it.
+#[cfg(feature = "wasm")]
+fn install_app_hooks(app: &str, world: &std::path::Path, methods: &ferris_api::MethodRegistry) {
+    let bundle = match ferris_api::app_metadata::load(world) {
+        Ok(bundle) => bundle,
+        Err(error) => {
+            error!(app, %error, "cannot read the app hooks; its doc events stay unwired");
+            return;
+        }
+    };
+    let Some(hooks) = &bundle.hooks else {
+        return;
+    };
+    if hooks.doc_events.is_empty() && hooks.scheduler.is_empty() {
+        return;
+    }
+    match crate::app_hooks::install(app, hooks, methods) {
+        Ok(0) => {}
+        Ok(count) => info!(app, hooks = count, "app doc events wired from hooks.json"),
+        Err(errors) => error!(
+            app,
+            problems = %crate::app_hooks::describe_errors(&errors),
+            "app hooks.json names handlers that are not published; \
+             their document events fail closed"
+        ),
+    }
+    if !hooks.scheduler.is_empty() {
+        // TODO(app-metadata-files): enqueue these with `ferris-scheduler`
+        // (see `app_hooks::check_methods`). Saying it once at boot keeps the
+        // limitation visible instead of looking like the entries ran.
+        warn!(
+            app,
+            entries = hooks.scheduler.len(),
+            "hooks.json scheduler entries are validated but not enqueued yet; \
+             ship a Scheduled Job row for work that must run on a timer"
+        );
     }
 }
 
@@ -786,6 +832,23 @@ pub async fn build_router(
         // registry; installing it next to the registration keeps both views of
         // the chain pointing at the same object.
         super::method_bridge::install(app_state.api.methods.clone());
+        // The same seam for `hooks.json`: a dev hot reload publishes a
+        // component after this router exists and wires the world through it.
+        crate::app_hooks::install_live(app_state.api.methods.clone());
+
+        // `hooks.json` is the file half of an app's doc events. Every method is
+        // published now and no request has been served, so wire each enabled
+        // world's declared points. `plugin_boot::load` already refused a
+        // handler the app does not declare; one that stopped resolving here is
+        // reported and skipped instead of taking the boot down, and its point
+        // fails closed at write time.
+        for plugin in plugins.plugins() {
+            let name = plugin.name().to_string();
+            let Some(world) = plugins.world_of(&name) else {
+                continue;
+            };
+            install_app_hooks(&name, &world, &app_state.api.methods);
+        }
 
         // The routes the apps declare in `describe()` are mounted at the
         // root, each with its own method, auth and body cap. A route that
