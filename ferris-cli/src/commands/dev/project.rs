@@ -7,6 +7,7 @@ use std::sync::Arc;
 use tracing::info;
 
 use crate::commands::plugin_boot::{self, AppComponent};
+use crate::wasm_target;
 
 pub(crate) fn check_ferris_project(dir: &Path) -> Result<()> {
     if !dir.join("Cargo.toml").exists() {
@@ -20,11 +21,18 @@ pub(crate) fn check_ferris_project(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn build_app_wasm(project_dir: &Path, package_name: &str, quiet: bool) -> Result<()> {
-    info!("Building app {} (wasm32-wasip2)...", package_name);
+/// Build the app for the target it declares and return that target, so the
+/// caller instantiates the artifact this build wrote.
+pub(crate) fn build_app_wasm(
+    project_dir: &Path,
+    package_name: &str,
+    quiet: bool,
+) -> Result<String> {
+    let target = resolve_wasm_target(project_dir, package_name);
+    info!("Building app {} ({target})...", package_name);
     let mut cmd = std::process::Command::new("cargo");
     cmd.current_dir(project_dir)
-        .args(["build", "--target", "wasm32-wasip2", "--profile", "dev"]);
+        .args(["build", "--target", &target, "--profile", "dev"]);
     if quiet {
         cmd.arg("--quiet");
     }
@@ -32,10 +40,16 @@ pub(crate) fn build_app_wasm(project_dir: &Path, package_name: &str, quiet: bool
     if !status.success() {
         anyhow::bail!("WASM build failed");
     }
-    Ok(())
+    Ok(target)
 }
 
-/// Path to the app's compiled core wasm module for `wasm32-wasip2`.
+/// The component target for this app: its declared triple, else the one its
+/// artifacts live under, else `wasm32-wasip3`. See [`crate::wasm_target`].
+pub(crate) fn resolve_wasm_target(project_dir: &Path, package_name: &str) -> String {
+    wasm_target::resolve_component_target(project_dir, &target_dir(project_dir), package_name)
+}
+
+/// Path to the app's compiled core wasm module for `target`.
 ///
 /// Cargo writes the `dev` profile to `debug`, and names the file after the crate
 /// rather than the package, so `my-app` lands in `my_app.wasm`. Both spellings
@@ -45,8 +59,13 @@ pub(crate) fn build_app_wasm(project_dir: &Path, package_name: &str, quiet: bool
 /// The target directory is **not** assumed to be `<project>/target`: Cargo
 /// honours `CARGO_TARGET_DIR`, which is how a bench shares one build cache
 /// across apps (and how CI points at a mounted volume). See [`target_dir`].
-pub(crate) fn app_core_wasm_path(project_dir: &Path, package_name: &str, profile: &str) -> PathBuf {
-    app_core_wasm_path_in(&target_dir(project_dir), package_name, profile)
+pub(crate) fn app_core_wasm_path(
+    project_dir: &Path,
+    target: &str,
+    package_name: &str,
+    profile: &str,
+) -> PathBuf {
+    app_core_wasm_path_in(&target_dir(project_dir), target, package_name, profile)
 }
 
 /// The directory Cargo used for this project's build artifacts.
@@ -81,19 +100,11 @@ pub(super) fn target_dir_from(
 /// [`app_core_wasm_path`] over an explicit target directory.
 pub(super) fn app_core_wasm_path_in(
     target_dir: &Path,
+    target: &str,
     package_name: &str,
     profile: &str,
 ) -> PathBuf {
-    let crate_name = package_name.replace('-', "_");
-    let out_dir = match profile {
-        // `cargo build --profile dev` (and `--profile test`) write to `debug`.
-        "dev" | "test" => "debug",
-        other => other,
-    };
-    target_dir
-        .join("wasm32-wasip2")
-        .join(out_dir)
-        .join(format!("{crate_name}.wasm"))
+    wasm_target::component_path(target_dir, target, package_name, profile)
 }
 
 pub(super) fn load_plugin(
@@ -102,8 +113,9 @@ pub(super) fn load_plugin(
     project_dir: &Path,
     package_name: &str,
     apps: &ferris_core::AppsConfig,
+    target: &str,
 ) -> Result<()> {
-    let core_wasm = app_core_wasm_path(project_dir, package_name, "dev");
+    let core_wasm = app_core_wasm_path(project_dir, target, package_name, "dev");
     if !core_wasm.exists() {
         anyhow::bail!(
             "Core wasm not found at {}. Build first.",
@@ -138,7 +150,7 @@ pub(super) fn rebuild_and_reload(
     apps: &ferris_core::AppsConfig,
     verbose: bool,
 ) -> Result<()> {
-    build_app_wasm(project_dir, package_name, !verbose)?;
-    load_plugin(rt, plugins, project_dir, package_name, apps)?;
+    let target = build_app_wasm(project_dir, package_name, !verbose)?;
+    load_plugin(rt, plugins, project_dir, package_name, apps, &target)?;
     Ok(())
 }

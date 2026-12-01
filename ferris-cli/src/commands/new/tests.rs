@@ -1,4 +1,4 @@
-use super::cargo_files::render_cargo_toml;
+use super::cargo_files::{render_cargo_config, render_cargo_toml};
 use super::command::validate_project_name;
 use super::config_files::{
     render_app_catalogue, render_bench_toml, render_standalone_toml, write_locales,
@@ -223,12 +223,25 @@ fn a_standalone_app_keeps_the_plugins_layout() {
 }
 
 /// Without `targets` in the pin, a fresh machine fails at first build
-/// with `can't find crate for core` (H-J).
+/// with `can't find crate for core` (H-J). New apps target `WASIp3`; the legacy
+/// target stays pinned so an app can still be switched back to `WASIp2`.
 #[test]
-fn toolchain_pins_the_component_target() {
+fn toolchain_pins_the_component_targets() {
     let toml = render_toolchain_toml();
-    assert!(toml.contains("targets = [\"wasm32-wasip2\"]"));
+    assert!(
+        toml.contains("targets = [\"wasm32-wasip3\", \"wasm32-wasip2\"]"),
+        "{toml}"
+    );
     assert!(toml.contains("channel = \"1.100.0\""));
+}
+
+/// `.cargo/config.toml` is the app's declaration of its target; the CLI reads
+/// it to decide where the artifact lands.
+#[test]
+fn the_cargo_config_targets_wasip3_by_default() {
+    let config = render_cargo_config();
+    assert!(config.contains("[build]"), "{config}");
+    assert!(config.contains("target = \"wasm32-wasip3\""), "{config}");
 }
 
 #[test]
@@ -252,6 +265,7 @@ fn rejects_unsafe_project_names() {
 fn the_readme_describes_the_current_contract_once() {
     let readme = render_readme("my-app");
     assert!(readme.contains("ferris:framework@0.5.0"), "{readme}");
+    assert!(readme.contains("wasm32-wasip3"), "{readme}");
     assert!(!readme.contains("six interfaces"), "{readme}");
     for interface in [
         "types",

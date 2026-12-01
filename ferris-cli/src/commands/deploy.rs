@@ -5,8 +5,9 @@
 //! but log a warning, `--target kubernetes` without a `k8s/` directory logged
 //! "skipping manifest application" and then reported success, and
 //! `--target binary` copied nothing at all — it looked for
-//! `target/release/ferris-app`, and a Ferris app is a `cdylib` for
-//! `wasm32-wasip2`, which produces no native binary under that name. The
+//! `target/release/ferris-app`, and a Ferris app is a `cdylib` for a wasm
+//! component target (`wasm32-wasip3`, or `wasm32-wasip2` on an older app),
+//! which produces no native binary under that name. The
 //! runtime `CARGO_PKG_NAME` lookup that chose that name was always `None`.
 //!
 //! What can honestly be deployed from an app project is the plugin itself. The

@@ -1,5 +1,7 @@
 use super::artifact::{artifact_covers_sources, artifact_is_current, newest_source_mtime};
-use super::project::{app_core_wasm_path, app_core_wasm_path_in, target_dir, target_dir_from};
+use super::project::{
+    app_core_wasm_path, app_core_wasm_path_in, resolve_wasm_target, target_dir, target_dir_from,
+};
 use super::watch::{DEBOUNCE, drain_pending, recv_change, should_rebuild, watch_and_reload};
 use notify::Event;
 use notify::EventKind;
@@ -269,10 +271,25 @@ fn an_artifact_older_than_a_source_is_not_current() {
 
 #[test]
 fn the_component_lands_where_the_watcher_looks_for_it() {
-    let path = app_core_wasm_path_in(Path::new("/srv/app/target"), "my-app", "dev");
+    let path = app_core_wasm_path_in(
+        Path::new("/srv/app/target"),
+        "wasm32-wasip3",
+        "my-app",
+        "dev",
+    );
     assert!(
-        path.ends_with("target/wasm32-wasip2/debug/my_app.wasm"),
+        path.ends_with("target/wasm32-wasip3/debug/my_app.wasm"),
         "{path:?}"
+    );
+    let legacy = app_core_wasm_path_in(
+        Path::new("/srv/app/target"),
+        "wasm32-wasip2",
+        "my-app",
+        "dev",
+    );
+    assert!(
+        legacy.ends_with("target/wasm32-wasip2/debug/my_app.wasm"),
+        "a legacy app keeps its wasip2 path: {legacy:?}"
     );
 }
 
@@ -301,9 +318,9 @@ fn cargo_target_dir_overrides_the_project_target() {
         "an empty variable means unset"
     );
 
-    let path = app_core_wasm_path_in(Path::new("/srv/cache"), "my-app", "dev");
+    let path = app_core_wasm_path_in(Path::new("/srv/cache"), "wasm32-wasip3", "my-app", "dev");
     assert!(
-        path.ends_with("wasm32-wasip2/debug/my_app.wasm"),
+        path.ends_with("wasm32-wasip3/debug/my_app.wasm"),
         "{path:?}"
     );
 }
@@ -320,9 +337,9 @@ fn a_built_artifact_covers_every_source_it_was_built_from() {
 
     // Sources only, no artifact yet: nothing to compare, let the rebuild speak.
     assert!(artifact_is_current(&dir, "scratch"));
-    std::fs::create_dir_all(target_dir(&dir).join("wasm32-wasip2/debug")).unwrap();
+    std::fs::create_dir_all(target_dir(&dir).join("wasm32-wasip3/debug")).unwrap();
     std::fs::write(
-        app_core_wasm_path(&dir, "scratch", "dev"),
+        app_core_wasm_path(&dir, "wasm32-wasip3", "scratch", "dev"),
         b"\0asm\x0d\x00\x01\x00",
     )
     .unwrap();
@@ -337,6 +354,44 @@ fn a_built_artifact_covers_every_source_it_was_built_from() {
         artifact_is_current(&dir, "scratch-app"),
         "unused name must not panic"
     );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A new app declares `wasm32-wasip3`; one that declares nothing and has no
+/// artifact yet gets the default.
+#[test]
+fn an_undeclared_app_without_artifacts_resolves_to_wasip3() {
+    let dir = scratch_dir("default-target");
+    assert_eq!(resolve_wasm_target(&dir, "scratch"), "wasm32-wasip3");
+}
+
+/// The compatibility rule: an app that still declares `wasm32-wasip2` must
+/// keep building there after the CLI default moved.
+#[test]
+fn an_app_that_declares_wasip2_resolves_to_wasip2() {
+    let dir = scratch_dir("declared-wasip2");
+    std::fs::create_dir_all(dir.join(".cargo")).unwrap();
+    std::fs::write(
+        dir.join(".cargo/config.toml"),
+        "[build]\ntarget = \"wasm32-wasip2\"\n",
+    )
+    .unwrap();
+    assert_eq!(resolve_wasm_target(&dir, "scratch"), "wasm32-wasip2");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// An app with no declaration but an existing wasip2 build stays where its
+/// artifact already is, instead of being silently rebuilt for another triple.
+#[test]
+fn an_undeclared_app_with_a_wasip2_artifact_stays_on_wasip2() {
+    let dir = scratch_dir("artifact-wasip2");
+    std::fs::create_dir_all(target_dir(&dir).join("wasm32-wasip2/debug")).unwrap();
+    std::fs::write(
+        app_core_wasm_path(&dir, "wasm32-wasip2", "scratch", "dev"),
+        b"\0asm",
+    )
+    .unwrap();
+    assert_eq!(resolve_wasm_target(&dir, "scratch"), "wasm32-wasip2");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

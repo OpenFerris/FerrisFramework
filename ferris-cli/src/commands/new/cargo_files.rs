@@ -1,10 +1,11 @@
 //! The scaffolded `Cargo.toml` and `.cargo/config.toml`.
 
+use crate::wasm_target::DEFAULT_COMPONENT_TARGET;
 use anyhow::Result;
 use std::fs;
 use std::path::Path;
 
-/// A component `Cargo.toml`: `cdylib` for `wasm32-wasip2`, no framework
+/// A component `Cargo.toml`: `cdylib` for the component target, no framework
 /// dependency — only `wit-bindgen` for the guest glue. The `[workspace]` table
 /// keeps it a standalone crate.
 pub(super) fn render_cargo_toml(name: &str) -> String {
@@ -38,10 +39,18 @@ pub(super) fn write_cargo_toml(project_dir: &Path, name: &str) -> Result<()> {
     Ok(())
 }
 
-/// Default the build target to `wasm32-wasip2` so a plain `cargo build`
+/// Default the build target to `wasm32-wasip3` so a plain `cargo build`
 /// produces the core module the framework wraps into a component.
-pub(super) fn render_cargo_config() -> &'static str {
-    "[build]\ntarget = \"wasm32-wasip2\"\n"
+///
+/// The file is the app's declaration of its target: an app scaffolded before
+/// 0.5.0 keeps `wasm32-wasip2` here and `ferris build`/`ferris dev` build it
+/// there (see [`crate::wasm_target`]).
+pub(super) fn render_cargo_config() -> String {
+    format!(
+        "# The component target `ferris build`/`ferris dev` compile for.\n\
+         [build]\n\
+         target = \"{DEFAULT_COMPONENT_TARGET}\"\n"
+    )
 }
 
 pub(super) fn write_cargo_config(project_dir: &Path) -> Result<()> {

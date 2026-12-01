@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::time::SystemTime;
 
-use super::project::app_core_wasm_path;
+use super::project::{app_core_wasm_path, resolve_wasm_target};
 
 /// Whether the last artifact is at least as new as every source that feeds it.
 ///
@@ -11,7 +11,8 @@ use super::project::app_core_wasm_path;
 /// rebuild: if a source is newer than the artifact, cargo read it too late and
 /// that edit is not in the component the dev server just published.
 pub(crate) fn artifact_is_current(project_dir: &Path, package_name: &str) -> bool {
-    let artifact = app_core_wasm_path(project_dir, package_name, "dev");
+    let target = resolve_wasm_target(project_dir, package_name);
+    let artifact = app_core_wasm_path(project_dir, &target, package_name, "dev");
     let Ok(built_at) = std::fs::metadata(&artifact).and_then(|m| m.modified()) else {
         // No artifact to compare against: let the rebuild fail with a real error.
         return true;
