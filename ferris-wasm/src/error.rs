@@ -99,6 +99,34 @@ pub enum WasmError {
 
     #[error("plugin `{name}` stayed busy for {seconds}s; the call was not started")]
     PluginBusy { name: String, seconds: u64 },
+
+    #[error(
+        "plugin `{name}` uses the threads proposal (shared memory or atomics), but the runtime has threads disabled"
+    )]
+    ThreadsDisabled { name: String },
+
+    #[error("the runtime has no threaded engine")]
+    ThreadsEngineUnavailable,
+
+    #[error("plugin `{name}` could not be scanned for threads: {source}")]
+    SharedMemoryScan {
+        name: String,
+        #[source]
+        source: crate::sandbox::SharedMemoryScanError,
+    },
+
+    #[error("plugin `{name}` declares {shared} bytes of shared memory, above the {limit}-byte cap")]
+    SharedMemoryLimit {
+        name: String,
+        shared: u128,
+        limit: usize,
+    },
+
+    #[error("plugin `{name}` uses shared memory but its descriptor does not declare `threads`")]
+    ThreadsNotDeclared { name: String },
+
+    #[error("plugin `{name}` uses shared memory but the operator did not approve `threads`")]
+    ThreadsNotApproved { name: String },
 }
 
 impl WasmError {

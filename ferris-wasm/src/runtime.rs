@@ -6,6 +6,8 @@ use std::time::Duration;
 
 use tracing::warn;
 
+use crate::error::{Result as FResult, WasmError};
+
 /// Environment variable that pins the wasmtime compile-cache directory.
 ///
 /// Read here, not by each caller, so a deployment can move the cache without a
@@ -13,11 +15,13 @@ use tracing::warn;
 /// wins over it.
 pub const CACHE_DIR_ENV: &str = "FERRIS_WASM_CACHE_DIR";
 
-/// Tunables applied to the one shared `wasmtime::Engine`.
+/// Tunables applied to the shared runtime's engines.
 ///
 /// Every option is a deliberate trade-off for a shared, multi-plugin runtime:
 /// safety ceiling first (epoch interrupts, stack + memory caps, backtraces
 /// off), then raw speed within that ceiling (`CraneliftOptLevel::SpeedAndSize`).
+/// Most settings go to both engines; [`Self::wasm_threads`] decides whether the
+/// threaded engine exists at all.
 #[derive(Debug, Clone)]
 #[allow(clippy::struct_excessive_bools)] // one field per independent engine tunable
 pub struct RuntimeConfig {
@@ -52,20 +56,32 @@ pub struct RuntimeConfig {
     /// created, written to, or opened as a cache, the engine is built **without**
     /// a cache and a warning is logged — a read-only home must not stop a boot.
     pub compile_cache_dir: Option<PathBuf>,
-    /// Enable the WebAssembly threads proposal (atomics and shared memories),
-    /// which is what lets a guest that starts its own threads instantiate.
+    /// Enable the WebAssembly threads proposal (atomics and shared memories).
     ///
-    /// On by default because it only *permits* the proposal: a component that
-    /// does not import shared memory compiles exactly as before, and the
-    /// per-instance [`wasmtime::StoreLimits`] still bounds every memory
-    /// (shared ones included), so a thread pool cannot escape the memory
-    /// ceiling. It also turns on `Config::shared_memory`, which wasmtime keeps
-    /// off by default even when the proposal compiles: without it a guest with
-    /// a shared memory compiles and then fails to instantiate. The `threads`
-    /// capability is granted separately, per app; this switch is the
-    /// engine-side half of that decision, and `platform.features` reports
-    /// `threads` only while it is on.
+    /// **Off by default.** Threads are opt-in per deployment: they do not extend
+    /// the host-facing surface (a `threads` app has no extra import), but a
+    /// shared memory bypasses [`wasmtime::StoreLimits`] on growth and
+    /// `atomic.wait` without a timeout can park an OS worker. Enabling this only
+    /// builds the *threaded* engine; each component still has to be selected by
+    /// [`crate::sandbox::scan_component`] (shared memory or atomics), declare
+    /// the `threads` capability in its descriptor, and be approved by the
+    /// operator's `grants.toml`. Ordinary components always run on the base
+    /// engine, which rejects a shared memory at validation.
+    ///
+    /// This also sets `Config::shared_memory` on the threaded engine: wasmtime
+    /// keeps it off by default even when the proposal compiles, so without it a
+    /// guest with a shared memory would compile and then fail to instantiate.
     pub wasm_threads: bool,
+    /// Total declared shared-memory maximum one component may request, in
+    /// bytes, over every shared memory it defines (all instantiations).
+    ///
+    /// [`wasmtime::StoreLimits`] never observes a shared memory's *growth*, so
+    /// the declared maximum is the only hard ceiling the engine enforces. The
+    /// load path compares the scan's `shared_max_bytes` against this value
+    /// before compilation and rejects the artifact when it is larger. `0`
+    /// rejects every shared-memory component even when [`Self::wasm_threads`]
+    /// is on.
+    pub max_shared_memory_bytes: usize,
 }
 
 impl Default for RuntimeConfig {
@@ -80,18 +96,19 @@ impl Default for RuntimeConfig {
             nan_canonicalization: false,
             compile_cache: false,
             compile_cache_dir: None,
-            wasm_threads: true,
+            wasm_threads: false,
+            max_shared_memory_bytes: 64 * 1024 * 1024,
         }
     }
 }
 
 impl RuntimeConfig {
-    /// Apply these settings onto an off-the-shelf `wasmtime::Config`.
+    /// Apply the settings both engines share.
     ///
     /// No setting is fatal here: an unusable compile-cache directory downgrades
     /// to "no cache" with a warning, so a read-only home cannot stop a boot.
     /// `Engine::new` is still the place a config the engine rejects surfaces.
-    fn apply(&self, config: &mut wasmtime::Config) {
+    fn apply_common(&self, config: &mut wasmtime::Config, cache: Option<&wasmtime::Cache>) {
         config
             .max_wasm_stack(self.max_wasm_stack_bytes)
             .cranelift_opt_level(self.opt_level)
@@ -101,26 +118,32 @@ impl RuntimeConfig {
             config.epoch_interruption(true);
         }
 
-        // Threads are opt-out, not opt-in: a guest that imports a shared memory
-        // fails to instantiate without this, and the capability decides per app
-        // whether the surface is granted.
-        config.wasm_threads(self.wasm_threads);
-        // `wasm_threads` only lets the proposal *compile*. Creating a shared
-        // memory at instantiation is a separate knob that is off by default, so
-        // a guest with a shared memory would compile and then fail to start.
-        config.shared_memory(self.wasm_threads);
-
         if self.collect_backtraces {
             config.wasm_backtrace_max_frames(NonZeroUsize::new(32));
         } else {
             config.wasm_backtrace_details(wasmtime::WasmBacktraceDetails::Disable);
         }
 
-        if self.compile_cache
-            && let Some(cache) = self.cache()
-        {
-            config.cache(Some(cache));
+        if let Some(cache) = cache {
+            config.cache(Some(cache.clone()));
         }
+    }
+
+    /// Build one engine: the base engine, or the threaded engine.
+    ///
+    /// The threaded engine sets **both** proposal switches. `wasm_threads` only
+    /// lets the proposal *compile*; creating a shared memory is a separate knob
+    /// (`Config::shared_memory`) that is off by default.
+    fn build_engine(
+        &self,
+        threads: bool,
+        cache: Option<&wasmtime::Cache>,
+    ) -> wasmtime::Result<wasmtime::Engine> {
+        let mut config = wasmtime::Config::new();
+        self.apply_common(&mut config, cache);
+        config.wasm_threads(threads);
+        config.shared_memory(threads);
+        wasmtime::Engine::new(&config)
     }
 
     /// The resolved cache directory, before any filesystem work.
@@ -211,8 +234,25 @@ fn prepare_cache_directory(directory: &Path) -> std::io::Result<()> {
 
 /// The shared runtime. Create **one** per process and hand clones of it to
 /// the plugin store and any other runtime consumer.
+///
+/// It owns up to **two** engines:
+///
+/// * the **base** engine, with the threads proposal and shared memory off. Every
+///   ordinary component compiles and instantiates here; a shared memory is
+///   refused at validation, so this is a physical barrier independent of the
+///   artifact scanner.
+/// * the **threaded** engine, built only when [`RuntimeConfig::wasm_threads`]
+///   is on. A component the scanner classifies as needing threads is compiled
+///   and instantiated here.
+///
+/// Engines are not interchangeable: a `Component`, `Store` and `Linker` are all
+/// engine-bound. Each engine therefore owns its own [`LinkerBank`], and
+/// [`Self::engine_for`] is the one place a load picks between them.
 pub struct SharedRuntime {
+    /// Base engine: `wasm_threads(false)`, `shared_memory(false)`.
     engine: wasmtime::Engine,
+    /// Present only when the operator enabled [`RuntimeConfig::wasm_threads`].
+    threaded: Option<wasmtime::Engine>,
     config: RuntimeConfig,
     /// Claimed by the one epoch-clock task this runtime may have.
     clock: OnceLock<()>,
@@ -220,6 +260,9 @@ pub struct SharedRuntime {
     /// (see [`crate::linkers`]). Building a `Linker` per plugin re-ran the
     /// entire host registration for an artifact every plugin shares.
     linkers: crate::linkers::LinkerBank,
+    /// The threaded engine's own bank. `None` exactly when [`Self::threaded`]
+    /// is `None`: a `Linker` belongs to the engine it was built against.
+    threaded_linkers: Option<crate::linkers::LinkerBank>,
 }
 
 impl std::fmt::Debug for SharedRuntime {
@@ -239,26 +282,73 @@ impl SharedRuntime {
     /// (for example, a stack cap larger than `async_stack_size`), or when the
     /// framework/WASI host surface cannot be registered on a linker.
     pub fn new(config: RuntimeConfig) -> crate::error::Result<Self> {
-        let mut wasm_config = wasmtime::Config::new();
-        config.apply(&mut wasm_config);
-        let engine = wasmtime::Engine::new(&wasm_config)?;
+        // One cache instance for both engines: `wasmtime::Cache` is `Clone`, and
+        // the cache key hashes the engine's feature set, so the same bytes
+        // compiled with and without threads never collide.
+        let cache = if config.compile_cache {
+            config.cache()
+        } else {
+            None
+        };
+        let engine = config.build_engine(false, cache.as_ref())?;
+        let threaded = if config.wasm_threads {
+            Some(config.build_engine(true, cache.as_ref())?)
+        } else {
+            None
+        };
         let linkers = crate::linkers::LinkerBank::new(&engine)?;
+        let threaded_linkers = match &threaded {
+            Some(engine) => Some(crate::linkers::LinkerBank::new(engine)?),
+            None => None,
+        };
         Ok(Self {
             engine,
+            threaded,
             config,
             clock: OnceLock::new(),
             linkers,
+            threaded_linkers,
         })
     }
 
-    /// The single shared engine. Passed to every component instantiation.
+    /// The base engine: no threads proposal, no shared memory.
+    ///
+    /// Passed to every ordinary component instantiation. It is also the engine
+    /// the epoch clock must keep ticking even when a threaded engine exists.
     #[must_use]
     pub const fn engine(&self) -> &wasmtime::Engine {
         &self.engine
     }
 
+    /// The threaded engine, when the operator enabled
+    /// [`RuntimeConfig::wasm_threads`].
+    #[must_use]
+    pub const fn threaded_engine(&self) -> Option<&wasmtime::Engine> {
+        self.threaded.as_ref()
+    }
+
+    /// The engine a component with (`true`) or without (`false`) threads needs.
+    ///
+    /// A request for the threaded engine when threads are off is a typed error,
+    /// never a silent downgrade to the base engine: the base engine would then
+    /// fail somewhere deeper with an untyped validation error.
+    ///
+    /// # Errors
+    ///
+    /// [`WasmError::ThreadsEngineUnavailable`] when `threaded` is true and the
+    /// runtime was built with [`RuntimeConfig::wasm_threads`] off.
+    pub fn engine_for(&self, threaded: bool) -> FResult<&wasmtime::Engine> {
+        if !threaded {
+            return Ok(&self.engine);
+        }
+        self.threaded
+            .as_ref()
+            .ok_or(WasmError::ThreadsEngineUnavailable)
+    }
+
     /// The linker shape an instance needs: the world-mounted variant when the
-    /// app's world was mounted, the fail-closed variant otherwise.
+    /// app's world was mounted, the fail-closed variant otherwise, on the base
+    /// engine.
     ///
     /// Both were registered when the runtime was built; each call clones one
     /// rather than rebuilding the host surface.
@@ -267,6 +357,27 @@ impl SharedRuntime {
         mounted_world: bool,
     ) -> wasmtime::component::Linker<crate::host_impl::RealHostState> {
         self.linkers.for_world(mounted_world)
+    }
+
+    /// [`Self::linker`] for the engine [`Self::engine_for`] selected.
+    ///
+    /// # Errors
+    ///
+    /// [`WasmError::ThreadsEngineUnavailable`] when the threaded bank is asked
+    /// for and threads are off.
+    pub(crate) fn linker_for(
+        &self,
+        threaded: bool,
+        mounted_world: bool,
+    ) -> FResult<wasmtime::component::Linker<crate::host_impl::RealHostState>> {
+        let bank = if threaded {
+            self.threaded_linkers
+                .as_ref()
+                .ok_or(WasmError::ThreadsEngineUnavailable)?
+        } else {
+            &self.linkers
+        };
+        Ok(bank.for_world(mounted_world))
     }
 
     /// The active tunables.
@@ -301,14 +412,21 @@ impl SharedRuntime {
         if self.clock.set(()).is_err() {
             return None;
         }
-        let engine = self.engine.clone();
+        // Both engines share this one clock. A store's epoch is per engine, so
+        // ticking only the base engine would leave every threaded plugin
+        // without a deadline.
+        let engines: Vec<wasmtime::Engine> = std::iter::once(self.engine.clone())
+            .chain(self.threaded.clone())
+            .collect();
         let period = Duration::from_millis(self.config.epoch_increment_ms);
         Some(handle.spawn(async move {
             let mut ticker = tokio::time::interval(period);
             ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             loop {
                 ticker.tick().await;
-                engine.increment_epoch();
+                for engine in &engines {
+                    engine.increment_epoch();
+                }
             }
         }))
     }
@@ -342,20 +460,50 @@ mod tests {
         assert!(config.max_memory_bytes > 0);
         assert!(config.max_wasm_stack_bytes > 0);
         assert!(config.epoch_increment_ms > 0);
-        assert!(config.wasm_threads, "the threads proposal is on by default");
+        assert!(
+            !config.wasm_threads,
+            "threads are opt-in: a deployment must ask for the threaded engine"
+        );
+        assert_eq!(
+            config.max_shared_memory_bytes,
+            64 * 1024 * 1024,
+            "the default shared-memory cap is 64 MiB"
+        );
+    }
+
+    /// Threads are opt-in at the runtime level: with the switch off there is no
+    /// threaded engine, and asking for one is a typed error rather than a
+    /// silent downgrade to the base engine.
+    #[test]
+    fn threads_are_opt_in() {
+        let runtime = SharedRuntime::new(RuntimeConfig {
+            enable_epoch_interrupts: false,
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(runtime.threaded_engine().is_none());
+        assert!(matches!(
+            runtime.engine_for(true),
+            Err(WasmError::ThreadsEngineUnavailable)
+        ));
+        assert!(
+            wasmtime::Engine::same(runtime.engine_for(false).unwrap(), runtime.engine()),
+            "the non-threaded path still gets the base engine"
+        );
     }
 
     /// `wasm_threads` is the engine-side half of the `threads` capability: when
-    /// it is on a guest with a shared memory compiles **and instantiates**, and
-    /// when it is off the same component is refused at compile time (no silent
-    /// coercion).
+    /// it is on a **shared-memory** guest compiles and instantiates on the
+    /// threaded engine, while the base engine still refuses it. The shared
+    /// guest never touches the base engine, which keeps the scan a routing and
+    /// limiting layer rather than the only barrier.
     ///
     /// Instantiation matters: `wasm_threads(true)` on its own only lets the
     /// proposal compile. Creating a shared memory needs `Config::shared_memory`,
     /// which wasmtime leaves off by default, so a compile-only assertion passed
     /// while a real threaded guest still failed to start.
     #[test]
-    fn the_threads_switch_decides_whether_shared_memory_instantiates() {
+    fn the_threads_switch_builds_a_threaded_engine_for_shared_memory() {
         let shared = r#"(component
             (core module $m
                 (memory (export "mem") 1 1 shared))
@@ -367,12 +515,26 @@ mod tests {
             ..Default::default()
         })
         .unwrap();
-        let component = wasmtime::component::Component::new(on.engine(), shared)
-            .expect("a shared memory must compile when threads are enabled");
-        let mut store = wasmtime::Store::new(on.engine(), ());
-        wasmtime::component::Linker::new(on.engine())
+        let threaded = on.threaded_engine().expect("threads were enabled");
+        assert!(
+            !wasmtime::Engine::same(threaded, on.engine()),
+            "the threaded engine must be a separate engine"
+        );
+        assert!(wasmtime::Engine::same(
+            on.engine_for(true).unwrap(),
+            threaded
+        ));
+        let component = wasmtime::component::Component::new(threaded, shared)
+            .expect("a shared memory must compile on the threaded engine");
+        let mut store = wasmtime::Store::new(threaded, ());
+        wasmtime::component::Linker::new(threaded)
             .instantiate(&mut store, &component)
-            .expect("a shared memory must instantiate when threads are enabled");
+            .expect("a shared memory must instantiate on the threaded engine");
+
+        assert!(
+            wasmtime::component::Component::new(on.engine(), shared).is_err(),
+            "the base engine must refuse a shared memory even when threads are on"
+        );
 
         let off = SharedRuntime::new(RuntimeConfig {
             enable_epoch_interrupts: false,
@@ -380,10 +542,62 @@ mod tests {
             ..Default::default()
         })
         .unwrap();
+        assert!(off.threaded_engine().is_none());
         assert!(
             wasmtime::component::Component::new(off.engine(), shared).is_err(),
             "a shared memory must be refused when threads are disabled"
         );
+    }
+
+    /// The one epoch clock must tick the threaded engine too: a runaway guest
+    /// on that engine has to be interrupted, not left spinning.
+    #[test]
+    fn the_epoch_clock_ticks_the_threaded_engine() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let runtime = SharedRuntime::new(RuntimeConfig {
+            epoch_increment_ms: 1,
+            wasm_threads: true,
+            ..Default::default()
+        })
+        .unwrap();
+        rt.block_on(async {
+            assert!(runtime.ensure_epoch_clock().is_some());
+        });
+
+        let engine = runtime.threaded_engine().unwrap().clone();
+        let spin = wat::parse_str(
+            r#"(module
+                (func $busy nop)
+                (func (export "spin")
+                    (loop (call $busy) (br 0))))"#,
+        )
+        .expect("sample wat");
+        let module = wasmtime::Module::new(&engine, spin).expect("compile spin");
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        std::thread::spawn(move || {
+            let mut store = wasmtime::Store::new(&engine, ());
+            store.set_epoch_deadline(1);
+            let linker = wasmtime::Linker::new(&engine);
+            let instance = linker
+                .instantiate(&mut store, &module)
+                .expect("instantiate spin");
+            let spin = instance
+                .get_typed_func::<(), ()>(&mut store, "spin")
+                .expect("typed func");
+            let _ = tx.send(spin.call(&mut store, ()));
+        });
+
+        match rt
+            .block_on(async { tokio::time::timeout(std::time::Duration::from_secs(10), rx).await })
+        {
+            Ok(Ok(Err(_))) => {}
+            Ok(Ok(Ok(()))) => panic!("the threaded spin completed without being interrupted"),
+            Ok(Err(_)) => panic!("spin thread ended without reporting"),
+            Err(e) => panic!("the threaded engine's epoch clock never fired: {e}"),
+        }
     }
 
     /// The compile knob alone is not enough: wasmtime requires
