@@ -31,8 +31,11 @@ impl crate::ferris::framework::streams::Host for HostState {
             self.require(Capability::TlsClient)?;
         }
         let outbound = connect_spec_from_wit(spec);
-        let plugin = self.plugin_name.clone();
-        classify(self.api().streams_connect(&plugin, &outbound).await)
+        classify(
+            self.api()
+                .streams_connect(&self.plugin_name, &outbound)
+                .await,
+        )
     }
 
     async fn listen(&mut self, spec: wit_types::StreamListen) -> Result<String, wit_types::Error> {
@@ -49,20 +52,25 @@ impl crate::ferris::framework::streams::Host for HostState {
             self.require(Capability::TlsServer)?;
         }
         let spec = StreamListenerSpec::from(spec);
-        let plugin = self.plugin_name.clone();
-        classify(self.api().streams_listen(&plugin, &spec).await)
+        classify(self.api().streams_listen(&self.plugin_name, &spec).await)
     }
 
     async fn send(&mut self, stream_id: String, bytes: Vec<u8>) -> Result<(), wit_types::Error> {
         self.require(Capability::Streams)?;
-        let plugin = self.plugin_name.clone();
-        classify(self.api().streams_send(&plugin, &stream_id, &bytes).await)
+        classify(
+            self.api()
+                .streams_send(&self.plugin_name, &stream_id, &bytes)
+                .await,
+        )
     }
 
     async fn close(&mut self, stream_id: String) -> Result<(), wit_types::Error> {
         self.require(Capability::Streams)?;
-        let plugin = self.plugin_name.clone();
-        classify(self.api().streams_close(&plugin, &stream_id).await)
+        classify(
+            self.api()
+                .streams_close(&self.plugin_name, &stream_id)
+                .await,
+        )
     }
 
     async fn describe(

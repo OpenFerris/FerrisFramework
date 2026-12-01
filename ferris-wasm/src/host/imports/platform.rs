@@ -81,8 +81,7 @@ impl crate::ferris::framework::platform::Host for HostState {
         // Primordial: a guest needs no capability to report what it is doing,
         // and the host owns the destination. Validation (levels, empty message,
         // byte cap) lives in `host::log`, shared with the null host.
-        let app = self.plugin_name.clone();
-        classify(self.api().log(&app, &level, &message).await)
+        classify(self.api().log(&self.plugin_name, &level, &message).await)
     }
 }
 

@@ -13,8 +13,7 @@ impl crate::ferris::framework::dns::Host for HostState {
     async fn serve(&mut self, zone: wit_dns::Zone) -> Result<String, wit_types::Error> {
         self.require(Capability::DnsServer)?;
         let zone = DnsZone::from(zone);
-        let plugin = self.plugin_name.clone();
-        classify(self.api().dns_serve(&plugin, &zone).await)
+        classify(self.api().dns_serve(&self.plugin_name, &zone).await)
     }
 
     async fn update(
@@ -24,8 +23,11 @@ impl crate::ferris::framework::dns::Host for HostState {
     ) -> Result<(), wit_types::Error> {
         self.require(Capability::DnsServer)?;
         let zone = DnsZone::from(zone);
-        let plugin = self.plugin_name.clone();
-        classify(self.api().dns_update(&plugin, &listener_id, &zone).await)
+        classify(
+            self.api()
+                .dns_update(&self.plugin_name, &listener_id, &zone)
+                .await,
+        )
     }
 
     async fn stop(&mut self, listener_id: String) {
@@ -34,8 +36,7 @@ impl crate::ferris::framework::dns::Host for HostState {
         if self.require(Capability::DnsServer).is_err() {
             return;
         }
-        let plugin = self.plugin_name.clone();
-        let result = classify(self.api().dns_stop(&plugin, &listener_id).await);
+        let result = classify(self.api().dns_stop(&self.plugin_name, &listener_id).await);
         if let Err(error) = result {
             tracing::warn!(%error, %listener_id, "dns.stop failed");
         }

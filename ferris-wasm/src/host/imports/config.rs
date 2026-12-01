@@ -17,8 +17,7 @@ impl crate::ferris::framework::config::Host for HostState {
                 "config key `{key}` is `secret`: store the app's own secrets in /world/secrets"
             )));
         }
-        let plugin = self.plugin_name.clone();
-        classify(self.api().config_get(&plugin, &key).await)
+        classify(self.api().config_get(&self.plugin_name, &key).await)
     }
 
     async fn set(&mut self, key: String, value: String) -> Result<(), WitError> {
@@ -28,14 +27,12 @@ impl crate::ferris::framework::config::Host for HostState {
                 "config key `{key}` is `secret`: the guest cannot write operator-owned material"
             )));
         }
-        let plugin = self.plugin_name.clone();
-        classify(self.api().config_set(&plugin, &key, &value).await)
+        classify(self.api().config_set(&self.plugin_name, &key, &value).await)
     }
 
     async fn list(&mut self) -> Result<Vec<String>, WitError> {
         self.require(Capability::Config)?;
-        let plugin = self.plugin_name.clone();
-        classify(self.api().config_list(&plugin).await)
+        classify(self.api().config_list(&self.plugin_name).await)
     }
 
     async fn delete(&mut self, key: String) -> Result<(), WitError> {
@@ -45,7 +42,6 @@ impl crate::ferris::framework::config::Host for HostState {
                 "config key `{key}` is `secret`: the guest cannot delete operator-owned material"
             )));
         }
-        let plugin = self.plugin_name.clone();
-        classify(self.api().config_delete(&plugin, &key).await)
+        classify(self.api().config_delete(&self.plugin_name, &key).await)
     }
 }

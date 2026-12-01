@@ -21,8 +21,7 @@ impl crate::ferris::framework::datagrams::Host for HostState {
     ) -> Result<String, wit_types::Error> {
         self.require(Capability::Udp)?;
         let spec = UdpSpec::from(spec);
-        let plugin = self.plugin_name.clone();
-        classify(self.api().udp_connect(&plugin, &spec).await)
+        classify(self.api().udp_connect(&self.plugin_name, &spec).await)
     }
 
     async fn udp_listen(
@@ -31,8 +30,7 @@ impl crate::ferris::framework::datagrams::Host for HostState {
     ) -> Result<String, wit_types::Error> {
         self.require(Capability::Udp)?;
         let spec = UdpListenerSpec::from(spec);
-        let plugin = self.plugin_name.clone();
-        classify(self.api().udp_listen(&plugin, &spec).await)
+        classify(self.api().udp_listen(&self.plugin_name, &spec).await)
     }
 
     async fn udp_send(
@@ -42,10 +40,9 @@ impl crate::ferris::framework::datagrams::Host for HostState {
         peer: Option<String>,
     ) -> Result<(), wit_types::Error> {
         self.require(Capability::Udp)?;
-        let plugin = self.plugin_name.clone();
         classify(
             self.api()
-                .udp_send(&plugin, &stream_id, &datagram, peer.as_deref())
+                .udp_send(&self.plugin_name, &stream_id, &datagram, peer.as_deref())
                 .await,
         )
     }
@@ -60,8 +57,7 @@ impl crate::ferris::framework::datagrams::Host for HostState {
         if self.require(Capability::Udp).is_err() {
             return;
         }
-        let plugin = self.plugin_name.clone();
-        let result = classify(self.api().udp_close(&plugin, &stream_id).await);
+        let result = classify(self.api().udp_close(&self.plugin_name, &stream_id).await);
         if let Err(error) = result {
             tracing::warn!(%error, %stream_id, "datagrams.udp-close failed");
         }
@@ -70,8 +66,7 @@ impl crate::ferris::framework::datagrams::Host for HostState {
     async fn raw_open(&mut self, spec: wit_datagrams::RawSpec) -> Result<String, wit_types::Error> {
         self.require(Capability::RawSockets)?;
         let spec = raw_spec_from_wit(spec)?;
-        let plugin = self.plugin_name.clone();
-        classify(self.api().raw_open(&plugin, &spec).await)
+        classify(self.api().raw_open(&self.plugin_name, &spec).await)
     }
 
     async fn raw_send(
@@ -81,10 +76,14 @@ impl crate::ferris::framework::datagrams::Host for HostState {
         destination: Option<String>,
     ) -> Result<(), wit_types::Error> {
         self.require(Capability::RawSockets)?;
-        let plugin = self.plugin_name.clone();
         classify(
             self.api()
-                .raw_send(&plugin, &stream_id, &packet, destination.as_deref())
+                .raw_send(
+                    &self.plugin_name,
+                    &stream_id,
+                    &packet,
+                    destination.as_deref(),
+                )
                 .await,
         )
     }
@@ -95,8 +94,7 @@ impl crate::ferris::framework::datagrams::Host for HostState {
         if self.require(Capability::RawSockets).is_err() {
             return;
         }
-        let plugin = self.plugin_name.clone();
-        let result = classify(self.api().raw_close(&plugin, &stream_id).await);
+        let result = classify(self.api().raw_close(&self.plugin_name, &stream_id).await);
         if let Err(error) = result {
             tracing::warn!(%error, %stream_id, "datagrams.raw-close failed");
         }
