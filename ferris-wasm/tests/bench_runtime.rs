@@ -10,10 +10,10 @@
 //! ```
 //!
 //! The mode is selected with `FERRIS_BENCH_MODE` (`all` when unset): `load`
-//! (engine/compile/full load), `warm` (compile cache, new `Engine`), `call`
-//! (request, method, doctype event), `stream` (chunk echo), `trap` (trap +
-//! recovery), `conc` (1×1, 1×4, 4×4) and `rss` (`VmHWM`/`VmRSS` for
-//! `FERRIS_BENCH_APPS` apps, one N per process).
+//! (engine/compile/full load/unchanged reload), `warm` (compile cache, new
+//! `Engine`), `call` (request, method, doctype event), `stream` (chunk echo),
+//! `trap` (trap + recovery), `conc` (1×1, 1×4, 4×4) and `rss` (`VmHWM`/`VmRSS`
+//! for `FERRIS_BENCH_APPS` apps, one N per process).
 //!
 //! Every case prints one JSON object per line on stdout, so the run can be
 //! saved and compared. See `benchmarks/wasm/README.md` for the schema, the
@@ -287,8 +287,8 @@ async fn case_load(bytes: &[u8]) {
         bytes.len() as u64,
         full_samples,
     );
-    // Everything that is not cranelift: limits, grants, world mount, a fresh
-    // `Linker`, `instantiate` and `_start`.
+    // Everything that is not cranelift: limits, grants, world mount, the
+    // shared linker, `instantiate` and `_start`.
     if full.p50 > compile.p50 {
         publish_one(
             "load",
@@ -296,6 +296,20 @@ async fn case_load(bytes: &[u8]) {
             bytes.len() as u64,
             full.p50 - compile.p50,
         );
+    }
+
+    // The unchanged-reload path: the same bytes under the same app name. The
+    // first load compiles and prepares the component; the second must only
+    // build a fresh store and instance. Before the prepared-component cache
+    // both samples were a full compile, so the pair isolates the reuse win.
+    let store = store(runtime.clone(), None).await;
+    for label in ["reload_first_bytes", "reload_same_bytes_cached"] {
+        let started = Instant::now();
+        store
+            .swap_load_bytes(bytes, "probe-reload")
+            .expect("the probe fixture must instantiate");
+        let nanos = started.elapsed().as_nanos() as u64;
+        publish_one("load", label, bytes.len() as u64, nanos);
     }
 }
 

@@ -8,11 +8,12 @@ mod instance;
 mod lifecycle;
 mod virtual_doctype;
 mod virtual_field;
-mod wasi;
+pub(crate) mod wasi;
 
 pub(crate) use call::in_guest_call;
 pub use exports::PLUGIN_ROUTE_ID;
 pub use instance::Plugin;
+pub(crate) use instance::prepare_store;
 pub use lifecycle::{
     APP_INSTALL_ROUTE_ID, APP_MIGRATE_ROUTE_ID, APP_UNINSTALL_ROUTE_ID, LifecycleHook,
     lifecycle_request,

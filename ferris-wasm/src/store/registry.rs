@@ -1,6 +1,7 @@
 //! The store itself: the app registry, its atomic swap and the shared runtime.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 
 use anyhow::Result;
@@ -44,6 +45,18 @@ pub struct PluginStore {
     /// clones the `Arc`, never the bytes. Absent for a component that arrived
     /// through a path that did not go through the store.
     pub(super) sources: Mutex<HashMap<String, Arc<[u8]>>>,
+    /// Name → component compiled and link-checked once for that app.
+    ///
+    /// An unchanged reload and a trap recovery instantiate from this entry
+    /// instead of recompiling and re-typechecking the component; different
+    /// bytes (or a different linker shape) replace it, so it holds at most one
+    /// component per app. Removed by [`Self::unload`].
+    pub(super) prepared: Mutex<HashMap<String, Arc<super::prepared::PreparedApp>>>,
+    /// Component compilations performed for this store (cache misses).
+    ///
+    /// Only the unit tests read it: a reload or recovery that reuses a prepared
+    /// entry must leave it unchanged.
+    pub(super) compilations: AtomicU64,
     /// Directory that holds every app world (`plugins/`); `None` for a store
     /// that hosts no apps (tools, tests).
     pub(super) worlds: Option<std::path::PathBuf>,
@@ -74,6 +87,8 @@ impl PluginStore {
             pending: parking_lot::Mutex::new(VecDeque::new()),
             wake: OnceLock::new(),
             sources: Mutex::new(HashMap::new()),
+            prepared: Mutex::new(HashMap::new()),
+            compilations: AtomicU64::new(0),
             worlds: None,
             noticed: parking_lot::Mutex::new(HashSet::new()),
         }
@@ -144,6 +159,33 @@ impl PluginStore {
         self.plugins.read().get(name).cloned()
     }
 
+    /// Drop an app from the store: its live instance, the bytes trap recovery
+    /// would rebuild from, and the prepared component that made reloads cheap.
+    ///
+    /// Returns whether the app was registered. This is the one operation that
+    /// evicts a prepared entry; a reload keeps it on purpose. If the app was the
+    /// current one, the store is left without a current app instead of pointing
+    /// at an instance that no longer exists.
+    pub fn unload(&self, name: &str) -> bool {
+        let removed = self.plugins.write().remove(name).is_some();
+        self.sources
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(name);
+        // The declaration record is per app too: a name that no longer runs
+        // must not keep owning a `DocType` or a job surface.
+        self.synced
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|(app, _), _| app != name);
+        self.forget_prepared(name);
+        let mut current = self.current.write();
+        if current.as_deref() == Some(name) {
+            *current = None;
+        }
+        removed
+    }
+
     /// Every registered app, **stable-ordered by name**.
     ///
     /// Registration walks this list (methods, doctype wiring, plugins), and a
@@ -170,15 +212,17 @@ impl PluginStore {
     }
 
     /// Compile a component into a plugin without publishing it.
+    ///
+    /// The component is compiled and its imports resolved at most once per app
+    /// ([`Self::prepared`]); a reload with the same bytes only builds the host
+    /// state, a store and the instance.
     pub(super) fn compile(&self, bytes: &[u8], name: &str) -> Result<Arc<Plugin>> {
         let mut state = RealHostState::for_pool(self.pool.clone());
         state.set_worlds_root(self.worlds.clone());
-        Ok(Arc::new(crate::Plugin::from_bytes(
-            &self.runtime,
-            state,
-            name.to_string(),
-            bytes,
-        )?))
+        let (store, mounted_world) = crate::plugin::prepare_store(&self.runtime, state, name)?;
+        let prepared = self.prepared(bytes, name, mounted_world)?;
+        let plugin = Plugin::from_instance_pre(store, name.to_string(), prepared.instance_pre())?;
+        Ok(Arc::new(plugin))
     }
 
     /// Keep the bytes of the app registered under `name`, so a trapped instance

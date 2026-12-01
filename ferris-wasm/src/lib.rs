@@ -46,6 +46,7 @@ pub mod tls;
 pub mod trust;
 
 mod blocking;
+mod linkers;
 
 pub use blocking::run_blocking;
 pub use component::{ensure_component, is_component, load_component};

@@ -41,7 +41,7 @@ impl wasmtime::component::HasData for IoTable {
 /// The bodies mirror wasmtime-wasi 49's private `add_nonblocking_to_linker`
 /// and `add_sync_wasi_io`, minus filesystem and sockets, so the kept
 /// interfaces behave exactly as they did under `add_to_linker_sync`.
-pub(super) fn add_selective_wasi<T: WasiView>(
+pub(crate) fn add_selective_wasi<T: WasiView>(
     linker: &mut wasmtime::component::Linker<T>,
     with_filesystem: bool,
 ) -> wasmtime::Result<()> {

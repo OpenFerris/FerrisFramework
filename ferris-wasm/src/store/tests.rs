@@ -439,6 +439,11 @@ async fn trap_recovery_rebuilds_from_the_shared_source() {
     store
         .swap_load_bytes_owned(bytes, "probe")
         .expect("probe-trap must instantiate");
+    assert_eq!(
+        store.compilations(),
+        1,
+        "a first load compiles the component once"
+    );
 
     let remembered = store.source_of("probe").expect("the source is retained");
     assert_eq!(remembered.len(), length, "the whole component is kept");
@@ -448,6 +453,11 @@ async fn trap_recovery_rebuilds_from_the_shared_source() {
         .expect_err("/trap must trap");
     assert!(format!("{err}").contains("trap"), "expected a trap: {err}");
 
+    assert_eq!(
+        store.compilations(),
+        1,
+        "trap recovery must instantiate the prepared component, not recompile it"
+    );
     let after = store.source_of("probe").expect("recovery keeps the source");
     assert!(
         Arc::ptr_eq(&remembered, &after),
@@ -464,6 +474,122 @@ async fn trap_recovery_rebuilds_from_the_shared_source() {
         "pong",
         "the instance rebuilt from the shared source must serve"
     );
+}
+
+/// The prepared cache is keyed by the app name and validated by the bytes, the
+/// linker shape and the engine: identical bytes reuse the compiled component
+/// (and its resolved imports), anything else replaces the entry. `ptr_eq` is
+/// the observable that the store handed back the same `Arc`, not a rebuilt
+/// equivalent.
+#[tokio::test]
+async fn prepared_components_are_reused_and_replaced() {
+    let store = fixture_store().await;
+    let bytes = wat::parse_str("(component)").expect("an empty component");
+    let first = store
+        .prepared(&bytes, "app", false)
+        .expect("an empty component has no imports");
+    let same = store.prepared(&bytes, "app", false).expect("reuse");
+    assert!(
+        Arc::ptr_eq(&first, &same),
+        "identical bytes reuse the entry"
+    );
+    assert_eq!(store.compilations(), 1, "reuse must not compile again");
+
+    // Different bytes are a different component: compile and replace.
+    let changed = wat::parse_str("(component (core module))").expect("component wat");
+    let replaced = store.prepared(&changed, "app", false).expect("prepare");
+    assert!(
+        !Arc::ptr_eq(&first, &replaced),
+        "changed bytes replace the entry"
+    );
+    assert_eq!(store.compilations(), 2);
+
+    // A second app gets its own entry, even for the same bytes.
+    let other = store
+        .prepared(&changed, "other-app", false)
+        .expect("prepare");
+    assert!(!Arc::ptr_eq(&replaced, &other));
+    assert_eq!(store.compilations(), 3);
+
+    // A world appearing changes the WASI surface the imports were resolved
+    // against, so the prepared entry cannot be reused either.
+    let world = store.prepared(&changed, "app", true).expect("prepare");
+    assert!(
+        !Arc::ptr_eq(&replaced, &world),
+        "a linker shape change replaces the entry"
+    );
+    assert_eq!(store.compilations(), 4);
+}
+
+/// A reload of the same bytes — the hot-reload and `dev` path — instantiates a
+/// fresh plugin from the prepared component. [`PluginStore::unload`] is the one
+/// operation that evicts it.
+#[tokio::test]
+async fn an_unchanged_reload_reuses_the_compiled_component() {
+    let Some(path) = probe_ok() else {
+        return;
+    };
+    let store = fixture_store().await;
+    let bytes = std::fs::read(&path).expect("read probe-ok");
+
+    let first = store.swap_load_bytes(&bytes, "probe").expect("first load");
+    assert_eq!(store.compilations(), 1, "a first load compiles once");
+
+    let second = store.swap_load_bytes(&bytes, "probe").expect("reload");
+    assert!(
+        !Arc::ptr_eq(&first, &second),
+        "a reload is a fresh instance"
+    );
+    assert_eq!(
+        store.compilations(),
+        1,
+        "identical bytes must not be recompiled"
+    );
+    assert!(
+        !store
+            .handle_request("probe", &get("/echo"))
+            .expect("/echo answers")
+            .body
+            .is_empty(),
+        "the reloaded instance still serves"
+    );
+
+    // An app that declared a `DocType` owns it until it is unloaded.
+    declare(&store, "probe", "Unloaded");
+    assert_eq!(store.owner_of_doctype("Unloaded").as_deref(), Some("probe"));
+
+    assert!(store.unload("probe"), "the app was registered");
+    assert!(store.get("probe").is_none());
+    assert!(
+        store.loaded().is_none(),
+        "unloading the current app clears it"
+    );
+    assert!(
+        store.source_of("probe").is_none(),
+        "the retained bytes go too"
+    );
+    assert!(
+        store.owner_of_doctype("Unloaded").is_none(),
+        "an unloaded app keeps no surface ownership"
+    );
+
+    store
+        .swap_load_bytes(&bytes, "probe")
+        .expect("load after unload");
+    assert_eq!(
+        store.compilations(),
+        2,
+        "unload evicts the prepared component"
+    );
+}
+
+/// Record an app `DocType` the way the wiring path does.
+fn declare(store: &PluginStore, app: &str, doctype: &str) {
+    store
+        .synced
+        .lock()
+        .expect("synced")
+        .insert((app.to_string(), doctype.to_string()), "fp".to_string());
 }
 
 fn get(path: &str) -> crate::Request {

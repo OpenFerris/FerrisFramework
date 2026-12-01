@@ -216,6 +216,10 @@ pub struct SharedRuntime {
     config: RuntimeConfig,
     /// Claimed by the one epoch-clock task this runtime may have.
     clock: OnceLock<()>,
+    /// Both linker shapes, registered once here and cloned by every plugin
+    /// (see [`crate::linkers`]). Building a `Linker` per plugin re-ran the
+    /// entire host registration for an artifact every plugin shares.
+    linkers: crate::linkers::LinkerBank,
 }
 
 impl std::fmt::Debug for SharedRuntime {
@@ -227,20 +231,23 @@ impl std::fmt::Debug for SharedRuntime {
 }
 
 impl SharedRuntime {
-    /// Build the shared engine from a [`RuntimeConfig`].
+    /// Build the shared engine and its linker bank from a [`RuntimeConfig`].
     ///
     /// # Errors
     ///
     /// Returns an error when the engine rejects the resulting configuration
-    /// (for example, a stack cap larger than `async_stack_size`).
+    /// (for example, a stack cap larger than `async_stack_size`), or when the
+    /// framework/WASI host surface cannot be registered on a linker.
     pub fn new(config: RuntimeConfig) -> crate::error::Result<Self> {
         let mut wasm_config = wasmtime::Config::new();
         config.apply(&mut wasm_config);
         let engine = wasmtime::Engine::new(&wasm_config)?;
+        let linkers = crate::linkers::LinkerBank::new(&engine)?;
         Ok(Self {
             engine,
             config,
             clock: OnceLock::new(),
+            linkers,
         })
     }
 
@@ -248,6 +255,18 @@ impl SharedRuntime {
     #[must_use]
     pub const fn engine(&self) -> &wasmtime::Engine {
         &self.engine
+    }
+
+    /// The linker shape an instance needs: the world-mounted variant when the
+    /// app's world was mounted, the fail-closed variant otherwise.
+    ///
+    /// Both were registered when the runtime was built; each call clones one
+    /// rather than rebuilding the host surface.
+    pub(crate) fn linker(
+        &self,
+        mounted_world: bool,
+    ) -> wasmtime::component::Linker<crate::host_impl::RealHostState> {
+        self.linkers.for_world(mounted_world)
     }
 
     /// The active tunables.

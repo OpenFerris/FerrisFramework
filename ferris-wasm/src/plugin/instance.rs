@@ -3,13 +3,11 @@
 use crate::error::{Result as FResult, WasmError};
 use crate::host_impl::RealHostState;
 use crate::runtime::SharedRuntime;
-use crate::{FerrisApp, StreamInfo};
+use crate::{FerrisApp, FerrisAppPre, StreamInfo};
 use ferris_auth::User;
 use parking_lot::Mutex;
 use std::sync::Arc;
-use wasmtime::component::{self, Component, Linker};
-
-use super::wasi::add_selective_wasi;
+use wasmtime::component::{self, Component};
 
 /// Epoch ticks budgeted for one component **instantiation** (≈10 s at the
 /// default 10 ms tick, 1 s at the 1 ms tick tests use). The canonical-ABI
@@ -74,8 +72,82 @@ impl std::fmt::Debug for Plugin {
     }
 }
 
+/// Prepare the host state and the store that will hold one instance.
+///
+/// This is everything the load path does that depends on the *instance* rather
+/// than on the component: the per-instance resource ceiling, the app identity,
+/// the operator's approval (`grants.toml`), the engine's thread support, and
+/// the world mount. It also arms the one-time instantiation budget on the store.
+///
+/// Returns whether a world was mounted: the caller uses it to pick the linker
+/// shape ([`SharedRuntime::linker`]) and to validate a prepared component.
+///
+/// # Errors
+///
+/// The operator's grants cannot be read, or the world cannot be mounted (unsafe
+/// app name, symlinked root, unwritable directory).
+pub fn prepare_store(
+    runtime: &SharedRuntime,
+    mut state: RealHostState,
+    name: &str,
+) -> FResult<(wasmtime::Store<RealHostState>, bool)> {
+    // Per-instance resource ceiling so one plugin cannot eat the host.
+    state.set_limits(
+        wasmtime::StoreLimitsBuilder::new()
+            .memory_size(runtime.config().max_memory_bytes)
+            .instances(8)
+            .memories(8)
+            .build(),
+    );
+    // Namespace host-owned per-app settings (`config` keys) under this
+    // plugin's identity before the component can call any import.
+    state.set_plugin_name(name.to_string());
+    // The operator's approval (`grants.toml`) is the second gate on every
+    // non-primordial capability. Load it before the component can reach an
+    // import; a missing file is "nothing approved", a broken one fails the
+    // load instead of running the app half-approved.
+    state
+        .load_approved_grants()
+        .map_err(|source| WasmError::Instantiate {
+            name: name.to_string(),
+            source,
+        })?;
+    // The `threads` capability has no import to gate: the guest starts its
+    // own threads, and the engine switch is what decides whether it can
+    // instantiate at all. Record it so `platform.grants`/`features` answer
+    // for this instance's engine; the per-instance memory ceiling above
+    // still bounds shared memories, so a thread pool cannot escape it.
+    state.set_threads_supported(runtime.config().wasm_threads);
+    // The world is mounted per instance, after the grant is known and
+    // before the component can reach an import; a world the host refuses
+    // (symlinked root, unsafe name) fails the load instead of running the
+    // app half-sandboxed.
+    state
+        .mount_world()
+        .map_err(|source| WasmError::Instantiate {
+            name: name.to_string(),
+            source,
+        })?;
+    let mounted_world = state.has_world();
+    let mut store = wasmtime::Store::new(runtime.engine(), state);
+    store.limiter(|host| host.limits_mut());
+
+    // wasmtime 49 arms new stores with a deadline of 0 — "already elapsed" —
+    // when epoch interruption is on, and component instantiation runs the
+    // canonical-ABI `_start`, so without this the first checkpoint traps on
+    // every load. Give the load a generous one-time budget; `invoke` re-arms
+    // the per-call deadline before every guest call.
+    store.set_epoch_deadline(INSTANTIATE_EPOCH_BUDGET);
+    Ok((store, mounted_world))
+}
+
 impl Plugin {
     /// Compile + instantiate a `*.wasm` component for the `ferris-app` world.
+    ///
+    /// This is the uncached path: it resolves the component against the
+    /// runtime's shared linker and instantiates it directly.
+    /// [`PluginStore`](crate::PluginStore) uses the same two steps but
+    /// keeps the compiled component and its resolved imports between reloads.
     ///
     /// # Errors
     ///
@@ -83,7 +155,7 @@ impl Plugin {
     /// instantiate against the framework world.
     pub fn from_bytes(
         runtime: &SharedRuntime,
-        mut state: RealHostState,
+        state: RealHostState,
         name: String,
         bytes: &[u8],
     ) -> FResult<Self> {
@@ -94,74 +166,45 @@ impl Plugin {
                 source: e,
             }
         })?;
-
-        // Per-instance resource ceiling so one plugin cannot eat the host.
-        state.set_limits(
-            wasmtime::StoreLimitsBuilder::new()
-                .memory_size(runtime.config().max_memory_bytes)
-                .instances(8)
-                .memories(8)
-                .build(),
-        );
-        // Namespace host-owned per-app settings (`config` keys) under this
-        // plugin's identity before the component can call any import.
-        state.set_plugin_name(name.clone());
-        // The operator's approval (`grants.toml`) is the second gate on every
-        // non-primordial capability. Load it before the component can reach an
-        // import; a missing file is "nothing approved", a broken one fails the
-        // load instead of running the app half-approved.
-        state
-            .load_approved_grants()
-            .map_err(|source| WasmError::Instantiate {
-                name: name.clone(),
-                source,
-            })?;
-        // The `threads` capability has no import to gate: the guest starts its
-        // own threads, and the engine switch is what decides whether it can
-        // instantiate at all. Record it so `platform.grants`/`features` answer
-        // for this instance's engine; the per-instance memory ceiling above
-        // still bounds shared memories, so a thread pool cannot escape it.
-        state.set_threads_supported(runtime.config().wasm_threads);
-        // The world is mounted per instance, after the grant is known and
-        // before the component can reach an import; a world the host refuses
-        // (symlinked root, unsafe name) fails the load instead of running the
-        // app half-sandboxed.
-        state
-            .mount_world()
-            .map_err(|source| WasmError::Instantiate {
-                name: name.clone(),
-                source,
-            })?;
-        let mounted_world = state.has_world();
-        let mut store = wasmtime::Store::new(runtime.engine(), state);
-        store.limiter(|host| host.limits_mut());
-
-        // wasmtime 49 arms new stores with a deadline of 0 — "already elapsed" —
-        // when epoch interruption is on, and component instantiation runs the
-        // canonical-ABI `_start`, so without this the first checkpoint traps on
-        // every load. Give the load a generous one-time budget; `invoke` re-arms
-        // the per-call deadline before every guest call.
-        store.set_epoch_deadline(INSTANTIATE_EPOCH_BUDGET);
-
-        let mut linker = Linker::new(runtime.engine());
-        FerrisApp::add_to_linker::<_, component::HasSelf<RealHostState>>(&mut linker, |data| data)
+        let (store, mounted_world) = prepare_store(runtime, state, &name)?;
+        let instance_pre = runtime
+            .linker(mounted_world)
+            .instantiate_pre(&component)
             .map_err(|e| WasmError::Instantiate {
                 name: name.clone(),
                 source: e,
             })?;
-        // WASI preview2, selective: clocks/random/stdio/environment, the
-        // filesystem only when this app's world was mounted, never sockets
-        // (see `add_selective_wasi`).
-        add_selective_wasi(&mut linker, mounted_world).map_err(|e| WasmError::Instantiate {
+        Self::from_instance_pre(store, name, &instance_pre)
+    }
+
+    /// Instantiate a plugin from a component whose imports the linker already
+    /// resolved (an `InstancePre`).
+    ///
+    /// [`PluginStore`](crate::PluginStore) caches that prepared form per app, so
+    /// an unchanged reload and a trap recovery only create a fresh store and
+    /// instance instead of recompiling and re-typechecking the component. The
+    /// generated bindings front-load the export lookup in `FerrisAppPre`, so
+    /// this step is the instantiation itself plus the `_start` run.
+    ///
+    /// # Errors
+    ///
+    /// The prepared component does not export the `ferris-app` world, or
+    /// instantiation (including the guest's `_start`) traps.
+    pub(crate) fn from_instance_pre(
+        mut store: wasmtime::Store<RealHostState>,
+        name: String,
+        instance_pre: &component::InstancePre<RealHostState>,
+    ) -> FResult<Self> {
+        let pre = FerrisAppPre::new(instance_pre.clone()).map_err(|e| WasmError::Instantiate {
             name: name.clone(),
             source: e,
         })?;
-        let instance = FerrisApp::instantiate(&mut store, &component, &linker).map_err(|e| {
-            WasmError::Instantiate {
+        let instance = pre
+            .instantiate(&mut store)
+            .map_err(|e| WasmError::Instantiate {
                 name: name.clone(),
                 source: e,
-            }
-        })?;
+            })?;
 
         Ok(Self {
             name,
