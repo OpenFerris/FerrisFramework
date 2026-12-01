@@ -20,7 +20,18 @@ impl PluginStore {
     /// Returns an error when no plugin is loaded, the requested name does not
     /// match the loaded plugin, or the guest rejects the request.
     pub async fn handle_request(&self, name: &str, req: &Request) -> Result<Response> {
-        self.handle_request_as(name, req, None).await
+        self.handle_request_owned(name, req.clone()).await
+    }
+
+    /// [`handle_request`](Self::handle_request) taking ownership of the
+    /// request, so the body is moved into the guest call instead of cloned.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when no plugin is loaded, the requested name does not
+    /// match the loaded plugin, or the guest rejects the request.
+    pub async fn handle_request_owned(&self, name: &str, req: Request) -> Result<Response> {
+        self.handle_request_as_owned(name, req, None).await
     }
 
     /// Like [`handle_request`](Self::handle_request), but binds `user` as the
@@ -28,6 +39,9 @@ impl PluginStore {
     /// the caller instead of a guest. `None` is anonymous — the previous
     /// dev-mode behaviour. The identity is scoped to the call by
     /// [`crate::Plugin::handle_request_for_route`].
+    ///
+    /// Compatibility wrapper over [`Self::handle_request_as_owned`]: it clones
+    /// the request once.
     ///
     /// # Errors
     ///
@@ -39,13 +53,32 @@ impl PluginStore {
         req: &Request,
         user: Option<User>,
     ) -> Result<Response> {
-        self.handle_request_for_route(name, crate::PLUGIN_ROUTE_ID, req, user)
+        self.handle_request_as_owned(name, req.clone(), user).await
+    }
+
+    /// [`handle_request_as`](Self::handle_request_as) taking ownership of the
+    /// request.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when no plugin is loaded, the requested name does not
+    /// match the loaded plugin, or the guest rejects the request.
+    pub async fn handle_request_as_owned(
+        &self,
+        name: &str,
+        req: Request,
+        user: Option<User>,
+    ) -> Result<Response> {
+        self.handle_request_for_route_owned(name, crate::PLUGIN_ROUTE_ID, req, user)
             .await
     }
 
     /// Route an HTTP request into the app naming the matched route, so the
     /// guest receives the `route-id` (`route.id`, `plugins` for the
     /// app-wide prefix, or `method:<name>`).
+    ///
+    /// Compatibility wrapper over [`Self::handle_request_for_route_owned`]: it
+    /// clones the request once.
     ///
     /// # Errors
     ///
@@ -58,11 +91,32 @@ impl PluginStore {
         req: &Request,
         user: Option<User>,
     ) -> Result<Response> {
+        self.handle_request_for_route_owned(name, route_id, req.clone(), user)
+            .await
+    }
+
+    /// [`handle_request_for_route`](Self::handle_request_for_route) taking
+    /// ownership of the request, so its body is moved into the guest call
+    /// instead of cloned.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when no plugin is loaded, the requested name does not
+    /// match the loaded plugin, or the guest rejects the request.
+    pub async fn handle_request_for_route_owned(
+        &self,
+        name: &str,
+        route_id: &str,
+        req: Request,
+        user: Option<User>,
+    ) -> Result<Response> {
         let Some(plugin) = self.get(name) else {
             warn!(requested = %name, "plugin request refused: no app is registered under that name");
             anyhow::bail!("plugin `{name}` is not loaded");
         };
-        let res = plugin.handle_request_for_route(route_id, req, user).await;
+        let res = plugin
+            .handle_request_for_route_owned(route_id, req, user)
+            .await;
         self.guard_trap(res, name)
             .await
             .map_err(anyhow::Error::from)
@@ -70,6 +124,9 @@ impl PluginStore {
 
     /// Route a declared API method into the loaded app's `handle-request` under
     /// the reserved `method:<name>` route id.
+    ///
+    /// Compatibility wrapper over [`Self::handle_method_owned`]: it clones the
+    /// request once.
     ///
     /// # Errors
     ///
@@ -82,10 +139,27 @@ impl PluginStore {
         req: &Request,
         user: Option<User>,
     ) -> Result<Response> {
+        self.handle_method_owned(name, method, req.clone(), user)
+            .await
+    }
+
+    /// [`handle_method`](Self::handle_method) taking ownership of the request.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when no plugin is loaded, the requested name does not
+    /// match the loaded plugin, or the guest rejects the request.
+    pub async fn handle_method_owned(
+        &self,
+        name: &str,
+        method: &str,
+        req: Request,
+        user: Option<User>,
+    ) -> Result<Response> {
         let Some(plugin) = self.get(name) else {
             anyhow::bail!("plugin `{name}` is not loaded");
         };
-        let res = plugin.handle_method(method, req, user).await;
+        let res = plugin.handle_method_owned(method, req, user).await;
         self.guard_trap(res, name)
             .await
             .map_err(anyhow::Error::from)

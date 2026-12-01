@@ -317,7 +317,7 @@ pub(super) async fn plugin_handle_request(
     };
     let request = to_wit_request(path, req, client_identity).await?;
 
-    let outcome = run_plugin(plugins.handle_request_as(&name, &request, user)).await;
+    let outcome = run_plugin(plugins.handle_request_as_owned(&name, request, user)).await;
 
     match outcome {
         Ok(reply) => Ok(plugin_response(reply)),

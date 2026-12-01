@@ -243,22 +243,52 @@ impl Plugin {
     /// route id (the app-wide entry point, for callers without a route
     /// ids).
     ///
+    /// This is the compatibility wrapper: it clones `req` once and delegates to
+    /// [`Self::handle_request_owned`]. Hot callers that already own the request
+    /// should use the owned entry point so the body is moved, not copied.
+    ///
     /// # Errors
     ///
     /// Returns an error when the guest rejects the request or traps.
     pub async fn handle_request(&self, req: &Request) -> FResult<Response> {
-        self.handle_request_for_route(PLUGIN_ROUTE_ID, req, None)
+        self.handle_request_owned(req.clone()).await
+    }
+
+    /// [`Self::handle_request`] taking ownership of the request, so it is moved
+    /// into the guest call instead of cloned.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the guest rejects the request or traps.
+    pub async fn handle_request_owned(&self, req: Request) -> FResult<Response> {
+        self.handle_request_for_route_owned(PLUGIN_ROUTE_ID, req, None)
             .await
     }
 
     /// Route an HTTP request into the app, bound to `user` as the ambient
     /// identity for the duration of the call, under the app-wide route id.
     ///
+    /// Compatibility wrapper over [`Self::handle_request_as_owned`]: it clones
+    /// the request once.
+    ///
     /// # Errors
     ///
     /// Returns an error when the guest rejects the request or traps.
     pub async fn handle_request_as(&self, req: &Request, user: Option<User>) -> FResult<Response> {
-        self.handle_request_for_route(PLUGIN_ROUTE_ID, req, user)
+        self.handle_request_as_owned(req.clone(), user).await
+    }
+
+    /// [`Self::handle_request_as`] taking ownership of the request.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the guest rejects the request or traps.
+    pub async fn handle_request_as_owned(
+        &self,
+        req: Request,
+        user: Option<User>,
+    ) -> FResult<Response> {
+        self.handle_request_for_route_owned(PLUGIN_ROUTE_ID, req, user)
             .await
     }
 
@@ -278,6 +308,9 @@ impl Plugin {
     /// certificate with no fingerprint/CN binds nothing and is denied. See
     /// `RealHostApi::certificate_service_user`.
     ///
+    /// Compatibility wrapper over [`Self::handle_request_for_route_owned`]: it
+    /// clones the request once.
+    ///
     /// # Errors
     ///
     /// Returns an error when the guest rejects the request or traps.
@@ -287,42 +320,64 @@ impl Plugin {
         req: &Request,
         user: Option<User>,
     ) -> FResult<Response> {
-        self.handle_request_with_wait(route_id, req, user, None)
+        self.handle_request_for_route_owned(route_id, req.clone(), user)
             .await
     }
 
-    /// [`Self::handle_request_for_route`] with an optional bound on how long it
-    /// waits for the instance lock.
+    /// [`Self::handle_request_for_route`] taking ownership of the request, so
+    /// its body is moved into the guest call instead of cloned.
+    ///
+    /// This is the hot path: the server projects the inbound body into a
+    /// [`Request`] once and hands that value down. The certificate-derived
+    /// service principal, the bound user and the request context are computed
+    /// here, before the request is moved into the call.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the guest rejects the request or traps.
+    pub async fn handle_request_for_route_owned(
+        &self,
+        route_id: &str,
+        req: Request,
+        user: Option<User>,
+    ) -> FResult<Response> {
+        self.handle_request_with_wait_owned(route_id, req, user, None)
+            .await
+    }
+
+    /// [`Self::handle_request_for_route_owned`] with an optional bound on how
+    /// long it waits for the instance lock.
     ///
     /// Only the Virtual `DocType` bridge passes a bound (`virtual-call`): the
     /// instance serializes its calls, and a cycle between two apps that read
     /// each other's virtual `DocType`s must answer a retryable timeout instead
     /// of parking a worker forever.
-    pub(super) async fn handle_request_with_wait(
+    pub(super) async fn handle_request_with_wait_owned(
         &self,
         route_id: &str,
-        req: &Request,
+        req: Request,
         user: Option<User>,
         wait: Option<std::time::Duration>,
     ) -> FResult<Response> {
-        let call = async |accessor: &wasmtime::component::Accessor<RealHostState>,
-                          instance: &crate::FerrisApp| {
-            // A verified client certificate with no session authenticates a
-            // *device*, not a user. Bind the service principal derived from
-            // the certificate facts; a real session user always wins over it.
-            let certificate_service = user.is_none() && req.client_identity.is_some();
-            let user = user.or_else(|| {
-                req.client_identity.as_ref().and_then(|identity| {
-                    RealHostApi::certificate_service_user(
-                        &identity.fingerprint,
-                        identity.common_name.as_deref(),
-                    )
-                })
-            });
-            // The request's own facts feed `platform.context`: the correlation
-            // id it carried, and the locale/timezone it asked for. The host
-            // configured the site; a header cannot choose it.
-            let context = RequestContext::from_headers(&req.headers);
+        // A verified client certificate with no session authenticates a
+        // *device*, not a user. Bind the service principal derived from the
+        // certificate facts; a real session user always wins over it.
+        let certificate_service = user.is_none() && req.client_identity.is_some();
+        let user = user.or_else(|| {
+            req.client_identity.as_ref().and_then(|identity| {
+                RealHostApi::certificate_service_user(
+                    &identity.fingerprint,
+                    identity.common_name.as_deref(),
+                )
+            })
+        });
+        // The request's own facts feed `platform.context`: the correlation id
+        // it carried, and the locale/timezone it asked for. The host
+        // configured the site; a header cannot choose it.
+        let context = RequestContext::from_headers(&req.headers);
+        let route_id = route_id.to_string();
+        let call = async move |accessor: &wasmtime::component::Accessor<RealHostState>,
+                               instance: &crate::FerrisApp| {
             accessor.with(|mut access| {
                 let api = access.get().api();
                 api.set_current_user(user);
@@ -330,16 +385,18 @@ impl Plugin {
                 api.set_request_context(Some(context));
             });
             // `call_in` resets the ambient scope when the call ends, so no
-            // stale identity, service mode or request id survives.
-            instance
-                .call_handle_request(accessor, route_id.to_string(), req.clone())
-                .await
+            // stale identity, service mode or request id survives. The owned
+            // `req` is moved across the boundary, never copied.
+            instance.call_handle_request(accessor, route_id, req).await
         };
         self.invoke_bounded("handle-request", wait, call).await
     }
 
     /// Route a declared API method into `handle-request` under the reserved
     /// `method:<name>` route id, authorized as `user`.
+    ///
+    /// Compatibility wrapper over [`Self::handle_method_owned`]: it clones the
+    /// request once.
     ///
     /// # Errors
     ///
@@ -350,7 +407,21 @@ impl Plugin {
         req: &Request,
         user: Option<User>,
     ) -> FResult<Response> {
-        self.handle_request_for_route(&format!("method:{method}"), req, user)
+        self.handle_method_owned(method, req.clone(), user).await
+    }
+
+    /// [`Self::handle_method`] taking ownership of the request.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the guest rejects the request or traps.
+    pub async fn handle_method_owned(
+        &self,
+        method: &str,
+        req: Request,
+        user: Option<User>,
+    ) -> FResult<Response> {
+        self.handle_request_for_route_owned(&format!("method:{method}"), req, user)
             .await
     }
 

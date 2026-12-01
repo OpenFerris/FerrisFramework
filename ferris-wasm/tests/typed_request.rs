@@ -245,6 +245,39 @@ async fn unknown_route_still_errors() {
     );
 }
 
+/// The owned entry point (`handle_request_owned`) moves the request into the
+/// guest call instead of cloning it. A 64 KiB body must still cross intact —
+/// this is the path the server's hot routes take
+/// (`plugin_http`/`plugin_app`/`plugin_routes`).
+#[tokio::test]
+async fn owned_request_moves_a_64k_body_intact() {
+    let Some(store) = loaded_store().await else {
+        return;
+    };
+    let body = vec![0xab; 64 * 1024];
+    let request = Request {
+        method: "POST".to_string(),
+        path: "/echo".to_string(),
+        query: "a=1".to_string(),
+        headers: vec![("x-probe-key".to_string(), "yes".to_string())],
+        body: body.clone(),
+        client_identity: None,
+    };
+
+    let resp = store
+        .handle_request_owned("probe", request)
+        .await
+        .expect("POST /echo answers");
+
+    let mut expected = b"POST|a=1|yes|".to_vec();
+    expected.extend(body);
+    assert_eq!(resp.status, 200);
+    assert_eq!(
+        resp.body, expected,
+        "the owned path dropped or corrupted the 64 KiB body"
+    );
+}
+
 /// SRV17 regression: loading a second app must not evict the first. Before the
 /// registry, `PluginStore` kept one `current`, so `/plugins/{first}` and
 /// `/api/method/<first method>` answered 404 as soon as another app loaded.

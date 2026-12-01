@@ -99,9 +99,9 @@ impl Plugin {
             body: envelope,
             client_identity: None,
         };
-        let response = crate::setup::block_on(self.handle_request_with_wait(
+        let response = crate::setup::block_on(self.handle_request_with_wait_owned(
             VIRTUAL_FIELD_ROUTE_ID,
-            &request,
+            request,
             user,
             Some(super::call::VIRTUAL_LOCK_BUDGET),
         ))?;

@@ -245,7 +245,7 @@ async fn dispatch(
     let plugin = name.to_string();
     let route = route_id;
     let outcome =
-        run_plugin(plugins.handle_request_for_route(&plugin, &route, &request, user)).await;
+        run_plugin(plugins.handle_request_for_route_owned(&plugin, &route, request, user)).await;
 
     match outcome {
         Ok(reply) => plugin_response(reply),

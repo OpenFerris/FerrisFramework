@@ -172,7 +172,7 @@ impl MethodHandler for PluginMethodHandler {
         let method = self.method.clone();
         let resp = run_plugin(async {
             self.plugins
-                .handle_method(&plugin, &method, &request, user)
+                .handle_method_owned(&plugin, &method, request, user)
                 .await
                 .map_err(|e| map_plugin_error(&e))
         })

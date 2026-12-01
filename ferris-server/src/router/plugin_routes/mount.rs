@@ -251,7 +251,7 @@ async fn declared_route_handler(
     let app = context.app.clone();
     let route_id = context.route_id.clone();
     let outcome =
-        run_plugin(plugins.handle_request_for_route(&app, &route_id, &request, user)).await;
+        run_plugin(plugins.handle_request_for_route_owned(&app, &route_id, request, user)).await;
 
     match outcome {
         Ok(reply) => Ok(plugin_response(reply)),
