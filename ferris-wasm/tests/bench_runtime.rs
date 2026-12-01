@@ -20,8 +20,12 @@
 //! fixture build and the pristine-baseline recipe.
 //!
 //! The fixtures are separate guest crates and are **not** built by a normal
-//! checkout: a missing artifact fails the run (with the build command), it is
-//! never a silent pass. No new dependency is added; nothing here touches `src/`.
+//! checkout: a missing release artifact fails the run (with the build command),
+//! it is never a silent pass. The harness resolves **release** guests by
+//! default; a debug guest at `opt-level = 0` pays ~3–4 ns/byte in the async
+//! lift's allocator/copy path, which is not the cost of the host. When only a
+//! debug artifact exists the run fails instead of measuring it. No new
+//! dependency is added; nothing here touches `src/`.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -33,8 +37,8 @@ use ferris_wasm::{PluginStore, Request, RuntimeConfig, SharedRuntime};
 const MODE_ENV: &str = "FERRIS_BENCH_MODE";
 /// Apps loaded by `rss` (default 4, one value per process).
 const APPS_ENV: &str = "FERRIS_BENCH_APPS";
-/// Directory that holds the built `probe_*.wasm` artifacts, when they are not
-/// in each fixture crate's own `target/`.
+/// Directory that holds the built release `probe_*.wasm` artifacts, when they
+/// are not in each fixture crate's own `target/`.
 const FIXTURES_ENV: &str = "FERRIS_BENCH_FIXTURES";
 
 /// Probe guest that answers every route this harness drives.
@@ -62,42 +66,112 @@ fn apps_to_load() -> usize {
         .unwrap_or(4)
 }
 
-/// Where the built `probe_*.wasm` artifacts live, when not in each fixture's
-/// own `target/`.
+/// Where the built release `probe_*.wasm` artifacts live, when not in each
+/// fixture's own `target/`.
 fn fixtures_dir() -> Option<PathBuf> {
     std::env::var_os(FIXTURES_ENV).map(PathBuf::from)
 }
 
-/// Path of one built component.
+/// The targets a fixture may have been built for, in preference order. Every
+/// probe used here is `wasm32-wasip2`; the p3 probe is kept as a candidate so a
+/// future case can point at a `wasm32-wasip3` release guest.
+const FIXTURE_TARGETS: [&str; 2] = ["wasm32-wasip2", "wasm32-wasip3"];
+
+/// The fixture crate's `target/` directory.
+fn fixture_target(stem: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(stem.replace('_', "-"))
+        .join("target")
+}
+
+/// Path of one built **release** component. `FERRIS_BENCH_FIXTURES` still wins
+/// and names a flat directory of `probe_*.wasm` files.
 fn artifact(stem: &str) -> PathBuf {
-    match fixtures_dir() {
-        Some(dir) => dir.join(format!("{stem}.wasm")),
-        None => Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures")
-            .join(stem.replace('_', "-"))
-            .join("target/wasm32-wasip2/debug")
-            .join(format!("{stem}.wasm")),
+    if let Some(dir) = fixtures_dir() {
+        return dir.join(format!("{stem}.wasm"));
     }
+    let target = fixture_target(stem);
+    FIXTURE_TARGETS
+        .iter()
+        .map(|triple| {
+            target
+                .join(triple)
+                .join("release")
+                .join(format!("{stem}.wasm"))
+        })
+        .find(|path| path.exists())
+        .unwrap_or_else(|| {
+            target
+                .join(FIXTURE_TARGETS[0])
+                .join("release")
+                .join(format!("{stem}.wasm"))
+        })
+}
+
+/// The debug artifact for `stem`, when one exists. It is only used to explain
+/// the failure: the harness never measures it.
+fn debug_artifact(stem: &str) -> Option<PathBuf> {
+    let target = fixture_target(stem);
+    FIXTURE_TARGETS
+        .iter()
+        .map(|triple| {
+            target
+                .join(triple)
+                .join("debug")
+                .join(format!("{stem}.wasm"))
+        })
+        .find(|path| path.exists())
 }
 
 /// Read a fixture component, or fail with the command that builds it. This
 /// test is `#[ignore]`d, so reaching here means a measurement was requested: a
-/// missing artifact is an error, never a skip.
+/// missing release artifact is an error, never a skip.
 fn fixture(stem: &str) -> Vec<u8> {
     let path = artifact(stem);
     match std::fs::read(&path) {
         Ok(bytes) => bytes,
-        Err(error) => panic!(
-            "benchmark fixture `{stem}` is missing at {}: {error}\n\
-             build it (all four, ~70 s) with:\n  \
-             for f in probe-ok probe-trap probe-fs probe-virtual; do\n    \
-             cargo build --target wasm32-wasip2 \
-             --manifest-path ferris-wasm/tests/fixtures/$f/Cargo.toml\n  done\n\
-             or point {FIXTURES_ENV} at the directory holding the built \
-             probe_*.wasm files.",
-            path.display()
-        ),
+        Err(error) => {
+            let crate_dir = stem.replace('_', "-");
+            let debug = debug_artifact(stem);
+            let debug_note = debug.map_or_else(String::new, |debug| {
+                format!(
+                    "\nA debug artifact exists at {}, but the harness refuses to measure it: \
+                     an opt-level 0 guest spends ~3–4 ns/byte in the async lift's allocator path, \
+                     so the result would describe the build profile, not the runtime.\n",
+                    debug.display()
+                )
+            });
+            panic!(
+                "benchmark fixture `{stem}` has no release artifact at {}: {error}\n\
+                 build it with:\n  \
+                 cargo build --release --target wasm32-wasip2 \
+                 --manifest-path ferris-wasm/tests/fixtures/{crate_dir}/Cargo.toml\n\
+                 {debug_note}\
+                 or point {FIXTURES_ENV} at the directory holding the release probe_*.wasm files.",
+                path.display()
+            )
+        }
     }
+}
+
+/// The default artifact path must resolve to a **release** guest. Reading
+/// `target/.../debug` is exactly the regression that made an `opt-level = 0`
+/// guest look like a runtime regression (`async-perf/RESULTS.md`).
+#[test]
+fn release_artifacts_are_the_default() {
+    if fixtures_dir().is_some() {
+        return;
+    }
+    let path = artifact(PROBE_OK);
+    assert!(
+        path.to_string_lossy().contains("release"),
+        "the default fixture path must be a release artifact: {path:?}"
+    );
+    assert!(
+        !path.to_string_lossy().contains("debug"),
+        "the harness must never default to a debug guest: {path:?}"
+    );
 }
 
 // -- reporting --------------------------------------------------------------
@@ -392,6 +466,31 @@ async fn case_call(bytes: &[u8]) {
         time_n(10, BULK_ITERS, async || {
             let response = store
                 .handle_request("probe", &body)
+                .await
+                .expect("POST /echo must answer");
+            assert!(
+                response.body.len() >= 64 * 1024,
+                "the echo must return the body"
+            );
+        })
+        .await,
+    );
+
+    // The owned entry point moves the request into the guest call. Prebuild one
+    // request per warmup + measured call so the timed section contains only the
+    // dispatch, never a body copy (that copy is what `handle_request_64k_body`
+    // above still pays for its borrowed API).
+    let mut owned = (0..10 + BULK_ITERS).map(|_| echo_request(64 * 1024));
+    publish(
+        "call",
+        "handle_request_owned_64k_body",
+        64 * 1024,
+        time_n(10, BULK_ITERS, async || {
+            let request = owned
+                .next()
+                .expect("the owned pool is sized for warmup + iters");
+            let response = store
+                .handle_request_owned("probe", request)
                 .await
                 .expect("POST /echo must answer");
             assert!(

@@ -12,22 +12,28 @@ components in `ferris-wasm/tests/fixtures/`.
 ## 1. Build the guest fixtures (once per checkout)
 
 The fixtures are separate workspace crates and are **not** prebuilt. Build them
-for `wasm32-wasip2`, ideally into a directory shared with other builds:
+**in release** for `wasm32-wasip2`, ideally into a directory shared with other
+builds:
 
 ```sh
 distrobox enter rust_env -- bash -lc '
   cd /home/stvll/.local/share/opencode/worktree/62dee7/wasm-runtime-opt &&
   export CARGO_TARGET_DIR=/tmp/opencode/wasm-opt/fixture-target &&
   for f in probe-ok probe-trap probe-fs probe-virtual; do
-    cargo build --target wasm32-wasip2 --manifest-path ferris-wasm/tests/fixtures/$f/Cargo.toml
+    cargo build --release --target wasm32-wasip2 --manifest-path ferris-wasm/tests/fixtures/$f/Cargo.toml
   done &&
-  sha256sum $CARGO_TARGET_DIR/wasm32-wasip2/debug/probe_*.wasm'
+  sha256sum $CARGO_TARGET_DIR/wasm32-wasip2/release/probe_*.wasm'
 ```
 
 Point the harness at that directory with `FERRIS_BENCH_FIXTURES`. Without the
 variable it looks for each fixture crate's own
-`tests/fixtures/<crate>/target/wasm32-wasip2/debug/<stem>.wasm`, which is the
-layout the other host tests use (`tests/trap_recovery.rs`).
+`tests/fixtures/<crate>/target/wasm32-wasip2/release/<stem>.wasm`.
+
+**A release guest is required.** At `opt-level = 0` the async lift's
+allocator/copy path costs ~3–4 ns/byte, so 64 KiB of body measures hundreds of
+microseconds of guest glue rather than host dispatch. A debug artifact is never
+measured: when only a debug guest exists the run fails with the
+`cargo build --release …` command.
 
 A missing artifact **fails the run** with the build command in the message. The
 harness never skips silently.
@@ -38,7 +44,7 @@ harness never skips silently.
 distrobox enter rust_env -- bash -lc '
   cd /home/stvll/.local/share/opencode/worktree/62dee7/wasm-runtime-opt &&
   export CARGO_TARGET_DIR=/home/stvll/.local/share/opencode/worktree/62dee7/wasm-runtime-opt/target &&
-  export FERRIS_BENCH_FIXTURES=/tmp/opencode/wasm-opt/fixture-target/wasm32-wasip2/debug &&
+  export FERRIS_BENCH_FIXTURES=/tmp/opencode/wasm-opt/fixture-target/wasm32-wasip2/release &&
   cargo test -p ferris-wasm --test bench_runtime --release -j 2 -- --ignored --nocapture'
 ```
 
@@ -58,7 +64,7 @@ Rules that keep the numbers honest:
 |---|---|
 | `load` | `engine_new`, `component_from_binary` (cranelift, no cache), `plugin_from_bytes` (store limits + grants + fresh `Linker` + `instantiate` + `_start`), derived `link_instantiate_derived` |
 | `warm` | `first_boot`, `second_boot_new_engine` (cache on, new `Engine` each boot), `second_over_first` ratio |
-| `call` | `handle_request` (empty), `handle_request_64k_body`, `handle_method`, `doctype_event` |
+| `call` | `handle_request` (empty), `handle_request_64k_body`, `handle_request_owned_64k_body` (request moved, no clone), `handle_method`, `doctype_event` |
 | `stream` | `handle_stream` at 1 KiB / 64 KiB / 512 KiB (guest echoes the chunk) |
 | `trap` | `trap_plus_recovery` (5 rounds, each verified by a `/ping` that must answer `pong`) |
 | `conc` | `handle_request` for 1 app × 1 thread, 1 app × 4 threads, 4 apps × 4 threads |
@@ -73,7 +79,7 @@ per process) and prints a reminder.
 |---|---|---|
 | `FERRIS_BENCH_MODE` | case group: `load`, `warm`, `call`, `stream`, `trap`, `conc`, `rss`, `all` | `all` |
 | `FERRIS_BENCH_APPS` | apps loaded by `rss` | `4` |
-| `FERRIS_BENCH_FIXTURES` | directory holding the built `probe_*.wasm` | per-fixture `target/` |
+| `FERRIS_BENCH_FIXTURES` | directory holding the built release `probe_*.wasm` | per-fixture `target/wasm32-wasip2/release/` |
 | `WASMTIME_CACHE_DIR` | wasmtime's compile-cache directory (used by `warm`) | wasmtime's default |
 
 For a genuine **cold** cache boot, delete the directory the run will use before
@@ -108,6 +114,7 @@ One JSON object per line (JSON Lines). Latencies are nanoseconds.
 {"case":"warm","op":"second_over_first","ratio":0.0}
 {"case":"call","op":"handle_request","bytes":0,"iters":500,"min_ns":0,"p50_ns":0,"p95_ns":0,"mean_ns":0}
 {"case":"call","op":"handle_request_64k_body","bytes":65536,"iters":100,"min_ns":0,"p50_ns":0,"p95_ns":0,"mean_ns":0}
+{"case":"call","op":"handle_request_owned_64k_body","bytes":65536,"iters":100,"min_ns":0,"p50_ns":0,"p95_ns":0,"mean_ns":0}
 {"case":"call","op":"handle_method","bytes":0,"iters":500,"min_ns":0,"p50_ns":0,"p95_ns":0,"mean_ns":0}
 {"case":"call","op":"doctype_event","bytes":0,"iters":500,"min_ns":0,"p50_ns":0,"p95_ns":0,"mean_ns":0}
 {"case":"stream","op":"handle_stream","bytes":1048576,"iters":100,"min_ns":0,"p50_ns":0,"p95_ns":0,"mean_ns":0}
@@ -156,7 +163,7 @@ git worktree add /tmp/opencode/wasm-base 41d279a
 distrobox enter rust_env -- bash -lc '
   cd /tmp/opencode/wasm-base &&
   export CARGO_TARGET_DIR=/home/stvll/.local/share/opencode/worktree/62dee7/wasm-runtime-opt/target &&
-  export FERRIS_BENCH_FIXTURES=/tmp/opencode/wasm-opt/fixture-target/wasm32-wasip2/debug &&
+  export FERRIS_BENCH_FIXTURES=/tmp/opencode/wasm-opt/fixture-target/wasm32-wasip2/release &&
   cargo test -p ferris-wasm --test bench_runtime --release -j 2 -- --ignored --nocapture'
 ```
 
@@ -166,9 +173,10 @@ harness only uses the public API, the same file runs on both trees.
 
 ## 5. Interpreting the numbers
 
-- **Guest components are debug builds** (`wasm32-wasip2`, unoptimized). They are
-  ~4.6–6.8 MiB, which exaggerates compile and load time compared with a release
-  guest but keeps relative comparisons valid. Record the `.wasm` SHA-256 (the
+- **Guest components are release builds** (`wasm32-wasip2`, `--release`). A
+  debug guest is never measured: at `opt-level = 0` the async lift's
+  allocator/copy path dominates (3–4 ns/byte), which is what once made the
+  64 KiB cases look like a runtime regression. Record the `.wasm` SHA-256 (the
   harness's fixture names, not the sources, are what a run measures).
 - **`link_instantiate_derived` is derived**: `plugin_from_bytes.p50 −
   component_from_binary.p50`. It is the budget a `Linker`/`InstancePre` reuse
