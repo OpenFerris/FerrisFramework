@@ -318,6 +318,7 @@ pub fn build_fields(meta: &DynMeta, doc: &Value, is_new: bool) -> Vec<FieldState
             },
             fieldtype,
             options: fm.options.clone(),
+            link_filters: fm.link_filters.clone(),
             reqd: fm.reqd,
             read_only,
             placeholder: fm.placeholder.clone(),

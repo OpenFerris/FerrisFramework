@@ -53,6 +53,12 @@ export interface DocPickerProps {
   mode?: PickerMode;
   /** Field shown as the row label instead of the heuristic. */
   displayField?: string | null;
+  /**
+   * The `Link` field's `link_filters` (JSON list-filter rows). The server
+   * validates and applies it with `search`; `null`/absent offers every
+   * document the caller may read.
+   */
+  filters?: string | null;
   placeholder?: string;
   readOnly?: boolean;
   /** Maximum rows in the listbox. */
@@ -111,6 +117,8 @@ export function DocPicker(props: DocPickerProps) {
   const [labels, setLabels] = createSignal<Record<string, string>>({});
   const [open, setOpen] = createSignal(false);
   const [loading, setLoading] = createSignal(false);
+  /** The server's message for the last failed search, if any. */
+  const [searchError, setSearchError] = createSignal<string | null>(null);
   const [focused, setFocused] = createSignal(false);
 
   let container: HTMLDivElement | undefined;
@@ -179,8 +187,8 @@ export function DocPicker(props: DocPickerProps) {
 
   /* Debounced search. An empty query lists the first page on purpose. */
   createEffect(
-    () => [props.target, query(), open()] as const,
-    ([target, text, isOpen]) => {
+    () => [props.target, props.filters, query(), open()] as const,
+    ([target, filters, text, isOpen]) => {
       if (!isOpen || target.trim() === "") {
         return;
       }
@@ -189,13 +197,21 @@ export function DocPicker(props: DocPickerProps) {
         window.clearTimeout(timer);
       }
       setLoading(true);
+      setSearchError(null);
       timer = window.setTimeout(async () => {
-        const hits = await searchDocuments(target, text, limit(), props.displayField);
+        const result = await searchDocuments(
+          target,
+          text,
+          limit(),
+          props.displayField,
+          filters,
+        );
         if (disposed || generation !== sequence) {
           return;
         }
-        remember(hits);
-        setRows(hits);
+        remember(result.hits);
+        setRows(result.hits);
+        setSearchError(result.error);
         setLoading(false);
       }, 200);
     },
@@ -425,9 +441,15 @@ export function DocPicker(props: DocPickerProps) {
         <ComboboxContent>
           <Show when={!loading()}>
             <ComboboxEmpty>
-              {props.allowFreeText
-                ? t("components.doc_picker.empty_free_text")
-                : t("components.doc_picker.empty")}
+              <Show when={searchError() !== null} fallback={
+                props.allowFreeText
+                  ? t("components.doc_picker.empty_free_text")
+                  : t("components.doc_picker.empty")
+              }>
+                <span class="text-destructive" role="alert">
+                  {t("components.doc_picker.error", [["message", searchError() ?? ""]])}
+                </span>
+              </Show>
             </ComboboxEmpty>
           </Show>
           <ComboboxList>

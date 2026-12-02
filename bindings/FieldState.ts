@@ -6,7 +6,13 @@ import type { MessageKey } from "./MessageKey";
 /**
  * One form field, with no rendering state.
  */
-export type FieldState = { fieldname: string, label: string, fieldtype: string, options: string | null, reqd: boolean, read_only: boolean, placeholder: string | null, description: string | null,
+export type FieldState = { fieldname: string, label: string, fieldtype: string, options: string | null,
+/**
+ * Narrowing the server applies when this `Link` searches: the
+ * `[field, operator, value, or?]` rows the picker forwards as
+ * `link_filters`. `None` offers every document the caller may read.
+ */
+link_filters: string | null, reqd: boolean, read_only: boolean, placeholder: string | null, description: string | null,
 /**
  * Catalogue keys for the two fields above, when the text comes from the
  * Desk's own catalogue (the synthetic `ID` field). The adapter translates

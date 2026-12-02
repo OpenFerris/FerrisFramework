@@ -104,6 +104,7 @@ export function paramFieldState(param: WidgetParam, value: string): FieldState {
     label: (param.label ?? "").trim() || param.name,
     fieldtype,
     options: optionsFor(param, fieldtype),
+    link_filters: null,
     reqd: param.required,
     read_only: param.read_only,
     placeholder: param.placeholder ?? null,

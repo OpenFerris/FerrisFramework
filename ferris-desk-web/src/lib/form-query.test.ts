@@ -14,6 +14,7 @@ function field(
     label: fieldname,
     fieldtype,
     options: null,
+    link_filters: null,
     reqd: false,
     read_only: false,
     placeholder: null,

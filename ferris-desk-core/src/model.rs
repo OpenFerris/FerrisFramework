@@ -100,6 +100,11 @@ pub struct FieldState {
     pub fieldtype: String,
     #[serde(default)]
     pub options: Option<String>,
+    /// Narrowing the server applies when this `Link` searches: the
+    /// `[field, operator, value, or?]` rows the picker forwards as
+    /// `link_filters`. `None` offers every document the caller may read.
+    #[serde(default)]
+    pub link_filters: Option<String>,
     #[serde(default)]
     pub reqd: bool,
     #[serde(default)]
