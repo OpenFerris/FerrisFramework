@@ -1618,14 +1618,14 @@ mod tests {
             .await
             .expect("disable the report");
 
-        let listed = available_reports(&state, &system()).await.unwrap();
+        let listed = available_reports(&state.pool, &system()).await.unwrap();
         assert!(
             !listed
                 .iter()
                 .any(|report| report.get("name").and_then(Value::as_str) == Some(name.as_str())),
             "a disabled report must not be listed: {listed:?}"
         );
-        let error = run_report(&state, &system(), &name, &Value::from_json(json!({})))
+        let error = run_report(&state.pool, &system(), &name, &Value::from_json(json!({})))
             .await
             .expect_err("a disabled report must not run");
         assert_eq!(
@@ -1637,7 +1637,7 @@ mod tests {
             .update(&ctx, &name, Value::from_json(json!({ "disabled": false })))
             .await
             .expect("re-enable the report");
-        let listed = available_reports(&state, &system()).await.unwrap();
+        let listed = available_reports(&state.pool, &system()).await.unwrap();
         let report = listed
             .iter()
             .find(|report| report.get("name").and_then(Value::as_str) == Some(name.as_str()))
