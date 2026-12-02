@@ -8,6 +8,10 @@
 //! The builder is not a DocType here. A visual editor is an app that reads and
 //! writes these same fields through the API; keeping a `Print Format Builder`
 //! table without a consumer only advertised a feature that did not exist.
+//!
+//! There is no raw `html` field: the engine renders a Jinja template to HTML and
+//! a Typst template to PDF/HTML, so an `html` column would be a second source
+//! nothing reads. `template` + `engine` are the whole layout.
 
 #![allow(clippy::doc_markdown)]
 
@@ -121,6 +125,15 @@ pub fn print_format_meta() -> DoctypeMeta {
                 .default_value("1")
                 .in_list_view(),
         )
+        .field(
+            FieldMeta::check("disabled")
+                .label("Disabled")
+                .default_value("0")
+                .description(
+                    "Wins over `enabled`: the format picker and the print endpoints \
+                     skip the row without deleting its template.",
+                ),
+        )
         .permission(system_manager())
 }
 
@@ -165,6 +178,18 @@ pub fn register_doctypes() {
 mod tests {
     use super::*;
     use ferris_schema::get_doctype;
+
+    /// `Print Format` and `Print Settings` are framework names.
+    #[test]
+    fn print_doctypes_are_statically_reserved() {
+        for meta in doctype_metas() {
+            assert!(
+                ferris_schema::is_reserved_doctype_name(&meta.name),
+                "{} is missing from RESERVED_DOCTYPE_NAMES",
+                meta.name
+            );
+        }
+    }
 
     #[test]
     fn every_doctype_registers_with_fields() {

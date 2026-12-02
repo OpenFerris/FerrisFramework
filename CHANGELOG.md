@@ -207,6 +207,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Cambiado
 
+- **DocTypes de framework coherentes (P1.15)**: el DocType de release pasa a
+  `App Version`; `tab_version` sigue siendo el historial del documento. Se
+  retiran `Role Profile`, `Module Profile`, `User.role_profile` y
+  `Notification Log` (nadie los leía). `Has Role` queda como child table de
+  `Workspace.roles` y `visible_to` la aplica. `User` declara
+  `first_name`/`last_name`/`phone`/`company`; `Report` declara
+  `module`/`is_standard`/`disabled` y su runner rechaza las deshabilitadas;
+  `Print Format` declara `disabled`. La lista de reservados cubre todos los
+  DocTypes de framework y el builder de DocTypes usa la misma comprobación.
 - **WIT 0.4.0 — exports de app asíncronos (desarrollo)**: el contrato de
   desarrollo permanece en `ferris:framework@0.4.0` y las nueve funciones del
   mundo `ferris-app` (`describe`, `handle-request`, `doctype-event`,

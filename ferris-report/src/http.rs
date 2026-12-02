@@ -455,7 +455,7 @@ pub async fn available_reports(db: &Db, user: &ferris_core::User) -> Result<Vec<
     let (docs, _) = DocumentEngine::new(db.clone()).list(&ctx, &query).await?;
     Ok(docs
         .iter()
-        .filter(|doc| report_roles_allow(doc, user))
+        .filter(|doc| !doc_bool(doc, "disabled") && report_roles_allow(doc, user))
         .map(definition_summary)
         .collect())
 }
@@ -482,6 +482,8 @@ fn definition_summary(doc: &Value) -> Value {
         "name": doc_str(doc, "name"),
         "report_name": doc_str(doc, "report_name"),
         "ref_doctype": doc_str(doc, "ref_doctype"),
+        "module": doc_str(doc, "module"),
+        "is_standard": doc_bool(doc, "is_standard"),
         "report_type": doc_str(doc, "report_type"),
         "filters": declared_filter_json(doc),
     }))
@@ -561,6 +563,11 @@ async fn load_report(db: &Db, user: &ferris_core::User, name: &str) -> Result<Va
             action: "read".to_string(),
             resource: format!("{REPORT} {name}"),
         }));
+    }
+    if doc_bool(&doc, "disabled") {
+        return Err(Error::Validation(ValidationError::Invalid(format!(
+            "report `{name}` is disabled"
+        ))));
     }
     Ok(doc)
 }
@@ -931,6 +938,19 @@ fn doc_str(doc: &Value, key: &str) -> String {
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string()
+}
+
+/// A `Check` column as the engine hands it back: a bool, `1`/`0` or `"1"`/`"0"`.
+fn doc_bool(doc: &Value, key: &str) -> bool {
+    match doc.get(key) {
+        Some(Value::Bool(value)) => *value,
+        Some(Value::Number(value)) => value.as_i64().is_some_and(|value| value != 0),
+        Some(Value::String(value)) => matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "yes"
+        ),
+        _ => false,
+    }
 }
 
 /// Keep a report name usable as a file name.
@@ -1569,6 +1589,66 @@ mod tests {
         assert_eq!(
             reports[0].get("ref_doctype").and_then(Value::as_str),
             Some(FIXTURE)
+        );
+    }
+
+    /// `Report.disabled` removes the row from the list and refuses the runner,
+    /// while `module` and `is_standard` are published with the definition.
+    #[tokio::test]
+    async fn a_disabled_report_is_hidden_and_refused() {
+        let (state, name) = fixture_state().await;
+        let meta = ferris_api::store::effective_meta(&state.pool, REPORT)
+            .await
+            .unwrap()
+            .expect("Report is registered");
+        let mut ctx = EngineContext::new(REPORT.to_string(), "");
+        ctx.meta = Some(&meta);
+        ctx.user = Some(system());
+        let engine = DocumentEngine::new(state.pool.clone());
+        engine
+            .update(
+                &ctx,
+                &name,
+                Value::from_json(json!({
+                    "disabled": true,
+                    "module": "Accounts",
+                    "is_standard": true,
+                })),
+            )
+            .await
+            .expect("disable the report");
+
+        let listed = available_reports(&state, &system()).await.unwrap();
+        assert!(
+            !listed
+                .iter()
+                .any(|report| report.get("name").and_then(Value::as_str) == Some(name.as_str())),
+            "a disabled report must not be listed: {listed:?}"
+        );
+        let error = run_report(&state, &system(), &name, &Value::from_json(json!({})))
+            .await
+            .expect_err("a disabled report must not run");
+        assert_eq!(
+            ferris_api::router::error_response(error).status(),
+            StatusCode::BAD_REQUEST
+        );
+
+        engine
+            .update(&ctx, &name, Value::from_json(json!({ "disabled": false })))
+            .await
+            .expect("re-enable the report");
+        let listed = available_reports(&state, &system()).await.unwrap();
+        let report = listed
+            .iter()
+            .find(|report| report.get("name").and_then(Value::as_str) == Some(name.as_str()))
+            .expect("the report is listed again");
+        assert_eq!(
+            report.get("module").and_then(Value::as_str),
+            Some("Accounts")
+        );
+        assert_eq!(
+            report.get("is_standard").and_then(Value::as_bool),
+            Some(true)
         );
     }
 

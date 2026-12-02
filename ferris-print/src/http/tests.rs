@@ -155,6 +155,37 @@ async fn an_invalid_page_option_is_a_bad_request() {
     );
 }
 
+/// `disabled` is declared and wins over `enabled`: the row stays visible for
+/// repair but cannot be loaded, and the builtin fallback is used instead.
+#[tokio::test]
+async fn a_disabled_print_format_is_not_loaded() {
+    let (state, _) = fixture_state().await;
+    let host = test_host(&state);
+    let format_name = create_format(
+        &state,
+        json!({
+            "format_name": "Retired layout",
+            "doc_type": FIXTURE,
+            "template": "#text[Retired]",
+            "enabled": true,
+            "disabled": true,
+        }),
+    )
+    .await;
+
+    let listed = available_formats(&host, FIXTURE).await.unwrap();
+    let entry = listed
+        .iter()
+        .find(|entry| entry.get("name").and_then(Value::as_str) == Some(format_name.as_str()))
+        .expect("a disabled format stays listed so it can be repaired");
+    assert_eq!(entry.get("enabled").and_then(Value::as_bool), Some(false));
+
+    let error = load_format(&host, FIXTURE, Some(&format_name), PrintSettings::default())
+        .await
+        .expect_err("a disabled format cannot be loaded");
+    assert!(error.to_string().contains("disabled"), "{error}");
+}
+
 #[tokio::test]
 async fn a_configured_print_format_is_listed_and_loaded() {
     let (state, _) = fixture_state().await;
@@ -164,7 +195,6 @@ async fn a_configured_print_format_is_listed_and_loaded() {
         json!({
             "format_name": "Legal layout",
             "doc_type": FIXTURE,
-            "print_format_type": "Server",
             "template": "CUSTOM #title",
             "paper_size": "Legal",
             "orientation": "Landscape",

@@ -324,6 +324,18 @@ mod tests {
         );
     }
 
+    /// The CMS DocTypes are framework names: an app cannot declare one.
+    #[test]
+    fn website_doctypes_are_statically_reserved() {
+        for meta in doctype_metas() {
+            assert!(
+                ferris_schema::is_reserved_doctype_name(&meta.name),
+                "{} is missing from RESERVED_DOCTYPE_NAMES",
+                meta.name
+            );
+        }
+    }
+
     #[test]
     fn only_website_settings_is_a_single() {
         let singles: Vec<_> = doctype_metas()

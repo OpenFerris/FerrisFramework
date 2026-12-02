@@ -26,7 +26,7 @@ use super::{upsert, write_row};
 
 /// Spawn the state-driven snapshot task.
 ///
-/// The first tick fires immediately, which is what writes the `Version` row and
+/// The first tick fires immediately, which is what writes the `App Version` row and
 /// the boot health/storage snapshot. The task owns its mirror bookkeeping: a
 /// logical key (job id, worker, schedule id…) maps to the document name the
 /// engine minted, so later ticks update instead of inserting duplicates.
@@ -68,7 +68,10 @@ async fn snapshot_once(
 /// Insert the running version once per version string.
 async fn write_version_once(pool: &Db, mirrors: &mut Mirrors) -> ferris_core::Result<()> {
     let version = env!("CARGO_PKG_VERSION");
-    if mirrors.names.contains_key(&format!("Version:{version}")) {
+    if mirrors
+        .names
+        .contains_key(&format!("App Version:{version}"))
+    {
         return Ok(());
     }
     let mut query = ListQuery {
@@ -78,19 +81,19 @@ async fn write_version_once(pool: &Db, mirrors: &mut Mirrors) -> ferris_core::Re
     query
         .filters
         .insert("version".to_string(), Value::from(version));
-    let ctx = system_ctx("Version");
+    let ctx = system_ctx("App Version");
     let engine = DocumentEngine::new(pool.clone());
     let (rows, _) = engine.list(&ctx, &query).await?;
     if !rows.is_empty() {
         mirrors
             .names
-            .insert(format!("Version:{version}"), String::new());
+            .insert(format!("App Version:{version}"), String::new());
         return Ok(());
     }
     let commit = option_env!("FERRIS_BUILD_COMMIT").unwrap_or("unknown");
     let name = write_doc(
         pool,
-        "Version",
+        "App Version",
         serde_json::json!({
             "version": version,
             "released_on": Utc::now().date_naive().to_string(),
@@ -99,7 +102,7 @@ async fn write_version_once(pool: &Db, mirrors: &mut Mirrors) -> ferris_core::Re
         }),
     )
     .await?;
-    mirrors.names.insert(format!("Version:{version}"), name);
+    mirrors.names.insert(format!("App Version:{version}"), name);
     Ok(())
 }
 

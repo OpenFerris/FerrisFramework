@@ -27,7 +27,7 @@ externas y **no** se han verificado aquí.
 | P1.12 | Presupuestos | **Hecho (por export)** | Presupuesto propio para HTTP (10 s), job (60 s, acotado por `Job.timeout`), `describe` (30 s) y lifecycle (60 s), con techos de operador en `[wasm]` que fallan el boot si se exceden. El timeout de epoch es el error tipado `timeout` (504), no un trap. Queda la cuota por app/rol y las métricas. |
 | P1.13 | Import/export por cursor | **Parcial** | `MAX_IMPORT_ROWS = 1.000`, `MAX_EXPORT_ROWS = 10.000`, `OFFSET` confirmado. Sin keyset ni checkpoint persistido; el export pagina por offset. |
 | P1.14 | Observabilidad por app | **Parcial** | Logs con método/path/status/duración/user/ip, **sin app**. `request-id` llega al guest HTTP pero no a los logs; `job-id` no llega al guest. Dependencias de métricas/OTel declaradas y sin usar. |
-| P1.15 | DocTypes de framework | **Parcial** | Existen, con esquema distinto. `Version` es la versión de la app, **no** el historial (eso es `tab_version`). `Role Profile`/`Module Profile` no se expanden. `Has Role` no autoriza. Faltan nombres en la lista de reservados (`Communication`, `Email Queue`, `Notification`, `ToDo`, `Tag`). |
+| P1.15 | DocTypes de framework | **Hecho** | El DocType de release es `App Version`; `tab_version` queda como historial. `Role Profile`/`Module Profile` y `User.role_profile` se retiraron (duplicaban `User.roles`/`allow_modules`). `Has Role` es la child table de `Workspace.roles` y `visible_to` la consulta: no concede roles. `Notification Log` se retiró (nadie lo escribía). La lista de reservados cubre todos los DocTypes de framework, incluidas las verticales. `User` gana `first_name`/`last_name`/`phone`/`company`; `Report` gana `module`/`is_standard`/`disabled` y el runner respeta `disabled`; `Print Format` declara `disabled`. |
 
 ---
 
@@ -66,9 +66,10 @@ externas y **no** se han verificado aquí.
 12. **`threads` no se puede activar por configuración**: sólo por
     `RuntimeConfig` programático; el CLI usa `Default`
     (`plugin_boot.rs:245-249`).
-13. **`Version` no es el `Version` de Frappe.** El historial real es
-    `tab_version` (`ferris-document/src/versioning.rs:10-42`); el DocType
-    `Version` es la release de la app (`ferris-server/src/doctypes.rs:95-114`).
+13. **`App Version` no es el `Version` de Frappe.** El historial real es
+    `tab_version` (`ferris-document/src/versioning.rs:10-42`); el DocType de
+    release se llama `App Version` (`ferris-server/src/doctypes.rs`). El nombre
+    `Version` queda reservado para que un DocType no lo reclame.
 
 ---
 
@@ -299,9 +300,10 @@ después de Fase 6.
   blanca; el servidor sigue siendo la autoridad.
 - **P1.14** Observabilidad por app: duración/espera de lock/memoria/traps/cola,
   `request_id` en logs, `job-id` en el contexto, endpoint de métricas.
-- **P1.15** Compatibilidad de DocTypes: desambiguar `Version`, decidir
-  `Role Profile`/`Module Profile` (expandir o retirar), completar la lista de
-  reservados y la tabla de campos de `User`/`Report`/`Print Format`.
+- **P1.15 (hecho)** Compatibilidad de DocTypes: `App Version` frente a
+  `tab_version`; `Role Profile`/`Module Profile` retirados; `Has Role`
+  autoritativo para `Workspace.roles`; reservados completos; campos de
+  `User`/`Report`/`Print Format` y `disabled` aplicado en los runners.
 
 ---
 

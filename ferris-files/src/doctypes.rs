@@ -10,7 +10,10 @@
 //!
 //! Field sets are Frappe-shaped but trimmed to what the declaration needs: the
 //! bytes and the storage key are the store's business, the row here is the
-//! addressable handle (name, URL, size, owner, attachment target).
+//! addressable handle (name, URL, size, owner, attachment target). There is no
+//! folder tree: the shared store addresses objects by path prefix
+//! (`file_refs.path`), so declaring `is_folder`/`folder` would advertise a
+//! hierarchy no writer or reader implements.
 #![allow(clippy::doc_markdown)]
 
 use ferris_schema::{DoctypeMeta, FieldMeta, RolePermission};
@@ -41,11 +44,6 @@ pub fn file_meta() -> DoctypeMeta {
                 .label("Is Private")
                 .default_value("1")
                 .in_list_view(),
-        )
-        .field(
-            FieldMeta::check("is_folder")
-                .label("Is Folder")
-                .default_value("0"),
         )
         .field(FieldMeta::int("file_size").label("File Size"))
         .field(FieldMeta::data("file_type").label("File Type"))
@@ -103,6 +101,19 @@ mod tests {
             let got = get_doctype(&meta.name).expect("registered");
             assert_eq!(got.module, MODULE, "{}", meta.name);
             assert!(!got.fields.is_empty(), "{} needs fields", meta.name);
+        }
+    }
+
+    /// The static reserved set is the defense before this crate registers; an
+    /// app must not be able to claim `File` in that window.
+    #[test]
+    fn file_is_statically_reserved() {
+        for meta in doctype_metas() {
+            assert!(
+                ferris_schema::is_reserved_doctype_name(&meta.name),
+                "{} is missing from RESERVED_DOCTYPE_NAMES",
+                meta.name
+            );
         }
     }
 
