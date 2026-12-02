@@ -110,9 +110,12 @@ impl PluginStore {
     ///
     /// Wiring fails (`describe()` traps or a registry refuses a declaration).
     pub async fn publish_component(self: &Arc<Self>, plugin: &Arc<Plugin>) -> Result<()> {
-        self.start_drainer();
         self.wire_events_of(plugin).await?;
         self.swap(plugin.clone());
+        // Start the drainer once an app is published: a row for an app that is
+        // not loaded yet waits in the outbox instead of being tombstoned during
+        // boot.
+        self.start_drainer();
         Ok(())
     }
 
@@ -133,9 +136,9 @@ impl PluginStore {
     ) -> Result<Arc<Plugin>> {
         self.remember(bytes, name);
         let plugin = self.compile(bytes, name).await?;
-        self.start_drainer();
         self.wire_events_of(&plugin).await?;
         self.swap(plugin.clone());
+        self.start_drainer();
         Ok(plugin)
     }
 
@@ -153,9 +156,9 @@ impl PluginStore {
         let bytes: Arc<[u8]> = Arc::from(bytes);
         self.remember_arc(bytes.clone(), name);
         let plugin = self.compile(&bytes, name).await?;
-        self.start_drainer();
         self.wire_events_of(&plugin).await?;
         self.swap(plugin.clone());
+        self.start_drainer();
         Ok(plugin)
     }
 }

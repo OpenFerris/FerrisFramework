@@ -1,7 +1,7 @@
 //! The store itself: the app registry, its atomic swap and the shared runtime.
 
-use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::atomic::AtomicU64;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 
 use anyhow::Result;
@@ -35,11 +35,20 @@ pub struct PluginStore {
     /// re-registers on the next reload). The app is part of the key: two apps
     /// declaring the same name must not silently skip one another.
     pub(super) synced: Mutex<HashMap<(String, String), String>>,
-    /// `doctype_event`s that hit the instance while busy, awaiting the
-    /// background drainer.
-    pub(super) pending: parking_lot::Mutex<VecDeque<super::events::QueuedEvent>>,
-    /// Wakes the drainer the moment an event is queued (set once).
+    /// `doctype_event`s that hit the instance while busy are written to the
+    /// durable outbox (`app_event_outbox`) instead of an in-memory queue; this
+    /// flag says the table and its indexes were already ensured.
+    pub(super) outbox_ready: AtomicBool,
+    /// Wakes the drainer the moment an event is enqueued (set once).
     pub(super) wake: OnceLock<mpsc::Sender<()>>,
+    /// Process-local delivery counters, exposed by
+    /// [`super::outbox::EventOutboxSnapshot`]. They are diagnostics only: the
+    /// durable truth is the `app_event_outbox` table.
+    pub(super) events_enqueued: AtomicU64,
+    pub(super) events_delivered: AtomicU64,
+    pub(super) events_retried: AtomicU64,
+    pub(super) events_dead: AtomicU64,
+    pub(super) events_enqueue_failed: AtomicU64,
     /// Component bytes per app, so a trapped instance can be replaced by a
     /// fresh one ([`Self::recover_after_trap`]). Shared as an `Arc<[u8]>`: the
     /// CLI hands over the buffer it just read (`*_owned` loaders) and recovery
@@ -88,8 +97,13 @@ impl PluginStore {
             plugins: RwLock::new(HashMap::new()),
             current: RwLock::new(None),
             synced: Mutex::new(HashMap::new()),
-            pending: parking_lot::Mutex::new(VecDeque::new()),
+            outbox_ready: AtomicBool::new(false),
             wake: OnceLock::new(),
+            events_enqueued: AtomicU64::new(0),
+            events_delivered: AtomicU64::new(0),
+            events_retried: AtomicU64::new(0),
+            events_dead: AtomicU64::new(0),
+            events_enqueue_failed: AtomicU64::new(0),
             sources: Mutex::new(HashMap::new()),
             prepared: Mutex::new(HashMap::new()),
             compilations: AtomicU64::new(0),

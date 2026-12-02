@@ -115,6 +115,28 @@ pub struct RuntimeConfig {
     pub max_describe_budget_ms: u64,
     /// Operator ceiling for [`Self::lifecycle_budget_ms`].
     pub max_lifecycle_budget_ms: u64,
+    /// Rows claimed per app on one pass of the durable `doctype_event` outbox.
+    ///
+    /// The drainer visits every app that has a due row, so a quiet app is never
+    /// starved by a noisy one: its own batch is delivered before the noisy
+    /// app's backlog continues. This is the per-app delivery quota; the outbox
+    /// itself keeps accepting rows (a confirmed write must not lose its event).
+    pub event_outbox_batch_per_app: usize,
+    /// Maximum rows of one app claimed (`delivering`) at the same time.
+    ///
+    /// A second, per-app ceiling on in-flight deliveries. It bounds how much of
+    /// the outbox one app can occupy while its guest is slow; it never rejects
+    /// an enqueue. `0` means "use [`Self::event_outbox_batch_per_app`]".
+    pub event_outbox_inflight_per_app: usize,
+    /// Delivery attempts before a row is moved to `dead`.
+    pub event_outbox_max_attempts: u32,
+    /// Base delay of the exponential retry, in milliseconds.
+    pub event_outbox_retry_base_ms: u64,
+    /// Ceiling of the exponential retry, in milliseconds.
+    pub event_outbox_retry_max_ms: u64,
+    /// A soft per-app backlog that produces one throttled warning (the rows
+    /// stay pending and are delivered). Metrics carry the exact counts.
+    pub event_outbox_pending_warn_per_app: usize,
 }
 
 impl Default for RuntimeConfig {
@@ -139,6 +161,12 @@ impl Default for RuntimeConfig {
             max_job_call_budget_ms: 900_000,
             max_describe_budget_ms: 300_000,
             max_lifecycle_budget_ms: 900_000,
+            event_outbox_batch_per_app: 16,
+            event_outbox_inflight_per_app: 64,
+            event_outbox_max_attempts: 6,
+            event_outbox_retry_base_ms: 250,
+            event_outbox_retry_max_ms: 300_000,
+            event_outbox_pending_warn_per_app: 10_000,
         }
     }
 }
@@ -178,6 +206,16 @@ impl RuntimeConfig {
                     ),
                 });
             }
+        }
+        if self.event_outbox_batch_per_app == 0 {
+            return Err(WasmError::InvalidConfig {
+                message: "event_outbox_batch_per_app must be greater than zero".to_string(),
+            });
+        }
+        if self.event_outbox_retry_base_ms == 0 {
+            return Err(WasmError::InvalidConfig {
+                message: "event_outbox_retry_base_ms must be greater than zero".to_string(),
+            });
         }
         Ok(())
     }
