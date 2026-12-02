@@ -49,6 +49,24 @@ Must print `1.100.0` for both `rustc` and `cargo`, a Bun 1.4.5 version and both
 WASM targets. If the image is stale, rebuild it (`docker compose build --no-cache`);
 do not install a second toolchain on the host.
 
+### Build cache: one target dir, incremental always on
+
+- `CARGO_TARGET_DIR=/home/stvll/environments/rust/.cache/cargo-target` is the
+  **only** target dir. It lives in the container `~/.zshrc` and is mirrored in
+  `~/.cargo/config.toml` and `~/.profile` so `bash -lc` (and therefore every
+  subagent) sees it too. Never pass a per-checkout or per-worktree target dir:
+  it duplicates the dependency cache and fills the disk.
+- `CARGO_INCREMENTAL=1` locally (and `incremental = true` in the cargo config).
+  CI keeps it off; do not copy the CI value into the container.
+- If free space drops below 20 GiB, run `sh scripts/free-build-space.sh`. It
+  removes incremental dirs and stale per-checkout/fixture targets. Add `--all`
+  only as a last resort; it drops the shared target dir and the next build
+  starts cold. Never run `cargo clean`.
+- A finished worktree is removed with `git worktree remove` and
+  `git worktree prune`. Parallel phases share the one cargo lock, so they take
+  turns to build even when their tests run concurrently; that is the price of
+  not duplicating artifacts.
+
 ### Forbidden
 
 - **Never** run `cargo`, `rustc`, `rustup`, `cargo-leptos`, `trunk`,
