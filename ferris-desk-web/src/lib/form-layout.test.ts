@@ -50,6 +50,7 @@ function field(
     collapsible: false,
     no_copy: false,
     set_only_once: false,
+    defaulted: false,
     value: { text, checked: false },
     error: null,
     ...extra,

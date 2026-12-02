@@ -45,6 +45,12 @@ pub fn build_payload(fields: &[FieldState]) -> Value {
         if is_valueless(&f.fieldtype) {
             continue;
         }
+        // A static default the user never touched is not part of the payload:
+        // the server resolves the same default (and a dynamic one it alone can
+        // resolve). Sending it would freeze the value the Desk happened to show.
+        if f.defaulted {
+            continue;
+        }
         // The synthetic id field: an untouched naming-series template (`#`) or
         // an empty engine-owned id must not reach the payload, or the engine
         // would use the literal template as the primary key instead of minting

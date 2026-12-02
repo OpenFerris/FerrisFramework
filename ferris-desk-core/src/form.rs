@@ -500,12 +500,14 @@ pub fn reduce(state: &mut FormState, command: FormCommand) -> Vec<Effect> {
         FormCommand::SetField { field, value } => {
             if let Some(target) = state.fields.iter_mut().find(|f| f.fieldname == field) {
                 target.value = value;
+                target.defaulted = false;
             }
             Vec::new()
         }
         FormCommand::SetCheck { field, checked } => {
             if let Some(target) = state.fields.iter_mut().find(|f| f.fieldname == field) {
                 target.value.checked = checked;
+                target.defaulted = false;
             }
             Vec::new()
         }

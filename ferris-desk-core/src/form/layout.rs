@@ -247,13 +247,27 @@ pub fn build_fields(meta: &DynMeta, doc: &Value, is_new: bool) -> Vec<FieldState
         let fieldtype = legacy_alias(&fm.fieldtype)
             .unwrap_or(fm.fieldtype.as_str())
             .to_owned();
+        // A declared default is painted only on a **new** document, and only
+        // when it is a static value. On an existing document the absence of a
+        // value is the truth: painting the default showed a value the record
+        // does not have, and sent it back on the next save. A dynamic token
+        // (`Today`, `Now`, `__user`, `:Token`) is never painted either: only the
+        // server knows the clock and the context, so the Desk leaves the field
+        // empty and the engine resolves it. `defaulted` lets the payload drop a
+        // static default the user never touched.
+        let static_default = fm
+            .default
+            .as_deref()
+            .filter(|default| !default.is_empty() && !is_dynamic_default(default));
+        let paint_default = is_new && static_default.is_some();
+        let defaulted = paint_default && raw.is_null();
         let (text, checked) = match (fieldtype.as_str(), raw) {
             // A new document has no value for the flag, so the declared
             // default applies. Without this, a Check declared `default = "1"`
             // opened unchecked and sent `false` on the first save.
             ("Check", Value::Null) => (
                 String::new(),
-                matches!(fm.default.as_deref(), Some("1" | "true")),
+                paint_default && matches!(static_default, Some("1" | "true")),
             ),
             ("Check", _) => (
                 String::new(),
@@ -299,10 +313,15 @@ pub fn build_fields(meta: &DynMeta, doc: &Value, is_new: bool) -> Vec<FieldState
             // user never touched.
             ("Table", Value::Null) => ("[]".to_owned(), false),
             ("Table", other) => (other.to_string(), false),
-            _ => (
-                fm.default.clone().unwrap_or_default(),
-                fm.default.as_deref() == Some("1"),
+            (_, Value::Null) => (
+                if paint_default {
+                    static_default.unwrap_or_default().to_owned()
+                } else {
+                    String::new()
+                },
+                false,
             ),
+            _ => (String::new(), false),
         };
         let read_only = fm.read_only
             || fm.r#virtual
@@ -342,9 +361,19 @@ pub fn build_fields(meta: &DynMeta, doc: &Value, is_new: bool) -> Vec<FieldState
             set_only_once: fm.set_only_once,
             value: FieldValue { text, checked },
             error: None,
+            defaulted,
         });
     }
     fields_out
+}
+
+/// Whether a declared default is resolved by the server at write time.
+///
+/// Mirrors `ferris-document`'s token set; the list is deliberately small and
+/// exact, because a static default that merely starts with a colon or is titled
+/// `Today` must keep working as a literal.
+fn is_dynamic_default(default: &str) -> bool {
+    matches!(default, "Today" | "Now" | "__user") || (default.starts_with(':') && default.len() > 1)
 }
 
 /// The synthetic `ID` field a `new` form leads with.

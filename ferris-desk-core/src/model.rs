@@ -170,6 +170,16 @@ pub struct FieldState {
     /// The message key currently attached to this field, if any.
     #[serde(default)]
     pub error: Option<FieldError>,
+    /// The value shown is the field's declared `default`, not something the
+    /// user typed.
+    ///
+    /// A new form paints static defaults so the user sees what the document
+    /// will start with, but the payload omits them until the user touches the
+    /// field: the server resolves the default (including `Today`/`Now`/`__user`
+    /// and `:Token`) at write time, and the Desk must not send a stale literal.
+    /// Any `SetField`/`SetCheck` clears the flag.
+    #[serde(default)]
+    pub defaulted: bool,
 }
 
 impl FieldState {

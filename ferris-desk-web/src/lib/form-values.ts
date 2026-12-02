@@ -220,6 +220,12 @@ export function exportPayload(fields: readonly FieldState[]): Record<string, Jso
         continue;
       }
     }
+    // A default the user never touched is resolved by the server; exporting (or
+    // handing to a Client Script) the value the Desk happened to paint would
+    // freeze a dynamic default it cannot know (`Today`, `Now`, `:Company`).
+    if (field.defaulted) {
+      continue;
+    }
     const text = field.value.text;
     switch (field.fieldtype) {
       case "Check":

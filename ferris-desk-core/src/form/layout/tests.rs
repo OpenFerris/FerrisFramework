@@ -437,8 +437,14 @@ fn a_check_starts_checked_from_its_default_and_a_stored_value_wins() {
         ..DynField::default()
     }]);
 
-    let fresh = build_fields(&meta, &Value::Null, false);
+    let fresh = build_fields(&meta, &Value::Null, true);
     assert!(find(&fresh, "active").value.checked);
+
+    let existing = build_fields(&meta, &Value::Null, false);
+    assert!(
+        !find(&existing, "active").value.checked,
+        "an existing document does not paint the default"
+    );
 
     let stored = build_fields(&meta, &serde_json::json!({ "active": false }), false);
     assert!(!find(&stored, "active").value.checked);
@@ -526,7 +532,7 @@ fn scalar_and_default_values_fall_back_to_text() {
         },
     ]);
     let doc = serde_json::json!({ "flag": true, "count": 3 });
-    let fields = build_fields(&meta, &doc, false);
+    let fields = build_fields(&meta, &doc, true);
     assert_eq!(find(&fields, "flag").value.text, "true");
     assert_eq!(find(&fields, "count").value.text, "3");
     assert_eq!(find(&fields, "status").value.text, "Open");

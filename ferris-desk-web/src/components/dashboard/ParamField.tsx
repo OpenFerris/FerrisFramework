@@ -126,6 +126,7 @@ export function paramFieldState(param: WidgetParam, value: string): FieldState {
     collapsible: false,
     no_copy: false,
     set_only_once: false,
+    defaulted: false,
     value: fieldValue(value),
     error: null,
   };

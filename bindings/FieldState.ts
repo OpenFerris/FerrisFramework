@@ -72,7 +72,13 @@ no_copy: boolean,
  * Frappe's `set_only_once`: the server refuses a change after creation.
  * The Desk only uses it to explain the lock; the engine is the authority.
  */
-set_only_once: boolean, value: FieldValue,
+set_only_once: boolean,
+/**
+ * The value shown is the field's declared `default`, not something the
+ * user typed. A new form paints a static default but the payload omits it
+ * until the user touches the field; the server resolves it at write time.
+ */
+defaulted: boolean, value: FieldValue,
 /**
  * The message key currently attached to this field, if any.
  */

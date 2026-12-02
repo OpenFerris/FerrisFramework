@@ -857,3 +857,101 @@ fn child_metadata_is_kept_per_table_and_cleared_by_the_next_load() {
     assert!(state.child_metas.is_empty());
     assert!(state.view().child_metas.is_empty());
 }
+
+/// A document that already exists shows what it stores: a declared default is
+/// not a value the record has.
+#[test]
+fn an_existing_document_does_not_paint_a_default() {
+    let meta = meta(vec![DynField {
+        fieldname: "status".to_owned(),
+        fieldtype: "Data".to_owned(),
+        default: Some("open".to_owned()),
+        ..DynField::default()
+    }]);
+    let fields = build_fields(&meta, &json!({ "name": "TASK-2" }), false);
+    let status = fields
+        .iter()
+        .find(|field| field.fieldname == "status")
+        .expect("the field exists");
+    assert_eq!(
+        status.value.text, "",
+        "an existing doc has no default value"
+    );
+    assert!(!status.defaulted);
+}
+
+/// A new document paints a static default, but the payload omits it until the
+/// user touches the field: the server resolves defaults at write time.
+#[test]
+fn a_untouched_default_is_not_sent() {
+    let mut state = FormState::new("Task", "desk");
+    let fields = vec![DynField {
+        fieldname: "status".to_owned(),
+        fieldtype: "Data".to_owned(),
+        default: Some("open".to_owned()),
+        ..DynField::default()
+    }];
+    reduce(
+        &mut state,
+        FormCommand::Loaded {
+            meta: meta(fields),
+            doc: json!({}),
+            is_new: true,
+        },
+    );
+    assert_eq!(
+        state
+            .fields
+            .iter()
+            .find(|field| field.fieldname == "status")
+            .map(|field| field.value.text.as_str()),
+        Some("open"),
+        "a new form still shows the declared default"
+    );
+    assert!(!state.dirty(), "a painted default is not an edit");
+
+    let effects = reduce(&mut state, FormCommand::Save);
+    let requests = requests(&effects);
+    assert_eq!(requests.len(), 1);
+    let body = requests[0].body.as_ref().expect("a create carries a body");
+    assert!(
+        body.get("status").is_none(),
+        "an untouched default must not travel: {body}"
+    );
+
+    reduce(
+        &mut state,
+        FormCommand::SetField {
+            field: "status".to_owned(),
+            value: FieldValue::text("closed"),
+        },
+    );
+    assert!(state.dirty(), "touching the field is an edit");
+    assert_eq!(
+        state
+            .fields
+            .iter()
+            .find(|field| field.fieldname == "status")
+            .map(|field| field.defaulted),
+        Some(false)
+    );
+}
+
+/// A dynamic default (`Today`, `Now`, `__user`, `:Token`) is resolved only by
+/// the server, so the Desk never paints a literal token.
+#[test]
+fn a_dynamic_default_is_not_painted() {
+    let meta = meta(vec![DynField {
+        fieldname: "posting_date".to_owned(),
+        fieldtype: "Date".to_owned(),
+        default: Some("Today".to_owned()),
+        ..DynField::default()
+    }]);
+    let fields = build_fields(&meta, &json!({}), true);
+    let date = fields
+        .iter()
+        .find(|field| field.fieldname == "posting_date")
+        .expect("the field exists");
+    assert_eq!(date.value.text, "");
+    assert!(!date.defaulted);
+}
