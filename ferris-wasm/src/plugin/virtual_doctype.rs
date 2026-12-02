@@ -51,8 +51,9 @@ impl Plugin {
     ///
     /// Returns [`WasmError::VirtualReentry`] when the calling task is already
     /// inside this instance, [`WasmError::PluginError`] for the typed error the
-    /// guest answered (or the status it chose), and [`WasmError::Trap`] when the
-    /// guest trapped or the epoch deadline interrupted it.
+    /// guest answered (or the status it chose), [`WasmError::Timeout`] when the
+    /// epoch deadline interrupted it, and [`WasmError::Trap`] when the guest
+    /// otherwise trapped.
     ///
     /// **Synchronous on purpose.** The Core `VirtualDoctypeProvider` trait
     /// (`ferris_document::engine::support::virtual_fields`) is synchronous, so
@@ -108,6 +109,7 @@ impl Plugin {
             request,
             user,
             Some(super::call::VIRTUAL_LOCK_BUDGET),
+            crate::budget::CallKind::Http,
         ))?;
         answer(&self.name, doctype, response)
     }
@@ -191,15 +193,19 @@ mod tests {
         // running guest export does. The nested call must return before it
         // touches the store lock (and before it could nest `run_concurrent`).
         let outcome = plugin
-            .invoke("virtual-call", async |_accessor, _instance| {
-                Ok(Ok(plugin.virtual_call(
-                    "count",
-                    "ProbeVirtual",
-                    None,
-                    "{}",
-                    None,
-                )))
-            })
+            .invoke(
+                "virtual-call",
+                crate::budget::CallKind::Http,
+                async |_accessor, _instance| {
+                    Ok(Ok(plugin.virtual_call(
+                        "count",
+                        "ProbeVirtual",
+                        None,
+                        "{}",
+                        None,
+                    )))
+                },
+            )
             .await
             .expect("the guard itself must not fail");
         assert!(

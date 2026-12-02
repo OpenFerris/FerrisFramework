@@ -24,7 +24,7 @@ externas y **no** se han verificado aquí.
 | P1.9 | Decimal/moneda | **Parcial** | El DDL es `NUMERIC(21,9)`/`DECIMAL`, no `DOUBLE`, pero el bind, la lectura y los agregados son `f64`: la precisión se pierde en Rust. No hay `rust_decimal`; `bigdecimal` entra sólo por `sqlx`. |
 | P1.10 | Client Script campo/grid | **Parcial** | Existe API (`doc`, `get_value`, `set_value`, `refresh`, `call`, `on/off`) y 4 eventos (`validate`, `before_save`, `after_save`, `refresh`). No hay `on_field_change`, eventos de fila, `refresh_field` ni `set_field_property`. |
 | P1.11 | Reportes grandes | **Parcial** | `Report` no declara filtros; Query Report los pinta desde placeholders, Script Report recibe `{}`. `PreparedReport` es andamiaje: tabla + `prepare` síncrono llamado sólo por un test, sin job ni ruta de creación. Topes 10k/50k y 30 s. |
-| P1.12 | Presupuestos | **Parcial** | `PER_CALL_EPOCH_BUDGET = 1.000` ticks (~10 s) para todo, incluido `handle-job`. El job tiene `timeout = 300 s`, pero el guest muere a los ~10 s. Sin presupuestos por export ni por rol. |
+| P1.12 | Presupuestos | **Hecho (por export)** | Presupuesto propio para HTTP (10 s), job (60 s, acotado por `Job.timeout`), `describe` (30 s) y lifecycle (60 s), con techos de operador en `[wasm]` que fallan el boot si se exceden. El timeout de epoch es el error tipado `timeout` (504), no un trap. Queda la cuota por app/rol y las métricas. |
 | P1.13 | Import/export por cursor | **Parcial** | `MAX_IMPORT_ROWS = 1.000`, `MAX_EXPORT_ROWS = 10.000`, `OFFSET` confirmado. Sin keyset ni checkpoint persistido; el export pagina por offset. |
 | P1.14 | Observabilidad por app | **Parcial** | Logs con método/path/status/duración/user/ip, **sin app**. `request-id` llega al guest HTTP pero no a los logs; `job-id` no llega al guest. Dependencias de métricas/OTel declaradas y sin usar. |
 | P1.15 | DocTypes de framework | **Parcial** | Existen, con esquema distinto. `Version` es la versión de la app, **no** el historial (eso es `tab_version`). `Role Profile`/`Module Profile` no se expanden. `Has Role` no autoriza. Faltan nombres en la lista de reservados (`Communication`, `Email Queue`, `Notification`, `ToDo`, `Tag`). |
@@ -229,6 +229,19 @@ después de Fase 6.
 - **P1.12, 5–8 días:** presupuesto por export (`http_call_budget_ms`,
   `job_call_budget_ms`, `describe_budget_ms`, `lifecycle_budget_ms`); pasar
   `job.timeout` al epoch. Es prerrequisito de P1.11.
+
+  **Implementado (2026-12-02).** `RuntimeConfig` resuelve los cuatro
+  presupuestos a ticks (`ferris-wasm/src/budget.rs`); cada export arma el suyo
+  en `Plugin::call_in`. `handle-job` usa
+  `min(Job.timeout, job_call_budget_ms)` y el techo del operador siempre manda.
+  `[wasm]` en `ferris.toml` fija valores y techos
+  (`max_*_call_budget_ms`); un valor por encima del techo falla el boot con un
+  error que nombra ambos campos. El epoch interrupt se traduce a
+  `WasmError::Timeout` (HTTP 504) y el host reconstruye la instancia como ante
+  un trap. Tests en `ferris-wasm/tests/budgets.rs` (HTTP 100 ms vs job 2 s,
+  job 1 s que expira, `Job.timeout` de 300 s acotado por el techo, describe y
+  lifecycle con su presupuesto). **Pendiente:** cuota por app/rol y métricas de
+  presupuesto agotado por app (P1.14).
 - **P1.11, 12–18 días:** `filters` declarativos en `Report`, pintado en Script
   Report, `PreparedReport` como job real con ruta y resultado paginado.
 - **P1.13, 10–15 días:** cursor/keyset en list/export y checkpoint persistido

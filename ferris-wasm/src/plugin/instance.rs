@@ -1,5 +1,6 @@
 //! The plugin instance: compile, instantiate and the per-instance state.
 
+use crate::budget::CallBudgets;
 use crate::error::{Result as FResult, WasmError};
 use crate::host_impl::RealHostState;
 use crate::runtime::SharedRuntime;
@@ -49,6 +50,10 @@ pub struct Plugin {
     pub(super) name: String,
     pub(super) instance: FerrisApp,
     pub(super) store: Mutex<wasmtime::Store<RealHostState>>,
+    /// The per-export epoch budgets resolved from the runtime config at load.
+    /// Immutable for the instance's lifetime: changing a budget requires a new
+    /// runtime, hence a new instance.
+    pub(super) budgets: CallBudgets,
     /// The artifact declared shared memory, so `describe()` must declare
     /// `threads` and the operator must approve it. Decided by the scan, never
     /// by the descriptor ([`crate::sandbox::scan_component`]).
@@ -210,7 +215,14 @@ impl Plugin {
                     name: name.clone(),
                     source: e,
                 })?;
-        let plugin = Self::from_instance_pre(store, name, &instance_pre, is_threaded).await?;
+        let plugin = Self::from_instance_pre(
+            store,
+            name,
+            &instance_pre,
+            is_threaded,
+            runtime.config().call_budgets(),
+        )
+        .await?;
         // A shared-memory app is described immediately so the declaration and
         // approval gate runs before this plugin can be handed to a caller.
         if is_threaded {
@@ -237,6 +249,7 @@ impl Plugin {
         name: String,
         instance_pre: &component::InstancePre<RealHostState>,
         requires_threads: bool,
+        budgets: CallBudgets,
     ) -> FResult<Self> {
         let pre = FerrisAppPre::new(instance_pre.clone()).map_err(|e| WasmError::Instantiate {
             name: name.clone(),
@@ -262,6 +275,7 @@ impl Plugin {
             name,
             instance,
             store: Mutex::new(store),
+            budgets,
             requires_threads,
             network: parking_lot::RwLock::new(None),
             described: parking_lot::RwLock::new(None),

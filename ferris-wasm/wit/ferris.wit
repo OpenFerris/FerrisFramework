@@ -1499,6 +1499,14 @@ interface descriptor {
 /// blocks a p3 I/O task traps — so a guest implements these nine as `async fn`. The app's
 /// request and response bodies are `stream<u8>` (`types.request` / `types.response`); outbound
 /// `http` bodies stay `list<u8>` under the host's policy caps.
+///
+/// Every export runs under the operator's **epoch budget** for its kind: `http_call_budget_ms`
+/// for `handle-request` and the request-shaped exports, `job_call_budget_ms` narrowed by the
+/// job row's own timeout for `handle-job`, `describe_budget_ms` for `describe`, and
+/// `lifecycle_budget_ms` for the lifecycle hooks and document events. An export that outlives
+/// its budget is interrupted and the host reports the typed `timeout` variant (HTTP 504), not a
+/// generic trap. `ferris.toml`'s `[wasm]` section configures the values; each one has an
+/// operator ceiling that fails the boot when exceeded.
 world ferris-app {
     use types.{error, request, response, stream-event};
     use descriptor.{descriptor};
@@ -1527,6 +1535,10 @@ world ferris-app {
     /// instance and describes itself again; an app that needs a changed
     /// declaration must be reloaded. DocTypes and the rest of the durable
     /// metadata are files under the app's world, not declarations here.
+    ///
+    /// Runs under `describe_budget_ms` (default 30 s): a large declaration is
+    /// not clipped by the request budget. An expired deadline is the typed
+    /// `timeout` error, and the instance is rebuilt before it is published.
     export describe: async func() -> result<descriptor, error>;
 
     /// Dispatch one inbound HTTP request. `route-id` names the matched route (or
@@ -1622,7 +1634,8 @@ world ferris-app {
     /// logs the failure. The hooks run once per command, never per request, and are dispatched
     /// as the command's principal (anonymous for `ferris app install`/`remove`, the site
     /// operator for site commands). See the `ferris` CLI's `app`/`site` commands for the
-    /// exact call sites.
+    /// exact call sites. They run under `lifecycle_budget_ms` (default 60 s), not the request
+    /// budget: a migration is deploy-time work.
     ///
     /// A declared route whose id is `virtual-call`, `virtual-field`, `app-install`,
     /// `app-migrate` or `app-uninstall` is refused at load: the host owns those ids, and a
@@ -1682,6 +1695,11 @@ world ferris-app {
     /// schedule or `jobs.enqueue`) and routes each here with its JSON payload. The
     /// returned string is the job's result. A claimed job no loaded plugin handles fails loudly
     /// (retry, then dead-letter) rather than being dropped.
+    ///
+    /// The epoch deadline is `min(job.timeout, [wasm] job_call_budget_ms)`: the operator
+    /// ceiling always wins, and a job row with a shorter timeout is interrupted sooner. The
+    /// default budget is 60 s, independent of the request budget; an expired deadline is the
+    /// typed `timeout` error (the worker's retry policy decides what happens next).
     export handle-job: async func(job-type: string, payload: string) -> result<string, error>;
 
     /// Serve one UI asset: `path` names a script, stylesheet or image inside the plugin and the

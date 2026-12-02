@@ -9,6 +9,7 @@
 //! `ferris-wasm/tests/typed_request.rs` uses.
 
 use ferris_cli::commands::plugin_boot::{self, AppComponent};
+use ferris_cli::config::WasmConfig;
 use ferris_core::AppsConfig;
 use std::path::{Path, PathBuf};
 
@@ -74,7 +75,12 @@ fn bootstrap_publishes_every_component_in_the_directory() {
     let rt = runtime();
     let pool = rt.block_on(ferris_db::memory_db()).unwrap();
     let store = rt
-        .block_on(plugin_boot::bootstrap(pool, &AppsConfig::default(), &root))
+        .block_on(plugin_boot::bootstrap(
+            pool,
+            &AppsConfig::default(),
+            &root,
+            &WasmConfig::default(),
+        ))
         .expect("a readable directory of components must boot")
         .expect("two components were found");
 
@@ -114,7 +120,12 @@ fn a_missing_enabled_app_fails_before_the_server_starts() {
     let pool = rt.block_on(ferris_db::memory_db()).unwrap();
 
     let err = rt
-        .block_on(plugin_boot::bootstrap(pool, &apps, &root))
+        .block_on(plugin_boot::bootstrap(
+            pool,
+            &apps,
+            &root,
+            &WasmConfig::default(),
+        ))
         .expect_err("an enabled app with no component must abort the boot");
     let message = err.to_string();
     assert!(message.contains("ghost"), "{message}");
@@ -135,9 +146,14 @@ fn an_install_without_a_plugin_directory_boots_without_apps() {
     let rt = runtime();
     let pool = rt.block_on(ferris_db::memory_db()).unwrap();
     assert!(
-        rt.block_on(plugin_boot::bootstrap(pool, &AppsConfig::default(), &root))
-            .unwrap()
-            .is_none(),
+        rt.block_on(plugin_boot::bootstrap(
+            pool,
+            &AppsConfig::default(),
+            &root,
+            &WasmConfig::default()
+        ))
+        .unwrap()
+        .is_none(),
         "no directory, no apps, no error"
     );
 
@@ -148,7 +164,12 @@ fn an_install_without_a_plugin_directory_boots_without_apps() {
     let rt = runtime();
     let pool = rt.block_on(ferris_db::memory_db()).unwrap();
     let err = rt
-        .block_on(plugin_boot::bootstrap(pool, &apps, &root))
+        .block_on(plugin_boot::bootstrap(
+            pool,
+            &apps,
+            &root,
+            &WasmConfig::default(),
+        ))
         .expect_err("an explicit app list with no directory is an operator error");
     assert!(err.to_string().contains("not a directory"), "{err}");
 
@@ -218,6 +239,7 @@ fn a_valid_bundle_registers_its_doctypes_at_boot() {
         pool.clone(),
         &AppsConfig::default(),
         &root,
+        &WasmConfig::default(),
     ))
     .expect("a valid bundle boots");
 
@@ -252,7 +274,12 @@ fn an_invalid_metadata_bundle_fails_the_boot() {
     let rt = runtime();
     let pool = rt.block_on(ferris_db::memory_db()).unwrap();
     let err = rt
-        .block_on(plugin_boot::bootstrap(pool, &AppsConfig::default(), &root))
+        .block_on(plugin_boot::bootstrap(
+            pool,
+            &AppsConfig::default(),
+            &root,
+            &WasmConfig::default(),
+        ))
         .expect_err("a malformed metadata file must stop the boot");
     let message = format!("{err:#}");
     assert!(message.contains("broken.json"), "{message}");
@@ -281,7 +308,12 @@ fn a_hook_handler_must_be_a_method_the_app_publishes() {
     let rt = runtime();
     let pool = rt.block_on(ferris_db::memory_db()).unwrap();
     let err = rt
-        .block_on(plugin_boot::bootstrap(pool, &AppsConfig::default(), &root))
+        .block_on(plugin_boot::bootstrap(
+            pool,
+            &AppsConfig::default(),
+            &root,
+            &WasmConfig::default(),
+        ))
         .expect_err("the app does not declare the method");
     let message = format!("{err:#}");
     assert!(message.contains("probe.not.published"), "{message}");

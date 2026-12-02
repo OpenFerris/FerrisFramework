@@ -67,6 +67,20 @@ pub enum WasmError {
         source: wasmtime::Error,
     },
 
+    #[error(
+        "plugin `{name}` exceeded its {budget_ms} ms `{call}` budget; the epoch deadline interrupted the guest"
+    )]
+    Timeout {
+        name: String,
+        call: &'static str,
+        /// Wall-clock budget the deadline represented. Derived from the tick
+        /// count and the runtime's `epoch_increment_ms`; never zero.
+        budget_ms: u64,
+    },
+
+    #[error("invalid runtime configuration: {message}")]
+    InvalidConfig { message: String },
+
     #[error("plugin `{name}` rejected `{call}`: {kind:?}: {message}")]
     PluginError {
         name: String,
@@ -138,27 +152,66 @@ impl WasmError {
     pub const fn status(&self) -> Option<u16> {
         match self {
             Self::PluginError { kind, .. } => Some(kind.status()),
+            Self::Timeout { .. } => Some(504),
             Self::Trap { .. } => Some(500),
             _ => None,
         }
     }
 
-    /// Whether a trap is the host's epoch deadline interrupting a runaway or
+    /// Whether this is the host's epoch deadline interrupting a runaway or
     /// slow guest call, as opposed to a genuine guest fault.
     ///
     /// The distinction matters at the HTTP boundary: a timeout is a `504` the
-    /// caller may retry, a trap is a `500`. It is read from the typed trap, not
-    /// from the message text.
+    /// caller may retry, a trap is a `500`. It is read from the typed error,
+    /// never from the message text. [`Self::Timeout`] is produced directly by
+    /// [`crate::plugin::Plugin`]'s entry points; a raw [`Self::Trap`] carrying
+    /// `Trap::Interrupt` is still recognised for callers that construct one
+    /// (the legacy probes and the recovery path).
     #[must_use]
     pub fn is_timeout(&self) -> bool {
         match self {
-            Self::Trap { source, .. } => matches!(
-                source.downcast_ref::<wasmtime::Trap>(),
-                Some(wasmtime::Trap::Interrupt)
-            ),
+            Self::Timeout { .. } => true,
+            Self::Trap { source, .. } => is_epoch_interrupt(source),
             _ => false,
         }
     }
 }
 
+/// Whether a wasmtime error is the epoch clock interrupting the guest,
+/// walking the source chain.
+///
+/// The interruption may be the top-level error or a source of the error the
+/// concurrent event loop wraps it in; the classification must not depend on
+/// which layer surfaced it.
+pub(crate) fn is_epoch_interrupt(error: &wasmtime::Error) -> bool {
+    let mut source: Option<&(dyn std::error::Error + 'static)> = Some(error.as_ref());
+    while let Some(current) = source {
+        if let Some(trap) = current.downcast_ref::<wasmtime::Trap>() {
+            return matches!(trap, wasmtime::Trap::Interrupt);
+        }
+        source = current.source();
+    }
+    false
+}
+
 pub type Result<T> = std::result::Result<T, WasmError>;
+
+#[cfg(test)]
+mod tests {
+    use super::WasmError;
+
+    /// An expired epoch budget is the typed timeout (504), not the generic
+    /// trap (500): the HTTP caller may retry it, and the virtual-provider
+    /// bridge reads it as a retryable failure.
+    #[test]
+    fn an_expired_budget_is_a_typed_504() {
+        let error = WasmError::Timeout {
+            name: "app".to_string(),
+            call: "handle-job",
+            budget_ms: 1_000,
+        };
+        assert_eq!(error.status(), Some(504));
+        assert!(error.is_timeout());
+        assert!(error.to_string().contains("1000 ms"));
+    }
+}

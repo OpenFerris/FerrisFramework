@@ -250,6 +250,9 @@ pub struct JobContext {
     pub attempt: u32,
     pub tenant_id: Option<String>,
     pub user_id: Option<String>,
+    /// The job row's own timeout, so a handler can narrow its guest budget to
+    /// it. `None` means the handler's configured ceiling.
+    pub timeout: Option<Duration>,
     pub metadata: std::collections::HashMap<String, ferris_core::Value>,
 }
 
@@ -262,6 +265,7 @@ impl JobContext {
             attempt: 1,
             tenant_id: None,
             user_id: None,
+            timeout: None,
             metadata: HashMap::new(),
         }
     }
@@ -278,6 +282,13 @@ impl JobContext {
 
     pub fn with_user(mut self, user_id: String) -> Self {
         self.user_id = Some(user_id);
+        self
+    }
+
+    /// Carry the row's timeout to the handler, which narrows its guest budget
+    /// with it.
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = Some(timeout);
         self
     }
 

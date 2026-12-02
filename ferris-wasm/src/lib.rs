@@ -32,6 +32,7 @@
 //! (`platform.features()`), and a call into an absent surface answers the
 //! typed `unsupported` failure.
 
+pub mod budget;
 pub mod component;
 pub mod descriptor;
 pub mod error;
@@ -49,6 +50,7 @@ pub mod trust;
 
 mod linkers;
 
+pub use budget::{CallBudgets, CallKind, EpochBudget};
 pub use component::{ensure_component, is_component, load_component};
 pub use error::PluginErrorKind;
 pub use error::WasmError;

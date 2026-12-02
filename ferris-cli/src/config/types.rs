@@ -16,6 +16,7 @@ use super::i18n::I18nConfig;
 use super::project::ProjectConfig;
 use super::redis::RedisConfig;
 use super::server::ServerConfig;
+use super::wasm::WasmConfig;
 
 /// CLI configuration
 #[derive(Clone, Serialize, Deserialize)]
@@ -47,6 +48,10 @@ pub struct CliConfig {
     /// Install-wide feature switches (`[features]`).
     #[serde(default)]
     pub features: FeatureFlags,
+    /// Plugin-host budgets (`[wasm]`): per-export epoch deadlines and the
+    /// operator ceilings that bound them.
+    #[serde(default)]
+    pub wasm: WasmConfig,
     /// WASM apps the server publishes at boot (`[apps]`). Read by
     /// `ferris serve`/`run` before `Server::run`, so `/plugins` and
     /// `/api/method/<name>` exist from the first request.
@@ -112,6 +117,7 @@ impl fmt::Debug for CliConfig {
             .field("jobs", &self.jobs)
             .field("scheduler", &self.scheduler)
             .field("features", &self.features)
+            .field("wasm", &self.wasm)
             .field("apps", &self.apps)
             .field("secrets", &self.secrets)
             .field("i18n", &self.i18n)

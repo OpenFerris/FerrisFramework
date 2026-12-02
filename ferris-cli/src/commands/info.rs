@@ -15,6 +15,7 @@ use tracing::info;
 pub fn run(config: &CliConfig) -> Result<()> {
     print_version_info();
     print_features(config);
+    print_wasm_budgets(config);
     print_tool_info();
     print_project_info(&config.source.project_dir);
     print_dependencies();
@@ -37,6 +38,20 @@ fn print_features(config: &CliConfig) {
     );
     for mismatch in features::mismatches(config, &compiled) {
         info!("  mismatch: {}", mismatch.reason());
+    }
+}
+
+/// The per-export epoch budgets from `[wasm]`, value and ceiling.
+///
+/// Cheap to print and the first thing to check when a guest export times out:
+/// `ferris info` answers it without booting the server.
+fn print_wasm_budgets(config: &CliConfig) {
+    info!("=== WASM budgets (ms, value/ceiling) ===");
+    for (name, value, cap) in config.wasm.budgets() {
+        info!("  {name}: {value}/{cap}");
+    }
+    if let Err(message) = config.wasm.validate() {
+        info!("  invalid: {message}");
     }
 }
 

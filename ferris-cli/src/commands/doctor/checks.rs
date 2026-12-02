@@ -13,6 +13,33 @@ fn is_site_dir(cwd: &Path) -> bool {
     cwd.join("site_config.json").is_file()
 }
 
+/// `[wasm]` budgets are valid against their operator ceilings.
+///
+/// The same check runs at boot; doing it here reports a typo before the first
+/// `serve` instead of after a redeploy.
+pub(super) fn check_wasm_budgets(config: &CliConfig) -> HealthCheck {
+    let budgets = config.wasm.budgets();
+    let summary = budgets
+        .iter()
+        .map(|(name, value, cap)| format!("{name}={value}ms/{cap}ms"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    match config.wasm.validate() {
+        Ok(()) => HealthCheck {
+            name: "WASM budgets".to_string(),
+            passed: true,
+            message: summary,
+            critical: true,
+        },
+        Err(message) => HealthCheck {
+            name: "WASM budgets".to_string(),
+            passed: false,
+            message,
+            critical: true,
+        },
+    }
+}
+
 pub(super) fn check_rust_toolchain() -> HealthCheck {
     match Command::new("rustc").arg("--version").output() {
         Ok(out) if out.status.success() => HealthCheck {

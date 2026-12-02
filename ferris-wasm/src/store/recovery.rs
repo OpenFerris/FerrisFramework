@@ -19,7 +19,15 @@ impl PluginStore {
         res: std::result::Result<T, crate::WasmError>,
         plugin: &str,
     ) -> std::result::Result<T, crate::WasmError> {
-        if matches!(&res, Err(crate::WasmError::Trap { .. })) {
+        // An epoch interrupt is also a wasm trap and leaves the component
+        // store poisoned (`StoreOpaque::set_trapped`), so a timed-out instance
+        // needs the same fresh instance a genuine trap gets. The typed error is
+        // returned either way; recovery only decides whether the next call can
+        // be served.
+        if matches!(
+            &res,
+            Err(crate::WasmError::Trap { .. } | crate::WasmError::Timeout { .. })
+        ) {
             self.recover_after_trap(plugin).await;
         }
         res

@@ -35,6 +35,38 @@ name = "app"
 }
 
 #[test]
+fn wasm_budgets_parse_from_their_section() {
+    let text = r#"
+[wasm]
+http_call_budget_ms = 250
+job_call_budget_ms = 5_000
+describe_budget_ms = 4_000
+lifecycle_budget_ms = 6_000
+max_http_call_budget_ms = 500
+"#;
+    let mut merged = toml::Value::try_from(CliConfig::default()).unwrap();
+    merge_toml(&mut merged, toml::from_str::<toml::Value>(text).unwrap());
+    let config: CliConfig = merged.try_into().unwrap();
+    assert_eq!(config.wasm.http_call_budget_ms, 250);
+    assert_eq!(config.wasm.job_call_budget_ms, 5_000);
+    assert_eq!(config.wasm.max_http_call_budget_ms, 500);
+    // Absent keys keep their defaults.
+    assert_eq!(config.wasm.max_job_call_budget_ms, 900_000);
+}
+
+#[test]
+fn a_budget_above_its_ceiling_is_refused() {
+    let config = WasmConfig {
+        http_call_budget_ms: 400,
+        max_http_call_budget_ms: 200,
+        ..WasmConfig::default()
+    };
+    let error = config.validate().expect_err("the ceiling must win");
+    assert!(error.contains("http_call_budget_ms"), "{error}");
+    assert!(error.contains("max_http_call_budget_ms"), "{error}");
+}
+
+#[test]
 fn every_section_round_trips_through_toml() {
     let mut original = CliConfig::default();
     original.server.body_limit_mb = 96;
