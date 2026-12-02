@@ -588,7 +588,7 @@ fn job_not_found(owner: &str, message: String) -> anyhow::Error {
 
 #[cfg(test)]
 mod tests {
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
     use std::sync::Arc;
 
     use super::PluginStore;
@@ -606,7 +606,7 @@ mod tests {
     }
 
     fn fixture(dir: &str, file: &str) -> Option<PathBuf> {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+        let path = crate::test_support::resolve(&format!(
             "tests/fixtures/{dir}/target/wasm32-wasip2/debug/{file}.wasm"
         ));
         if path.exists() {

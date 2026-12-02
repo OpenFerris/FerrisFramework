@@ -16,11 +16,13 @@
 //! Each test skips — loudly, on stdout — when its component is absent, so a
 //! fresh clone stays green without prebuilt binaries in the repository.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use ferris_core::{DatabaseConfig, DatabaseType, SslMode};
 use ferris_db::create_pool;
 use ferris_wasm::{PluginStore, Request, Response, RuntimeConfig, SharedRuntime};
+
+mod support;
 
 /// One dev server's plugin store. Epoch interrupts stay off: nothing ticks the
 /// epoch in a test, so the load/call deadlines never fire.
@@ -76,7 +78,7 @@ async fn store_with_worlds_opt(worlds: Option<std::path::PathBuf>) -> PluginStor
 }
 
 fn fixture(rel: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join(rel)
+    support::resolve(rel)
 }
 
 /// The typed request the 2.0 contract hands the guest: a plain GET with no
@@ -102,7 +104,7 @@ fn body(resp: Response) -> String {
 /// terminal stdio) — instantiates and answers under the selective linker.
 #[tokio::test]
 async fn reference_component_instantiates_and_describes() {
-    let path = fixture("../test/target/wasm32-wasip2/debug/test.wasm");
+    let path = support::resolve_local("../test/target/wasm32-wasip2/debug/test.wasm");
     if !path.exists() {
         eprintln!(
             "SKIPPED: build the reference guest first: cargo build --target wasm32-wasip2 --manifest-path test/Cargo.toml"

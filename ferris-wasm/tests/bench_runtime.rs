@@ -27,11 +27,13 @@
 //! debug artifact exists the run fails instead of measuring it. No new
 //! dependency is added; nothing here touches `src/`.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
 use ferris_wasm::{PluginStore, Request, RuntimeConfig, SharedRuntime};
+
+mod support;
 
 /// Selects the case group (`all` when unset).
 const MODE_ENV: &str = "FERRIS_BENCH_MODE";
@@ -77,50 +79,34 @@ fn fixtures_dir() -> Option<PathBuf> {
 /// future case can point at a `wasm32-wasip3` release guest.
 const FIXTURE_TARGETS: [&str; 2] = ["wasm32-wasip2", "wasm32-wasip3"];
 
-/// The fixture crate's `target/` directory.
-fn fixture_target(stem: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(stem.replace('_', "-"))
-        .join("target")
-}
-
 /// Path of one built **release** component. `FERRIS_BENCH_FIXTURES` still wins
 /// and names a flat directory of `probe_*.wasm` files.
 fn artifact(stem: &str) -> PathBuf {
     if let Some(dir) = fixtures_dir() {
         return dir.join(format!("{stem}.wasm"));
     }
-    let target = fixture_target(stem);
-    FIXTURE_TARGETS
+    let candidates: Vec<PathBuf> = FIXTURE_TARGETS
         .iter()
-        .map(|triple| {
-            target
-                .join(triple)
-                .join("release")
-                .join(format!("{stem}.wasm"))
-        })
+        .flat_map(|triple| support::fixture_candidates(stem, triple, "release"))
+        .collect();
+    candidates
+        .iter()
         .find(|path| path.exists())
+        .cloned()
         .unwrap_or_else(|| {
-            target
-                .join(FIXTURE_TARGETS[0])
-                .join("release")
-                .join(format!("{stem}.wasm"))
+            candidates
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| PathBuf::from(format!("{stem}.wasm")))
         })
 }
 
 /// The debug artifact for `stem`, when one exists. It is only used to explain
 /// the failure: the harness never measures it.
 fn debug_artifact(stem: &str) -> Option<PathBuf> {
-    let target = fixture_target(stem);
     FIXTURE_TARGETS
         .iter()
-        .map(|triple| {
-            target
-                .join(triple)
-                .join("debug")
-                .join(format!("{stem}.wasm"))
-        })
+        .flat_map(|triple| support::fixture_candidates(stem, triple, "debug"))
         .find(|path| path.exists())
 }
 

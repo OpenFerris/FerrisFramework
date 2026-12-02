@@ -57,7 +57,9 @@ do not install a second toolchain on the host.
   subagent) sees it too. Never pass a per-checkout or per-worktree target dir:
   it duplicates the dependency cache and fills the disk.
 - `CARGO_INCREMENTAL=1` locally (and `incremental = true` in the cargo config).
-  CI keeps it off; do not copy the CI value into the container.
+  CI keeps it off; do not copy the CI value into the container. `sccache` is
+  **not** the rustc wrapper: it rejects incremental compilation, and the shared
+  target dir already is the cache. Do not reintroduce it.
 - If free space drops below 20 GiB, run `sh scripts/free-build-space.sh`. It
   removes incremental dirs and stale per-checkout/fixture targets. Add `--all`
   only as a last resort; it drops the shared target dir and the next build

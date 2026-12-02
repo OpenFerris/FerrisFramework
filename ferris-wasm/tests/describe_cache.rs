@@ -15,11 +15,13 @@
 //!
 //! and the test skips — loudly, on stdout — when the component is absent.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use ferris_core::{DatabaseConfig, DatabaseType, SslMode};
 use ferris_db::create_pool;
 use ferris_wasm::{PluginStore, Request, RuntimeConfig, SharedRuntime};
+
+mod support;
 
 async fn store() -> PluginStore {
     let runtime = std::sync::Arc::new(
@@ -50,8 +52,7 @@ async fn store() -> PluginStore {
 }
 
 fn fixture() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/probe-describe/target/wasm32-wasip2/debug/probe_describe.wasm")
+    support::resolve("tests/fixtures/probe-describe/target/wasm32-wasip2/debug/probe_describe.wasm")
 }
 
 /// The guest's own `describe()` counter, read through `handle-request`.

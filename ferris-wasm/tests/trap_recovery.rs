@@ -22,13 +22,15 @@
 //! points not guarded) the `loaded()` pointer never changes and `/ping` after
 //! the trap fails, so both assertions below fail.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use ferris_core::{DatabaseConfig, DatabaseType, SslMode, Value};
 use ferris_db::create_pool;
 use ferris_document::engine::{DocumentEngine, EngineContext};
 use ferris_wasm::{Capability, PluginStore, Request, RuntimeConfig, SharedRuntime, StreamInfo};
+
+mod support;
 
 /// The virtual DocType the host registers from the app's `doctypes/` bundle.
 const VIRTUAL_DEFINITION: &str = r#"{
@@ -72,7 +74,7 @@ async fn store() -> PluginStore {
 }
 
 fn fixture(rel: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join(rel)
+    support::resolve(rel)
 }
 
 /// The typed request the 2.0 contract hands the guest: a plain GET.

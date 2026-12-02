@@ -134,6 +134,10 @@ pub use crate::ferris::framework::types::{
 };
 // The outbound HTTP request record lives in `ferris::framework::http::Request`.
 
+/// Resolve the built WASM probes for the unit tests (see `tests/support`).
+#[cfg(test)]
+pub(crate) mod test_support;
+
 /// One process-wide lock for the tests that mutate process-wide state.
 ///
 /// The permission engine and the `User Permission` source are globals with no

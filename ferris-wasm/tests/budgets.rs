@@ -22,8 +22,10 @@
 //! cargo build --target wasm32-wasip2 --manifest-path ferris-wasm/tests/fixtures/probe-ok/Cargo.toml
 //! ```
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
+
+mod support;
 
 use ferris_core::{DatabaseConfig, DatabaseType, SslMode};
 use ferris_db::create_pool;
@@ -65,8 +67,7 @@ fn budgets(http: u64, job: u64, describe: u64, lifecycle: u64) -> RuntimeConfig 
 }
 
 fn probe_ok() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/probe-ok/target/wasm32-wasip2/debug/probe_ok.wasm")
+    support::resolve("tests/fixtures/probe-ok/target/wasm32-wasip2/debug/probe_ok.wasm")
 }
 
 /// Load `probe-ok` or skip loudly (fresh clone without prebuilt fixtures).

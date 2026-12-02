@@ -18,12 +18,14 @@
 //!
 //! and the test skips — loudly, on stdout — when the component is absent.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use ferris_auth::User;
 use ferris_core::{DatabaseConfig, DatabaseType, SslMode};
 use ferris_db::create_pool;
 use ferris_wasm::{PluginStore, RuntimeConfig, SharedRuntime};
+
+mod support;
 
 async fn store() -> PluginStore {
     let runtime = std::sync::Arc::new(
@@ -54,8 +56,7 @@ async fn store() -> PluginStore {
 }
 
 fn probe_ok() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/probe-ok/target/wasm32-wasip2/debug/probe_ok.wasm")
+    support::resolve("tests/fixtures/probe-ok/target/wasm32-wasip2/debug/probe_ok.wasm")
 }
 
 /// The guest's `platform.current-user` id, read through `ui_asset`.

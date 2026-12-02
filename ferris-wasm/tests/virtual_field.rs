@@ -27,13 +27,15 @@
 //! and the test skips — loudly, on stdout — when the component is absent, so a
 //! fresh clone stays green without prebuilt binaries in the repository.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use ferris_core::{DatabaseConfig, DatabaseType, DocumentError, Error, SslMode, Value};
 use ferris_db::create_pool;
 use ferris_document::engine::{DocumentEngine, EngineContext};
 use ferris_wasm::{PluginStore, RuntimeConfig, SharedRuntime};
+
+mod support;
 
 /// The stored DocTypes (one virtual field each) the host registers from the
 /// app's `doctypes/` bundle.
@@ -106,8 +108,7 @@ async fn store() -> PluginStore {
 }
 
 fn fixture() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/probe-virtual/target/wasm32-wasip2/debug/probe_virtual.wasm")
+    support::resolve("tests/fixtures/probe-virtual/target/wasm32-wasip2/debug/probe_virtual.wasm")
 }
 
 /// Load the fixture and register its schema (which registers every virtual

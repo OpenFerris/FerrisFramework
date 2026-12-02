@@ -1,6 +1,6 @@
 //! Regression tests for lifecycle dispatch and the durable outbox.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -38,7 +38,7 @@ async fn fast_retry_store(max_attempts: u32) -> Arc<PluginStore> {
 
 /// A built fixture, or `None` on a fresh clone (the suite skips loudly).
 fn fixture(dir: &str, file: &str) -> Option<PathBuf> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+    let path = crate::test_support::resolve(&format!(
         "tests/fixtures/{dir}/target/wasm32-wasip2/debug/{file}.wasm"
     ));
     if path.exists() {

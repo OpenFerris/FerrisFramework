@@ -183,8 +183,9 @@ async fn memory_pool() -> ferris_db::Db {
 /// The `probe-ok` component, when the fixture has been built. Tests skip
 /// loudly otherwise, matching the integration suites.
 fn probe_ok() -> Option<std::path::PathBuf> {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/probe-ok/target/wasm32-wasip2/debug/probe_ok.wasm");
+    let path = crate::test_support::resolve(
+        "tests/fixtures/probe-ok/target/wasm32-wasip2/debug/probe_ok.wasm",
+    );
     if path.exists() {
         Some(path)
     } else {
@@ -545,8 +546,9 @@ async fn an_app_without_a_lifecycle_hook_answers_not_found() {
     let Some(ok) = probe_ok() else {
         return;
     };
-    let legacy = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/probe-trap/target/wasm32-wasip2/debug/probe_trap.wasm");
+    let legacy = crate::test_support::resolve(
+        "tests/fixtures/probe-trap/target/wasm32-wasip2/debug/probe_trap.wasm",
+    );
     if !legacy.exists() {
         eprintln!(
             "SKIPPED: cargo build --target wasm32-wasip2 \
@@ -580,8 +582,9 @@ async fn an_app_without_a_lifecycle_hook_answers_not_found() {
 /// rebuilding from the file. The fixture traps on `/trap` and answers `/ping`.
 #[tokio::test]
 async fn trap_recovery_rebuilds_from_the_shared_source() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/probe-trap/target/wasm32-wasip2/debug/probe_trap.wasm");
+    let path = crate::test_support::resolve(
+        "tests/fixtures/probe-trap/target/wasm32-wasip2/debug/probe_trap.wasm",
+    );
     if !path.exists() {
         eprintln!(
             "SKIPPED: cargo build --target wasm32-wasip2 \
