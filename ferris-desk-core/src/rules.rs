@@ -7,17 +7,22 @@
 //! the server (there fail-closed; here fail-open): one grammar, two policies.
 //!
 //! The language supports field references (`status`, or `doc.status`), string/
-//! number/boolean/null literals, comparisons, `&&`/`||`/`!`, `in`/`not in`,
+//! number/boolean/null literals, `==`/`===` (and `!=`/`!==`), `&&`/`||`/`!`,
+//! `in`/`not in`, `.length`/`.includes(x)` on lists and text, `parent.<field>`,
+//! the `__islocal`/`__unsaved` flags when the caller supplies them,
 //! parentheses and an optional `eval:` prefix. Arithmetic and function calls are
 //! not part of it.
 //!
-//! A malformed expression **shows** the field (fail-open): a typo in metadata
-//! must not silently hide a parameter the user needs in order to save the form.
-//! [`evaluate`] therefore maps a parse error to `true`, while the server's
-//! validation reports it as an error.
+//! A malformed **or unsupported** expression **shows** the field (fail-open): a
+//! typo, a `parent.` reference without a parent, or an unknown member must not
+//! silently hide a parameter the user needs in order to save the form.
+//! [`evaluate`] therefore maps any [`ferris_schema::rules::RuleError`] — syntax
+//! or context — to `true`, while the server's validation reports it as an error.
 
 use crate::model::FieldState;
 
+/// The document state (`is_new`, `is_dirty`, `parent`) a condition may read.
+pub use ferris_schema::rules::RuleContext;
 /// A resolved operand: a field's current value or an expression literal.
 pub use ferris_schema::rules::RuleValue as Value;
 
@@ -34,12 +39,33 @@ pub fn field_value(field: &FieldState) -> Value {
 /// which is falsy, the same way an undefined value behaves in JavaScript.
 #[must_use]
 pub fn evaluate_fields(expression: &str, fields: &[FieldState]) -> bool {
-    evaluate(expression, &|name| {
-        fields
-            .iter()
-            .find(|candidate| candidate.fieldname == name)
-            .map(field_value)
-    })
+    evaluate_fields_with(expression, fields, &RuleContext::default())
+}
+
+/// Evaluate `expression` against `fields` and an explicit [`RuleContext`].
+///
+/// The plain [`evaluate_fields`] passes the empty context, so `__islocal`,
+/// `__unsaved` and `parent.<field>` are refused there and the fail-open policy
+/// applies. A caller that knows the document's state (a form that tracks
+/// `is_new`, a child-row editor with its parent) passes it here and gets a real
+/// answer instead.
+#[must_use]
+pub fn evaluate_fields_with(
+    expression: &str,
+    fields: &[FieldState],
+    context: &RuleContext<'_>,
+) -> bool {
+    ferris_schema::rules::evaluate_with(
+        expression,
+        &|name| {
+            fields
+                .iter()
+                .find(|candidate| candidate.fieldname == name)
+                .map(field_value)
+        },
+        context,
+    )
+    .unwrap_or(true)
 }
 
 /// Evaluate a `depends_on` expression against `lookup`.
@@ -214,6 +240,93 @@ mod tests {
         assert!(eval("doc.count ==", &[("count", "10")]));
         assert!(eval("doc.count &&& 1", &[("count", "10")]));
         assert!(eval("doc.count == 'unterminated", &[("count", "10")]));
+    }
+
+    /// `===`/`!==` used to be a parse error, and the Desk's fail-open policy
+    /// turned that error into "the field is visible".
+    #[test]
+    fn strict_equality_is_evaluated_not_failed_open() {
+        let fields = [("kind", "invoice")];
+        assert!(eval("doc.kind === 'invoice'", &fields));
+        assert!(!eval("doc.kind === 'quote'", &fields));
+        assert!(eval("doc.kind !== 'quote'", &fields));
+        assert!(!eval("doc.kind !== 'invoice'", &fields));
+    }
+
+    /// Every construction the parser cannot resolve stays fail-open: the Desk
+    /// must keep rendering a usable form even with metadata written for a
+    /// context this screen does not have.
+    #[test]
+    fn unsupported_constructs_still_fail_open() {
+        let fields = [("kind", "invoice")];
+        for expression in [
+            "parent.status == 'Open'",
+            "__islocal",
+            "__unsaved",
+            "doc.items.size == 0",
+            "items.length == 0",
+        ] {
+            assert!(eval(expression, &fields), "{expression} must fail open");
+        }
+
+        // The predicates the form calls are the same policy: an unsupported
+        // visibility rule shows the field instead of hiding a control.
+        let mut field = field("note", "x");
+        field.depends_on = Some("parent.status == 'Open'".to_string());
+        let fields = vec![field.clone()];
+        assert!(is_visible(&fields, &field));
+
+        let lookup = |name: &str| {
+            fields
+                .iter()
+                .find(|candidate| candidate.fieldname == name)
+                .map(field_value)
+        };
+        assert_eq!(evaluate_strict("parent.status == 'Open'", &lookup), None);
+    }
+
+    /// The document state is opt-in: supplying it answers `__islocal`,
+    /// `__unsaved` and `parent.<field>` for real.
+    #[test]
+    fn the_document_state_is_optional_and_explicit() {
+        let fields = [field("kind", "invoice")];
+
+        let new = RuleContext {
+            is_new: Some(true),
+            is_dirty: Some(true),
+            ..RuleContext::default()
+        };
+        assert!(evaluate_fields_with(
+            "__islocal && __unsaved",
+            &fields,
+            &new
+        ));
+        let saved = RuleContext {
+            is_new: Some(false),
+            is_dirty: Some(false),
+            ..RuleContext::default()
+        };
+        assert!(!evaluate_fields_with("__islocal", &fields, &saved));
+        assert!(evaluate_fields_with("!__islocal", &fields, &saved));
+
+        let parent_status =
+            |name: &str| (name == "status").then(|| Value::Text("Open".to_string()));
+        let with_parent = RuleContext {
+            parent: Some(&parent_status),
+            ..RuleContext::default()
+        };
+        assert!(evaluate_fields_with(
+            "parent.status == 'Open'",
+            &fields,
+            &with_parent
+        ));
+        assert!(!evaluate_fields_with(
+            "parent.status == 'Closed'",
+            &fields,
+            &with_parent
+        ));
+        // Without a parent the same expression is unsupported and reads visible.
+        assert!(evaluate_fields("parent.status == 'Open'", &fields));
     }
 
     /// A tour's `next_condition` needs the parse failure itself, not the
