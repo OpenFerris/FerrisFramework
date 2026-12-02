@@ -430,10 +430,13 @@ impl Server {
 
         // The default job queue is built before the modules boot, so the
         // `QueuePort` handle is available to a module's `boot` and not only to
-        // the worker/scheduler started later.
+        // the worker/scheduler started later. A process that can *produce* a
+        // job needs the handle too: the API node enqueues prepared reports
+        // even when the worker runs in another process.
         #[cfg(feature = "jobs")]
         let app_queue = if settings.roles.has(ServerRole::Worker)
             || settings.roles.has(ServerRole::Scheduler)
+            || settings.roles.has(ServerRole::Api)
         {
             Some(crate::background::build_default_queue(settings, &pool).await?)
         } else {
@@ -602,6 +605,7 @@ impl Server {
             // the scheduler role becomes self-contained like Frappe's.
             let app_worker = crate::background::start_app_worker(
                 settings,
+                &bg_pool,
                 app_queue.clone(),
                 #[cfg(feature = "integrations")]
                 integrations_worker,

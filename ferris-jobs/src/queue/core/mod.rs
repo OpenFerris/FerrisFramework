@@ -185,6 +185,15 @@ impl JobQueue {
         self
     }
 
+    /// The queue's configured default name.
+    ///
+    /// A module that hands the host a request without a queue expects this one;
+    /// the worker consumes it (see `ferris_jobs::ports::JobQueuePort`).
+    #[must_use]
+    pub fn default_queue(&self) -> &str {
+        &self.config.name
+    }
+
     /// Create the backing tables (no-op without a database).
     pub async fn init(&self) -> Result<()> {
         match &self.store {

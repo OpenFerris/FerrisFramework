@@ -19,9 +19,11 @@ http = [
     "dep:ferris-api",
     "dep:ferris-auth",
     "dep:ferris-document",
+    "dep:ferris-jobs",
     "dep:ferris-script",
     "dep:axum",
     "dep:tokio",
+    "dep:async-trait",
 ]
 
 [dependencies]
@@ -34,10 +36,16 @@ ferris-schema = { path = "../../FerrisCore/ferris-schema" }
 ferris-api = { path = "../../FerrisCore/ferris-api", optional = true }
 ferris-auth = { path = "../../FerrisCore/ferris-auth", optional = true }
 ferris-document = { path = "../../FerrisCore/ferris-document", optional = true }
+# Prepared reports are real jobs: the host registers the handler, and the
+# module enqueues through `ferris_core::ports::QueuePort`.
+ferris-jobs = { path = "../ferris-jobs", optional = true }
 # Script Report: a Rhai row is executed on a blocking thread and asks the
 # report engine for its rows through the synchronous `ScriptSql` seam.
 ferris-script = { path = "../ferris-script", optional = true }
 axum = { workspace = true, optional = true }
+# `JobHandler` and `Module::boot` are `async_trait` traits; the impls must use
+# the same macro (no second async-trait stack is introduced).
+async-trait = { workspace = true, optional = true }
 rust_decimal = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
