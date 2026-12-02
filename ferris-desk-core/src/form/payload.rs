@@ -67,7 +67,15 @@ pub fn build_payload(fields: &[FieldState]) -> Value {
                 .filter(|n| n.fract() == 0.0)
                 .map(truncate)
                 .and_then(|n| map.insert(f.fieldname.clone(), Value::from(n))),
-            "Float" | "Currency" | "Percent" => number_text(&f.value.text)
+            // Money and percentages travel as their canonical decimal string.
+            // A JSON number would be re-read as an `f64` by any client and
+            // `0.1 + 0.2` would stop being `0.3`; the server binds the string
+            // as `NUMERIC`/`DECIMAL` (or stores it as canonical text on
+            // SQLite). The declared display scale is not part of the wire
+            // value: the server validates it and the Desk paints it.
+            "Currency" | "Percent" => decimal_text(&f.value.text)
+                .and_then(|text| map.insert(f.fieldname.clone(), Value::String(text))),
+            "Float" => number_text(&f.value.text)
                 .and_then(|n| map.insert(f.fieldname.clone(), Value::from(n))),
             // The one list policy (see [`parse_name_list`]): the wire value is
             // the JSON array the engine expects, never the widget's raw text.
@@ -125,6 +133,17 @@ pub fn build_payload(fields: &[FieldState]) -> Value {
 /// the same number either way.
 fn number_text(raw: &str) -> Option<f64> {
     raw.trim().replace(',', ".").parse::<f64>().ok()
+}
+
+/// A `Currency`/`Percent` text as the canonical decimal string the engine
+/// stores. Empty or malformed text is omitted, never coerced to `0` or sent as
+/// a float.
+fn decimal_text(raw: &str) -> Option<String> {
+    let text = raw.trim().replace(',', ".");
+    if text.is_empty() {
+        return None;
+    }
+    crate::decimal::canonical(&text)
 }
 
 #[allow(clippy::cast_possible_truncation)] // guarded by `fract() == 0.0`
@@ -392,6 +411,38 @@ mod tests {
             "expected seconds as an integer, got {seconds}"
         );
         assert_eq!(seconds.as_i64(), Some(3661));
+    }
+
+    /// Money is a canonical decimal string on the wire, never a JSON number.
+    /// The display scale the user sees (`100.00`) is not stored; the value is
+    /// `100`, which is what the server's exact decimal binder expects.
+    #[test]
+    fn currency_and_percent_travel_as_canonical_decimal_strings() {
+        let payload = build_payload(&[
+            field("amount", "Currency", "100.00"),
+            field("rate", "Percent", "0,10"),
+            field("ratio", "Float", "2.5"),
+            field("zero", "Currency", "0.00"),
+        ]);
+        assert_eq!(
+            payload.get("amount"),
+            Some(&Value::String("100".to_owned()))
+        );
+        assert_eq!(payload.get("rate"), Some(&Value::String("0.1".to_owned())));
+        assert_eq!(payload.get("zero"), Some(&Value::String("0".to_owned())));
+        assert_eq!(
+            payload.get("ratio").and_then(Value::as_f64),
+            Some(2.5),
+            "Float stays the approximate JSON number it always was"
+        );
+
+        for malformed in ["", "abc", "1.2.3"] {
+            let payload = build_payload(&[field("amount", "Currency", malformed)]);
+            assert!(
+                payload.get("amount").is_none(),
+                "{malformed:?} must be omitted, got {payload}"
+            );
+        }
     }
 
     #[test]

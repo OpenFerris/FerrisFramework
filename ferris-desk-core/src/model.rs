@@ -16,6 +16,12 @@ use ts_rs::TS;
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct FieldValue {
+    /// The widget's text, always a string.
+    ///
+    /// A `Currency`/`Percent` field keeps the decimal spelling here (the
+    /// declared scale, `100.00`, is a display rule) and the payload canonicalizes
+    /// it (`100`) for the wire. It is never a JSON number: parsing money into
+    /// an `f64` loses cents in the browser before the server ever sees it.
     #[serde(default)]
     pub text: String,
     #[serde(default)]

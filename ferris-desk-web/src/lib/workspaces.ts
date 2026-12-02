@@ -32,6 +32,7 @@ import {
 import type { JsonValue } from "@bindings/serde_json/JsonValue";
 import { firstRoute, safeHref, workspacePageRoute, type Workspace } from "./modules";
 import { apiGet, apiRequest, errorText, type FetchOutcome } from "./effects";
+import { canonicalDecimal } from "./decimal";
 
 /** The `/workspace/{name}` route helpers live with the rest of the navigation. */
 export { workspacePageName, workspacePageRoute } from "./modules";
@@ -182,7 +183,12 @@ export interface AggregateResult {
   doctype: string;
   operation: string;
   field: string | null;
-  value: number | null;
+  /**
+   * A JSON number for `Int`/`Float`, or the canonical decimal **string** for
+   * `Currency`/`Percent`. The string is kept as text: converting it to a
+   * number would undo the exactness the server just preserved.
+   */
+  value: number | string | null;
   count: number;
   scanned: number;
   total: number;
@@ -192,6 +198,13 @@ export interface AggregateResult {
 
 function numeric(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function scalar(value: unknown): number | string | null {
+  if (typeof value === "string") {
+    return canonicalDecimal(value);
+  }
+  return numeric(value);
 }
 
 function count(value: unknown): number {
@@ -217,7 +230,7 @@ export function parseAggregate(value: unknown): AggregateResult | null {
     doctype: record.doctype,
     operation: record.operation,
     field: typeof record.field === "string" ? record.field : null,
-    value: numeric(record.value),
+    value: scalar(record.value),
     count: count(record.count),
     scanned: count(record.scanned),
     total: count(record.total),

@@ -21,7 +21,7 @@ externas y **no** se han verificado aquí.
 | P1.6 | Reglas | **Parcial** | Soporta `== != > < ... && \|\| !`, `in`, listas. No soporta `===`, `!==`, `__islocal`, `__unsaved`, `parent.`, `.length`, `.includes`. **Lo grave:** varios de esos se resuelven como campo vacío y desactivan la regla en silencio; sólo `===`, `!==` y `.includes(...)` fallan. `depends_on` no se evalúa en servidor por diseño. |
 | P1.7 | Defaults / `fetch_from` | **Parcial** | `Today/Now/__user/:Company` no existen (0 ocurrencias). Defaults de servidor sólo para `Single`; en el resto se guardan literales o no se aplican. `fetch_from` sólo en el Desk. No hay `DefaultProvider`. |
 | P1.8 | `select` / Links / `link_filters` | **Parcial** | No hay `Permission::Select`; el flag `select` de `Custom DocPerm` es un override de reglas, no el derecho. `validate_link` es un **no-op** que dice lo contrario en su comentario; un Link inexistente se guarda. `link_filters` no existe. |
-| P1.9 | Decimal/moneda | **Parcial** | El DDL es `NUMERIC(21,9)`/`DECIMAL`, no `DOUBLE`, pero el bind, la lectura y los agregados son `f64`: la precisión se pierde en Rust. No hay `rust_decimal`; `bigdecimal` entra sólo por `sqlx`. |
+| P1.9 | Decimal/moneda | **Hecho (núcleo)** | `Value::Decimal` (`rust_decimal`), bind/lectura exactos, agregados en `Decimal`, planner con pushdown numérico en Postgres/MySQL y residuo exacto en SQLite, Desk y bindings sin `f64`. Queda fuera de esta fase el redondeo configurable por campo (la escala declarada hoy se valida, no se negocia). |
 | P1.10 | Client Script campo/grid | **Hecho** | API con `doc`, `get_value`, `set_value`, `refresh`, `refresh_field`, `set_field_property`, `call`, `on/off` y `on_field_change`/`on_row_add`/`on_row_remove`/`on_row_change`. El reducer puro emite `FormEvent` (`FieldChanged`, `RowAdded`, `RowRemoved`, `RowChanged`) sólo ante un cambio real; el envelope wasm los publica y el Desk los entrega tras aplicar la vista, con guarda de reentrada (un handler en ejecución no se repite en la misma pasada) y sin `eval`. `refresh_field` re-proyecta un campo sin leer el documento; `set_field_property` sólo cambia `label`/`read_only`/`hidden` en la vista (lista blanca) y el servidor revalida al guardar. |
 | P1.11 | Reportes grandes | **Parcial** | `Report` no declara filtros; Query Report los pinta desde placeholders, Script Report recibe `{}`. `PreparedReport` es andamiaje: tabla + `prepare` síncrono llamado sólo por un test, sin job ni ruta de creación. Topes 10k/50k y 30 s. |
 | P1.12 | Presupuestos | **Hecho (por export)** | Presupuesto propio para HTTP (10 s), job (60 s, acotado por `Job.timeout`), `describe` (30 s) y lifecycle (60 s), con techos de operador en `[wasm]` que fallan el boot si se exceden. El timeout de epoch es el error tipado `timeout` (504), no un trap. Queda la cuota por app/rol y las métricas. |
@@ -56,8 +56,9 @@ externas y **no** se han verificado aquí.
    `create_bulk`, que mintean antes de abrir la transacción.
 8. **`validate_link` no valida.** El comentario dice que lo hace el engine; no
    hay comprobación de existencia en `engine/write` ni en `validation`.
-9. **`Currency` no es `DOUBLE` en el DDL**, pero sí `f64` en bind, lectura y
-   agregados: el problema es Rust, no el tipo SQL.
+9. **`Currency` no es `DOUBLE` en el DDL**, pero sí era `f64` en bind, lectura
+   y agregados: el problema era Rust, no el tipo SQL. Ya está corregido con
+   `Value::Decimal`, bind/lectura exactos y agregados en `Decimal` (Fase 2).
 10. **`declare-doctype` fuera de `describe()` no falla**: devuelve `Ok` y se
     pierde porque el drenaje ocurre una sola vez (`host/imports/schema.rs:41-52`).
 11. **La cola de eventos es por store, no por app**; una app ruidosa consume el
@@ -137,6 +138,50 @@ produce GL/SLE; hacerlo sobre `f64` es construir sobre arena.
 
 **Aceptación:** `0.1 + 0.2 = 0.3`; sumas de 10.000 líneas no derivan; redondeo
 configurable; ningún importe contable usa `f64`.
+
+#### Implementado (2026-12-02)
+
+Etapa 1 (núcleo y almacenamiento):
+
+- `ferris_core::Value::Decimal(rust_decimal::Decimal)` es el único escalar
+  exacto de `Currency`/`Percent`. JSON lo serializa como **string canónico**
+  (`"0.1"`, nunca `1E-1` ni un número); un lector genérico lo devuelve como
+  `String` y solo la capa tipada lo parsea con `as_decimal`.
+- El DDL es `NUMERIC(21,9)` (Postgres), `DECIMAL(21,9)` (MySQL) y **`TEXT`**
+  (SQLite). El bind escribe texto decimal y la lectura usa `opt_decimal`
+  (`BigDecimal` nativo o texto), nunca `f64`.
+- Agregados (`aggregate`, reportes) suman/restan/min/max en `Decimal` y
+  serializan string canónico. `Float` sigue siendo un número JSON aproximado.
+- Validación exacta de escala, rango y `non_negative`; un valor con más
+  decimales que `precision` se rechaza, no se redondea en silencio.
+- SQLite guarda la **forma canónica** (`100.00` → `100`) para que igualdad y
+  texto almacenado coincidan. Una tabla SQLite ya creada conserva su afinidad
+  antigua (`NUMERIC`/`REAL`); se lee de forma tolerante, pero solo una tabla
+  nueva nace en `TEXT`. Por la política greenfield **no** hay migración de
+  reconstrucción: las bases de datos de desarrollo se recrean y el esquema
+  nuevo ya nace exacto.
+
+Etapa 2 (Desk, planner y export):
+
+- El Desk mantiene `Currency`/`Percent` como texto decimal en `FieldValue.text`
+  y en el payload (`"100"`, no `100`). El input no usa `parseFloat` para el
+  valor guardado; al cargar y al salir del campo se pinta la escala declarada
+  (`precision = 2` → `100.00`, `0.10`), y el redondeo de display es el único
+  redondeo del cliente. `Float`/`Int` conservan su ruta numérica.
+- Los bindings TS se regeneran desde `ferris-desk-core` (`FieldValue.text:
+  string`); `exportPayload`, la tabla hija, el import/export masivo y los
+  filtros de Query Report envían el string canónico.
+- El planner empuja rangos y `ORDER BY` decimales en Postgres/MySQL, donde la
+  columna es numérica. En SQLite los deja como `Residual` con
+  `ResidualReason::DecimalNotOrderedInSqlite` y los evalúa en Rust, porque
+  `TEXT` ordena lexicográficamente (`"10" < "9"`).
+- `data.list`, `aggregate`, reportes y la exportación CSV/JSON conservan el
+  string canónico; el CSV escribe el decimal sin comillas JSON y sin pasar por
+  `f64`. El Desk acepta ese string en `AggregateResult.value` y lo pinta tal
+  cual.
+- Tests: `0.1 + 0.2 = 0.3`, 10.000 × `0.01 = 100`, escala `100.00`/`0.10` en
+  el Desk, igualdad `100.00` contra el `100` almacenado, rango SQLite exacto,
+  SQL de pushdown por dialecto y export CSV/JSON exacto.
 
 ### Fase 3 — P0.2 `apply` con transición (2–3 semanas)
 

@@ -152,7 +152,7 @@ describe("query report filters", () => {
     );
     expect(
       queryReportPayload(fields, { status: "Open", amount: "12.5", paid: "true" }),
-    ).toEqual({ status: "Open", amount: 12.5, paid: true });
+    ).toEqual({ status: "Open", amount: "12.5", paid: true });
     expect(queryReportPayload(fields, { status: " ", amount: "", paid: "false" })).toEqual({
       paid: false,
     });
@@ -238,7 +238,7 @@ describe("script report filters", () => {
     const fields = queryReportFields(parsed, metaFields);
     expect(
       queryReportPayload(fields, { status: "Closed", min_amount: "12.5", paid: "true" }),
-    ).toEqual({ status: "Closed", min_amount: 12.5, paid: true });
+    ).toEqual({ status: "Closed", min_amount: "12.5", paid: true });
     expect(queryReportPayload(fields, { status: "Open", min_amount: "", paid: "false" })).toEqual(
       { status: "Open", paid: false },
     );

@@ -496,6 +496,75 @@ fn stored_values_render_in_their_widget_shape() {
     );
 }
 
+/// A decimal is shown at its declared scale, from the canonical string the
+/// server sent or from a legacy JSON number, without passing through `f64`.
+#[test]
+fn currency_and_percent_render_at_the_declared_scale() {
+    let meta = meta_with(vec![
+        DynField {
+            fieldname: "amount".to_owned(),
+            fieldtype: "Currency".to_owned(),
+            precision: Some(2),
+            ..DynField::default()
+        },
+        DynField {
+            fieldname: "rate".to_owned(),
+            fieldtype: "Percent".to_owned(),
+            precision: Some(2),
+            ..DynField::default()
+        },
+        DynField {
+            fieldname: "legacy".to_owned(),
+            fieldtype: "Currency".to_owned(),
+            precision: Some(2),
+            ..DynField::default()
+        },
+        DynField {
+            fieldname: "broken".to_owned(),
+            fieldtype: "Currency".to_owned(),
+            precision: Some(2),
+            ..DynField::default()
+        },
+    ]);
+    let doc = serde_json::json!({
+        "amount": "100.00",
+        "rate": "0.10",
+        "legacy": 100,
+        "broken": "not-a-decimal",
+    });
+    let fields = build_fields(&meta, &doc, false);
+    assert_eq!(find(&fields, "amount").value.text, "100.00");
+    assert_eq!(find(&fields, "rate").value.text, "0.10");
+    assert_eq!(
+        find(&fields, "legacy").value.text,
+        "100.00",
+        "a legacy JSON number is read lexically, not through f64"
+    );
+    assert_eq!(
+        find(&fields, "broken").value.text,
+        "not-a-decimal",
+        "malformed text is shown so the user can fix it"
+    );
+}
+
+/// Bounds on money are exact: the comparison does not route through `f64`.
+#[test]
+fn decimal_bounds_are_compared_exactly() {
+    let mut amount = field("amount", "Currency", "10000000000000000000.01");
+    amount.min_value = Some("10000000000000000000.02".to_owned());
+    let errors = validate(&mut [amount]);
+    assert_eq!(errors[0].key, "components.form.validation.min");
+    assert_eq!(
+        errors[0].args,
+        vec![("min".to_owned(), "10000000000000000000.02".to_owned())]
+    );
+
+    let mut amount = field("amount", "Currency", "0.10");
+    amount.min_value = Some("0.1".to_owned());
+    amount.max_value = Some("0.10".to_owned());
+    assert!(validate(&mut [amount]).is_empty());
+}
+
 #[test]
 fn an_image_field_is_read_only() {
     let meta = meta_with(vec![DynField {

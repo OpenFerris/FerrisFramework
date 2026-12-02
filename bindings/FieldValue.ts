@@ -7,4 +7,13 @@
  * are kept so a field can switch type without losing the other half, which is
  * what the current Desk does with its paired signals.
  */
-export type FieldValue = { text: string, checked: boolean, };
+export type FieldValue = { 
+/**
+ * The widget's text, always a string.
+ *
+ * A `Currency`/`Percent` field keeps the decimal spelling here (the
+ * declared scale, `100.00`, is a display rule) and the payload canonicalizes
+ * it (`100`) for the wire. It is never a JSON number: parsing money into
+ * an `f64` loses cents in the browser before the server ever sees it.
+ */
+text: string, checked: boolean, };

@@ -3,11 +3,13 @@ import { describe, expect, it } from "vitest";
 import type { FieldState, FormSection, JsonValue } from "@/types/bridge";
 
 import {
+  canonicalDecimal,
   childCellText,
   childColumns,
   dropAnchor,
   encodeJsonNameList,
   exportPayload,
+  formatDecimal,
   parseChildRows,
   parseJsonNameList,
   parseLatLon,
@@ -141,7 +143,7 @@ describe("exportPayload", () => {
       done: true,
       qty: 7,
       elapsed: 3661,
-      price: 10.5,
+      price: "10.5",
       when: "2026-11-25 09:30:00",
       meta: { a: 1 },
       rows: [{ item: "A" }],
@@ -159,6 +161,37 @@ describe("exportPayload", () => {
 
   it("sends an empty table as [] so clearing the rows reaches the engine", () => {
     expect(exportPayload([field("rows", "Table", "[]")])).toEqual({ rows: [] });
+  });
+});
+
+describe("exact decimal values", () => {
+  it("keeps money and percent as canonical strings on the wire", () => {
+    const payload = exportPayload([
+      field("amount", "Currency", "100.00"),
+      field("rate", "Percent", "0,10"),
+      field("ratio", "Float", "2.5"),
+    ]);
+    expect(payload).toEqual({ amount: "100", rate: "0.1", ratio: 2.5 });
+    expect(typeof payload["amount"]).toBe("string");
+  });
+
+  it("shows the declared scale without turning the value into a number", () => {
+    expect(formatDecimal("100", 2)).toBe("100.00");
+    expect(formatDecimal("0.10", 2)).toBe("0.10");
+    expect(formatDecimal("0.1", 2)).toBe("0.10");
+    expect(formatDecimal("0.105", 2)).toBe("0.11");
+    expect(formatDecimal("-0.004", 2)).toBe("0.00");
+    expect(canonicalDecimal("100.00")).toBe("100");
+    expect(canonicalDecimal("0.10")).toBe("0.1");
+    expect(canonicalDecimal("not a decimal")).toBeNull();
+  });
+
+  it("keeps a child currency cell exact and applies the column scale", () => {
+    expect(toChildCell("100.00", "Currency")).toBe("100");
+    expect(toChildCell("0,10", "Percent")).toBe("0.1");
+    expect(toChildCell("2.5", "Float")).toBe(2.5);
+    expect(childCellText("100", "Currency", 2)).toBe("100.00");
+    expect(childCellText(100, "Currency", 2)).toBe("100.00");
   });
 });
 

@@ -29,6 +29,7 @@
 
 #![forbid(unsafe_code)]
 
+mod decimal;
 pub mod effect;
 pub mod form;
 pub mod list;

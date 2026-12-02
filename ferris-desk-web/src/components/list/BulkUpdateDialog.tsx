@@ -15,6 +15,7 @@ import { AppDialog as Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/input";
 import { apiRequest, errorText } from "@/lib/effects";
+import { canonicalDecimal } from "@/lib/decimal";
 import type { ListMeta, ListMetaField } from "@/lib/list-meta";
 import type { JsonValue } from "@/types/bridge";
 
@@ -46,7 +47,10 @@ function cast(field: ListMetaField | undefined, raw: string): JsonValue {
     const value = Number.parseInt(raw, 10);
     return Number.isFinite(value) ? value : raw;
   }
-  if (["Float", "Currency", "Percent", "Rating"].includes(field.fieldtype)) {
+  if (field.fieldtype === "Currency" || field.fieldtype === "Percent") {
+    return canonicalDecimal(raw) ?? raw;
+  }
+  if (["Float", "Rating"].includes(field.fieldtype)) {
     const value = Number(raw);
     return Number.isFinite(value) && raw.trim() !== "" ? value : raw;
   }

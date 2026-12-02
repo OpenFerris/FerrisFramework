@@ -31,6 +31,7 @@ import {
   type FetchSuccess,
 } from "@/lib/effects";
 import { prettify } from "./collection-meta";
+import { canonicalDecimal } from "./decimal";
 import type { ListMetaField } from "./list-meta";
 import type { ReportColumn } from "./report";
 import type { ReportLoad } from "./report-builder-data";
@@ -269,6 +270,11 @@ const NUMERIC_TYPES = new Set(["Int", "Float", "Currency", "Percent"]);
 function coerce(fieldtype: string, raw: string): JsonValue {
   if (fieldtype === "Check") {
     return raw === "true";
+  }
+  // A currency/percent filter stays an exact decimal string; `Int`/`Float`
+  // keep the JSON numbers the report runner has always bound.
+  if (fieldtype === "Currency" || fieldtype === "Percent") {
+    return canonicalDecimal(raw) ?? raw;
   }
   if (NUMERIC_TYPES.has(fieldtype)) {
     const numeric = Number(raw);
