@@ -222,7 +222,10 @@ pub fn email_queue_meta() -> DoctypeMeta {
         .field(FieldMeta::data("message_id").label("Message ID"))
         .field(FieldMeta::link("communication", "Communication").label("Communication"))
         .field(FieldMeta::link("reference_doctype", "DocType").label("Reference DocType"))
-        .field(FieldMeta::data("reference_name").label("Reference Document"))
+        .field(
+            FieldMeta::dynamic_link("reference_name", "reference_doctype")
+                .label("Reference Document"),
+        )
         .permission(system_manager())
 }
 
@@ -398,6 +401,19 @@ mod tests {
             let got = get_doctype(&meta.name).expect("registered");
             assert_eq!(got.module, MODULE, "{}", meta.name);
             assert!(!got.fields.is_empty(), "{} needs fields", meta.name);
+        }
+    }
+
+    /// Every email DocType is in the static reserved set, so an app cannot
+    /// claim a name before this crate registers it.
+    #[test]
+    fn email_doctypes_are_statically_reserved() {
+        for meta in doctype_metas() {
+            assert!(
+                ferris_schema::is_reserved_doctype_name(&meta.name),
+                "{} is missing from RESERVED_DOCTYPE_NAMES",
+                meta.name
+            );
         }
     }
 

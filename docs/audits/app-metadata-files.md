@@ -223,7 +223,8 @@ aplica. Si un paso falla, se aborta la app y se reporta el archivo y el campo.
   nombra la app y la variante retirada.
 - Los DocTypes ya registrados en una base existente se conservan; los archivos
   los reafirman.
-- `Version` de app y `tab_version` de documento no se tocan.
+- `App Version` (release) y `tab_version` (historial de documento) son
+  superficies distintas; el nombre `Version` queda reservado.
 
 ## 7. Aceptación
 

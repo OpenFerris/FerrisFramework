@@ -40,15 +40,7 @@ pub async fn available_formats(host: &PrintHost, doctype: &str) -> Result<Vec<Va
                 );
                 set_title(&mut entry, doc);
                 entry.set("enabled".to_string(), Value::bool(format_is_enabled(doc)));
-                let engine = doc_str(doc, "engine");
-                entry.set(
-                    "engine".to_string(),
-                    Value::string(if engine.trim().is_empty() {
-                        doc_str(doc, "print_format_type")
-                    } else {
-                        engine
-                    }),
-                );
+                entry.set("engine".to_string(), Value::string(doc_str(doc, "engine")));
                 entry
             }
         })
@@ -220,19 +212,14 @@ fn format_from_doc(doc: &Value, doctype: &str, settings: &PrintSettings) -> Resu
     Ok(format)
 }
 
-/// The engine of a row. `engine` is current; `print_format_type` is the
-/// historical field and only `Server` (raw Typst) is still meaningful there.
+/// The engine of a row. `engine` is the only declared field; a row that leaves
+/// it empty is classified by the template syntax instead of compiling Jinja as
+/// Typst (or the reverse).
 fn resolve_engine(doc: &Value, template: &str) -> Result<FormatEngine> {
     let raw = doc_str(doc, "engine");
     if !raw.trim().is_empty() {
         return raw.parse();
     }
-    let legacy = doc_str(doc, "print_format_type");
-    if !legacy.trim().is_empty() {
-        return legacy.parse();
-    }
-    // A row written before the field existed: recognize the syntax instead of
-    // compiling a Jinja template as Typst (or the reverse).
     if template.contains("{{") || template.contains("{%") {
         Ok(FormatEngine::Jinja)
     } else {
