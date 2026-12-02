@@ -4,6 +4,7 @@ use anyhow::Result;
 use tracing::warn;
 
 use ferris_auth::User;
+use ferris_auth::user_store::UserStore;
 
 use super::registry::PluginStore;
 use crate::{Request, Response, StreamEvent, StreamInfo};
@@ -183,8 +184,9 @@ impl PluginStore {
         hook: crate::LifecycleHook,
         from_version: Option<&str>,
         to_version: Option<&str>,
+        user: Option<User>,
     ) -> Result<Option<Response>> {
-        self.lifecycle_hook_for(name, name, hook, from_version, to_version)
+        self.lifecycle_hook_for(name, name, hook, from_version, to_version, user)
             .await
     }
 
@@ -207,12 +209,13 @@ impl PluginStore {
         hook: crate::LifecycleHook,
         from_version: Option<&str>,
         to_version: Option<&str>,
+        user: Option<User>,
     ) -> Result<Option<Response>> {
         let Some(plugin) = self.get(store_name) else {
             anyhow::bail!("plugin `{store_name}` is not loaded");
         };
         let res = plugin
-            .lifecycle_hook(hook, app, from_version, to_version)
+            .lifecycle_hook(hook, app, from_version, to_version, user)
             .await;
         self.guard_trap(res, store_name)
             .await
@@ -382,6 +385,33 @@ impl PluginStore {
             .map_err(anyhow::Error::from)
     }
 
+    /// Resolve the principal a claimed job runs as.
+    ///
+    /// `user_id` is `Job.created_by`, which the host stamped at enqueue time:
+    /// the authenticated caller for a request-originated job, or `app:<name>`
+    /// for a cron/anonymous job. The guest never chooses this value; there is no
+    /// `handle-job` parameter for it. A real user is read from the site's
+    /// `User` table (with its roles); an `app:<name>` id resolves to the
+    /// registered service principal (with its approved roles). An id that is
+    /// neither falls back to a synthetic `User` with the same id and **no
+    /// roles**, so the engine's ordinary policy decides and default-denies
+    /// instead of the host inventing a grant.
+    pub async fn resolve_job_user(&self, user_id: &str) -> User {
+        if let Some(app) = user_id.strip_prefix(crate::service_identity::SERVICE_USER_PREFIX) {
+            return self
+                .service_user(app)
+                .unwrap_or_else(|| crate::service_identity::service_user(app, &[]));
+        }
+        match UserStore::new(self.pool.clone()).find_by_id(user_id).await {
+            Ok(Some(stored)) => stored.to_user(),
+            Ok(None) => synthetic_user(user_id),
+            Err(error) => {
+                warn!(user_id, %error, "job principal could not be read; running with no roles");
+                synthetic_user(user_id)
+            }
+        }
+    }
+
     /// Route one claimed background job into the `handle-job` export of the app
     /// that owns its `job_type`, carrying the type and the JSON `payload` the
     /// enqueue wrote.
@@ -510,6 +540,16 @@ impl PluginStore {
     }
 }
 
+/// A principal with an id but no roles, for a `created_by` the user table no
+/// longer has. The engine authorizes it like any other: default-deny until a
+/// `DocPerm`/`Everyone` rule admits it.
+fn synthetic_user(id: &str) -> User {
+    let mut user = User::system_user(format!("{id}@ferris.local"), id.to_string());
+    user.id = id.to_string();
+    user.roles.clear();
+    user
+}
+
 /// Typed refusal for a job that belongs to no loaded app.
 ///
 /// `NotFound` (404) classifies it as "there is no handler for this type", which
@@ -556,6 +596,50 @@ mod tests {
             );
             None
         }
+    }
+
+    /// An `app:<name>` job principal resolves to the registered service user
+    /// (with its approved roles); an unknown id becomes a role-less user and
+    /// lets the engine decide, never an implicit grant.
+    #[tokio::test]
+    async fn a_job_principal_resolves_the_app_identity_not_an_arbitrary_user() {
+        let root = std::env::temp_dir().join(format!(
+            "ferris-job-principal-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |duration| duration.as_nanos())
+        ));
+        let world = root.join("crm");
+        std::fs::create_dir_all(&world).expect("world");
+        std::fs::write(
+            world.join("plugin.toml"),
+            "name = \"crm\"\nservice_roles = [\"Sales\"]\n",
+        )
+        .expect("manifest");
+        crate::trust::GrantSet::new(
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            vec!["Sales".to_string()],
+        )
+        .save(&world.join("grants.toml"))
+        .expect("grants");
+
+        let store = store().await.with_worlds(&root);
+        store.bind_service_user("crm").expect("service identity");
+        let user = store.resolve_job_user("app:crm").await;
+        assert_eq!(user.id, "app:crm");
+        assert_eq!(user.roles, vec!["Sales".to_string()]);
+
+        let unknown = store.resolve_job_user("app:ghost").await;
+        assert_eq!(unknown.id, "app:ghost");
+        assert!(unknown.roles.is_empty(), "no fabricated roles");
+
+        let missing = store.resolve_job_user("nobody@example.com").await;
+        assert_eq!(missing.id, "nobody@example.com");
+        assert!(missing.roles.is_empty(), "the engine decides, not the host");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// WIT `handle-job` on `probe-ok` echoes `"{job-type}|{payload}"`; the trap

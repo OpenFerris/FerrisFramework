@@ -504,6 +504,7 @@ async fn lifecycle_hooks_use_their_reserved_ids_and_carry_the_versions() {
             LifecycleHook::Install,
             Some("0.1.0"),
             Some("0.2.0"),
+            None,
         )
         .await
         .expect("the hook is dispatched")
@@ -518,7 +519,13 @@ async fn lifecycle_hooks_use_their_reserved_ids_and_carry_the_versions() {
     // A non-2xx answer is returned verbatim; the CLI is what turns it into a
     // failed command. The probe answers 500 when `from_version` is `fail`.
     let failed = store
-        .lifecycle_hook("probe", LifecycleHook::Migrate, Some("fail"), Some("0.2.0"))
+        .lifecycle_hook(
+            "probe",
+            LifecycleHook::Migrate,
+            Some("fail"),
+            Some("0.2.0"),
+            None,
+        )
         .await
         .expect("the call itself succeeds")
         .expect("the probe implements it");
@@ -560,7 +567,7 @@ async fn an_app_without_a_lifecycle_hook_answers_not_found() {
         .expect("load legacy");
     assert!(
         store
-            .lifecycle_hook("legacy", LifecycleHook::Install, None, Some("0.2.0"))
+            .lifecycle_hook("legacy", LifecycleHook::Install, None, Some("0.2.0"), None)
             .await
             .expect("not-found is not an error")
             .is_none(),

@@ -213,6 +213,28 @@ impl Guest for Probe {
             // marker lets a host test pin that a non-2xx answer is propagated.
             "/app-install" | "/app-migrate" | "/app-uninstall" => {
                 let body = String::from_utf8_lossy(&body).into_owned();
+                // The lifecycle identity probe: an install hook runs as the
+                // site operator, so a real DocType write must be authorized.
+                if path == "/app-install" && body.contains("\"app\":\"probe-write\"") {
+                    let write = ferris::framework::data::WriteOp {
+                        kind: ferris::framework::data::OpKind::Upsert,
+                        doctype: "Equipo".to_string(),
+                        name: None,
+                        data: Some(r#"{"name":"LIFECYCLE-1","probe":"install"}"#.to_string()),
+                        disposition: ferris::framework::data::WriteDisposition::Silent,
+                    };
+                    return match ferris::framework::data::write(write).await {
+                        Ok(Some(doc)) => Ok(text(format!("wrote|{}", doc.name))),
+                        Ok(None) => {
+                            Err(Error::Internal("upsert returned no document".to_string()))
+                        }
+                        Err(error) => Ok(response(
+                            403,
+                            vec![( "content-type".to_string(), "text/plain".to_string())],
+                            format!("denied|{error}").into_bytes(),
+                        )),
+                    };
+                }
                 if path == "/app-migrate" && body.contains("\"from_version\":\"fail\"") {
                     return Ok(response(
                         500,
@@ -299,9 +321,33 @@ impl Guest for Probe {
     }
 
     /// Echo the job back so the host test can prove both the `job-type` and the
-    /// JSON `payload` crossed the boundary intact.
+    /// JSON `payload` crossed the boundary intact. Two job types are identity
+    /// probes: `current-user` answers the ambient principal and `write-equipo`
+    /// performs a real `data.write`, so a host test can prove a job acts as the
+    /// user (or service principal) the job row names, not as an arbitrary
+    /// payload field.
     async fn handle_job(job_type: String, payload: String) -> Result<String, Error> {
-        Ok(format!("{job_type}|{payload}"))
+        match job_type.as_str() {
+            "current-user" => match ferris::framework::platform::current_user().await {
+                Ok(user) => Ok(format!("{}|{}", user.name, user.roles.join(","))),
+                Err(error) => Err(error),
+            },
+            "write-equipo" => {
+                let write = ferris::framework::data::WriteOp {
+                    kind: ferris::framework::data::OpKind::Upsert,
+                    doctype: "Equipo".to_string(),
+                    name: None,
+                    data: Some(r#"{"name":"JOB-1","probe":"job"}"#.to_string()),
+                    disposition: ferris::framework::data::WriteDisposition::Silent,
+                };
+                match ferris::framework::data::write(write).await {
+                    Ok(Some(doc)) => Ok(format!("ok|{}", doc.name)),
+                    Ok(None) => Err(Error::Internal("upsert returned no document".to_string())),
+                    Err(error) => Err(error),
+                }
+            }
+            _ => Ok(format!("{job_type}|{payload}")),
+        }
     }
 }
 

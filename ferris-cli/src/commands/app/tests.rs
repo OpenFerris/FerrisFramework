@@ -43,15 +43,25 @@ fn requested() -> GrantSet {
         vec!["process".to_string(), "http-unrestricted".to_string()],
         vec!["api.example.com".to_string()],
         vec!["bin/convert".to_string()],
+        vec!["Sales User".to_string()],
     )
 }
 
-fn options<'a>(yes: bool, grant: &'a [String]) -> InstallOptions<'a> {
+fn options(yes: bool, grant: &[String]) -> InstallOptions<'_> {
+    options_with_roles(yes, grant, &[])
+}
+
+fn options_with_roles<'a>(
+    yes: bool,
+    grant: &'a [String],
+    grant_role: &'a [String],
+) -> InstallOptions<'a> {
     InstallOptions {
         trust: None,
         allow_unsigned: false,
         yes,
         grant,
+        grant_role,
     }
 }
 
@@ -97,8 +107,13 @@ fn grant_selects_individual_items() {
         "http:api.example.com".to_string(),
         "process:bin/convert".to_string(),
     ];
-    let approved =
-        approve_grants("facturacion", &requested(), &options(false, &wanted)).expect("approved");
+    let roles = vec!["Sales User".to_string()];
+    let approved = approve_grants(
+        "facturacion",
+        &requested(),
+        &options_with_roles(false, &wanted, &roles),
+    )
+    .expect("approved");
     assert_eq!(approved, requested());
 }
 
@@ -113,11 +128,50 @@ fn an_unknown_grant_is_refused() {
 #[test]
 fn approving_only_some_withholds_the_rest() {
     let wanted = vec!["process".to_string()];
-    let approved =
-        approve_grants("facturacion", &requested(), &options(false, &wanted)).expect("approved");
+    let roles = vec!["Sales User".to_string()];
+    let approved = approve_grants(
+        "facturacion",
+        &requested(),
+        &options_with_roles(false, &wanted, &roles),
+    )
+    .expect("approved");
     assert!(approved.allows_capability("process"));
     assert!(!approved.allows_http_host("api.example.com"));
     assert!(!approved.allows_process_bin("bin/convert"));
+}
+
+/// A service role is all-or-nothing: requesting one the operator did not
+/// approve fails the install and names the role, instead of running the app
+/// with a narrower identity than its code expects.
+#[test]
+fn a_requested_service_role_must_be_approved() {
+    let wanted = vec![
+        "process".to_string(),
+        "http-unrestricted".to_string(),
+        "http:api.example.com".to_string(),
+        "process:bin/convert".to_string(),
+    ];
+    let error = approve_grants("facturacion", &requested(), &options(false, &wanted))
+        .expect_err("the role is not approved");
+    assert!(error.to_string().contains("Sales User"), "{error}");
+
+    let role = vec!["Sales User".to_string()];
+    let approved = approve_grants(
+        "facturacion",
+        &requested(),
+        &options_with_roles(false, &wanted, &role),
+    )
+    .expect("role approved");
+    assert!(approved.allows_role("Sales User"));
+
+    let unknown = vec!["System Manager".to_string()];
+    let error = approve_grants(
+        "facturacion",
+        &requested(),
+        &options_with_roles(false, &wanted, &unknown),
+    )
+    .expect_err("not requested");
+    assert!(error.to_string().contains("System Manager"), "{error}");
 }
 
 #[test]

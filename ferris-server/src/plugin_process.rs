@@ -815,6 +815,7 @@ mod tests {
             vec!["process".to_string()],
             Vec::new(),
             vec!["bin/convert".to_string()],
+            Vec::new(),
         );
         grants
             .save(&world.join(ferris_wasm::trust::GRANTS_FILE))
@@ -827,6 +828,7 @@ mod tests {
             Vec::new(),
             Vec::new(),
             vec!["bin/convert".to_string()],
+            Vec::new(),
         );
         without
             .save(&world.join(ferris_wasm::trust::GRANTS_FILE))

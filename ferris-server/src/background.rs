@@ -246,9 +246,16 @@ impl ferris_jobs::JobHandler for PluginJobHandler {
         // otherwise as the raw string; serializing the `Value` back keeps the
         // guest's `handle-job(job-type, payload)` contract (a JSON body).
         let payload = serde_json::to_string(&payload).unwrap_or_else(|_| payload.to_string());
+        // The principal travels on the job row (`created_by` -> `ctx.user_id`):
+        // the authenticated caller for a request-originated job, `app:<name>`
+        // for a cron/anonymous one. The guest has no parameter to choose it.
+        let user = match ctx.user_id.as_deref() {
+            Some(user_id) => Some(self.plugins.resolve_job_user(user_id).await),
+            None => None,
+        };
         let out = self
             .plugins
-            .handle_job(&ctx.job_name, &payload)
+            .handle_job_as(&ctx.job_name, &payload, user)
             .await
             .map_err(|e| ferris_core::Error::Job(ferris_core::JobError::Failed(e.to_string())))?;
         Ok(ferris_core::Value::String(out))

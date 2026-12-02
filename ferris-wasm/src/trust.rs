@@ -38,7 +38,13 @@
 //! capabilities = ["process"]
 //! http_hosts = ["api.example.com"]
 //! process_bins = ["bin/convert"]
+//! service_roles = ["Sales User"]
 //! ```
+//!
+//! `service_roles` is the app's **request** for a service identity: the roles
+//! its cron jobs and anonymous jobs run with. It is not a grant; the operator
+//! approves each role in `grants.toml` and the app cannot widen its own
+//! identity.
 //!
 //! Trust store (`--trust`), TOML or JSON:
 //!
@@ -57,6 +63,7 @@
 //! capabilities = ["process"]
 //! http_hosts = ["api.example.com"]
 //! process_bins = ["bin/convert"]
+//! service_roles = ["Sales User"]
 //! ```
 //!
 //! No secret is stored in any of these files: they carry public keys, public
@@ -155,6 +162,9 @@ pub struct AppManifest {
     pub capabilities: Vec<String>,
     pub http_hosts: Vec<String>,
     pub process_bins: Vec<String>,
+    /// The service roles the app asks the operator to approve. The host grants
+    /// none of them by itself: `grants.toml` is the approval.
+    pub service_roles: Vec<String>,
     /// Lower-case hex SHA-256 of `<app>.wasm`.
     pub wasm_sha256: String,
 }
@@ -177,6 +187,8 @@ struct ManifestFile {
     http_hosts: Vec<String>,
     #[serde(default)]
     process_bins: Vec<String>,
+    #[serde(default)]
+    service_roles: Vec<String>,
 }
 
 fn default_version() -> String {
@@ -186,6 +198,7 @@ fn default_version() -> String {
 impl AppManifest {
     /// Build a manifest, normalizing every list.
     #[must_use]
+    #[allow(clippy::too_many_arguments)] // one parameter per signed field, not a bag
     pub fn new(
         name: impl Into<String>,
         version: impl Into<String>,
@@ -194,6 +207,7 @@ impl AppManifest {
         capabilities: Vec<String>,
         http_hosts: Vec<String>,
         process_bins: Vec<String>,
+        service_roles: Vec<String>,
         wasm_sha256: impl Into<String>,
     ) -> Self {
         let mut manifest = Self {
@@ -204,6 +218,7 @@ impl AppManifest {
             capabilities,
             http_hosts,
             process_bins,
+            service_roles,
             wasm_sha256: wasm_sha256.into().to_ascii_lowercase(),
         };
         manifest.normalize();
@@ -216,6 +231,7 @@ impl AppManifest {
         normalize_list(&mut self.capabilities);
         normalize_list(&mut self.http_hosts);
         normalize_list(&mut self.process_bins);
+        normalize_list(&mut self.service_roles);
         self.wasm_sha256.make_ascii_lowercase();
     }
 
@@ -249,6 +265,7 @@ impl AppManifest {
             file.capabilities,
             file.http_hosts,
             file.process_bins,
+            file.service_roles,
             wasm_sha256,
         ))
     }
@@ -291,6 +308,12 @@ impl AppManifest {
         put_list(&mut out, "capabilities", &self.capabilities);
         put_list(&mut out, "http_hosts", &self.http_hosts);
         put_list(&mut out, "process_bins", &self.process_bins);
+        // Only written when present: an app that declares no service roles
+        // keeps the exact canonical bytes (and signature) it had before the
+        // field existed.
+        if !self.service_roles.is_empty() {
+            put_list(&mut out, "service_roles", &self.service_roles);
+        }
         out
     }
 
@@ -301,6 +324,7 @@ impl AppManifest {
             capabilities: self.capabilities.clone(),
             http_hosts: self.http_hosts.clone(),
             process_bins: self.process_bins.clone(),
+            service_roles: self.service_roles.clone(),
         }
     }
 }
@@ -308,6 +332,43 @@ impl AppManifest {
 fn normalize_list(list: &mut Vec<String>) {
     list.sort();
     list.dedup();
+}
+
+/// The `service_roles` an installed app asks for, read from its `plugin.toml`.
+///
+/// The manifest normally sits next to the component (`apps/<app>/plugin.toml`),
+/// while a site mounts `plugins/<app>/` (or `apps/<app>/world/`) as the world.
+/// This reads the world's copy first and falls back to the parent only when the
+/// world is literally named `world`, which is the catalogue template layout.
+/// `Ok(None)` means no manifest is present: an install that predates service
+/// roles has requested nothing, which is not an error.
+///
+/// # Errors
+///
+/// [`TrustError::Io`] for a read failure other than "not found", plus
+/// [`TrustError::Manifest`] when the file does not parse.
+pub fn service_roles_in(world: &Path) -> Result<Option<Vec<String>>, TrustError> {
+    let mut candidates = vec![world.join(PLUGIN_MANIFEST)];
+    if world.file_name().and_then(std::ffi::OsStr::to_str) == Some("world")
+        && let Some(parent) = world.parent()
+    {
+        candidates.push(parent.join(PLUGIN_MANIFEST));
+    }
+    for path in candidates {
+        match std::fs::read_to_string(&path) {
+            Ok(text) => {
+                let file: ManifestFile = toml::from_str(&text).map_err(|error| {
+                    TrustError::Manifest(format!("{}: {error}", path.display()))
+                })?;
+                let mut roles = file.service_roles;
+                normalize_list(&mut roles);
+                return Ok(Some(roles));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(TrustError::Io(error)),
+        }
+    }
+    Ok(None)
 }
 
 fn put(out: &mut Vec<u8>, label: &str, value: &str) {
@@ -344,6 +405,9 @@ pub struct GrantSet {
     pub http_hosts: Vec<String>,
     #[serde(default)]
     pub process_bins: Vec<String>,
+    /// The service roles the operator approved for `app:<name>`.
+    #[serde(default)]
+    pub service_roles: Vec<String>,
 }
 
 impl GrantSet {
@@ -353,11 +417,13 @@ impl GrantSet {
         capabilities: Vec<String>,
         http_hosts: Vec<String>,
         process_bins: Vec<String>,
+        service_roles: Vec<String>,
     ) -> Self {
         let mut grants = Self {
             capabilities,
             http_hosts,
             process_bins,
+            service_roles,
         };
         grants.normalize();
         grants
@@ -368,12 +434,16 @@ impl GrantSet {
         normalize_list(&mut self.capabilities);
         normalize_list(&mut self.http_hosts);
         normalize_list(&mut self.process_bins);
+        normalize_list(&mut self.service_roles);
     }
 
     /// Whether the operator approved nothing at all.
     #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.capabilities.is_empty() && self.http_hosts.is_empty() && self.process_bins.is_empty()
+    pub const fn is_empty(&self) -> bool {
+        self.capabilities.is_empty()
+            && self.http_hosts.is_empty()
+            && self.process_bins.is_empty()
+            && self.service_roles.is_empty()
     }
 
     /// Whether `capability` was approved.
@@ -397,6 +467,22 @@ impl GrantSet {
         self.process_bins
             .iter()
             .any(|entry| entry.trim().trim_start_matches("./") == program)
+    }
+
+    /// Whether the operator approved `role` for the app's service identity.
+    #[must_use]
+    pub fn allows_role(&self, role: &str) -> bool {
+        self.service_roles.iter().any(|entry| entry == role)
+    }
+
+    /// The roles `requested` names that this set does not approve.
+    #[must_use]
+    pub fn missing_roles(&self, requested: &[String]) -> Vec<String> {
+        requested
+            .iter()
+            .filter(|role| !self.allows_role(role))
+            .cloned()
+            .collect()
     }
 
     /// Parse `grants.toml`.
@@ -539,7 +625,7 @@ pub struct VerifiedManifest {
 impl VerifiedManifest {
     /// The grants the operator must still approve at install time.
     #[must_use]
-    pub fn requested_grants(&self) -> &GrantSet {
+    pub const fn requested_grants(&self) -> &GrantSet {
         &self.grants
     }
 }
@@ -752,6 +838,11 @@ pub enum TrustError {
         "the component hash does not match the signed manifest (expected {expected}, got {actual})"
     )]
     WasmHashMismatch { expected: String, actual: String },
+    /// A service role the manifest requests was not approved by the operator.
+    #[error(
+        "app `{app}` requests service role `{role}`, which the operator did not approve in grants.toml"
+    )]
+    ServiceRoleNotApproved { app: String, role: String },
     /// A TOML/JSON file does not parse.
     #[error("cannot parse a trust file: {0}")]
     Parse(String),
@@ -788,6 +879,7 @@ mod tests {
             vec!["process".to_string(), "http-unrestricted".to_string()],
             vec!["api.example.com".to_string()],
             vec!["bin/convert".to_string(), "tool.sh".to_string()],
+            vec!["Sales User".to_string()],
             sha256_hex(b"the signed component"),
         )
     }
@@ -917,11 +1009,63 @@ mod tests {
             vec!["process".to_string()],
             vec!["api.example.com".to_string()],
             vec!["bin/convert".to_string()],
+            vec!["Sales User".to_string()],
         );
         let parsed = GrantSet::from_toml(&grants.to_toml().expect("toml")).expect("parse");
         assert_eq!(parsed, grants);
         assert!(parsed.allows_process_bin("./bin/convert"));
         assert!(!parsed.allows_process_bin("sh"));
+        assert!(parsed.allows_role("Sales User"));
+        assert!(!parsed.allows_role("System Manager"));
+        assert_eq!(
+            parsed.missing_roles(&["Sales User".to_string(), "System Manager".to_string()]),
+            vec!["System Manager".to_string()]
+        );
+    }
+
+    /// A manifest written before `service_roles` existed still parses, and its
+    /// canonical bytes do not change (old signatures keep verifying).
+    #[test]
+    fn service_roles_are_optional_and_do_not_change_legacy_canonical_bytes() {
+        let dir = std::env::temp_dir().join(format!(
+            "ferris-trust-roles-{}-{}",
+            std::process::id(),
+            uuid_like()
+        ));
+        std::fs::create_dir_all(&dir).expect("dir");
+        std::fs::write(
+            dir.join(PLUGIN_MANIFEST),
+            "name = \"legacy\"\nversion = \"1.0.0\"\npublisher = \"Acme\"\nkey_id = \"ed25519:00\"\n",
+        )
+        .expect("manifest");
+        std::fs::write(dir.join("legacy.wasm"), b"component").expect("wasm");
+        let manifest = AppManifest::from_package(&dir).expect("manifest");
+        assert_eq!(manifest.service_roles, Vec::<String>::new());
+        let mut without = manifest.clone();
+        without.service_roles.clear();
+        assert_eq!(manifest.canonical_bytes(), without.canonical_bytes());
+        assert_eq!(
+            service_roles_in(&dir).expect("roles").expect("manifest"),
+            Vec::<String>::new()
+        );
+
+        std::fs::write(
+            dir.join(PLUGIN_MANIFEST),
+            "name = \"legacy\"\nversion = \"1.0.0\"\nservice_roles = [\"Support\", \"Sales\"]\n",
+        )
+        .expect("manifest with roles");
+        let manifest = AppManifest::from_package(&dir).expect("manifest");
+        assert_eq!(
+            manifest.service_roles,
+            vec!["Sales".to_string(), "Support".to_string()]
+        );
+        assert!(
+            manifest
+                .canonical_bytes()
+                .windows(13)
+                .any(|w| w == b"service_roles")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn uuid_like() -> u128 {

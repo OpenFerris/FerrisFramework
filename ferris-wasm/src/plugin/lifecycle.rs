@@ -16,6 +16,8 @@
 
 use serde_json::json;
 
+use ferris_auth::User;
+
 use super::instance::Plugin;
 use crate::error::{PluginErrorKind, Result as FResult, WasmError};
 use crate::{Request, Response};
@@ -114,10 +116,11 @@ impl Plugin {
         app: &str,
         from_version: Option<&str>,
         to_version: Option<&str>,
+        user: Option<User>,
     ) -> FResult<Option<Response>> {
         let request = lifecycle_request(hook, app, from_version, to_version);
         match self
-            .handle_request_for_route(hook.route_id(), &request, None)
+            .handle_request_for_route(hook.route_id(), &request, user)
             .await
         {
             Ok(response) if response.status == 404 => Ok(None),

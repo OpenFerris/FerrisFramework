@@ -235,6 +235,11 @@ impl RealHostApi {
     /// Enqueue one job **as `plugin`**, refusing a type that app does not own
     /// (`jobs.enqueue`, which discards the id).
     ///
+    /// The job's `created_by` is the ambient identity the enqueue ran under:
+    /// the authenticated caller when the app is inside an HTTP request or a
+    /// job, and `app:<plugin>` when there is none (an anonymous request, a
+    /// direct host call). The guest cannot choose it.
+    ///
     /// # Errors
     ///
     /// Fails for a foreign or malformed job type, and when the queue rejects the
@@ -246,6 +251,7 @@ impl RealHostApi {
         payload: &str,
     ) -> Result<()> {
         let job = Self::build_job(plugin, job_type, payload)?;
+        let job = job.with_user(Self::enqueue_principal(self, plugin));
         match &self.job_queue {
             Some(queue) => {
                 queue
@@ -278,6 +284,7 @@ impl RealHostApi {
         payload: &str,
     ) -> Result<String> {
         let job = Self::build_job(plugin, job_type, payload)?;
+        let job = job.with_user(Self::enqueue_principal(self, plugin));
         let Some(queue) = &self.job_queue else {
             return Err(BridgeError::unsupported(
                 "jobs.enqueue-id (no job queue backend in this runtime)",
@@ -287,6 +294,13 @@ impl RealHostApi {
             .enqueue(job)
             .await
             .map_err(|e| anyhow::anyhow!(e.to_string()))
+    }
+
+    /// The principal an app-enqueued job runs as: the ambient user when there
+    /// is one, otherwise the app's service identity.
+    fn enqueue_principal(host: &Self, plugin: &str) -> String {
+        host.current_user()
+            .map_or_else(|| format!("app:{plugin}"), |user| user.id)
     }
 
     /// Whether `plugin` owns a job of `job_type` for **observation**.
@@ -388,6 +402,54 @@ mod tests {
     async fn host() -> RealHostApi {
         let db = ferris_db::memory_db().await.expect("memory db");
         RealHostApi::new(db)
+    }
+
+    /// Enqueue stamps the ambient principal; with no user the job belongs to
+    /// the app (`app:<name>`), never an arbitrary caller. The guest has no
+    /// parameter to choose either value.
+    #[tokio::test]
+    async fn enqueue_stamps_the_ambient_principal_or_the_app() {
+        let host = host().await;
+
+        let id = host
+            .scheduler_enqueue_id_for("a", "a.nightly", "{}")
+            .await
+            .expect("enqueue");
+        let job = host
+            .job_queue
+            .as_ref()
+            .expect("memory queue")
+            .get_job(&id)
+            .await
+            .expect("read job")
+            .expect("job exists");
+        assert_eq!(
+            job.created_by.as_deref(),
+            Some("app:a"),
+            "an anonymous app enqueue runs as the app, not an arbitrary user"
+        );
+
+        let mut user =
+            ferris_auth::User::system_user("ada@example.com".to_string(), "Ada".to_string());
+        user.id = "ada@example.com".to_string();
+        host.set_current_user(Some(user));
+        let id = host
+            .scheduler_enqueue_id_for("a", "a.nightly", "{}")
+            .await
+            .expect("enqueue as user");
+        let job = host
+            .job_queue
+            .as_ref()
+            .expect("memory queue")
+            .get_job(&id)
+            .await
+            .expect("read job")
+            .expect("job exists");
+        assert_eq!(
+            job.created_by.as_deref(),
+            Some("ada@example.com"),
+            "a job enqueued inside a request runs as that caller"
+        );
     }
 
     /// SCHED-03/SCHED-10: without a backend `schedule` must fail rather than

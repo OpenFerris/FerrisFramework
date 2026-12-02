@@ -66,6 +66,16 @@ async fn build_and_enqueue(job_queue: &JobQueue, config: &ScheduleConfig) -> Res
     job.max_retries = config.max_retries;
     job.tags = config.tags.clone();
     job.metadata = config.metadata.clone();
+    // A schedule registered by an app (`jobs.schedule` stamps `plugin:<app>`)
+    // runs as that app's service identity. A framework/integration schedule has
+    // no tag and keeps the historical "system enqueued it" (`created_by` unset).
+    if let Some(app) = config
+        .tags
+        .iter()
+        .find_map(|tag| tag.strip_prefix("plugin:").filter(|app| !app.is_empty()))
+    {
+        job.created_by = Some(format!("app:{app}"));
+    }
     job_queue.enqueue(job).await
 }
 

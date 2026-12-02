@@ -17,6 +17,7 @@
 //! (`serve`, `run`, `dev`), and the `421` Host allow-list belongs to the same
 //! decision: a process is authoritative for its site's `host_name`.
 
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -629,6 +630,9 @@ fn migrate_site(manager: &SiteManager, name: &str, target: Option<u32>) -> Resul
                 (version.clone(), version)
             },
         )?;
+        for app in &config.apps {
+            super::lifecycle::record(Some(&pool), app, "migrate");
+        }
     }
     Ok(())
 }
@@ -661,6 +665,25 @@ fn install_app(manager: &SiteManager, site: &str, app: &str, force: bool) -> Res
     let site_config = manager.get(site)?;
     let database = site_database(manager, &site_config);
     let instance = manager.instance_world(site, app)?;
+    // The world template normally ships `plugin.toml`; an app installed before
+    // service identities existed may not. Copy the catalogue manifest into the
+    // instance so the service-role request is available at boot, then validate
+    // it against the `grants.toml` the template carried.
+    let catalogue_manifest = package.join(ferris_core::site::PLUGIN_MANIFEST);
+    if catalogue_manifest.is_file() {
+        fs::copy(
+            &catalogue_manifest,
+            instance.join(ferris_core::site::PLUGIN_MANIFEST),
+        )
+        .with_context(|| {
+            format!(
+                "cannot copy the manifest of `{app}` into {}",
+                instance.display()
+            )
+        })?;
+    }
+    ferris_wasm::service_identity::ServiceIdentity::from_world(app, &instance)
+        .with_context(|| format!("app `{app}` has an invalid service identity"))?;
     let rt = crate::runtime::block_on_runtime(Some(2))?;
     let pool = rt.block_on(ferris_db::create_pool(&database))?;
     // The instance world is now in the site: apply the app's file metadata to
@@ -713,7 +736,7 @@ fn install_app(manager: &SiteManager, site: &str, app: &str, force: bool) -> Res
         let component = instance.join(format!("{app}.wasm"));
         super::app_hooks::run_component(
             &rt,
-            pool,
+            pool.clone(),
             &plugins,
             app,
             &component,
@@ -722,6 +745,7 @@ fn install_app(manager: &SiteManager, site: &str, app: &str, force: bool) -> Res
             Some(&manifest.version),
         )?;
     }
+    super::lifecycle::record(Some(&pool), app, "install");
     info!(
         "Installed {} {} in site '{}' at {}",
         manifest.name,
@@ -751,6 +775,13 @@ fn uninstall_app(manager: &SiteManager, site: &str, app: &str, purge: bool) -> R
         );
     }
     manager.uninstall_app(site, app, purge)?;
+    let site_config = manager.get(site)?;
+    let rt = crate::runtime::block_on_runtime(Some(1))?;
+    let pool = rt.block_on(ferris_db::create_pool(&site_database(
+        manager,
+        &site_config,
+    )))?;
+    super::lifecycle::record(Some(&pool), app, "uninstall");
     if purge {
         warn!(
             "Site '{site}': purged the instance of `{app}` (its data, files and secrets). \

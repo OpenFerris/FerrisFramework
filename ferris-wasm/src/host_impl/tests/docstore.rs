@@ -556,6 +556,51 @@ async fn certificate_service_mode_never_opts_into_anonymous_authorization() {
     );
 }
 
+/// `platform.can` and `data.get` answer the same question for the same
+/// principal: administrator allowed, plain user denied, anonymous denied (the
+/// engine default-denies a missing user; `Guest` is a user, not "no user").
+#[tokio::test]
+async fn session_can_matches_docstore_get_for_the_same_principal() {
+    let host = test_host(memory_pool().await);
+    let created = host
+        .docstore_create("Probe", r#"{"title":"shared"}"#)
+        .await
+        .expect("create as admin");
+
+    assert!(
+        host.session_can("Probe", "read", Some(&created.name))
+            .await
+            .expect("admin verdict")
+    );
+    host.docstore_get("Probe", &created.name)
+        .await
+        .expect("admin get");
+
+    host.set_current_user(Some(plain_user("nobody@x")));
+    assert!(
+        !host
+            .session_can("Probe", "read", Some(&created.name))
+            .await
+            .expect("plain verdict")
+    );
+    assert!(
+        host.docstore_get("Probe", &created.name).await.is_err(),
+        "the plain user's get must be denied too"
+    );
+
+    host.set_current_user(None);
+    assert!(
+        !host
+            .session_can("Probe", "read", Some(&created.name))
+            .await
+            .expect("anonymous verdict")
+    );
+    assert!(
+        host.docstore_get("Probe", &created.name).await.is_err(),
+        "an anonymous get is default-denied, so can must be false"
+    );
+}
+
 /// H7/M: a row-level `session::can` check answers `false` for a row that
 /// does not exist, exactly like a row the caller may not see. The guest
 /// never learns whether an arbitrary id exists.

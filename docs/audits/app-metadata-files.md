@@ -17,7 +17,10 @@ website, config, locales, dependencias, auth y red.
 Reglas:
 
 - La app **no** puede autoaprobarse permisos ni roles; los archivos declaran y
-  el operador aprueba.
+  el operador aprueba. El rol de servicio (`service_roles` en `plugin.toml`)
+  sigue esta misma regla: su aprobación vive en `grants.toml` y el boot falla si
+  falta alguno. El modelo completo está en
+  [`service-identity.md`](service-identity.md).
 - Los archivos son la **fuente de verdad**. Reaplicar es idempotente.
 - Quitar un archivo **no borra** datos ni DocTypes: sólo deja de gestionarlos.
   El borrado es explícito y auditado (`ferris app prune`, futuro).
@@ -168,7 +171,15 @@ el host WASM (`--no-default-features`) no hay descriptor: `migrate` sigue
 validando forma, DocType y `server_script:`, y el chequeo de métodos ocurre al
 arrancar con componentes.
 
-### 3.4 `reports|print_formats|server_scripts|client_scripts/*.json`
+### 3.4 `plugin.toml` y `grants.toml`
+
+`plugin.toml` declara la petición de identidad de servicio en una lista plana
+(`service_roles`); `grants.toml` declara la aprobación del operador con el mismo
+nombre. No forman parte del bundle de metadata (`doctypes/`, `fixtures/`,
+`hooks.json`), pero viajan con la plantilla `world/` porque el boot los lee en el
+mundo de la instancia. Ver [`service-identity.md`](service-identity.md).
+
+### 3.5 `reports|print_formats|server_scripts|client_scripts/*.json`
 
 Una fila del DocType homónimo, con los campos que ya define Core/Framework.
 `name` obligatorio; el resto, igual que la API. Se aplican como upsert.

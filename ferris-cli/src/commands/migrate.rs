@@ -119,6 +119,9 @@ pub fn run(args: super::MigrateArgs, config: &CliConfig) -> Result<()> {
                 ferris_wasm::LifecycleHook::Migrate,
                 |_| (None, None),
             )?;
+            for app in &config.apps.enabled {
+                super::lifecycle::record(Some(&pool), app, "migrate");
+            }
         }
     }
     Ok(())

@@ -6,7 +6,6 @@ use crate::host::UserContext;
 use anyhow::Result;
 use ferris_auth::permissions::{Resource, check_permission};
 use ferris_auth::user::User;
-use ferris_core::permissions::{has_user_permissions_for, is_superuser};
 use ferris_document::engine::EngineContext;
 use ferris_document::naming::NamingSeriesStore;
 
@@ -27,67 +26,31 @@ impl RealHostApi {
         action: &str,
         name: Option<&str>,
     ) -> Result<bool> {
-        let user = self.current_user().unwrap_or_else(User::guest);
+        // The engine default-denies an operation with no `ctx.user`; `Guest` is
+        // a *user*, not the absence of one. `can` must answer the same question
+        // `data.get`/`data.list` answer, so an anonymous call is `false` even
+        // when a `Guest`/`Everyone` row would admit the `User::guest()` id.
+        let Some(user) = self.current_user() else {
+            return Ok(false);
+        };
         // Resolve the effective metadata once: it carries the declared `Link`
         // fields a `User Permission` needs, and the system read below must see
         // those columns instead of the system-only shape.
         let meta = ferris_schema::effective_meta(&self.pool, doctype).await?;
-
-        // Resolve the row once. A missing row and a denied row answer the
-        // same: the guest learns the verdict, never whether an arbitrary id
-        // exists (existence oracle).
-        let stored = match name {
-            Some(row_name) => {
-                // Row-level check: resolve the row under the system service
-                // principal (the same identity in-app notifications are written
-                // as), then evaluate the policy with `if_owner` bound so row
-                // ownership grants fire. The caller only ever learns the
-                // yes/no — never the owner.
-                let mut system = EngineContext::new(doctype, "");
-                system.meta = meta.as_ref();
-                system.user = Some(Self::notification_service_user());
-                match self.engine.get(&system, row_name).await {
-                    Ok(value) => Some(value),
-                    Err(ferris_core::Error::Document(ferris_core::DocumentError::NotFound {
-                        ..
-                    })) => return Ok(false),
-                    Err(e) => return Err(e.into()),
-                }
-            }
-            None => None,
-        };
-        let owner = stored.as_ref().map(|value| {
-            value
-                .get("owner")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string()
-        });
-
-        // A `User Permission` can narrow rows through a `Link` to another
-        // DocType (`Sales Order.customer`), which the DocType-level policy
-        // cannot see. Evaluate the same per-row predicate the engine uses on
-        // `get`/`list`; when the caller has no rule for this DocType this is a
-        // no-op, and a rule that cannot be proven admits the row (the engine
-        // had the full document, so the answer matches a subsequent `get`).
-        if let Some(document) = stored.as_ref()
-            && !is_superuser(&user)
-            && has_user_permissions_for(&user.id, doctype)
-        {
-            let mut ctx = EngineContext::new(doctype, "");
-            ctx.meta = meta.as_ref();
-            ctx.user = Some(user.clone());
-            if !ferris_document::user_permission_allows_document(&ctx, document) {
-                return Ok(false);
-            }
-        }
-
-        // `Permission` implements `std::str::FromStr`; a name outside the
-        // built-in rights is a **custom permission type**
-        // (`Permission Type`): resolve it against the same effective
-        // `Custom DocPerm` rows the Desk renders, so `approve` works through
-        // `platform.can` exactly like `read`.
         let Ok(action_enum) = action.parse::<ferris_auth::permissions::Permission>() else {
+            // A name outside the built-in rights is a **custom permission
+            // type** (`Permission Type`): resolve it against the same
+            // effective `Custom DocPerm` rows the Desk renders.
+            let owner = match name {
+                Some(row_name) => match self
+                    .system_row_owner(doctype, meta.as_ref(), row_name)
+                    .await?
+                {
+                    Some(owner) => Some(owner),
+                    None => return Ok(false),
+                },
+                None => None,
+            };
             return Ok(ferris_schema::has_custom_permission_on(
                 &self.pool,
                 &user,
@@ -98,11 +61,62 @@ impl RealHostApi {
             .await?);
         };
 
-        let resource = match (name, owner) {
-            (Some(row_name), Some(owner)) => Resource::new(doctype, row_name).with_owner(owner),
-            _ => Resource::new(doctype, "*"),
-        };
-        Ok(check_permission(&user, &resource, action_enum))
+        if let Some(row_name) = name {
+            // A named check goes through the engine's own authorization path,
+            // including document shares, explicit denies and per-row
+            // `User Permission` predicates. Re-implementing that here is what
+            // let `can` say yes while `get` denied the same row.
+            let ctx = self.doc_context(doctype, meta.as_ref());
+            return match self.engine.get_for(&ctx, row_name, action_enum).await {
+                Ok(_) => Ok(true),
+                Err(error) => {
+                    let denied = matches!(
+                        &error,
+                        ferris_core::Error::Authz(ferris_core::AuthzError::PermissionDenied { .. })
+                    ) || matches!(
+                        &error,
+                        ferris_core::Error::Document(ferris_core::DocumentError::NotFound { .. })
+                    );
+                    if denied { Ok(false) } else { Err(error.into()) }
+                }
+            };
+        }
+
+        // No row named: the DocType-wide question (`can` it act on any row?).
+        // The same `check_permission` predicate the engine uses, with the same
+        // principal. A `User Permission` narrows rows, not the right to ask.
+        Ok(check_permission(
+            &user,
+            &Resource::new(doctype, "*"),
+            action_enum,
+        ))
+    }
+
+    /// The stored owner of `row_name`, read as the host's notification service
+    /// principal. `Ok(None)` means the row does not exist; the caller answers a
+    /// verdict, never an existence oracle.
+    async fn system_row_owner(
+        &self,
+        doctype: &str,
+        meta: Option<&ferris_schema::DoctypeMeta>,
+        row_name: &str,
+    ) -> Result<Option<String>> {
+        let mut system = EngineContext::new(doctype, "");
+        system.meta = meta;
+        system.user = Some(Self::notification_service_user());
+        match self.engine.get(&system, row_name).await {
+            Ok(value) => Ok(Some(
+                value
+                    .get("owner")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+            )),
+            Err(ferris_core::Error::Document(ferris_core::DocumentError::NotFound { .. })) => {
+                Ok(None)
+            }
+            Err(error) => Err(error.into()),
+        }
     }
 
     pub(super) async fn session_can_many(

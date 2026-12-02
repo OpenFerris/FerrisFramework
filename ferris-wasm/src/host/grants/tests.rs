@@ -79,12 +79,14 @@ fn the_approval_prefers_the_app_root_over_the_world_fallback() {
         vec!["process".to_string()],
         vec!["api.root.test".to_string()],
         Vec::new(),
+        Vec::new(),
     )
     .save(&app.join(trust::GRANTS_FILE))
     .expect("root grants");
     trust::GrantSet::new(
         vec!["tls-client".to_string()],
         vec!["api.world.test".to_string()],
+        Vec::new(),
         Vec::new(),
     )
     .save(&app.join("world").join(trust::GRANTS_FILE))
@@ -112,6 +114,7 @@ fn the_approval_falls_back_to_the_world_copy() {
     trust::GrantSet::new(
         vec!["tls-client".to_string()],
         vec!["api.world.test".to_string()],
+        Vec::new(),
         Vec::new(),
     )
     .save(&app.join("world").join(trust::GRANTS_FILE))

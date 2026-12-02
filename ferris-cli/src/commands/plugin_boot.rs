@@ -301,6 +301,12 @@ pub async fn load(store: &Arc<PluginStore>, app: &AppComponent) -> Result<()> {
     let component = load_component(&app.path)
         .with_context(|| format!("cannot read app component {}", app.path.display()))?;
     let files = apply_files(store, app).await?;
+    store.bind_service_user(&app.name).with_context(|| {
+        format!(
+            "app `{}` has an invalid service identity in its world",
+            app.name
+        )
+    })?;
     store
         .swap_load_and_wire_owned(component, &app.name)
         .await
@@ -599,6 +605,10 @@ pub async fn bootstrap(
     // preload reads each app's `requires-apps`; nothing is registered or
     // swapped yet, so a published app can never outrun its dependency.
     let worlds = prepare_worlds(&pool, &dir, &discovered).await?;
+    // The service identity is resolved from the world's `plugin.toml` request
+    // and `grants.toml` approval before any job can run as it. A requested role
+    // the operator did not approve stops the boot naming app and role.
+    bind_service_identities(&store, &worlds)?;
     let (mut preloaded, requires) = preload_all(&store, &discovered).await?;
     let ordered = order_by_dependencies(&discovered, &requires)?;
 
@@ -646,6 +656,26 @@ async fn prepare_worlds(
         worlds.insert(app.name.clone(), world);
     }
     Ok(worlds)
+}
+
+/// Resolve every app's service principal from its world before publishing.
+///
+/// A world that requests a role `grants.toml` did not approve is a boot
+/// failure, not a silently narrowed identity: the app would otherwise enqueue
+/// work it believes runs as that role while the engine denied it.
+fn bind_service_identities(
+    store: &Arc<PluginStore>,
+    worlds: &BTreeMap<String, PathBuf>,
+) -> Result<()> {
+    for (app, world) in worlds {
+        store.bind_service_user(app).with_context(|| {
+            format!(
+                "app `{app}` has an invalid service identity in {}",
+                world.display()
+            )
+        })?;
+    }
+    Ok(())
 }
 
 /// Validate and apply every app's metadata bundle, in dependency order, and
@@ -986,6 +1016,41 @@ mod tests {
         let message = err.to_string();
         assert!(message.contains("ghost"), "{message}");
         assert!(message.contains(&dir.display().to_string()), "{message}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A world that requests a service role `grants.toml` did not approve fails
+    /// the boot naming the app and the role; it never runs with a narrower
+    /// identity than it asked for.
+    #[test]
+    fn an_unapproved_service_role_fails_the_boot() {
+        let rt = test_runtime();
+        let dir = scratch_dir("service-roles");
+        let world = dir.join("demo");
+        std::fs::create_dir_all(&world).unwrap();
+        std::fs::write(
+            world.join(ferris_wasm::trust::PLUGIN_MANIFEST),
+            "name = \"demo\"\nservice_roles = [\"Sales\"]\n",
+        )
+        .unwrap();
+        ferris_wasm::trust::GrantSet::new(
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            vec!["Support".to_string()],
+        )
+        .save(&world.join(ferris_wasm::trust::GRANTS_FILE))
+        .unwrap();
+
+        let error = rt.block_on(async {
+            let pool = ferris_db::memory_db().await.unwrap();
+            let store = new_store(pool, Some(&dir), None).unwrap();
+            store.bind_service_user("demo")
+        });
+        let error = error.expect_err("the boot must refuse an unapproved role");
+        let message = error.to_string();
+        assert!(message.contains("demo"), "{message}");
+        assert!(message.contains("Sales"), "{message}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

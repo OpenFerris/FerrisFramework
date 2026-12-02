@@ -112,6 +112,15 @@ tardío falla con error tipado; un lote con dos DocTypes iguales se rechaza.
 un job no puede actuar como usuario arbitrario; el operador ve y aprueba roles;
 queda traza app/job/principal.
 
+**Implementado (2026-12-02).** `plugin.toml.service_roles` es la petición y
+`grants.toml.service_roles` la aprobación; el boot resuelve
+`User { id: "app:<name>", roles: aprobados }`. Los jobs sellan `created_by` con
+el usuario ambiental o `app:<name>`, el worker lo entrega a `handle_job_as` y el
+lifecycle corre como `site-operator` con auditoría `AppLifecycle`.
+`platform.can` comparte identidad y autorización con `data.get` (incluido el
+caso anónimo). El contrato completo está en
+[`service-identity.md`](service-identity.md).
+
 **Riesgo:** dar principal de sistema a lifecycle sin aprobación convierte
 `app install` en ejecución arbitraria sobre DocTypes.
 

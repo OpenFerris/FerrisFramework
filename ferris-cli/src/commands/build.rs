@@ -104,6 +104,10 @@ fn write_package(app_dir: &Path, package_name: &str) -> Result<()> {
     for dir in ferris_core::plugins::WORLD_DIRS {
         std::fs::create_dir_all(world.join(dir))?;
     }
+    // The manifest travels with the template: a site copies only the world,
+    // and the boot reads `service_roles` from that copy to validate the
+    // operator's approval in `grants.toml`.
+    std::fs::copy(&manifest, world.join(ferris_core::site::PLUGIN_MANIFEST))?;
     // Exported customizations travel in the template; dev data/files/secrets
     // do not (the template creates them empty).
     let exported = app_dir.join("customizations");

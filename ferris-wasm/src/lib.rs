@@ -41,6 +41,7 @@ pub mod http;
 pub mod plugin;
 pub mod runtime;
 pub mod sandbox;
+pub mod service_identity;
 pub(crate) mod setup;
 pub mod store;
 pub mod tls;
@@ -74,6 +75,7 @@ pub use plugin::{
     PLUGIN_ROUTE_ID, Plugin, VIRTUAL_FIELD_ROUTE_ID, VIRTUAL_ROUTE_ID, lifecycle_request,
 };
 pub use runtime::{CACHE_DIR_ENV, RuntimeConfig, SharedRuntime};
+pub use service_identity::{ServiceIdentity, service_user, service_user_id};
 pub use store::PluginStore;
 // Publisher trust: the signed manifest and the operator's key/grant sets. The
 // public `GrantSet` above is the runtime capability set; the operator approval

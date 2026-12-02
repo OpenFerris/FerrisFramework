@@ -564,6 +564,7 @@ mod tests {
                 .map(|value| (*value).to_string())
                 .collect(),
             Vec::new(),
+            Vec::new(),
         )
     }
 

@@ -11,6 +11,7 @@ use tracing::{info, warn};
 use crate::Plugin;
 use crate::host_impl::RealHostState;
 use crate::runtime::SharedRuntime;
+use ferris_auth::User;
 use ferris_db::Db;
 
 /// The app plugins the host serves, keyed by name and atomically swappable.
@@ -60,6 +61,9 @@ pub struct PluginStore {
     /// Directory that holds every app world (`plugins/`); `None` for a store
     /// that hosts no apps (tools, tests).
     pub(super) worlds: Option<std::path::PathBuf>,
+    /// The service principal of each app, resolved from its world's
+    /// `plugin.toml` request and `grants.toml` approval at boot.
+    pub(super) service_users: RwLock<HashMap<String, User>>,
     /// Surface keys (`doctype:<name>`, `job:<type>`) already reported as
     /// unowned or ambiguous, so the event path logs once per name instead of
     /// once per document. Cleared on a swap: a reload can give the surface an
@@ -90,6 +94,7 @@ impl PluginStore {
             prepared: Mutex::new(HashMap::new()),
             compilations: AtomicU64::new(0),
             worlds: None,
+            service_users: RwLock::new(HashMap::new()),
             noticed: parking_lot::Mutex::new(HashSet::new()),
         }
     }
@@ -121,6 +126,33 @@ impl PluginStore {
     pub fn world_of(&self, name: &str) -> Option<std::path::PathBuf> {
         let root = self.worlds.as_ref()?;
         ferris_core::plugins::world_root_at(root, name).ok()
+    }
+
+    /// Resolve and publish `app`'s service principal from its world.
+    ///
+    /// A world that requests a role the operator did not approve is an error
+    /// naming the app and the role, before any job can run as that identity.
+    /// A store without a worlds root has nothing to read and binds nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::trust::TrustError`] from
+    /// [`crate::service_identity::ServiceIdentity::from_world`].
+    pub fn bind_service_user(&self, app: &str) -> Result<Option<User>> {
+        let Some(world) = self.world_of(app) else {
+            return Ok(None);
+        };
+        let identity = crate::service_identity::ServiceIdentity::from_world(app, &world)?;
+        self.service_users
+            .write()
+            .insert(app.to_string(), identity.user.clone());
+        Ok(Some(identity.user))
+    }
+
+    /// The service principal of `app`, once its world was bound.
+    #[must_use]
+    pub fn service_user(&self, app: &str) -> Option<User> {
+        self.service_users.read().get(app).cloned()
     }
 
     /// The database the host shares with the API, for host-side lookups that
@@ -179,6 +211,7 @@ impl PluginStore {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .retain(|(app, _), _| app != name);
         self.forget_prepared(name);
+        self.service_users.write().remove(name);
         let mut current = self.current.write();
         if current.as_deref() == Some(name) {
             *current = None;
