@@ -58,6 +58,9 @@ async fn a_request_overrides_locale_and_timezone_but_never_the_site() {
 /// not read from the message.
 #[tokio::test]
 async fn log_accepts_documented_levels_and_rejects_unknown_ones() {
+    // Serialize with `host::log`'s capture tests: `write` caches callsite
+    // interest process-wide, and this emitter runs under no subscriber.
+    let _scope = crate::test_scope::lock();
     let host = test_host(memory_pool().await);
     for level in ["debug", "info", "warn", "error"] {
         host.log("demo", level, "started").expect("level");
@@ -86,10 +89,12 @@ async fn log_accepts_documented_levels_and_rejects_unknown_ones() {
 ///
 /// [`HostApi`]: crate::host::HostApi
 #[tokio::test]
+#[allow(clippy::await_holding_lock)] // the lock serializes the shared tracing callsite; the log future does not yield
 async fn the_null_backend_keeps_the_same_log_limits() {
     use crate::host::{HostError, HostState, NullHost, classify_host_error};
     use std::sync::Arc;
 
+    let _scope = crate::test_scope::lock();
     let mut state = HostState::new(Arc::new(NullHost));
     state.set_plugin_name("demo");
 

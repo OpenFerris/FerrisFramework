@@ -78,7 +78,7 @@ pub use plugin::{
 };
 pub use runtime::{CACHE_DIR_ENV, RuntimeConfig, SharedRuntime};
 pub use service_identity::{ServiceIdentity, service_user, service_user_id};
-pub use store::PluginStore;
+pub use store::{AppEventOutboxStats, EventOutboxRow, EventOutboxSnapshot, PluginStore};
 // Publisher trust: the signed manifest and the operator's key/grant sets. The
 // public `GrantSet` above is the runtime capability set; the operator approval
 // is exported as `OperatorGrantSet` to keep the two meanings apart.

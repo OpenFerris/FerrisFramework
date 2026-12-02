@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Añadido
 
+- **Outbox duradero de eventos `after-*` (P0.5)**: los eventos de documento que
+  un plugin observa después del commit (`created`, `after-save`, `on-update`,
+  …) se persisten en `app_event_outbox` antes de intentar entregarlos. Un cupo
+  lleno, un reinicio, una recarga en caliente o un trap ya no pierden el
+  evento: el drenador lo reclama de forma atómica, lo entrega a la app dueña y
+  registra el resultado. Un fallo se reintenta con backoff exponencial y acaba
+  en `dead` (nunca se ignora); `list_dead_events`/`retry_dead_events` permiten
+  listarlos y reprocesarlos, y `event_outbox_snapshot` publica el gauge de
+  pendientes y los contadores por app. El cupo por app es una cuota de entrega
+  (lote y en vuelo), no de admisión: una escritura confirmada nunca se rechaza
+  ni se descarta.
 - **Server Script y Script Report con Rhai**: nuevo crate `ferris-script`
   (sandbox sin imports, `eval`, red, ficheros ni runtime; presupuesto de
   operaciones, pila, tamaños y 2 s). `Server Script` ejecuta sus filas

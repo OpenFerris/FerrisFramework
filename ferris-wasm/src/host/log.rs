@@ -143,8 +143,18 @@ mod tests {
     /// Every documented level is accepted and tagged with the app that logged.
     #[test]
     fn every_level_is_accepted_and_the_event_names_the_app() {
+        // `write` is the shared emitter exercised by other tests too; the
+        // callsite interest cache is process-wide and a concurrent emitter
+        // under no subscriber would mark a level as disabled. Serialize with
+        // the other emitters (`host_impl::tests::context`) and rebuild the
+        // cache against this capture.
+        let _scope = crate::test_scope::lock();
         let capture = Capture::default();
         tracing::subscriber::with_default(capture.clone(), || {
+            // Another test may have hit the same callsites under a dispatcher
+            // that filtered them out; the per-callsite interest cache is
+            // process-wide, so rebuild it against this capture before emitting.
+            tracing::callsite::rebuild_interest_cache();
             for level in LEVELS {
                 write("sensors", level, "probe").expect("a documented level is accepted");
             }
@@ -190,6 +200,7 @@ mod tests {
     /// message is refused rather than truncated.
     #[test]
     fn the_message_limit_is_enforced_without_truncation() {
+        let _scope = crate::test_scope::lock();
         let ok = "a".repeat(MAX_MESSAGE_BYTES);
         write("app", "info", &ok).expect("the exact limit is accepted");
 
