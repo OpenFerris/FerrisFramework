@@ -32,6 +32,7 @@ function field(
     link_filters: null,
     reqd: false,
     read_only: false,
+    defaulted: false,
     placeholder: null,
     description: null,
     placeholder_key: null,

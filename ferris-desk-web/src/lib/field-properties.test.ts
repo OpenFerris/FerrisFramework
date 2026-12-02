@@ -26,6 +26,7 @@ function field(fieldname: string, label: string, readOnly = false): FieldState {
     link_filters: null,
     reqd: false,
     read_only: readOnly,
+    defaulted: false,
     placeholder: null,
     description: null,
     placeholder_key: null,
