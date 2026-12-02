@@ -104,6 +104,10 @@ redis = { version = "0.24", features = ["tokio-comp", "connection-manager", "scr
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+# Exact decimal scalar for `Currency`/`Percent` (Core's `Value::Decimal`).
+# Already in the locked graph; the framework only adds the crate edge where it
+# reads or aggregates a decimal directly.
+rust_decimal = { version = "1.43", default-features = false, features = ["serde-str"] }
 # TypeScript declarations generated from the Rust DTOs (`#[derive(TS)]` +
 # `#[ts(export)]`). The Desk web app imports the generated files, so a renamed
 # field is a TypeScript compile error instead of a `undefined` in the browser.

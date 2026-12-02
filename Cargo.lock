@@ -1810,6 +1810,7 @@ dependencies = [
  "ferris-db",
  "ferris-document",
  "ferris-schema",
+ "rust_decimal",
  "serde",
  "serde_json",
  "tokio",
@@ -1892,6 +1893,7 @@ dependencies = [
  "dirs",
  "figment",
  "ring",
+ "rust_decimal",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -1904,6 +1906,7 @@ name = "ferris-db"
 version = "0.4.0"
 dependencies = [
  "ferris-core",
+ "rust_decimal",
  "serde_json",
  "sha2 0.10.9",
  "sqlx",
@@ -1952,6 +1955,7 @@ dependencies = [
  "ferris-db",
  "ferris-schema",
  "parking_lot",
+ "rust_decimal",
  "serde",
  "serde_json",
  "tokio",
@@ -2129,6 +2133,7 @@ dependencies = [
  "ferris-document",
  "ferris-schema",
  "ferris-script",
+ "rust_decimal",
  "serde",
  "serde_json",
  "tokio",
@@ -2248,6 +2253,7 @@ dependencies = [
  "redis",
  "reqwest",
  "ring",
+ "rust_decimal",
  "rustls",
  "rustls-pemfile",
  "serde",
@@ -5103,6 +5109,8 @@ checksum = "7653272e75dcac41dc199fbea6f5797633994fafd339943c06c9af16bf29cd3a"
 dependencies = [
  "arrayvec",
  "num-traits",
+ "serde",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -7385,6 +7393,7 @@ checksum = "a0181c14ddd6c7b8b0b0132a5f1ea2f32be0d893cd3ea97b6e3b28886b8a3d1c"
 dependencies = [
  "cfg-if",
  "rustversion",
+ "serde",
  "wasm-bindgen-macro",
  "wasm-bindgen-shared",
 ]

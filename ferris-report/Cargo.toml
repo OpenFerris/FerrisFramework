@@ -34,6 +34,7 @@ ferris-document = { path = "../../FerrisCore/ferris-document", optional = true }
 # report engine for its rows through the synchronous `ScriptSql` seam.
 ferris-script = { path = "../ferris-script", optional = true }
 axum = { workspace = true, optional = true }
+rust_decimal = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 chrono = { workspace = true }

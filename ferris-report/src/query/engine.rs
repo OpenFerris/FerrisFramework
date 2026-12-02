@@ -153,7 +153,7 @@ impl ReportEngine {
             .map(|row| {
                 columns
                     .iter()
-                    .map(|c| read_value(row, &c.fieldname))
+                    .map(|c| read_value(row, &c.fieldname, &c.fieldtype))
                     .collect::<Result<Vec<_>>>()
             })
             .collect::<Result<Vec<_>>>()?;
@@ -281,7 +281,7 @@ impl ReportEngine {
                                     .collect::<Vec<_>>()
                             })
                             .unwrap_or_default();
-                        aggregate_values(numbers, aggregate)
+                        aggregate_values(&numbers, aggregate)
                     })
                     .collect();
                 datasets.push(ChartDataset {

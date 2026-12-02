@@ -326,6 +326,9 @@ fn norm_string(value: &Value) -> String {
     if let Some(b) = value.as_bool() {
         return b.to_string();
     }
+    if let Value::Decimal(decimal) = value {
+        return ferris_core::canonical_decimal(*decimal);
+    }
     if let Some(i) = value.as_i64() {
         return i.to_string();
     }

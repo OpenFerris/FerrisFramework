@@ -168,6 +168,7 @@ fn csv_value(value: &Value) -> String {
         // A negative number opens with `-`, which a spreadsheet evaluates; the
         // TSV path already neutralises it, so CSV must too (RPT7).
         Value::Number(n) => csv_cell(&n.to_string()),
+        Value::Decimal(d) => csv_cell(&ferris_core::canonical_decimal(*d)),
         other => csv_cell(&other.to_json().to_string()),
     }
 }

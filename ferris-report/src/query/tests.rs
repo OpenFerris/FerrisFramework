@@ -236,6 +236,66 @@ async fn test_export_and_prepare_roundtrip() {
     assert_eq!(loaded.result.unwrap().total(), 2);
 }
 
+/// A `Currency` column is read as an exact `Decimal`, and the chart's sum is
+/// accumulated exactly before it becomes a plot coordinate.
+#[tokio::test]
+async fn currency_columns_stay_exact_in_a_report() {
+    use std::str::FromStr;
+
+    let db = db().await;
+    db.ensure_table(
+        "tab_money",
+        &[
+            Column::new("name", "VARCHAR(255)").not_null().primary_key(),
+            Column::new("amount", "TEXT"),
+        ],
+    )
+    .await
+    .unwrap();
+    for (name, amount) in [("M-1", "0.1"), ("M-2", "0.2")] {
+        db.execute(&Stmt::new(
+            "INSERT INTO tab_money (name, amount) VALUES (?, ?)",
+            vec![Value::from(name), Value::from(amount)],
+        ))
+        .await
+        .unwrap();
+    }
+
+    let report = QueryReport {
+        name: "Money".to_string(),
+        doctype: "ToDo".to_string(),
+        query: "SELECT name, 'all' AS bucket, amount FROM tab_money ORDER BY name".to_string(),
+        columns: vec![
+            ReportColumn::new("name", "Name", "Data"),
+            ReportColumn::new("bucket", "Bucket", "Data"),
+            ReportColumn::new("amount", "Amount", "Currency"),
+        ],
+        filters: vec![],
+        chart: Some(ChartConfig {
+            chart_type: ChartType::Bar,
+            x_field: "bucket".to_string(),
+            y_fields: vec!["amount".to_string()],
+            aggregate: Some(ChartAggregate::Sum),
+        }),
+    };
+
+    let engine = ReportEngine::new(db);
+    let result = engine.run(&report, &Value::Null).await.unwrap();
+    assert_eq!(
+        result.rows[0][2].as_decimal(),
+        Some(rust_decimal::Decimal::from_str("0.1").unwrap())
+    );
+    assert_eq!(
+        result.rows[1][2].as_decimal(),
+        Some(rust_decimal::Decimal::from_str("0.2").unwrap())
+    );
+
+    let chart = engine
+        .chart(&result, report.chart.as_ref().unwrap())
+        .unwrap();
+    assert_eq!(chart.datasets[0].values, vec![0.3]);
+}
+
 #[tokio::test]
 async fn test_chart_aggregation() {
     let db = db().await;
