@@ -7,12 +7,18 @@
  * view's reload and the metadata it already fetched — arrives through here.
  */
 
+import type { FormEvent } from "@bindings/FormEvent";
 import type { Level } from "@bindings/Level";
 import type { MessageKey } from "@bindings/MessageKey";
 import type { WriteVerb } from "@bindings/WriteVerb";
 import type { JsonValue } from "@bindings/serde_json/JsonValue";
 
-import type { Envelope, FormEnvelope, ListEnvelope } from "../../types/bridge";
+import type {
+  Envelope,
+  FormEnvelope,
+  FormView,
+  ListEnvelope,
+} from "../../types/bridge";
 
 export interface DeskHooks {
   /** MessageKey -> prose. The core never returns translated text. */
@@ -40,6 +46,13 @@ export interface FormHooks extends DeskHooks {
   onEnvelope: (envelope: FormEnvelope) => void;
   /** Observe every write answer (the Client Script `after_save` hook). */
   onWrite?: (result: FormWriteResult) => void | Promise<void>;
+  /**
+   * Deliver the facts the reducer observed in one pass (Client Script field and
+   * row events). Called after `onEnvelope` applied the view and before the
+   * effects run, so a listener sees the committed form and any write it makes
+   * is a new command.
+   */
+  onEvents?: (events: FormEvent[], view: FormView) => void | Promise<void>;
 }
 
 export interface ListHooks extends DeskHooks {

@@ -189,6 +189,33 @@ async fn the_http_route_publishes_only_the_doctype_scripts() {
     assert!(!body.contains("other.js"), "{body}");
 }
 
+/// The Desk may only *read* client scripts. `set_field_property` is a view
+/// affordance; a script cannot persist metadata or a permission through this
+/// route, and every write still goes through the server's own engine.
+#[tokio::test]
+async fn the_client_script_route_is_read_only() {
+    let _guard = crate::test_scope::lock();
+    let db = ferris_db::memory_db().await.expect("db");
+    register_fixture();
+    seed_client_scripts(&db).await;
+    let app = super::api_routes()
+        .layer(axum::Extension(AuthenticatedUser(system())))
+        .with_state(app_state(db).await);
+
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/scripts/client/Script%20Fixture")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"set_field_property":{"label":"X"}}"#))
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+}
+
 #[tokio::test]
 async fn the_catalogue_loads_enabled_event_and_api_rows() {
     let _guard = crate::test_scope::lock();

@@ -340,6 +340,54 @@ pub enum FormCommand {
     },
 }
 
+/// A fact the reducer observed while applying a command.
+///
+/// Events are not [`Effect`]s: an effect is something the adapter must *do*; an
+/// event is something that already *happened* and a subscriber may react to.
+/// The reducer emits them in the order the writes were applied and only when a
+/// command really changes the document:
+///
+/// * [`Self::FieldChanged`] — a top-level field took a new value.
+/// * [`Self::RowAdded`] / [`Self::RowRemoved`] / [`Self::RowChanged`] — a child
+///   row was appended, removed or had one cell written.
+///
+/// A `MoveChildRow` is a reorder, not a cell edit, and emits nothing; writing
+/// the value a field already holds emits nothing either. `Loaded` rebuilds the
+/// whole form and emits nothing: there is no previous value to compare against.
+///
+/// The adapter delivers these **after** it has applied the view, so a listener
+/// never observes a half-applied form, and before the listener's own writes can
+/// run — that is what lets the browser keep a single causal pass without a
+/// second rule engine (`ferris-desk-web/src/lib/client-scripts.ts`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum FormEvent {
+    /// A top-level field took a different value.
+    FieldChanged { field: String },
+    /// A child row was appended at `index` (0-based).
+    RowAdded { table: String, index: usize },
+    /// The child row at `index` was removed.
+    RowRemoved { table: String, index: usize },
+    /// One cell of the child row at `index` took a different value.
+    RowChanged {
+        table: String,
+        index: usize,
+        field: String,
+    },
+}
+
+/// What one command produced: the effects to execute and the events observed.
+///
+/// [`reduce`] keeps returning only the effects, which is what every existing
+/// caller and test expect; [`reduce_with_events`] is the same reduction with the
+/// events kept, and is what the wasm envelope publishes.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct FormReduction {
+    pub effects: Vec<Effect>,
+    pub events: Vec<FormEvent>,
+}
+
 /// One action the top bar may offer, derived from the state.
 // Each flag is an independent affordance of the wire contract; an enum per
 // action would only move the booleans one level down.
@@ -473,9 +521,22 @@ const fn actions_of(state: &FormState) -> FormActions {
 ///
 /// This is the only function that mutates a [`FormState`]. It is synchronous and
 /// side-effect free: every request, navigation and toast is returned as an
-/// [`Effect`] for the adapter.
+/// [`Effect`] for the adapter. The events the reduction observed are dropped
+/// here; callers that publish them use [`reduce_with_events`].
 pub fn reduce(state: &mut FormState, command: FormCommand) -> Vec<Effect> {
-    match command {
+    reduce_with_events(state, command).effects
+}
+
+/// Reduce one command, keeping both the effects and the observed events.
+///
+/// The two halves come from the same pass over the state: an event is only
+/// pushed after its write landed, so the order is the order the document
+/// changed. Emitting a `FieldChanged` for a value that did not change would
+/// make a listener run on every keystroke of an unchanged cell and is
+/// deliberately avoided.
+pub fn reduce_with_events(state: &mut FormState, command: FormCommand) -> FormReduction {
+    let mut events = Vec::new();
+    let effects = match command {
         FormCommand::Loaded { meta, doc, is_new } => loaded(state, meta, doc, is_new),
         FormCommand::MetaLoaded { meta } => meta_loaded(state, meta),
         FormCommand::LoadFailed { message } => load_failed(state, message),
@@ -498,16 +559,14 @@ pub fn reduce(state: &mut FormState, command: FormCommand) -> Vec<Effect> {
             Vec::new()
         }
         FormCommand::SetField { field, value } => {
-            if let Some(target) = state.fields.iter_mut().find(|f| f.fieldname == field) {
-                target.value = value;
-                target.defaulted = false;
+            if set_field_value(state, &field, value) {
+                events.push(FormEvent::FieldChanged { field });
             }
             Vec::new()
         }
         FormCommand::SetCheck { field, checked } => {
-            if let Some(target) = state.fields.iter_mut().find(|f| f.fieldname == field) {
-                target.value.checked = checked;
-                target.defaulted = false;
+            if set_check_value(state, &field, checked) {
+                events.push(FormEvent::FieldChanged { field });
             }
             Vec::new()
         }
@@ -516,11 +575,24 @@ pub fn reduce(state: &mut FormState, command: FormCommand) -> Vec<Effect> {
             row,
             field,
             value,
-        } => set_child_field(state, &table, row, &field, value),
-        FormCommand::AddChildRow { table, child_meta } => {
-            add_child_row(state, &table, child_meta.as_ref())
+        } => {
+            if let Some(event) = set_child_field(state, &table, row, &field, value) {
+                events.push(event);
+            }
+            Vec::new()
         }
-        FormCommand::RemoveChildRow { table, row } => remove_child_row(state, &table, row),
+        FormCommand::AddChildRow { table, child_meta } => {
+            if let Some(event) = add_child_row(state, &table, child_meta.as_ref()) {
+                events.push(event);
+            }
+            Vec::new()
+        }
+        FormCommand::RemoveChildRow { table, row } => {
+            if let Some(event) = remove_child_row(state, &table, row) {
+                events.push(event);
+            }
+            Vec::new()
+        }
         FormCommand::MoveChildRow { table, from, to } => move_child_row(state, &table, from, to),
         FormCommand::Blur { field } => {
             let _ = validate_field(&mut state.fields, &field);
@@ -540,6 +612,39 @@ pub fn reduce(state: &mut FormState, command: FormCommand) -> Vec<Effect> {
         FormCommand::Rename { to } => write::rename(state, &to),
         FormCommand::WriteSucceeded { verb, doc } => write::write_succeeded(state, verb, &doc),
         FormCommand::WriteFailed { verb, message } => write::write_failed(state, verb, message),
+    };
+    FormReduction { effects, events }
+}
+
+/// Write a top-level field, reporting whether it actually changed.
+fn set_field_value(state: &mut FormState, field: &str, value: FieldValue) -> bool {
+    match state
+        .fields
+        .iter_mut()
+        .find(|candidate| candidate.fieldname == field)
+    {
+        Some(target) if target.value != value => {
+            target.value = value;
+            target.defaulted = false;
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Flip a `Check`'s flag, reporting whether it actually changed.
+fn set_check_value(state: &mut FormState, field: &str, checked: bool) -> bool {
+    match state
+        .fields
+        .iter_mut()
+        .find(|candidate| candidate.fieldname == field)
+    {
+        Some(target) if target.value.checked != checked => {
+            target.value.checked = checked;
+            target.defaulted = false;
+            true
+        }
+        _ => false,
     }
 }
 
@@ -681,24 +786,27 @@ fn set_child_field(
     row: usize,
     fieldname: &str,
     value: Value,
-) -> Vec<Effect> {
-    let Some(field) = child_field_mut(state, table) else {
-        return Vec::new();
-    };
-    let Some(mut rows) = table_rows(field) else {
-        return Vec::new();
-    };
+) -> Option<FormEvent> {
+    let field = child_field_mut(state, table)?;
+    let mut rows = table_rows(field)?;
     let updated = match rows.get_mut(row) {
-        Some(Value::Object(map)) => {
+        // Only a different value is a change: retyping the same cell must not
+        // wake a row listener.
+        Some(Value::Object(map)) if map.get(fieldname) != Some(&value) => {
             map.insert(fieldname.to_owned(), value);
             true
         }
         _ => false,
     };
-    if updated {
-        write_table_rows(field, rows);
+    if !updated {
+        return None;
     }
-    Vec::new()
+    write_table_rows(field, rows);
+    Some(FormEvent::RowChanged {
+        table: table.to_owned(),
+        index: row,
+        field: fieldname.to_owned(),
+    })
 }
 
 /// The child grid's bookkeeping columns: never edited, never defaulted.
@@ -761,32 +869,36 @@ fn default_child_row(meta: &DynMeta) -> Value {
     Value::Object(row)
 }
 
-fn add_child_row(state: &mut FormState, table: &str, child_meta: Option<&DynMeta>) -> Vec<Effect> {
-    let Some(field) = child_field_mut(state, table) else {
-        return Vec::new();
-    };
+fn add_child_row(
+    state: &mut FormState,
+    table: &str,
+    child_meta: Option<&DynMeta>,
+) -> Option<FormEvent> {
+    let field = child_field_mut(state, table)?;
     // A value that does not parse is the document's data, not ours: the editor
     // refuses to mirror anything into it, so adding a row is a no-op.
-    let Some(mut rows) = table_rows(field) else {
-        return Vec::new();
-    };
+    let mut rows = table_rows(field)?;
+    let index = rows.len();
     rows.push(child_meta.map_or_else(|| Value::Object(Map::new()), default_child_row));
     write_table_rows(field, rows);
-    Vec::new()
+    Some(FormEvent::RowAdded {
+        table: table.to_owned(),
+        index,
+    })
 }
 
-fn remove_child_row(state: &mut FormState, table: &str, row: usize) -> Vec<Effect> {
-    let Some(field) = child_field_mut(state, table) else {
-        return Vec::new();
-    };
-    let Some(mut rows) = table_rows(field) else {
-        return Vec::new();
-    };
-    if row < rows.len() {
-        rows.remove(row);
-        write_table_rows(field, rows);
+fn remove_child_row(state: &mut FormState, table: &str, row: usize) -> Option<FormEvent> {
+    let field = child_field_mut(state, table)?;
+    let mut rows = table_rows(field)?;
+    if row >= rows.len() {
+        return None;
     }
-    Vec::new()
+    rows.remove(row);
+    write_table_rows(field, rows);
+    Some(FormEvent::RowRemoved {
+        table: table.to_owned(),
+        index: row,
+    })
 }
 
 fn move_child_row(state: &mut FormState, table: &str, from: usize, to: usize) -> Vec<Effect> {

@@ -4,23 +4,23 @@ import type { FormSectionItem } from "./FormSectionItem";
 /**
  * A rendered section: one grid of fields, optionally split by columns.
  */
-export type FormSection = {
+export type FormSection = { 
 /**
  * The tab this section belongs to (`""` is the implicit "General" tab).
  */
-tab: string,
+tab: string, 
 /**
  * The `Section Break` label, empty for the implicit first section.
  */
-heading: string,
+heading: string, 
 /**
  * How many columns the section's items flow into.
  */
-cols: number,
+cols: number, 
 /**
  * The `Section Break` declared the section collapsible.
  */
-collapsible: boolean,
+collapsible: boolean, 
 /**
  * The section starts collapsed. Computed with
  * [`crate::rules::is_collapsed`] on the current field values, so the

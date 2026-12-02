@@ -1,9 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import { missingExports } from "./wasm";
+import { missingExports, readFormView } from "./wasm";
+import type { FormArtifact } from "./wasm";
 
 const noop = (): void => {};
 const text = (): string => "";
+
+function formView(json: string): FormArtifact {
+  return { form_view: () => json } as unknown as FormArtifact;
+}
 
 describe("missingExports", () => {
   it("accepts a complete form artifact", () => {
@@ -58,6 +63,35 @@ describe("missingExports", () => {
         form_close: null,
       }),
     ).toEqual(["form_open", "form_close"]);
+  });
+
+  it("reads a bare FormView whose own `error` field is not a facade failure", () => {
+    const view = readFormView(
+      formView('{"doctype":"Task","error":null,"fields":[]}'),
+      1,
+    );
+    expect(view.ok).toBe(true);
+    if (view.ok) {
+      expect(view.value.doctype).toBe("Task");
+    }
+
+    const keyed = readFormView(
+      formView('{"doctype":"Task","error":{"key":"x","args":[]},"fields":[]}'),
+      1,
+    );
+    expect(keyed.ok).toBe(true);
+  });
+
+  it("recognises the form_view failure envelope", () => {
+    const failure = readFormView(
+      formView('{"error":{"code":"handle","message":"unknown form handle"}}'),
+      1,
+    );
+    expect(failure).toEqual({
+      ok: false,
+      error: { code: "handle", message: "unknown form handle" },
+    });
+    expect(readFormView(formView("{not json"), 1).ok).toBe(false);
   });
 
   it("does not require `version` here (load() checks it separately)", () => {

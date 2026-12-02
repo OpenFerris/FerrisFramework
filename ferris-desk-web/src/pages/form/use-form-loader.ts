@@ -31,19 +31,44 @@ import {
   createClientScriptEventRegistry,
   type ClientScriptEvent,
   type ClientScriptEventResult,
+  type FieldProperties,
 } from "@/lib/client-scripts";
 import { createHandleLease } from "@/lib/handle-lease";
 import { readPrefill, shouldPrefill } from "@/lib/form-query";
 import { isSingle } from "@/lib/meta";
 import { invalidateMeta, loadMeta } from "@/lib/meta-cache";
 import { translate } from "@/lib/translate";
-import { loadDesk, openForm, type FormArtifact, type WasmFailure } from "@/lib/wasm";
-import type { FormCommand, FormView, JsonValue } from "@/types/bridge";
+import {
+  loadDesk,
+  openForm,
+  readFormView,
+  type FormArtifact,
+  type WasmFailure,
+} from "@/lib/wasm";
+import type {
+  FieldState,
+  FormCommand,
+  FormView,
+  JsonValue,
+} from "@/types/bridge";
 
 /** The Client Script writes the loader performs once the form exists. */
 export interface FormScriptPorts {
   sendText: (field: string, text: string) => void;
   sendCheck: (field: string, checked: boolean) => void;
+  setFieldProperty: (field: string, properties: FieldProperties) => void;
+}
+
+/** The committed value of a field, as the script event payload carries it. */
+function fieldValue(
+  fields: readonly FieldState[],
+  field: string,
+): string | boolean {
+  const state = fields.find((candidate) => candidate.fieldname === field);
+  if (state === undefined) {
+    return "";
+  }
+  return state.fieldtype === "Check" ? state.value.checked : state.value.text;
 }
 
 export interface FormLoaderDeps {
@@ -121,6 +146,39 @@ export function useFormLoader(deps: FormLoaderDeps) {
       await scriptEvents.emit("refresh", body);
     }
   }
+
+  /**
+   * Repaint one field from the form core (`ferris.refresh_field`).
+   *
+   * `form_view` is a pure projection read: no `/api` request and no full
+   * document reload. Only the named field's entry is replaced in the view
+   * signal, so Solid repaints that field and leaves the rest of the form as it
+   * was.
+   */
+  const refreshField = async (field: string): Promise<void> => {
+    const module = artifact();
+    const target = lease.current();
+    if (disposed || module === null || target === null) {
+      return;
+    }
+    const read = readFormView(module, target);
+    if (!read.ok) {
+      return;
+    }
+    const current = view();
+    const fresh = read.value.fields.find(
+      (candidate) => candidate.fieldname === field,
+    );
+    if (current === null || fresh === undefined) {
+      return;
+    }
+    setView({
+      ...current,
+      fields: current.fields.map((candidate) =>
+        candidate.fieldname === field ? fresh : candidate,
+      ),
+    });
+  };
 
   /** Re-read the metadata into the live handle (layout writes). */
   async function refreshMeta(): Promise<void> {
@@ -210,6 +268,19 @@ export function useFormLoader(deps: FormLoaderDeps) {
         return;
       }
       setView(envelope.view);
+    },
+    onEvents: async (events, current) => {
+      if (disposed) {
+        return;
+      }
+      for (const event of events) {
+        // The registry reads the committed value from the view this command
+        // produced. A handler that writes dispatches a new command; its own
+        // events arrive with that command's view.
+        await scriptEvents.dispatchFormEvent(event, (field) =>
+          fieldValue(current.fields, field),
+        );
+      }
     },
     onWrite: async (result) => {
       // Only a successful Save runs `after_save`; submit/cancel/delete keep
@@ -373,6 +444,8 @@ export function useFormLoader(deps: FormLoaderDeps) {
         isStale: stale,
         sendText: ports.sendText,
         sendCheck: ports.sendCheck,
+        setFieldProperty: ports.setFieldProperty,
+        refreshField,
         reload: () => hooks.reload(),
         events,
       });

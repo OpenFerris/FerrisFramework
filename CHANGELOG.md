@@ -38,9 +38,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (autenticado) entrega los `name`/`script` enabled para el DocType. `FormPage`
   los ejecuta una vez por apertura como módulo blob con `import()`, nunca con
   `eval`/`new Function`, y expone la API mínima `ferris`: `doc`, `get_value`,
-  `set_value`, `refresh`, `call`, `notify` y `log`. Cada escritura pasa por los
-  comandos del core del formulario; un script que falla se registra y se salta
-  sin tumbar el documento. El servidor no ejecuta el JavaScript.
+  `set_value`, `refresh`, `refresh_field`, `set_field_property`, `call`,
+  `notify`, `log`, los eventos de ciclo de vida y los de campo/fila
+  (`on_field_change`, `on_row_add`, `on_row_remove`, `on_row_change`). El
+  reducer puro emite `FormEvent` (`FieldChanged`, `RowAdded`, `RowRemoved`,
+  `RowChanged`) sólo ante un cambio real; el envelope wasm los publica y el
+  Desk los entrega tras aplicar la vista, con una guarda de pasada que evita
+  reentradas y ping-pong. `refresh_field` repinta un campo desde el core sin
+  leer el documento y `set_field_property` cambia `label`/`read_only`/`hidden`
+  sólo en la vista (lista blanca), nunca metadata persistida. Cada escritura
+  pasa por los comandos del core del formulario; un script que falla se
+  registra y se salta sin tumbar el documento. El servidor sigue revalidando
+  cada escritura y no ejecuta el JavaScript.
 - **Workspace pages**: `/workspace/:name` abre la página guardada de un
   `Workspace` con shortcuts, tarjetas de links, charts, number cards, quick
   lists y bloques de HTML saneado. Cada bloque lee su propio documento; si falta
