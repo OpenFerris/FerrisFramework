@@ -51,6 +51,14 @@ export async function formCommand(
     return;
   }
   hooks.onEnvelope(envelope.value);
+  // The view is already applied: a listener sees the committed form. Dispatch
+  // before the effects so a handler's own `set_value` is the next command, not
+  // a write inside this one (the registry skips a handler that is still
+  // running, which is what breaks a feedback loop).
+  const events = envelope.value.events ?? [];
+  if (events.length > 0) {
+    await hooks.onEvents?.(events, envelope.value.view);
+  }
   await runFormEffects(module, handle, envelope.value.effects, hooks);
 }
 

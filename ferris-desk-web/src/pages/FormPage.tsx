@@ -131,6 +131,7 @@ export default function FormPage() {
     doc: form.doc,
     activeTab: form.activeTab,
     childMeta: actions.childMeta,
+    fieldProperties: actions.fieldProperties,
     reload: form.reload,
     invokeMethod: actions.invokeMethod,
     send: actions.send,
@@ -141,6 +142,7 @@ export default function FormPage() {
   const scriptPorts = {
     sendText: actions.sendText,
     sendCheck: actions.sendCheck,
+    setFieldProperty: actions.setFieldProperty,
   };
   const load = () => void form.load(scriptPorts);
 

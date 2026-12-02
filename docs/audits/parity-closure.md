@@ -48,7 +48,7 @@ La matriz pública actualizada está en
 | B1 | `POST /api/method/run_doc_method` con permiso `Read` y método registrado. | `ferris-api/src/router/methods.rs`, tests `document_routes` |
 | B2 | `AfterDelete`; `BeforeInsert` antes de validar; submit ejecuta validate/on_update/on_change; batch delete emite OnTrash/AfterDelete. | `ferris-core/src/hooks/point.rs`, `ferris-document/src/engine/write/*` |
 | B4 | `PATCH /api/resource/{doctype}/{name}` como `db_set`, con campos protegidos. | `router/resource.rs`, tests |
-| B6 | Client Script con `on/off/abort` y eventos `validate`/`before_save`/`after_save`/`refresh`. | `lib/client-scripts.ts`, `use-form-actions.ts`, tests |
+| B6 | Client Script con `on/off/abort`, eventos `validate`/`before_save`/`after_save`/`refresh` y eventos de campo/fila (`FormEvent` del Core) con `refresh_field` y `set_field_property` en la vista. | `lib/client-scripts.ts`, `ferris-desk-core/src/form.rs`, `useClientScripts.ts`, tests |
 | B7 | `write-disposition.silent` respetado en create/update/delete; `apply-ops` emite hooks post-borrado. | `ferris-wasm/src/host/imports/data.rs`, tests `docstore` |
 
 ### C. Usuarios y permisos

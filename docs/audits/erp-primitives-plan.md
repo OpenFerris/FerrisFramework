@@ -22,7 +22,7 @@ externas y **no** se han verificado aquí.
 | P1.7 | Defaults / `fetch_from` | **Parcial** | `Today/Now/__user/:Company` no existen (0 ocurrencias). Defaults de servidor sólo para `Single`; en el resto se guardan literales o no se aplican. `fetch_from` sólo en el Desk. No hay `DefaultProvider`. |
 | P1.8 | `select` / Links / `link_filters` | **Parcial** | No hay `Permission::Select`; el flag `select` de `Custom DocPerm` es un override de reglas, no el derecho. `validate_link` es un **no-op** que dice lo contrario en su comentario; un Link inexistente se guarda. `link_filters` no existe. |
 | P1.9 | Decimal/moneda | **Parcial** | El DDL es `NUMERIC(21,9)`/`DECIMAL`, no `DOUBLE`, pero el bind, la lectura y los agregados son `f64`: la precisión se pierde en Rust. No hay `rust_decimal`; `bigdecimal` entra sólo por `sqlx`. |
-| P1.10 | Client Script campo/grid | **Parcial** | Existe API (`doc`, `get_value`, `set_value`, `refresh`, `call`, `on/off`) y 4 eventos (`validate`, `before_save`, `after_save`, `refresh`). No hay `on_field_change`, eventos de fila, `refresh_field` ni `set_field_property`. |
+| P1.10 | Client Script campo/grid | **Hecho** | API con `doc`, `get_value`, `set_value`, `refresh`, `refresh_field`, `set_field_property`, `call`, `on/off` y `on_field_change`/`on_row_add`/`on_row_remove`/`on_row_change`. El reducer puro emite `FormEvent` (`FieldChanged`, `RowAdded`, `RowRemoved`, `RowChanged`) sólo ante un cambio real; el envelope wasm los publica y el Desk los entrega tras aplicar la vista, con guarda de reentrada (un handler en ejecución no se repite en la misma pasada) y sin `eval`. `refresh_field` re-proyecta un campo sin leer el documento; `set_field_property` sólo cambia `label`/`read_only`/`hidden` en la vista (lista blanca) y el servidor revalida al guardar. |
 | P1.11 | Reportes grandes | **Parcial** | `Report` no declara filtros; Query Report los pinta desde placeholders, Script Report recibe `{}`. `PreparedReport` es andamiaje: tabla + `prepare` síncrono llamado sólo por un test, sin job ni ruta de creación. Topes 10k/50k y 30 s. |
 | P1.12 | Presupuestos | **Hecho (por export)** | Presupuesto propio para HTTP (10 s), job (60 s, acotado por `Job.timeout`), `describe` (30 s) y lifecycle (60 s), con techos de operador en `[wasm]` que fallan el boot si se exceden. El timeout de epoch es el error tipado `timeout` (504), no un trap. Queda la cuota por app/rol y las métricas. |
 | P1.13 | Import/export por cursor | **Parcial** | `MAX_IMPORT_ROWS = 1.000`, `MAX_EXPORT_ROWS = 10.000`, `OFFSET` confirmado. Sin keyset ni checkpoint persistido; el export pagina por offset. |
@@ -249,8 +249,9 @@ después de Fase 6.
 
 ### Fase 9 — Producto y operación (8–12 semanas)
 
-- **P1.10** Client Script: `on_field_change`, `refresh_field`, eventos de fila y
-  API de grid limitada; el servidor sigue siendo la autoridad.
+- **P1.10 (hecho)** Client Script: `FormEvent` de campo y fila en el Core,
+  `on_field_change`/`on_row_*`, `refresh_field` y `set_field_property` con lista
+  blanca; el servidor sigue siendo la autoridad.
 - **P1.14** Observabilidad por app: duración/espera de lock/memoria/traps/cola,
   `request_id` en logs, `job-id` en el contexto, endpoint de métricas.
 - **P1.15** Compatibilidad de DocTypes: desambiguar `Version`, decidir

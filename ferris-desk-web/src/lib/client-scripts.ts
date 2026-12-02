@@ -17,13 +17,58 @@
  *
  * The script body is its `onload`. `ferris.on` registers handlers for the
  * document lifecycle (`validate`, `before_save`, `after_save`, `refresh`) in a
- * pure registry; a guard handler may stop a save, but the server remains the
- * authority for every write.
+ * pure registry; `ferris.on_field_change` and the three `on_row_*` methods
+ * subscribe to the `FormEvent` facts the core emits after a command lands. A
+ * guard handler may stop a save, but the server remains the authority for every
+ * write.
+ *
+ * # Field and row events
+ *
+ * `ferris.on_field_change` and the three `on_row_*` methods subscribe to the
+ * `FormEvent` facts the core emits after a command lands. The registry
+ * (`./client-scripts/events.ts`) owns the rules: only real changes are
+ * delivered, a handler runs at most once per causal pass (so a `set_value`
+ * inside `on_field_change` cannot loop) and a throw is logged without taking
+ * the form down.
+ *
+ * `refresh_field` re-reads the form core (not the server) and repaints one
+ * field. `set_field_property` changes `label`, `read_only` or `hidden` in the
+ * view only: the persisted metadata is untouched and the server revalidates
+ * every write, so it is an affordance for an administrator-authored script, not
+ * a permission.
  */
 
 import type { JsonValue } from "@bindings/serde_json/JsonValue";
 
 import { apiGet, errorText, type FetchOutcome, type FetchSuccess } from "@/lib/effects";
+
+export {
+  ClientScriptAbort,
+  createClientScriptEventRegistry,
+  guardedSave,
+  isClientScriptEvent,
+  parseFieldProperties,
+  runSaveGuards,
+} from "./client-scripts/events";
+export type {
+  ClientScriptEvent,
+  ClientScriptEventResult,
+  ClientScriptEventRegistry,
+  ClientScriptHandler,
+  FieldChange,
+  FieldChangeHandler,
+  FieldProperties,
+  RowChange,
+  RowChangeHandler,
+} from "./client-scripts/events";
+import {
+  type ClientScriptEvent,
+  type ClientScriptEventRegistry,
+  type ClientScriptHandler,
+  type FieldChangeHandler,
+  type FieldProperties,
+  type RowChangeHandler,
+} from "./client-scripts/events";
 
 /** One enabled `Client Script` row, as the server publishes it. */
 export interface ClientScript {
@@ -36,189 +81,6 @@ export interface ClientScript {
 export type ClientScriptLoad =
   | { ok: true; value: ClientScript[] }
   | { ok: false; message: string };
-
-/** The document lifecycle points a Client Script may subscribe to. */
-export type ClientScriptEvent = "before_save" | "validate" | "after_save" | "refresh";
-
-/**
- * A lifecycle subscriber.
- *
- * The argument is the stored document at the moment the event fires (the save
- * response for `after_save`, the fresh read for `refresh`). The current field
- * values are still read through `ferris.get_value`, exactly like the script's
- * top-level body.
- *
- * A `false` from a guard event (`validate` or `before_save`) stops the save.
- */
-export type ClientScriptHandler = (doc: JsonValue) => unknown;
-
-/** The answer of one event dispatch: `ok: false` means a guard stopped the save. */
-export interface ClientScriptEventResult {
-  ok: boolean;
-  /** The message an author supplied through `ferris.abort`, or `null`. */
-  message: string | null;
-}
-
-/** The error `ferris.abort(message)` throws to stop a guarded save. */
-export class ClientScriptAbort extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "ClientScriptAbort";
-  }
-}
-
-/**
- * The registry behind `ferris.on`/`ferris.off`.
- *
- * It is pure (no DOM, no fetch), so the ordering and the failure policy are
- * testable without a browser. Handlers run in registration order. A guard
- * event stops at the first `false` or throw; a notification event logs the
- * failure and continues, because there is nothing to block after the write.
- */
-export interface ClientScriptEventRegistry {
-  /** Subscribe to `event`; the returned function unsubscribes. */
-  on(event: ClientScriptEvent, handler: ClientScriptHandler): () => void;
-  /** Remove one handler registered for `event`. */
-  off(event: ClientScriptEvent, handler: ClientScriptHandler): void;
-  /** Run every handler for `event`, in order, without rejecting. */
-  emit(event: ClientScriptEvent, doc: JsonValue): Promise<ClientScriptEventResult>;
-  /** Drop every subscription (a new form opening starts clean). */
-  clear(): void;
-  /** Drop every subscription and refuse new ones (page teardown). */
-  dispose(): void;
-  /** How many handlers are registered across every event. */
-  size(): number;
-}
-
-const GUARD_EVENTS: ReadonlySet<ClientScriptEvent> = new Set(["validate", "before_save"]);
-const CLIENT_SCRIPT_EVENTS: readonly ClientScriptEvent[] = [
-  "before_save",
-  "validate",
-  "after_save",
-  "refresh",
-];
-
-export function isClientScriptEvent(value: string): value is ClientScriptEvent {
-  return (CLIENT_SCRIPT_EVENTS as readonly string[]).includes(value);
-}
-
-/**
- * Run the two guard events in Frappe's order: `validate` then `before_save`.
- *
- * A `false`, a `ferris.abort(message)` or any throw stops the chain and is
- * answered as `ok: false`; the caller shows `message`, or its own fallback when
- * the author did not supply one.
- */
-export async function runSaveGuards(
-  events: Pick<ClientScriptEventRegistry, "emit">,
-  doc: JsonValue,
-): Promise<ClientScriptEventResult> {
-  for (const event of ["validate", "before_save"] as const) {
-    const result = await events.emit(event, doc);
-    if (!result.ok) {
-      return result;
-    }
-  }
-  return { ok: true, message: null };
-}
-
-/**
- * Guard then save.
- *
- * Keeping the callback separate is what lets the pure test prove the save is
- * never attempted when `validate` returns `false`: the guard owns the decision
- * and the caller only reaches `/api/resource` through `save`.
- */
-export async function guardedSave(
-  events: Pick<ClientScriptEventRegistry, "emit">,
-  doc: JsonValue,
-  save: () => void | Promise<void>,
-): Promise<ClientScriptEventResult> {
-  const gate = await runSaveGuards(events, doc);
-  if (!gate.ok) {
-    return gate;
-  }
-  await save();
-  return gate;
-}
-
-/** Build an empty registry; one instance lives per form opening. */
-export function createClientScriptEventRegistry(): ClientScriptEventRegistry {
-  const subscribers = new Map<ClientScriptEvent, ClientScriptHandler[]>();
-  let disposed = false;
-
-  const off = (event: ClientScriptEvent, handler: ClientScriptHandler): void => {
-    const list = subscribers.get(event);
-    if (list === undefined) {
-      return;
-    }
-    const index = list.indexOf(handler);
-    if (index !== -1) {
-      list.splice(index, 1);
-    }
-  };
-
-  return {
-    on(event, handler) {
-      if (disposed || !isClientScriptEvent(event)) {
-        return () => {};
-      }
-      const list = subscribers.get(event) ?? [];
-      list.push(handler);
-      subscribers.set(event, list);
-      let active = true;
-      return () => {
-        if (!active) {
-          return;
-        }
-        active = false;
-        off(event, handler);
-      };
-    },
-    off,
-    async emit(event, doc) {
-      if (disposed || !isClientScriptEvent(event)) {
-        return { ok: true, message: null };
-      }
-      const guard = GUARD_EVENTS.has(event);
-      // Snapshot the list: a handler may subscribe or unsubscribe while running.
-      for (const handler of [...(subscribers.get(event) ?? [])]) {
-        try {
-          const answer = await handler(doc);
-          if (guard && answer === false) {
-            return { ok: false, message: null };
-          }
-        } catch (error) {
-          const message =
-            error instanceof ClientScriptAbort
-              ? error.message
-              : error instanceof Error
-                ? error.message
-                : String(error);
-          if (guard) {
-            return { ok: false, message };
-          }
-          console.error(`[ferris] Client Script "${event}" handler failed: ${message}`, error);
-        }
-      }
-      return { ok: true, message: null };
-    },
-    clear() {
-      subscribers.clear();
-    },
-    dispose() {
-      disposed = true;
-      subscribers.clear();
-    },
-    size() {
-      let total = 0;
-      for (const list of subscribers.values()) {
-        total += list.length;
-      }
-      return total;
-    },
-  };
-}
 
 /**
  * The minimal, stable API a client script receives.
@@ -237,8 +99,32 @@ export interface ClientScriptApi {
   get_value(field: string): string | boolean;
   /** Write a field through the form core (`SetCheck` or `SetField`). */
   set_value(field: string, value: string | number | boolean | null): void;
-  /** Re-read the open document with the form's own reload. */
+  /** Re-read the open document with the form's own reload (a server read). */
   refresh(): void | Promise<void>;
+  /**
+   * Repaint one field from the form core, without a document read.
+   *
+   * It re-projects the committed value and flags for `field` only; it is the
+   * cheap counterpart of `refresh()` after a script wrote a cell or a value.
+   */
+  refresh_field(field: string): void | Promise<void>;
+  /**
+   * Change `label`, `read_only` or `hidden` for `field` **in this view only**.
+   *
+   * Anything else is ignored (the whitelist is those three keys). The change is
+   * not persisted and is not a permission: the server revalidates every write
+   * with the stored metadata, so a script is an administrator's tool, never a
+   * way around authorization.
+   */
+  set_field_property(field: string, properties: FieldProperties): void;
+  /** Run `handler` when `field` took a committed value. */
+  on_field_change(field: string, handler: FieldChangeHandler): () => void;
+  /** Run `handler` when a row is appended to `table`. */
+  on_row_add(table: string, handler: RowChangeHandler): () => void;
+  /** Run `handler` when a row is removed from `table`. */
+  on_row_remove(table: string, handler: RowChangeHandler): () => void;
+  /** Run `handler` when one cell of `table` changed. */
+  on_row_change(table: string, handler: RowChangeHandler): () => void;
   /** `POST /api/method/{method}`; answers the body, or `null` on failure. */
   call(method: string, params?: Record<string, JsonValue>): Promise<JsonValue | null>;
   /** Subscribe to a lifecycle event; the returned function unsubscribes. */
@@ -356,19 +242,24 @@ export async function runClientScripts(
       if (typeof module.default !== "function") {
         throw new Error("the script does not export an async function");
       }
+      const track = (unsubscribe: () => void): (() => void) => {
+        registered.push(unsubscribe);
+        return () => {
+          unsubscribe();
+          const index = registered.indexOf(unsubscribe);
+          if (index !== -1) {
+            registered.splice(index, 1);
+          }
+        };
+      };
       const scoped: ClientScriptApi = {
         ...api,
-        on: (event, handler) => {
-          const unsubscribe = api.on(event, handler);
-          registered.push(unsubscribe);
-          return () => {
-            unsubscribe();
-            const index = registered.indexOf(unsubscribe);
-            if (index !== -1) {
-              registered.splice(index, 1);
-            }
-          };
-        },
+        on: (event, handler) => track(api.on(event, handler)),
+        on_field_change: (field, handler) =>
+          track(api.on_field_change(field, handler)),
+        on_row_add: (table, handler) => track(api.on_row_add(table, handler)),
+        on_row_remove: (table, handler) => track(api.on_row_remove(table, handler)),
+        on_row_change: (table, handler) => track(api.on_row_change(table, handler)),
       };
       await (module.default as (ferris: ClientScriptApi) => Promise<void>)(scoped);
     } catch (error) {

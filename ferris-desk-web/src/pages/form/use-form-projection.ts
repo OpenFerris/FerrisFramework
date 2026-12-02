@@ -18,7 +18,9 @@ import {
   visibleActions,
   type DocTypeAction,
 } from "@/lib/form-doctype";
+import { applyFieldLabels } from "@/lib/field-properties";
 import { isRecord, projectSections, type ProjectedSection } from "@/lib/form-layout";
+import type { FieldProperties } from "@/lib/client-scripts";
 import {
   readAllowPrint,
   readFormProjection,
@@ -49,6 +51,8 @@ export interface FormProjectionDeps {
   activeTab: Accessor<string | null>;
   /** The child-metadata fallback cache filled by `ensureChildMeta`. */
   childMeta: Accessor<Record<string, unknown | null>>;
+  /** Client Script view-only overrides (labels are applied here). */
+  fieldProperties: Accessor<Record<string, FieldProperties>>;
   reload: () => void | Promise<void>;
   invokeMethod: (method: string, label: string) => void;
   send: (command: FormCommand) => void;
@@ -176,10 +180,22 @@ export function useFormProjection(deps: FormProjectionDeps) {
     (deps.view()?.sections ?? []).filter((section) => section.tab === active()),
   );
 
+  /**
+   * The view's fields with the Client Script label overrides applied.
+   *
+   * `read_only` and `hidden` are decided by the callbacks (`isReadOnly`,
+   * `isVisible`), which read the same map; `label` has to reach the rendered
+   * field, so it is merged into this projection. The core's `FormView` is never
+   * mutated.
+   */
+  const effectiveFields = createMemo(() =>
+    applyFieldLabels(deps.view()?.fields ?? [], deps.fieldProperties()),
+  );
+
   const projected = createMemo<ProjectedSection[]>(() =>
     projectSections(
       sections(),
-      deps.view()?.fields ?? [],
+      effectiveFields(),
       // Tags live in the sidebar panel, which owns the same field. Rendering a
       // second editor in the body duplicated the control and split attention.
       (field) => deps.isVisible(field) && field.fieldname !== "tags",
