@@ -841,6 +841,7 @@ async fn apply_ops_delete_emits_the_post_delete_hooks() {
         name: created.name.clone(),
         data: None,
         disposition: WriteDisposition::EmitEvents,
+        reference: None,
     }])
     .await
     .expect("the batch delete commits");

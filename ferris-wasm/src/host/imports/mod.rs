@@ -33,6 +33,7 @@ use wasmtime::component::{Accessor, HasSelf};
 mod cache;
 mod config;
 mod data;
+mod data_refs;
 mod datagrams;
 mod dns;
 mod events;

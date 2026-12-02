@@ -45,6 +45,11 @@ pub enum BridgeError {
     /// capabilities that need a profile, …).
     #[error("unsupported: {0}")]
     Unsupported(String),
+    /// The input is well formed data but breaks the call's contract: a
+    /// `write-op` naming the same row twice, a malformed `$ref` directive, an
+    /// empty batch handle.
+    #[error("invalid input: {0}")]
+    Invalid(String),
 }
 
 impl BridgeError {
@@ -75,6 +80,7 @@ pub fn classify_host_error(err: &anyhow::Error) -> HostError {
         return match bridge {
             BridgeError::Unimplemented(call) => HostError::Unimplemented(call.clone()),
             BridgeError::Unsupported(call) => HostError::Unsupported(call.clone()),
+            BridgeError::Invalid(message) => HostError::ValidationFailed(message.clone()),
         };
     }
     // A `?` on a `ferris_core::Result` wraps the concrete error as the anyhow
@@ -87,6 +93,7 @@ pub fn classify_host_error(err: &anyhow::Error) -> HostError {
             return match bridge {
                 BridgeError::Unimplemented(call) => HostError::Unimplemented(call.clone()),
                 BridgeError::Unsupported(call) => HostError::Unsupported(call.clone()),
+                BridgeError::Invalid(message) => HostError::ValidationFailed(message.clone()),
             };
         }
     }
@@ -110,7 +117,8 @@ fn classify_core_error(core: &ferris_core::Error) -> HostError {
         },
         Core::Document(doc) => match doc {
             ferris_core::DocumentError::NotFound { .. } => HostError::NotFound(core.to_string()),
-            ferris_core::DocumentError::AlreadyExists { .. } => {
+            ferris_core::DocumentError::AlreadyExists { .. }
+            | ferris_core::DocumentError::InvalidTransition { .. } => {
                 HostError::Conflict(core.to_string())
             }
             _ => HostError::ValidationFailed(core.to_string()),

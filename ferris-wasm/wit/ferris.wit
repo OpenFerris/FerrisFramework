@@ -419,13 +419,28 @@ interface data {
         fields: option<list<string>>,
     }
 
-    /// One write: `name` is required by `update`/`delete` and ignored by `create`/`upsert`
-    /// (which take it from the body); `data` is the JSON body, ignored by `delete`;
+    /// One write.
+    ///
+    /// `name` addresses an existing row for `update`/`delete`/`submit`/`cancel` and is
+    /// ignored by `create`/`upsert` (which take it from the body). `ref` is a **batch-local
+    /// handle**: a `create`/`upsert` that sets it registers the name it actually wrote
+    /// (including one minted by a naming series), and a later op in the same `apply` may
+    /// pass that handle instead of `name`. An existing-row op takes exactly one of `name`
+    /// and `ref`. Handles are unique per batch and only resolve to an op that ran earlier.
+    ///
+    /// `data` is the JSON body, ignored by `delete`. Any field value may be
+    /// `{"$ref": "<handle>"}`; the engine replaces it with the resolved name before
+    /// validating/writing, recursively through objects and arrays (child-table rows
+    /// included). Only that exact single-member object is a reference: a plain string is
+    /// never interpreted as one. An unknown handle, a forward reference, a duplicate
+    /// handle, or a `$ref` object with extra/non-string members is `validation-failed`.
+    ///
     /// `disposition` decides whether the app's own handlers re-enter.
     record write-op {
         kind: op-kind,
         doctype: string,
         name: option<string>,
+        ref: option<string>,
         data: option<string>,
         disposition: write-disposition,
     }
@@ -439,6 +454,15 @@ interface data {
         upsert,
         /// Remove the row; returns no document.
         delete,
+        /// Submit a draft row (`draft` -> `submitted`); `name` or `ref` is required and `data`
+        /// must be absent. The transition runs in the same transaction as the batch and
+        /// returns the submitted document. Submitting an already-submitted row is `conflict`,
+        /// not a no-op.
+        submit,
+        /// Cancel a submitted row (`submitted` -> `cancelled`); `name` or `ref` is required and
+        /// `data` must be absent. Same transaction and `conflict` rules as `submit`; a draft
+        /// cannot be cancelled.
+        cancel,
     }
 
     enum write-disposition {
@@ -506,13 +530,19 @@ interface data {
     /// one call covers the single fetch and the batch.
     get: async func(doctype: string, names: list<string>) -> result<list<option<document>>, error>;
 
-    /// Write one document; `none` for `delete`.
+    /// Write one document; `none` for `delete`. A `ref` in this call has no earlier op to
+    /// register it, so it does not resolve; use `apply` for any batch reference.
     write: async func(write: write-op) -> result<option<document>, error>;
 
     /// Apply a batch of writes as **one transaction**: if any op fails (validation,
     /// authorization, conflict, missing row) the whole batch rolls back. Positional result,
     /// `none` for a `delete`. This is the only batch primitive: a `create` op is just a write
-    /// whose `write-op` is `create`.
+    /// whose `write-op` is `create`. A batch may mix DocTypes and dispositions, and may create
+    /// a document and `submit`/`cancel` it in the same call: the transition is part of the
+    /// transaction, so the batch commits the new rows and the new `docstatus` together or
+    /// rolls both back. The `after-*` events of every op are delivered once, after the commit.
+    /// Use `write-op.ref` (and `{"$ref": "<handle>"}` in bodies) to address a row created
+    /// earlier in the same batch when its name is only known after the series is minted.
     apply: async func(ops: list<write-op>) -> result<list<option<document>>, error>;
 
     /// Count without materialising rows: the host pushes predicates and the count into SQL

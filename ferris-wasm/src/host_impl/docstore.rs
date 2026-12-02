@@ -438,11 +438,13 @@ impl RealHostApi {
             .collect())
     }
 
-    /// Apply a batch of `upsert`/`update`/`delete` writes as **one**
-    /// transaction (see `DocumentEngine::apply`). Each op gets a context for its
-    /// own `DocType`, so a single batch can span doctypes; any failing op rolls
-    /// the whole batch back. Returns the documents written by the write ops, in
-    /// op order (`delete` ops contribute none).
+    /// Apply a batch of `create`/`upsert`/`update`/`delete`/`submit`/`cancel`
+    /// writes as **one** transaction (see `DocumentEngine::apply`). Each op gets
+    /// a context for its own `DocType`, so a single batch can span doctypes; any
+    /// failing op rolls the whole batch back. A `submit`/`cancel` runs inside
+    /// the same transaction, so a batch can create a document and transition it
+    /// atomically. Returns the documents written by every non-delete op, in op
+    /// order (`delete` ops contribute none).
     pub(super) async fn docstore_apply(&self, ops: &[DocOp]) -> Result<Vec<DocRecord>> {
         // One registry lookup per op, kept alive for the whole batch: each
         // `ctx` borrows its own `DocType`'s declaration.
@@ -453,6 +455,7 @@ impl RealHostApi {
         let mut batch = Vec::with_capacity(ops.len());
         for (idx, op) in ops.iter().enumerate() {
             let op_kind = match op.kind.as_str() {
+                "create" => ApplyKind::Create(op_data(op)?),
                 "upsert" => ApplyKind::Upsert(op_data(op)?),
                 "update" => ApplyKind::Update {
                     name: op.name.clone(),
@@ -461,8 +464,18 @@ impl RealHostApi {
                 "delete" => ApplyKind::Delete {
                     name: op.name.clone(),
                 },
+                // A transition is identified by `name` alone; the bridge
+                // rejects a body before the batch reaches this point.
+                "submit" => ApplyKind::Submit {
+                    name: op.name.clone(),
+                },
+                "cancel" => ApplyKind::Cancel {
+                    name: op.name.clone(),
+                },
                 other => {
-                    anyhow::bail!("unknown `apply` op `{other}` (use upsert/update/delete)")
+                    anyhow::bail!(
+                        "unknown `apply` op `{other}` (use create/upsert/update/delete/submit/cancel)"
+                    )
                 }
             };
             let mut ctx = self.doc_context(&op.doctype, metas[idx].as_deref());
@@ -472,7 +485,11 @@ impl RealHostApi {
             if op.disposition == WriteDisposition::Silent {
                 ctx.suppress_events = true;
             }
-            batch.push(ApplyOp { ctx, op: op_kind });
+            batch.push(ApplyOp {
+                ctx,
+                op: op_kind,
+                reference: op.reference.clone(),
+            });
         }
         let stored = self.engine.apply(batch).await?;
         // `delete` ops contribute no document; walk the ops in step with the

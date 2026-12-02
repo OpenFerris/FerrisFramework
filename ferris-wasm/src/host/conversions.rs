@@ -107,6 +107,8 @@ pub(super) const fn op_kind_name(kind: wit_data::OpKind) -> &'static str {
         wit_data::OpKind::Update => "update",
         wit_data::OpKind::Upsert => "upsert",
         wit_data::OpKind::Delete => "delete",
+        wit_data::OpKind::Submit => "submit",
+        wit_data::OpKind::Cancel => "cancel",
     }
 }
 
@@ -117,6 +119,7 @@ pub(super) fn doc_op_from_wit(write: wit_data::WriteOp) -> DocOp {
         kind: op_kind_name(write.kind).to_string(),
         doctype: write.doctype,
         name: write.name.unwrap_or_default(),
+        reference: write.ref_,
         data: write.data,
         disposition: match write.disposition {
             wit_data::WriteDisposition::EmitEvents => WriteDisposition::EmitEvents,
@@ -588,22 +591,26 @@ mod tests {
             kind: wit_data::OpKind::Upsert,
             doctype: "Task".into(),
             name: None,
+            ref_: Some("task".into()),
             data: Some("{\"name\":\"T-1\"}".into()),
             disposition: wit_data::WriteDisposition::Silent,
         });
         assert_eq!(op.kind, "upsert");
         assert_eq!(op.name, "");
+        assert_eq!(op.reference.as_deref(), Some("task"));
         assert_eq!(op.disposition, WriteDisposition::Silent);
 
         let delete = DocOp::from_wit(wit_data::WriteOp {
             kind: wit_data::OpKind::Delete,
             doctype: "Task".into(),
             name: Some("T-1".into()),
+            ref_: None,
             data: None,
             disposition: wit_data::WriteDisposition::EmitEvents,
         });
         assert_eq!(delete.kind, "delete");
         assert_eq!(delete.name, "T-1");
+        assert_eq!(delete.reference, None);
         assert_eq!(delete.disposition, WriteDisposition::EmitEvents);
     }
 

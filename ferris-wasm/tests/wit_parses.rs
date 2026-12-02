@@ -879,13 +879,14 @@ fn data_surface_has_one_write_and_one_batch() {
             ("kind", "op-kind".to_string()),
             ("doctype", "string".to_string()),
             ("name", "option<string>".to_string()),
+            ("ref", "option<string>".to_string()),
             ("data", "option<string>".to_string()),
             ("disposition", "write-disposition".to_string()),
         ]
     );
     assert_eq!(
         enum_cases(&ctx, data, "op-kind"),
-        vec!["create", "update", "upsert", "delete"]
+        vec!["create", "update", "upsert", "delete", "submit", "cancel"]
     );
     assert_eq!(
         enum_cases(&ctx, data, "write-disposition"),

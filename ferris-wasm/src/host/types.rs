@@ -459,10 +459,17 @@ pub struct DocOp {
     pub kind: String,
     /// Target `DocType`.
     pub doctype: String,
-    /// Row name. Required by `update`/`delete`, ignored by `create`/`upsert`
-    /// (the body in `data` carries it).
+    /// Row name. Required by `update`/`delete`/`submit`/`cancel` unless
+    /// `reference` is set, ignored by `create`/`upsert` (the body in `data`
+    /// carries it).
     pub name: String,
+    /// Batch-local handle. A `create`/`upsert` registers the name it writes
+    /// under it; a later op in the same `apply` addresses that row through it.
+    pub reference: Option<String>,
     /// JSON body for `create`/`upsert`/`update`; `None` for `delete`.
+    ///
+    /// A field value may be `{"$ref": "<handle>"}`, which the engine replaces
+    /// with the name registered by an earlier `create`/`upsert` in the batch.
     pub data: Option<String>,
     /// Whether the app's own handlers re-enter on this write.
     #[serde(default)]

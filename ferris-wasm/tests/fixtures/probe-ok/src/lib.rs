@@ -194,6 +194,7 @@ impl Guest for Probe {
                     kind: ferris::framework::data::OpKind::Upsert,
                     doctype: "Equipo".to_string(),
                     name: None,
+                    ref_: None,
                     data: Some(payload.to_string()),
                     disposition: ferris::framework::data::WriteDisposition::Silent,
                 };
@@ -220,6 +221,7 @@ impl Guest for Probe {
                         kind: ferris::framework::data::OpKind::Upsert,
                         doctype: "Equipo".to_string(),
                         name: None,
+                        ref_: None,
                         data: Some(r#"{"name":"LIFECYCLE-1","probe":"install"}"#.to_string()),
                         disposition: ferris::framework::data::WriteDisposition::Silent,
                     };
@@ -337,6 +339,7 @@ impl Guest for Probe {
                     kind: ferris::framework::data::OpKind::Upsert,
                     doctype: "Equipo".to_string(),
                     name: None,
+                    ref_: None,
                     data: Some(r#"{"name":"JOB-1","probe":"job"}"#.to_string()),
                     disposition: ferris::framework::data::WriteDisposition::Silent,
                 };

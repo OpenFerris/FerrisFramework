@@ -150,9 +150,26 @@ Depende de Fase 0 (hooks post-commit) y Fase 2 (importes).
   «sin hooks».
 - Hooks `after-*` una sola vez, tras el commit.
 
-**Aceptación:** un `apply` crea factura + GL + SLE + saldo y la deja submitted
-en una transacción; si falla una línea no queda nada; `cancel` revierte en la
-misma transacción; el naming no se quema al revertir.
+- Referencias de lote (necesarias con series automáticas): `write-op.ref` es
+  un handle local; un `create`/`upsert` registra el nombre que realmente
+  escribió (incluido el acuñado por la serie) y los `update`/`delete`/
+  `submit`/`cancel` posteriores lo resuelven en lugar de `name`. Un op de fila
+  existente lleva exactamente uno de `name` y `ref`. Un handle duplicado, vacío
+  o desconocido es error tipado; sólo resuelve a ops **anteriores** del mismo
+  lote.
+- En el cuerpo JSON, `{"$ref": "<handle>"}` se sustituye por el nombre resuelto
+  antes de validar/escribir, recursivamente en objetos y arrays (incluidas
+  child tables). No se interpretan strings sueltos como referencias; un `$ref`
+  desconocido o con miembros extra/no-string es error tipado.
+- En el engine el mapa `handle -> name` vive en la transacción
+  (`ApplyOp.reference` + `BatchWrites`), así que un fallo revierte también las
+  referencias.
+
+**Aceptación:** un `apply` crea factura + GL + SLE + saldo (aunque la serie
+acuñe el nombre de la factura dentro de la transacción) y la deja submitted en
+una transacción; si falla una línea no queda nada; `cancel` revierte en la misma
+transacción; el naming no se quema al revertir; un `$ref`/`ref` inválido
+identifica el handle y revierte el lote.
 
 ### Fase 4 — P0.3 Declaración masiva (1 semana)
 
