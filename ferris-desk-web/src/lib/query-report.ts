@@ -145,7 +145,7 @@ export function parseQueryReportDefinition(value: unknown): QueryReportDefinitio
   };
 }
 
-function readColumn(value: unknown): ReportColumn | null {
+export function readColumn(value: unknown): ReportColumn | null {
   const record = asRecord(value);
   if (record === null) {
     return null;

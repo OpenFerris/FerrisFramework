@@ -49,10 +49,15 @@ impl JobQueuePort {
 
 impl QueuePort for JobQueuePort {
     fn enqueue(&self, request: &JobRequest) -> Result<()> {
-        let mut job = Job::new(request.job_type.clone(), request.payload.clone());
-        if let Some(queue) = &request.queue {
-            job.queue.clone_from(queue);
-        }
+        // `None` means the host's default queue, which is the queue the app
+        // worker consumes; `Job::new` would otherwise hardcode `default` and a
+        // deployment with a renamed queue would never claim the job.
+        let queue_name = request
+            .queue
+            .clone()
+            .unwrap_or_else(|| self.queue.default_queue().to_string());
+        let job =
+            Job::new(request.job_type.clone(), request.payload.clone()).with_queue(queue_name);
         let queue = self.queue.clone();
         self.handle.spawn(async move {
             if let Err(error) = queue.enqueue(job).await {
@@ -60,5 +65,42 @@ impl QueuePort for JobQueuePort {
             }
         });
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{JobQueue, QueueConfig};
+
+    /// A request without a queue lands on the queue the worker consumes, even
+    /// when the operator renamed it.
+    #[tokio::test]
+    async fn a_request_without_a_queue_uses_the_configured_default() {
+        let db = ferris_db::memory_db().await.expect("in-memory db");
+        let config = QueueConfig {
+            name: "custom".to_string(),
+            ..QueueConfig::default()
+        };
+        let queue = Arc::new(JobQueue::new_db(config, db));
+        queue.init().await.expect("queue schema");
+        let port = JobQueuePort::new(queue.clone());
+
+        port.enqueue(&JobRequest::new("sample", ferris_core::Value::Null))
+            .expect("accepted");
+
+        // The adapter enqueues on a spawned task; yield until it lands.
+        for _ in 0..100 {
+            if let Some(job) = queue
+                .pop_job("test-worker", Some("custom"))
+                .await
+                .expect("claim")
+            {
+                assert_eq!(job.name, "sample");
+                return;
+            }
+            tokio::task::yield_now().await;
+        }
+        panic!("the request never landed on the configured queue");
     }
 }

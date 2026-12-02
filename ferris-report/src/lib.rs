@@ -29,14 +29,19 @@
 pub mod export;
 #[cfg(feature = "http")]
 pub mod http;
+#[cfg(feature = "http")]
+pub mod job;
 pub mod query;
 #[cfg(feature = "http")]
 mod script;
 
 pub use export::{ExportFormat, export_rows};
 #[cfg(feature = "http")]
-pub use http::ReportModule;
+pub use http::{PreparedRuntime, ReportModule};
+#[cfg(feature = "http")]
+pub use job::{PREPARED_REPORT_JOB, PreparedReportJob};
 pub use query::{
-    ChartAggregate, ChartConfig, ChartData, ChartDataset, ChartType, PreparedReport,
-    PreparedReportStatus, QueryReport, ReportColumn, ReportEngine, ReportFilter, ReportResult,
+    ChartAggregate, ChartConfig, ChartData, ChartDataset, ChartType, PREPARED_PAGE_SIZE,
+    PreparedReport, PreparedReportPage, PreparedReportStatus, PreparedStore, QueryReport,
+    ReportColumn, ReportEngine, ReportFilter, ReportResult,
 };

@@ -28,6 +28,7 @@ import { For, Show } from "solid-js";
 import { tOr } from "@/app/text";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { FilterValueInput } from "@/components/list/filter-controls";
 import { ReportTable } from "@/components/collections/report/ReportTable";
@@ -38,6 +39,11 @@ import {
   type ReportExportFormat,
   type SavedReport,
 } from "@/lib/report-builder";
+import {
+  preparedExportUrl,
+  type PreparedReport,
+  type PreparedReportStatus,
+} from "@/lib/prepared-report";
 import type { QueryReportField } from "@/lib/query-report";
 import type { ReportColumn } from "@/lib/report";
 import type { JsonValue } from "@/types/bridge";
@@ -68,15 +74,52 @@ export interface SavedReportResultProps {
   queryValues: Readonly<Record<string, string>>;
   /** The current filter values have been sent to the runner at least once. */
   queryHasRun: boolean;
+  /** The prepared run the view is following, if any. */
+  prepared: PreparedReport | null;
+  /** A queue request or its status poll is in flight. */
+  preparing: boolean;
+  preparedPage: number;
+  preparedPages: number;
   onQueryFilter: (fieldname: string, value: string) => void;
   onQueryClear: () => void;
   onRun: () => void;
+  onPrepare: () => void;
+  onCancelPrepared: () => void;
+  onPreparedPage: (page: number) => void;
   onExport: (format: ReportExportFormat) => void;
   onBack: () => void;
 }
 
 function filterLabel(field: QueryReportField): string {
   return field.label ?? field.fieldname;
+}
+
+function preparedStatusText(status: PreparedReportStatus): string {
+  switch (status) {
+    case "queued":
+      return tOr("views.report.builder.prepare_queued", "Queued");
+    case "running":
+      return tOr("views.report.builder.prepare_running", "Preparing…");
+    case "completed":
+      return tOr("views.report.builder.prepare_completed", "Prepared");
+    case "failed":
+      return tOr("views.report.builder.prepare_failed_status", "Preparation failed");
+  }
+}
+
+function preparedBadgeVariant(
+  status: PreparedReportStatus,
+): "secondary" | "success" | "destructive" | "outline" {
+  switch (status) {
+    case "completed":
+      return "success";
+    case "failed":
+      return "destructive";
+    case "running":
+      return "secondary";
+    case "queued":
+      return "outline";
+  }
 }
 
 export function SavedReportResult(props: SavedReportResultProps) {
@@ -89,6 +132,8 @@ export function SavedReportResult(props: SavedReportResultProps) {
   /** The selected report declares filters the Desk paints before running it. */
   const filtered = () => props.queryFields.length > 0;
   const showTable = () => props.queryFields.length > 0 || props.columns.length > 0;
+  /** List Reports have no server-side async runner; only SQL/Rhai reports do. */
+  const canPrepare = () => query() || script();
 
   return (
     <section class="flex flex-col gap-4" aria-labelledby="saved-report-title">
@@ -137,6 +182,22 @@ export function SavedReportResult(props: SavedReportResultProps) {
                 ? tOr("views.report.builder.running", "Running…")
                 : tOr("views.report.builder.run", "Run report")}
             </Button>
+            <Show when={canPrepare()}>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={props.loading || props.preparing}
+                title={tOr(
+                  "views.report.builder.prepare_help",
+                  "Queue the report in the background and page its stored result.",
+                )}
+                onClick={props.onPrepare}
+              >
+                {props.preparing
+                  ? tOr("views.report.builder.preparing", "Preparing…")
+                  : tOr("views.report.builder.prepare", "Prepare")}
+              </Button>
+            </Show>
             <Button
               variant="outline"
               size="sm"
@@ -166,6 +227,60 @@ export function SavedReportResult(props: SavedReportResultProps) {
           </Show>
         </div>
       </header>
+
+      <Show when={props.prepared}>
+        {(run) => (
+          <div
+            class="flex flex-col gap-2 rounded-xl border bg-card p-4 text-card-foreground"
+            role="status"
+            aria-live="polite"
+            data-print-hide
+          >
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-2">
+                <Badge variant={preparedBadgeVariant(run().status)}>
+                  {preparedStatusText(run().status)}
+                </Badge>
+                <Show when={run().status === "completed"}>
+                  <span class="text-sm text-muted-foreground">
+                    {tOr("views.report.builder.prepare_rows", "{count} rows stored.", [
+                      ["count", String(run().rowCount)],
+                    ])}
+                  </span>
+                </Show>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <Show when={run().status === "queued" || run().status === "running"}>
+                  <Button variant="outline" size="sm" onClick={props.onCancelPrepared}>
+                    {tOr("views.report.builder.prepare_cancel", "Cancel")}
+                  </Button>
+                </Show>
+                <Show when={run().status === "completed"}>
+                  <a
+                    class="inline-flex h-8 items-center rounded-md border border-border px-3 text-sm font-medium hover:bg-muted"
+                    href={preparedExportUrl(run().id, "csv")}
+                  >
+                    {tOr("views.report.builder.prepare_download", "Download CSV")}
+                  </a>
+                </Show>
+              </div>
+            </div>
+            <Progress
+              value={run().progress}
+              aria-label={tOr(
+                "views.report.builder.prepare_progress",
+                "Preparing the report: {percent}%",
+                [["percent", String(run().progress)]],
+              )}
+            />
+            <Show when={run().status === "failed" && run().error}>
+              {(message) => (
+                <p class="break-words text-sm text-destructive">{message()}</p>
+              )}
+            </Show>
+          </div>
+        )}
+      </Show>
 
       <Show when={!executable()}>
         <div
@@ -362,6 +477,32 @@ export function SavedReportResult(props: SavedReportResultProps) {
               </Badge>
             </Show>
           </div>
+          <Show when={props.prepared?.status === "completed" && props.preparedPages > 1}>
+            <div class="flex flex-wrap items-center gap-2" data-print-hide>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={props.preparedPage <= 1}
+                onClick={() => props.onPreparedPage(props.preparedPage - 1)}
+              >
+                {tOr("views.report.builder.prepare_previous", "Previous page")}
+              </Button>
+              <span class="text-sm text-muted-foreground" aria-live="polite">
+                {tOr("views.report.builder.prepare_page", "Page {page} of {pages}", [
+                  ["page", String(props.preparedPage)],
+                  ["pages", String(props.preparedPages)],
+                ])}
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={props.preparedPage >= props.preparedPages}
+                onClick={() => props.onPreparedPage(props.preparedPage + 1)}
+              >
+                {tOr("views.report.builder.prepare_next", "Next page")}
+              </Button>
+            </div>
+          </Show>
           <p class="text-xs text-muted-foreground">
             {props.grouped
               ? tOr(

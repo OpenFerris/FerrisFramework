@@ -214,11 +214,10 @@ async fn a_declared_column_missing_from_the_result_is_an_error() {
 }
 
 #[tokio::test]
-async fn test_export_and_prepare_roundtrip() {
+async fn test_export_roundtrip() {
     let db = db().await;
     seed(&db).await;
     let engine = ReportEngine::new(db);
-    engine.init().await.unwrap();
 
     let filters = ferris_core::value!({ "status": "open" });
     let csv = engine
@@ -228,12 +227,40 @@ async fn test_export_and_prepare_roundtrip() {
     let csv = String::from_utf8(csv).unwrap();
     assert!(csv.starts_with("ID,Title\n"));
     assert!(csv.contains("TODO-3,Ship it"));
+}
 
-    let prepared = engine.prepare(&report(), &filters).await.unwrap();
-    assert_eq!(prepared.status, PreparedReportStatus::Completed);
-    let loaded = engine.get_prepared(&prepared.id).await.unwrap().unwrap();
-    assert_eq!(loaded.report, "Open Todos");
-    assert_eq!(loaded.result.unwrap().total(), 2);
+/// The prepared store keeps the run state and pages its rows: the parent row
+/// never carries the result, and a page outside the range is absent.
+#[tokio::test]
+async fn a_prepared_report_stores_its_rows_in_pages() {
+    let db = db().await;
+    seed(&db).await;
+    let store = super::PreparedStore::new(db.clone());
+    store.init().await.unwrap();
+
+    let queued = store
+        .create("Open Todos", &Value::Null, "ada@example.com")
+        .await
+        .unwrap();
+    assert_eq!(queued.status, PreparedReportStatus::Queued);
+    assert!(store.claim(&queued.id).await.unwrap());
+    assert!(store.get(&queued.id).await.unwrap().unwrap().status == PreparedReportStatus::Running);
+
+    let result = ReportResult {
+        columns: vec![ReportColumn::new("name", "ID", "Data")],
+        rows: vec![vec![Value::string("TODO-1")], vec![Value::string("TODO-3")]],
+    };
+    store.complete(&queued.id, &result).await.unwrap();
+
+    let loaded = store.get(&queued.id).await.unwrap().unwrap();
+    assert_eq!(loaded.status, PreparedReportStatus::Completed);
+    assert_eq!(loaded.row_count, 2);
+    assert_eq!(loaded.columns.len(), 1);
+
+    let page = store.page(&loaded, 1).await.unwrap().unwrap();
+    assert_eq!(page.total_pages, 1);
+    assert_eq!(page.rows.len(), 2);
+    assert!(store.page(&loaded, 2).await.unwrap().is_none());
 }
 
 /// A `Currency` column is read as an exact `Decimal`, and the chart's sum is

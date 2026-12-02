@@ -48,6 +48,13 @@ import {
 import { exportSavedReport } from "@/lib/report-export";
 import type { ReportColumn } from "@/lib/report";
 import {
+  cancelPreparedReport,
+  fetchPreparedPage,
+  fetchPreparedReport,
+  prepareReport,
+  type PreparedReport,
+} from "@/lib/prepared-report";
+import {
   isGroupedReport,
   isListReport,
   isQueryReport,
@@ -115,10 +122,36 @@ export function useSavedReports(props: SavedReportsSectionProps) {
   const [queryValues, setQueryValues] = createSignal<Record<string, string>>({});
   /** Whether the current values have been sent to the runner. */
   const [queryHasRun, setQueryHasRun] = createSignal(false);
+  /** The prepared run the current view is following, if any. */
+  const [prepared, setPrepared] = createSignal<PreparedReport | null>(null);
+  /** A prepare request or its poll is in flight; the UI stays interactive. */
+  const [preparing, setPreparing] = createSignal(false);
+  const [preparedPage, setPreparedPage] = createSignal(1);
+  const [preparedPages, setPreparedPages] = createSignal(0);
 
   let disposed = false;
   let reportsToken = 0;
   let runToken = 0;
+  let pollTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /** How often the prepared run's status is read while it is not terminal. */
+  const PREPARED_POLL_MS = 1500;
+
+  const stopPreparedPolling = (): void => {
+    if (pollTimer !== null) {
+      clearTimeout(pollTimer);
+      pollTimer = null;
+    }
+  };
+
+  /** Forget the followed run and stop its poll; the server-side job keeps going. */
+  const resetPrepared = (): void => {
+    stopPreparedPolling();
+    setPrepared(null);
+    setPreparing(false);
+    setPreparedPage(1);
+    setPreparedPages(0);
+  };
 
   const effectiveMeta = () =>
     reportDefinitionFields(props.meta).length > 0 ? props.meta : localMeta();
@@ -190,6 +223,7 @@ export function useSavedReports(props: SavedReportsSectionProps) {
     setQueryDefinition(null);
     setQueryValues({});
     setQueryHasRun(false);
+    resetPrepared();
   };
 
   /** Clear every result signal before a new run or selection. */
@@ -275,6 +309,7 @@ export function useSavedReports(props: SavedReportsSectionProps) {
 
     setLoading(true);
     resetResult();
+    resetPrepared();
     setQueryHasRun(false);
     const result = await runQueryReport(
       report.name,
@@ -292,6 +327,153 @@ export function useSavedReports(props: SavedReportsSectionProps) {
       setFailure(result.message);
     }
     setLoading(false);
+  };
+
+  /**
+   * Load one page of the prepared result into the same table state the direct
+   * run uses, so the view renders the columns the server stored.
+   */
+  const loadPreparedPage = async (
+    id: string,
+    page: number,
+    token: number,
+  ): Promise<void> => {
+    const result = await fetchPreparedPage(id, page);
+    if (disposed || token !== runToken) {
+      return;
+    }
+    if (!result.ok) {
+      setFailure(result.message);
+      return;
+    }
+    setColumns(result.value.columns);
+    setRows(result.value.rows);
+    setTotal(result.value.totalRows);
+    setPreparedPage(page);
+    setPreparedPages(result.value.totalPages);
+    setQueryHasRun(true);
+  };
+
+  /**
+   * Follow a prepared run without blocking the view: poll its status and, when
+   * it completes, load the first page. The previous result stays visible while
+   * the job runs.
+   */
+  const pollPrepared = (id: string, token: number): void => {
+    stopPreparedPolling();
+    setPreparing(true);
+    const tick = async (): Promise<void> => {
+      const result = await fetchPreparedReport(id);
+      if (disposed || token !== runToken) {
+        return;
+      }
+      if (!result.ok) {
+        setPreparing(false);
+        setFailure(result.message);
+        return;
+      }
+      setPrepared(result.value);
+      if (result.value.status === "completed") {
+        setPreparing(false);
+        await loadPreparedPage(id, 1, token);
+        return;
+      }
+      if (result.value.status === "failed") {
+        setPreparing(false);
+        return;
+      }
+      pollTimer = setTimeout(() => void tick(), PREPARED_POLL_MS);
+    };
+    void tick();
+  };
+
+  /**
+   * Queue a Query or Script Report with the current declared filters.
+   *
+   * The request only validates and queues; the worker executes it as this
+   * caller. The UI keeps rendering the previous table and shows the run's
+   * status in a small progress panel.
+   */
+  const prepareSaved = async (report: SavedReport): Promise<void> => {
+    if (preparing()) {
+      return;
+    }
+    const token = ++runToken;
+    const stale = (): boolean => disposed || token !== runToken;
+    let definition = queryDefinition();
+    if (definition === null || definition.name !== report.name) {
+      setLoading(true);
+      setFailure(null);
+      setDefinitionError(null);
+      const loaded = await fetchQueryReport(report.name);
+      if (stale()) {
+        return;
+      }
+      if (!loaded.ok) {
+        setQueryDefinition(null);
+        setDefinitionError(loaded.message);
+        setLoading(false);
+        return;
+      }
+      definition = loaded.value;
+      setQueryDefinition(definition);
+      setQueryValues(queryReportDefaults(queryReportFields(definition, fields())));
+    }
+
+    const resolved = queryReportFields(definition, fields());
+    const missing = missingDeclaredFilters(report.reportType, resolved, queryValues());
+    if (missing.length > 0) {
+      setFailure(requiredFilterText(missing));
+      setLoading(false);
+      return;
+    }
+
+    resetResult();
+    resetPrepared();
+    setPreparing(true);
+    const result = await prepareReport(
+      report.name,
+      queryReportPayload(resolved, queryValues()),
+    );
+    if (stale()) {
+      return;
+    }
+    setLoading(false);
+    if (!result.ok) {
+      setPreparing(false);
+      setFailure(result.message);
+      return;
+    }
+    setPrepared(result.value);
+    pollPrepared(result.value.id, token);
+  };
+
+  /** Cancel the followed run and forget its rows. */
+  const cancelPrepared = async (): Promise<void> => {
+    const current = prepared();
+    if (current === null) {
+      return;
+    }
+    stopPreparedPolling();
+    const result = await cancelPreparedReport(current.id);
+    if (!result.ok) {
+      pushToast("error", result.message);
+      return;
+    }
+    resetPrepared();
+    resetResult();
+  };
+
+  /** Move between the stored pages of the completed run. */
+  const goPreparedPage = (page: number): void => {
+    const current = prepared();
+    if (current === null || current.status !== "completed") {
+      return;
+    }
+    if (page < 1 || page > preparedPages()) {
+      return;
+    }
+    void loadPreparedPage(current.id, page, runToken);
   };
 
   /**
@@ -451,6 +633,19 @@ export function useSavedReports(props: SavedReportsSectionProps) {
       if (report === null) {
         return;
       }
+      // A reload must not replace a prepared result with a blocking direct
+      // run: refresh the page it is showing, or resume its poll.
+      const run = prepared();
+      if (run !== null) {
+        if (run.status === "completed") {
+          void loadPreparedPage(run.id, preparedPage(), runToken);
+          return;
+        }
+        if (run.status === "queued" || run.status === "running") {
+          pollPrepared(run.id, runToken);
+        }
+        return;
+      }
       if (isQueryReport(report.reportType)) {
         if (queryHasRun()) {
           void runDeclared(report);
@@ -475,6 +670,7 @@ export function useSavedReports(props: SavedReportsSectionProps) {
 
   onCleanup(() => {
     disposed = true;
+    stopPreparedPolling();
   });
 
   const closeBuilder = (): void => {
@@ -590,8 +786,15 @@ export function useSavedReports(props: SavedReportsSectionProps) {
     exportAllowed,
     mayDelete,
     mayEdit,
+    prepared,
+    preparing,
+    preparedPage,
+    preparedPages,
     refresh,
     runSaved,
+    prepareSaved,
+    cancelPrepared,
+    goPreparedPage,
     exportReport,
     remove,
     saved,

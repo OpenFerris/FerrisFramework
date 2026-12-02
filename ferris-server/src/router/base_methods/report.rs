@@ -31,7 +31,7 @@ impl MethodHandler for ReportListMethod {
     async fn call(&self, params: Value) -> Result<Value> {
         let params: ListParams = from_params(&params, REPORT_LIST_METHOD)?;
         let user = current_user(REPORT_LIST_METHOD)?;
-        let reports = ferris_report::http::available_reports(&self.api, &user).await?;
+        let reports = ferris_report::http::available_reports(&self.api.pool, &user).await?;
         let wanted = params
             .doctype
             .as_deref()
@@ -72,7 +72,7 @@ impl MethodHandler for ReportRunMethod {
         let user = current_user(REPORT_RUN_METHOD)?;
         let filters = params.filters.unwrap_or_else(empty_filters);
         let result =
-            ferris_report::http::run_report(&self.api, &user, &params.name, &filters).await?;
+            ferris_report::http::run_report(&self.api.pool, &user, &params.name, &filters).await?;
         to_value(&result)
     }
 }

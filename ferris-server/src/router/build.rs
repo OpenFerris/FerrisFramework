@@ -585,15 +585,10 @@ pub async fn build_router(
         }
         // Operational endpoints computed on demand, mounted with the rest of
         // the API so they share its session gate. `GET /health` stays the
-        // public liveness probe; these three report schema-adjacent data.
-        #[cfg_attr(not(feature = "report"), allow(unused_mut))]
-        let mut system = Router::new()
+        // public liveness probe; these report schema-adjacent data.
+        let system = Router::new()
             .route("/api/system/health", get(super::system::health))
             .route("/api/system/storage", get(super::system::storage));
-        #[cfg(feature = "report")]
-        {
-            system = system.route("/api/report/prepared", get(super::system::prepared));
-        }
         let mut api_router =
             ferris_api::api_router_with_modules(app_state.clone(), modules.modules()).merge(system);
         // Browser scripts for one DocType. Read-only `GET`, so it needs no CSRF

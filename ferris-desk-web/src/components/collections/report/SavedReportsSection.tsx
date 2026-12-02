@@ -63,11 +63,18 @@ export function SavedReportsSection(props: SavedReportsSectionProps) {
             queryFields={reports.queryFields()}
             queryValues={reports.queryValues()}
             queryHasRun={reports.queryHasRun()}
+            prepared={reports.prepared()}
+            preparing={reports.preparing()}
+            preparedPage={reports.preparedPage()}
+            preparedPages={reports.preparedPages()}
             onQueryFilter={(fieldname, value) =>
               reports.setQueryValues((current) => ({ ...current, [fieldname]: value }))
             }
             onQueryClear={reports.clearQueryFilters}
             onRun={() => void reports.runSaved(report())}
+            onPrepare={() => void reports.prepareSaved(report())}
+            onCancelPrepared={() => void reports.cancelPrepared()}
+            onPreparedPage={reports.goPreparedPage}
             onExport={reports.exportReport}
             onBack={() => reports.setSelected(null)}
           />

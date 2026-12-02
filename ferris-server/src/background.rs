@@ -114,6 +114,7 @@ pub async fn build_default_queue(settings: &ServerSettings, pool: &Db) -> Result
 /// back to the database when Redis is absent (R-FW-1a).
 pub async fn start_app_worker(
     settings: &ServerSettings,
+    pool: &Db,
     queue: Arc<JobQueue>,
     #[cfg(feature = "integrations")]
     integrations: ferris_integrations::runtime::IntegrationsContext,
@@ -126,6 +127,12 @@ pub async fn start_app_worker(
     // a `job_name` the scheduler enqueues actually runs instead of failing
     // loudly as "no handler".
     let mut dispatcher = JobDispatcher::new();
+    // Prepared reports are queued by the report module and executed here, as
+    // the account that asked for the run.
+    #[cfg(feature = "report")]
+    dispatcher.register(ferris_report::PreparedReportJob::new(pool.clone()));
+    #[cfg(not(feature = "report"))]
+    let _ = pool;
     #[cfg(feature = "integrations")]
     {
         // A scheduler-only or scheduler+worker process enqueues
