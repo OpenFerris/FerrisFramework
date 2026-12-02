@@ -244,3 +244,75 @@ async fn a_panicking_handler_fails_the_job_and_releases_its_slot() {
 
     handle.abort();
 }
+
+/// The worker turns `Job::created_by` into `JobContext::user_id`, so a handler
+/// knows who asked for the work. A job enqueued without a principal still runs
+/// and gets `None`.
+#[tokio::test]
+async fn a_handler_receives_the_jobs_creator_as_the_context_user() {
+    type Seen = Arc<parking_lot::Mutex<Vec<Option<String>>>>;
+
+    struct CaptureHandler {
+        seen: Seen,
+    }
+
+    #[async_trait]
+    impl JobHandler for CaptureHandler {
+        type Payload = ferris_core::Value;
+        type Output = ferris_core::Value;
+
+        fn job_name(&self) -> &'static str {
+            "capture"
+        }
+
+        async fn handle(&self, _payload: Self::Payload, ctx: JobContext) -> Result<Self::Output> {
+            self.seen.lock().push(ctx.user_id);
+            Ok(ferris_core::Value::Null)
+        }
+    }
+
+    let queue = queue().await;
+    queue
+        .enqueue(
+            Job::new("capture".to_string(), ferris_core::Value::Null).with_user("ada@example.com"),
+        )
+        .await
+        .expect("enqueue with a principal");
+    queue
+        .enqueue(Job::new("capture".to_string(), ferris_core::Value::Null))
+        .await
+        .expect("enqueue without a principal");
+
+    let seen: Seen = Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let mut worker = Worker::new(
+        WorkerConfig {
+            concurrency: 2,
+            poll_interval_ms: 10,
+            ..Default::default()
+        },
+        CaptureHandler { seen: seen.clone() },
+        queue.clone(),
+    );
+    let handle = tokio::spawn(async move { worker.start().await });
+
+    let mut captured = false;
+    for _ in 0..100 {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        if seen.lock().len() == 2 {
+            captured = true;
+            break;
+        }
+    }
+    handle.abort();
+    assert!(captured, "the worker must run both jobs");
+
+    let seen = seen.lock().clone();
+    assert!(
+        seen.contains(&Some("ada@example.com".to_string())),
+        "the handler must receive the job's creator: {seen:?}"
+    );
+    assert!(
+        seen.contains(&None),
+        "a job without a principal must still run: {seen:?}"
+    );
+}

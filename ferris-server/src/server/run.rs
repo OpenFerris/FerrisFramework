@@ -316,10 +316,10 @@ impl Server {
             }
         };
 
-        // Audit sink: the events are emitted by `ferris-api` (login/logout) and
-        // `ferris-files` (file reads), which cannot depend on the host. The
-        // sink spawns the write so a slow insert never delays the operation it
-        // describes; without it, `record` is a no-op.
+        // Audit sink: the events are emitted by `ferris-api` (login/logout),
+        // `ferris-files` (file reads) and the CLI (app lifecycle), which cannot
+        // depend on the host. The sink spawns the write so a slow insert never
+        // delays the operation it describes; without it, `record` is a no-op.
         let audit_pool = pool.clone();
         let installed = ferris_core::audit::set_sink(std::sync::Arc::new(move |event| {
             let pool = audit_pool.clone();
@@ -363,6 +363,20 @@ impl Server {
                     } => {
                         crate::observability::record_access(&pool, &user, &file_type, &reference)
                             .await;
+                    }
+                    ferris_core::audit::AuditEvent::AppLifecycle {
+                        app,
+                        action,
+                        principal,
+                    } => {
+                        crate::observability::record_activity(
+                            &pool,
+                            &format!("app_{action}"),
+                            &principal,
+                            "",
+                            &format!("App `{app}`: {action}"),
+                        )
+                        .await;
                     }
                 }
             });
