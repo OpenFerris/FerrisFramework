@@ -73,6 +73,10 @@ const DEFINITIONS: [&str; 4] = [
 }"#,
 ];
 
+/// The virtual provider and the schema registry are process-wide, so these
+/// multi-thread tests must not replace each other's registration mid-read.
+static GLOBAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 async fn store() -> PluginStore {
     let runtime = Arc::new(
         SharedRuntime::new(RuntimeConfig {
@@ -155,6 +159,7 @@ fn body(pairs: &[(&str, &str)]) -> Value {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_engine_computes_a_wasm_virtual_field_and_refuses_writes() {
+    let _guard = GLOBAL.lock().await;
     let Some(store) = wired_store().await else {
         return;
     };
@@ -222,6 +227,7 @@ async fn the_engine_computes_a_wasm_virtual_field_and_refuses_writes() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_failing_provider_and_an_unserved_field_stay_typed() {
+    let _guard = GLOBAL.lock().await;
     let Some(store) = wired_store().await else {
         return;
     };
@@ -263,6 +269,7 @@ async fn a_failing_provider_and_an_unserved_field_stay_typed() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_guest_only_sees_the_redacted_document() {
+    let _guard = GLOBAL.lock().await;
     let Some(store) = wired_store().await else {
         return;
     };

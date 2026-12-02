@@ -43,6 +43,11 @@ const DEFINITION: &str = r#"{
     ]
 }"#;
 
+/// The virtual provider and the schema registry are process-wide, so the two
+/// tests in this binary must not register/replace `ProbeVirtual` while the
+/// other is reading through it.
+static GLOBAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 async fn store() -> PluginStore {
     let runtime = Arc::new(
         SharedRuntime::new(RuntimeConfig {
@@ -110,6 +115,7 @@ fn ctx<'a>(meta: &'a ferris_schema::DoctypeMeta) -> EngineContext<'a> {
 
 #[tokio::test]
 async fn the_engine_reads_a_wasm_virtual_doctype_through_its_provider() {
+    let _guard = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
     let Some(store) = wired_store().await else {
         return;
     };
@@ -206,6 +212,7 @@ async fn the_engine_reads_a_wasm_virtual_doctype_through_its_provider() {
 
 #[tokio::test]
 async fn a_guest_rejection_and_a_guest_status_stay_typed() {
+    let _guard = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
     let Some(store) = wired_store().await else {
         return;
     };
