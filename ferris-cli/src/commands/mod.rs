@@ -575,6 +575,9 @@ pub enum RolePermissionsCommand {
         import: bool,
         #[arg(long)]
         export: bool,
+        /// May see this DocType in a list or picker (`select`)
+        #[arg(long)]
+        select: bool,
         /// May manage `User Permission` rows (delegate value narrowing)
         #[arg(long)]
         set_user_permissions: bool,

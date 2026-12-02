@@ -728,6 +728,61 @@ async fn a_custom_permission_name_is_a_verdict_not_an_error() {
     assert!(!verdict, "no Custom DocPerm rule grants it");
 }
 
+/// `select` is a real action on the `platform.can` surface: it parses through
+/// the same `Permission` enum as read/write, so a rule that carries it answers
+/// true and a read-only rule answers false.
+#[tokio::test]
+async fn session_can_answers_the_select_right() {
+    use ferris_core::permissions::{
+        Permission, PermissionEngine, Policy, PolicyStatement, Principal, Resource,
+        set_global_engine,
+    };
+
+    let _guard = crate::test_scope::lock();
+    const WITH_SELECT: &str = "B2 SelectCan With";
+    const READ_ONLY: &str = "B2 SelectCan ReadOnly";
+
+    let previous = ferris_core::permissions::global_engine_ref()
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    let mut engine = PermissionEngine::default();
+    engine.add_policy(Policy::new(vec![
+        PolicyStatement::allow(
+            vec![Principal::role("Lister")],
+            vec![Permission::Select],
+            vec![Resource::new(WITH_SELECT, "*")],
+        ),
+        PolicyStatement::allow(
+            vec![Principal::role("Lister")],
+            vec![Permission::Read],
+            vec![Resource::new(READ_ONLY, "*")],
+        ),
+    ]));
+    set_global_engine(engine);
+
+    let host = test_host(memory_pool().await);
+    let mut lister = plain_user("lister@x");
+    lister.roles = vec!["Lister".to_string()];
+    host.set_current_user(Some(lister));
+
+    assert!(
+        host.session_can(WITH_SELECT, "select", None)
+            .await
+            .expect("a select question is a verdict"),
+        "a rule with `select` must grant it"
+    );
+    assert!(
+        !host
+            .session_can(READ_ONLY, "select", None)
+            .await
+            .expect("a select question is a verdict"),
+        "a read-only rule must not grant Select"
+    );
+
+    set_global_engine(previous);
+}
+
 /// B7: `write-disposition.silent` is honoured by **create** and **update**, not
 /// only by `upsert`. The host must still persist and stamp the row; what it
 /// suppresses is the plugin `doctype-event` forwarder, which is observable
