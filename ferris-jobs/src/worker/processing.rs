@@ -91,7 +91,13 @@ impl<H: JobHandler + 'static> Worker<H> {
 
                                         let start = std::time::Instant::now();
                                         let mut context = JobContext::new(job.id.clone(), job.name.clone(), job.queue.clone())
-                                            .with_attempt(job.retries + 1);
+                                            .with_attempt(job.retries + 1)
+                                            // The handler narrows its guest epoch
+                                            // budget with this, so the row's
+                                            // timeout is enforced inside the
+                                            // guest too, not only by the outer
+                                            // tokio timeout.
+                                            .with_timeout(job.timeout);
                                         // The principal the job was enqueued for
                                         // travels with the row; the handler gets
                                         // it as `ctx.user_id` instead of having

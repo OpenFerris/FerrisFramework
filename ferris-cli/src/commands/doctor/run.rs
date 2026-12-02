@@ -8,7 +8,7 @@ use crate::config::CliConfig;
 use super::checks::{
     check_cargo, check_cargo_toml, check_config_files, check_database, check_locales,
     check_logs_dir, check_project_structure, check_redis, check_rust_toolchain,
-    check_secret_fields, check_wasm_target, check_wit_version,
+    check_secret_fields, check_wasm_budgets, check_wasm_target, check_wit_version,
 };
 use super::features::check_features;
 use super::migrations::check_migrations;
@@ -31,6 +31,7 @@ pub fn run(config: &CliConfig) -> Result<()> {
         // Before any network check: a config that asks for a subsystem this
         // binary does not contain can never boot, whatever the database says.
         check_features(config),
+        check_wasm_budgets(config),
         check_database(config),
         check_redis(config),
         check_secret_fields(config),

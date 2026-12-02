@@ -82,6 +82,39 @@ pub struct RuntimeConfig {
     /// rejects every shared-memory component even when [`Self::wasm_threads`]
     /// is on.
     pub max_shared_memory_bytes: usize,
+    /// Epoch budget for one inbound HTTP request, in milliseconds.
+    ///
+    /// Covers `handle-request` and the request-shaped exports that ride on it
+    /// (stream frames, datagrams, UI assets and virtual providers). Ten seconds
+    /// is the historical per-call budget and still interrupts a runaway loop
+    /// while leaving room for a cold docstore query.
+    pub http_call_budget_ms: u64,
+    /// Epoch budget for one `handle-job`, in milliseconds.
+    ///
+    /// The job row's own `timeout` narrows this value, never widens it. The
+    /// default is deliberately larger than [`Self::http_call_budget_ms`]: a
+    /// queued job is expected to do work a request cannot.
+    pub job_call_budget_ms: u64,
+    /// Epoch budget for one `describe()`, in milliseconds.
+    ///
+    /// An app with hundreds of DocTypes declares them in one call; this budget
+    /// is separate from the request budget so publishing a large app does not
+    /// depend on request latency.
+    pub describe_budget_ms: u64,
+    /// Epoch budget for a lifecycle hook (`app-install`, `app-migrate`,
+    /// `app-uninstall`) and document-event handlers, in milliseconds.
+    pub lifecycle_budget_ms: u64,
+    /// Operator ceiling for [`Self::http_call_budget_ms`].
+    ///
+    /// A configured budget above its ceiling is a boot error, never a silent
+    /// clamp: the operator asked for something the deployment refuses.
+    pub max_http_call_budget_ms: u64,
+    /// Operator ceiling for [`Self::job_call_budget_ms`].
+    pub max_job_call_budget_ms: u64,
+    /// Operator ceiling for [`Self::describe_budget_ms`].
+    pub max_describe_budget_ms: u64,
+    /// Operator ceiling for [`Self::lifecycle_budget_ms`].
+    pub max_lifecycle_budget_ms: u64,
 }
 
 impl Default for RuntimeConfig {
@@ -98,11 +131,85 @@ impl Default for RuntimeConfig {
             compile_cache_dir: None,
             wasm_threads: false,
             max_shared_memory_bytes: 64 * 1024 * 1024,
+            http_call_budget_ms: 10_000,
+            job_call_budget_ms: 60_000,
+            describe_budget_ms: 30_000,
+            lifecycle_budget_ms: 60_000,
+            max_http_call_budget_ms: 120_000,
+            max_job_call_budget_ms: 900_000,
+            max_describe_budget_ms: 300_000,
+            max_lifecycle_budget_ms: 900_000,
         }
     }
 }
 
 impl RuntimeConfig {
+    /// Check the operator's budgets before any engine is built.
+    ///
+    /// Runs at boot, in [`SharedRuntime::new`], so a configuration that asks a
+    /// guest for more than the operator's ceiling fails with a clear error
+    /// instead of silently running with a different value. `epoch_increment_ms`
+    /// is validated here too: every budget is converted to ticks by dividing by
+    /// it.
+    ///
+    /// # Errors
+    ///
+    /// [`WasmError::InvalidConfig`] naming the offending field pair.
+    pub fn validate(&self) -> FResult<()> {
+        if self.epoch_increment_ms == 0 {
+            return Err(WasmError::InvalidConfig {
+                message: "epoch_increment_ms must be greater than zero".to_string(),
+            });
+        }
+        for kind in [
+            crate::budget::CallKind::Http,
+            crate::budget::CallKind::Job,
+            crate::budget::CallKind::Describe,
+            crate::budget::CallKind::Lifecycle,
+        ] {
+            let requested = self.call_budget_ms(kind);
+            let cap = self.call_budget_cap_ms(kind);
+            if requested > cap {
+                return Err(WasmError::InvalidConfig {
+                    message: format!(
+                        "{} = {requested} ms exceeds its operator ceiling {} = {cap} ms",
+                        kind.budget_field(),
+                        kind.cap_field(),
+                    ),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// The configured budget of `kind`, in milliseconds.
+    #[must_use]
+    pub const fn call_budget_ms(&self, kind: crate::budget::CallKind) -> u64 {
+        match kind {
+            crate::budget::CallKind::Http => self.http_call_budget_ms,
+            crate::budget::CallKind::Job => self.job_call_budget_ms,
+            crate::budget::CallKind::Describe => self.describe_budget_ms,
+            crate::budget::CallKind::Lifecycle => self.lifecycle_budget_ms,
+        }
+    }
+
+    /// The operator ceiling of `kind`, in milliseconds.
+    #[must_use]
+    pub const fn call_budget_cap_ms(&self, kind: crate::budget::CallKind) -> u64 {
+        match kind {
+            crate::budget::CallKind::Http => self.max_http_call_budget_ms,
+            crate::budget::CallKind::Job => self.max_job_call_budget_ms,
+            crate::budget::CallKind::Describe => self.max_describe_budget_ms,
+            crate::budget::CallKind::Lifecycle => self.max_lifecycle_budget_ms,
+        }
+    }
+
+    /// This config's budgets resolved to epoch ticks.
+    #[must_use]
+    pub const fn call_budgets(&self) -> crate::budget::CallBudgets {
+        crate::budget::CallBudgets::from_config(self)
+    }
+
     /// Apply the settings both engines share.
     ///
     /// No setting is fatal here: an unusable compile-cache directory downgrades
@@ -282,6 +389,9 @@ impl SharedRuntime {
     /// (for example, a stack cap larger than `async_stack_size`), or when the
     /// framework/WASI host surface cannot be registered on a linker.
     pub fn new(config: RuntimeConfig) -> crate::error::Result<Self> {
+        // Budgets are the operator's contract with every guest: a request for
+        // more than the ceiling stops the boot here, before an engine exists.
+        config.validate()?;
         // One cache instance for both engines: `wasmtime::Cache` is `Clone`, and
         // the cache key hashes the engine's feature set, so the same bytes
         // compiled with and without threads never collide.
@@ -468,6 +578,14 @@ mod tests {
             config.max_shared_memory_bytes,
             64 * 1024 * 1024,
             "the default shared-memory cap is 64 MiB"
+        );
+        assert_eq!(config.http_call_budget_ms, 10_000);
+        assert_eq!(config.job_call_budget_ms, 60_000);
+        assert_eq!(config.describe_budget_ms, 30_000);
+        assert_eq!(config.lifecycle_budget_ms, 60_000);
+        assert!(
+            config.validate().is_ok(),
+            "the default budgets must fit their own ceilings"
         );
     }
 

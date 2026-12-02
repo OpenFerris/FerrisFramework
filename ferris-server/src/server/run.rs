@@ -477,6 +477,10 @@ impl Server {
         // idempotent like the integrations install so a hot reload or a plugin
         // that adds DocTypes can re-run it.
         ferris_api::tags::install(pool.clone());
+        // Report filters: refuse a `Report` row whose declarative `filters`
+        // JSON the runner could not use. Same idempotent install point as the
+        // tag hooks above, after the catalog is registered.
+        ferris_api::report_filters::install();
 
         let handles = ferris_core::ports::ServiceHandles::new();
         #[cfg(feature = "jobs")]

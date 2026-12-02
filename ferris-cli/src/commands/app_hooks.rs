@@ -182,7 +182,12 @@ fn run_instance(
         rt.block_on(plugin_boot::seed_config(&pool, store_name, &values))
             .with_context(|| format!("cannot apply the config of app `{app}`"))?;
     }
-    let store = plugin_boot::new_store(pool, Some(worlds), None)?;
+    let store = plugin_boot::new_store(
+        pool,
+        Some(worlds),
+        None,
+        &crate::config::WasmConfig::default(),
+    )?;
     rt.block_on(plugin_boot::load(
         &store,
         &AppComponent {

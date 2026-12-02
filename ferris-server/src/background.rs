@@ -255,7 +255,7 @@ impl ferris_jobs::JobHandler for PluginJobHandler {
         };
         let out = self
             .plugins
-            .handle_job_as(&ctx.job_name, &payload, user)
+            .handle_job_bounded(&ctx.job_name, &payload, user, ctx.timeout)
             .await
             .map_err(|e| ferris_core::Error::Job(ferris_core::JobError::Failed(e.to_string())))?;
         Ok(ferris_core::Value::String(out))

@@ -197,6 +197,11 @@ pub async fn apply_world_metadata(
     world: &Path,
     customizations: Customizations,
 ) -> Result<AppliedWorld> {
+    // A `reports/*.json` file is a `Report` row like any other: register the
+    // save-time filter validator before the bundle is applied, so a bad
+    // declaration fails here with its file and field instead of surfacing on
+    // the first run. Idempotent, like the server's boot install.
+    ferris_api::report_filters::install();
     let bundle = read_world_metadata(world)?;
 
     // Before any effect: a `hooks.json` that names a `Server Script` row which

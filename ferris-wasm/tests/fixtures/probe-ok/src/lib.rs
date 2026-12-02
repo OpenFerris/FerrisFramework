@@ -40,6 +40,20 @@ async fn context_answer(headers: &[(String, String)]) -> String {
     }
 }
 
+/// Sleep for `ms` milliseconds in short slices.
+///
+/// The loop is the point: wasmtime's epoch check runs at guest loop
+/// back-edges, so one long `sleep` would only observe an expired deadline when
+/// it woke up. Sleeping in 1 ms slices lets the interrupt land near the budget,
+/// which is what the host budget tests measure.
+fn sleep_ms(ms: u64) {
+    let start = std::time::Instant::now();
+    let target = std::time::Duration::from_millis(ms);
+    while start.elapsed() < target {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
 /// A JSON string literal for `value` (quotes and backslashes escaped).
 fn json_string(value: &str) -> String {
     let mut out = String::with_capacity(value.len() + 2);
@@ -68,6 +82,10 @@ struct Probe;
 /// host then answers `permission-denied` instead of silently narrowing.
 impl Guest for Probe {
     async fn describe() -> Result<ferris::framework::descriptor::Descriptor, Error> {
+        // A small fixed cost so the budget test can prove `describe` uses its
+        // own deadline: 5 ms passes the default 30 s budget and exceeds a
+        // deliberately tiny test budget.
+        sleep_ms(5);
         Ok(ferris::framework::descriptor::Descriptor {
             capabilities: vec![
                 ferris::framework::types::Capability::Routes,
@@ -141,6 +159,15 @@ impl Guest for Probe {
         // the request stream until the guest reads it, so a route that
         // ignores the body still has to consume it or the writer hangs.
         let body = inbound.collect().await;
+        // Budget probe: `/sleep/<ms>` burns the guest for a known wall time so
+        // the host can prove each export's epoch deadline independently.
+        if let Some(ms) = path.strip_prefix("/sleep/") {
+            let ms = ms
+                .parse::<u64>()
+                .map_err(|error| Error::ValidationFailed(format!("bad sleep: {error}")))?;
+            sleep_ms(ms);
+            return Ok(text(format!("slept|{ms}")));
+        }
         match path.as_str() {
             "/time" => {
                 let unix_ms = std::time::SystemTime::now()
@@ -214,6 +241,12 @@ impl Guest for Probe {
             // marker lets a host test pin that a non-2xx answer is propagated.
             "/app-install" | "/app-migrate" | "/app-uninstall" => {
                 let body = String::from_utf8_lossy(&body).into_owned();
+                // Budget probe: a lifecycle hook declared for
+                // `slow-lifecycle` burns 200 ms, so the host can prove the
+                // lifecycle budget is independent from the HTTP one.
+                if body.contains("\"app\":\"slow-lifecycle\"") {
+                    sleep_ms(200);
+                }
                 // The lifecycle identity probe: an install hook runs as the
                 // site operator, so a real DocType write must be authorized.
                 if path == "/app-install" && body.contains("\"app\":\"probe-write\"") {
@@ -330,6 +363,16 @@ impl Guest for Probe {
     /// payload field.
     async fn handle_job(job_type: String, payload: String) -> Result<String, Error> {
         match job_type.as_str() {
+            // Budget probe: the payload is the millisecond count.
+            "sleep" => {
+                let ms = payload
+                    .trim()
+                    .trim_matches('"')
+                    .parse::<u64>()
+                    .map_err(|error| Error::ValidationFailed(format!("bad sleep: {error}")))?;
+                sleep_ms(ms);
+                Ok(format!("slept|{ms}"))
+            }
             "current-user" => match ferris::framework::platform::current_user().await {
                 Ok(user) => Ok(format!("{}|{}", user.name, user.roles.join(","))),
                 Err(error) => Err(error),

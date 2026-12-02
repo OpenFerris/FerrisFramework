@@ -203,20 +203,26 @@ export function parseQueryReportResult(value: unknown): QueryReportResult | null
 /* -------------------------------------------------------------------------- */
 
 /**
- * Resolve the declared filters against the DocType metadata.
+ * Resolve the declared filters into the controls the Desk paints.
  *
- * The SQL only names placeholders, so the server's type is always `Data`. When
- * the source DocType declares a field with that name, its type and `Select`
- * options are the honest control (a status placeholder becomes a select); a
- * placeholder naming a joined/child column keeps the text input.
+ * A Query Report only names SQL placeholders, so the server's type is always
+ * `Data`; when the source DocType declares a field with that name, its type and
+ * `Select` options are the honest control (a status placeholder becomes a
+ * select). A placeholder naming a joined/child column keeps the text input.
+ *
+ * A Script Report declares its own type and options, and the server validates
+ * the run request against that declaration — not against the DocType. The
+ * declaration therefore wins there (including its label), so the control can
+ * never send a value the server would reject.
  */
 export function queryReportFields(
   definition: QueryReportDefinition,
   metaFields: readonly ListMetaField[],
 ): QueryReportField[] {
+  const declaredWins = definition.reportType.trim().toLowerCase() === "script report";
   const byName = new Map(metaFields.map((field) => [field.fieldname, field]));
   return definition.filters.map((filter) => {
-    const known = byName.get(filter.fieldname);
+    const known = declaredWins ? undefined : byName.get(filter.fieldname);
     const label =
       known?.label ??
       (filter.label !== filter.fieldname ? filter.label : prettify(filter.fieldname));
@@ -306,6 +312,24 @@ export function missingQueryFilters(
   values: Readonly<Record<string, string>>,
 ): QueryReportField[] {
   return fields.filter((field) => (values[field.fieldname] ?? "").trim() === "");
+}
+
+/**
+ * The filters the runner will refuse: every Query Report placeholder (the SQL
+ * binder has no optional placeholder), but only the `reqd` controls of a
+ * Script Report, whose declaration is the contract.
+ */
+export function missingDeclaredFilters(
+  reportType: string,
+  fields: readonly QueryReportField[],
+  values: Readonly<Record<string, string>>,
+): QueryReportField[] {
+  if (reportType.trim().toLowerCase() === "script report") {
+    return fields.filter(
+      (field) => field.required && (values[field.fieldname] ?? "").trim() === "",
+    );
+  }
+  return missingQueryFilters(fields, values);
 }
 
 /* -------------------------------------------------------------------------- */

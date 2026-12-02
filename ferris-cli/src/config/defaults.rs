@@ -83,6 +83,7 @@ impl Default for CliConfig {
             jobs: JobsConfig::default(),
             scheduler: SchedulerConfig::default(),
             features: FeatureFlags::default(),
+            wasm: super::WasmConfig::default(),
             apps: ferris_core::AppsConfig::default(),
             secrets: ferris_core::SecretsConfig::default(),
             i18n: I18nConfig::default(),

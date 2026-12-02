@@ -108,8 +108,9 @@ impl Plugin {
     ///
     /// # Errors
     ///
-    /// Returns the guest's typed error or [`WasmError::Trap`] when the hook
-    /// failed for a reason other than "not implemented".
+    /// Returns the guest's typed error, [`WasmError::Timeout`] when the
+    /// lifecycle budget expired, or [`WasmError::Trap`] when the hook failed
+    /// for a reason other than "not implemented".
     pub async fn lifecycle_hook(
         &self,
         hook: LifecycleHook,
@@ -120,7 +121,13 @@ impl Plugin {
     ) -> FResult<Option<Response>> {
         let request = lifecycle_request(hook, app, from_version, to_version);
         match self
-            .handle_request_for_route(hook.route_id(), &request, user)
+            .handle_request_with_wait_owned(
+                hook.route_id(),
+                request,
+                user,
+                None,
+                crate::budget::CallKind::Lifecycle,
+            )
             .await
         {
             Ok(response) if response.status == 404 => Ok(None),

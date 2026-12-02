@@ -10,8 +10,10 @@
  *   route publishes the `:placeholders` that SQL declares, so this view paints
  *   one control per filter and posts the values to `/api/report/{name}/run`.
  *   The SQL never leaves the server and the Desk never sees it.
- * * `Script Report` stores a Rhai script the server runs on the same route with
- *   no declared filters. The Desk posts `{ filters: {} }` and paints the
+ * * `Script Report` stores a Rhai script the server runs on the same route.
+ *   Its filters are declared in `Report.filters`, so the definition route
+ *   publishes them the same way it publishes a Query Report's placeholders:
+ *   the Desk paints one control per filter, posts the values and paints the
  *   columns and rows the engine answers; the script stays server-side.
  *
  * `Custom Report` is listed but never executed, so this view says so instead of
@@ -84,6 +86,8 @@ export function SavedReportResult(props: SavedReportResultProps) {
   const retryable = () => props.failure !== null || props.definitionError !== null;
   const clearable = () =>
     props.queryFields.some((field) => (props.queryValues[field.fieldname] ?? "") !== "");
+  /** The selected report declares filters the Desk paints before running it. */
+  const filtered = () => props.queryFields.length > 0;
   const showTable = () => props.queryFields.length > 0 || props.columns.length > 0;
 
   return (
@@ -184,7 +188,7 @@ export function SavedReportResult(props: SavedReportResultProps) {
       </Show>
 
       <Show when={executable()}>
-        <Show when={query() && props.queryFields.length > 0}>
+        <Show when={filtered()}>
           <div
             class="flex flex-col gap-3 rounded-xl border bg-card p-4 text-card-foreground"
             data-print-hide
@@ -195,10 +199,15 @@ export function SavedReportResult(props: SavedReportResultProps) {
                   {tOr("views.report.builder.query_filters", "Report filters")}
                 </h3>
                 <p class="text-xs text-muted-foreground">
-                  {tOr(
-                    "views.report.builder.query_filters_help",
-                    "Values for the filters the report's SQL declares, then run the report.",
-                  )}
+                  {query()
+                    ? tOr(
+                        "views.report.builder.query_filters_help",
+                        "Values for the filters the report's SQL declares, then run the report.",
+                      )
+                    : tOr(
+                        "views.report.builder.script_filters_help",
+                        "Values for the filters the script declares, then run the report.",
+                      )}
                 </p>
               </div>
               <Button
@@ -292,7 +301,14 @@ export function SavedReportResult(props: SavedReportResultProps) {
           </div>
         </Show>
 
-        <Show when={!props.loading && !retryable() && query() && !props.queryHasRun}>
+        <Show
+          when={
+            !props.loading &&
+            !retryable() &&
+            (query() || filtered()) &&
+            !props.queryHasRun
+          }
+        >
           <p class="rounded-lg border border-dashed px-3 py-5 text-center text-sm text-muted-foreground">
             {tOr(
               "views.report.builder.query_run_hint",
@@ -301,7 +317,13 @@ export function SavedReportResult(props: SavedReportResultProps) {
           </p>
         </Show>
 
-        <Show when={!props.loading && !retryable() && (!query() || props.queryHasRun)}>
+        <Show
+          when={
+            !props.loading &&
+            !retryable() &&
+            ((!query() && !filtered()) || props.queryHasRun)
+          }
+        >
           <Show when={showTable()}>
             <ReportTable
               doctype={props.doctype}

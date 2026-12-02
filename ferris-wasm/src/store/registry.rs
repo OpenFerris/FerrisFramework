@@ -314,6 +314,7 @@ impl PluginStore {
             name.to_string(),
             prepared.instance_pre(),
             requires_threads,
+            self.runtime.config().call_budgets(),
         )
         .await?;
         let plugin = Arc::new(plugin);

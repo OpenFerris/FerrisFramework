@@ -451,6 +451,28 @@ impl PluginStore {
         payload: &str,
         user: Option<User>,
     ) -> Result<String> {
+        self.handle_job_bounded(job_type, payload, user, None).await
+    }
+
+    /// [`handle_job_as`](Self::handle_job_as) carrying the job row's own
+    /// `timeout`.
+    ///
+    /// The guest's epoch deadline is `min(timeout, job_call_budget_ms)`: the
+    /// operator ceiling always wins, and a job enqueued with a shorter timeout
+    /// is interrupted sooner. `None` means the operator's ceiling.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed `not-found` plugin error when no app owns `job_type`, the
+    /// guest's own rejection when the owning app fails the job, and
+    /// [`crate::WasmError::Timeout`] (HTTP 504) when the budget expires.
+    pub async fn handle_job_bounded(
+        &self,
+        job_type: &str,
+        payload: &str,
+        user: Option<User>,
+        timeout: Option<std::time::Duration>,
+    ) -> Result<String> {
         // Keep the empty-store message the worker (and its retry/dead-letter
         // policy) has always seen: nothing is loaded, nothing can own the job.
         if self.plugins().is_empty() {
@@ -474,7 +496,7 @@ impl PluginStore {
                 format!("app `{owner}` owns job type `{job_type}` but is not registered"),
             ));
         };
-        let res = plugin.on_job(job_type, payload, user).await;
+        let res = plugin.on_job(job_type, payload, user, timeout).await;
         self.guard_trap(res, &owner)
             .await
             .map_err(anyhow::Error::from)

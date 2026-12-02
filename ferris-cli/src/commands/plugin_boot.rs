@@ -12,6 +12,7 @@
 //! [`load`] for the artifact under `target/`, so a component cannot be loaded
 //! one way in development and another in production.
 
+use crate::config::WasmConfig;
 use anyhow::{Context, Result};
 use ferris_core::{AppsConfig, Value};
 use ferris_db::{Column, Db, UpsertBuilder, UpsertSet};
@@ -225,6 +226,9 @@ pub fn order_by_dependencies(
 /// cannot be used downgrades to "no cache" with a warning rather than failing
 /// the boot.
 ///
+/// `wasm` carries the `[wasm]` budgets and their operator ceilings; a value
+/// above its ceiling fails the boot here, before the engine is built.
+///
 /// The WASM epoch clock is started by [`PluginStore::new`] (idempotently), so
 /// the guest calls this module makes during boot — compile, `describe`, wiring —
 /// are covered by the same deadline as a request. `rt` is entered for that
@@ -238,15 +242,21 @@ pub fn new_store(
     pool: Db,
     worlds: Option<&Path>,
     project_dir: Option<&Path>,
+    wasm: &WasmConfig,
 ) -> Result<Arc<PluginStore>> {
     // The WIT `platform::features()` import must answer before the first
     // `describe()` below, not only after `Server::run` publishes the same set.
     let _ = ferris_server::host_features::install_compiled();
-    let runtime = Arc::new(SharedRuntime::new(RuntimeConfig {
+    let mut runtime_config = RuntimeConfig {
         compile_cache: true,
         compile_cache_dir: cache_directory(project_dir),
         ..Default::default()
-    })?);
+    };
+    // The `[wasm]` budgets are the operator's contract: a value above its
+    // ceiling stops the boot here instead of running with a silent clamp.
+    wasm.apply_to(&mut runtime_config)
+        .map_err(|message| anyhow::anyhow!(message))?;
+    let runtime = Arc::new(SharedRuntime::new(runtime_config)?);
     // Entering the ambient handle is what lets `PluginStore::new` start the
     // epoch clock from a synchronous boot path; without it the clock would only
     // start at `Server::run`, after every boot-time guest call. Outside any
@@ -573,6 +583,7 @@ pub async fn bootstrap(
     pool: Db,
     apps: &AppsConfig,
     project_dir: &Path,
+    wasm: &WasmConfig,
 ) -> Result<Option<Arc<PluginStore>>> {
     let dir = plugins_dir(project_dir, apps);
 
@@ -600,7 +611,7 @@ pub async fn bootstrap(
         return Ok(None);
     }
 
-    let store = new_store(pool.clone(), Some(&dir), Some(project_dir))?;
+    let store = new_store(pool.clone(), Some(&dir), Some(project_dir), wasm)?;
     // Prepare every world and config before any component is published. The
     // preload reads each app's `requires-apps`; nothing is registered or
     // swapped yet, so a published app can never outrun its dependency.
@@ -822,7 +833,15 @@ async fn preload_all(
 /// A component cannot be read/compiled/described, a required app is absent, or
 /// the graph has a cycle.
 pub async fn validate_dependencies(pool: Db, dir: &Path, apps: &[AppComponent]) -> Result<()> {
-    let store = new_store(pool.clone(), Some(dir), None)?;
+    // Dependency validation is a deploy-time probe: it uses the default
+    // budgets, not the site's, because it must not depend on a configuration
+    // the caller did not load.
+    let store = new_store(
+        pool.clone(),
+        Some(dir),
+        None,
+        &crate::config::WasmConfig::default(),
+    )?;
     // Mirror bootstrap: `describe()` may read the app's `config.toml`, so seed
     // the same defaults before asking for `requires-apps`.
     for app in apps {
@@ -1044,7 +1063,13 @@ mod tests {
 
         let error = rt.block_on(async {
             let pool = ferris_db::memory_db().await.unwrap();
-            let store = new_store(pool, Some(&dir), None).unwrap();
+            let store = new_store(
+                pool,
+                Some(&dir),
+                None,
+                &crate::config::WasmConfig::default(),
+            )
+            .unwrap();
             store.bind_service_user("demo")
         });
         let error = error.expect_err("the boot must refuse an unapproved role");

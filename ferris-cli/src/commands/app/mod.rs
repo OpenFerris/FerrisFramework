@@ -644,7 +644,12 @@ pub(super) fn validate_component(path: &Path, name: &str) -> Result<serde_json::
     // scaffold does). Give the probe a throwaway world, then delete it.
     let worlds = std::env::temp_dir().join(format!("ferris-validate-{}", uuid::Uuid::new_v4()));
     ferris_core::plugins::ensure_world_at(&worlds, name)?;
-    let store = super::plugin_boot::new_store(pool, Some(&worlds), None)?;
+    let store = super::plugin_boot::new_store(
+        pool,
+        Some(&worlds),
+        None,
+        &crate::config::WasmConfig::default(),
+    )?;
     let result = rt
         .block_on(super::plugin_boot::load(
             &store,
