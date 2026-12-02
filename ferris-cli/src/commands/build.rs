@@ -275,6 +275,9 @@ mod tests {
     #[test]
     fn the_plugin_keeps_the_dash_and_the_artifact_does_not() {
         let dir = Path::new("/srv/app");
+        // `target_dir` is the production resolver: it honours the operator's
+        // global `CARGO_TARGET_DIR`, so the test does not assume a local target.
+        let target = super::super::dev::target_dir(dir);
         assert_eq!(
             plugin_path(dir, "my-app"),
             PathBuf::from("/srv/app/plugins/my-app.wasm"),
@@ -282,16 +285,16 @@ mod tests {
         );
         assert_eq!(
             super::super::dev::app_core_wasm_path(dir, "wasm32-wasip3", "my-app", "dev"),
-            PathBuf::from("/srv/app/target/wasm32-wasip3/debug/my_app.wasm"),
+            target.join("wasm32-wasip3/debug/my_app.wasm"),
             "cargo names the file after the crate, and writes dev to debug/"
         );
         assert_eq!(
             super::super::dev::app_core_wasm_path(dir, "wasm32-wasip3", "my-app", "release"),
-            PathBuf::from("/srv/app/target/wasm32-wasip3/release/my_app.wasm")
+            target.join("wasm32-wasip3/release/my_app.wasm")
         );
         assert_eq!(
             super::super::dev::app_core_wasm_path(dir, "wasm32-wasip2", "my-app", "dev"),
-            PathBuf::from("/srv/app/target/wasm32-wasip2/debug/my_app.wasm"),
+            target.join("wasm32-wasip2/debug/my_app.wasm"),
             "a legacy app keeps its wasip2 artifact path"
         );
     }
