@@ -27,6 +27,10 @@ http = [
 [dependencies]
 ferris-core = { path = "../../FerrisCore/ferris-core" }
 ferris-db = { path = "../../FerrisCore/ferris-db" }
+# The declarative `Report.filters` contract: one parser shared with the save
+# hook in `ferris-api`, so the stored declaration and the run request cannot
+# disagree.
+ferris-schema = { path = "../../FerrisCore/ferris-schema" }
 ferris-api = { path = "../../FerrisCore/ferris-api", optional = true }
 ferris-auth = { path = "../../FerrisCore/ferris-auth", optional = true }
 ferris-document = { path = "../../FerrisCore/ferris-document", optional = true }
@@ -43,8 +47,6 @@ uuid = { workspace = true }
 
 [dev-dependencies]
 tokio = { workspace = true }
-# The HTTP adapter tests build fixture DocTypes.
-ferris-schema = { path = "../../FerrisCore/ferris-schema" }
 # `oneshot` drives the real module router once, so the tests assert the routes,
 # extractors and response bodies instead of calling handlers directly.
 tower = { workspace = true, features = ["util"] }

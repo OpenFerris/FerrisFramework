@@ -11,10 +11,13 @@
  *   definition and its declared filters from `GET /api/report/{name}`, keeps
  *   one value per filter and posts them to `POST /api/report/{name}/run`
  *   (`lib/query-report.ts`).
- * * `Script Report` — the server owns a Rhai script. It has no `:placeholders`,
- *   so the controller posts `{ filters: {} }` to the same run route and paints
- *   the columns and rows the engine answers; export goes through the server's
- *   CSV route too. The script never leaves the server.
+ * * `Script Report` — the server owns a Rhai script and declares its filters in
+ *   `Report.filters`. The controller reads that declaration from the same
+ *   definition route, paints one control per filter, validates the required
+ *   ones locally and posts the values to `/api/report/{name}/run`. A script
+ *   that declares no filters keeps running as soon as it is selected. Export
+ *   goes through the server's CSV route too; the script never leaves the
+ *   server.
  *
  * `Custom Report` is listed and never run.
  *
@@ -35,7 +38,7 @@ import { pushToast } from "@/lib/effects";
 import { canDelete, canWrite, readListMeta } from "@/lib/list-meta";
 import {
   fetchQueryReport,
-  missingQueryFilters,
+  missingDeclaredFilters,
   queryReportDefaults,
   queryReportFields,
   queryReportPayload,
@@ -225,13 +228,16 @@ export function useSavedReports(props: SavedReportsSectionProps) {
   };
 
   /**
-   * Run a Query Report through the server's runner.
+   * Run a Query or Script Report through the server's runner.
    *
-   * The Desk never binds SQL: it posts the declared filters and paints the
-   * columns and rows the engine returns. A blank declared filter is reported
-   * here because the binder would reject it anyway — the message names it.
+   * Both types publish a definition: a Query Report's filters are its SQL
+   * placeholders, a Script Report's are its `Report.filters` declaration. The
+   * Desk never binds SQL and never builds the script's payload by hand: it
+   * posts the declared filters and paints the columns and rows the engine
+   * returns. A blank required filter is reported here because the server would
+   * answer `422` anyway — the message names it.
    */
-  const runQuery = async (report: SavedReport): Promise<void> => {
+  const runDeclared = async (report: SavedReport): Promise<void> => {
     const token = ++runToken;
     const stale = (): boolean => disposed || token !== runToken;
     let definition = queryDefinition();
@@ -240,7 +246,8 @@ export function useSavedReports(props: SavedReportsSectionProps) {
       setLoading(true);
       setFailure(null);
       setDefinitionError(null);
-      const loaded = await fetchQueryReport(report.name);      if (stale()) {
+      const loaded = await fetchQueryReport(report.name);
+      if (stale()) {
         return;
       }
       if (!loaded.ok) {
@@ -258,7 +265,7 @@ export function useSavedReports(props: SavedReportsSectionProps) {
     if (fresh) {
       setQueryValues(queryReportDefaults(resolved));
     }
-    const missing = missingQueryFilters(resolved, queryValues());
+    const missing = missingDeclaredFilters(report.reportType, resolved, queryValues());
     if (missing.length > 0) {
       setFailure(requiredFilterText(missing));
       setQueryHasRun(false);
@@ -288,39 +295,25 @@ export function useSavedReports(props: SavedReportsSectionProps) {
   };
 
   /**
-   * Run a Script Report through the server's runner.
+   * Load a Script Report's declaration, then run it when it declares nothing.
    *
-   * A Script Report declares no `:placeholders` (its filters are the Rhai
-   * script's own business), so the payload is `{ filters: {} }`. The result
-   * shape is the same `{ columns, rows }` a Query Report answers, and the script
-   * itself never reaches the browser.
+   * A script with no declared filters has nothing to set, so it keeps the old
+   * "select and it runs" behaviour. One with filters waits for the Run button,
+   * exactly like a Query Report, so a required control is never posted blank.
    */
-  const runScript = async (report: SavedReport): Promise<void> => {
-    const token = ++runToken;
-    const stale = (): boolean => disposed || token !== runToken;
-    setLoading(true);
-    resetResult();
-    const result = await runQueryReport(report.name, {});
-    if (stale()) {
+  const loadScript = async (report: SavedReport): Promise<void> => {
+    const loaded = await loadQuery(report);
+    if (!loaded) {
       return;
     }
-    if (result.ok) {
-      setColumns(result.value.columns);
-      setRows(result.value.rows);
-      setTotal(result.value.rows.length);
-    } else {
-      setFailure(result.message);
+    if (queryFields().length === 0) {
+      await runDeclared(report);
     }
-    setLoading(false);
   };
 
   const runSaved = async (report: SavedReport): Promise<void> => {
-    if (isQueryReport(report.reportType)) {
-      await runQuery(report);
-      return;
-    }
-    if (isScriptReport(report.reportType)) {
-      await runScript(report);
+    if (isQueryReport(report.reportType) || isScriptReport(report.reportType)) {
+      await runDeclared(report);
       return;
     }
     const token = ++runToken;
@@ -432,7 +425,12 @@ export function useSavedReports(props: SavedReportsSectionProps) {
         void loadQuery(report);
         return;
       }
-      if (isListReport(report.reportType) || isScriptReport(report.reportType)) {
+      if (isScriptReport(report.reportType)) {
+        // A script with declared filters waits; one with none runs now.
+        void loadScript(report);
+        return;
+      }
+      if (isListReport(report.reportType)) {
         void runSaved(report);
         return;
       }
@@ -455,13 +453,21 @@ export function useSavedReports(props: SavedReportsSectionProps) {
       }
       if (isQueryReport(report.reportType)) {
         if (queryHasRun()) {
-          void runQuery(report);
+          void runDeclared(report);
         } else {
           void loadQuery(report);
         }
         return;
       }
-      if (isListReport(report.reportType) || isScriptReport(report.reportType)) {
+      if (isScriptReport(report.reportType)) {
+        if (queryHasRun()) {
+          void runDeclared(report);
+        } else {
+          void loadScript(report);
+        }
+        return;
+      }
+      if (isListReport(report.reportType)) {
         void runSaved(report);
       }
     },

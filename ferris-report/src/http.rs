@@ -16,18 +16,23 @@
 //! query that names another table can still read it, which is why the report
 //! row itself is administrator-authored.
 //!
-//! Filters are **derived from the query's placeholders** (`:status` becomes a
-//! filter named `status`), because the `Report` DocType has no separate filter
-//! declaration yet. That means a client may pass exactly the placeholders the
-//! stored SQL declares and nothing else; an undeclared key is a 400.
+//! A `Query Report` declares its filters through the query's placeholders
+//! (`:status` becomes a filter named `status`), so the client may pass exactly
+//! those and nothing else. A `Script Report` declares them in the
+//! `Report.filters` JSON (`ferris_schema::report_filters`); before the script
+//! runs, every value is checked against that declaration — required, type,
+//! `Select` choice and `Link` text — and a failure is a `422` naming the
+//! filter. An undeclared key is refused the same way in both paths.
 //!
-//! `GET /api/report` and `GET /api/report/{name}` publish that declaration —
-//! name, label, type, default and "required" of each placeholder — so the Desk
-//! can paint the filters before running anything. They never publish the SQL or
+//! `GET /api/report` and `GET /api/report/{name}` publish the declaration —
+//! name, label, type, default and "required" of each filter — so the Desk can
+//! paint the controls before running anything. They never publish the SQL or
 //! the script: both stay server-side, exactly like `Report.query` is
-//! administrator authored. Only a `Query Report` declares filters; a
-//! `List Report` stores its own JSON definition in `query`, and a `Script
-//! Report` has no `:placeholders`, so both answer an empty list.
+//! administrator authored. A `List Report` stores its own JSON definition in
+//! `query` and has no separate filter declaration, so it answers an empty list.
+//! The stored declaration is validated again when the row is saved
+//! (`ferris_api::report_filters::install`); a legacy row that predates that
+//! check fails when it is run, with the entry and field the parser names.
 //!
 //! A `Script Report` is Rhai. It runs on a blocking thread and its `query(sql)`
 //! is routed back through `ReportEngine::run` on a synthetic report with the
@@ -59,6 +64,9 @@ use ferris_core::{
     permissions::{SYSTEM_MANAGER_ROLE, check_permission, is_superuser},
 };
 use ferris_document::{DocumentEngine, EngineContext, ListQuery};
+use ferris_schema::report_filters::{
+    DeclarativeFilter, parse_declarative_filters, validate_filter_values,
+};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -97,7 +105,7 @@ pub async fn run(
     let filters = request.filters.unwrap_or_else(empty_filters);
     match run_report(&state, &user.0, &name, &filters).await {
         Ok(result) => Json(result).into_response(),
-        Err(error) => ferris_api::router::error_response(error),
+        Err(error) => report_error_response(error),
     }
 }
 
@@ -125,7 +133,7 @@ pub async fn export(
     };
     match export_report(&state, &user.0, &name, &filters, format).await {
         Ok(bytes) => file_response(bytes, &name, format),
-        Err(error) => ferris_api::router::error_response(error),
+        Err(error) => report_error_response(error),
     }
 }
 
@@ -288,18 +296,34 @@ fn definition_summary(doc: &Value) -> Value {
     }))
 }
 
-/// Filters a report declares through its SQL placeholders.
+/// The filters a report publishes: its declarative JSON for a `Script Report`,
+/// the SQL placeholders for a `Query Report`.
 ///
 /// Only a `Query Report` has placeholders: a `List Report` stores a JSON
 /// definition in `query`, and a Script/Custom report has no `:placeholders`, so
 /// scanning their text would invent filters (`:word` inside JSON or Rhai is not
-/// one).
+/// one). A Script Report therefore reads `Report.filters`; a row whose stored
+/// JSON does not parse publishes an empty list rather than the SQL/script text,
+/// and the run path reports the parse error with its entry and field.
 fn declared_filter_json(doc: &Value) -> serde_json::Value {
     let report_type = doc_str(doc, "report_type");
+    if report_type.eq_ignore_ascii_case("Script Report") {
+        return declared_script_filters(doc)
+            .ok()
+            .and_then(|filters| serde_json::to_value(filters).ok())
+            .unwrap_or_else(|| json!([]));
+    }
     if !report_type.trim().is_empty() && !report_type.eq_ignore_ascii_case("Query Report") {
         return json!([]);
     }
     serde_json::to_value(declared_filters(&doc_str(doc, "query"))).unwrap_or_else(|_| json!([]))
+}
+
+/// The validated declaration stored on a Script Report.
+#[allow(clippy::result_large_err)]
+fn declared_script_filters(doc: &Value) -> Result<Vec<DeclarativeFilter>> {
+    let raw = doc.get("filters").cloned().unwrap_or(Value::Null);
+    parse_declarative_filters(&raw)
 }
 
 /// Load the `Report` row and authorize the caller on its source `DocType`.
@@ -407,7 +431,11 @@ async fn run_saved(
     if report_type.eq_ignore_ascii_case("Script Report") {
         let ref_doctype = doc_str(doc, "ref_doctype");
         let script = doc_str(doc, "script");
-        return run_script_report(engine, ref_doctype, script, filters.clone()).await;
+        // Validate before the script runs: the script receives the resolved
+        // object (defaults filled, values coerced), never the raw request.
+        let declared = declared_script_filters(doc)?;
+        let resolved = validate_filter_values(&declared, filters)?;
+        return run_script_report(engine, ref_doctype, script, resolved).await;
     }
     let report = query_report(name, doc)?;
     engine.run(&report, filters).await
@@ -446,6 +474,30 @@ fn file_response(bytes: Vec<u8>, name: &str, format: ExportFormat) -> Response {
             .insert(header::CONTENT_DISPOSITION, value);
     }
     response
+}
+
+/// Answer a report run/export error.
+///
+/// A value that does not fit the report's declaration is
+/// [`ValidationError::InvalidValue`] — the request was well formed but the
+/// filter is not acceptable, which is a `422` (the same call with a valid value
+/// succeeds). Every other error keeps the router's mapping: a broken definition
+/// or a refused statement is a `400`, a missing report a `404`.
+fn report_error_response(error: Error) -> Response {
+    if matches!(
+        &error,
+        Error::Validation(ValidationError::InvalidValue { .. })
+    ) {
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(ferris_api::ApiError::new(
+                "unprocessable_entity",
+                error.to_string(),
+            )),
+        )
+            .into_response();
+    }
+    ferris_api::router::error_response(error)
 }
 
 fn empty_filters() -> Value {
@@ -663,6 +715,17 @@ mod tests {
         query: &str,
         script: &str,
     ) -> String {
+        create_report_with(state, report_type, query, script, json!([])).await
+    }
+
+    /// Store a `Report` row with its declarative `filters` JSON.
+    async fn create_report_with(
+        state: &ApiState,
+        report_type: &str,
+        query: &str,
+        script: &str,
+        filters: serde_json::Value,
+    ) -> String {
         let meta = ferris_api::store::effective_meta(&state.pool, REPORT)
             .await
             .unwrap()
@@ -679,6 +742,7 @@ mod tests {
                     "report_type": report_type,
                     "query": query,
                     "script": script,
+                    "filters": filters,
                 })),
             )
             .await
@@ -687,6 +751,21 @@ mod tests {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string()
+    }
+
+    /// A Script Report that returns the `status` filter it received. The Rhai
+    /// report API keeps calling the filter map `params`.
+    const ECHO_STATUS_SCRIPT: &str = r#"#{ columns: ["status"], rows: [[params.status]] }"#;
+
+    fn status_filter() -> serde_json::Value {
+        json!([{
+            "fieldname": "status",
+            "label": "Status",
+            "fieldtype": "Select",
+            "options": "open\nclosed",
+            "default": "open",
+            "reqd": true,
+        }])
     }
 
     /// The module's own router with the caller pre-authenticated.
@@ -1017,6 +1096,145 @@ mod tests {
         .await;
         let report = report_definition(&state, &system(), &name).await.unwrap();
         assert!(filters_of(&report).is_empty(), "{report:?}");
+    }
+
+    #[tokio::test]
+    async fn a_script_report_publishes_its_declared_filters() {
+        let (state, _) = fixture_state().await;
+        let name = create_report_with(
+            &state,
+            "Script Report",
+            "",
+            ECHO_STATUS_SCRIPT,
+            status_filter(),
+        )
+        .await;
+
+        let report = report_definition(&state, &system(), &name).await.unwrap();
+        assert_eq!(
+            report.get("report_type").and_then(Value::as_str),
+            Some("Script Report")
+        );
+        let filters = filters_of(&report);
+        assert_eq!(filters.len(), 1, "{filters:?}");
+        assert_eq!(
+            filters[0].get("fieldname").and_then(Value::as_str),
+            Some("status")
+        );
+        assert_eq!(
+            filters[0].get("fieldtype").and_then(Value::as_str),
+            Some("Select")
+        );
+        assert_eq!(
+            filters[0].get("options").and_then(Value::as_str),
+            Some("open\nclosed")
+        );
+        assert_eq!(filters[0].get("reqd").and_then(Value::as_bool), Some(true));
+        assert_eq!(
+            filters[0].get("default").and_then(Value::as_str),
+            Some("open")
+        );
+        assert!(report.get("script").is_none(), "{report:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_script_report_requires_a_declared_filter() {
+        let (state, _) = fixture_state().await;
+        let name = create_report_with(
+            &state,
+            "Script Report",
+            "",
+            ECHO_STATUS_SCRIPT,
+            json!([{
+                "fieldname": "status",
+                "label": "Status",
+                "fieldtype": "Select",
+                "options": "open\nclosed",
+                "reqd": true,
+            }]),
+        )
+        .await;
+
+        let error = run_report(&state, &system(), &name, &Value::Null)
+            .await
+            .expect_err("a required filter with no default is refused");
+        let text = error.to_string();
+        assert!(text.contains("status"), "{text}");
+        assert_eq!(
+            report_error_response(error).status(),
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+
+        let (status, body) = http(
+            app(&state, system()),
+            axum::http::Method::POST,
+            &format!("/report/{}/run", name.replace(' ', "%20")),
+            Some(json!({ "filters": {} })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert!(body.contains("status"), "{body}");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_script_report_receives_the_validated_filter() {
+        let (state, _) = fixture_state().await;
+        let name = create_report_with(
+            &state,
+            "Script Report",
+            "",
+            ECHO_STATUS_SCRIPT,
+            status_filter(),
+        )
+        .await;
+
+        // A declared default fills the omitted value.
+        let result = run_report(&state, &system(), &name, &Value::Null)
+            .await
+            .expect("the default satisfies the declaration");
+        assert_eq!(result.rows[0][0], Value::string("open"));
+
+        // The supplied value reaches the script unchanged.
+        let result = run_report(
+            &state,
+            &system(),
+            &name,
+            &Value::from_json(json!({ "status": "closed" })),
+        )
+        .await
+        .expect("the filter is valid");
+        assert_eq!(result.rows[0][0], Value::string("closed"));
+
+        // A value outside the declared choices never reaches the script.
+        let error = run_report(
+            &state,
+            &system(),
+            &name,
+            &Value::from_json(json!({ "status": "archived" })),
+        )
+        .await
+        .expect_err("a Select outside its choices is refused");
+        assert!(error.to_string().contains("status"), "{error}");
+        assert_eq!(
+            report_error_response(error).status(),
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+    }
+
+    #[test]
+    fn a_stored_declaration_that_does_not_parse_names_the_entry() {
+        let unknown = Value::from_json(json!({
+            "filters": [{ "fieldname": "status", "fieldtype": "Wat" }]
+        }));
+        let error = declared_script_filters(&unknown).expect_err("unknown fieldtype");
+        assert!(
+            error.to_string().contains("Report.filters[0].fieldtype"),
+            "{error}"
+        );
+
+        let broken = Value::from_json(json!({ "filters": "[{not json" }));
+        let error = declared_script_filters(&broken).expect_err("broken JSON");
+        assert!(error.to_string().contains("not valid JSON"), "{error}");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
