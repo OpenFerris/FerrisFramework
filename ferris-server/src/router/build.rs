@@ -208,7 +208,8 @@ fn load_script_catalog(catalog: &Arc<super::scripts::ScriptCatalog>) {
     }
 }
 
-/// Wire one app's `hooks.json` doc events into the global registry.
+/// Wire one app's `hooks.json` doc events and field patches into the global
+/// registry.
 ///
 /// The bundle was parsed and validated by the load path; this reads the same
 /// file the runtime reads (`plugins/<app>/hooks.json`, resolved from the plugin
@@ -228,12 +229,12 @@ fn install_app_hooks(app: &str, world: &std::path::Path, methods: &ferris_api::M
     let Some(hooks) = &bundle.hooks else {
         return;
     };
-    if hooks.doc_events.is_empty() && hooks.scheduler.is_empty() {
+    if hooks.doc_events.is_empty() && hooks.scheduler.is_empty() && hooks.patch.is_empty() {
         return;
     }
     match crate::app_hooks::install(app, hooks, methods) {
         Ok(0) => {}
-        Ok(count) => info!(app, hooks = count, "app doc events wired from hooks.json"),
+        Ok(count) => info!(app, hooks = count, "app hooks wired from hooks.json"),
         Err(errors) => tracing::error!(
             app,
             problems = %crate::app_hooks::describe_errors(&errors),
