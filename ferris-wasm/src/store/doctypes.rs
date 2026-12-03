@@ -21,7 +21,7 @@ use ferris_schema::{DoctypeMeta, try_register_app_doctype};
 use super::hooks::{EVENT_POINTS, register_event_hook};
 use super::registry::PluginStore;
 use super::virtual_provider::{WasmVirtualFieldProvider, WasmVirtualProvider};
-use crate::Plugin;
+use crate::PluginPool;
 use crate::descriptor;
 use crate::ferris::framework::descriptor::Descriptor;
 
@@ -73,11 +73,12 @@ fn virtual_bindings(prepared: &[(DoctypeMeta, String)]) -> Vec<VirtualBinding> {
 
 /// Bind (or replace) the virtual `DocType`/field providers of one app.
 ///
-/// The registries are process-wide and outlive a reload or a trap recovery, so
-/// every pass replaces the previous `Weak` binding. This is the only side
-/// effect trap recovery needs from the wiring code: the schema is already
-/// registered, and re-running `ensure_table` would be pure overhead.
-fn bind_virtual_providers(module: &str, plugin: &Arc<Plugin>, bindings: &[VirtualBinding]) {
+/// The registries are process-wide and outlive a reload, so every pass replaces
+/// the previous `Weak` binding. Trap recovery does **not** need this pass: the
+/// provider is bound to the app's pool, and recovery replaces one instance
+/// inside that pool, so the existing `Weak` stays valid. Re-running
+/// `ensure_table` would be pure overhead.
+fn bind_virtual_providers(module: &str, plugin: &Arc<PluginPool>, bindings: &[VirtualBinding]) {
     for binding in bindings {
         // A virtual DocType is backed by the app's `virtual-call` export,
         // never by `tab<DocType>`.
@@ -159,7 +160,7 @@ impl PluginStore {
         &self,
         module: &str,
         prepared: Vec<(DoctypeMeta, String)>,
-        plugin: Option<&Arc<Plugin>>,
+        plugin: Option<&Arc<PluginPool>>,
     ) -> Result<Vec<String>> {
         let bindings = virtual_bindings(&prepared);
         let mut wired = Vec::new();
@@ -221,39 +222,6 @@ impl PluginStore {
                 register_event_hook(self.clone(), &doctype, point, event);
             }
         }
-    }
-
-    /// Re-bind the virtual `DocType`/field providers of a rebuilt instance
-    /// without re-running the schema work.
-    ///
-    /// Trap recovery uses this: the app's DocTypes are already registered (their
-    /// fingerprints are in `synced`) and their tables already exist, but the
-    /// process-wide provider registry still points at the poisoned instance.
-    /// The metadata is read back from the schema registry, so no guest call is
-    /// involved.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when a registered DocType is missing from the registry
-    /// (a corrupted record).
-    pub(super) fn rebind_virtual_of(&self, plugin: &Arc<Plugin>) -> Result<()> {
-        let names: Vec<String> = self
-            .synced
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .keys()
-            .filter(|(owner, _)| owner == plugin.name())
-            .map(|(_, doctype)| doctype.clone())
-            .collect();
-        let mut prepared = Vec::with_capacity(names.len());
-        for name in names {
-            let meta = ferris_schema::registry::get_doctype(&name).with_context(|| {
-                format!("registered DocType {name} is missing from the registry")
-            })?;
-            prepared.push(((*meta).clone(), String::new()));
-        }
-        bind_virtual_providers(plugin.name(), plugin, &virtual_bindings(&prepared));
-        Ok(())
     }
 
     /// Apply the runtime registries an app declares in `describe()` (themes,
@@ -345,7 +313,7 @@ impl PluginStore {
     /// **not** trap-guarded: this plugin is not published, so a trap must fail
     /// the reload cleanly (the previous plugin stays serving) instead of
     /// [`PluginStore::recover_after_trap`] swapping in a half-wired component.
-    pub(super) async fn wire_events_of(self: &Arc<Self>, plugin: &Arc<Plugin>) -> Result<()> {
+    pub(super) async fn wire_events_of(self: &Arc<Self>, plugin: &Arc<PluginPool>) -> Result<()> {
         let described = plugin.descriptor().await?;
         self.apply_descriptor_of(plugin.name(), &described)?;
         self.wire_app_doctypes(plugin.name());

@@ -25,9 +25,10 @@ impl PluginStore {
 
     /// `describe()` of the app registered under `name` (SRV17).
     ///
-    /// Served from the instance's cached description, so a `/plugins/{name}`
-    /// read or an API method call only re-enters the guest when this instance
-    /// has not described itself yet.
+    /// Served from the app pool's cached description, so a `/plugins/{name}`
+    /// read or an API method call only re-enters the guest when the app has
+    /// not described itself yet — once for the whole pool, not once per
+    /// instance.
     ///
     /// # Errors
     ///
@@ -121,8 +122,8 @@ impl PluginStore {
 
     /// The API methods the app registered under `name` declares (SRV17).
     ///
-    /// Served from the instance's cached description; only the first read on a
-    /// fresh instance enters the guest.
+    /// Served from the pool's cached description; only the first read on a
+    /// fresh app enters the guest.
     ///
     /// # Errors
     ///

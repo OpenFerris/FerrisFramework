@@ -5,7 +5,7 @@ use std::sync::Arc;
 use anyhow::Result;
 
 use super::registry::PluginStore;
-use crate::Plugin;
+use crate::PluginPool;
 
 impl PluginStore {
     /// Load a `*.wasm` component and atomically replace the current plugin.
@@ -17,7 +17,7 @@ impl PluginStore {
     ///
     /// Returns an error when the component fails to parse, compile, or
     /// instantiate (the previous plugin stays loaded).
-    pub async fn swap_load(&self, path: impl AsRef<std::path::Path>) -> Result<Arc<Plugin>> {
+    pub async fn swap_load(&self, path: impl AsRef<std::path::Path>) -> Result<Arc<PluginPool>> {
         let bytes = std::fs::read(&path)?;
         // One path for both loads: a store that knows its worlds root must not
         // lose it on the name-less convenience constructor.
@@ -34,7 +34,7 @@ impl PluginStore {
         &self,
         path: impl AsRef<std::path::Path>,
         name: &str,
-    ) -> Result<Arc<Plugin>> {
+    ) -> Result<Arc<PluginPool>> {
         let bytes = std::fs::read(&path)?;
         self.swap_load_bytes(&bytes, name).await
     }
@@ -51,7 +51,7 @@ impl PluginStore {
     /// # Errors
     ///
     /// Returns an error when the component fails to compile or instantiate.
-    pub async fn swap_load_bytes(&self, bytes: &[u8], name: &str) -> Result<Arc<Plugin>> {
+    pub async fn swap_load_bytes(&self, bytes: &[u8], name: &str) -> Result<Arc<PluginPool>> {
         self.remember(bytes, name);
         let plugin = self.compile(bytes, name).await?;
         self.swap(plugin.clone());
@@ -64,7 +64,11 @@ impl PluginStore {
     /// # Errors
     ///
     /// Returns an error when the component fails to compile or instantiate.
-    pub async fn swap_load_bytes_owned(&self, bytes: Vec<u8>, name: &str) -> Result<Arc<Plugin>> {
+    pub async fn swap_load_bytes_owned(
+        &self,
+        bytes: Vec<u8>,
+        name: &str,
+    ) -> Result<Arc<PluginPool>> {
         let bytes: Arc<[u8]> = Arc::from(bytes);
         self.remember_arc(bytes.clone(), name);
         let plugin = self.compile(&bytes, name).await?;
@@ -83,7 +87,7 @@ impl PluginStore {
     /// # Errors
     ///
     /// The component fails to compile or instantiate.
-    pub async fn preload_component(&self, bytes: &[u8], name: &str) -> Result<Arc<Plugin>> {
+    pub async fn preload_component(&self, bytes: &[u8], name: &str) -> Result<Arc<PluginPool>> {
         self.remember(bytes, name);
         self.compile(bytes, name).await
     }
@@ -93,7 +97,11 @@ impl PluginStore {
     /// # Errors
     ///
     /// The component fails to compile or instantiate.
-    pub async fn preload_component_owned(&self, bytes: Vec<u8>, name: &str) -> Result<Arc<Plugin>> {
+    pub async fn preload_component_owned(
+        &self,
+        bytes: Vec<u8>,
+        name: &str,
+    ) -> Result<Arc<PluginPool>> {
         let bytes: Arc<[u8]> = Arc::from(bytes);
         self.remember_arc(bytes.clone(), name);
         self.compile(&bytes, name).await
@@ -109,7 +117,7 @@ impl PluginStore {
     /// # Errors
     ///
     /// Wiring fails (`describe()` traps or a registry refuses a declaration).
-    pub async fn publish_component(self: &Arc<Self>, plugin: &Arc<Plugin>) -> Result<()> {
+    pub async fn publish_component(self: &Arc<Self>, plugin: &Arc<PluginPool>) -> Result<()> {
         self.wire_events_of(plugin).await?;
         self.swap(plugin.clone());
         // Start the drainer once an app is published: a row for an app that is
@@ -133,7 +141,7 @@ impl PluginStore {
         self: &Arc<Self>,
         bytes: &[u8],
         name: &str,
-    ) -> Result<Arc<Plugin>> {
+    ) -> Result<Arc<PluginPool>> {
         self.remember(bytes, name);
         let plugin = self.compile(bytes, name).await?;
         self.wire_events_of(&plugin).await?;
@@ -152,7 +160,7 @@ impl PluginStore {
         self: &Arc<Self>,
         bytes: Vec<u8>,
         name: &str,
-    ) -> Result<Arc<Plugin>> {
+    ) -> Result<Arc<PluginPool>> {
         let bytes: Arc<[u8]> = Arc::from(bytes);
         self.remember_arc(bytes.clone(), name);
         let plugin = self.compile(&bytes, name).await?;

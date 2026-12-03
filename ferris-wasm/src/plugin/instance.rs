@@ -7,6 +7,7 @@ use crate::runtime::SharedRuntime;
 use crate::{FerrisApp, FerrisAppPre, StreamInfo};
 use ferris_auth::User;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use tokio::sync::Mutex;
 use wasmtime::component::{self, Component};
 
@@ -32,15 +33,17 @@ pub struct Description {
     pub(crate) methods: Arc<[crate::descriptor::MethodSpec]>,
 }
 
-/// A loaded app plugin, pinned to the engine its artifact selected (the base
-/// engine, or the threaded one for a component the scanner classified as
-/// needing threads).
+/// One live instance of a loaded app, pinned to the engine its artifact
+/// selected (the base engine, or the threaded one for a component the scanner
+/// classified as needing threads).
 ///
-/// The plugin owns exactly one live instance (its `wasmtime::Store`). Calls go
-/// through a single [`tokio::sync::Mutex`], so concurrent requests to the *same*
-/// plugin are serialized while requests to *different* plugins run in parallel
-/// on the shared engine — no per-plugin runtime, no process hops, minimal
-/// latency.
+/// An app is served by a [`PluginPool`](super::PluginPool) of one or more of
+/// these. Each instance owns exactly one live `wasmtime::Store`. Calls go
+/// through a single [`tokio::sync::Mutex`] per instance, so concurrent requests
+/// to *different* instances run in parallel on the shared engine, while two
+/// calls that land on the same instance are serialized — no per-plugin runtime,
+/// no process hops, minimal latency. With the default pool size of one this is
+/// exactly the historical single-instance behaviour.
 ///
 /// The lock is `tokio`'s, not `parking_lot`'s: a guest call is an `.await`ed
 /// future now, and its guard has to survive suspension. A re-entrant call (a
@@ -65,7 +68,27 @@ pub struct Plugin {
     /// The last successful `describe()`, cached so an API call, a
     /// `/plugins/{name}` read or a second boot consumer does not re-enter the
     /// guest. Replaced whole on every successful describe; `None` until then.
+    ///
+    /// The pool owns the authoritative copy; this per-instance copy lets the
+    /// uncached [`Plugin`] API (`from_bytes`, tests) answer without a second
+    /// guest call.
     pub(super) described: parking_lot::RwLock<Option<Arc<Description>>>,
+    /// Calls currently running on this instance. The pool reads it to pick the
+    /// least-busy instance (and an idle instance when several are free).
+    pub(super) in_flight: AtomicUsize,
+    /// A trap or an expired deadline poisoned the store: wasmtime refuses to
+    /// re-enter it, so the pool must replace it before serving from it again.
+    pub(super) poisoned: AtomicBool,
+    /// Process-unique identity of this instantiation. A cold load gets a fresh
+    /// serial per instance; trap recovery changes exactly one serial, which is
+    /// what the isolation tests observe.
+    pub(super) serial: u64,
+}
+
+/// Unique serial for every instantiation in the process.
+fn next_serial() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 impl std::fmt::Debug for Plugin {
@@ -279,7 +302,49 @@ impl Plugin {
             requires_threads,
             network: parking_lot::RwLock::new(None),
             described: parking_lot::RwLock::new(None),
+            in_flight: AtomicUsize::new(0),
+            poisoned: AtomicBool::new(false),
+            serial: next_serial(),
         })
+    }
+
+    /// Calls currently in flight on this instance.
+    #[must_use]
+    pub fn in_flight(&self) -> usize {
+        self.in_flight.load(Ordering::Relaxed)
+    }
+
+    /// Account one call about to run on this instance.
+    pub(super) fn enter(&self) {
+        self.in_flight.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Account one call that finished (or failed) on this instance.
+    pub(super) fn leave(&self) {
+        // A `fetch_sub` against a wrongly-zero counter is a host bug; keep the
+        // counter monotone-down instead of wrapping to `usize::MAX` and making
+        // the instance look infinitely busy.
+        let _ = self
+            .in_flight
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+                current.checked_sub(1)
+            });
+    }
+
+    /// Whether a trap (or an expired deadline) left this store poisoned.
+    #[must_use]
+    pub fn is_poisoned(&self) -> bool {
+        self.poisoned.load(Ordering::Acquire)
+    }
+
+    pub(super) fn mark_poisoned(&self) {
+        self.poisoned.store(true, Ordering::Release);
+    }
+
+    /// Process-unique identity of this instantiation (diagnostics and tests).
+    #[must_use]
+    pub const fn serial(&self) -> u64 {
+        self.serial
     }
 
     /// Load a component from a file path.

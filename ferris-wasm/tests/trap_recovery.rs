@@ -117,7 +117,10 @@ async fn a_trapped_instance_is_replaced_and_the_next_request_succeeds() {
         .swap_load_with_name(&path, "probe")
         .await
         .expect("probe-trap must instantiate");
-    let before = store.loaded().expect("plugin loaded before the trap");
+    let before = store
+        .loaded()
+        .expect("plugin loaded before the trap")
+        .instance_serials();
 
     // A sane instance answers.
     assert_eq!(
@@ -139,9 +142,12 @@ async fn a_trapped_instance_is_replaced_and_the_next_request_succeeds() {
     );
 
     // The store must not stay wedged: it publishes a fresh instance…
-    let after = store.loaded().expect("plugin loaded after the trap");
-    assert!(
-        !Arc::ptr_eq(&before, &after),
+    let after = store
+        .loaded()
+        .expect("plugin loaded after the trap")
+        .instance_serials();
+    assert_ne!(
+        before, after,
         "trap recovery must replace the poisoned instance with a fresh one"
     );
 
@@ -175,17 +181,14 @@ async fn recovery_is_repeatable_after_repeated_traps() {
     // Two trap→recover rounds: the store keeps recovering rather than
     // degrading into a silently-dead handler, and each recovered instance is a
     // fresh one (not a reuse of the previous Arc).
-    let mut previous = store.loaded().expect("first plugin");
+    let mut previous = store.loaded().expect("first plugin").instance_serials();
     for _ in 0..2 {
         assert!(
             store.handle_request("probe", &get("/trap")).await.is_err(),
             "/trap must keep trapping"
         );
-        let current = store.loaded().expect("recovered plugin");
-        assert!(
-            !Arc::ptr_eq(&previous, &current),
-            "each trap must publish a fresh instance"
-        );
+        let current = store.loaded().expect("recovered plugin").instance_serials();
+        assert_ne!(previous, current, "each trap must publish a fresh instance");
         assert_eq!(
             body(
                 store
@@ -240,7 +243,10 @@ async fn recovery_restores_the_described_contract_and_live_stream_state() {
     store
         .register_app_doctypes("probe", vec![VIRTUAL_DEFINITION.to_string()])
         .expect("the app's virtual DocType metadata must register");
-    let before = store.loaded().expect("plugin loaded before the trap");
+    let before = store
+        .loaded()
+        .expect("plugin loaded before the trap")
+        .instance_serials();
 
     // A live connection the transport already accepted, plus a carry-over
     // buffer the guest left behind. Both live on the instance and must move
@@ -268,16 +274,14 @@ async fn recovery_restores_the_described_contract_and_live_stream_state() {
     let err = trapped.expect_err("/trap must raise a wasm trap");
     assert!(format!("{err}").contains("trap"), "expected a trap: {err}");
 
-    let after = store.loaded().expect("plugin loaded after the trap");
-    assert!(
-        !Arc::ptr_eq(&before, &after),
-        "recovery must publish a fresh instance"
-    );
+    let after_pool = store.loaded().expect("plugin loaded after the trap");
+    let after = after_pool.instance_serials();
+    assert_ne!(before, after, "recovery must publish a fresh instance");
 
     // Grants and network surface are back (a primordial-only instance had
     // neither).
     assert!(
-        after.grants().await.contains(Capability::Streams),
+        after_pool.grants().await.contains(Capability::Streams),
         "the specific `streams` grant must survive recovery"
     );
     assert!(
@@ -346,7 +350,10 @@ async fn recovery_refuses_to_publish_an_instance_that_cannot_describe_itself() {
         .swap_load_with_name(&path, "probe")
         .await
         .expect("probe-describe-trap must instantiate");
-    let before = store.loaded().expect("plugin loaded before the trap");
+    let before = store
+        .loaded()
+        .expect("plugin loaded before the trap")
+        .instance_serials();
     assert_eq!(body(call_with(&store, "/ping").await), "pong");
 
     let err = store
@@ -355,9 +362,12 @@ async fn recovery_refuses_to_publish_an_instance_that_cannot_describe_itself() {
         .expect_err("/trap must raise a wasm trap");
     assert!(format!("{err}").contains("trap"), "expected a trap: {err}");
 
-    let after = store.loaded().expect("an instance is still current");
-    assert!(
-        Arc::ptr_eq(&before, &after),
+    let after = store
+        .loaded()
+        .expect("an instance is still current")
+        .instance_serials();
+    assert_eq!(
+        before, after,
         "a candidate that cannot describe itself must not replace the trapped instance"
     );
     assert!(

@@ -226,8 +226,9 @@ pub fn order_by_dependencies(
 /// cannot be used downgrades to "no cache" with a warning rather than failing
 /// the boot.
 ///
-/// `wasm` carries the `[wasm]` budgets and their operator ceilings; a value
-/// above its ceiling fails the boot here, before the engine is built.
+/// `wasm` carries the `[wasm]` budgets, their operator ceilings and the pool
+/// sizes (`instances_per_app` plus per-app overrides); a value above a ceiling
+/// fails the boot here, before the engine is built.
 ///
 /// The WASM epoch clock is started by [`PluginStore::new`] (idempotently), so
 /// the guest calls this module makes during boot — compile, `describe`, wiring —
@@ -264,6 +265,13 @@ pub fn new_store(
     let handle = tokio::runtime::Handle::try_current().ok();
     let _guard = handle.as_ref().map(tokio::runtime::Handle::enter);
     let store = PluginStore::new(runtime, pool);
+    // Per-app pool sizes are the operator's choice for one app; the runtime
+    // already validated them against the ceiling (`apply_to`). Applying them
+    // here, before any component is preloaded, is what makes the pool size
+    // effective on the first load.
+    for (app, instances) in &wasm.app_instances {
+        store.set_instances_for_app(app, *instances)?;
+    }
     Ok(Arc::new(match worlds {
         Some(dir) => store.with_worlds(dir),
         None => store,
@@ -751,7 +759,7 @@ async fn apply_metadata_files(
 async fn publish_ordered(
     store: &Arc<PluginStore>,
     ordered: &[AppComponent],
-    preloaded: &mut BTreeMap<String, Arc<ferris_wasm::Plugin>>,
+    preloaded: &mut BTreeMap<String, Arc<ferris_wasm::PluginPool>>,
     definitions: &mut BTreeMap<String, (Vec<String>, super::plugin_world::AppliedWorld)>,
 ) -> Result<()> {
     for app in ordered {
@@ -786,7 +794,7 @@ async fn preload_all(
     store: &Arc<PluginStore>,
     apps: &[AppComponent],
 ) -> Result<(
-    BTreeMap<String, Arc<ferris_wasm::Plugin>>,
+    BTreeMap<String, Arc<ferris_wasm::PluginPool>>,
     BTreeMap<String, Vec<String>>,
 )> {
     let mut preloaded = BTreeMap::new();

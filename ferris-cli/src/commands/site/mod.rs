@@ -914,6 +914,19 @@ pub(in crate::commands) fn apply_site(
     // bench default exactly like its database and files root.
     config.i18n.default_locale.clone_from(&site.default_locale);
     config.i18n.supported.clone_from(&site.supported_locales);
+    // Per-app pool sizes: `site_config.json` already carries a per-app table
+    // (`plugins.<app>`), so the site sizes one hot app without touching the
+    // deployment default. A value that is not a positive integer becomes `0`,
+    // which the runtime's validation rejects at boot with the app's name.
+    for (app, overrides) in &site.plugins {
+        if let Some(value) = overrides.get("instances") {
+            let instances = value
+                .as_u64()
+                .and_then(|n| usize::try_from(n).ok())
+                .unwrap_or(0);
+            config.wasm.app_instances.insert(app.clone(), instances);
+        }
+    }
 }
 
 /// Map the core database config back onto the CLI's string-typed one.

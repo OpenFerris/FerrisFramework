@@ -35,11 +35,12 @@
 //! reserved `virtual-field` route. The Core trait
 //! [`ferris_document::VirtualFieldContextProvider`] receives the reading
 //! `EngineContext` and the field name, so one process-wide registry can hold one
-//! guest instance per declaration. The engine redacts the document **before** it
+//! provider per declaration. The engine redacts the document **before** it
 //! reaches the adapter, and `WasmVirtualFieldProvider` only forwards that
 //! projection; a field the caller may not read is never serialized to the guest.
-//! The `Weak` instance reference makes a reload replace the binding instead of
-//! retaining a dead component.
+//! The `Weak` reference points at the app's **pool**, so a reload replaces the
+//! binding instead of retaining a dead component, while a trap recovery inside
+//! the pool keeps the same binding valid.
 
 // The trait's error is `ferris_core::Error`, which is large by design; boxing it
 // here would not change the trait every other provider implements.
@@ -52,21 +53,22 @@ use ferris_document::engine::EngineContext;
 use ferris_document::{ListFilter, ListQuery, VirtualDoctypeProvider, VirtualFieldContextProvider};
 use serde_json::{Value as JsonValue, json};
 
-use crate::{Plugin, PluginErrorKind, WasmError};
+use crate::{PluginErrorKind, PluginPool, WasmError};
 
 /// A [`VirtualDoctypeProvider`] backed by one app's reserved `virtual-call` route.
 pub(super) struct WasmVirtualProvider {
-    /// The instance that declared the `DocType`. Weak on purpose: the provider
-    /// registry is process-wide and outlives a reload, so holding the instance
-    /// strongly would keep a replaced component (and its memory) alive.
-    plugin: Weak<Plugin>,
+    /// The app pool that declared the `DocType`. Weak on purpose: the provider
+    /// registry is process-wide and outlives a reload, so holding the pool
+    /// strongly would keep a replaced component (and its memory) alive. The
+    /// pool dispatches each call to one of its live instances.
+    plugin: Weak<PluginPool>,
     doctype: String,
 }
 
 impl WasmVirtualProvider {
     /// Bind a virtual `DocType` to the instance that declared it. Called at
     /// wiring time, per declaration, and replaced on every reload.
-    pub(super) fn new(plugin: &Arc<Plugin>, doctype: &str) -> Self {
+    pub(super) fn new(plugin: &Arc<PluginPool>, doctype: &str) -> Self {
         Self {
             plugin: Arc::downgrade(plugin),
             doctype: doctype.to_string(),
@@ -155,12 +157,12 @@ impl VirtualDoctypeProvider for WasmVirtualProvider {
 /// A [`VirtualFieldContextProvider`] backed by one app's reserved
 /// `virtual-field` route.
 ///
-/// One instance per `(doctype, field)` declaration. The plugin reference is
+/// One provider per `(doctype, field)` declaration. The pool reference is
 /// `Weak` for the same reason as [`WasmVirtualProvider`]: the registry is
 /// process-wide and outlives a reload, so a strong reference would keep the
 /// replaced component and its memory alive.
 pub(super) struct WasmVirtualFieldProvider {
-    plugin: Weak<Plugin>,
+    plugin: Weak<PluginPool>,
     doctype: String,
     field: String,
 }
@@ -168,7 +170,7 @@ pub(super) struct WasmVirtualFieldProvider {
 impl WasmVirtualFieldProvider {
     /// Bind `doctype.field` to the instance that declared it. Called at wiring
     /// time and replaced on every reload.
-    pub(super) fn new(plugin: &Arc<Plugin>, doctype: &str, field: &str) -> Self {
+    pub(super) fn new(plugin: &Arc<PluginPool>, doctype: &str, field: &str) -> Self {
         Self {
             plugin: Arc::downgrade(plugin),
             doctype: doctype.to_string(),

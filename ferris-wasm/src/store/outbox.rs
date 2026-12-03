@@ -38,6 +38,16 @@
 //! ignored: the row and its `last_error` stay queryable through
 //! [`PluginStore::list_dead_events`] and can be re-queued with
 //! [`PluginStore::retry_dead_events`].
+//!
+//! ## Many instances
+//!
+//! An app may be served by several instances, but a row is still claimed
+//! exactly once: the guarded `pending → delivering` update is the decision, not
+//! the candidate read. Delivery then picks **an** instance (the outbox prefers
+//! an idle one), so two instances never deliver the same row twice. The price is
+//! ordering: events of one app may be delivered out of the order they were
+//! raised. A guest that needs per-document order keys its own rows; the outbox
+//! guarantees exactly-once, not per-app FIFO.
 
 mod admin;
 mod delivery;

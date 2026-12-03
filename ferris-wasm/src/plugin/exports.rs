@@ -53,7 +53,28 @@ impl Plugin {
                 async |accessor, instance| instance.call_describe(accessor).await,
             )
             .await?;
-        self.install_grants(&described).await?;
+        self.apply_descriptor(&described).await?;
+        Ok(described)
+    }
+
+    /// Install an already-read descriptor on **this** instance without
+    /// re-entering the guest.
+    ///
+    /// The pool describes the app once and applies the answer here: every
+    /// instance must enforce the same grants, subscriptions, secret keys and
+    /// network surface, but only one of them has to run the guest's
+    /// `describe()`.
+    ///
+    /// # Errors
+    ///
+    /// The declaration asks for `threads` the engine/operator did not approve,
+    /// an `overrides` method lacks the capability, or a declared route id is
+    /// reserved by the host.
+    pub(crate) async fn apply_descriptor(
+        &self,
+        described: &crate::ferris::framework::descriptor::Descriptor,
+    ) -> FResult<()> {
+        self.install_grants(described).await?;
         let methods = described
             .methods()
             .into_iter()
@@ -63,7 +84,7 @@ impl Plugin {
             descriptor: Arc::new(described.clone()),
             methods,
         }));
-        Ok(described)
+        Ok(())
     }
 
     /// The typed descriptor of the component that is running, from the cache.
@@ -476,7 +497,13 @@ impl Plugin {
         data: &str,
         user: Option<User>,
     ) -> FResult<Option<()>> {
+        // Count the call as in-flight even before the try-lock: an idle test
+        // that then blocks on the lock is exactly the misprediction the pool's
+        // least-busy selection is meant to avoid.
+        self.enter();
+        let budget = self.budgets.for_kind(CallKind::Lifecycle);
         let Ok(mut guard) = self.store.try_lock() else {
+            self.leave();
             return Ok(None);
         };
         // This path takes the instance lock directly instead of going through
@@ -485,7 +512,7 @@ impl Plugin {
             .call_in(
                 &mut guard,
                 "doctype-event",
-                self.budgets.for_kind(CallKind::Lifecycle),
+                budget,
                 async |accessor, instance| {
                     accessor.with(|mut access| access.get().api().set_current_user(user));
                     instance
@@ -500,6 +527,7 @@ impl Plugin {
                 },
             )
             .await;
+        self.leave();
         outcome.map(Some)
     }
 

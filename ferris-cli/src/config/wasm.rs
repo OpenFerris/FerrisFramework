@@ -8,8 +8,9 @@
 //! `run` and `dev`, and the server receives the store.
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
-/// Operator budgets for the plugin host (`[wasm]`).
+/// Operator budgets and pool sizes for the plugin host (`[wasm]`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WasmConfig {
     /// Epoch budget for one inbound HTTP request (`handle-request` and the
@@ -39,6 +40,20 @@ pub struct WasmConfig {
     /// Operator ceiling for `lifecycle_budget_ms`.
     #[serde(default = "default_max_lifecycle_budget_ms")]
     pub max_lifecycle_budget_ms: u64,
+    /// Live instances the host keeps for every app (`1` is the historical
+    /// single-instance behaviour). See `ferris_wasm::RuntimeConfig`.
+    #[serde(default = "default_instances_per_app")]
+    pub instances_per_app: usize,
+    /// Operator ceiling for `instances_per_app` and every per-app override.
+    #[serde(default = "default_max_instances_per_app")]
+    pub max_instances_per_app: usize,
+    /// Per-app pool-size overrides, keyed by app name.
+    ///
+    /// A load of that app uses this instead of `instances_per_app`. The site
+    /// path fills it from `site_config.json`'s `plugins.<app>.instances`, so a
+    /// deployment can size one hot app without resizing every app.
+    #[serde(default)]
+    pub app_instances: BTreeMap<String, usize>,
 }
 
 impl Default for WasmConfig {
@@ -52,11 +67,29 @@ impl Default for WasmConfig {
             max_job_call_budget_ms: default_max_job_call_budget_ms(),
             max_describe_budget_ms: default_max_describe_budget_ms(),
             max_lifecycle_budget_ms: default_max_lifecycle_budget_ms(),
+            instances_per_app: default_instances_per_app(),
+            max_instances_per_app: default_max_instances_per_app(),
+            app_instances: BTreeMap::new(),
         }
     }
 }
 
 impl WasmConfig {
+    /// The pool sizes as one line for `ferris info`/`ferris doctor`:
+    /// `default=<n>/<cap>`, followed by every per-app override.
+    #[must_use]
+    pub fn pool_summary(&self) -> String {
+        use std::fmt::Write as _;
+        let mut summary = format!(
+            "default={}/{}",
+            self.instances_per_app, self.max_instances_per_app
+        );
+        for (app, instances) in &self.app_instances {
+            let _ = write!(summary, ", {app}={instances}");
+        }
+        summary
+    }
+
     /// Apply these budgets to a [`ferris_wasm::RuntimeConfig`].
     ///
     /// The caller still goes through `SharedRuntime::new`, which runs the same
@@ -77,7 +110,15 @@ impl WasmConfig {
         config.max_job_call_budget_ms = self.max_job_call_budget_ms;
         config.max_describe_budget_ms = self.max_describe_budget_ms;
         config.max_lifecycle_budget_ms = self.max_lifecycle_budget_ms;
-        config.validate().map_err(|error| error.to_string())
+        config.instances_per_app = self.instances_per_app;
+        config.max_instances_per_app = self.max_instances_per_app;
+        config.validate().map_err(|error| error.to_string())?;
+        for (app, instances) in &self.app_instances {
+            config
+                .validate_instances_per_app(*instances)
+                .map_err(|error| format!("[wasm.app_instances] {app}: {error}"))?;
+        }
+        Ok(())
     }
 
     /// Validate the budgets against their ceilings without building a runtime.
@@ -121,6 +162,30 @@ impl WasmConfig {
             if value > cap {
                 return Err(format!(
                     "[wasm] {field} = {value} ms exceeds {cap_field} = {cap} ms"
+                ));
+            }
+        }
+        if self.max_instances_per_app == 0 {
+            return Err("[wasm] max_instances_per_app must be greater than zero".to_string());
+        }
+        if self.instances_per_app == 0 {
+            return Err("[wasm] instances_per_app must be at least 1".to_string());
+        }
+        if self.instances_per_app > self.max_instances_per_app {
+            return Err(format!(
+                "[wasm] instances_per_app = {} exceeds max_instances_per_app = {}",
+                self.instances_per_app, self.max_instances_per_app
+            ));
+        }
+        for (app, instances) in &self.app_instances {
+            if *instances == 0 {
+                return Err(format!("[wasm.app_instances] {app} must be at least 1"));
+            }
+            if *instances > self.max_instances_per_app {
+                return Err(format!(
+                    "[wasm.app_instances] {app} = {instances} exceeds \
+                     max_instances_per_app = {}",
+                    self.max_instances_per_app
                 ));
             }
         }
@@ -179,4 +244,10 @@ pub(super) const fn default_max_describe_budget_ms() -> u64 {
 }
 pub(super) const fn default_max_lifecycle_budget_ms() -> u64 {
     900_000
+}
+pub(super) const fn default_instances_per_app() -> usize {
+    1
+}
+pub(super) const fn default_max_instances_per_app() -> usize {
+    32
 }

@@ -50,6 +50,7 @@ fn print_wasm_budgets(config: &CliConfig) {
     for (name, value, cap) in config.wasm.budgets() {
         info!("  {name}: {value}/{cap}");
     }
+    info!("  instances_per_app: {}", config.wasm.pool_summary());
     if let Err(message) = config.wasm.validate() {
         info!("  invalid: {message}");
     }
