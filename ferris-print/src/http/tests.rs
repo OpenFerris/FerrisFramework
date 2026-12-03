@@ -198,6 +198,7 @@ async fn a_configured_print_format_is_listed_and_loaded() {
             "template": "CUSTOM #title",
             "paper_size": "Legal",
             "orientation": "Landscape",
+            "engine": "Typst",
             "enabled": true,
         }),
     )

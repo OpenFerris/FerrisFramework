@@ -43,7 +43,7 @@ use tower_http::{
     compression::CompressionLayer, limit::RequestBodyLimitLayer, timeout::TimeoutLayer,
     trace::TraceLayer,
 };
-use tracing::{error, info, warn};
+use tracing::{info, warn};
 
 use crate::client_identity::bind_client_identity;
 use crate::request_context::bind_request_context;
@@ -221,7 +221,7 @@ fn install_app_hooks(app: &str, world: &std::path::Path, methods: &ferris_api::M
     let bundle = match ferris_api::app_metadata::load(world) {
         Ok(bundle) => bundle,
         Err(error) => {
-            error!(app, %error, "cannot read the app hooks; its doc events stay unwired");
+            tracing::error!(app, %error, "cannot read the app hooks; its doc events stay unwired");
             return;
         }
     };
@@ -234,7 +234,7 @@ fn install_app_hooks(app: &str, world: &std::path::Path, methods: &ferris_api::M
     match crate::app_hooks::install(app, hooks, methods) {
         Ok(0) => {}
         Ok(count) => info!(app, hooks = count, "app doc events wired from hooks.json"),
-        Err(errors) => error!(
+        Err(errors) => tracing::error!(
             app,
             problems = %crate::app_hooks::describe_errors(&errors),
             "app hooks.json names handlers that are not published; \
