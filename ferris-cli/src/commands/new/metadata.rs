@@ -103,11 +103,12 @@ pub fn render_task_fixture() -> String {
 /// The shape is the contract: `doc_events` maps a `DocType` to event names
 /// (`validate`, `on_submit`, …) and handlers (`app.module.function` or
 /// `server_script:<name>`); `scheduler` maps a cadence or cron expression to
-/// published methods. Parsed and validated today; registering the handlers in
-/// the host is the next phase.
+/// published methods; `patch` maps a `DocType` to the published methods that
+/// derive fields before validation. Parsed and validated today; registering the
+/// handlers in the host is the next phase.
 #[must_use]
 pub fn render_hooks() -> String {
-    "{\n  \"doc_events\": {},\n  \"scheduler\": {}\n}\n".to_string()
+    "{\n  \"doc_events\": {},\n  \"scheduler\": {},\n  \"patch\": {}\n}\n".to_string()
 }
 
 /// Write the metadata tree into a new project.
