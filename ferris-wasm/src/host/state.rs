@@ -2,12 +2,100 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use wasmtime::component::ResourceTable;
+use wasmtime::{ResourceLimiter, StoreLimits};
 use wasmtime_wasi::{FsPerms, WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 
 use super::api::HostApi;
 use super::grants::{ApprovedGrants, Capability, GrantSet};
+
+/// The per-instance resource ceiling plus a live byte gauge.
+///
+/// [`wasmtime::StoreLimits`] is the ceiling; this wrapper keeps the size of the
+/// largest live linear memory so the host can report what an instance actually
+/// holds. `wasmtime::Store::get_memory` no longer exists (a component's memory
+/// belongs to its core instance), so the limiter callback — which the engine
+/// already invokes on the creation and every growth of each memory — is the
+/// one place that sees the size without reaching into the guest.
+#[derive(Debug)]
+pub struct MeasuredLimits {
+    limits: StoreLimits,
+    memory_bytes: Arc<AtomicUsize>,
+}
+
+impl MeasuredLimits {
+    /// Wrap a ceiling with a fresh gauge.
+    #[must_use]
+    pub fn new(limits: StoreLimits) -> Self {
+        Self {
+            limits,
+            memory_bytes: Arc::new(AtomicUsize::new(0)),
+        }
+    }
+
+    /// The largest linear memory this instance has grown, in bytes.
+    #[must_use]
+    pub fn memory_bytes(&self) -> usize {
+        self.memory_bytes.load(Ordering::Relaxed)
+    }
+
+    /// The shared gauge, so a reader does not have to lock the store.
+    #[must_use]
+    pub fn gauge(&self) -> Arc<AtomicUsize> {
+        Arc::clone(&self.memory_bytes)
+    }
+
+    fn note(&self, bytes: usize) {
+        self.memory_bytes.fetch_max(bytes, Ordering::Relaxed);
+    }
+}
+
+impl ResourceLimiter for MeasuredLimits {
+    fn memory_growing(
+        &mut self,
+        current: usize,
+        desired: usize,
+        maximum: Option<usize>,
+    ) -> wasmtime::Result<bool> {
+        let allowed = self.limits.memory_growing(current, desired, maximum)?;
+        if allowed {
+            self.note(desired);
+        }
+        Ok(allowed)
+    }
+
+    fn memory_grow_failed(&mut self, error: wasmtime::Error) -> wasmtime::Result<()> {
+        self.limits.memory_grow_failed(error)
+    }
+
+    fn table_growing(
+        &mut self,
+        current: usize,
+        desired: usize,
+        maximum: Option<usize>,
+    ) -> wasmtime::Result<bool> {
+        self.limits.table_growing(current, desired, maximum)
+    }
+
+    fn table_grow_failed(&mut self, error: wasmtime::Error) -> wasmtime::Result<()> {
+        self.limits.table_grow_failed(error)
+    }
+
+    fn instances(&self) -> usize {
+        self.limits.instances()
+    }
+
+    fn tables(&self) -> usize {
+        self.limits.tables()
+    }
+
+    fn memories(&self) -> usize {
+        self.limits.memories()
+    }
+}
 
 // -- THE single bridge -------------------------------------------------------
 //
@@ -48,7 +136,7 @@ fn ensure_world_subdirs(world: &Path) -> wasmtime::Result<()> {
 /// memory/instance growth.
 pub struct HostState {
     api: std::sync::Arc<dyn HostApi>,
-    limits: wasmtime::StoreLimits,
+    limits: MeasuredLimits,
     wasi_ctx: WasiCtx,
     table: ResourceTable,
     /// The plugin this host instance belongs to; namespaces `config` keys (and
@@ -85,10 +173,6 @@ pub struct HostState {
     worlds_root: Option<PathBuf>,
     /// The world mounted for this instance, once `mount_world` ran.
     world: Option<PathBuf>,
-    /// `DocType` documents the app declared through `schema.declare-doctype` during
-    /// `describe()`. Consumed by the plugin store after the call returns, so a
-    /// declaration that fails validation never reaches the registry.
-    pub(super) declared_doctypes: Vec<String>,
     /// Whether the shared engine has the WebAssembly threads proposal on, so a
     /// declared `threads` capability can be honoured. Set from
     /// [`RuntimeConfig`](crate::RuntimeConfig) at instantiation; `false` for a
@@ -124,7 +208,7 @@ impl HostState {
         let wasi_ctx = builder.build();
         Self {
             api,
-            limits: wasmtime::StoreLimitsBuilder::new().build(),
+            limits: MeasuredLimits::new(wasmtime::StoreLimitsBuilder::new().build()),
             wasi_ctx,
             table: ResourceTable::new(),
             plugin_name: String::new(),
@@ -133,7 +217,6 @@ impl HostState {
             subscriptions: None,
             described: false,
             secret_config_keys: BTreeSet::new(),
-            declared_doctypes: Vec::new(),
             worlds_root: None,
             world: None,
             threads_supported: false,
@@ -146,17 +229,22 @@ impl HostState {
         &self.api
     }
 
-    /// Take the `DocType` documents declared through `schema.declare-doctype` since the
-    /// last call. The vector is emptied so a second `describe()` cannot replay
-    /// the same declarations.
-    pub fn take_declared_doctypes(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.declared_doctypes)
-    }
-
     /// Per-instance resource ceiling the store applies.
     #[must_use]
-    pub const fn limits(&self) -> &wasmtime::StoreLimits {
+    pub const fn limits(&self) -> &MeasuredLimits {
         &self.limits
+    }
+
+    /// Live linear memory the instance holds, in bytes (the gauge).
+    #[must_use]
+    pub fn memory_bytes(&self) -> usize {
+        self.limits.memory_bytes()
+    }
+
+    /// The gauge behind [`Self::memory_bytes`], reader-side and lock-free.
+    #[must_use]
+    pub fn memory_gauge(&self) -> Arc<AtomicUsize> {
+        self.limits.gauge()
     }
 
     /// Mutable access to the per-instance resource ceiling.
@@ -164,13 +252,13 @@ impl HostState {
     /// Passed to `wasmtime::Store::limiter` so instance/memory growth is capped
     /// per plugin; the bridge field itself stays private so the ceiling can only
     /// be tuned through the same `set_limits`/`limits_mut` pair everywhere.
-    pub const fn limits_mut(&mut self) -> &mut wasmtime::StoreLimits {
+    pub const fn limits_mut(&mut self) -> &mut MeasuredLimits {
         &mut self.limits
     }
 
     /// Replace the per-instance resource ceiling (called at instantiation).
-    pub const fn set_limits(&mut self, limits: wasmtime::StoreLimits) {
-        self.limits = limits;
+    pub fn set_limits(&mut self, limits: wasmtime::StoreLimits) {
+        self.limits = MeasuredLimits::new(limits);
     }
 
     /// Bind this host to one plugin's identity (called at instantiation), so
@@ -429,7 +517,7 @@ impl HostState {
     ///   host looked for.
     ///
     /// **Primordial** capabilities (`routes`, `http`, `docstore-read`,
-    /// `docstore-write`, `filesystem`, `config`, `schema`, `scheduler`,
+    /// `docstore-write`, `filesystem`, `config`, `scheduler`,
     /// `notifications`, `pubsub`) keep the old rule — the manifest alone —
     /// because they are the services an app needs to exist and the host's own
     /// policy already bounds them. Requiring a per-app approval for them would
@@ -576,6 +664,7 @@ mod tests {
                 .map(|value| (*value).to_string())
                 .collect(),
             Vec::new(),
+            Vec::new(),
         )
     }
 
@@ -607,7 +696,6 @@ mod tests {
             Capability::DocstoreRead,
             Capability::DocstoreWrite,
             Capability::Config,
-            Capability::Schema,
             Capability::Scheduler,
             Capability::Notifications,
             Capability::Pubsub,

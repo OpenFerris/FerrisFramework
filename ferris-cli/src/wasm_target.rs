@@ -18,6 +18,7 @@
 //! --target`: the artifact it later wraps is the one that build wrote, not a
 //! different triple's stale file.
 
+#![cfg_attr(not(feature = "wasm"), allow(dead_code))]
 use std::path::{Path, PathBuf};
 
 /// The triple `ferris new` scaffolds.

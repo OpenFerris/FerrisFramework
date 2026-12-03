@@ -108,6 +108,14 @@ pub struct Job {
     pub depends_on: Vec<String>, // Job IDs this job depends on
     pub tags: Vec<String>,
     pub metadata: std::collections::HashMap<String, Value>,
+    /// The principal the job runs as: who asked for it.
+    ///
+    /// Absent for a job the system enqueues itself (a cron tick, a mirror, a
+    /// pre-upgrade row), so an older payload without the field still decodes
+    /// and a job that carries no principal is valid. The worker hands it to
+    /// [`JobContext::user_id`]; it is not a permission check.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_by: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub worker_id: Option<String>,
@@ -133,6 +141,7 @@ impl Job {
             depends_on: Vec::new(),
             tags: Vec::new(),
             metadata: HashMap::new(),
+            created_by: None,
             created_at: now,
             updated_at: now,
             worker_id: None,
@@ -177,6 +186,15 @@ impl Job {
 
     pub fn with_metadata(mut self, key: String, value: Value) -> Self {
         self.metadata.insert(key, value);
+        self
+    }
+
+    /// Record the principal this job runs for.
+    ///
+    /// The worker mirrors it into [`JobContext::user_id`], so a handler knows
+    /// who asked for the work without re-deriving it from the payload.
+    pub fn with_user(mut self, user_id: impl Into<String>) -> Self {
+        self.created_by = Some(user_id.into());
         self
     }
 
@@ -232,6 +250,9 @@ pub struct JobContext {
     pub attempt: u32,
     pub tenant_id: Option<String>,
     pub user_id: Option<String>,
+    /// The job row's own timeout, so a handler can narrow its guest budget to
+    /// it. `None` means the handler's configured ceiling.
+    pub timeout: Option<Duration>,
     pub metadata: std::collections::HashMap<String, ferris_core::Value>,
 }
 
@@ -244,6 +265,7 @@ impl JobContext {
             attempt: 1,
             tenant_id: None,
             user_id: None,
+            timeout: None,
             metadata: HashMap::new(),
         }
     }
@@ -260,6 +282,13 @@ impl JobContext {
 
     pub fn with_user(mut self, user_id: String) -> Self {
         self.user_id = Some(user_id);
+        self
+    }
+
+    /// Carry the row's timeout to the handler, which narrows its guest budget
+    /// with it.
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = Some(timeout);
         self
     }
 
@@ -290,13 +319,29 @@ mod tests {
             .with_priority(JobPriority::High)
             .with_max_retries(5)
             .with_timeout(std::time::Duration::from_secs(600))
-            .with_tags(vec!["important".to_string()]);
+            .with_tags(vec!["important".to_string()])
+            .with_user("ada@example.com");
 
         assert_eq!(job.queue, "high");
         assert_eq!(job.priority, JobPriority::High);
         assert_eq!(job.max_retries, 5);
         assert_eq!(job.timeout, std::time::Duration::from_secs(600));
         assert_eq!(job.tags, vec!["important"]);
+        assert_eq!(job.created_by.as_deref(), Some("ada@example.com"));
+    }
+
+    /// A job without a principal is still valid, and its serialised form keeps
+    /// the field out instead of writing `null` (the pre-principal shape).
+    #[test]
+    fn a_job_without_a_creator_is_valid_and_serialises_without_the_field() {
+        let job = Job::new("test".to_string(), ferris_core::Value::Null);
+        assert!(job.created_by.is_none());
+
+        let encoded = serde_json::to_value(&job).expect("job encodes");
+        assert!(encoded.get("created_by").is_none());
+
+        let decoded: Job = serde_json::from_value(encoded).expect("an old payload decodes");
+        assert!(decoded.created_by.is_none());
     }
 
     #[test]

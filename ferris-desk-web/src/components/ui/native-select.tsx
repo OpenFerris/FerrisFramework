@@ -6,7 +6,7 @@
 // The visible control is a dropdown, not the platform menu: a hidden native
 // select remains the form value and the source of the option list, while the
 // button and popup are Desk UI and follow the theme.
-import { createEffect, createSignal, For, onCleanup, onSettled, Show } from "solid-js"
+import { createEffect, createSignal, For, onSettled, Show } from "solid-js"
 import { type ComponentProps } from "@solidjs/web"
 
 import { cn } from "@/lib/utils"
@@ -56,7 +56,8 @@ const NativeSelect = (props: NativeSelectProps) => {
       return
     }
     // Filter fields/options are reactive (`For`/`Show`); mirror any option
-    // mutation without assuming a particular children shape.
+    // mutation without assuming a particular children shape. `onSettled` owns
+    // its cleanup through the returned function, never `onCleanup`.
     const observer = new MutationObserver(() => sync())
     observer.observe(optionHost, {
       childList: true,
@@ -64,7 +65,7 @@ const NativeSelect = (props: NativeSelectProps) => {
       subtree: true,
       attributes: true,
     })
-    onCleanup(() => observer.disconnect())
+    return () => observer.disconnect()
   })
 
   // A controlled value from the caller wins.

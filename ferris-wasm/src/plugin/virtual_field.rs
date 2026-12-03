@@ -104,6 +104,7 @@ impl Plugin {
             request,
             user,
             Some(super::call::VIRTUAL_LOCK_BUDGET),
+            crate::budget::CallKind::Http,
         ))?;
         answer(&self.name, doctype, field, response)
     }

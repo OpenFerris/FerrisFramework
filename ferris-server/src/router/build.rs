@@ -208,6 +208,52 @@ fn load_script_catalog(catalog: &Arc<super::scripts::ScriptCatalog>) {
     }
 }
 
+/// Wire one app's `hooks.json` doc events into the global registry.
+///
+/// The bundle was parsed and validated by the load path; this reads the same
+/// file the runtime reads (`plugins/<app>/hooks.json`, resolved from the plugin
+/// store's worlds root) and installs the method handlers. A file that no longer
+/// parses, or a handler that no longer resolves, is reported with the app and
+/// every coordinate instead of being swallowed: the point fails closed when a
+/// write reaches it.
+#[cfg(feature = "wasm")]
+fn install_app_hooks(app: &str, world: &std::path::Path, methods: &ferris_api::MethodRegistry) {
+    let bundle = match ferris_api::app_metadata::load(world) {
+        Ok(bundle) => bundle,
+        Err(error) => {
+            tracing::error!(app, %error, "cannot read the app hooks; its doc events stay unwired");
+            return;
+        }
+    };
+    let Some(hooks) = &bundle.hooks else {
+        return;
+    };
+    if hooks.doc_events.is_empty() && hooks.scheduler.is_empty() {
+        return;
+    }
+    match crate::app_hooks::install(app, hooks, methods) {
+        Ok(0) => {}
+        Ok(count) => info!(app, hooks = count, "app doc events wired from hooks.json"),
+        Err(errors) => tracing::error!(
+            app,
+            problems = %crate::app_hooks::describe_errors(&errors),
+            "app hooks.json names handlers that are not published; \
+             their document events fail closed"
+        ),
+    }
+    if !hooks.scheduler.is_empty() {
+        // TODO(app-metadata-files): enqueue these with `ferris-scheduler`
+        // (see `app_hooks::check_methods`). Saying it once at boot keeps the
+        // limitation visible instead of looking like the entries ran.
+        warn!(
+            app,
+            entries = hooks.scheduler.len(),
+            "hooks.json scheduler entries are validated but not enqueued yet; \
+             ship a Scheduled Job row for work that must run on a timer"
+        );
+    }
+}
+
 /// Fuse REST API, realtime socket.io, the public CMS and the Solid Desk SPA
 /// into a single router.
 ///
@@ -216,6 +262,7 @@ fn load_script_catalog(catalog: &Arc<super::scripts::ScriptCatalog>) {
 pub async fn build_router(
     settings: &ServerSettings,
     pool: Db,
+    handles: ferris_core::ports::ServiceHandles,
     auth_state: AuthState,
     session_handlers: SessionHandlers,
     backend: Backend,
@@ -351,6 +398,10 @@ pub async fn build_router(
     };
 
     let base_api = ApiState::with_policy_path(pool.clone(), settings.policy_path.clone())
+        // The queue handle the bulk export/import routes enqueue through. A
+        // build without `jobs` leaves it empty and those routes answer with a
+        // typed "no queue" error.
+        .with_handles(handles)
         // Same `AuthConfig` as the login gate, so the authenticated MFA
         // self-service routes agree with the login flow's settings.
         .with_auth_config(&settings.config.auth)
@@ -539,15 +590,10 @@ pub async fn build_router(
         }
         // Operational endpoints computed on demand, mounted with the rest of
         // the API so they share its session gate. `GET /health` stays the
-        // public liveness probe; these three report schema-adjacent data.
-        #[cfg_attr(not(feature = "report"), allow(unused_mut))]
-        let mut system = Router::new()
+        // public liveness probe; these report schema-adjacent data.
+        let system = Router::new()
             .route("/api/system/health", get(super::system::health))
             .route("/api/system/storage", get(super::system::storage));
-        #[cfg(feature = "report")]
-        {
-            system = system.route("/api/report/prepared", get(super::system::prepared));
-        }
         let mut api_router =
             ferris_api::api_router_with_modules(app_state.clone(), modules.modules()).merge(system);
         // Browser scripts for one DocType. Read-only `GET`, so it needs no CSRF
@@ -786,6 +832,23 @@ pub async fn build_router(
         // registry; installing it next to the registration keeps both views of
         // the chain pointing at the same object.
         super::method_bridge::install(app_state.api.methods.clone());
+        // The same seam for `hooks.json`: a dev hot reload publishes a
+        // component after this router exists and wires the world through it.
+        crate::app_hooks::install_live(app_state.api.methods.clone());
+
+        // `hooks.json` is the file half of an app's doc events. Every method is
+        // published now and no request has been served, so wire each enabled
+        // world's declared points. `plugin_boot::load` already refused a
+        // handler the app does not declare; one that stopped resolving here is
+        // reported and skipped instead of taking the boot down, and its point
+        // fails closed at write time.
+        for plugin in plugins.plugins() {
+            let name = plugin.name().to_string();
+            let Some(world) = plugins.world_of(&name) else {
+                continue;
+            };
+            install_app_hooks(&name, &world, &app_state.api.methods);
+        }
 
         // The routes the apps declare in `describe()` are mounted at the
         // root, each with its own method, auth and body cap. A route that

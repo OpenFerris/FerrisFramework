@@ -23,7 +23,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use ferris_core::plugins::{WORLD_DIRS, ensure_world_at, is_valid_app_name};
-use ferris_core::site::{AppManifest, SiteManager};
+use ferris_core::site::{AppManifest, SiteManager, TEMPLATE_WORLD};
 use ferris_wasm::LifecycleHook;
 use ferris_wasm::trust::{self, GrantSet, TrustStore};
 use toml_edit::{Array, DocumentMut, Item, Table, Value};
@@ -66,12 +66,14 @@ pub fn run(args: AppArgs, config: &CliConfig) -> Result<()> {
             allow_unsigned,
             yes,
             grant,
+            grant_role,
         } => {
             let options = InstallOptions {
                 trust: trust.as_deref(),
                 allow_unsigned,
                 yes,
                 grant: &grant,
+                grant_role: &grant_role,
             };
             if global {
                 install_package(&catalogue, &path, name.as_deref(), &options)
@@ -132,6 +134,8 @@ struct InstallOptions<'a> {
     yes: bool,
     /// Approve individual grants (repeatable).
     grant: &'a [String],
+    /// Approve individual service roles (repeatable).
+    grant_role: &'a [String],
 }
 
 /// Verify a package before anything is copied.
@@ -184,11 +188,13 @@ fn verify_source(
 
 /// Turn the manifest's request into the operator's approval.
 ///
-/// `--yes` approves everything. `--grant` approves one item at a time; a grant
-/// that matches nothing is an error, and whatever is left unapproved is printed
-/// so the operator sees the difference. With neither flag, the install stops
-/// before copying and lists the request. There is no blocking prompt, so a
-/// non-TTY invocation fails loudly instead of hanging.
+/// `--yes` approves everything. `--grant`/`--grant-role` approve one item at a
+/// time; an item that matches nothing is an error, and whatever is left
+/// unapproved is printed so the operator sees the difference. A **service
+/// role** is different from a capability: every requested role must be
+/// approved, because the app's background identity has to be complete. With no
+/// flag, the install stops before copying and lists the request. There is no
+/// blocking prompt, so a non-TTY invocation fails loudly instead of hanging.
 fn approve_grants(
     app: &str,
     requested: &GrantSet,
@@ -200,11 +206,11 @@ fn approve_grants(
     if options.yes {
         return Ok(requested.clone());
     }
-    if options.grant.is_empty() {
+    if options.grant.is_empty() && options.grant_role.is_empty() {
         anyhow::bail!(
             "{} requests grants the operator must approve:\n{}\n\
-             Re-run with --yes to approve all of them, or --grant <GRANT> \
-             (repeatable) to approve only some",
+             Re-run with --yes to approve all of them, --grant <GRANT> \
+             (repeatable) or --grant-role <ROLE> (repeatable) to approve only some",
             app,
             grant_lines(requested)
         );
@@ -224,6 +230,8 @@ fn approve_grants(
             approved.http_hosts.push(host.to_string());
         } else if requested.allows_process_bin(bin) {
             approved.process_bins.push(bin.to_string());
+        } else if requested.allows_role(item) {
+            approved.service_roles.push(item.to_string());
         } else {
             anyhow::bail!(
                 "`{item}` is not a grant {} requests. Requested:\n{}",
@@ -232,7 +240,36 @@ fn approve_grants(
             );
         }
     }
+    for raw in options.grant_role {
+        let role = raw.trim();
+        if requested.allows_role(role) {
+            approved.service_roles.push(role.to_string());
+        } else {
+            anyhow::bail!(
+                "`{role}` is not a service role {} requests. Requested:\n{}",
+                app,
+                grant_lines(requested)
+            );
+        }
+    }
     approved.normalize();
+    // A partial service identity is not a grant with fewer powers: the app's
+    // code was written against the roles it asked for. Refuse the install and
+    // name each missing role instead of quietly running it differently.
+    let missing = requested
+        .service_roles
+        .iter()
+        .filter(|role| !approved.allows_role(role))
+        .cloned()
+        .collect::<Vec<_>>();
+    if !missing.is_empty() {
+        anyhow::bail!(
+            "{} requests service roles the operator did not approve: {}. \
+             Approve each one with --grant-role <ROLE>, or --yes",
+            app,
+            missing.join(", ")
+        );
+    }
     if approved != *requested {
         describe_grants("withheld grants", &requested_withheld(requested, &approved));
     }
@@ -259,6 +296,12 @@ fn requested_withheld(requested: &GrantSet, approved: &GrantSet) -> GrantSet {
             .filter(|entry| !approved.process_bins.contains(*entry))
             .cloned()
             .collect(),
+        requested
+            .service_roles
+            .iter()
+            .filter(|entry| !approved.service_roles.contains(*entry))
+            .cloned()
+            .collect(),
     )
 }
 
@@ -272,17 +315,19 @@ fn publisher_label(publisher: &str) -> &str {
 
 fn describe_grants(label: &str, grants: &GrantSet) {
     println!("  {label}:");
-    println!("    capabilities: {}", join_or_none(&grants.capabilities));
-    println!("    http hosts:   {}", join_or_none(&grants.http_hosts));
-    println!("    process bins: {}", join_or_none(&grants.process_bins));
+    println!("    capabilities:  {}", join_or_none(&grants.capabilities));
+    println!("    http hosts:    {}", join_or_none(&grants.http_hosts));
+    println!("    process bins:  {}", join_or_none(&grants.process_bins));
+    println!("    service roles: {}", join_or_none(&grants.service_roles));
 }
 
 fn grant_lines(grants: &GrantSet) -> String {
     format!(
-        "  capabilities: {}\n  http hosts:   {}\n  process bins: {}",
+        "  capabilities:  {}\n  http hosts:    {}\n  process bins:  {}\n  service roles: {}",
         join_or_none(&grants.capabilities),
         join_or_none(&grants.http_hosts),
-        join_or_none(&grants.process_bins)
+        join_or_none(&grants.process_bins),
+        join_or_none(&grants.service_roles)
     )
 }
 
@@ -307,6 +352,42 @@ fn write_grants(app_dir: &Path, grants: &GrantSet) -> Result<()> {
         .save(&path)
         .with_context(|| format!("cannot write the approved grants to {}", path.display()))?;
     println!("  approved grants: {}", path.display());
+    Ok(())
+}
+
+/// The service roles approved for an installed app, or empty when it has no
+/// `grants.toml` (or it cannot be read: the list must still print).
+fn approved_roles(app_dir: &Path) -> Vec<String> {
+    trust::GrantSet::load(&app_dir.join(trust::GRANTS_FILE))
+        .map_or_default(|grants| grants.service_roles)
+}
+
+fn roles_label(roles: &[String]) -> String {
+    if roles.is_empty() {
+        "(no service roles)".to_string()
+    } else {
+        format!("roles: {}", roles.join(", "))
+    }
+}
+
+/// Copy `source/plugin.toml` into the world template a site copies.
+///
+/// The catalogue reads the manifest next to the component; a site only gets the
+/// world, so without this copy the boot could not check that every requested
+/// service role was approved.
+fn copy_manifest_into_world(source: &Path, world: &Path) -> Result<()> {
+    let from = source.join(trust::PLUGIN_MANIFEST);
+    if !from.is_file() || !world.is_dir() {
+        return Ok(());
+    }
+    let to = world.join(trust::PLUGIN_MANIFEST);
+    fs::copy(&from, &to).with_context(|| {
+        format!(
+            "cannot copy the app manifest from {} to {}",
+            from.display(),
+            to.display()
+        )
+    })?;
     Ok(())
 }
 
@@ -393,9 +474,25 @@ fn install_package(
         // against this binary must not replace a working one and take every
         // site down on its next boot.
         let package = AppManifest::read(source)?;
-        let requested = verified
-            .as_ref()
-            .map_or_else(GrantSet::default, |verified| verified.grants.clone());
+        // The files are the source of truth: a malformed/contract-breaking
+        // bundle aborts the install before the catalogue (and every site that
+        // copies it) is touched.
+        check_package_metadata(source)?;
+        let requested = verified.as_ref().map_or_else(
+            || {
+                // An unsigned package still declares its request; the operator
+                // approval is what makes a role real. Only `service_roles` is
+                // taken from an unverified manifest, because the other grants
+                // keep the historical "unsigned approves nothing" behaviour.
+                trust::AppManifest::from_package(source).map_or_else(
+                    |_| GrantSet::default(),
+                    |manifest| {
+                        GrantSet::new(Vec::new(), Vec::new(), Vec::new(), manifest.service_roles)
+                    },
+                )
+            },
+            |verified| verified.grants.clone(),
+        );
         let approved = approve_grants(&package.name, &requested, options)?;
         let described = validate_component(&package.wasm, &package.name)?;
         // Declared locales and shipped catalogues must agree before the
@@ -417,6 +514,18 @@ fn install_package(
             .map(|manifest| manifest.version);
         let manifest = catalogue.install_global_app(source)?;
         let destination = catalogue.global_app_dir(&manifest.name)?;
+        // The metadata tree travels with the package. It lands at the catalogue
+        // root (a bench that serves the catalogue directly reads that as its
+        // dev world) and in the `world/` template a site copies into its
+        // instance. Both layouts are accepted: next to `plugin.toml` or inside
+        // the template, which is what `ferris build` writes.
+        super::plugin_world::ship_metadata(source, &destination)?;
+        super::plugin_world::ship_metadata(source, &destination.join(TEMPLATE_WORLD))?;
+        // The manifest travels with the world template too: a site copies that
+        // template into `plugins/<app>/`, and the boot reads its
+        // `service_roles` request from there to validate the operator's
+        // `grants.toml`.
+        copy_manifest_into_world(&destination, &destination.join(TEMPLATE_WORLD))?;
         if verified.is_some() {
             fs::copy(
                 source.join(trust::SIGNATURE_FILE),
@@ -445,11 +554,12 @@ fn install_package(
         write_grants(&destination.join("world"), &GrantSet::default())?;
         (manifest, None)
     };
-    // The world is now in place: let the app prepare its data/schema before the
-    // command reports success. An app that does not implement `app-install`
-    // answers 404 and is skipped; a real failure fails the install visibly.
-    // There is no site database here, so this pass gets a throwaway in-memory
-    // pool — the durable per-site work runs again from `site install-app`.
+    // The world is now in place. Let the app prepare its data/schema before
+    // the command reports success: loading it applies the world's metadata
+    // bundle to a throwaway in-memory database (there is no site database at
+    // this scope; the durable work runs again from `site install-app` and
+    // `ferris migrate`). An app that does not implement `app-install` answers
+    // 404 and is skipped; a real failure fails the install visibly.
     let destination = catalogue.global_app_dir(&manifest.name)?;
     super::app_hooks::run_standalone(
         &destination.join(format!("{}.wasm", manifest.name)),
@@ -464,6 +574,7 @@ fn install_package(
     } else {
         "installed"
     };
+    super::lifecycle::record(None, &manifest.name, "install");
     println!(
         "{action} {} {} in the global catalogue at {}",
         manifest.name,
@@ -533,7 +644,12 @@ pub(super) fn validate_component(path: &Path, name: &str) -> Result<serde_json::
     // scaffold does). Give the probe a throwaway world, then delete it.
     let worlds = std::env::temp_dir().join(format!("ferris-validate-{}", uuid::Uuid::new_v4()));
     ferris_core::plugins::ensure_world_at(&worlds, name)?;
-    let store = super::plugin_boot::new_store(pool, Some(&worlds), None)?;
+    let store = super::plugin_boot::new_store(
+        pool,
+        Some(&worlds),
+        None,
+        &crate::config::WasmConfig::default(),
+    )?;
     let result = rt
         .block_on(super::plugin_boot::load(
             &store,
@@ -557,6 +673,30 @@ pub(super) fn validate_component(path: &Path, name: &str) -> Result<serde_json::
             serde_json::from_str(&json)
                 .with_context(|| format!("`{}` described an unreadable projection", path.display()))
         })
+}
+
+/// Validate the metadata a package ships before anything is copied.
+///
+/// A package may carry the tree next to `plugin.toml`, inside its `world/`
+/// template, or both; each location is a complete bundle on its own and is
+/// validated where it is, so a parse/contract error names the operator's own
+/// file — not a temporary copy. The applying pass itself (`DocType` registration,
+/// fixtures, reports and scripts) runs when the component is loaded with its
+/// world, which is the one path `serve`/`dev`/`site install-app` also use.
+fn check_package_metadata(package: &Path) -> Result<()> {
+    let template = package.join(TEMPLATE_WORLD);
+    if template.is_dir() {
+        super::plugin_world::read_world_metadata(&template)
+            .with_context(|| format!("the metadata in {} is invalid", template.display()))?;
+    }
+    if super::plugin_world::METADATA_ENTRIES
+        .iter()
+        .any(|entry| package.join(entry).exists())
+    {
+        super::plugin_world::read_world_metadata(package)
+            .with_context(|| format!("the metadata in {} is invalid", package.display()))?;
+    }
+    Ok(())
 }
 
 /// Assemble the one-app package `install_global_app` expects.
@@ -591,15 +731,17 @@ fn list_catalogue(catalogue: &SiteManager, site: Option<&str>) -> Result<()> {
         let version = catalogue
             .app_manifest(&app)
             .map_or_else(|_| "?".to_string(), |manifest| manifest.version);
+        let roles = approved_roles(&catalogue.global_app_dir(&app)?);
         let installed: Vec<&str> = sites
             .iter()
             .filter(|entry| entry.apps.iter().any(|name| name == &app))
             .map(|entry| entry.name.as_str())
             .collect();
         println!(
-            "  {:<24} {:<10} {}",
+            "  {:<24} {:<10} {:<28} {}",
             app,
             version,
+            roles_label(&roles),
             if installed.is_empty() {
                 "not installed in any site".to_string()
             } else {
@@ -677,6 +819,7 @@ fn remove_from_catalogue(catalogue: &SiteManager, name: &str, purge: bool) -> Re
         None,
     );
     fs::remove_dir_all(&dir).with_context(|| format!("cannot remove {}", dir.display()))?;
+    super::lifecycle::record(None, name, "uninstall");
     println!("removed {name} from the global catalogue");
     Ok(())
 }
@@ -696,11 +839,13 @@ fn list(dir: &Path, enabled: &[String]) -> Result<()> {
     for app in found {
         let on = all || enabled.iter().any(|name| name == &app.name);
         let size = fs::metadata(&app.path).map_or(0, |meta| meta.len());
+        let roles = approved_roles(&dir.join(&app.name));
         println!(
-            "{}  {:<24} {:>8} B  {}",
+            "{}  {:<24} {:>8} B  {:<28} {}",
             if on { "enabled " } else { "disabled" },
             app.name,
             size,
+            roles_label(&roles),
             app.path.display()
         );
     }
@@ -727,9 +872,20 @@ fn install(
     if source.is_dir() {
         let verified = verify_source(source, options)?;
         let package = AppManifest::read(source)?;
-        let requested = verified
-            .as_ref()
-            .map_or_else(GrantSet::default, |verified| verified.grants.clone());
+        // The metadata bundle is validated before the component is published:
+        // a malformed file must not replace a working app.
+        check_package_metadata(source)?;
+        let requested = verified.as_ref().map_or_else(
+            || {
+                trust::AppManifest::from_package(source).map_or_else(
+                    |_| GrantSet::default(),
+                    |manifest| {
+                        GrantSet::new(Vec::new(), Vec::new(), Vec::new(), manifest.service_roles)
+                    },
+                )
+            },
+            |verified| verified.grants.clone(),
+        );
         let approved = approve_grants(&package.name, &requested, options)?;
         let bytes = fs::read(&package.wasm)
             .with_context(|| format!("cannot read {}", package.wasm.display()))?;
@@ -742,6 +898,11 @@ fn install(
         publish_component(dir, &package.name, &bytes)?;
         ensure_world_at(dir, &package.name)?;
         let world = dir.join(&package.name);
+        // The metadata the package ships lands in the world the runtime reads;
+        // loading the component (in `finish_install`) applies it to a throwaway
+        // database before the app's install hook runs.
+        super::plugin_world::ship_metadata(source, &world)?;
+        copy_manifest_into_world(source, &world)?;
         if verified.is_some() {
             fs::copy(
                 source.join(trust::SIGNATURE_FILE),
@@ -803,7 +964,8 @@ fn publish_component(dir: &Path, name: &str, bytes: &[u8]) -> Result<()> {
 }
 
 fn finish_install(dir: &Path, config_path: &Path, enabled: &[String], name: &str) -> Result<()> {
-    // The component and the world are in place; let the app prepare itself.
+    // Let the app prepare itself. Loading it applies its world's metadata
+    // bundle to a throwaway database and fails with the file if it is invalid.
     // A `404` (no hook) is success; a real failure fails the command.
     super::app_hooks::run_standalone(
         &dir.join(format!("{name}.wasm")),
@@ -822,6 +984,7 @@ fn finish_install(dir: &Path, config_path: &Path, enabled: &[String], name: &str
             dir.join(format!("{name}.wasm")).display()
         );
     }
+    super::lifecycle::record(None, name, "install");
     Ok(())
 }
 
@@ -876,6 +1039,7 @@ fn remove(
     if !removed {
         anyhow::bail!("app `{name}` has no component in {}", dir.display());
     }
+    super::lifecycle::record(None, name, "uninstall");
     println!("removed {name}");
     Ok(())
 }

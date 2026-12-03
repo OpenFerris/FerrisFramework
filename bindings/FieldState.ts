@@ -6,68 +6,85 @@ import type { MessageKey } from "./MessageKey";
 /**
  * One form field, with no rendering state.
  */
-export type FieldState = { fieldname: string, label: string, fieldtype: string, options: string | null, reqd: boolean, read_only: boolean, placeholder: string | null, description: string | null,
+export type FieldState = { fieldname: string, label: string, fieldtype: string, options: string | null, 
+/**
+ * Narrowing the server applies when this `Link` searches: the
+ * `[field, operator, value, or?]` rows the picker forwards as
+ * `link_filters`. `None` offers every document the caller may read.
+ */
+link_filters: string | null, reqd: boolean, read_only: boolean, placeholder: string | null, description: string | null, 
 /**
  * Catalogue keys for the two fields above, when the text comes from the
  * Desk's own catalogue (the synthetic `ID` field). The adapter translates
  * them; literal metadata text stays in `placeholder`/`description`.
  */
-placeholder_key: MessageKey | null, description_key: MessageKey | null, min_value: string | null, max_value: string | null,
+placeholder_key: MessageKey | null, description_key: MessageKey | null, min_value: string | null, max_value: string | null, 
 /**
  * Render the label in bold.
  */
-bold: boolean,
+bold: boolean, 
 /**
  * Hard cap on the text length, forwarded as the input's `maxlength`.
  */
-max_length: number | null,
+max_length: number | null, 
 /**
  * Decimal places for numeric fields, used to derive the input step.
  */
-precision: number | null,
+precision: number | null, 
 /**
  * `"source_field.target_field"`: copy `target_field` of the linked document.
  */
-fetch_from: string | null,
+fetch_from: string | null, 
 /**
  * Apply [`Self::fetch_from`] only while this field is empty.
  */
-fetch_if_empty: boolean,
+fetch_if_empty: boolean, 
 /**
  * The synthetic document-id field the form injects in `new` mode.
  */
-is_name: boolean,
+is_name: boolean, 
 /**
  * Expression that decides whether the field is shown.
  */
-depends_on: string | null,
+depends_on: string | null, 
 /**
  * Expression that decides whether a required field is still required.
  */
-mandatory_depends_on: string | null,
+mandatory_depends_on: string | null, 
 /**
  * Expression that decides whether an editable field is read-only.
  */
-read_only_depends_on: string | null,
+read_only_depends_on: string | null, 
 /**
  * Expression that decides a section's collapsed state.
  */
-collapsible_depends_on: string | null,
+collapsible_depends_on: string | null, 
 /**
  * The section is declared collapsible; an expression alone does not make
  * it so (see `crate::rules::is_collapsed`).
  */
-collapsible: boolean,
+collapsible: boolean, 
 /**
  * Frappe's `no_copy`: the field is omitted from a duplicated document.
  */
-no_copy: boolean,
+no_copy: boolean, 
 /**
  * Frappe's `set_only_once`: the server refuses a change after creation.
  * The Desk only uses it to explain the lock; the engine is the authority.
  */
-set_only_once: boolean, value: FieldValue,
+set_only_once: boolean, value: FieldValue, 
 /**
  * The message key currently attached to this field, if any.
  */
-error: FieldError | null, };
+error: FieldError | null, 
+/**
+ * The value shown is the field's declared `default`, not something the
+ * user typed.
+ *
+ * A new form paints static defaults so the user sees what the document
+ * will start with, but the payload omits them until the user touches the
+ * field: the server resolves the default (including `Today`/`Now`/`__user`
+ * and `:Token`) at write time, and the Desk must not send a stale literal.
+ * Any `SetField`/`SetCheck` clears the flag.
+ */
+defaulted: boolean, };

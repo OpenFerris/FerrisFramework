@@ -40,6 +40,20 @@ async fn context_answer(headers: &[(String, String)]) -> String {
     }
 }
 
+/// Sleep for `ms` milliseconds in short slices.
+///
+/// The loop is the point: wasmtime's epoch check runs at guest loop
+/// back-edges, so one long `sleep` would only observe an expired deadline when
+/// it woke up. Sleeping in 1 ms slices lets the interrupt land near the budget,
+/// which is what the host budget tests measure.
+fn sleep_ms(ms: u64) {
+    let start = std::time::Instant::now();
+    let target = std::time::Duration::from_millis(ms);
+    while start.elapsed() < target {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
 /// A JSON string literal for `value` (quotes and backslashes escaped).
 fn json_string(value: &str) -> String {
     let mut out = String::with_capacity(value.len() + 2);
@@ -68,6 +82,10 @@ struct Probe;
 /// host then answers `permission-denied` instead of silently narrowing.
 impl Guest for Probe {
     async fn describe() -> Result<ferris::framework::descriptor::Descriptor, Error> {
+        // A small fixed cost so the budget test can prove `describe` uses its
+        // own deadline: 5 ms passes the default 30 s budget and exceeds a
+        // deliberately tiny test budget.
+        sleep_ms(5);
         Ok(ferris::framework::descriptor::Descriptor {
             capabilities: vec![
                 ferris::framework::types::Capability::Routes,
@@ -141,6 +159,15 @@ impl Guest for Probe {
         // the request stream until the guest reads it, so a route that
         // ignores the body still has to consume it or the writer hangs.
         let body = inbound.collect().await;
+        // Budget probe: `/sleep/<ms>` burns the guest for a known wall time so
+        // the host can prove each export's epoch deadline independently.
+        if let Some(ms) = path.strip_prefix("/sleep/") {
+            let ms = ms
+                .parse::<u64>()
+                .map_err(|error| Error::ValidationFailed(format!("bad sleep: {error}")))?;
+            sleep_ms(ms);
+            return Ok(text(format!("slept|{ms}")));
+        }
         match path.as_str() {
             "/time" => {
                 let unix_ms = std::time::SystemTime::now()
@@ -194,6 +221,7 @@ impl Guest for Probe {
                     kind: ferris::framework::data::OpKind::Upsert,
                     doctype: "Equipo".to_string(),
                     name: None,
+                    ref_: None,
                     data: Some(payload.to_string()),
                     disposition: ferris::framework::data::WriteDisposition::Silent,
                 };
@@ -213,6 +241,35 @@ impl Guest for Probe {
             // marker lets a host test pin that a non-2xx answer is propagated.
             "/app-install" | "/app-migrate" | "/app-uninstall" => {
                 let body = String::from_utf8_lossy(&body).into_owned();
+                // Budget probe: a lifecycle hook declared for
+                // `slow-lifecycle` burns 200 ms, so the host can prove the
+                // lifecycle budget is independent from the HTTP one.
+                if body.contains("\"app\":\"slow-lifecycle\"") {
+                    sleep_ms(200);
+                }
+                // The lifecycle identity probe: an install hook runs as the
+                // site operator, so a real DocType write must be authorized.
+                if path == "/app-install" && body.contains("\"app\":\"probe-write\"") {
+                    let write = ferris::framework::data::WriteOp {
+                        kind: ferris::framework::data::OpKind::Upsert,
+                        doctype: "Equipo".to_string(),
+                        name: None,
+                        ref_: None,
+                        data: Some(r#"{"name":"LIFECYCLE-1","probe":"install"}"#.to_string()),
+                        disposition: ferris::framework::data::WriteDisposition::Silent,
+                    };
+                    return match ferris::framework::data::write(write).await {
+                        Ok(Some(doc)) => Ok(text(format!("wrote|{}", doc.name))),
+                        Ok(None) => {
+                            Err(Error::Internal("upsert returned no document".to_string()))
+                        }
+                        Err(error) => Ok(response(
+                            403,
+                            vec![( "content-type".to_string(), "text/plain".to_string())],
+                            format!("denied|{error}").into_bytes(),
+                        )),
+                    };
+                }
                 if path == "/app-migrate" && body.contains("\"from_version\":\"fail\"") {
                     return Ok(response(
                         500,
@@ -299,9 +356,58 @@ impl Guest for Probe {
     }
 
     /// Echo the job back so the host test can prove both the `job-type` and the
-    /// JSON `payload` crossed the boundary intact.
+    /// JSON `payload` crossed the boundary intact. Two job types are identity
+    /// probes: `current-user` answers the ambient principal and `write-equipo`
+    /// performs a real `data.write`, so a host test can prove a job acts as the
+    /// user (or service principal) the job row names, not as an arbitrary
+    /// payload field.
     async fn handle_job(job_type: String, payload: String) -> Result<String, Error> {
-        Ok(format!("{job_type}|{payload}"))
+        match job_type.as_str() {
+            // Budget probe: the payload is the millisecond count.
+            "sleep" => {
+                let ms = payload
+                    .trim()
+                    .trim_matches('"')
+                    .parse::<u64>()
+                    .map_err(|error| Error::ValidationFailed(format!("bad sleep: {error}")))?;
+                sleep_ms(ms);
+                Ok(format!("slept|{ms}"))
+            }
+            "current-user" => match ferris::framework::platform::current_user().await {
+                Ok(user) => Ok(format!("{}|{}", user.name, user.roles.join(","))),
+                Err(error) => Err(error),
+            },
+            // The execution-context probe: `site|locale|timezone|request-id|job-id`.
+            // A job has no request, so the fourth field is `-` and the fifth is
+            // the claimed job's id.
+            "context" => match ferris::framework::platform::context().await {
+                Ok(context) => Ok(format!(
+                    "{}|{}|{}|{}|{}",
+                    context.site,
+                    context.locale,
+                    context.timezone,
+                    context.request_id.unwrap_or_else(|| "-".to_string()),
+                    context.job_id.unwrap_or_else(|| "-".to_string()),
+                )),
+                Err(error) => Err(error),
+            },
+            "write-equipo" => {
+                let write = ferris::framework::data::WriteOp {
+                    kind: ferris::framework::data::OpKind::Upsert,
+                    doctype: "Equipo".to_string(),
+                    name: None,
+                    ref_: None,
+                    data: Some(r#"{"name":"JOB-1","probe":"job"}"#.to_string()),
+                    disposition: ferris::framework::data::WriteDisposition::Silent,
+                };
+                match ferris::framework::data::write(write).await {
+                    Ok(Some(doc)) => Ok(format!("ok|{}", doc.name)),
+                    Ok(None) => Err(Error::Internal("upsert returned no document".to_string())),
+                    Err(error) => Err(error),
+                }
+            }
+            _ => Ok(format!("{job_type}|{payload}")),
+        }
     }
 }
 

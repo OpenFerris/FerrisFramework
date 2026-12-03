@@ -283,6 +283,33 @@ describe("aggregates", () => {
     expect(parseAggregate({ doctype: "ToDo" })).toBeNull();
   });
 
+  it("keeps an exact decimal aggregate as its canonical string", () => {
+    const parsed = parseAggregate({
+      doctype: "Sales Invoice",
+      operation: "sum",
+      field: "grand_total",
+      value: "100.00",
+      count: 2,
+      scanned: 2,
+      total: 2,
+      truncated: false,
+    });
+    expect(parsed?.value).toBe("100");
+    expect(typeof parsed?.value).toBe("string");
+    expect(
+      parseAggregate({
+        doctype: "ToDo",
+        operation: "sum",
+        field: "qty",
+        value: "not a decimal",
+        count: 0,
+        scanned: 0,
+        total: 0,
+        truncated: false,
+      })?.value,
+    ).toBeNull();
+  });
+
   it("posts the operation, field and stored filter to the aggregate route", async () => {
     const calls: Array<{ input: RequestInfo | URL; body: string | undefined }> = [];
     vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {

@@ -18,13 +18,31 @@ import { createEffect, createSignal, Show } from "solid-js";
 
 import { t } from "@/app/text";
 import { Input } from "@/components/ui/input";
-import { formatDuration, parseDuration, sanitizeNumber } from "@/lib/form-layout";
+import {
+  formatDecimal,
+  formatDuration,
+  isDecimalType,
+  parseDuration,
+  sanitizeNumber,
+} from "@/lib/form-layout";
 
 import type { ControlProps } from "./types";
 
 function NumberInput(props: ControlProps) {
   const allowDecimal = () => props.field.fieldtype !== "Int";
   const onInput = (raw: string) => props.onText(sanitizeNumber(raw, allowDecimal()));
+  // Money keeps the declared scale in the control (`100` becomes `100.00`),
+  // but the state and the payload keep the exact decimal string: the format is
+  // applied here, on blur, and never through `Number`.
+  const commitScale = () => {
+    if (!isDecimalType(props.field.fieldtype)) {
+      return;
+    }
+    const formatted = formatDecimal(props.field.value.text, props.field.precision);
+    if (formatted !== props.field.value.text) {
+      props.onText(formatted);
+    }
+  };
   return (
     <Input
       id={props.id}
@@ -39,7 +57,10 @@ function NumberInput(props: ControlProps) {
       aria-invalid={ariaBool(props.field.error !== null)}
       aria-required={ariaBool(props.required)}
       aria-describedby={props.describedBy}
-      onBlur={() => props.onBlur()}
+      onBlur={() => {
+        commitScale();
+        props.onBlur();
+      }}
       onInput={(event) => onInput(event.currentTarget.value)}
     />
   );

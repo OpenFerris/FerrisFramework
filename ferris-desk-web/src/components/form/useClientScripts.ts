@@ -11,9 +11,11 @@
  * `before_save`, `after_save` and `refresh`.
  *
  * The API is the stable minimum ([`ClientScriptApi`] in `lib/client-scripts.ts`):
- * `doc`, `get_value`, `set_value`, `refresh`, `call`, `on`, `off`, `abort`,
- * `notify` and `log`. Every write goes through the form core's commands, never
- * around it.
+ * `doc`, `get_value`, `set_value`, `refresh`, `refresh_field`,
+ * `set_field_property`, `call`, the lifecycle `on`/`off`, the field/row
+ * `on_field_change`/`on_row_*`, `abort`, `notify` and `log`. Every write goes
+ * through the form core's commands, never around it; the property overrides are
+ * view-only and the server remains the authority.
  */
 
 import type { FormView, JsonValue } from "@/types/bridge";
@@ -29,9 +31,11 @@ import {
   ClientScriptAbort,
   createClientScriptEventRegistry,
   fetchClientScripts,
+  parseFieldProperties,
   runClientScripts,
   type ClientScriptApi,
   type ClientScriptEventRegistry,
+  type FieldProperties,
 } from "@/lib/client-scripts";
 
 export interface ClientScriptHost {
@@ -45,6 +49,10 @@ export interface ClientScriptHost {
   isStale: () => boolean;
   sendText: (field: string, text: string) => void;
   sendCheck: (field: string, checked: boolean) => void;
+  /** Apply a view-only property override (`label`/`read_only`/`hidden`). */
+  setFieldProperty: (field: string, properties: FieldProperties) => void;
+  /** Repaint one field from the form core; never reads the document. */
+  refreshField: (field: string) => void | Promise<void>;
   reload: () => void | Promise<void>;
   /** The opening's event registry; a standalone call gets a private one. */
   events?: ClientScriptEventRegistry;
@@ -70,6 +78,11 @@ function asText(value: string | number | boolean | null): string {
     return "";
   }
   return String(value);
+}
+
+/** Whether the open view declares `field`; a script cannot invent one. */
+function hasField(host: ClientScriptHost, field: string): boolean {
+  return host.view()?.fields.some((candidate) => candidate.fieldname === field) ?? false;
 }
 
 /** Build the API object one form opening's scripts share. */
@@ -110,6 +123,37 @@ export function createClientScriptApi(host: ClientScriptHost): ClientScriptApi {
       }
       await host.reload();
     },
+    refresh_field: (field) => {
+      if (host.isStale()) {
+        return;
+      }
+      if (!hasField(host, field)) {
+        console.warn(`[ferris] Client Script refreshed an unknown field "${field}"`);
+        return;
+      }
+      void host.refreshField(field);
+    },
+    set_field_property: (field, properties) => {
+      if (host.isStale()) {
+        return;
+      }
+      if (!hasField(host, field)) {
+        console.warn(`[ferris] Client Script set a property on unknown field "${field}"`);
+        return;
+      }
+      const allowed = parseFieldProperties(properties);
+      if (Object.keys(allowed).length === 0) {
+        console.warn(
+          `[ferris] Client Script set no whitelisted property on "${field}"`,
+        );
+        return;
+      }
+      host.setFieldProperty(field, allowed);
+    },
+    on_field_change: (field, handler) => events.onFieldChange(field, handler),
+    on_row_add: (table, handler) => events.onRowAdd(table, handler),
+    on_row_remove: (table, handler) => events.onRowRemove(table, handler),
+    on_row_change: (table, handler) => events.onRowChange(table, handler),
     call: async (method, params = {}) => {
       const name = method.trim();
       if (name === "" || host.isStale()) {

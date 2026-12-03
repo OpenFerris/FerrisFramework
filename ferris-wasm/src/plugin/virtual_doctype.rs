@@ -51,8 +51,9 @@ impl Plugin {
     ///
     /// Returns [`WasmError::VirtualReentry`] when the calling task is already
     /// inside this instance, [`WasmError::PluginError`] for the typed error the
-    /// guest answered (or the status it chose), and [`WasmError::Trap`] when the
-    /// guest trapped or the epoch deadline interrupted it.
+    /// guest answered (or the status it chose), [`WasmError::Timeout`] when the
+    /// epoch deadline interrupted it, and [`WasmError::Trap`] when the guest
+    /// otherwise trapped.
     ///
     /// **Synchronous on purpose.** The Core `VirtualDoctypeProvider` trait
     /// (`ferris_document::engine::support::virtual_fields`) is synchronous, so
@@ -108,6 +109,7 @@ impl Plugin {
             request,
             user,
             Some(super::call::VIRTUAL_LOCK_BUDGET),
+            crate::budget::CallKind::Http,
         ))?;
         answer(&self.name, doctype, response)
     }
@@ -150,7 +152,6 @@ mod tests {
     use super::*;
     use crate::host_impl::RealHostState;
     use crate::runtime::{RuntimeConfig, SharedRuntime};
-    use std::path::Path;
     use std::sync::Arc;
 
     /// A guest that asks for its own virtual `DocType` from inside an export
@@ -161,8 +162,9 @@ mod tests {
     /// it; `probe-ok` is the fixture every other host test already builds.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_virtual_call_from_inside_a_guest_call_is_typed() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/probe-ok/target/wasm32-wasip2/debug/probe_ok.wasm");
+        let path = crate::test_support::resolve(
+            "tests/fixtures/probe-ok/target/wasm32-wasip2/debug/probe_ok.wasm",
+        );
         if !path.exists() {
             eprintln!(
                 "SKIPPED: cargo build --target wasm32-wasip2 --manifest-path ferris-wasm/tests/fixtures/probe-ok/Cargo.toml"
@@ -191,15 +193,19 @@ mod tests {
         // running guest export does. The nested call must return before it
         // touches the store lock (and before it could nest `run_concurrent`).
         let outcome = plugin
-            .invoke("virtual-call", async |_accessor, _instance| {
-                Ok(Ok(plugin.virtual_call(
-                    "count",
-                    "ProbeVirtual",
-                    None,
-                    "{}",
-                    None,
-                )))
-            })
+            .invoke(
+                "virtual-call",
+                crate::budget::CallKind::Http,
+                async |_accessor, _instance| {
+                    Ok(Ok(plugin.virtual_call(
+                        "count",
+                        "ProbeVirtual",
+                        None,
+                        "{}",
+                        None,
+                    )))
+                },
+            )
             .await
             .expect("the guard itself must not fail");
         assert!(

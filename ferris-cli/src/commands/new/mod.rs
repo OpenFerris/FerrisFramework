@@ -5,6 +5,7 @@ mod command;
 mod config_files;
 mod git;
 mod lib_rs;
+mod metadata;
 mod project_docs;
 mod structure;
 mod toolchain;

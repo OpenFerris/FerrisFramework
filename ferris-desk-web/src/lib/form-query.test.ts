@@ -14,6 +14,7 @@ function field(
     label: fieldname,
     fieldtype,
     options: null,
+    link_filters: null,
     reqd: false,
     read_only: false,
     placeholder: null,
@@ -35,6 +36,7 @@ function field(
     collapsible: false,
     no_copy: false,
     set_only_once: false,
+    defaulted: false,
     value: { text, checked: false },
     error: null,
   };

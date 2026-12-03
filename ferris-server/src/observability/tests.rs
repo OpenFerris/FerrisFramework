@@ -1,5 +1,6 @@
 //! Regression tests for the observability producers.
 
+use super::logs::plugin_target;
 use super::{
     Mirrors, client_ip, is_external_api_request, should_log, system_ctx, upsert, view_target,
     write_doc,
@@ -161,6 +162,7 @@ async fn memory_pool() -> Db {
         idle_timeout_secs: 300,
         max_lifetime_secs: 3600,
         ssl_mode: ferris_core::SslMode::Disable,
+        slow_query_ms: 500,
         schema: None,
     })
     .await
@@ -198,6 +200,67 @@ async fn path_log_rows_are_persisted_through_the_engine() {
     assert_eq!(
         rows[0].get("path").and_then(Value::as_str),
         Some("/api/resource/ToDo/abc")
+    );
+}
+
+#[test]
+fn app_paths_resolve_to_an_app_and_export() {
+    assert_eq!(
+        plugin_target("/api/plugins/crm/customers/1"),
+        (Some("crm".to_string()), Some("handle-request".to_string()))
+    );
+    assert_eq!(
+        plugin_target("/plugins/crm"),
+        (Some("crm".to_string()), Some("describe".to_string()))
+    );
+    assert_eq!(
+        plugin_target("/api/resource/ToDo"),
+        (None, None),
+        "a framework path has no app"
+    );
+}
+
+/// The `Path Log` declaration owns `app`, `export` and `request_id` columns, so
+/// a row that carries them round-trips through the engine (and the lazy
+/// `ALTER TABLE` path adds them to a table created by an older build).
+#[tokio::test]
+async fn path_log_persists_app_export_and_request_id() {
+    crate::doctypes::register_doctypes();
+    let pool = memory_pool().await;
+    write_doc(
+        &pool,
+        "Path Log",
+        serde_json::json!({
+            "method": "POST",
+            "path": "/api/plugins/crm/customers",
+            "status_code": 201,
+            "duration_ms": 12,
+            "user": "Administrator",
+            "ip_address": "127.0.0.1",
+            "app": "crm",
+            "export": "handle-request",
+            "request_id": "req-42",
+        }),
+    )
+    .await
+    .expect("Path Log row with the app columns");
+
+    let engine = DocumentEngine::new(pool.clone());
+    let ctx = system_ctx("Path Log");
+    let (rows, total) = engine
+        .list(&ctx, &ListQuery::default())
+        .await
+        .expect("Path Log can be listed");
+    assert_eq!(total, 1);
+    let row = &rows[0];
+    assert_eq!(row.get("app").and_then(Value::as_str), Some("crm"));
+    assert_eq!(
+        row.get("export").and_then(Value::as_str),
+        Some("handle-request")
+    );
+    assert_eq!(
+        row.get("request_id").and_then(Value::as_str),
+        Some("req-42")
     );
 }
 

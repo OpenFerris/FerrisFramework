@@ -67,8 +67,15 @@ fn call_named(
     from_version: Option<&str>,
     to_version: Option<&str>,
 ) -> Result<()> {
-    let response =
-        rt.block_on(store.lifecycle_hook_for(store_name, app, hook, from_version, to_version))?;
+    let operator = super::lifecycle::operator_user();
+    let response = rt.block_on(store.lifecycle_hook_for(
+        store_name,
+        app,
+        hook,
+        from_version,
+        to_version,
+        Some(operator),
+    ))?;
     let Some(response) = response else {
         info!(
             app,
@@ -166,11 +173,21 @@ fn run_instance(
     // before loading so a hook that calls `config-get` sees the operator's
     // values, exactly as the boot path does.
     let world = worlds.join(store_name);
+    // The lifecycle principal is the operator, but the app's service identity
+    // still has to be valid: a request for an unapproved role must fail the
+    // command here as it would fail the boot.
+    ferris_wasm::service_identity::ServiceIdentity::from_world(app, &world)
+        .with_context(|| format!("app `{app}` has an invalid service identity"))?;
     if let Some(values) = plugin_boot::read_world_config(&world)? {
         rt.block_on(plugin_boot::seed_config(&pool, store_name, &values))
             .with_context(|| format!("cannot apply the config of app `{app}`"))?;
     }
-    let store = plugin_boot::new_store(pool, Some(worlds), None)?;
+    let store = plugin_boot::new_store(
+        pool,
+        Some(worlds),
+        None,
+        &crate::config::WasmConfig::default(),
+    )?;
     rt.block_on(plugin_boot::load(
         &store,
         &AppComponent {
@@ -430,5 +447,49 @@ mod tests {
         assert!(is_not_implemented(&response(404, "unknown")));
         assert!(!is_not_implemented(&response(204, "")));
         assert!(!is_not_implemented(&response(500, "boom")));
+    }
+
+    /// The hook runs as the explicit `site-operator` principal: `current-user`
+    /// is that user and a real `data.write` is authorized, with the row owned by
+    /// `site-operator` rather than `Guest` or the app service identity.
+    #[test]
+    fn a_lifecycle_hook_writes_as_the_site_operator() {
+        let Some(wasm) = probe() else {
+            return;
+        };
+        ferris_schema::register_doctype(ferris_schema::DoctypeMeta {
+            name: "Equipo".to_string(),
+            fields: vec![ferris_schema::FieldMeta::data("probe")],
+            ..Default::default()
+        });
+        let rt = crate::runtime::block_on_runtime(Some(2)).expect("runtime");
+        let pool = rt.block_on(ferris_db::memory_db()).expect("memory db");
+        let worlds = std::env::temp_dir().join(format!("ferris-hooks-{}", uuid::Uuid::new_v4()));
+        ferris_core::plugins::ensure_world_at(&worlds, "probe-write").expect("probe world");
+
+        run_component(
+            &rt,
+            pool.clone(),
+            &worlds,
+            "probe-write",
+            &wasm,
+            LifecycleHook::Install,
+            None,
+            Some("1.0.0"),
+        )
+        .expect("the install hook writes under the operator identity");
+
+        let stored = rt.block_on(async {
+            let engine = ferris_document::engine::DocumentEngine::new(pool);
+            let mut ctx = ferris_document::engine::EngineContext::new("Equipo", "");
+            ctx.user = Some(super::super::lifecycle::operator_user());
+            engine.get(&ctx, "LIFECYCLE-1").await
+        });
+        let stored = stored.expect("the lifecycle row exists");
+        assert_eq!(
+            stored.get("owner").and_then(|value| value.as_str()),
+            Some(super::super::lifecycle::OPERATOR_ID)
+        );
+        let _ = std::fs::remove_dir_all(&worlds);
     }
 }

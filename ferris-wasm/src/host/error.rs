@@ -14,6 +14,10 @@ pub enum HostError {
     ValidationFailed(String),
     Conflict(String),
     RateLimited(u32),
+    /// The operation did not finish inside its deadline (504). Produced by a
+    /// host-side timeout, not by the guest's own epoch interruption (which
+    /// becomes [`crate::WasmError::Timeout`] at the export boundary).
+    Timeout(String),
     /// A host service this runtime does not implement yet.
     Unimplemented(String),
     /// A request the host understands but cannot honour: a mixed `data.apply`
@@ -45,6 +49,14 @@ pub enum BridgeError {
     /// capabilities that need a profile, …).
     #[error("unsupported: {0}")]
     Unsupported(String),
+    /// The input is well formed data but breaks the call's contract: a
+    /// `write-op` naming the same row twice, a malformed `$ref` directive, an
+    /// empty batch handle.
+    #[error("invalid input: {0}")]
+    Invalid(String),
+    /// The call did not complete inside the deadline the host gave it.
+    #[error("timeout: {0}")]
+    Timeout(String),
 }
 
 impl BridgeError {
@@ -75,6 +87,8 @@ pub fn classify_host_error(err: &anyhow::Error) -> HostError {
         return match bridge {
             BridgeError::Unimplemented(call) => HostError::Unimplemented(call.clone()),
             BridgeError::Unsupported(call) => HostError::Unsupported(call.clone()),
+            BridgeError::Invalid(message) => HostError::ValidationFailed(message.clone()),
+            BridgeError::Timeout(message) => HostError::Timeout(message.clone()),
         };
     }
     // A `?` on a `ferris_core::Result` wraps the concrete error as the anyhow
@@ -87,6 +101,8 @@ pub fn classify_host_error(err: &anyhow::Error) -> HostError {
             return match bridge {
                 BridgeError::Unimplemented(call) => HostError::Unimplemented(call.clone()),
                 BridgeError::Unsupported(call) => HostError::Unsupported(call.clone()),
+                BridgeError::Invalid(message) => HostError::ValidationFailed(message.clone()),
+                BridgeError::Timeout(message) => HostError::Timeout(message.clone()),
             };
         }
     }
@@ -102,6 +118,7 @@ fn classify_core_error(core: &ferris_core::Error) -> HostError {
     use ferris_core::Error as Core;
     match core {
         Core::Job(ferris_core::JobError::NotFound(_)) => HostError::NotFound(core.to_string()),
+        Core::Job(ferris_core::JobError::Timeout) => HostError::Timeout(core.to_string()),
         Core::Validation(_) => HostError::ValidationFailed(core.to_string()),
         Core::Authz(_) => HostError::PermissionDenied(core.to_string()),
         Core::Auth(auth) => match auth {
@@ -110,7 +127,8 @@ fn classify_core_error(core: &ferris_core::Error) -> HostError {
         },
         Core::Document(doc) => match doc {
             ferris_core::DocumentError::NotFound { .. } => HostError::NotFound(core.to_string()),
-            ferris_core::DocumentError::AlreadyExists { .. } => {
+            ferris_core::DocumentError::AlreadyExists { .. }
+            | ferris_core::DocumentError::InvalidTransition { .. } => {
                 HostError::Conflict(core.to_string())
             }
             _ => HostError::ValidationFailed(core.to_string()),
@@ -136,6 +154,7 @@ pub(crate) fn to_wit_error(err: &anyhow::Error) -> crate::ferris::framework::typ
         HostError::ValidationFailed(msg) => WitError::ValidationFailed(msg),
         HostError::Conflict(msg) => WitError::Conflict(msg),
         HostError::RateLimited(retry_after) => WitError::RateLimited(retry_after),
+        HostError::Timeout(msg) => WitError::Timeout(msg),
         HostError::Unimplemented(msg) => WitError::Unimplemented(msg),
         HostError::Unsupported(msg) => WitError::Unsupported(msg),
         HostError::Internal(msg) => WitError::Internal(msg),

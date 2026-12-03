@@ -7,7 +7,7 @@
 //!   - **Primordial** — always granted, not configurable: the app's world
 //!     (`filesystem`, which *is* its files, blobs and `secrets/.env`), its own
 //!     HTTP routes (`routes`, including HTTPS served by the host), outbound HTTP
-//!     under policy (`http`), the document store, config, schema, scheduler,
+//!     under policy (`http`), the document store, config, scheduler,
 //!     notifications and pubsub. Primordial capabilities are gated only by the
 //!     manifest: they keep the pre-trust rule and need no operator approval.
 //!   - **Specific** — requested when the app declares them: the egress
@@ -23,7 +23,7 @@
 //!
 //! Primordial capabilities deliberately skip the approval half. They are the
 //! services an app needs to exist at all (world, routes, docstore, config,
-//! schema, scheduler, notifications, pubsub) plus outbound HTTP under the
+//! scheduler, notifications, pubsub) plus outbound HTTP under the
 //! host's policy; making an operator approve them per app would only duplicate
 //! the host's own policy. A missing `grants.toml` therefore fails **closed for
 //! specific capabilities only**, naming the app and the files the host looked
@@ -67,8 +67,6 @@ pub enum Capability {
     Scheduler,
     /// The app's non-secret config keys.
     Config,
-    /// `DocType` metadata introspection.
-    Schema,
     /// Alerts and messages.
     Notifications,
     /// The app's declared pubsub channels.
@@ -87,7 +85,7 @@ pub enum Capability {
 
 impl Capability {
     /// Every capability, in the WIT declaration order.
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 21] = [
         Self::Routes,
         Self::Http,
         Self::HttpUnrestricted,
@@ -102,7 +100,6 @@ impl Capability {
         Self::Pki,
         Self::Scheduler,
         Self::Config,
-        Self::Schema,
         Self::Notifications,
         Self::Pubsub,
         Self::Udp,
@@ -131,7 +128,6 @@ impl Capability {
             Self::Pki => "pki",
             Self::Scheduler => "scheduler",
             Self::Config => "config",
-            Self::Schema => "schema",
             Self::Notifications => "notifications",
             Self::Pubsub => "pubsub",
             Self::Udp => "udp",
@@ -171,7 +167,6 @@ impl Capability {
                 | Self::DocstoreWrite
                 | Self::Filesystem
                 | Self::Config
-                | Self::Schema
                 | Self::Scheduler
                 | Self::Notifications
                 | Self::Pubsub
@@ -204,7 +199,6 @@ impl Capability {
             wit::Capability::Pki => Self::Pki,
             wit::Capability::Scheduler => Self::Scheduler,
             wit::Capability::Config => Self::Config,
-            wit::Capability::Schema => Self::Schema,
             wit::Capability::Notifications => Self::Notifications,
             wit::Capability::Pubsub => Self::Pubsub,
             wit::Capability::Udp => Self::Udp,
@@ -233,7 +227,6 @@ impl Capability {
             Self::Pki => wit::Capability::Pki,
             Self::Scheduler => wit::Capability::Scheduler,
             Self::Config => wit::Capability::Config,
-            Self::Schema => wit::Capability::Schema,
             Self::Notifications => wit::Capability::Notifications,
             Self::Pubsub => wit::Capability::Pubsub,
             Self::Udp => wit::Capability::Udp,

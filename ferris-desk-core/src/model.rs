@@ -16,6 +16,12 @@ use ts_rs::TS;
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct FieldValue {
+    /// The widget's text, always a string.
+    ///
+    /// A `Currency`/`Percent` field keeps the decimal spelling here (the
+    /// declared scale, `100.00`, is a display rule) and the payload canonicalizes
+    /// it (`100`) for the wire. It is never a JSON number: parsing money into
+    /// an `f64` loses cents in the browser before the server ever sees it.
     #[serde(default)]
     pub text: String,
     #[serde(default)]
@@ -100,6 +106,11 @@ pub struct FieldState {
     pub fieldtype: String,
     #[serde(default)]
     pub options: Option<String>,
+    /// Narrowing the server applies when this `Link` searches: the
+    /// `[field, operator, value, or?]` rows the picker forwards as
+    /// `link_filters`. `None` offers every document the caller may read.
+    #[serde(default)]
+    pub link_filters: Option<String>,
     #[serde(default)]
     pub reqd: bool,
     #[serde(default)]
@@ -165,6 +176,16 @@ pub struct FieldState {
     /// The message key currently attached to this field, if any.
     #[serde(default)]
     pub error: Option<FieldError>,
+    /// The value shown is the field's declared `default`, not something the
+    /// user typed.
+    ///
+    /// A new form paints static defaults so the user sees what the document
+    /// will start with, but the payload omits them until the user touches the
+    /// field: the server resolves the default (including `Today`/`Now`/`__user`
+    /// and `:Token`) at write time, and the Desk must not send a stale literal.
+    /// Any `SetField`/`SetCheck` clears the flag.
+    #[serde(default)]
+    pub defaulted: bool,
 }
 
 impl FieldState {

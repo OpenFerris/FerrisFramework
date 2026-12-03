@@ -12,6 +12,7 @@
 //! [`load`] for the artifact under `target/`, so a component cannot be loaded
 //! one way in development and another in production.
 
+use crate::config::WasmConfig;
 use anyhow::{Context, Result};
 use ferris_core::{AppsConfig, Value};
 use ferris_db::{Column, Db, UpsertBuilder, UpsertSet};
@@ -225,6 +226,10 @@ pub fn order_by_dependencies(
 /// cannot be used downgrades to "no cache" with a warning rather than failing
 /// the boot.
 ///
+/// `wasm` carries the `[wasm]` budgets, their operator ceilings and the pool
+/// sizes (`instances_per_app` plus per-app overrides); a value above a ceiling
+/// fails the boot here, before the engine is built.
+///
 /// The WASM epoch clock is started by [`PluginStore::new`] (idempotently), so
 /// the guest calls this module makes during boot — compile, `describe`, wiring —
 /// are covered by the same deadline as a request. `rt` is entered for that
@@ -238,15 +243,21 @@ pub fn new_store(
     pool: Db,
     worlds: Option<&Path>,
     project_dir: Option<&Path>,
+    wasm: &WasmConfig,
 ) -> Result<Arc<PluginStore>> {
     // The WIT `platform::features()` import must answer before the first
     // `describe()` below, not only after `Server::run` publishes the same set.
     let _ = ferris_server::host_features::install_compiled();
-    let runtime = Arc::new(SharedRuntime::new(RuntimeConfig {
+    let mut runtime_config = RuntimeConfig {
         compile_cache: true,
         compile_cache_dir: cache_directory(project_dir),
         ..Default::default()
-    })?);
+    };
+    // The `[wasm]` budgets are the operator's contract: a value above its
+    // ceiling stops the boot here instead of running with a silent clamp.
+    wasm.apply_to(&mut runtime_config)
+        .map_err(|message| anyhow::anyhow!(message))?;
+    let runtime = Arc::new(SharedRuntime::new(runtime_config)?);
     // Entering the ambient handle is what lets `PluginStore::new` start the
     // epoch clock from a synchronous boot path; without it the clock would only
     // start at `Server::run`, after every boot-time guest call. Outside any
@@ -254,6 +265,13 @@ pub fn new_store(
     let handle = tokio::runtime::Handle::try_current().ok();
     let _guard = handle.as_ref().map(tokio::runtime::Handle::enter);
     let store = PluginStore::new(runtime, pool);
+    // Per-app pool sizes are the operator's choice for one app; the runtime
+    // already validated them against the ceiling (`apply_to`). Applying them
+    // here, before any component is preloaded, is what makes the pool size
+    // effective on the first load.
+    for (app, instances) in &wasm.app_instances {
+        store.set_instances_for_app(app, *instances)?;
+    }
     Ok(Arc::new(match worlds {
         Some(dir) => store.with_worlds(dir),
         None => store,
@@ -274,10 +292,19 @@ fn cache_directory(project_dir: Option<&Path>) -> Option<PathBuf> {
 
 /// Compile, wire and publish one component.
 ///
-/// Reliability: `swap_load_and_wire` registers the app's `DocType`s and lifecycle
-/// events *before* publishing it, so no request ever reaches a plugin whose
-/// schema is not registered yet, and a component that fails to wire leaves the
-/// previously loaded apps serving.
+/// Reliability: `swap_load_and_wire` installs the app's runtime registries and
+/// lifecycle hooks *before* publishing it, so no request ever reaches a plugin
+/// whose surfaces are not registered yet, and a component that fails to wire
+/// leaves the previously loaded apps serving.
+///
+/// The app's **files** go first: its world (`plugins/<app>/`) is read, the
+/// metadata bundle is validated and applied, and every `DocType` is registered
+/// with [`PluginStore::register_app_doctypes`] before the component is
+/// published — so the engine's lifecycle hooks and virtual providers are wired
+/// with a schema that already exists. Once the component is live, its
+/// descriptor is what tells `hooks.json`'s `app.module.function` handlers apart
+/// from a typo, so that half is validated right here and a refusal leaves the
+/// app unpublished ([`ferris_server::app_hooks`] installs the events at boot).
 ///
 /// Capabilities are no longer configured: the component's own `describe()`
 /// declaration installs the primordial set plus the specific capabilities it
@@ -285,12 +312,19 @@ fn cache_directory(project_dir: Option<&Path>) -> Option<PathBuf> {
 ///
 /// # Errors
 ///
-/// The file cannot be read, is not a valid component, or its `describe()`/
-/// `DocType` registration fails.
-///
+/// The file cannot be read, is not a valid component, its metadata bundle is
+/// invalid (the error names the file and field), a `hooks.json` handler is not
+/// a method the app declares, or its `describe()` registration fails.
 pub async fn load(store: &Arc<PluginStore>, app: &AppComponent) -> Result<()> {
     let component = load_component(&app.path)
         .with_context(|| format!("cannot read app component {}", app.path.display()))?;
+    let files = apply_files(store, app).await?;
+    store.bind_service_user(&app.name).with_context(|| {
+        format!(
+            "app `{}` has an invalid service identity in its world",
+            app.name
+        )
+    })?;
     store
         .swap_load_and_wire_owned(component, &app.name)
         .await
@@ -301,11 +335,129 @@ pub async fn load(store: &Arc<PluginStore>, app: &AppComponent) -> Result<()> {
                 app.path.display()
             )
         })?;
+    // The component is live now: a virtual DocType/field provider can be bound
+    // to its instance, and `hooks.json` can be checked against the methods the
+    // descriptor actually publishes. Registration is the same call, keyed by
+    // fingerprint, so this only rebinds; it never re-registers the schema.
+    if let Some((definitions, applied)) = files {
+        store
+            .register_app_doctypes(&app.name, definitions)
+            .with_context(|| format!("cannot bind the DocTypes of app `{}`", app.name))?;
+        validate_hook_targets(store, app, &applied.bundle).await?;
+        // A dev hot reload happens while the router is live: wire the world's
+        // doc events now. A command process never built a router, so
+        // `install_if_live` is a no-op there and the serving boot installs them.
+        if let Some(hooks) = &applied.bundle.hooks
+            && let Some(Err(errors)) =
+                ferris_server::app_hooks::install_if_live(&applied.bundle.app, hooks)
+        {
+            warn!(
+                app = %applied.bundle.app,
+                problems = %ferris_server::app_hooks::describe_errors(&errors),
+                "app hooks could not be rewired after the reload"
+            );
+        }
+    }
     info!(
         app = %app.name,
         path = %app.path.display(),
         "app plugin loaded"
     );
+    Ok(())
+}
+
+/// Apply the metadata bundle of `app`'s world and register its `DocTypes`.
+///
+/// `Ok(None)` when the store knows no world for the app (a store built without
+/// a worlds root): there are no files to read, so there is nothing to apply.
+/// The definitions are returned so the caller can rebind the virtual providers
+/// once the component is published; the applied world rides along because its
+/// `hooks.json` can only be checked after that publication.
+async fn apply_files(
+    store: &Arc<PluginStore>,
+    app: &AppComponent,
+) -> Result<Option<(Vec<String>, super::plugin_world::AppliedWorld)>> {
+    let Some(world) = store.world_of(&app.name) else {
+        return Ok(None);
+    };
+    let applied = super::plugin_world::apply_world_metadata(
+        store.pool(),
+        &world,
+        super::plugin_world::Customizations::Skip,
+    )
+    .await
+    .with_context(|| {
+        format!(
+            "app `{}` has invalid metadata in {}",
+            app.name,
+            world.display()
+        )
+    })?;
+    let definitions = super::plugin_world::doctype_definitions(&applied.bundle)
+        .with_context(|| format!("cannot register the DocTypes of app `{}`", app.name))?;
+    store
+        .register_app_doctypes(&app.name, definitions.clone())
+        .with_context(|| format!("cannot register the DocTypes of app `{}`", app.name))?;
+    if applied.is_empty() {
+        debug!(app = %app.name, "app world declares no file metadata");
+    } else {
+        info!(
+            app = %app.name,
+            doctypes = applied.report.doctypes.total(),
+            fixtures = applied.report.fixtures.total(),
+            reports = applied.report.reports.total(),
+            "app metadata applied from files"
+        );
+    }
+    Ok(Some((definitions, applied)))
+}
+
+/// Refuse a `hooks.json` handler the app does not publish.
+///
+/// The doc events name the app's own API methods; the scheduler names jobs.
+/// Both are resolved against the descriptor the freshly published component
+/// reported, not against the whole process registry: an app wires its own
+/// methods, so a framework base or another app's name is a typo here.
+///
+/// The scheduler table is validated but **not** enqueued yet — a TODO in
+/// [`ferris_server::app_hooks::check_methods`] tracks it. The boot says so once
+/// per app instead of letting the entries look applied.
+///
+/// # Errors
+///
+/// The descriptor cannot be read, or one handler does not resolve. The message
+/// names the app, the `DocType`, the event and the handler.
+async fn validate_hook_targets(
+    store: &Arc<PluginStore>,
+    app: &AppComponent,
+    bundle: &ferris_api::app_metadata::MetadataBundle,
+) -> Result<()> {
+    let Some(hooks) = &bundle.hooks else {
+        return Ok(());
+    };
+    let declared: BTreeSet<String> = store
+        .methods_for(&app.name)
+        .await
+        .with_context(|| format!("cannot read the published methods of app `{}`", app.name))?
+        .into_iter()
+        .map(|method| method.name)
+        .collect();
+    if let Err(errors) = ferris_server::app_hooks::check_methods(&bundle.app, hooks, &declared) {
+        anyhow::bail!(
+            "app `{}` has an invalid hooks.json in {}:\n  {}",
+            bundle.app,
+            bundle.hooks_path().display(),
+            ferris_server::app_hooks::describe_errors(&errors)
+        );
+    }
+    if !hooks.scheduler.is_empty() {
+        warn!(
+            app = %bundle.app,
+            entries = hooks.scheduler.len(),
+            "hooks.json scheduler entries are validated but not enqueued yet; \
+             ship a Scheduled Job row for work that must run on a timer"
+        );
+    }
     Ok(())
 }
 
@@ -425,17 +577,21 @@ pub async fn seed_config(pool: &Db, app: &str, values: &BTreeMap<String, String>
 ///
 /// Each app's world `config.toml` is applied to `tabAppConfig` before the
 /// component is loaded (see [`read_world_config`]), so a plugin's effective
-/// configuration comes from the site's file rather than from defaults.
+/// configuration comes from the site's file rather than from defaults. The
+/// app's metadata bundle (`doctypes/`, `fixtures/`, `hooks.json`, reports and
+/// scripts) is validated and applied before **any** component is published.
 ///
 /// # Errors
 ///
 /// The plugin store's wasmtime engine cannot be configured, the directory cannot
 /// be read, an app listed in [`AppsConfig::enabled`] is missing, a world's
-/// `config.toml` is invalid, or a component fails to load.
+/// `config.toml` is invalid, a metadata bundle is invalid (the error names the
+/// file and field), or a component fails to load.
 pub async fn bootstrap(
     pool: Db,
     apps: &AppsConfig,
     project_dir: &Path,
+    wasm: &WasmConfig,
 ) -> Result<Option<Arc<PluginStore>>> {
     let dir = plugins_dir(project_dir, apps);
 
@@ -463,30 +619,150 @@ pub async fn bootstrap(
         return Ok(None);
     }
 
-    let store = new_store(pool.clone(), Some(&dir), Some(project_dir))?;
+    let store = new_store(pool.clone(), Some(&dir), Some(project_dir), wasm)?;
     // Prepare every world and config before any component is published. The
     // preload reads each app's `requires-apps`; nothing is registered or
     // swapped yet, so a published app can never outrun its dependency.
-    for app in &discovered {
-        // The app's world exists before it is loaded: its customizations,
-        // files and secrets live there, and an export at runtime must not race
-        // the first boot.
-        let world = ferris_core::plugins::ensure_world_at(&dir, &app.name)
+    let worlds = prepare_worlds(&pool, &dir, &discovered).await?;
+    // The service identity is resolved from the world's `plugin.toml` request
+    // and `grants.toml` approval before any job can run as it. A requested role
+    // the operator did not approve stops the boot naming app and role.
+    bind_service_identities(&store, &worlds)?;
+    let (mut preloaded, requires) = preload_all(&store, &discovered).await?;
+    let ordered = order_by_dependencies(&discovered, &requires)?;
+
+    // The files come before any component is published. Each app's bundle is
+    // validated and applied in dependency order, so a fixture or a hook that
+    // targets a dependency's DocType finds it registered, and a bundle with a
+    // bad file stops the boot naming that file instead of leaving the Desk
+    // with an app whose schema does not exist.
+    //
+    // This runs *before* `Server::run`: its `sync_registry` calls
+    // `DoctypeStore::load_into_registry`, which would register these names as
+    // framework-origin rows and make every later bundle look reserved.
+    let mut definitions = apply_metadata_files(&store, &pool, &ordered, &worlds).await?;
+    publish_ordered(&store, &ordered, &mut preloaded, &mut definitions).await?;
+    info!(
+        count = ordered.len(),
+        dir = %dir.display(),
+        "app plugins loaded"
+    );
+    Ok(Some(store))
+}
+
+/// Ensure the world of every discovered app exists and seed its `[config]`.
+///
+/// A world must exist before its component is loaded: its customizations,
+/// files, secrets and metadata live there, and an export at runtime must not
+/// race the first boot. `config.toml` is applied before `describe()`, so the
+/// guest and the first `config-get` already see the operator's values.
+async fn prepare_worlds(
+    pool: &Db,
+    dir: &Path,
+    discovered: &[AppComponent],
+) -> Result<BTreeMap<String, PathBuf>> {
+    let mut worlds = BTreeMap::new();
+    for app in discovered {
+        let world = ferris_core::plugins::ensure_world_at(dir, &app.name)
             .with_context(|| format!("cannot prepare the world for app `{}`", app.name))?;
         debug!(app = %app.name, world = %world.display(), "app world ready");
-        // The world's `config.toml` is the app's effective configuration in this
-        // site, applied before `load` so `describe()` and the first `config-get`
-        // already see the operator's values.
         if let Some(values) = read_world_config(&world)? {
-            seed_config(&pool, &app.name, &values)
+            seed_config(pool, &app.name, &values)
                 .await
                 .with_context(|| format!("cannot apply the config of app `{}`", app.name))?;
             debug!(app = %app.name, keys = values.len(), "app config seeded");
         }
+        worlds.insert(app.name.clone(), world);
     }
-    let (mut preloaded, requires) = preload_all(&store, &discovered).await?;
-    let ordered = order_by_dependencies(&discovered, &requires)?;
-    for app in &ordered {
+    Ok(worlds)
+}
+
+/// Resolve every app's service principal from its world before publishing.
+///
+/// A world that requests a role `grants.toml` did not approve is a boot
+/// failure, not a silently narrowed identity: the app would otherwise enqueue
+/// work it believes runs as that role while the engine denied it.
+fn bind_service_identities(
+    store: &Arc<PluginStore>,
+    worlds: &BTreeMap<String, PathBuf>,
+) -> Result<()> {
+    for (app, world) in worlds {
+        store.bind_service_user(app).with_context(|| {
+            format!(
+                "app `{app}` has an invalid service identity in {}",
+                world.display()
+            )
+        })?;
+    }
+    Ok(())
+}
+
+/// Validate and apply every app's metadata bundle, in dependency order, and
+/// register its `DocType`s with the store.
+///
+/// Returns the `DocType` JSON of each app so the caller can rebind the virtual
+/// providers once the component is published (registration before the swap is
+/// what wires the engine's lifecycle hooks).
+async fn apply_metadata_files(
+    store: &Arc<PluginStore>,
+    pool: &Db,
+    ordered: &[AppComponent],
+    worlds: &BTreeMap<String, PathBuf>,
+) -> Result<BTreeMap<String, (Vec<String>, super::plugin_world::AppliedWorld)>> {
+    let mut definitions = BTreeMap::new();
+    for app in ordered {
+        let world = worlds
+            .get(&app.name)
+            .ok_or_else(|| anyhow::anyhow!("the world of app `{}` was not prepared", app.name))?;
+        let applied = super::plugin_world::apply_world_metadata(
+            pool,
+            world,
+            super::plugin_world::Customizations::Skip,
+        )
+        .await
+        .with_context(|| {
+            format!(
+                "app `{}` has invalid metadata in {}",
+                app.name,
+                world.display()
+            )
+        })?;
+        let app_definitions = super::plugin_world::doctype_definitions(&applied.bundle)
+            .with_context(|| format!("cannot register the DocTypes of app `{}`", app.name))?;
+        store
+            .register_app_doctypes(&app.name, app_definitions.clone())
+            .with_context(|| format!("cannot register the DocTypes of app `{}`", app.name))?;
+        if applied.is_empty() {
+            debug!(app = %app.name, "app world declares no file metadata");
+        } else {
+            info!(
+                app = %app.name,
+                doctypes = applied.report.doctypes.total(),
+                fixtures = applied.report.fixtures.total(),
+                reports = applied.report.reports.total(),
+                "app metadata applied from files"
+            );
+        }
+        definitions.insert(app.name.clone(), (app_definitions, applied));
+    }
+    Ok(definitions)
+}
+
+/// Publish each preloaded component, in dependency order.
+///
+/// The instance is live after `publish_component`, which is when a virtual
+/// `DocType`/field provider can be bound to it; the registration is keyed by
+/// fingerprint, so the second call only rebinds. It is also the first moment
+/// the app's descriptor can answer whether every `hooks.json` method exists, so
+/// the hook targets are checked here, after publication and before the server
+/// serves a request.
+async fn publish_ordered(
+    store: &Arc<PluginStore>,
+    ordered: &[AppComponent],
+    preloaded: &mut BTreeMap<String, Arc<ferris_wasm::PluginPool>>,
+    definitions: &mut BTreeMap<String, (Vec<String>, super::plugin_world::AppliedWorld)>,
+) -> Result<()> {
+    for app in ordered {
         let plugin = preloaded.remove(&app.name).ok_or_else(|| {
             anyhow::anyhow!("app `{}` was not preloaded before publishing", app.name)
         })?;
@@ -497,18 +773,19 @@ pub async fn bootstrap(
                 app.path.display()
             )
         })?;
+        if let Some((app_definitions, applied)) = definitions.remove(&app.name) {
+            store
+                .register_app_doctypes(&app.name, app_definitions)
+                .with_context(|| format!("cannot bind the DocTypes of app `{}`", app.name))?;
+            validate_hook_targets(store, app, &applied.bundle).await?;
+        }
         info!(
             app = %app.name,
             path = %app.path.display(),
             "app plugin loaded"
         );
     }
-    info!(
-        count = ordered.len(),
-        dir = %dir.display(),
-        "app plugins loaded"
-    );
-    Ok(Some(store))
+    Ok(())
 }
 
 /// Compile every discovered app once and read its `requires-apps`, without
@@ -517,7 +794,7 @@ async fn preload_all(
     store: &Arc<PluginStore>,
     apps: &[AppComponent],
 ) -> Result<(
-    BTreeMap<String, Arc<ferris_wasm::Plugin>>,
+    BTreeMap<String, Arc<ferris_wasm::PluginPool>>,
     BTreeMap<String, Vec<String>>,
 )> {
     let mut preloaded = BTreeMap::new();
@@ -564,7 +841,15 @@ async fn preload_all(
 /// A component cannot be read/compiled/described, a required app is absent, or
 /// the graph has a cycle.
 pub async fn validate_dependencies(pool: Db, dir: &Path, apps: &[AppComponent]) -> Result<()> {
-    let store = new_store(pool.clone(), Some(dir), None)?;
+    // Dependency validation is a deploy-time probe: it uses the default
+    // budgets, not the site's, because it must not depend on a configuration
+    // the caller did not load.
+    let store = new_store(
+        pool.clone(),
+        Some(dir),
+        None,
+        &crate::config::WasmConfig::default(),
+    )?;
     // Mirror bootstrap: `describe()` may read the app's `config.toml`, so seed
     // the same defaults before asking for `requires-apps`.
     for app in apps {
@@ -758,6 +1043,47 @@ mod tests {
         let message = err.to_string();
         assert!(message.contains("ghost"), "{message}");
         assert!(message.contains(&dir.display().to_string()), "{message}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A world that requests a service role `grants.toml` did not approve fails
+    /// the boot naming the app and the role; it never runs with a narrower
+    /// identity than it asked for.
+    #[test]
+    fn an_unapproved_service_role_fails_the_boot() {
+        let rt = test_runtime();
+        let dir = scratch_dir("service-roles");
+        let world = dir.join("demo");
+        std::fs::create_dir_all(&world).unwrap();
+        std::fs::write(
+            world.join(ferris_wasm::trust::PLUGIN_MANIFEST),
+            "name = \"demo\"\nservice_roles = [\"Sales\"]\n",
+        )
+        .unwrap();
+        ferris_wasm::trust::GrantSet::new(
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            vec!["Support".to_string()],
+        )
+        .save(&world.join(ferris_wasm::trust::GRANTS_FILE))
+        .unwrap();
+
+        let error = rt.block_on(async {
+            let pool = ferris_db::memory_db().await.unwrap();
+            let store = new_store(
+                pool,
+                Some(&dir),
+                None,
+                &crate::config::WasmConfig::default(),
+            )
+            .unwrap();
+            store.bind_service_user("demo")
+        });
+        let error = error.expect_err("the boot must refuse an unapproved role");
+        let message = error.to_string();
+        assert!(message.contains("demo"), "{message}");
+        assert!(message.contains("Sales"), "{message}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

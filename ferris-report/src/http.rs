@@ -16,18 +16,23 @@
 //! query that names another table can still read it, which is why the report
 //! row itself is administrator-authored.
 //!
-//! Filters are **derived from the query's placeholders** (`:status` becomes a
-//! filter named `status`), because the `Report` DocType has no separate filter
-//! declaration yet. That means a client may pass exactly the placeholders the
-//! stored SQL declares and nothing else; an undeclared key is a 400.
+//! A `Query Report` declares its filters through the query's placeholders
+//! (`:status` becomes a filter named `status`), so the client may pass exactly
+//! those and nothing else. A `Script Report` declares them in the
+//! `Report.filters` JSON (`ferris_schema::report_filters`); before the script
+//! runs, every value is checked against that declaration — required, type,
+//! `Select` choice and `Link` text — and a failure is a `422` naming the
+//! filter. An undeclared key is refused the same way in both paths.
 //!
-//! `GET /api/report` and `GET /api/report/{name}` publish that declaration —
-//! name, label, type, default and "required" of each placeholder — so the Desk
-//! can paint the filters before running anything. They never publish the SQL or
+//! `GET /api/report` and `GET /api/report/{name}` publish the declaration —
+//! name, label, type, default and "required" of each filter — so the Desk can
+//! paint the controls before running anything. They never publish the SQL or
 //! the script: both stay server-side, exactly like `Report.query` is
-//! administrator authored. Only a `Query Report` declares filters; a
-//! `List Report` stores its own JSON definition in `query`, and a `Script
-//! Report` has no `:placeholders`, so both answer an empty list.
+//! administrator authored. A `List Report` stores its own JSON definition in
+//! `query` and has no separate filter declaration, so it answers an empty list.
+//! The stored declaration is validated again when the row is saved
+//! (`ferris_api::report_filters::install`); a legacy row that predates that
+//! check fails when it is run, with the entry and field the parser names.
 //!
 //! A `Script Report` is Rhai. It runs on a blocking thread and its `query(sql)`
 //! is routed back through `ReportEngine::run` on a synthetic report with the
@@ -35,16 +40,26 @@
 //! deadline and the `Report` permission all still apply. A Custom Report remains
 //! declared and is not executed.
 //!
-//! There is deliberately **no prepared-report route**: the engine's `prepare`
-//! is synchronous and the async `Prepared Report` state machine does not exist,
-//! so the endpoint is not mounted (404) instead of pretending a background job
-//! was queued.
+//! A **prepared report** is the asynchronous form of the same run:
+//! `POST /api/report/{name}/prepare` validates the definition and its filters,
+//! stores a `Queued` run and hands a job to the host's queue; the worker runs it
+//! as the account that asked, and the rows are stored in pages. The Desk polls
+//! `GET /api/report/prepared/{id}` and reads one page at a time from
+//! `GET /api/report/prepared/{id}/rows`, so a 50k-row report never blocks a
+//! request or the UI. `DELETE /api/report/prepared/{id}` cancels a queued run
+//! and forgets a finished one.
+//!
+//! The prepared runner keeps the interactive cap (10k rows) and the prepared
+//! cap (50k rows): preparing is the path for a result too large for a table,
+//! and it is still bounded by the same deadline.
 
 use std::sync::Arc;
+use std::sync::OnceLock;
+use std::time::Duration;
 
 use crate::{
-    ExportFormat, QueryReport, ReportEngine, ReportResult, export_rows, query::declared_filters,
-    script::run_script_report,
+    ExportFormat, QueryReport, ReportEngine, ReportResult, export_rows, job::PREPARED_REPORT_JOB,
+    query::declared_filters, script::run_script_report,
 };
 use axum::{
     Json,
@@ -57,10 +72,20 @@ use ferris_auth::middleware::AuthenticatedUser;
 use ferris_core::{
     AuthzError, Error, Permission, Resource, Result, ValidationError, Value,
     permissions::{SYSTEM_MANAGER_ROLE, check_permission, is_superuser},
+    ports::{JobRequest, QueuePort, ServiceHandles},
 };
+use ferris_db::Db;
 use ferris_document::{DocumentEngine, EngineContext, ListQuery};
+use ferris_schema::report_filters::{
+    DeclarativeFilter, parse_declarative_filters, validate_filter_values,
+};
 use serde::Deserialize;
 use serde_json::json;
+
+use crate::query::{
+    DEFAULT_QUERY_TIMEOUT, DEFAULT_ROW_LIMIT, MAX_ROW_LIMIT, PreparedReport, PreparedReportPage,
+    PreparedReportStatus, PreparedStore,
+};
 
 use ferris_api::{ApiState, ModuleState, OpenApiFragment};
 
@@ -87,6 +112,134 @@ pub struct ExportQuery {
     pub filters: Option<String>,
 }
 
+/// Query string of `GET /api/report/prepared/{id}/rows`.
+#[derive(Debug, Default, Deserialize)]
+pub struct RowsQuery {
+    /// 1-based page; the default is the first page.
+    #[serde(default)]
+    pub page: Option<usize>,
+}
+
+/// Query string of `GET /api/report/prepared/{id}/export`.
+#[derive(Debug, Default, Deserialize)]
+pub struct PreparedExportQuery {
+    /// `csv` (default), `tsv`, `md`/`markdown`, `html` or `json`.
+    #[serde(default)]
+    pub format: Option<String>,
+}
+
+/// The runtime a `ReportModule` needs for background work.
+///
+/// `ferris-report` does not own a queue: the host installs the `QueuePort` in
+/// `Module::boot`, and this cell hands the same handle to the prepare handler.
+/// An API-only process that never installed one answers a typed error instead
+/// of dropping the run.
+#[derive(Debug, Clone, Default)]
+pub struct PreparedRuntime {
+    handles: Arc<OnceLock<ServiceHandles>>,
+}
+
+impl PreparedRuntime {
+    #[must_use]
+    pub fn new(handles: ServiceHandles) -> Self {
+        let cell = OnceLock::new();
+        let _ = cell.set(handles);
+        Self {
+            handles: Arc::new(cell),
+        }
+    }
+
+    fn install(&self, handles: ServiceHandles) -> bool {
+        self.handles.set(handles).is_ok()
+    }
+
+    fn queue(&self) -> Option<Arc<dyn QueuePort>> {
+        self.handles.get().and_then(ServiceHandles::queue)
+    }
+}
+
+/// `POST /api/report/{name}/prepare`.
+pub async fn prepare(
+    State(state): State<Arc<ApiState>>,
+    user: AuthenticatedUser,
+    Path(name): Path<String>,
+    axum::Extension(runtime): axum::Extension<PreparedRuntime>,
+    Json(request): Json<RunRequest>,
+) -> Response {
+    let filters = request.filters.unwrap_or_else(empty_filters);
+    match queue_prepared(&state, &user.0, &name, &filters, &runtime).await {
+        Ok(prepared) => (StatusCode::CREATED, Json(prepared_detail(&prepared))).into_response(),
+        Err(error) => report_error_response(error),
+    }
+}
+
+/// `GET /api/report/prepared` — the prepared reports the caller may see.
+pub async fn prepared_list(
+    State(state): State<Arc<ApiState>>,
+    user: AuthenticatedUser,
+) -> Response {
+    match list_prepared(&state.pool, &user.0, 200).await {
+        Ok(reports) => Json(reports).into_response(),
+        Err(error) => ferris_api::router::error_response(error),
+    }
+}
+
+/// `GET /api/report/prepared/{id}` — status and coarse progress.
+pub async fn prepared_status(
+    State(state): State<Arc<ApiState>>,
+    user: AuthenticatedUser,
+    Path(id): Path<String>,
+) -> Response {
+    match load_prepared(&state.pool, &user.0, &id).await {
+        Ok(prepared) => Json(prepared_detail(&prepared)).into_response(),
+        Err(error) => ferris_api::router::error_response(error),
+    }
+}
+
+/// `GET /api/report/prepared/{id}/rows?page=N` — one page of the stored result.
+pub async fn prepared_rows(
+    State(state): State<Arc<ApiState>>,
+    user: AuthenticatedUser,
+    Path(id): Path<String>,
+    Query(query): Query<RowsQuery>,
+) -> Response {
+    match page_prepared(&state.pool, &user.0, &id, query.page.unwrap_or(1)).await {
+        Ok(page) => Json(page).into_response(),
+        Err(error) => ferris_api::router::error_response(error),
+    }
+}
+
+/// `DELETE /api/report/prepared/{id}` — cancel a queued/running run or forget a
+/// finished one.
+pub async fn prepared_delete(
+    State(state): State<Arc<ApiState>>,
+    user: AuthenticatedUser,
+    Path(id): Path<String>,
+) -> Response {
+    match cancel_prepared(&state.pool, &user.0, &id).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => ferris_api::router::error_response(error),
+    }
+}
+
+/// `GET /api/report/prepared/{id}/export?format=...` — the stored result as a
+/// file. It never re-runs the report: the pages on disk are the answer.
+pub async fn prepared_export(
+    State(state): State<Arc<ApiState>>,
+    user: AuthenticatedUser,
+    Path(id): Path<String>,
+    Query(query): Query<PreparedExportQuery>,
+) -> Response {
+    let format = match parse_export_format(query.format.as_deref()) {
+        Ok(format) => format,
+        Err(error) => return ferris_api::router::error_response(error),
+    };
+    match export_prepared(&state.pool, &user.0, &id, format).await {
+        Ok((bytes, name)) => file_response(bytes, &name, format),
+        Err(error) => ferris_api::router::error_response(error),
+    }
+}
+
 /// `POST /api/report/{name}/run`.
 pub async fn run(
     State(state): State<Arc<ApiState>>,
@@ -95,9 +248,9 @@ pub async fn run(
     Json(request): Json<RunRequest>,
 ) -> Response {
     let filters = request.filters.unwrap_or_else(empty_filters);
-    match run_report(&state, &user.0, &name, &filters).await {
+    match run_report(&state.pool, &user.0, &name, &filters).await {
         Ok(result) => Json(result).into_response(),
-        Err(error) => ferris_api::router::error_response(error),
+        Err(error) => report_error_response(error),
     }
 }
 
@@ -123,15 +276,15 @@ pub async fn export(
         },
         None => empty_filters(),
     };
-    match export_report(&state, &user.0, &name, &filters, format).await {
+    match export_report(&state.pool, &user.0, &name, &filters, format).await {
         Ok(bytes) => file_response(bytes, &name, format),
-        Err(error) => ferris_api::router::error_response(error),
+        Err(error) => report_error_response(error),
     }
 }
 
 /// `GET /api/report` — the reports the caller may read.
 pub async fn list(State(state): State<Arc<ApiState>>, user: AuthenticatedUser) -> Response {
-    match available_reports(&state, &user.0).await {
+    match available_reports(&state.pool, &user.0).await {
         Ok(reports) => Json(reports).into_response(),
         Err(error) => ferris_api::router::error_response(error),
     }
@@ -143,7 +296,7 @@ pub async fn definition(
     user: AuthenticatedUser,
     Path(name): Path<String>,
 ) -> Response {
-    match report_definition(&state, &user.0, &name).await {
+    match report_definition(&state.pool, &user.0, &name).await {
         Ok(report) => Json(report).into_response(),
         Err(error) => ferris_api::router::error_response(error),
     }
@@ -164,12 +317,59 @@ pub async fn definition(
 /// query.
 #[allow(clippy::result_large_err)]
 pub async fn run_report(
-    state: &ApiState,
+    db: &Db,
     user: &ferris_core::User,
     name: &str,
     filters: &Value,
 ) -> Result<ReportResult> {
-    let (doc, engine) = prepared_report(state, user, name).await?;
+    run_report_bounded(
+        db,
+        user,
+        name,
+        filters,
+        DEFAULT_ROW_LIMIT,
+        DEFAULT_QUERY_TIMEOUT,
+    )
+    .await
+}
+
+/// Run a saved report for the prepared worker.
+///
+/// Same gates as [`run_report`], with the prepared ceiling (50k) instead of the
+/// interactive one (10k). A result too large for the Desk table can still be
+/// prepared and paged, and the deadline is unchanged.
+///
+/// # Errors
+///
+/// Same as [`run_report`].
+#[allow(clippy::result_large_err)]
+pub async fn run_prepared_report(
+    db: &Db,
+    user: &ferris_core::User,
+    name: &str,
+    filters: &Value,
+) -> Result<ReportResult> {
+    run_report_bounded(
+        db,
+        user,
+        name,
+        filters,
+        MAX_ROW_LIMIT,
+        DEFAULT_QUERY_TIMEOUT,
+    )
+    .await
+}
+
+#[allow(clippy::result_large_err)]
+async fn run_report_bounded(
+    db: &Db,
+    user: &ferris_core::User,
+    name: &str,
+    filters: &Value,
+    row_limit: u64,
+    timeout: Duration,
+) -> Result<ReportResult> {
+    let (doc, engine) = prepared_report(db, user, name, row_limit, timeout).await?;
     run_saved(name, &doc, engine, filters).await
 }
 
@@ -179,13 +379,14 @@ pub async fn run_report(
 ///
 /// Same as [`run_report`], plus the export writer's serialization error.
 pub(crate) async fn export_report(
-    state: &ApiState,
+    db: &Db,
     user: &ferris_core::User,
     name: &str,
     filters: &Value,
     format: ExportFormat,
 ) -> Result<Vec<u8>> {
-    let (doc, engine) = prepared_report(state, user, name).await?;
+    let (doc, engine) =
+        prepared_report(db, user, name, DEFAULT_ROW_LIMIT, DEFAULT_QUERY_TIMEOUT).await?;
     let result = run_saved(name, &doc, engine, filters).await?;
     // The script path and the query path share the writer, so formula
     // neutralisation and quoting behave identically.
@@ -241,8 +442,8 @@ fn report_roles_allow(doc: &Value, user: &ferris_core::User) -> bool {
 /// The database error of listing the `Report` rows, or of reading their
 /// effective metadata.
 #[allow(clippy::result_large_err)]
-pub async fn available_reports(state: &ApiState, user: &ferris_core::User) -> Result<Vec<Value>> {
-    let meta = ferris_api::store::effective_meta(&state.pool, REPORT).await?;
+pub async fn available_reports(db: &Db, user: &ferris_core::User) -> Result<Vec<Value>> {
+    let meta = ferris_api::store::effective_meta(db, REPORT).await?;
     let mut ctx = EngineContext::new(REPORT.to_string(), "");
     ctx.meta = meta.as_ref();
     ctx.user = Some(report_service_user());
@@ -251,12 +452,10 @@ pub async fn available_reports(state: &ApiState, user: &ferris_core::User) -> Re
         order_by: Some("modified desc".to_string()),
         ..Default::default()
     };
-    let (docs, _) = DocumentEngine::new(state.pool.clone())
-        .list(&ctx, &query)
-        .await?;
+    let (docs, _) = DocumentEngine::new(db.clone()).list(&ctx, &query).await?;
     Ok(docs
         .iter()
-        .filter(|doc| report_roles_allow(doc, user))
+        .filter(|doc| !doc_bool(doc, "disabled") && report_roles_allow(doc, user))
         .map(definition_summary)
         .collect())
 }
@@ -268,11 +467,11 @@ pub async fn available_reports(state: &ApiState, user: &ferris_core::User) -> Re
 /// A permission error when the caller cannot read the `Report` row, or the
 /// database error of the read.
 pub(crate) async fn report_definition(
-    state: &ApiState,
+    db: &Db,
     user: &ferris_core::User,
     name: &str,
 ) -> Result<Value> {
-    let doc = load_report(state, user, name).await?;
+    let doc = load_report(db, user, name).await?;
     Ok(definition_summary(&doc))
 }
 
@@ -283,23 +482,41 @@ fn definition_summary(doc: &Value) -> Value {
         "name": doc_str(doc, "name"),
         "report_name": doc_str(doc, "report_name"),
         "ref_doctype": doc_str(doc, "ref_doctype"),
+        "module": doc_str(doc, "module"),
+        "is_standard": doc_bool(doc, "is_standard"),
         "report_type": doc_str(doc, "report_type"),
         "filters": declared_filter_json(doc),
     }))
 }
 
-/// Filters a report declares through its SQL placeholders.
+/// The filters a report publishes: its declarative JSON for a `Script Report`,
+/// the SQL placeholders for a `Query Report`.
 ///
 /// Only a `Query Report` has placeholders: a `List Report` stores a JSON
 /// definition in `query`, and a Script/Custom report has no `:placeholders`, so
 /// scanning their text would invent filters (`:word` inside JSON or Rhai is not
-/// one).
+/// one). A Script Report therefore reads `Report.filters`; a row whose stored
+/// JSON does not parse publishes an empty list rather than the SQL/script text,
+/// and the run path reports the parse error with its entry and field.
 fn declared_filter_json(doc: &Value) -> serde_json::Value {
     let report_type = doc_str(doc, "report_type");
+    if report_type.eq_ignore_ascii_case("Script Report") {
+        return declared_script_filters(doc)
+            .ok()
+            .and_then(|filters| serde_json::to_value(filters).ok())
+            .unwrap_or_else(|| json!([]));
+    }
     if !report_type.trim().is_empty() && !report_type.eq_ignore_ascii_case("Query Report") {
         return json!([]);
     }
     serde_json::to_value(declared_filters(&doc_str(doc, "query"))).unwrap_or_else(|_| json!([]))
+}
+
+/// The validated declaration stored on a Script Report.
+#[allow(clippy::result_large_err)]
+fn declared_script_filters(doc: &Value) -> Result<Vec<DeclarativeFilter>> {
+    let raw = doc.get("filters").cloned().unwrap_or(Value::Null);
+    parse_declarative_filters(&raw)
 }
 
 /// Load the `Report` row and authorize the caller on its source `DocType`.
@@ -309,11 +526,13 @@ fn declared_filter_json(doc: &Value) -> serde_json::Value {
 /// reaching the database.
 #[allow(clippy::result_large_err)]
 async fn prepared_report(
-    state: &ApiState,
+    db: &Db,
     user: &ferris_core::User,
     name: &str,
+    row_limit: u64,
+    timeout: Duration,
 ) -> Result<(Value, ReportEngine)> {
-    let doc = load_report(state, user, name).await?;
+    let doc = load_report(db, user, name).await?;
     let ref_doctype = doc_str(&doc, "ref_doctype");
     if ref_doctype.trim().is_empty() {
         return Err(Error::Validation(ValidationError::Required(
@@ -330,22 +549,25 @@ async fn prepared_report(
             resource: ref_doctype,
         }));
     }
-    Ok((doc, report_engine(state, user)))
+    Ok((doc, report_engine(db, user, row_limit, timeout)))
 }
 
-async fn load_report(state: &ApiState, user: &ferris_core::User, name: &str) -> Result<Value> {
-    let meta = ferris_api::store::effective_meta(&state.pool, REPORT).await?;
+async fn load_report(db: &Db, user: &ferris_core::User, name: &str) -> Result<Value> {
+    let meta = ferris_api::store::effective_meta(db, REPORT).await?;
     let mut ctx = EngineContext::new(REPORT.to_string(), "");
     ctx.meta = meta.as_ref();
     ctx.user = Some(report_service_user());
-    let doc = DocumentEngine::new(state.pool.clone())
-        .get(&ctx, name)
-        .await?;
+    let doc = DocumentEngine::new(db.clone()).get(&ctx, name).await?;
     if !report_roles_allow(&doc, user) {
         return Err(Error::Authz(AuthzError::PermissionDenied {
             action: "read".to_string(),
             resource: format!("{REPORT} {name}"),
         }));
+    }
+    if doc_bool(&doc, "disabled") {
+        return Err(Error::Validation(ValidationError::Invalid(format!(
+            "report `{name}` is disabled"
+        ))));
     }
     Ok(doc)
 }
@@ -387,12 +609,17 @@ fn query_report(name: &str, doc: &Value) -> Result<QueryReport> {
 
 /// The engine's own guard: `Report` on the declared source DocType, evaluated
 /// as the same caller the HTTP path authorized.
-fn report_engine(state: &ApiState, user: &ferris_core::User) -> ReportEngine {
+fn report_engine(
+    db: &Db,
+    user: &ferris_core::User,
+    row_limit: u64,
+    timeout: Duration,
+) -> ReportEngine {
     let caller = user.clone();
     let guard: Arc<dyn Fn(&str) -> bool + Send + Sync> = Arc::new(move |doctype: &str| {
         check_permission(&caller, &Resource::new(doctype, ""), Permission::Report)
     });
-    ReportEngine::with_read_guard(state.pool.clone(), Some(guard))
+    ReportEngine::with_read_guard(db.clone(), Some(guard)).with_limits(row_limit, timeout)
 }
 
 /// Run one saved report according to its `report_type`.
@@ -407,10 +634,234 @@ async fn run_saved(
     if report_type.eq_ignore_ascii_case("Script Report") {
         let ref_doctype = doc_str(doc, "ref_doctype");
         let script = doc_str(doc, "script");
-        return run_script_report(engine, ref_doctype, script, filters.clone()).await;
+        // Validate before the script runs: the script receives the resolved
+        // object (defaults filled, values coerced), never the raw request.
+        let declared = declared_script_filters(doc)?;
+        let resolved = validate_filter_values(&declared, filters)?;
+        return run_script_report(engine, ref_doctype, script, resolved).await;
     }
     let report = query_report(name, doc)?;
     engine.run(&report, filters).await
+}
+
+/// Validate the request filters for a saved report without executing it.
+///
+/// A Query Report is validated by the engine's own binder (declared keys,
+/// required placeholders) and a Script Report by its declarative filter
+/// contract. The resolved object is what the job stores, so defaults are not
+/// re-derived later against a definition that may have changed.
+#[allow(clippy::result_large_err)] // the crate-wide taxonomy; boxing would leak
+fn validate_saved_filters(db: &Db, name: &str, doc: &Value, filters: &Value) -> Result<Value> {
+    if doc_str(doc, "report_type").eq_ignore_ascii_case("Script Report") {
+        let declared = declared_script_filters(doc)?;
+        return validate_filter_values(&declared, filters);
+    }
+    let report = query_report(name, doc)?;
+    // No read guard: this only resolves and validates the declaration. The
+    // authorization decision was already taken by `prepared_report`.
+    ReportEngine::new(db.clone()).validate_filters(&report, filters)
+}
+
+/// Validate a report, store a queued run and hand it to the host queue.
+#[allow(clippy::result_large_err)]
+async fn queue_prepared(
+    state: &ApiState,
+    user: &ferris_core::User,
+    name: &str,
+    filters: &Value,
+    runtime: &PreparedRuntime,
+) -> Result<PreparedReport> {
+    let (doc, _engine) = prepared_report(
+        &state.pool,
+        user,
+        name,
+        MAX_ROW_LIMIT,
+        DEFAULT_QUERY_TIMEOUT,
+    )
+    .await?;
+    let resolved = validate_saved_filters(&state.pool, name, &doc, filters)?;
+
+    let Some(queue) = runtime.queue() else {
+        return Err(Error::Job(ferris_core::JobError::Failed(
+            "prepared reports need a job queue: this process has no worker or scheduler role, \
+             or was built without the `jobs` feature"
+                .to_string(),
+        )));
+    };
+
+    let store = PreparedStore::new(state.pool.clone());
+    store.init().await?;
+    let prepared = store.create(name, &resolved, &user.id).await?;
+    let payload = Value::from_json(json!({
+        "id": prepared.id,
+    }));
+    if let Err(error) = queue.enqueue(&JobRequest::new(PREPARED_REPORT_JOB, payload)) {
+        // Never leave a `queued` row nobody will run.
+        let _ = store.delete(&prepared.id).await;
+        return Err(error);
+    }
+    Ok(prepared)
+}
+
+/// The prepared runs the caller may see, newest first.
+#[allow(clippy::result_large_err)]
+async fn list_prepared(db: &Db, user: &ferris_core::User, limit: usize) -> Result<Vec<Value>> {
+    let store = PreparedStore::new(db.clone());
+    store.init().await?;
+    let visible = store
+        .list(limit)
+        .await?
+        .into_iter()
+        .filter(|prepared| is_superuser(user) || prepared.created_by == user.id);
+    Ok(visible
+        .map(|prepared| prepared_summary(&prepared))
+        .collect())
+}
+
+/// Load one run and prove the caller may see it.
+#[allow(clippy::result_large_err)]
+async fn load_prepared(db: &Db, user: &ferris_core::User, id: &str) -> Result<PreparedReport> {
+    let store = PreparedStore::new(db.clone());
+    store.init().await?;
+    let prepared = store.get(id).await?.ok_or_else(|| not_found(id))?;
+    if !is_superuser(user) && prepared.created_by != user.id {
+        return Err(Error::Authz(AuthzError::PermissionDenied {
+            action: "read".to_string(),
+            resource: format!("Prepared Report {id}"),
+        }));
+    }
+    Ok(prepared)
+}
+
+/// One page of a completed run.
+#[allow(clippy::result_large_err)]
+async fn page_prepared(
+    db: &Db,
+    user: &ferris_core::User,
+    id: &str,
+    page: usize,
+) -> Result<PreparedReportPage> {
+    let prepared = load_prepared(db, user, id).await?;
+    if prepared.status != PreparedReportStatus::Completed {
+        return Err(Error::Validation(ValidationError::Invalid(format!(
+            "prepared report {id} is not ready (status `{}`)",
+            prepared.status.as_str()
+        ))));
+    }
+    if page == 0 {
+        return Err(Error::Validation(ValidationError::Invalid(
+            "page numbers start at 1".to_string(),
+        )));
+    }
+    // A completed report with no rows has no stored page, but the first page of
+    // an empty result is still a valid answer: the Desk renders its columns.
+    if prepared.row_count == 0 {
+        if page != 1 {
+            return Err(Error::Validation(ValidationError::Invalid(format!(
+                "prepared report {id} has no page {page}; it is empty"
+            ))));
+        }
+        return Ok(PreparedReportPage {
+            page: 1,
+            page_size: crate::query::PREPARED_PAGE_SIZE,
+            total_rows: 0,
+            total_pages: 0,
+            columns: prepared.columns.clone(),
+            rows: Vec::new(),
+        });
+    }
+    PreparedStore::new(db.clone())
+        .page(&prepared, page)
+        .await?
+        .ok_or_else(|| {
+            Error::Validation(ValidationError::Invalid(format!(
+                "prepared report {id} has no page {page} (it has {} pages)",
+                prepared.total_pages()
+            )))
+        })
+}
+
+/// Cancel or forget a run.
+#[allow(clippy::result_large_err)]
+async fn cancel_prepared(db: &Db, user: &ferris_core::User, id: &str) -> Result<()> {
+    load_prepared(db, user, id).await?;
+    if PreparedStore::new(db.clone()).delete(id).await? {
+        Ok(())
+    } else {
+        Err(not_found(id))
+    }
+}
+
+/// Export the stored pages, never re-running the report.
+#[allow(clippy::result_large_err)]
+async fn export_prepared(
+    db: &Db,
+    user: &ferris_core::User,
+    id: &str,
+    format: ExportFormat,
+) -> Result<(Vec<u8>, String)> {
+    let prepared = load_prepared(db, user, id).await?;
+    if prepared.status != PreparedReportStatus::Completed {
+        return Err(Error::Validation(ValidationError::Invalid(format!(
+            "prepared report {id} is not ready (status `{}`)",
+            prepared.status.as_str()
+        ))));
+    }
+    let store = PreparedStore::new(db.clone());
+    let mut rows = Vec::with_capacity(prepared.row_count);
+    for page in 1..=prepared.total_pages() {
+        let Some(page) = store.page(&prepared, page).await? else {
+            break;
+        };
+        rows.extend(page.rows);
+    }
+    let result = ReportResult {
+        columns: prepared.columns.clone(),
+        rows,
+    };
+    Ok((export_rows(&result, format)?, prepared.report))
+}
+
+fn prepared_summary(prepared: &PreparedReport) -> Value {
+    Value::from_json(json!({
+        "id": prepared.id,
+        "report": prepared.report,
+        "status": prepared.status.as_str(),
+        "progress": prepared.progress(),
+        "row_count": prepared.row_count,
+        "total_pages": prepared.total_pages(),
+        "created_by": prepared.created_by,
+        "created_at": prepared.created_at.to_rfc3339(),
+        "started_at": prepared.started_at.map(|at| at.to_rfc3339()),
+        "finished_at": prepared.finished_at.map(|at| at.to_rfc3339()),
+        "error": prepared.error,
+    }))
+}
+
+/// The detail route adds the stored filters, columns and page size to the
+/// summary; it still publishes nothing the caller did not supply or request.
+fn prepared_detail(prepared: &PreparedReport) -> Value {
+    let mut detail = prepared_summary(prepared)
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    detail.insert("filters".to_string(), prepared.filters.clone());
+    detail.insert(
+        "columns".to_string(),
+        Value::from_json(json!(prepared.columns)),
+    );
+    detail.insert(
+        "page_size".to_string(),
+        Value::from(i64::try_from(crate::query::PREPARED_PAGE_SIZE).unwrap_or(i64::MAX)),
+    );
+    Value::Object(detail)
+}
+
+fn not_found(id: &str) -> Error {
+    ferris_core::Error::Document(ferris_core::DocumentError::NotFound {
+        doctype: "Prepared Report".to_string(),
+        name: id.to_string(),
+    })
 }
 
 fn parse_export_format(raw: Option<&str>) -> Result<ExportFormat> {
@@ -448,6 +899,30 @@ fn file_response(bytes: Vec<u8>, name: &str, format: ExportFormat) -> Response {
     response
 }
 
+/// Answer a report run/export error.
+///
+/// A value that does not fit the report's declaration is
+/// [`ValidationError::InvalidValue`] — the request was well formed but the
+/// filter is not acceptable, which is a `422` (the same call with a valid value
+/// succeeds). Every other error keeps the router's mapping: a broken definition
+/// or a refused statement is a `400`, a missing report a `404`.
+fn report_error_response(error: Error) -> Response {
+    if matches!(
+        &error,
+        Error::Validation(ValidationError::InvalidValue { .. })
+    ) {
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(ferris_api::ApiError::new(
+                "unprocessable_entity",
+                error.to_string(),
+            )),
+        )
+            .into_response();
+    }
+    ferris_api::router::error_response(error)
+}
+
 fn empty_filters() -> Value {
     Value::Object(Default::default())
 }
@@ -463,6 +938,19 @@ fn doc_str(doc: &Value, key: &str) -> String {
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string()
+}
+
+/// A `Check` column as the engine hands it back: a bool, `1`/`0` or `"1"`/`"0"`.
+fn doc_bool(doc: &Value, key: &str) -> bool {
+    match doc.get(key) {
+        Some(Value::Bool(value)) => *value,
+        Some(Value::Number(value)) => value.as_i64().is_some_and(|value| value != 0),
+        Some(Value::String(value)) => matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "yes"
+        ),
+        _ => false,
+    }
 }
 
 /// Keep a report name usable as a file name.
@@ -486,20 +974,63 @@ fn sanitize_filename(raw: &str) -> String {
 ///
 /// Routes are relative to the default `/api` mount; the host applies the same
 /// auth and CSRF layers as the generic API and merges the `OpenAPI` fragment.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct ReportModule;
+/// The runtime cell is filled by [`ferris_api::Module::boot`], which is where
+/// the composition root hands the module its `QueuePort`.
+#[derive(Debug, Default, Clone)]
+pub struct ReportModule {
+    runtime: PreparedRuntime,
+}
 
+impl ReportModule {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// A module with its queue already installed, for hosts (and tests) that
+    /// build the runtime themselves instead of calling `boot`.
+    #[must_use]
+    pub fn with_handles(handles: ServiceHandles) -> Self {
+        Self {
+            runtime: PreparedRuntime::new(handles),
+        }
+    }
+}
+
+#[async_trait::async_trait]
 impl ferris_api::Module for ReportModule {
     fn name(&self) -> &'static str {
         "report"
     }
 
+    async fn boot(&self, ctx: &ferris_api::ServiceContext) -> Result<()> {
+        // First installation wins; a second boot on a hot reload keeps the
+        // queue the process already produced against.
+        let _ = self.runtime.install(ctx.handles.clone());
+        Ok(())
+    }
+
     fn routes(&self) -> axum::Router<ModuleState> {
         axum::Router::new()
             .route("/report", axum::routing::get(list))
+            .route("/report/prepared", axum::routing::get(prepared_list))
+            .route(
+                "/report/prepared/{id}",
+                axum::routing::get(prepared_status).delete(prepared_delete),
+            )
+            .route(
+                "/report/prepared/{id}/rows",
+                axum::routing::get(prepared_rows),
+            )
+            .route(
+                "/report/prepared/{id}/export",
+                axum::routing::get(prepared_export),
+            )
             .route("/report/{name}", axum::routing::get(definition))
+            .route("/report/{name}/prepare", axum::routing::post(prepare))
             .route("/report/{name}/run", axum::routing::post(run))
             .route("/report/{name}/export", axum::routing::get(export))
+            .layer(axum::Extension(self.runtime.clone()))
     }
 
     fn openapi(&self) -> OpenApiFragment {
@@ -567,6 +1098,102 @@ impl ferris_api::Module for ReportModule {
                                 },
                                 {
                                     "name": "filters",
+                                    "in": "query",
+                                    "required": false,
+                                    "schema": { "type": "string" }
+                                }
+                            ],
+                            "responses": {
+                                "200": { "description": "Exported file" }
+                            }
+                        }
+                    }),
+                ),
+                (
+                    "/api/report/{name}/prepare".to_string(),
+                    json!({
+                        "post": {
+                            "summary": "Queue a report and return its prepared id",
+                            "tags": ["report"],
+                            "parameters": [path_param("name")],
+                            "requestBody": {
+                                "required": false,
+                                "content": {
+                                    "application/json": {
+                                        "schema": { "$ref": "#/components/schemas/Document" }
+                                    }
+                                }
+                            },
+                            "responses": {
+                                "201": { "description": "Queued prepared report" }
+                            }
+                        }
+                    }),
+                ),
+                (
+                    "/api/report/prepared".to_string(),
+                    json!({
+                        "get": {
+                            "summary": "List the prepared reports the caller may see",
+                            "tags": ["report"],
+                            "responses": {
+                                "200": { "description": "Prepared report summaries" }
+                            }
+                        }
+                    }),
+                ),
+                (
+                    "/api/report/prepared/{id}".to_string(),
+                    json!({
+                        "get": {
+                            "summary": "Read a prepared report's status and progress",
+                            "tags": ["report"],
+                            "parameters": [path_param("id")],
+                            "responses": {
+                                "200": { "description": "Prepared report state" }
+                            }
+                        },
+                        "delete": {
+                            "summary": "Cancel a prepared report and forget its rows",
+                            "tags": ["report"],
+                            "parameters": [path_param("id")],
+                            "responses": {
+                                "204": { "description": "Cancelled" }
+                            }
+                        }
+                    }),
+                ),
+                (
+                    "/api/report/prepared/{id}/rows".to_string(),
+                    json!({
+                        "get": {
+                            "summary": "Read one page of a prepared report",
+                            "tags": ["report"],
+                            "parameters": [
+                                path_param("id"),
+                                {
+                                    "name": "page",
+                                    "in": "query",
+                                    "required": false,
+                                    "schema": { "type": "integer", "minimum": 1 }
+                                }
+                            ],
+                            "responses": {
+                                "200": { "description": "One page of rows and the column metadata" }
+                            }
+                        }
+                    }),
+                ),
+                (
+                    "/api/report/prepared/{id}/export".to_string(),
+                    json!({
+                        "get": {
+                            "summary": "Download the stored prepared result",
+                            "tags": ["report"],
+                            "parameters": [
+                                path_param("id"),
+                                {
+                                    "name": "format",
                                     "in": "query",
                                     "required": false,
                                     "schema": { "type": "string" }
@@ -663,6 +1290,17 @@ mod tests {
         query: &str,
         script: &str,
     ) -> String {
+        create_report_with(state, report_type, query, script, json!([])).await
+    }
+
+    /// Store a `Report` row with its declarative `filters` JSON.
+    async fn create_report_with(
+        state: &ApiState,
+        report_type: &str,
+        query: &str,
+        script: &str,
+        filters: serde_json::Value,
+    ) -> String {
         let meta = ferris_api::store::effective_meta(&state.pool, REPORT)
             .await
             .unwrap()
@@ -679,6 +1317,7 @@ mod tests {
                     "report_type": report_type,
                     "query": query,
                     "script": script,
+                    "filters": filters,
                 })),
             )
             .await
@@ -689,20 +1328,95 @@ mod tests {
             .to_string()
     }
 
+    /// A Script Report that returns the `status` filter it received. The Rhai
+    /// report API keeps calling the filter map `params`.
+    const ECHO_STATUS_SCRIPT: &str = r#"#{ columns: ["status"], rows: [[params.status]] }"#;
+
+    fn status_filter() -> serde_json::Value {
+        json!([{
+            "fieldname": "status",
+            "label": "Status",
+            "fieldtype": "Select",
+            "options": "open\nclosed",
+            "default": "open",
+            "reqd": true,
+        }])
+    }
+
     /// The module's own router with the caller pre-authenticated.
     ///
     /// The host installs the auth layer; here an `Extension` short-circuits
     /// `AuthenticatedUser`'s extractor, so the test exercises the real routes,
     /// extractors and response bodies of `ReportModule`.
     fn app(state: &ApiState, caller: User) -> axum::Router {
+        app_with(state, caller, ReportModule::new())
+    }
+
+    #[allow(clippy::needless_pass_by_value)] // the host owns the module; tests pass a one-off
+    fn app_with(state: &ApiState, caller: User, module: ReportModule) -> axum::Router {
         use ferris_api::Module as _;
-        ReportModule
+        module
             .routes()
             .layer(axum::Extension(AuthenticatedUser(caller)))
             .with_state(ModuleState {
                 api: Arc::new(state.clone()),
                 auth: ferris_auth::AuthState::new(ferris_auth::SessionConfig::default()),
             })
+    }
+
+    /// A queue that records what the module asked to enqueue; the test then
+    /// drives the registered job handler with that payload.
+    #[derive(Default)]
+    struct RecordingQueue {
+        requests: std::sync::Mutex<Vec<JobRequest>>,
+    }
+
+    impl QueuePort for RecordingQueue {
+        fn enqueue(&self, request: &JobRequest) -> Result<()> {
+            self.requests
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(request.clone());
+            Ok(())
+        }
+    }
+
+    fn handles_with(queue: Arc<RecordingQueue>) -> ServiceHandles {
+        let handles = ServiceHandles::new();
+        assert!(handles.install_queue(queue));
+        handles
+    }
+
+    /// A stored account with the role that may read every report.
+    async fn prepared_caller(state: &ApiState) -> User {
+        let store = ferris_auth::UserStore::new(state.pool.clone());
+        store.init().await.unwrap();
+        store
+            .create(
+                "prepared@example.com",
+                "Prepared",
+                None,
+                ferris_core::UserType::SystemUser,
+                "Prepared-Password-1",
+                &["System Manager".to_string()],
+            )
+            .await
+            .expect("user row")
+            .to_user()
+    }
+
+    /// The one job the module enqueued, as the worker would receive it.
+    fn queued_payload(queue: &RecordingQueue) -> (String, Value) {
+        let request = {
+            let requests = queue
+                .requests
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            assert_eq!(requests.len(), 1, "{requests:?}");
+            requests[0].clone()
+        };
+        assert_eq!(request.job_type, PREPARED_REPORT_JOB);
+        (request.job_type, request.payload)
     }
 
     async fn http(
@@ -734,7 +1448,7 @@ mod tests {
     async fn a_query_report_runs_with_a_declared_filter() {
         let (state, name) = fixture_state().await;
         let result = run_report(
-            &state,
+            &state.pool,
             &system(),
             &name,
             &Value::from_json(json!({ "status": "open" })),
@@ -757,7 +1471,7 @@ mod tests {
     async fn an_undeclared_filter_is_a_bad_request() {
         let (state, name) = fixture_state().await;
         let error = run_report(
-            &state,
+            &state.pool,
             &system(),
             &name,
             &Value::from_json(json!({ "nope": "x" })),
@@ -774,7 +1488,7 @@ mod tests {
     async fn export_writes_the_requested_format() {
         let (state, name) = fixture_state().await;
         let csv = export_report(
-            &state,
+            &state.pool,
             &system(),
             &name,
             &Value::from_json(json!({ "status": "open" })),
@@ -811,7 +1525,7 @@ mod tests {
     async fn a_stored_report_that_mutates_is_refused() {
         let (state, _) = fixture_state().await;
         let name = create_report(&state, "DELETE FROM report_fixture").await;
-        let error = run_report(&state, &system(), &name, &Value::Null)
+        let error = run_report(&state.pool, &system(), &name, &Value::Null)
             .await
             .expect_err("a report cannot be a DELETE");
         assert!(error.to_string().contains("read-only"), "{error}");
@@ -832,7 +1546,7 @@ mod tests {
     async fn a_report_without_read_permission_is_forbidden() {
         let (state, name) = fixture_state().await;
         let error = run_report(
-            &state,
+            &state.pool,
             &user(&["Reader"]),
             &name,
             &Value::from_json(json!({ "status": "open" })),
@@ -865,7 +1579,7 @@ mod tests {
     #[tokio::test]
     async fn the_available_reports_list_names_the_saved_report() {
         let (state, name) = fixture_state().await;
-        let reports = available_reports(&state, &system()).await.unwrap();
+        let reports = available_reports(&state.pool, &system()).await.unwrap();
         assert!(
             reports
                 .iter()
@@ -875,6 +1589,66 @@ mod tests {
         assert_eq!(
             reports[0].get("ref_doctype").and_then(Value::as_str),
             Some(FIXTURE)
+        );
+    }
+
+    /// `Report.disabled` removes the row from the list and refuses the runner,
+    /// while `module` and `is_standard` are published with the definition.
+    #[tokio::test]
+    async fn a_disabled_report_is_hidden_and_refused() {
+        let (state, name) = fixture_state().await;
+        let meta = ferris_api::store::effective_meta(&state.pool, REPORT)
+            .await
+            .unwrap()
+            .expect("Report is registered");
+        let mut ctx = EngineContext::new(REPORT.to_string(), "");
+        ctx.meta = Some(&meta);
+        ctx.user = Some(system());
+        let engine = DocumentEngine::new(state.pool.clone());
+        engine
+            .update(
+                &ctx,
+                &name,
+                Value::from_json(json!({
+                    "disabled": true,
+                    "module": "Accounts",
+                    "is_standard": true,
+                })),
+            )
+            .await
+            .expect("disable the report");
+
+        let listed = available_reports(&state.pool, &system()).await.unwrap();
+        assert!(
+            !listed
+                .iter()
+                .any(|report| report.get("name").and_then(Value::as_str) == Some(name.as_str())),
+            "a disabled report must not be listed: {listed:?}"
+        );
+        let error = run_report(&state.pool, &system(), &name, &Value::from_json(json!({})))
+            .await
+            .expect_err("a disabled report must not run");
+        assert_eq!(
+            ferris_api::router::error_response(error).status(),
+            StatusCode::BAD_REQUEST
+        );
+
+        engine
+            .update(&ctx, &name, Value::from_json(json!({ "disabled": false })))
+            .await
+            .expect("re-enable the report");
+        let listed = available_reports(&state.pool, &system()).await.unwrap();
+        let report = listed
+            .iter()
+            .find(|report| report.get("name").and_then(Value::as_str) == Some(name.as_str()))
+            .expect("the report is listed again");
+        assert_eq!(
+            report.get("module").and_then(Value::as_str),
+            Some("Accounts")
+        );
+        assert_eq!(
+            report.get("is_standard").and_then(Value::as_bool),
+            Some(true)
         );
     }
 
@@ -889,7 +1663,7 @@ mod tests {
     #[tokio::test]
     async fn the_available_reports_list_declares_the_query_filters() {
         let (state, name) = fixture_state().await;
-        let reports = available_reports(&state, &system()).await.unwrap();
+        let reports = available_reports(&state.pool, &system()).await.unwrap();
         let report = reports
             .iter()
             .find(|report| report.get("name").and_then(Value::as_str) == Some(name.as_str()))
@@ -961,15 +1735,17 @@ mod tests {
         let sales = user(&["Sales"]);
         let support = user(&["Support"]);
         assert!(
-            report_definition(&state, &sales, &name).await.is_ok(),
+            report_definition(&state.pool, &sales, &name).await.is_ok(),
             "Sales is named by the report"
         );
-        let denied = report_definition(&state, &support, &name)
+        let denied = report_definition(&state.pool, &support, &name)
             .await
             .expect_err("Support is not named by the report");
         assert!(matches!(denied, Error::Authz(_)), "{denied:?}");
         assert!(
-            report_definition(&state, &system(), &name).await.is_ok(),
+            report_definition(&state.pool, &system(), &name)
+                .await
+                .is_ok(),
             "System Manager sees every report"
         );
 
@@ -979,7 +1755,9 @@ mod tests {
     #[tokio::test]
     async fn one_report_definition_publishes_its_filters_and_not_its_sql() {
         let (state, name) = fixture_state().await;
-        let report = report_definition(&state, &system(), &name).await.unwrap();
+        let report = report_definition(&state.pool, &system(), &name)
+            .await
+            .unwrap();
 
         assert_eq!(
             report.get("name").and_then(Value::as_str),
@@ -1015,8 +1793,151 @@ mod tests {
             "",
         )
         .await;
-        let report = report_definition(&state, &system(), &name).await.unwrap();
+        let report = report_definition(&state.pool, &system(), &name)
+            .await
+            .unwrap();
         assert!(filters_of(&report).is_empty(), "{report:?}");
+    }
+
+    #[tokio::test]
+    async fn a_script_report_publishes_its_declared_filters() {
+        let (state, _) = fixture_state().await;
+        let name = create_report_with(
+            &state,
+            "Script Report",
+            "",
+            ECHO_STATUS_SCRIPT,
+            status_filter(),
+        )
+        .await;
+
+        let report = report_definition(&state.pool, &system(), &name)
+            .await
+            .unwrap();
+        assert_eq!(
+            report.get("report_type").and_then(Value::as_str),
+            Some("Script Report")
+        );
+        let filters = filters_of(&report);
+        assert_eq!(filters.len(), 1, "{filters:?}");
+        assert_eq!(
+            filters[0].get("fieldname").and_then(Value::as_str),
+            Some("status")
+        );
+        assert_eq!(
+            filters[0].get("fieldtype").and_then(Value::as_str),
+            Some("Select")
+        );
+        assert_eq!(
+            filters[0].get("options").and_then(Value::as_str),
+            Some("open\nclosed")
+        );
+        assert_eq!(filters[0].get("reqd").and_then(Value::as_bool), Some(true));
+        assert_eq!(
+            filters[0].get("default").and_then(Value::as_str),
+            Some("open")
+        );
+        assert!(report.get("script").is_none(), "{report:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_script_report_requires_a_declared_filter() {
+        let (state, _) = fixture_state().await;
+        let name = create_report_with(
+            &state,
+            "Script Report",
+            "",
+            ECHO_STATUS_SCRIPT,
+            json!([{
+                "fieldname": "status",
+                "label": "Status",
+                "fieldtype": "Select",
+                "options": "open\nclosed",
+                "reqd": true,
+            }]),
+        )
+        .await;
+
+        let error = run_report(&state.pool, &system(), &name, &Value::Null)
+            .await
+            .expect_err("a required filter with no default is refused");
+        let text = error.to_string();
+        assert!(text.contains("status"), "{text}");
+        assert_eq!(
+            report_error_response(error).status(),
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+
+        let (status, body) = http(
+            app(&state, system()),
+            axum::http::Method::POST,
+            &format!("/report/{}/run", name.replace(' ', "%20")),
+            Some(json!({ "filters": {} })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert!(body.contains("status"), "{body}");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_script_report_receives_the_validated_filter() {
+        let (state, _) = fixture_state().await;
+        let name = create_report_with(
+            &state,
+            "Script Report",
+            "",
+            ECHO_STATUS_SCRIPT,
+            status_filter(),
+        )
+        .await;
+
+        // A declared default fills the omitted value.
+        let result = run_report(&state.pool, &system(), &name, &Value::Null)
+            .await
+            .expect("the default satisfies the declaration");
+        assert_eq!(result.rows[0][0], Value::string("open"));
+
+        // The supplied value reaches the script unchanged.
+        let result = run_report(
+            &state.pool,
+            &system(),
+            &name,
+            &Value::from_json(json!({ "status": "closed" })),
+        )
+        .await
+        .expect("the filter is valid");
+        assert_eq!(result.rows[0][0], Value::string("closed"));
+
+        // A value outside the declared choices never reaches the script.
+        let error = run_report(
+            &state.pool,
+            &system(),
+            &name,
+            &Value::from_json(json!({ "status": "archived" })),
+        )
+        .await
+        .expect_err("a Select outside its choices is refused");
+        assert!(error.to_string().contains("status"), "{error}");
+        assert_eq!(
+            report_error_response(error).status(),
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+    }
+
+    #[test]
+    fn a_stored_declaration_that_does_not_parse_names_the_entry() {
+        let unknown = Value::from_json(json!({
+            "filters": [{ "fieldname": "status", "fieldtype": "Wat" }]
+        }));
+        let error = declared_script_filters(&unknown).expect_err("unknown fieldtype");
+        assert!(
+            error.to_string().contains("Report.filters[0].fieldtype"),
+            "{error}"
+        );
+
+        let broken = Value::from_json(json!({ "filters": "[{not json" }));
+        let error = declared_script_filters(&broken).expect_err("broken JSON");
+        assert!(error.to_string().contains("not valid JSON"), "{error}");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1087,7 +2008,7 @@ mod tests {
     async fn a_script_report_abort_is_a_bad_request() {
         let (state, _) = fixture_state().await;
         let name = create_report_of(&state, "Script Report", "", r#"abort("no stock")"#).await;
-        let error = run_report(&state, &system(), &name, &Value::Null)
+        let error = run_report(&state.pool, &system(), &name, &Value::Null)
             .await
             .expect_err("abort fails the report");
         assert!(error.to_string().contains("no stock"), "{error}");
@@ -1107,7 +2028,7 @@ mod tests {
             r#"query("DELETE FROM report_fixture")"#,
         )
         .await;
-        let error = run_report(&state, &system(), &name, &Value::Null)
+        let error = run_report(&state.pool, &system(), &name, &Value::Null)
             .await
             .expect_err("the engine refuses a mutation");
         assert!(error.to_string().contains("read-only"), "{error}");
@@ -1139,12 +2060,329 @@ mod tests {
             "#,
         )
         .await;
-        let csv = export_report(&state, &system(), &name, &Value::Null, ExportFormat::Csv)
-            .await
-            .expect("CSV export");
+        let csv = export_report(
+            &state.pool,
+            &system(),
+            &name,
+            &Value::Null,
+            ExportFormat::Csv,
+        )
+        .await
+        .expect("CSV export");
         let text = String::from_utf8(csv).unwrap();
         assert!(text.starts_with("name,status"), "{text}");
         assert!(text.contains("a,open"), "{text}");
         assert!(!text.contains("b,closed"), "{text}");
+    }
+
+    /// The whole prepared pipeline: the route queues a run with the caller's
+    /// filters, the job executes it as that caller, and both the status and the
+    /// paged rows are served afterwards.
+    #[tokio::test]
+    async fn a_prepared_report_runs_as_its_requester_and_pages_its_rows() {
+        use axum::http::Method;
+
+        let (state, name) = fixture_state().await;
+        let caller = prepared_caller(&state).await;
+        let queue = Arc::new(RecordingQueue::default());
+        let module = ReportModule::with_handles(handles_with(queue.clone()));
+
+        let (status, body) = http(
+            app_with(&state, caller.clone(), module),
+            Method::POST,
+            &format!("/report/{}/prepare", name.replace(' ', "%20")),
+            Some(json!({ "filters": { "status": "open" } })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        let queued: serde_json::Value = serde_json::from_str(&body).expect("prepared body");
+        assert_eq!(queued["status"], "queued");
+        assert_eq!(queued["progress"], 0);
+        assert_eq!(queued["created_by"].as_str(), Some(caller.id.as_str()));
+        let id = queued["id"].as_str().expect("id").to_string();
+
+        let (job_name, payload) = queued_payload(&queue);
+        assert_eq!(job_name, PREPARED_REPORT_JOB);
+        assert_eq!(payload.get("id").and_then(Value::as_str), Some(id.as_str()));
+
+        let job = crate::job::PreparedReportJob::new(state.pool.clone());
+        job.execute(&id).await.expect("the job runs");
+
+        let (status, body) = http(
+            app(&state, caller.clone()),
+            Method::GET,
+            &format!("/report/prepared/{id}"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let detail: serde_json::Value = serde_json::from_str(&body).expect("status body");
+        assert_eq!(detail["status"], "completed");
+        assert_eq!(detail["progress"], 100);
+        assert_eq!(detail["row_count"], 2);
+        assert_eq!(detail["total_pages"], 1);
+        assert_eq!(detail["created_by"].as_str(), Some(caller.id.as_str()));
+
+        let (status, body) = http(
+            app(&state, caller.clone()),
+            Method::GET,
+            &format!("/report/prepared/{id}/rows?page=1"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let page: serde_json::Value = serde_json::from_str(&body).expect("page body");
+        assert_eq!(page["total_rows"], 2);
+        assert_eq!(page["columns"][0]["fieldname"], "name");
+        assert_eq!(page["rows"].as_array().map(Vec::len), Some(2));
+
+        let (status, _) = http(
+            app(&state, caller.clone()),
+            Method::GET,
+            &format!("/report/prepared/{id}/rows?page=2"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+
+        // The stored result exports without re-running the report.
+        let (status, body) = http(
+            app(&state, caller),
+            Method::GET,
+            &format!("/report/prepared/{id}/export?format=csv"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(body.starts_with("name,status"), "{body}");
+        assert!(body.contains("a,open"), "{body}");
+    }
+
+    #[tokio::test]
+    async fn a_prepared_report_that_fails_is_stored_as_failed_with_its_error() {
+        use axum::http::Method;
+
+        let (state, _) = fixture_state().await;
+        let caller = prepared_caller(&state).await;
+        let name = create_report(
+            &state,
+            "SELECT name FROM a_table_that_does_not_exist WHERE status = :status",
+        )
+        .await;
+        let queue = Arc::new(RecordingQueue::default());
+        let module = ReportModule::with_handles(handles_with(queue.clone()));
+
+        let (status, body) = http(
+            app_with(&state, caller.clone(), module),
+            Method::POST,
+            &format!("/report/{}/prepare", name.replace(' ', "%20")),
+            Some(json!({ "filters": { "status": "open" } })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        let queued: serde_json::Value = serde_json::from_str(&body).expect("prepared body");
+        let id = queued["id"].as_str().expect("id").to_string();
+
+        crate::job::PreparedReportJob::new(state.pool.clone())
+            .execute(&id)
+            .await
+            .expect("a failed report is still a completed job");
+
+        let (status, body) = http(
+            app(&state, caller),
+            Method::GET,
+            &format!("/report/prepared/{id}"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let detail: serde_json::Value = serde_json::from_str(&body).expect("status body");
+        assert_eq!(detail["status"], "failed");
+        assert_eq!(detail["progress"], 100);
+        assert_eq!(detail["row_count"], 0);
+        assert!(
+            detail["error"]
+                .as_str()
+                .is_some_and(|error| !error.is_empty()),
+            "{detail}"
+        );
+    }
+
+    #[tokio::test]
+    async fn preparing_without_the_report_permission_is_forbidden() {
+        use axum::http::Method;
+
+        let (state, name) = fixture_state().await;
+        let (status, body) = http(
+            app(&state, user(&["Reader"])),
+            Method::POST,
+            &format!("/report/{}/prepare", name.replace(' ', "%20")),
+            Some(json!({ "filters": { "status": "open" } })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn preparing_with_a_missing_required_filter_is_unprocessable() {
+        use axum::http::Method;
+
+        let (state, _) = fixture_state().await;
+        let caller = prepared_caller(&state).await;
+        let name = create_report_with(
+            &state,
+            "Script Report",
+            "",
+            ECHO_STATUS_SCRIPT,
+            json!([{
+                "fieldname": "status",
+                "label": "Status",
+                "fieldtype": "Select",
+                "options": "open\nclosed",
+                "reqd": true,
+            }]),
+        )
+        .await;
+
+        let (status, body) = http(
+            app_with(
+                &state,
+                caller,
+                ReportModule::with_handles(handles_with(Arc::new(RecordingQueue::default()))),
+            ),
+            Method::POST,
+            &format!("/report/{}/prepare", name.replace(' ', "%20")),
+            Some(json!({ "filters": {} })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert!(body.contains("status"), "{body}");
+    }
+
+    #[tokio::test]
+    async fn deleting_a_prepared_report_cancels_it() {
+        use axum::http::Method;
+
+        let (state, name) = fixture_state().await;
+        let caller = prepared_caller(&state).await;
+        let queue = Arc::new(RecordingQueue::default());
+        let module = ReportModule::with_handles(handles_with(queue.clone()));
+
+        let (status, body) = http(
+            app_with(&state, caller.clone(), module),
+            Method::POST,
+            &format!("/report/{}/prepare", name.replace(' ', "%20")),
+            Some(json!({ "filters": { "status": "open" } })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        let queued: serde_json::Value = serde_json::from_str(&body).expect("prepared body");
+        let id = queued["id"].as_str().expect("id").to_string();
+
+        let (status, _) = http(
+            app(&state, caller.clone()),
+            Method::DELETE,
+            &format!("/report/prepared/{id}"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+
+        let (status, _) = http(
+            app(&state, caller),
+            Method::GET,
+            &format!("/report/prepared/{id}"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        let outcome = crate::job::PreparedReportJob::new(state.pool.clone())
+            .execute(&id)
+            .await
+            .expect("a cancelled run is a no-op");
+        assert_eq!(
+            outcome.get("cancelled").and_then(Value::as_bool),
+            Some(true)
+        );
+    }
+
+    /// A result wider than one page: 501 rows are stored as 500 + 1 and the
+    /// route serves the second page instead of the whole result.
+    #[tokio::test]
+    async fn a_large_prepared_report_is_served_page_by_page() {
+        use axum::http::Method;
+
+        register_all();
+        let state = ApiState::new(ferris_db::memory_db().await.unwrap());
+        state
+            .pool
+            .execute_script(
+                "CREATE TABLE report_fixture (name TEXT PRIMARY KEY, status TEXT NOT NULL)",
+            )
+            .await
+            .unwrap();
+        let values: Vec<String> = (0..501)
+            .map(|index| format!("('r{index:03}', 'open')"))
+            .collect();
+        state
+            .pool
+            .execute_script(&format!(
+                "INSERT INTO report_fixture (name, status) VALUES {}",
+                values.join(", ")
+            ))
+            .await
+            .unwrap();
+        let name = create_report(
+            &state,
+            "SELECT name, status FROM report_fixture \
+             WHERE status = :status ORDER BY name",
+        )
+        .await;
+        let caller = prepared_caller(&state).await;
+        let queue = Arc::new(RecordingQueue::default());
+        let module = ReportModule::with_handles(handles_with(queue));
+
+        let (status, body) = http(
+            app_with(&state, caller.clone(), module),
+            Method::POST,
+            &format!("/report/{}/prepare", name.replace(' ', "%20")),
+            Some(json!({ "filters": { "status": "open" } })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        let queued: serde_json::Value = serde_json::from_str(&body).expect("prepared body");
+        let id = queued["id"].as_str().expect("id").to_string();
+        crate::job::PreparedReportJob::new(state.pool.clone())
+            .execute(&id)
+            .await
+            .expect("the job runs");
+
+        let (status, body) = http(
+            app(&state, caller.clone()),
+            Method::GET,
+            &format!("/report/prepared/{id}/rows?page=1"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let page: serde_json::Value = serde_json::from_str(&body).expect("page body");
+        assert_eq!(page["total_rows"], 501);
+        assert_eq!(page["total_pages"], 2);
+        assert_eq!(
+            page["rows"].as_array().map(Vec::len),
+            Some(crate::query::PREPARED_PAGE_SIZE)
+        );
+
+        let (status, body) = http(
+            app(&state, caller),
+            Method::GET,
+            &format!("/report/prepared/{id}/rows?page=2"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let page: serde_json::Value = serde_json::from_str(&body).expect("page body");
+        assert_eq!(page["rows"].as_array().map(Vec::len), Some(1));
     }
 }

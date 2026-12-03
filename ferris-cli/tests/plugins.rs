@@ -9,6 +9,7 @@
 //! `ferris-wasm/tests/typed_request.rs` uses.
 
 use ferris_cli::commands::plugin_boot::{self, AppComponent};
+use ferris_cli::config::WasmConfig;
 use ferris_core::AppsConfig;
 use std::path::{Path, PathBuf};
 
@@ -74,7 +75,12 @@ fn bootstrap_publishes_every_component_in_the_directory() {
     let rt = runtime();
     let pool = rt.block_on(ferris_db::memory_db()).unwrap();
     let store = rt
-        .block_on(plugin_boot::bootstrap(pool, &AppsConfig::default(), &root))
+        .block_on(plugin_boot::bootstrap(
+            pool,
+            &AppsConfig::default(),
+            &root,
+            &WasmConfig::default(),
+        ))
         .expect("a readable directory of components must boot")
         .expect("two components were found");
 
@@ -114,7 +120,12 @@ fn a_missing_enabled_app_fails_before_the_server_starts() {
     let pool = rt.block_on(ferris_db::memory_db()).unwrap();
 
     let err = rt
-        .block_on(plugin_boot::bootstrap(pool, &apps, &root))
+        .block_on(plugin_boot::bootstrap(
+            pool,
+            &apps,
+            &root,
+            &WasmConfig::default(),
+        ))
         .expect_err("an enabled app with no component must abort the boot");
     let message = err.to_string();
     assert!(message.contains("ghost"), "{message}");
@@ -135,9 +146,14 @@ fn an_install_without_a_plugin_directory_boots_without_apps() {
     let rt = runtime();
     let pool = rt.block_on(ferris_db::memory_db()).unwrap();
     assert!(
-        rt.block_on(plugin_boot::bootstrap(pool, &AppsConfig::default(), &root))
-            .unwrap()
-            .is_none(),
+        rt.block_on(plugin_boot::bootstrap(
+            pool,
+            &AppsConfig::default(),
+            &root,
+            &WasmConfig::default()
+        ))
+        .unwrap()
+        .is_none(),
         "no directory, no apps, no error"
     );
 
@@ -148,7 +164,12 @@ fn an_install_without_a_plugin_directory_boots_without_apps() {
     let rt = runtime();
     let pool = rt.block_on(ferris_db::memory_db()).unwrap();
     let err = rt
-        .block_on(plugin_boot::bootstrap(pool, &apps, &root))
+        .block_on(plugin_boot::bootstrap(
+            pool,
+            &apps,
+            &root,
+            &WasmConfig::default(),
+        ))
         .expect_err("an explicit app list with no directory is an operator error");
     assert!(err.to_string().contains("not a directory"), "{err}");
 
@@ -179,6 +200,126 @@ fn the_build_output_directory_is_what_serve_reads() {
             path: apps_dir.join("my-app.wasm"),
         }
     );
+
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// A world's file metadata is applied before its component is published: a
+/// valid bundle registers its `DocTypes` and upserts its fixtures into the
+/// boot pool.
+#[test]
+fn a_valid_bundle_registers_its_doctypes_at_boot() {
+    let root = scratch_dir("metadata-ok");
+    if !fixtures(&root) {
+        return;
+    }
+    let suffix = uuid::Uuid::new_v4().simple().to_string();
+    let doctype = format!("Probe Meta {suffix}");
+    let world = root.join("plugins/probe-ok");
+    std::fs::create_dir_all(world.join("doctypes")).unwrap();
+    std::fs::write(
+        world.join("doctypes/probe.json"),
+        format!(
+            r#"{{"name": "{doctype}", "fields": [
+                {{"fieldname": "title", "fieldtype": "Data"}}
+            ]}}"#
+        ),
+    )
+    .unwrap();
+    std::fs::create_dir_all(world.join("fixtures")).unwrap();
+    std::fs::write(
+        world.join("fixtures/probe.json"),
+        format!(r#"[{{"doctype": "{doctype}", "name": "row-1", "title": "one"}}]"#),
+    )
+    .unwrap();
+
+    let rt = runtime();
+    let pool = rt.block_on(ferris_db::memory_db()).unwrap();
+    rt.block_on(plugin_boot::bootstrap(
+        pool.clone(),
+        &AppsConfig::default(),
+        &root,
+        &WasmConfig::default(),
+    ))
+    .expect("a valid bundle boots");
+
+    assert!(
+        ferris_schema::get_doctype(&doctype).is_some(),
+        "the app DocType is registered before the component is published"
+    );
+    let table = ferris_schema::migration::document_table(&doctype).unwrap();
+    let rows: i64 = rt
+        .block_on(pool.fetch_scalar(&ferris_db::Stmt::raw(format!(
+            "SELECT COUNT(*) FROM \"{table}\""
+        ))))
+        .unwrap()
+        .unwrap();
+    assert_eq!(rows, 1, "the fixture row was upserted");
+
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// `ferris serve` refuses to boot an app whose world carries an invalid
+/// metadata bundle, and the error names the file an operator has to fix.
+#[test]
+fn an_invalid_metadata_bundle_fails_the_boot() {
+    let root = scratch_dir("metadata-broken");
+    if !fixtures(&root) {
+        return;
+    }
+    let world = root.join("plugins/probe-ok");
+    std::fs::create_dir_all(world.join("doctypes")).unwrap();
+    std::fs::write(world.join("doctypes/broken.json"), "{not json").unwrap();
+
+    let rt = runtime();
+    let pool = rt.block_on(ferris_db::memory_db()).unwrap();
+    let err = rt
+        .block_on(plugin_boot::bootstrap(
+            pool,
+            &AppsConfig::default(),
+            &root,
+            &WasmConfig::default(),
+        ))
+        .expect_err("a malformed metadata file must stop the boot");
+    let message = format!("{err:#}");
+    assert!(message.contains("broken.json"), "{message}");
+    assert!(message.contains("probe-ok"), "{message}");
+
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// `hooks.json` points at API methods the app publishes. The boot refuses a
+/// name the descriptor does not carry — with the doctype, the event and the
+/// handler.
+#[test]
+fn a_hook_handler_must_be_a_method_the_app_publishes() {
+    let root = scratch_dir("hooks-methods");
+    if !fixtures(&root) {
+        return;
+    }
+    let world = root.join("plugins/probe-ok");
+    std::fs::create_dir_all(&world).unwrap();
+
+    std::fs::write(
+        world.join("hooks.json"),
+        r#"{"doc_events": {"Notification": {"validate": ["probe.not.published"]}}, "scheduler": {}}"#,
+    )
+    .unwrap();
+    let rt = runtime();
+    let pool = rt.block_on(ferris_db::memory_db()).unwrap();
+    let err = rt
+        .block_on(plugin_boot::bootstrap(
+            pool,
+            &AppsConfig::default(),
+            &root,
+            &WasmConfig::default(),
+        ))
+        .expect_err("the app does not declare the method");
+    let message = format!("{err:#}");
+    assert!(message.contains("probe.not.published"), "{message}");
+    assert!(message.contains("Notification"), "{message}");
+    assert!(message.contains("validate"), "{message}");
+    assert!(message.contains("probe-ok"), "{message}");
 
     std::fs::remove_dir_all(&root).unwrap();
 }

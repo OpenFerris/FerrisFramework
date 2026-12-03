@@ -2,10 +2,12 @@
 //! and UI assets.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use ferris_auth::User;
 
 use super::instance::{Description, Plugin};
+use crate::budget::CallKind;
 use crate::descriptor::MethodSpec;
 use crate::error::{PluginErrorKind, Result as FResult, WasmError};
 use crate::host::{Capability, GrantSet, RequestContext};
@@ -30,33 +32,49 @@ pub const PLUGIN_ROUTE_ID: &str = "plugins";
 pub const MAX_DATAGRAM_BYTES: usize = 65_535;
 
 impl Plugin {
-    /// What the app advertises: `DocTypes`, themes, workspaces, folders and
+    /// What the app advertises: themes, workspaces, folders and
     /// API methods, as the typed WIT `descriptor` record. Nothing is
     /// parsed from a JSON string by the host anymore.
     ///
     /// A successful description installs the app's **capability grant** (the
     /// declaration intersected with the operator profile, so `platform.grants`
-    /// and every import see it), publishes the cached [`Description`] and
-    /// drains the `DocType`s staged through `schema.declare-doctype` **in the
-    /// same guest call**. Consuming them here is what closes the unbounded
-    /// growth the previous split drain left behind: every other reader now goes
-    /// through [`Self::descriptor`]/[`Self::methods_cached`] and never re-enters
-    /// the guest.
+    /// and every import see it) and publishes the cached [`Description`].
+    /// DocTypes are not part of this call: durable metadata lives as files
+    /// under `plugins/<app>/` and is registered by the host.
     ///
     /// # Errors
     ///
     /// Returns an error when the guest's `describe` export fails or traps.
     pub async fn describe(&self) -> FResult<crate::ferris::framework::descriptor::Descriptor> {
-        let (described, declared) = self
-            .invoke("describe", async |accessor, instance| {
-                let describe = instance.call_describe(accessor).await?;
-                // The declarations are staged in this instance's host state
-                // during the same call; drain them before returning.
-                let declared = accessor.with(|mut access| access.get().take_declared_doctypes());
-                Ok(describe.map(|describe| (describe, declared)))
-            })
+        let described = self
+            .invoke(
+                "describe",
+                CallKind::Describe,
+                async |accessor, instance| instance.call_describe(accessor).await,
+            )
             .await?;
-        self.install_grants(&described).await?;
+        self.apply_descriptor(&described).await?;
+        Ok(described)
+    }
+
+    /// Install an already-read descriptor on **this** instance without
+    /// re-entering the guest.
+    ///
+    /// The pool describes the app once and applies the answer here: every
+    /// instance must enforce the same grants, subscriptions, secret keys and
+    /// network surface, but only one of them has to run the guest's
+    /// `describe()`.
+    ///
+    /// # Errors
+    ///
+    /// The declaration asks for `threads` the engine/operator did not approve,
+    /// an `overrides` method lacks the capability, or a declared route id is
+    /// reserved by the host.
+    pub(crate) async fn apply_descriptor(
+        &self,
+        described: &crate::ferris::framework::descriptor::Descriptor,
+    ) -> FResult<()> {
+        self.install_grants(described).await?;
         let methods = described
             .methods()
             .into_iter()
@@ -65,9 +83,8 @@ impl Plugin {
         *self.described.write() = Some(Arc::new(Description {
             descriptor: Arc::new(described.clone()),
             methods,
-            declared: parking_lot::Mutex::new(declared),
         }));
-        Ok(described)
+        Ok(())
     }
 
     /// The typed descriptor of the component that is running, from the cache.
@@ -115,21 +132,6 @@ impl Plugin {
             },
             |cached| Ok(Arc::clone(cached)),
         )
-    }
-
-    /// Drain the `DocType` documents the guest declared through `schema.declare-doctype`
-    /// during the last `describe()`.
-    ///
-    /// The declarations were drained out of the guest's host state inside
-    /// `describe()` itself and kept in the cached [`Description`]; this takes
-    /// them from there, so a second take is empty. A plugin that has not
-    /// described itself has nothing staged.
-    #[must_use]
-    pub fn take_declared_doctypes(&self) -> Vec<String> {
-        self.described
-            .read()
-            .as_ref()
-            .map_or_default(|description| std::mem::take(&mut *description.declared.lock()))
     }
 
     /// Install the grant the app's declaration earns under the operator
@@ -347,7 +349,7 @@ impl Plugin {
         req: Request,
         user: Option<User>,
     ) -> FResult<Response> {
-        self.handle_request_with_wait_owned(route_id, req, user, None)
+        self.handle_request_with_wait_owned(route_id, req, user, None, CallKind::Http)
             .await
     }
 
@@ -364,6 +366,7 @@ impl Plugin {
         req: Request,
         user: Option<User>,
         wait: Option<std::time::Duration>,
+        kind: CallKind,
     ) -> FResult<Response> {
         // A verified client certificate with no session authenticates a
         // *device*, not a user. Bind the service principal derived from the
@@ -407,7 +410,8 @@ impl Plugin {
                 Err(error) => Ok(Err(error)),
             }
         };
-        self.invoke_bounded("handle-request", wait, call).await
+        self.invoke_bounded("handle-request", kind, wait, call)
+            .await
     }
 
     /// Route a declared API method into `handle-request` under the reserved
@@ -456,18 +460,22 @@ impl Plugin {
         data: &str,
         user: Option<User>,
     ) -> FResult<()> {
-        self.invoke("doctype-event", async |accessor, instance| {
-            accessor.with(|mut access| access.get().api().set_current_user(user));
-            instance
-                .call_doctype_event(
-                    accessor,
-                    event.to_string(),
-                    doctype.to_string(),
-                    name.to_string(),
-                    data.to_string(),
-                )
-                .await
-        })
+        self.invoke(
+            "doctype-event",
+            CallKind::Lifecycle,
+            async |accessor, instance| {
+                accessor.with(|mut access| access.get().api().set_current_user(user));
+                instance
+                    .call_doctype_event(
+                        accessor,
+                        event.to_string(),
+                        doctype.to_string(),
+                        name.to_string(),
+                        data.to_string(),
+                    )
+                    .await
+            },
+        )
         .await
     }
 
@@ -489,25 +497,37 @@ impl Plugin {
         data: &str,
         user: Option<User>,
     ) -> FResult<Option<()>> {
+        // Count the call as in-flight even before the try-lock: an idle test
+        // that then blocks on the lock is exactly the misprediction the pool's
+        // least-busy selection is meant to avoid.
+        self.enter();
+        let budget = self.budgets.for_kind(CallKind::Lifecycle);
         let Ok(mut guard) = self.store.try_lock() else {
+            self.leave();
             return Ok(None);
         };
         // This path takes the instance lock directly instead of going through
         // `invoke`, so it arms the deadline and the re-entry flag itself.
         let outcome = self
-            .call_in(&mut guard, "doctype-event", async |accessor, instance| {
-                accessor.with(|mut access| access.get().api().set_current_user(user));
-                instance
-                    .call_doctype_event(
-                        accessor,
-                        event.to_string(),
-                        doctype.to_string(),
-                        name.to_string(),
-                        data.to_string(),
-                    )
-                    .await
-            })
+            .call_in(
+                &mut guard,
+                "doctype-event",
+                budget,
+                async |accessor, instance| {
+                    accessor.with(|mut access| access.get().api().set_current_user(user));
+                    instance
+                        .call_doctype_event(
+                            accessor,
+                            event.to_string(),
+                            doctype.to_string(),
+                            name.to_string(),
+                            data.to_string(),
+                        )
+                        .await
+                },
+            )
             .await;
+        self.leave();
         outcome.map(Some)
     }
 
@@ -520,23 +540,41 @@ impl Plugin {
     /// result. This is the entry point that lets a cron schedule re-enter the
     /// guest.
     ///
+    /// The epoch deadline is the operator's `job_call_budget_ms`, narrowed by
+    /// `timeout` (the job row's own `timeout`). A row that allows 300 s cannot
+    /// buy the guest more than the operator's ceiling; a row with 2 s is cut at
+    /// 2 s even when the ceiling is larger.
+    ///
     /// # Errors
     ///
-    /// Returns an error when the guest's `handle-job` export fails or traps.
+    /// Returns an error when the guest's `handle-job` export fails, traps, or
+    /// outlives its budget ([`crate::WasmError::Timeout`]).
     pub async fn on_job(
         &self,
         job_type: &str,
         payload: &str,
         user: Option<User>,
+        timeout: Option<Duration>,
+        job_id: Option<&str>,
     ) -> FResult<String> {
-        self.invoke("handle-job", async |accessor, instance| {
-            // A job is not an HTTP request: `platform.context.request-id` is
-            // `none` (`call_in` cleared the previous call's context).
-            accessor.with(|mut access| access.get().api().set_current_user(user));
-            instance
-                .call_handle_job(accessor, job_type.to_string(), payload.to_string())
-                .await
-        })
+        // A job is not an HTTP request: `platform.context` carries the claimed
+        // job's id (so the guest can correlate its lines with the job row) and
+        // no `request-id` (`call_in` cleared the previous call's context).
+        let context = job_id.map(crate::host::RequestContext::for_job);
+        self.invoke_with_budget(
+            "handle-job",
+            self.budgets.for_job(timeout),
+            async |accessor, instance| {
+                accessor.with(|mut access| {
+                    let api = access.get().api();
+                    api.set_current_user(user);
+                    api.set_request_context(context);
+                });
+                instance
+                    .call_handle_job(accessor, job_type.to_string(), payload.to_string())
+                    .await
+            },
+        )
         .await
     }
 
@@ -566,36 +604,40 @@ impl Plugin {
         chunk: &[u8],
         user: Option<User>,
     ) -> FResult<Vec<u8>> {
-        self.invoke("handle-stream", async |accessor, instance| {
-            // A stream opened over mutual TLS may carry no session, only the
-            // connection's verified certificate. Bind the certificate's
-            // fail-closed service principal so the guest's docstore reads run
-            // under ordinary policy (DocPerm/Everyone) rather than a global
-            // anonymous bypass. A real session user always wins.
-            accessor.with(|mut access| {
-                let api = access.get().api();
-                let identity = api.stream_client_identity(stream_id);
-                let certificate_service = user.is_none() && identity.is_some();
-                let user = user.or_else(|| {
-                    identity.as_ref().and_then(|identity| {
-                        RealHostApi::certificate_service_user(
-                            &identity.fingerprint,
-                            identity.common_name.as_deref(),
-                        )
-                    })
+        self.invoke(
+            "handle-stream",
+            CallKind::Http,
+            async |accessor, instance| {
+                // A stream opened over mutual TLS may carry no session, only the
+                // connection's verified certificate. Bind the certificate's
+                // fail-closed service principal so the guest's docstore reads run
+                // under ordinary policy (DocPerm/Everyone) rather than a global
+                // anonymous bypass. A real session user always wins.
+                accessor.with(|mut access| {
+                    let api = access.get().api();
+                    let identity = api.stream_client_identity(stream_id);
+                    let certificate_service = user.is_none() && identity.is_some();
+                    let user = user.or_else(|| {
+                        identity.as_ref().and_then(|identity| {
+                            RealHostApi::certificate_service_user(
+                                &identity.fingerprint,
+                                identity.common_name.as_deref(),
+                            )
+                        })
+                    });
+                    api.set_current_user(user);
+                    // The request context, certificate mode and any previous
+                    // identity were cleared by `call_in` before this closure ran.
+                    api.set_certificate_service(certificate_service);
+                    // Count the frame before the guest sees it, so `streams::info`
+                    // reports `bytes-received` including the current chunk.
+                    api.stream_received(stream_id, chunk.len());
                 });
-                api.set_current_user(user);
-                // The request context, certificate mode and any previous
-                // identity were cleared by `call_in` before this closure ran.
-                api.set_certificate_service(certificate_service);
-                // Count the frame before the guest sees it, so `streams::info`
-                // reports `bytes-received` including the current chunk.
-                api.stream_received(stream_id, chunk.len());
-            });
-            instance
-                .call_handle_stream(accessor, stream_id.to_string(), chunk.to_vec())
-                .await
-        })
+                instance
+                    .call_handle_stream(accessor, stream_id.to_string(), chunk.to_vec())
+                    .await
+            },
+        )
         .await
     }
 
@@ -652,38 +694,42 @@ impl Plugin {
             return Err(oversized_datagram(&self.name, "received", data.len()));
         }
         let reply = self
-            .invoke("handle-datagram", async |accessor, instance| {
-                // A datagram socket opened over mutual TLS may carry no session,
-                // only the connection's verified certificate; the guest may read
-                // the docstore from this export, so it gets the same certificate
-                // service principal as `handle_stream_as`.
-                accessor.with(|mut access| {
-                    let api = access.get().api();
-                    let identity = api.stream_client_identity(stream_id);
-                    let certificate_service = user.is_none() && identity.is_some();
-                    let user = user.or_else(|| {
-                        identity.as_ref().and_then(|identity| {
-                            RealHostApi::certificate_service_user(
-                                &identity.fingerprint,
-                                identity.common_name.as_deref(),
-                            )
-                        })
+            .invoke(
+                "handle-datagram",
+                CallKind::Http,
+                async |accessor, instance| {
+                    // A datagram socket opened over mutual TLS may carry no session,
+                    // only the connection's verified certificate; the guest may read
+                    // the docstore from this export, so it gets the same certificate
+                    // service principal as `handle_stream_as`.
+                    accessor.with(|mut access| {
+                        let api = access.get().api();
+                        let identity = api.stream_client_identity(stream_id);
+                        let certificate_service = user.is_none() && identity.is_some();
+                        let user = user.or_else(|| {
+                            identity.as_ref().and_then(|identity| {
+                                RealHostApi::certificate_service_user(
+                                    &identity.fingerprint,
+                                    identity.common_name.as_deref(),
+                                )
+                            })
+                        });
+                        api.set_current_user(user);
+                        api.set_certificate_service(certificate_service);
+                        // Count the datagram before the guest sees it, so
+                        // `streams::info` reports `bytes-received` including this one.
+                        api.stream_received(stream_id, data.len());
                     });
-                    api.set_current_user(user);
-                    api.set_certificate_service(certificate_service);
-                    // Count the datagram before the guest sees it, so
-                    // `streams::info` reports `bytes-received` including this one.
-                    api.stream_received(stream_id, data.len());
-                });
-                instance
-                    .call_handle_datagram(
-                        accessor,
-                        stream_id.to_string(),
-                        data.to_vec(),
-                        peer.to_string(),
-                    )
-                    .await
-            })
+                    instance
+                        .call_handle_datagram(
+                            accessor,
+                            stream_id.to_string(),
+                            data.to_vec(),
+                            peer.to_string(),
+                        )
+                        .await
+                },
+            )
             .await?;
         if reply.len() > MAX_DATAGRAM_BYTES {
             return Err(oversized_datagram(&self.name, "reply", reply.len()));
@@ -720,29 +766,33 @@ impl Plugin {
         event: StreamEvent,
         user: Option<User>,
     ) -> FResult<()> {
-        self.invoke("handle-stream-event", async |accessor, instance| {
-            // A lifecycle event may carry per-connection work that reads the
-            // docstore (releasing state on `closed`, for instance), so it binds
-            // the same certificate service principal as `handle_stream_as`.
-            accessor.with(|mut access| {
-                let api = access.get().api();
-                let identity = api.stream_client_identity(stream_id);
-                let certificate_service = user.is_none() && identity.is_some();
-                let user = user.or_else(|| {
-                    identity.as_ref().and_then(|identity| {
-                        RealHostApi::certificate_service_user(
-                            &identity.fingerprint,
-                            identity.common_name.as_deref(),
-                        )
-                    })
+        self.invoke(
+            "handle-stream-event",
+            CallKind::Http,
+            async |accessor, instance| {
+                // A lifecycle event may carry per-connection work that reads the
+                // docstore (releasing state on `closed`, for instance), so it binds
+                // the same certificate service principal as `handle_stream_as`.
+                accessor.with(|mut access| {
+                    let api = access.get().api();
+                    let identity = api.stream_client_identity(stream_id);
+                    let certificate_service = user.is_none() && identity.is_some();
+                    let user = user.or_else(|| {
+                        identity.as_ref().and_then(|identity| {
+                            RealHostApi::certificate_service_user(
+                                &identity.fingerprint,
+                                identity.common_name.as_deref(),
+                            )
+                        })
+                    });
+                    api.set_current_user(user);
+                    api.set_certificate_service(certificate_service);
                 });
-                api.set_current_user(user);
-                api.set_certificate_service(certificate_service);
-            });
-            instance
-                .call_handle_stream_event(accessor, stream_id.to_string(), event)
-                .await
-        })
+                instance
+                    .call_handle_stream_event(accessor, stream_id.to_string(), event)
+                    .await
+            },
+        )
         .await
     }
 
@@ -754,7 +804,7 @@ impl Plugin {
     ///
     /// Returns an error when the guest's `ui-asset` export fails or traps.
     pub async fn ui_asset(&self, path: &str) -> FResult<Vec<u8>> {
-        self.invoke("ui-asset", async |accessor, instance| {
+        self.invoke("ui-asset", CallKind::Http, async |accessor, instance| {
             instance.call_ui_asset(accessor, path.to_string()).await
         })
         .await
@@ -786,7 +836,7 @@ impl Plugin {
         params: &[(String, String)],
         user: Option<User>,
     ) -> FResult<String> {
-        self.invoke("ui-widget", async |accessor, instance| {
+        self.invoke("ui-widget", CallKind::Http, async |accessor, instance| {
             accessor.with(|mut access| access.get().api().set_current_user(user));
             instance
                 .call_ui_widget(accessor, widget.to_string(), params.to_vec())

@@ -82,6 +82,81 @@ pub struct RuntimeConfig {
     /// rejects every shared-memory component even when [`Self::wasm_threads`]
     /// is on.
     pub max_shared_memory_bytes: usize,
+    /// Epoch budget for one inbound HTTP request, in milliseconds.
+    ///
+    /// Covers `handle-request` and the request-shaped exports that ride on it
+    /// (stream frames, datagrams, UI assets and virtual providers). Ten seconds
+    /// is the historical per-call budget and still interrupts a runaway loop
+    /// while leaving room for a cold docstore query.
+    pub http_call_budget_ms: u64,
+    /// Epoch budget for one `handle-job`, in milliseconds.
+    ///
+    /// The job row's own `timeout` narrows this value, never widens it. The
+    /// default is deliberately larger than [`Self::http_call_budget_ms`]: a
+    /// queued job is expected to do work a request cannot.
+    pub job_call_budget_ms: u64,
+    /// Epoch budget for one `describe()`, in milliseconds.
+    ///
+    /// An app with hundreds of DocTypes declares them in one call; this budget
+    /// is separate from the request budget so publishing a large app does not
+    /// depend on request latency.
+    pub describe_budget_ms: u64,
+    /// Epoch budget for a lifecycle hook (`app-install`, `app-migrate`,
+    /// `app-uninstall`) and document-event handlers, in milliseconds.
+    pub lifecycle_budget_ms: u64,
+    /// Operator ceiling for [`Self::http_call_budget_ms`].
+    ///
+    /// A configured budget above its ceiling is a boot error, never a silent
+    /// clamp: the operator asked for something the deployment refuses.
+    pub max_http_call_budget_ms: u64,
+    /// Operator ceiling for [`Self::job_call_budget_ms`].
+    pub max_job_call_budget_ms: u64,
+    /// Operator ceiling for [`Self::describe_budget_ms`].
+    pub max_describe_budget_ms: u64,
+    /// Operator ceiling for [`Self::lifecycle_budget_ms`].
+    pub max_lifecycle_budget_ms: u64,
+    /// Rows claimed per app on one pass of the durable `doctype_event` outbox.
+    ///
+    /// The drainer visits every app that has a due row, so a quiet app is never
+    /// starved by a noisy one: its own batch is delivered before the noisy
+    /// app's backlog continues. This is the per-app delivery quota; the outbox
+    /// itself keeps accepting rows (a confirmed write must not lose its event).
+    pub event_outbox_batch_per_app: usize,
+    /// Maximum rows of one app claimed (`delivering`) at the same time.
+    ///
+    /// A second, per-app ceiling on in-flight deliveries. It bounds how much of
+    /// the outbox one app can occupy while its guest is slow; it never rejects
+    /// an enqueue. `0` means "use [`Self::event_outbox_batch_per_app`]".
+    pub event_outbox_inflight_per_app: usize,
+    /// Delivery attempts before a row is moved to `dead`.
+    pub event_outbox_max_attempts: u32,
+    /// Base delay of the exponential retry, in milliseconds.
+    pub event_outbox_retry_base_ms: u64,
+    /// Ceiling of the exponential retry, in milliseconds.
+    pub event_outbox_retry_max_ms: u64,
+    /// A soft per-app backlog that produces one throttled warning (the rows
+    /// stay pending and are delivered). Metrics carry the exact counts.
+    pub event_outbox_pending_warn_per_app: usize,
+    /// Live instances the host keeps per app.
+    ///
+    /// One instance serializes every call that lands on it; N instances let up
+    /// to N calls of the same app run in parallel on the shared engine. The
+    /// default is **one**, which reproduces the historical single-instance
+    /// behaviour. The value is a global default: a site may override it per app
+    /// (`[wasm.app_instances] <app> = N`, or `plugins.<app>.instances` in
+    /// `site_config.json`).
+    ///
+    /// # Memory
+    ///
+    /// Each instance is an independent store with its own linear memory, so the
+    /// deployment pays roughly N × `max_memory_bytes` in the worst case.
+    pub instances_per_app: usize,
+    /// Operator ceiling for [`Self::instances_per_app`] and every per-app
+    /// override.
+    ///
+    /// A configured value above this is a boot error, never a silent clamp:
+    /// the operator asked for a pool the deployment refuses. `0` is invalid.
+    pub max_instances_per_app: usize,
 }
 
 impl Default for RuntimeConfig {
@@ -98,11 +173,135 @@ impl Default for RuntimeConfig {
             compile_cache_dir: None,
             wasm_threads: false,
             max_shared_memory_bytes: 64 * 1024 * 1024,
+            http_call_budget_ms: 10_000,
+            job_call_budget_ms: 60_000,
+            describe_budget_ms: 30_000,
+            lifecycle_budget_ms: 60_000,
+            max_http_call_budget_ms: 120_000,
+            max_job_call_budget_ms: 900_000,
+            max_describe_budget_ms: 300_000,
+            max_lifecycle_budget_ms: 900_000,
+            event_outbox_batch_per_app: 16,
+            event_outbox_inflight_per_app: 64,
+            event_outbox_max_attempts: 6,
+            event_outbox_retry_base_ms: 250,
+            event_outbox_retry_max_ms: 300_000,
+            event_outbox_pending_warn_per_app: 10_000,
+            instances_per_app: 1,
+            max_instances_per_app: 32,
         }
     }
 }
 
 impl RuntimeConfig {
+    /// Check the operator's budgets before any engine is built.
+    ///
+    /// Runs at boot, in [`SharedRuntime::new`], so a configuration that asks a
+    /// guest for more than the operator's ceiling fails with a clear error
+    /// instead of silently running with a different value. `epoch_increment_ms`
+    /// is validated here too: every budget is converted to ticks by dividing by
+    /// it.
+    ///
+    /// # Errors
+    ///
+    /// [`WasmError::InvalidConfig`] naming the offending field pair.
+    pub fn validate(&self) -> FResult<()> {
+        if self.epoch_increment_ms == 0 {
+            return Err(WasmError::InvalidConfig {
+                message: "epoch_increment_ms must be greater than zero".to_string(),
+            });
+        }
+        for kind in [
+            crate::budget::CallKind::Http,
+            crate::budget::CallKind::Job,
+            crate::budget::CallKind::Describe,
+            crate::budget::CallKind::Lifecycle,
+        ] {
+            let requested = self.call_budget_ms(kind);
+            let cap = self.call_budget_cap_ms(kind);
+            if requested > cap {
+                return Err(WasmError::InvalidConfig {
+                    message: format!(
+                        "{} = {requested} ms exceeds its operator ceiling {} = {cap} ms",
+                        kind.budget_field(),
+                        kind.cap_field(),
+                    ),
+                });
+            }
+        }
+        if self.event_outbox_batch_per_app == 0 {
+            return Err(WasmError::InvalidConfig {
+                message: "event_outbox_batch_per_app must be greater than zero".to_string(),
+            });
+        }
+        if self.event_outbox_retry_base_ms == 0 {
+            return Err(WasmError::InvalidConfig {
+                message: "event_outbox_retry_base_ms must be greater than zero".to_string(),
+            });
+        }
+        if self.max_instances_per_app == 0 {
+            return Err(WasmError::InvalidConfig {
+                message: "max_instances_per_app must be greater than zero".to_string(),
+            });
+        }
+        self.validate_instances_per_app(self.instances_per_app)?;
+        Ok(())
+    }
+
+    /// Check one pool size against the operator ceiling.
+    ///
+    /// The store runs this again per app, so a per-app override cannot bypass
+    /// the runtime's own validation.
+    ///
+    /// # Errors
+    ///
+    /// [`WasmError::InvalidConfig`] when `instances` is zero or above
+    /// [`Self::max_instances_per_app`].
+    pub fn validate_instances_per_app(&self, instances: usize) -> FResult<()> {
+        if instances == 0 {
+            return Err(WasmError::InvalidConfig {
+                message: "instances_per_app must be at least 1".to_string(),
+            });
+        }
+        if instances > self.max_instances_per_app {
+            return Err(WasmError::InvalidConfig {
+                message: format!(
+                    "instances_per_app = {instances} exceeds max_instances_per_app = {}",
+                    self.max_instances_per_app
+                ),
+            });
+        }
+        Ok(())
+    }
+
+    /// The configured budget of `kind`, in milliseconds.
+    #[must_use]
+    pub const fn call_budget_ms(&self, kind: crate::budget::CallKind) -> u64 {
+        match kind {
+            crate::budget::CallKind::Http => self.http_call_budget_ms,
+            crate::budget::CallKind::Job => self.job_call_budget_ms,
+            crate::budget::CallKind::Describe => self.describe_budget_ms,
+            crate::budget::CallKind::Lifecycle => self.lifecycle_budget_ms,
+        }
+    }
+
+    /// The operator ceiling of `kind`, in milliseconds.
+    #[must_use]
+    pub const fn call_budget_cap_ms(&self, kind: crate::budget::CallKind) -> u64 {
+        match kind {
+            crate::budget::CallKind::Http => self.max_http_call_budget_ms,
+            crate::budget::CallKind::Job => self.max_job_call_budget_ms,
+            crate::budget::CallKind::Describe => self.max_describe_budget_ms,
+            crate::budget::CallKind::Lifecycle => self.max_lifecycle_budget_ms,
+        }
+    }
+
+    /// This config's budgets resolved to epoch ticks.
+    #[must_use]
+    pub const fn call_budgets(&self) -> crate::budget::CallBudgets {
+        crate::budget::CallBudgets::from_config(self)
+    }
+
     /// Apply the settings both engines share.
     ///
     /// No setting is fatal here: an unusable compile-cache directory downgrades
@@ -282,6 +481,9 @@ impl SharedRuntime {
     /// (for example, a stack cap larger than `async_stack_size`), or when the
     /// framework/WASI host surface cannot be registered on a linker.
     pub fn new(config: RuntimeConfig) -> crate::error::Result<Self> {
+        // Budgets are the operator's contract with every guest: a request for
+        // more than the ceiling stops the boot here, before an engine exists.
+        config.validate()?;
         // One cache instance for both engines: `wasmtime::Cache` is `Clone`, and
         // the cache key hashes the engine's feature set, so the same bytes
         // compiled with and without threads never collide.
@@ -469,6 +671,36 @@ mod tests {
             64 * 1024 * 1024,
             "the default shared-memory cap is 64 MiB"
         );
+        assert_eq!(config.http_call_budget_ms, 10_000);
+        assert_eq!(config.job_call_budget_ms, 60_000);
+        assert_eq!(config.describe_budget_ms, 30_000);
+        assert_eq!(config.lifecycle_budget_ms, 60_000);
+        assert_eq!(
+            config.instances_per_app, 1,
+            "one instance is the historical behaviour"
+        );
+        assert_eq!(config.max_instances_per_app, 32);
+        assert!(
+            config.validate().is_ok(),
+            "the default budgets must fit their own ceilings"
+        );
+    }
+
+    /// A pool larger than the operator ceiling is a boot error, never a silent
+    /// clamp; zero instances is invalid too.
+    #[test]
+    fn the_pool_size_is_validated_against_its_ceiling() {
+        let mut config = RuntimeConfig::default();
+        assert!(config.validate_instances_per_app(1).is_ok());
+        assert!(config.validate_instances_per_app(32).is_ok());
+        assert!(config.validate_instances_per_app(0).is_err());
+        assert!(config.validate_instances_per_app(33).is_err());
+
+        config.instances_per_app = 33;
+        assert!(config.validate().is_err(), "the default is validated too");
+        config.instances_per_app = 2;
+        config.max_instances_per_app = 1;
+        assert!(config.validate().is_err(), "the ceiling bounds the default");
     }
 
     /// Threads are opt-in at the runtime level: with the switch off there is no

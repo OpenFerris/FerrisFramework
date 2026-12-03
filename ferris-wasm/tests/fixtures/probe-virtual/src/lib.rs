@@ -1,12 +1,13 @@
 //! Probe guest for the Virtual DocType and Virtual DocField bridges (audit
 //! A9/A10).
 //!
-//! The app declares one `is_virtual` `DocType` (`ProbeVirtual`) through
-//! `schema::declare-doctype` and answers its operations on the reserved
-//! `virtual-call` route of `handle-request`. The rows live in the instance's own
-//! memory, so a host test can prove the whole path: a request for the virtual
-//! DocType crosses to the guest, the guest answers, and the host never touches a
-//! `tab…` table.
+//! The app's DocTypes (`ProbeVirtual` with `is_virtual: true`, and three stored
+//! ones with a virtual field each) are registered by the host from the app's
+//! `plugins/<app>/doctypes/*.json` bundle; the guest only answers the operations
+//! on the reserved `virtual-call` route of `handle-request`. The rows live in
+//! the instance's own memory, so a host test can prove the whole path: a request
+//! for the virtual DocType crosses to the guest, the guest answers, and the host
+//! never touches a `tab…` table.
 //!
 //! It also declares three stored `DocType`s with one `virtual` field each, and
 //! answers them on the reserved `virtual-field` route:
@@ -35,59 +36,6 @@ generate!({
 });
 
 const DOCTYPE: &str = "ProbeVirtual";
-
-/// The declared metadata: two plain fields and `is_virtual`.
-const DEFINITION: &str = r#"{
-    "name": "ProbeVirtual",
-    "module": "probe",
-    "is_virtual": true,
-    "fields": [
-        {"fieldname": "title", "fieldtype": "Data", "label": "Title"},
-        {"fieldname": "idx", "fieldtype": "Int", "label": "Index"}
-    ]
-}"#;
-
-/// A stored DocType whose `upper` field is computed on read by the guest.
-const FIELD_DEFINITION: &str = r#"{
-    "name": "ProbeField",
-    "module": "probe",
-    "fields": [
-        {"fieldname": "title", "fieldtype": "Data", "label": "Title"},
-        {"fieldname": "upper", "fieldtype": "Data", "label": "Upper", "virtual": true}
-    ]
-}"#;
-
-/// A stored DocType whose virtual field provider answers `500`.
-const FIELD_FAILS_DEFINITION: &str = r#"{
-    "name": "ProbeFieldFails",
-    "module": "probe",
-    "fields": [
-        {"fieldname": "title", "fieldtype": "Data", "label": "Title"},
-        {"fieldname": "explode", "fieldtype": "Data", "label": "Explode", "virtual": true}
-    ]
-}"#;
-
-/// A stored DocType whose virtual field the guest does not serve (`404`).
-const FIELD_MISSING_DEFINITION: &str = r#"{
-    "name": "ProbeFieldMissing",
-    "module": "probe",
-    "fields": [
-        {"fieldname": "title", "fieldtype": "Data", "label": "Title"},
-        {"fieldname": "unhandled", "fieldtype": "Data", "label": "Unhandled", "virtual": true}
-    ]
-}"#;
-
-/// A stored DocType with a `Password` and a virtual field that reports whatever
-/// the provider received: the host test asserts the secret arrives masked.
-const FIELD_REDACTED_DEFINITION: &str = r#"{
-    "name": "ProbeFieldRedacted",
-    "module": "probe",
-    "fields": [
-        {"fieldname": "title", "fieldtype": "Data", "label": "Title"},
-        {"fieldname": "api_secret", "fieldtype": "Password", "label": "API Secret"},
-        {"fieldname": "leak", "fieldtype": "Data", "label": "Leak", "virtual": true}
-    ]
-}"#;
 
 /// Ten seeded documents, `v-0` … `v-9`. The instance is the data source, so the
 /// state survives between calls (a host test mutates it through the engine).
@@ -248,17 +196,11 @@ struct Probe;
 
 impl Guest for Probe {
     async fn describe() -> Result<ferris::framework::descriptor::Descriptor, Error> {
-        // The descriptor subset has no `is-virtual` flag, so the DocType takes
-        // the `declare-doctype` escape hatch. It runs inside `describe()` and the
-        // host registers it (and this app as its provider) before serving.
-        ferris::framework::schema::declare_doctype(DEFINITION.to_string()).await?;
-        ferris::framework::schema::declare_doctype(FIELD_DEFINITION.to_string()).await?;
-        ferris::framework::schema::declare_doctype(FIELD_FAILS_DEFINITION.to_string()).await?;
-        ferris::framework::schema::declare_doctype(FIELD_MISSING_DEFINITION.to_string()).await?;
-        ferris::framework::schema::declare_doctype(FIELD_REDACTED_DEFINITION.to_string()).await?;
+        // The DocTypes (and their `is_virtual`/`virtual` flags) are registered
+        // by the host from `plugins/<app>/doctypes/*.json`; the guest only
+        // serves their operations.
         Ok(ferris::framework::descriptor::Descriptor {
             capabilities: vec![
-                ferris::framework::types::Capability::Schema,
                 // The reserved virtual-call route rides on `handle-request`;
                 // declaring `routes` is what makes that export dispatchable.
                 ferris::framework::types::Capability::Routes,

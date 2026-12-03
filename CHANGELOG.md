@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Añadido
 
+- **Outbox duradero de eventos `after-*` (P0.5)**: los eventos de documento que
+  un plugin observa después del commit (`created`, `after-save`, `on-update`,
+  …) se persisten en `app_event_outbox` antes de intentar entregarlos. Un cupo
+  lleno, un reinicio, una recarga en caliente o un trap ya no pierden el
+  evento: el drenador lo reclama de forma atómica, lo entrega a la app dueña y
+  registra el resultado. Un fallo se reintenta con backoff exponencial y acaba
+  en `dead` (nunca se ignora); `list_dead_events`/`retry_dead_events` permiten
+  listarlos y reprocesarlos, y `event_outbox_snapshot` publica el gauge de
+  pendientes y los contadores por app. El cupo por app es una cuota de entrega
+  (lote y en vuelo), no de admisión: una escritura confirmada nunca se rechaza
+  ni se descarta.
 - **Server Script y Script Report con Rhai**: nuevo crate `ferris-script`
   (sandbox sin imports, `eval`, red, ficheros ni runtime; presupuesto de
   operaciones, pila, tamaños y 2 s). `Server Script` ejecuta sus filas
@@ -27,9 +38,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (autenticado) entrega los `name`/`script` enabled para el DocType. `FormPage`
   los ejecuta una vez por apertura como módulo blob con `import()`, nunca con
   `eval`/`new Function`, y expone la API mínima `ferris`: `doc`, `get_value`,
-  `set_value`, `refresh`, `call`, `notify` y `log`. Cada escritura pasa por los
-  comandos del core del formulario; un script que falla se registra y se salta
-  sin tumbar el documento. El servidor no ejecuta el JavaScript.
+  `set_value`, `refresh`, `refresh_field`, `set_field_property`, `call`,
+  `notify`, `log`, los eventos de ciclo de vida y los de campo/fila
+  (`on_field_change`, `on_row_add`, `on_row_remove`, `on_row_change`). El
+  reducer puro emite `FormEvent` (`FieldChanged`, `RowAdded`, `RowRemoved`,
+  `RowChanged`) sólo ante un cambio real; el envelope wasm los publica y el
+  Desk los entrega tras aplicar la vista, con una guarda de pasada que evita
+  reentradas y ping-pong. `refresh_field` repinta un campo desde el core sin
+  leer el documento y `set_field_property` cambia `label`/`read_only`/`hidden`
+  sólo en la vista (lista blanca), nunca metadata persistida. Cada escritura
+  pasa por los comandos del core del formulario; un script que falla se
+  registra y se salta sin tumbar el documento. El servidor sigue revalidando
+  cada escritura y no ejecuta el JavaScript.
 - **Workspace pages**: `/workspace/:name` abre la página guardada de un
   `Workspace` con shortcuts, tarjetas de links, charts, number cards, quick
   lists y bloques de HTML saneado. Cada bloque lee su propio documento; si falta
@@ -187,6 +207,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Cambiado
 
+- **DocTypes de framework coherentes (P1.15)**: el DocType de release pasa a
+  `App Version`; `tab_version` sigue siendo el historial del documento. Se
+  retiran `Role Profile`, `Module Profile`, `User.role_profile` y
+  `Notification Log` (nadie los leía). `Has Role` queda como child table de
+  `Workspace.roles` y `visible_to` la aplica. `User` declara
+  `first_name`/`last_name`/`phone`/`company`; `Report` declara
+  `module`/`is_standard`/`disabled` y su runner rechaza las deshabilitadas;
+  `Print Format` declara `disabled`. La lista de reservados cubre todos los
+  DocTypes de framework y el builder de DocTypes usa la misma comprobación.
 - **WIT 0.4.0 — exports de app asíncronos (desarrollo)**: el contrato de
   desarrollo permanece en `ferris:framework@0.4.0` y las nueve funciones del
   mundo `ferris-app` (`describe`, `handle-request`, `doctype-event`,

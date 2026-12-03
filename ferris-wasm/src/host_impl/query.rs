@@ -98,6 +98,7 @@ impl ListDocsQuery {
             // typed `doc.data` always carries.
             fields: None,
             only_liked: None,
+            cursor: None,
         })
     }
 
@@ -380,12 +381,22 @@ pub(super) fn cell_value(value: &Value, field: &str) -> String {
         Some(Value::String(text)) => text.clone(),
         Some(Value::Bool(flag)) => flag.to_string(),
         Some(Value::Number(number)) => number.to_string(),
+        Some(Value::Decimal(number)) => ferris_core::canonical_decimal(*number),
         Some(other) => serde_json::to_string(other).unwrap_or_default(),
     }
 }
 
 /// Numeric-aware comparison that falls back to case-insensitive text.
+///
+/// Exact decimals win over `f64`, mirroring the server's in-Rust filter and
+/// sort, so a guest sees the same order the Desk does.
 fn cmp_str(a: &str, b: &str) -> Ordering {
+    if let (Ok(x), Ok(y)) = (
+        a.parse::<rust_decimal::Decimal>(),
+        b.parse::<rust_decimal::Decimal>(),
+    ) {
+        return x.cmp(&y);
+    }
     match (a.parse::<f64>(), b.parse::<f64>()) {
         (Ok(x), Ok(y)) => x.partial_cmp(&y).unwrap_or(Ordering::Equal),
         _ => a.to_lowercase().cmp(&b.to_lowercase()),

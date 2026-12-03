@@ -15,6 +15,7 @@
  */
 
 import type { Effect } from "@bindings/Effect";
+import type { FormEvent } from "@bindings/FormEvent";
 import type { FormView } from "@bindings/FormView";
 import type { ListView } from "@bindings/ListView";
 
@@ -27,6 +28,7 @@ export type { FieldState } from "@bindings/FieldState";
 export type { FieldValue } from "@bindings/FieldValue";
 export type { FormActions } from "@bindings/FormActions";
 export type { FormCommand } from "@bindings/FormCommand";
+export type { FormEvent } from "@bindings/FormEvent";
 export type { FormMode } from "@bindings/FormMode";
 export type { FormSection } from "@bindings/FormSection";
 export type { FormSectionItem } from "@bindings/FormSectionItem";
@@ -60,8 +62,14 @@ export interface DeskEnvelope<TView> {
   effects: Effect[];
 }
 
-/** `form_open` / `form_dispatch` / `form_view` answer. */
-export type FormEnvelope = DeskEnvelope<FormView>;
+/**
+ * `form_open` / `form_dispatch` answer.
+ *
+ * `events` are the facts the reducer observed in that pass (`FormEvent`), which
+ * the adapter delivers to Client Scripts after `onEnvelope` applied the view.
+ * `form_view` answers the bare `FormView`, without an envelope.
+ */
+export type FormEnvelope = DeskEnvelope<FormView> & { events: FormEvent[] };
 
 /** `list_open` / `list_dispatch` / `list_view` answer. */
 export interface ListEnvelope extends DeskEnvelope<ListView> {

@@ -14,6 +14,7 @@ mod project;
 mod redis;
 mod server;
 mod types;
+mod wasm;
 
 pub use auth::AuthConfig;
 pub use cli::CliSettings;
@@ -25,6 +26,7 @@ pub use project::ProjectConfig;
 pub use redis::{RedisConfig, redact_url};
 pub use server::ServerConfig;
 pub use types::{CliConfig, ConfigSource, EnvOverrides};
+pub use wasm::WasmConfig;
 
 pub(crate) use load::merge_toml;
 

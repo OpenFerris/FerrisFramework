@@ -44,7 +44,7 @@ pub fn native_modules(features: &FeatureFlags) -> ModuleRegistry {
 
     #[cfg(feature = "report")]
     if features.report {
-        modules.push(Arc::new(ferris_report::ReportModule));
+        modules.push(Arc::new(ferris_report::ReportModule::new()));
     }
 
     #[cfg(feature = "email")]

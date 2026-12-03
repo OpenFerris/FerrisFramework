@@ -36,7 +36,7 @@ pub fn system_workspace() -> WorkspaceSpec {
         .folder(FERRIS_FOLDER)
         .item(Item::doctype("System Settings"))
         .item(Item::doctype("Path Log"))
-        .item(Item::doctype("Version"))
+        .item(Item::doctype("App Version"))
         .group(
             "Jobs",
             vec![
@@ -106,7 +106,7 @@ mod tests {
             "Scheduled Job Log",
             "Scheduled Job Type",
             "System Settings",
-            "Version",
+            "App Version",
             "View Log",
         ];
         linked.sort_unstable();

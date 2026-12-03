@@ -39,6 +39,11 @@ mod email;
 #[cfg(feature = "email")]
 pub use email::*;
 
+// Bulk export/import runners. Core data, not a vertical: every build with the
+// job queue can execute them.
+mod data;
+pub use data::{DataJob, DataJobKind};
+
 #[cfg(all(test, feature = "jobs", feature = "integrations"))]
 mod tests;
 
@@ -114,6 +119,7 @@ pub async fn build_default_queue(settings: &ServerSettings, pool: &Db) -> Result
 /// back to the database when Redis is absent (R-FW-1a).
 pub async fn start_app_worker(
     settings: &ServerSettings,
+    pool: &Db,
     queue: Arc<JobQueue>,
     #[cfg(feature = "integrations")]
     integrations: ferris_integrations::runtime::IntegrationsContext,
@@ -126,6 +132,16 @@ pub async fn start_app_worker(
     // a `job_name` the scheduler enqueues actually runs instead of failing
     // loudly as "no handler".
     let mut dispatcher = JobDispatcher::new();
+    // Prepared reports are queued by the report module and executed here, as
+    // the account that asked for the run.
+    #[cfg(feature = "report")]
+    dispatcher.register(ferris_report::PreparedReportJob::new(pool.clone()));
+    // Bulk export/import run on the same queue, as the account that asked for
+    // the work. Their checkpoint is what makes a retry resume.
+    dispatcher.register(DataJob::new(pool.clone(), DataJobKind::Export));
+    dispatcher.register(DataJob::new(pool.clone(), DataJobKind::Import));
+    #[cfg(not(feature = "report"))]
+    let _ = pool;
     #[cfg(feature = "integrations")]
     {
         // A scheduler-only or scheduler+worker process enqueues
@@ -246,9 +262,22 @@ impl ferris_jobs::JobHandler for PluginJobHandler {
         // otherwise as the raw string; serializing the `Value` back keeps the
         // guest's `handle-job(job-type, payload)` contract (a JSON body).
         let payload = serde_json::to_string(&payload).unwrap_or_else(|_| payload.to_string());
+        // The principal travels on the job row (`created_by` -> `ctx.user_id`):
+        // the authenticated caller for a request-originated job, `app:<name>`
+        // for a cron/anonymous one. The guest has no parameter to choose it.
+        let user = match ctx.user_id.as_deref() {
+            Some(user_id) => Some(self.plugins.resolve_job_user(user_id).await),
+            None => None,
+        };
         let out = self
             .plugins
-            .handle_job(&ctx.job_name, &payload)
+            .handle_job_bounded(
+                &ctx.job_name,
+                &payload,
+                user,
+                ctx.timeout,
+                Some(ctx.job_id.as_str()),
+            )
             .await
             .map_err(|e| ferris_core::Error::Job(ferris_core::JobError::Failed(e.to_string())))?;
         Ok(ferris_core::Value::String(out))

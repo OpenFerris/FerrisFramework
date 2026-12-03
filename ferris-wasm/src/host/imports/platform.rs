@@ -92,6 +92,7 @@ where
                 locale: context.locale,
                 timezone: context.timezone,
                 request_id: context.request_id,
+                job_id: context.job_id,
             }
         })
     }

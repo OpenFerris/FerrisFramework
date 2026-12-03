@@ -9,16 +9,17 @@
 //! limits (epoch interrupts, memory/stack caps, backtraces off).
 //!
 //! The app contract lives in `wit/ferris.wit` (`ferris:framework@0.4.0`): a
-//! package of **eighteen** interfaces — `types`, `data`, `schema`, `http`,
+//! package of **sixteen** interfaces — `types`, `data`, `http`,
 //! `streams`, `datagrams`, `dns`, `platform`, `config`, `cache`, `jobs`, `pki`,
-//! `process`, `events`, `descriptor-data`, `descriptor-ui`,
-//! `descriptor-network` and `descriptor`. The `ferris-app` world imports fifteen
-//! of them and exports nine (`describe`, `handle-request`, `doctype-event`,
-//! `handle-stream`, `handle-stream-event`, `handle-datagram`, `handle-job`,
+//! `process`, `events`, `descriptor-ui`, `descriptor-network` and
+//! `descriptor`. The `ferris-app` world imports fourteen of them and exports
+//! nine (`describe`, `handle-request`, `doctype-event`, `handle-stream`,
+//! `handle-stream-event`, `handle-datagram`, `handle-job`,
 //! `ui-asset`, `ui-widget`) the host calls. `describe()` returns
 //! `descriptor { capabilities, declarations, version }`, a flat list of
-//! `declaration` variants the host projects by kind. See [`Plugin`] and
-//! [`PluginStore`].
+//! `declaration` variants the host projects by kind. `DocType` metadata and the rest of
+//! the durable metadata are files under the app's world, not declarations.
+//! See [`Plugin`] and [`PluginStore`].
 //!
 //! The sandbox is explicit: every import goes through a [`Capability`] grant
 //! ([`GrantSet`]), and a call outside the effective grant is the typed
@@ -31,15 +32,18 @@
 //! (`platform.features()`), and a call into an absent surface answers the
 //! typed `unsupported` failure.
 
+pub mod budget;
 pub mod component;
 pub mod descriptor;
 pub mod error;
 pub mod host;
 pub mod host_impl;
 pub mod http;
+pub mod metrics;
 pub mod plugin;
 pub mod runtime;
 pub mod sandbox;
+pub mod service_identity;
 pub(crate) mod setup;
 pub mod store;
 pub mod tls;
@@ -47,6 +51,7 @@ pub mod trust;
 
 mod linkers;
 
+pub use budget::{CallBudgets, CallKind, EpochBudget};
 pub use component::{ensure_component, is_component, load_component};
 pub use error::PluginErrorKind;
 pub use error::WasmError;
@@ -68,12 +73,15 @@ pub use host_impl::{
     RealHostApi, RealHostState, SmsWebhookConfig, WebhookSms, install_sms_from_env,
 };
 pub use http::sanitize_response_headers;
+pub use metrics::{AppMetrics, AppMetricsSnapshot, ExportMetrics, MetricsSnapshot, MetricsTotals};
 pub use plugin::{
-    APP_INSTALL_ROUTE_ID, APP_MIGRATE_ROUTE_ID, APP_UNINSTALL_ROUTE_ID, LifecycleHook,
-    PLUGIN_ROUTE_ID, Plugin, VIRTUAL_FIELD_ROUTE_ID, VIRTUAL_ROUTE_ID, lifecycle_request,
+    APP_INSTALL_ROUTE_ID, APP_MIGRATE_ROUTE_ID, APP_UNINSTALL_ROUTE_ID, InstanceLease,
+    LifecycleHook, PLUGIN_ROUTE_ID, Plugin, PluginPool, VIRTUAL_FIELD_ROUTE_ID, VIRTUAL_ROUTE_ID,
+    lifecycle_request,
 };
 pub use runtime::{CACHE_DIR_ENV, RuntimeConfig, SharedRuntime};
-pub use store::PluginStore;
+pub use service_identity::{ServiceIdentity, service_user, service_user_id};
+pub use store::{AppEventOutboxStats, EventOutboxRow, EventOutboxSnapshot, PluginStore};
 // Publisher trust: the signed manifest and the operator's key/grant sets. The
 // public `GrantSet` above is the runtime capability set; the operator approval
 // is exported as `OperatorGrantSet` to keep the two meanings apart.
@@ -128,6 +136,10 @@ pub use crate::ferris::framework::types::{
     StreamTransport, TlsClient, TlsMaterial, TlsServer, TlsVersion,
 };
 // The outbound HTTP request record lives in `ferris::framework::http::Request`.
+
+/// Resolve the built WASM probes for the unit tests (see `tests/support`).
+#[cfg(test)]
+pub(crate) mod test_support;
 
 /// One process-wide lock for the tests that mutate process-wide state.
 ///

@@ -25,7 +25,7 @@
 //! `PluginStore`/`Plugin` path (`LinkerBank` → `prepare_store` → instantiate →
 //! describe/handle-request) and prove a p2 and a p3 guest share one bank.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use ferris_wasm::plugin::{add_selective_wasi_p3, drain_response, lower_request};
@@ -35,12 +35,14 @@ use ferris_wasm::{
 };
 use wasmtime::component::{Component, HasSelf, Linker};
 
+mod support;
+
 /// The built fixtures, relative to `ferris-wasm/`.
 const PROBE: &str = "tests/fixtures/probe-p3/target/wasm32-wasip3/debug/probe_p3.wasm";
 const PROBE_P2: &str = "tests/fixtures/probe-ok/target/wasm32-wasip2/debug/probe_ok.wasm";
 
 fn fixture(rel: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join(rel)
+    support::resolve(rel)
 }
 
 /// One engine, epoch interrupts off: nothing ticks the epoch in a test, so the
@@ -256,6 +258,7 @@ async fn memory_pool() -> ferris_db::Db {
         idle_timeout_secs: 300,
         max_lifetime_secs: 3600,
         ssl_mode: ferris_core::SslMode::Disable,
+        slow_query_ms: 500,
         schema: None,
     })
     .await

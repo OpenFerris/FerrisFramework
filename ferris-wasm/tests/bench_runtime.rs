@@ -27,11 +27,13 @@
 //! debug artifact exists the run fails instead of measuring it. No new
 //! dependency is added; nothing here touches `src/`.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
 use ferris_wasm::{PluginStore, Request, RuntimeConfig, SharedRuntime};
+
+mod support;
 
 /// Selects the case group (`all` when unset).
 const MODE_ENV: &str = "FERRIS_BENCH_MODE";
@@ -77,50 +79,34 @@ fn fixtures_dir() -> Option<PathBuf> {
 /// future case can point at a `wasm32-wasip3` release guest.
 const FIXTURE_TARGETS: [&str; 2] = ["wasm32-wasip2", "wasm32-wasip3"];
 
-/// The fixture crate's `target/` directory.
-fn fixture_target(stem: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(stem.replace('_', "-"))
-        .join("target")
-}
-
 /// Path of one built **release** component. `FERRIS_BENCH_FIXTURES` still wins
 /// and names a flat directory of `probe_*.wasm` files.
 fn artifact(stem: &str) -> PathBuf {
     if let Some(dir) = fixtures_dir() {
         return dir.join(format!("{stem}.wasm"));
     }
-    let target = fixture_target(stem);
-    FIXTURE_TARGETS
+    let candidates: Vec<PathBuf> = FIXTURE_TARGETS
         .iter()
-        .map(|triple| {
-            target
-                .join(triple)
-                .join("release")
-                .join(format!("{stem}.wasm"))
-        })
+        .flat_map(|triple| support::fixture_candidates(stem, triple, "release"))
+        .collect();
+    candidates
+        .iter()
         .find(|path| path.exists())
+        .cloned()
         .unwrap_or_else(|| {
-            target
-                .join(FIXTURE_TARGETS[0])
-                .join("release")
-                .join(format!("{stem}.wasm"))
+            candidates
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| PathBuf::from(format!("{stem}.wasm")))
         })
 }
 
 /// The debug artifact for `stem`, when one exists. It is only used to explain
 /// the failure: the harness never measures it.
 fn debug_artifact(stem: &str) -> Option<PathBuf> {
-    let target = fixture_target(stem);
     FIXTURE_TARGETS
         .iter()
-        .map(|triple| {
-            target
-                .join(triple)
-                .join("debug")
-                .join(format!("{stem}.wasm"))
-        })
+        .flat_map(|triple| support::fixture_candidates(stem, triple, "debug"))
         .find(|path| path.exists())
 }
 
@@ -288,6 +274,7 @@ async fn store(runtime: Arc<SharedRuntime>, worlds: Option<PathBuf>) -> PluginSt
         idle_timeout_secs: 300,
         max_lifetime_secs: 3600,
         ssl_mode: ferris_core::SslMode::Disable,
+        slow_query_ms: 500,
         schema: None,
     })
     .await
@@ -585,14 +572,20 @@ async fn case_trap(bytes: &[u8]) {
 
     let mut samples = Vec::new();
     for _ in 0..5 {
-        let before = store.loaded().expect("a plugin is loaded");
+        let before = store
+            .loaded()
+            .expect("a plugin is loaded")
+            .instance_serials();
         let started = Instant::now();
         let trapped = store.handle_request("probe", &trap).await;
         samples.push(started.elapsed().as_nanos() as u64);
         assert!(trapped.is_err(), "GET /trap must trap");
-        let after = store.loaded().expect("recovery publishes a fresh instance");
-        assert!(
-            !Arc::ptr_eq(&before, &after),
+        let after = store
+            .loaded()
+            .expect("recovery publishes a fresh instance")
+            .instance_serials();
+        assert_ne!(
+            before, after,
             "trap recovery must replace the poisoned instance"
         );
         pong(&store).await;

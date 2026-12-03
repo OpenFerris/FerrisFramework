@@ -273,6 +273,7 @@ fn truthy(value: Option<&Value>) -> bool {
     match value {
         Some(Value::Bool(value)) => *value,
         Some(Value::Number(number)) => number.as_i64().unwrap_or(0) != 0,
+        Some(Value::Decimal(number)) => !number.is_zero(),
         Some(Value::String(text)) => matches!(
             text.trim().to_ascii_lowercase().as_str(),
             "1" | "true" | "yes" | "on"

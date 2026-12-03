@@ -7,52 +7,52 @@ import type { JsonValue } from "./serde_json/JsonValue";
 /**
  * The projection the UI renders: data, never a second source of truth.
  */
-export type ListView = {
+export type ListView = { 
 /**
  * The doctype the rows belong to.
  */
-doctype: string,
+doctype: string, 
 /**
  * The columns to draw, in metadata order.
  */
-columns: Array<ListColumn>, rows: Array<JsonValue>, total: number, loading: boolean, loading_more: boolean, error: string | null, selection_count: number,
+columns: Array<ListColumn>, rows: Array<JsonValue>, total: number, loading: boolean, loading_more: boolean, error: string | null, selection_count: number, 
 /**
  * The selected document names, sorted.
  */
-selected: Array<string>,
+selected: Array<string>, 
 /**
  * Every loaded row is selected.
  */
-all_page_checked: boolean, has_more: boolean,
+all_page_checked: boolean, has_more: boolean, 
 /**
  * Rows per request, as [`ListState::page_size`] holds it.
  */
-page_size: number,
+page_size: number, 
 /**
  * The visible page, zero-based. The pager paints `page + 1`.
  */
-page: number,
+page: number, 
 /**
  * Pages covered by [`Self::total`]; an empty list is one page.
  */
-page_count: number,
+page_count: number, 
 /**
  * Only the documents the user liked are shown.
  */
-only_liked: boolean,
+only_liked: boolean, 
 /**
  * `"<field> <asc|desc>"`.
  */
-order: string,
+order: string, 
 /**
  * The same order split into `(field, is_desc)`.
  */
-sort: [string, boolean], bulk_confirm: boolean, bulk_running: boolean,
+sort: [string, boolean], bulk_confirm: boolean, bulk_running: boolean, 
 /**
  * The bulk delete report, ready to paint, or `None` when there is nothing
  * to say (still running, all succeeded, never started).
  */
-bulk_failure: MessageKey | null,
+bulk_failure: MessageKey | null, 
 /**
  * The whole bulk progress of the last batch: `done`/`total` for the
  * "Deleting {done} of {total}…" banner, the failures with their reasons,

@@ -7,13 +7,18 @@
  * the global `/api/search`: a picker offers the target DocType's documents,
  * including the ones `in_global_search` deliberately leaves out.
  *
+ * A `Link` may also declare `link_filters`; those rows travel as the
+ * `link_filters` query parameter and the server applies them together with the
+ * search. The picker never evaluates a filter itself, so the same rules and the
+ * same permissions decide on both sides.
+ *
  * The response decoding is pure so the label rule is testable without a
  * browser: a document is shown by its human name (`full_name` for a user, the
  * usual `subject`/`title`/… heuristic for the rest) while the wire value stays
  * the document name.
  */
 
-import { apiGet, type FetchOutcome } from "./effects";
+import { apiGet, errorText, type FetchOutcome } from "./effects";
 import { loadMeta } from "./meta-cache";
 import { readListMeta } from "./list-meta";
 import { record } from "./form-doctype";
@@ -25,6 +30,13 @@ export interface PickerHit {
   label: string;
   /** Whether the raw name is worth showing next to the label. */
   suffix: boolean;
+}
+
+/** One search: the rows, or the server's message when it refused. */
+export interface PickerSearch {
+  hits: PickerHit[];
+  /** The server's own message for a failed search; `null` on success. */
+  error: string | null;
 }
 
 /** The `link_display` heuristic the Desk uses, in its preference order. */
@@ -99,11 +111,23 @@ export function readPickerHits(body: unknown, displayField?: string | null): Pic
   return out;
 }
 
-function path(target: string, query: string, limit: number): string {
+function path(
+  target: string,
+  query: string,
+  limit: number,
+  linkFilters?: string | null,
+): string {
   const params = new URLSearchParams();
   const trimmed = query.trim();
   if (trimmed !== "") {
     params.set("search", trimmed);
+  }
+  // The field's own narrowing travels as the list-filter JSON. The server
+  // validates it against the DocType being searched and applies it together
+  // with `search`; the picker never evaluates it itself.
+  const filters = typeof linkFilters === "string" ? linkFilters.trim() : "";
+  if (filters !== "") {
+    params.set("link_filters", filters);
   }
   params.set("limit", String(Math.max(1, limit)));
   return `/api/resource/${encodeURIComponent(target)}?${params.toString()}`;
@@ -139,17 +163,22 @@ export async function searchDocuments(
   query: string,
   limit = 5,
   displayField?: string | null,
-): Promise<PickerHit[]> {
+  linkFilters?: string | null,
+): Promise<PickerSearch> {
   const doctype = target.trim();
   if (doctype === "") {
-    return [];
+    return { hits: [], error: null };
   }
   const field = await displayFieldFor(doctype, displayField);
-  const outcome: FetchOutcome = await apiGet(path(doctype, query, limit));
+  const outcome: FetchOutcome = await apiGet(path(doctype, query, limit, linkFilters));
   if (!outcome.ok || outcome.status < 200 || outcome.status >= 300) {
-    return [];
+    // A filter the server refuses (an unknown operator, a field the target does
+    // not store) is a search error, not an empty DocType: surfacing the
+    // message is what distinguishes "nothing matches" from "this field is
+    // misconfigured".
+    return { hits: [], error: errorText(outcome, "Search failed") };
   }
-  return readPickerHits(outcome.body, field);
+  return { hits: readPickerHits(outcome.body, field), error: null };
 }
 
 /** Resolve one selected name's label, for a chip no search has seen yet. */

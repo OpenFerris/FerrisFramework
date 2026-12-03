@@ -43,15 +43,25 @@ fn requested() -> GrantSet {
         vec!["process".to_string(), "http-unrestricted".to_string()],
         vec!["api.example.com".to_string()],
         vec!["bin/convert".to_string()],
+        vec!["Sales User".to_string()],
     )
 }
 
-fn options<'a>(yes: bool, grant: &'a [String]) -> InstallOptions<'a> {
+fn options(yes: bool, grant: &[String]) -> InstallOptions<'_> {
+    options_with_roles(yes, grant, &[])
+}
+
+fn options_with_roles<'a>(
+    yes: bool,
+    grant: &'a [String],
+    grant_role: &'a [String],
+) -> InstallOptions<'a> {
     InstallOptions {
         trust: None,
         allow_unsigned: false,
         yes,
         grant,
+        grant_role,
     }
 }
 
@@ -97,8 +107,13 @@ fn grant_selects_individual_items() {
         "http:api.example.com".to_string(),
         "process:bin/convert".to_string(),
     ];
-    let approved =
-        approve_grants("facturacion", &requested(), &options(false, &wanted)).expect("approved");
+    let roles = vec!["Sales User".to_string()];
+    let approved = approve_grants(
+        "facturacion",
+        &requested(),
+        &options_with_roles(false, &wanted, &roles),
+    )
+    .expect("approved");
     assert_eq!(approved, requested());
 }
 
@@ -113,11 +128,50 @@ fn an_unknown_grant_is_refused() {
 #[test]
 fn approving_only_some_withholds_the_rest() {
     let wanted = vec!["process".to_string()];
-    let approved =
-        approve_grants("facturacion", &requested(), &options(false, &wanted)).expect("approved");
+    let roles = vec!["Sales User".to_string()];
+    let approved = approve_grants(
+        "facturacion",
+        &requested(),
+        &options_with_roles(false, &wanted, &roles),
+    )
+    .expect("approved");
     assert!(approved.allows_capability("process"));
     assert!(!approved.allows_http_host("api.example.com"));
     assert!(!approved.allows_process_bin("bin/convert"));
+}
+
+/// A service role is all-or-nothing: requesting one the operator did not
+/// approve fails the install and names the role, instead of running the app
+/// with a narrower identity than its code expects.
+#[test]
+fn a_requested_service_role_must_be_approved() {
+    let wanted = vec![
+        "process".to_string(),
+        "http-unrestricted".to_string(),
+        "http:api.example.com".to_string(),
+        "process:bin/convert".to_string(),
+    ];
+    let error = approve_grants("facturacion", &requested(), &options(false, &wanted))
+        .expect_err("the role is not approved");
+    assert!(error.to_string().contains("Sales User"), "{error}");
+
+    let role = vec!["Sales User".to_string()];
+    let approved = approve_grants(
+        "facturacion",
+        &requested(),
+        &options_with_roles(false, &wanted, &role),
+    )
+    .expect("role approved");
+    assert!(approved.allows_role("Sales User"));
+
+    let unknown = vec!["System Manager".to_string()];
+    let error = approve_grants(
+        "facturacion",
+        &requested(),
+        &options_with_roles(false, &wanted, &unknown),
+    )
+    .expect_err("not requested");
+    assert!(error.to_string().contains("System Manager"), "{error}");
 }
 
 #[test]
@@ -206,6 +260,49 @@ fn a_bare_component_is_wrapped_installed_and_the_package_removed() {
     assert_eq!(catalogue.global_apps().unwrap(), vec!["demo"]);
     fs::remove_dir_all(&package).expect("cleanup");
     assert!(!package.exists());
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// The metadata tree travels with the package: the catalogue keeps a template
+/// copy and `site install-app` copies it into the instance world the host
+/// reads.
+#[test]
+fn the_metadata_tree_travels_with_the_package_into_the_site() {
+    let (root, catalogue) = scratch("metadata-copy");
+    let source = package(&root, "facturacion");
+    fs::create_dir_all(source.join("world/doctypes")).expect("doctypes template");
+    fs::write(
+        source.join("world/doctypes/task.json"),
+        r#"{"name": "Task", "fields": [{"fieldname": "subject", "fieldtype": "Data"}]}"#,
+    )
+    .expect("declaration");
+    fs::write(
+        source.join("world/hooks.json"),
+        r#"{"doc_events": {}, "scheduler": {}}"#,
+    )
+    .expect("hooks");
+
+    catalogue.install_global_app(&source).expect("install");
+    let installed = catalogue.global_app_dir("facturacion").unwrap();
+    assert!(
+        installed.join("world/doctypes/task.json").is_file(),
+        "the catalogue keeps the template the site copies"
+    );
+
+    let mut site = SiteConfig::new("erp");
+    site.host_name = "erp.example.com".to_string();
+    catalogue.create(site).expect("site");
+    catalogue
+        .install_app("erp", "facturacion", false)
+        .expect("install into the site");
+
+    let instance = catalogue.instance_world("erp", "facturacion").unwrap();
+    assert!(
+        instance.join("doctypes/task.json").is_file(),
+        "the site's world is what the host reads"
+    );
+    assert!(instance.join("hooks.json").is_file());
 
     let _ = fs::remove_dir_all(&root);
 }

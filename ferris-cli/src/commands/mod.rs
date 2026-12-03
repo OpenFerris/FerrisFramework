@@ -25,6 +25,7 @@ pub mod doctor;
 pub mod generate;
 pub mod info;
 pub mod init;
+pub mod lifecycle;
 pub mod migrate;
 pub mod multi_site;
 pub mod new;
@@ -479,6 +480,10 @@ pub enum AppCommand {
         /// HTTP host, or a process bin (`process:bin/tool`, `http:api.example.com`)
         #[arg(long = "grant", value_name = "GRANT")]
         grant: Vec<String>,
+        /// Approve one requested service role (repeatable). Every role the
+        /// manifest requests must be approved before the app can boot
+        #[arg(long = "grant-role", value_name = "ROLE")]
+        grant_role: Vec<String>,
     },
     /// Sign a package: write the key id into `plugin.toml`, hash `<app>.wasm`
     /// and write `app.sig` next to the manifest
@@ -570,6 +575,9 @@ pub enum RolePermissionsCommand {
         import: bool,
         #[arg(long)]
         export: bool,
+        /// May see this DocType in a list or picker (`select`)
+        #[arg(long)]
+        select: bool,
         /// May manage `User Permission` rows (delegate value narrowing)
         #[arg(long)]
         set_user_permissions: bool,

@@ -90,6 +90,7 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
         pool.clone(),
         Some(&plugin_boot::plugins_dir(&project_dir, &config.apps)),
         Some(&project_dir),
+        &config.wasm,
     )?;
 
     // 6. Load the initial component, registering its DocTypes + lifecycle

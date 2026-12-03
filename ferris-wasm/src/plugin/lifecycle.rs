@@ -2,8 +2,8 @@
 //! `app-uninstall` ids of `handle-request`.
 //!
 //! Installing an app is more than copying its component: it may need to seed
-//! rows, declare schema or run a migration that only makes sense at that
-//! moment. A new required world export would make every existing component
+//! rows or run a migration that only makes sense at that moment. A new
+//! required world export would make every existing component
 //! fail to instantiate (as the Virtual `DocType` bridge documents), so the hooks
 //! ride on the export every app already provides. The host sends a synthetic
 //! `POST /<id>` with the app name and the versions around the transition; an
@@ -15,6 +15,8 @@
 //! best effort.
 
 use serde_json::json;
+
+use ferris_auth::User;
 
 use super::instance::Plugin;
 use crate::error::{PluginErrorKind, Result as FResult, WasmError};
@@ -106,18 +108,26 @@ impl Plugin {
     ///
     /// # Errors
     ///
-    /// Returns the guest's typed error or [`WasmError::Trap`] when the hook
-    /// failed for a reason other than "not implemented".
+    /// Returns the guest's typed error, [`WasmError::Timeout`] when the
+    /// lifecycle budget expired, or [`WasmError::Trap`] when the hook failed
+    /// for a reason other than "not implemented".
     pub async fn lifecycle_hook(
         &self,
         hook: LifecycleHook,
         app: &str,
         from_version: Option<&str>,
         to_version: Option<&str>,
+        user: Option<User>,
     ) -> FResult<Option<Response>> {
         let request = lifecycle_request(hook, app, from_version, to_version);
         match self
-            .handle_request_for_route(hook.route_id(), &request, None)
+            .handle_request_with_wait_owned(
+                hook.route_id(),
+                request,
+                user,
+                None,
+                crate::budget::CallKind::Lifecycle,
+            )
             .await
         {
             Ok(response) if response.status == 404 => Ok(None),

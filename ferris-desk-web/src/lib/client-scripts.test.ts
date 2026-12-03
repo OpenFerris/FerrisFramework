@@ -22,6 +22,7 @@ import {
   fetchClientScripts,
   guardedSave,
   parseClientScripts,
+  parseFieldProperties,
   runClientScripts,
   type ClientScriptApi,
 } from "./client-scripts";
@@ -238,6 +239,153 @@ describe("createClientScriptEventRegistry", () => {
   });
 });
 
+describe("field and row events", () => {
+  it("routes each core event to its own subscription, in order", async () => {
+    const events = createClientScriptEventRegistry();
+    const seen: string[] = [];
+    events.onFieldChange("amount", (change) => {
+      seen.push(`field ${change.field}=${String(change.value)}`);
+    });
+    events.onRowAdd("lines", (row) => {
+      seen.push(`add ${row.table}:${row.index}`);
+    });
+    events.onRowRemove("lines", (row) => {
+      seen.push(`remove ${row.table}:${row.index}`);
+    });
+    events.onRowChange("lines", (row) => {
+      seen.push(`change ${row.table}:${row.index}.${row.field ?? ""}`);
+    });
+    expect(events.size()).toBe(4);
+
+    const value = (field: string): string | boolean => (field === "amount" ? "42" : "");
+    await events.dispatchFormEvent(
+      { kind: "field_changed", field: "amount" },
+      value,
+    );
+    await events.dispatchFormEvent(
+      { kind: "row_added", table: "lines", index: 0 },
+      value,
+    );
+    await events.dispatchFormEvent(
+      { kind: "row_changed", table: "lines", index: 0, field: "label" },
+      value,
+    );
+    await events.dispatchFormEvent(
+      { kind: "row_removed", table: "lines", index: 0 },
+      value,
+    );
+
+    expect(seen).toEqual([
+      "field amount=42",
+      "add lines:0",
+      "change lines:0.label",
+      "remove lines:0",
+    ]);
+  });
+
+  it("skips a handler that is already running, so a write cannot loop", async () => {
+    const events = createClientScriptEventRegistry();
+    let calls = 0;
+    events.onFieldChange("total", () => {
+      calls += 1;
+      // The script writes its own field, exactly like `ferris.set_value`.
+      void events.dispatchFormEvent(
+        { kind: "field_changed", field: "total" },
+        () => String(calls),
+      );
+    });
+
+    await events.dispatchFormEvent(
+      { kind: "field_changed", field: "total" },
+      () => "0",
+    );
+    await Promise.resolve();
+    expect(calls).toBe(1);
+  });
+
+  it("stops an A→B→A ping-pong even when the write is deferred", async () => {
+    const events = createClientScriptEventRegistry();
+    const calls: string[] = [];
+    events.onFieldChange("a", () => {
+      calls.push("a");
+      // The write lands after this handler returned (a second command), so
+      // `running` alone would not stop the round trip; the pass does.
+      void Promise.resolve().then(() =>
+        events.dispatchFormEvent(
+          { kind: "field_changed", field: "b" },
+          () => "1",
+        ),
+      );
+    });
+    events.onFieldChange("b", () => {
+      calls.push("b");
+      void events.dispatchFormEvent(
+        { kind: "field_changed", field: "a" },
+        () => "2",
+      );
+    });
+
+    await events.dispatchFormEvent(
+      { kind: "field_changed", field: "a" },
+      () => "0",
+    );
+    // Let the microtasks and the pass-drain timer run.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(calls).toEqual(["a", "b"]);
+  });
+
+  it("still runs a second field's handler and logs a throw without stopping", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const events = createClientScriptEventRegistry();
+    const writes: string[] = [];
+    events.onFieldChange("amount", () => {
+      throw new Error("boom");
+    });
+    events.onFieldChange("amount", () => {
+      // A different field's handler still runs (the outer one threw).
+      writes.push("amount");
+    });
+    events.onFieldChange("total", (change) => {
+      writes.push(`total=${String(change.value)}`);
+    });
+
+    await events.dispatchFormEvent(
+      { kind: "field_changed", field: "amount" },
+      () => "1",
+    );
+    await events.dispatchFormEvent(
+      { kind: "field_changed", field: "total" },
+      () => "2",
+    );
+    expect(writes).toEqual(["amount", "total=2"]);
+    expect(logged).toHaveBeenCalledOnce();
+    logged.mockRestore();
+  });
+});
+
+describe("parseFieldProperties", () => {
+  it("keeps the three whitelisted properties with their types", () => {
+    expect(
+      parseFieldProperties({ label: "Total", read_only: true, hidden: false }),
+    ).toEqual({ label: "Total", read_only: true, hidden: false });
+  });
+
+  it("drops unknown keys, blank labels and wrong types", () => {
+    expect(
+      parseFieldProperties({
+        label: "  ",
+        read_only: "yes",
+        hidden: 1,
+        options: "Other",
+        reqd: true,
+      }),
+    ).toEqual({});
+    expect(parseFieldProperties(null)).toEqual({});
+    expect(parseFieldProperties([])).toEqual({});
+    expect(parseFieldProperties("label")).toEqual({});
+  });
+});
+
 describe("runClientScripts", () => {
   it("is a no-op for an empty catalogue", async () => {
     const api: ClientScriptApi = {
@@ -245,9 +393,15 @@ describe("runClientScripts", () => {
       get_value: () => "",
       set_value: () => {},
       refresh: () => {},
+      refresh_field: () => {},
+      set_field_property: () => {},
       call: async () => null,
       on: () => () => {},
       off: () => {},
+      on_field_change: () => () => {},
+      on_row_add: () => () => {},
+      on_row_remove: () => () => {},
+      on_row_change: () => () => {},
       abort: () => {
         throw new ClientScriptAbort("unused");
       },

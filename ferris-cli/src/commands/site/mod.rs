@@ -17,9 +17,10 @@
 //! (`serve`, `run`, `dev`), and the `421` Host allow-list belongs to the same
 //! decision: a process is authoritative for its site's `host_name`.
 
+use std::fs;
 use std::path::{Path, PathBuf};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use ferris_core::site::{SiteConfig, SiteManager, is_valid_site_name};
 use ferris_core::{DatabaseConfig as CoreDatabaseConfig, tenant};
 use tracing::{info, warn};
@@ -587,12 +588,24 @@ fn migrate_site(manager: &SiteManager, name: &str, target: Option<u32>) -> Resul
             ));
         }
 
-        let applied = super::plugin_world::apply_all(&pool, &plugins, &site.apps).await?;
-        if applied > 0 {
+        // The site's app worlds are the source of truth at deploy time: the
+        // bundle, its exported customizations and its fixture/metadata rows are
+        // applied in the contract's order, one report per app.
+        let applied = super::plugin_world::apply_all_metadata(
+            &pool,
+            &plugins,
+            &site.apps,
+            super::plugin_world::Customizations::Apply,
+        )
+        .await?;
+        for world in &applied {
             info!(
-                "Site '{}': applied {applied} plugin customization(s) from {}.",
+                "Site '{}': applied app `{}` metadata from {}: {}; {} customization(s).",
                 site.name,
-                plugins.display()
+                world.bundle.app,
+                plugins.display(),
+                super::plugin_world::counters_line(&world.report),
+                world.customizations
             );
         }
         Ok(())
@@ -617,10 +630,14 @@ fn migrate_site(manager: &SiteManager, name: &str, target: Option<u32>) -> Resul
                 (version.clone(), version)
             },
         )?;
+        for app in &config.apps {
+            super::lifecycle::record(Some(&pool), app, "migrate");
+        }
     }
     Ok(())
 }
 
+#[cfg_attr(not(feature = "wasm"), allow(unreachable_code, unused_variables))]
 fn install_app(manager: &SiteManager, site: &str, app: &str, force: bool) -> Result<()> {
     #[cfg(feature = "wasm")]
     let catalogue = manager.app_manifest(app)?;
@@ -633,9 +650,66 @@ fn install_app(manager: &SiteManager, site: &str, app: &str, force: bool) -> Res
     if !tags.is_empty() {
         info!("App '{app}' translates itself into: {}", tags.join(", "));
     }
+    // The files are the source of truth: validate the package's metadata before
+    // the instance is written, so a bad file aborts the install instead of
+    // leaving a site that cannot boot. The template world is what a site
+    // copies; `ferris build`/`ferris app install` ship the tree there.
+    let template = package.join(ferris_core::site::TEMPLATE_WORLD);
+    if template.is_dir() {
+        super::plugin_world::read_world_metadata(&template).with_context(|| {
+            format!("app `{app}` has invalid metadata in {}", template.display())
+        })?;
+    }
     #[cfg(feature = "wasm")]
     let previous_version = manager.installed_app_version(site, app)?;
     let manifest = manager.install_app(site, app, force)?;
+    let site_config = manager.get(site)?;
+    let database = site_database(manager, &site_config);
+    let instance = manager.instance_world(site, app)?;
+    // The world template normally ships `plugin.toml`; an app installed before
+    // service identities existed may not. Copy the catalogue manifest into the
+    // instance so the service-role request is available at boot, then validate
+    // it against the `grants.toml` the template carried.
+    let catalogue_manifest = package.join(ferris_core::site::PLUGIN_MANIFEST);
+    if catalogue_manifest.is_file() {
+        fs::copy(
+            &catalogue_manifest,
+            instance.join(ferris_core::site::PLUGIN_MANIFEST),
+        )
+        .with_context(|| {
+            format!(
+                "cannot copy the manifest of `{app}` into {}",
+                instance.display()
+            )
+        })?;
+    }
+    #[cfg(feature = "wasm")]
+    ferris_wasm::service_identity::ServiceIdentity::from_world(app, &instance)
+        .with_context(|| format!("app `{app}` has an invalid service identity"))?;
+    #[cfg(not(feature = "wasm"))]
+    anyhow::bail!(
+        "this `ferris` build has no wasm support; rebuild with `--features wasm` to install apps"
+    );
+    let rt = crate::runtime::block_on_runtime(Some(2))?;
+    let pool = rt.block_on(ferris_db::create_pool(&database))?;
+    // The instance world is now in the site: apply the app's file metadata to
+    // that site's database before anything else reads it (the `docperm.toml`
+    // rows below grant access to these DocTypes and the `app-install` hook may
+    // write rows). Install is deploy time, so the exported customizations are
+    // part of the pass.
+    let metadata = rt
+        .block_on(super::plugin_world::apply_world_metadata(
+            &pool,
+            &instance,
+            super::plugin_world::Customizations::Apply,
+        ))
+        .with_context(|| format!("app `{app}` has invalid metadata in {}", instance.display()))?;
+    info!(
+        "App '{app}' metadata applied from {}: {}; {} customization(s).",
+        instance.display(),
+        super::plugin_world::counters_line(&metadata.report),
+        metadata.customizations
+    );
     let applied = docperm::apply(manager, site, app)?;
     if applied > 0 {
         info!("Applied {applied} permission row(s) from the app package");
@@ -648,31 +722,27 @@ fn install_app(manager: &SiteManager, site: &str, app: &str, force: bool) -> Res
         let site_config = manager.get(site)?;
         let plugins = manager.plugins_root(site)?;
         let components = super::plugin_boot::discover(&plugins, &site_config.apps)?;
-        let rt = crate::runtime::block_on_runtime(Some(2))?;
-        let pool = rt.block_on(ferris_db::memory_db())?;
+        // A throwaway pool: this pass only compiles and describes the
+        // components to order them; nothing is written.
+        let probe = rt.block_on(ferris_db::memory_db())?;
         rt.block_on(super::plugin_boot::validate_dependencies(
-            pool,
+            probe,
             &plugins,
             &components,
         ))?;
     }
-    // The world and the component are now in the site and the permissions are
-    // applied: let the app prepare its own data/schema before the command
-    // reports success. An app with no `app-install` hook answers 404 and is
-    // skipped; any other failure fails the install instead of being swallowed.
+    // The world and the component are now in the site and the metadata and
+    // permissions are applied: let the app prepare its own data/schema before
+    // the command reports success. An app with no `app-install` hook answers
+    // 404 and is skipped; any other failure fails the install instead of being
+    // swallowed.
     #[cfg(feature = "wasm")]
     {
-        let site_config = manager.get(site)?;
-        let database = site_database(manager, &site_config);
         let plugins = manager.plugins_root(site)?;
-        let component = manager
-            .instance_world(site, app)?
-            .join(format!("{app}.wasm"));
-        let rt = crate::runtime::block_on_runtime(Some(2))?;
-        let pool = rt.block_on(ferris_db::create_pool(&database))?;
+        let component = instance.join(format!("{app}.wasm"));
         super::app_hooks::run_component(
             &rt,
-            pool,
+            pool.clone(),
             &plugins,
             app,
             &component,
@@ -681,7 +751,7 @@ fn install_app(manager: &SiteManager, site: &str, app: &str, force: bool) -> Res
             Some(&manifest.version),
         )?;
     }
-    let instance = manager.instance_world(site, app)?;
+    super::lifecycle::record(Some(&pool), app, "install");
     info!(
         "Installed {} {} in site '{}' at {}",
         manifest.name,
@@ -711,6 +781,13 @@ fn uninstall_app(manager: &SiteManager, site: &str, app: &str, purge: bool) -> R
         );
     }
     manager.uninstall_app(site, app, purge)?;
+    let site_config = manager.get(site)?;
+    let rt = crate::runtime::block_on_runtime(Some(1))?;
+    let pool = rt.block_on(ferris_db::create_pool(&site_database(
+        manager,
+        &site_config,
+    )))?;
+    super::lifecycle::record(Some(&pool), app, "uninstall");
     if purge {
         warn!(
             "Site '{site}': purged the instance of `{app}` (its data, files and secrets). \
@@ -843,6 +920,19 @@ pub(in crate::commands) fn apply_site(
     // bench default exactly like its database and files root.
     config.i18n.default_locale.clone_from(&site.default_locale);
     config.i18n.supported.clone_from(&site.supported_locales);
+    // Per-app pool sizes: `site_config.json` already carries a per-app table
+    // (`plugins.<app>`), so the site sizes one hot app without touching the
+    // deployment default. A value that is not a positive integer becomes `0`,
+    // which the runtime's validation rejects at boot with the app's name.
+    for (app, overrides) in &site.plugins {
+        if let Some(value) = overrides.get("instances") {
+            let instances = value
+                .as_u64()
+                .and_then(|n| usize::try_from(n).ok())
+                .unwrap_or(0);
+            config.wasm.app_instances.insert(app.clone(), instances);
+        }
+    }
 }
 
 /// Map the core database config back onto the CLI's string-typed one.

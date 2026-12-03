@@ -15,7 +15,7 @@ import { buildCsv, csvFilename, downloadText } from "@/lib/list-export";
 import type { ListMetaField } from "@/lib/list-meta";
 import {
   exportQueryReport,
-  missingQueryFilters,
+  missingDeclaredFilters,
   queryReportFields,
   queryReportPayload,
   type QueryReportDefinition,
@@ -77,7 +77,7 @@ async function downloadServerExport(
   notifyDownload(!downloadText(filename(report.reportName, format), mime, result.value));
 }
 
-async function exportQuery(
+async function exportDeclared(
   input: SavedReportExportInput,
 ): Promise<void> {
   const definition = input.queryDefinition;
@@ -85,7 +85,11 @@ async function exportQuery(
     return;
   }
   const resolved = queryReportFields(definition, input.fields);
-  const missing = missingQueryFilters(resolved, input.queryValues);
+  const missing = missingDeclaredFilters(
+    input.report.reportType,
+    resolved,
+    input.queryValues,
+  );
   if (missing.length > 0) {
     pushToast(
       "error",
@@ -109,12 +113,10 @@ export async function exportSavedReport(
   input: SavedReportExportInput,
 ): Promise<void> {
   const { report, format } = input;
-  if (isQueryReport(report.reportType)) {
-    await exportQuery(input);
-    return;
-  }
-  if (isScriptReport(report.reportType)) {
-    await downloadServerExport(report, {}, format);
+  if (isQueryReport(report.reportType) || isScriptReport(report.reportType)) {
+    // Both publish a declaration; export re-runs the report server-side, so it
+    // must post the same values a run would.
+    await exportDeclared(input);
     return;
   }
   if (!input.allowExport) {

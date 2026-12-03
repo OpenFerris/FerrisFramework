@@ -328,6 +328,8 @@ fn cargo_target_dir_overrides_the_project_target() {
 #[test]
 fn a_built_artifact_covers_every_source_it_was_built_from() {
     let dir = scratch_dir("artifact-covers");
+    // The target dir is shared, so a fixed name would inherit a stale artifact.
+    let package = format!("scratch-covers-{}", std::process::id());
     std::fs::create_dir_all(dir.join("src/desk")).unwrap();
     std::fs::create_dir_all(dir.join("wit")).unwrap();
     std::fs::write(dir.join("src/lib.rs"), "// a").unwrap();
@@ -336,24 +338,22 @@ fn a_built_artifact_covers_every_source_it_was_built_from() {
     std::fs::write(dir.join("Cargo.toml"), "[package]").unwrap();
 
     // Sources only, no artifact yet: nothing to compare, let the rebuild speak.
-    assert!(artifact_is_current(&dir, "scratch"));
+    assert!(artifact_is_current(&dir, &package));
     std::fs::create_dir_all(target_dir(&dir).join("wasm32-wasip3/debug")).unwrap();
-    std::fs::write(
-        app_core_wasm_path(&dir, "wasm32-wasip3", "scratch", "dev"),
-        b"\0asm\x0d\x00\x01\x00",
-    )
-    .unwrap();
+    let wasm = app_core_wasm_path(&dir, "wasm32-wasip3", &package, "dev");
+    std::fs::write(&wasm, b"\0asm\x0d\x00\x01\x00").unwrap();
 
     assert!(
-        artifact_is_current(&dir, "scratch"),
+        artifact_is_current(&dir, &package),
         "an artifact written after the sources covers them"
     );
     assert!(newest_source_mtime(&dir).is_some());
     // A package name is normalized the same way in both places.
     assert!(
-        artifact_is_current(&dir, "scratch-app"),
+        artifact_is_current(&dir, &format!("{package}-unused")),
         "unused name must not panic"
     );
+    let _ = std::fs::remove_file(&wasm);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -362,7 +362,8 @@ fn a_built_artifact_covers_every_source_it_was_built_from() {
 #[test]
 fn an_undeclared_app_without_artifacts_resolves_to_wasip3() {
     let dir = scratch_dir("default-target");
-    assert_eq!(resolve_wasm_target(&dir, "scratch"), "wasm32-wasip3");
+    let package = format!("scratch-default-{}", std::process::id());
+    assert_eq!(resolve_wasm_target(&dir, &package), "wasm32-wasip3");
 }
 
 /// The compatibility rule: an app that still declares `wasm32-wasip2` must
@@ -385,13 +386,16 @@ fn an_app_that_declares_wasip2_resolves_to_wasip2() {
 #[test]
 fn an_undeclared_app_with_a_wasip2_artifact_stays_on_wasip2() {
     let dir = scratch_dir("artifact-wasip2");
-    std::fs::create_dir_all(target_dir(&dir).join("wasm32-wasip2/debug")).unwrap();
-    std::fs::write(
-        app_core_wasm_path(&dir, "wasm32-wasip2", "scratch", "dev"),
-        b"\0asm",
-    )
-    .unwrap();
-    assert_eq!(resolve_wasm_target(&dir, "scratch"), "wasm32-wasip2");
+    // The shared target dir keeps artifacts across tests, so the package name
+    // is unique: a leftover `scratch` from an earlier run would otherwise make
+    // the wasip3 candidate look present.
+    let package = format!("scratch-wasip2-{}", std::process::id());
+    std::fs::create_dir_all(&dir).unwrap();
+    let wasm = app_core_wasm_path(&dir, "wasm32-wasip2", &package, "dev");
+    std::fs::create_dir_all(wasm.parent().unwrap()).unwrap();
+    std::fs::write(&wasm, b"\0asm").unwrap();
+    assert_eq!(resolve_wasm_target(&dir, &package), "wasm32-wasip2");
+    let _ = std::fs::remove_file(&wasm);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

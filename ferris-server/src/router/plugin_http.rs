@@ -315,12 +315,24 @@ pub(super) async fn plugin_handle_request(
     } else {
         format!("/{rest}")
     };
+    let request_id = crate::request_context::request_id(req.headers());
+    let started = std::time::Instant::now();
     let request = to_wit_request(path, req, client_identity).await?;
 
     let outcome = run_plugin(plugins.handle_request_as_owned(&name, request, user)).await;
 
     match outcome {
-        Ok(reply) => Ok(plugin_response(reply)),
+        Ok(reply) => {
+            tracing::debug!(
+                app = %name,
+                export = "handle-request",
+                request_id = request_id.as_deref().unwrap_or("-"),
+                duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                status = reply.status,
+                "plugin request dispatched"
+            );
+            Ok(plugin_response(reply))
+        }
         Err(e) => {
             // A typed `WasmError` carries the semantic status the guest chose
             // (`PluginError::status()`: 404/403/422/409/429, traps → 500).
@@ -337,6 +349,15 @@ pub(super) async fn plugin_handle_request(
                 })
                 .and_then(|code| StatusCode::from_u16(code).ok())
                 .unwrap_or(StatusCode::BAD_REQUEST);
+            warn!(
+                app = %name,
+                export = "handle-request",
+                request_id = request_id.as_deref().unwrap_or("-"),
+                duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                status = status.as_u16(),
+                error = %e,
+                "plugin request failed"
+            );
             Err(status)
         }
     }

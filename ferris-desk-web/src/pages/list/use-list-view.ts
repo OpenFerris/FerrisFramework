@@ -366,16 +366,48 @@ export function useListView() {
     if (current === null) {
       return;
     }
-    const { exportFiltered: runExport } = await import("@/lib/list-actions");
-    const outcome = await runExport(doctype(), {
+    const { exportFiltered: runExport, exportFilteredAsJob } = await import(
+      "@/lib/list-actions"
+    );
+    const input = {
       format,
       filters: [...advanced(), ...quick()],
       search: search(),
       orderBy: current.order,
       limit: 10_000,
+    };
+
+    // The background job is the primary path: it returns at once, reports
+    // progress and streams the download, so a large filtered set never holds
+    // the page on a request. A server without a queue falls back to the
+    // synchronous export rather than failing the action.
+    let announced = false;
+    const outcome = await exportFilteredAsJob(doctype(), input, (progress) => {
+      if (!announced && progress.state === "running") {
+        announced = true;
+        pushToast(
+          "info",
+          tOr(
+            "components.list.export.queued",
+            "Exporting in the background…",
+          ),
+        );
+      }
     });
-    if (!outcome.ok) {
+    if (outcome.ok) {
+      pushToast(
+        "success",
+        tOr("components.list.export.filtered_done", "The filtered set was exported."),
+      );
+      return;
+    }
+    if (!outcome.unavailable) {
       pushToast("error", outcome.message);
+      return;
+    }
+    const fallback = await runExport(doctype(), input);
+    if (!fallback.ok) {
+      pushToast("error", fallback.message);
       return;
     }
     pushToast(

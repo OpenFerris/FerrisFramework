@@ -141,6 +141,8 @@ export interface ChildColumn {
   label: string;
   fieldtype: string;
   options: string | null;
+  /** Declared scale for a `Currency`/`Percent` cell. */
+  precision: number | null;
   readOnly: boolean;
   required: boolean;
 }
@@ -183,6 +185,8 @@ export function childColumns(meta: unknown, rows: readonly JsonValue[]): ChildCo
         label: typeof label === "string" && label.trim() !== "" ? label : fieldname,
         fieldtype: stringOf(field["fieldtype"]) || "Data",
         options: stringOf(field["options"]) || null,
+        precision:
+          typeof field["precision"] === "number" ? field["precision"] : null,
         readOnly: field["read_only"] === true,
         required: field["reqd"] === true,
       };
@@ -209,6 +213,7 @@ export function childColumnsEqual(a: readonly ChildColumn[], b: readonly ChildCo
       column.label === other.label &&
       column.fieldtype === other.fieldtype &&
       column.options === other.options &&
+      column.precision === other.precision &&
       column.readOnly === other.readOnly &&
       column.required === other.required
     );
@@ -243,6 +248,7 @@ function derivedColumns(rows: readonly JsonValue[]): ChildColumn[] {
         label: key,
         fieldtype: inferFieldtype(value),
         options: null,
+        precision: null,
         readOnly: false,
         required: false,
       });
@@ -299,7 +305,7 @@ export function linkTarget(field: FieldState, fields: readonly FieldState[]): st
 }
 
 /* -------------------------------------------------------------------------- */
-/* Value helpers, re-exported from `form-values`                              */
+/* Value helpers, re-exported from `form-values` and `decimal`                */
 /* -------------------------------------------------------------------------- */
 
 export { isRecord, stringOf };
@@ -334,3 +340,5 @@ export {
 } from "./form-values";
 
 export type { LatLon, ParsedRows } from "./form-values";
+
+export { canonicalDecimal, formatDecimal, isDecimalType } from "./decimal";

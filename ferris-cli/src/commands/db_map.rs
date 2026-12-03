@@ -103,6 +103,7 @@ pub(crate) fn core_database(cli: &CliDatabaseConfig, name: String) -> Result<Dat
         password: cli.password.clone(),
         max_connections: cli.max_connections.max(1),
         min_connections: 0,
+        slow_query_ms: cli.slow_query_ms,
         ssl_mode: parse_ssl_mode(cli)?,
         ..DatabaseConfig::default()
     };
@@ -143,6 +144,7 @@ mod tests {
             user: "ferris".into(),
             password: "ferris".into(),
             max_connections: 20,
+            slow_query_ms: 500,
             ssl_mode: ssl_mode.into(),
         }
     }

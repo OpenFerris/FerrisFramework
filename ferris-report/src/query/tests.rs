@@ -214,11 +214,10 @@ async fn a_declared_column_missing_from_the_result_is_an_error() {
 }
 
 #[tokio::test]
-async fn test_export_and_prepare_roundtrip() {
+async fn test_export_roundtrip() {
     let db = db().await;
     seed(&db).await;
     let engine = ReportEngine::new(db);
-    engine.init().await.unwrap();
 
     let filters = ferris_core::value!({ "status": "open" });
     let csv = engine
@@ -228,12 +227,100 @@ async fn test_export_and_prepare_roundtrip() {
     let csv = String::from_utf8(csv).unwrap();
     assert!(csv.starts_with("ID,Title\n"));
     assert!(csv.contains("TODO-3,Ship it"));
+}
 
-    let prepared = engine.prepare(&report(), &filters).await.unwrap();
-    assert_eq!(prepared.status, PreparedReportStatus::Completed);
-    let loaded = engine.get_prepared(&prepared.id).await.unwrap().unwrap();
-    assert_eq!(loaded.report, "Open Todos");
-    assert_eq!(loaded.result.unwrap().total(), 2);
+/// The prepared store keeps the run state and pages its rows: the parent row
+/// never carries the result, and a page outside the range is absent.
+#[tokio::test]
+async fn a_prepared_report_stores_its_rows_in_pages() {
+    let db = db().await;
+    seed(&db).await;
+    let store = super::PreparedStore::new(db.clone());
+    store.init().await.unwrap();
+
+    let queued = store
+        .create("Open Todos", &Value::Null, "ada@example.com")
+        .await
+        .unwrap();
+    assert_eq!(queued.status, PreparedReportStatus::Queued);
+    assert!(store.claim(&queued.id).await.unwrap());
+    assert!(store.get(&queued.id).await.unwrap().unwrap().status == PreparedReportStatus::Running);
+
+    let result = ReportResult {
+        columns: vec![ReportColumn::new("name", "ID", "Data")],
+        rows: vec![vec![Value::string("TODO-1")], vec![Value::string("TODO-3")]],
+    };
+    store.complete(&queued.id, &result).await.unwrap();
+
+    let loaded = store.get(&queued.id).await.unwrap().unwrap();
+    assert_eq!(loaded.status, PreparedReportStatus::Completed);
+    assert_eq!(loaded.row_count, 2);
+    assert_eq!(loaded.columns.len(), 1);
+
+    let page = store.page(&loaded, 1).await.unwrap().unwrap();
+    assert_eq!(page.total_pages, 1);
+    assert_eq!(page.rows.len(), 2);
+    assert!(store.page(&loaded, 2).await.unwrap().is_none());
+}
+
+/// A `Currency` column is read as an exact `Decimal`, and the chart's sum is
+/// accumulated exactly before it becomes a plot coordinate.
+#[tokio::test]
+async fn currency_columns_stay_exact_in_a_report() {
+    use std::str::FromStr;
+
+    let db = db().await;
+    db.ensure_table(
+        "tab_money",
+        &[
+            Column::new("name", "VARCHAR(255)").not_null().primary_key(),
+            Column::new("amount", "TEXT"),
+        ],
+    )
+    .await
+    .unwrap();
+    for (name, amount) in [("M-1", "0.1"), ("M-2", "0.2")] {
+        db.execute(&Stmt::new(
+            "INSERT INTO tab_money (name, amount) VALUES (?, ?)",
+            vec![Value::from(name), Value::from(amount)],
+        ))
+        .await
+        .unwrap();
+    }
+
+    let report = QueryReport {
+        name: "Money".to_string(),
+        doctype: "ToDo".to_string(),
+        query: "SELECT name, 'all' AS bucket, amount FROM tab_money ORDER BY name".to_string(),
+        columns: vec![
+            ReportColumn::new("name", "Name", "Data"),
+            ReportColumn::new("bucket", "Bucket", "Data"),
+            ReportColumn::new("amount", "Amount", "Currency"),
+        ],
+        filters: vec![],
+        chart: Some(ChartConfig {
+            chart_type: ChartType::Bar,
+            x_field: "bucket".to_string(),
+            y_fields: vec!["amount".to_string()],
+            aggregate: Some(ChartAggregate::Sum),
+        }),
+    };
+
+    let engine = ReportEngine::new(db);
+    let result = engine.run(&report, &Value::Null).await.unwrap();
+    assert_eq!(
+        result.rows[0][2].as_decimal(),
+        Some(rust_decimal::Decimal::from_str("0.1").unwrap())
+    );
+    assert_eq!(
+        result.rows[1][2].as_decimal(),
+        Some(rust_decimal::Decimal::from_str("0.2").unwrap())
+    );
+
+    let chart = engine
+        .chart(&result, report.chart.as_ref().unwrap())
+        .unwrap();
+    assert_eq!(chart.datasets[0].values, vec![0.3]);
 }
 
 #[tokio::test]

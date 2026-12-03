@@ -2,15 +2,17 @@
 //!
 //! The shell calls [`form_open`] once per mounted form and then
 //! [`form_dispatch`] for every user command. The answer is always the JSON
-//! envelope `{ "handle", "view", "effects" }`: the view is what Solid renders
-//! and the effects are what the adapter executes. Nothing about the form's
-//! internals leaves the module except that projection.
+//! envelope `{ "handle", "view", "effects", "events" }`: the view is what Solid
+//! renders, the effects are what the adapter executes and the events are the
+//! facts the reducer observed (a field or a child row changed) for Client
+//! Scripts to react to. Nothing about the form's internals leaves the module
+//! except that projection.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 use ferris_desk_core::effect::Effect;
-use ferris_desk_core::form::{self, FormCommand, FormState};
+use ferris_desk_core::form::{self, FormCommand, FormEvent, FormState};
 use serde_json::Value;
 use wasm_bindgen::prelude::wasm_bindgen;
 
@@ -35,12 +37,13 @@ fn error(code: &str, detail: &str) -> String {
     serde_json::json!({ "error": { "code": code, "message": detail } }).to_string()
 }
 
-fn envelope(handle: u32, view: &FormState, effects: &[Effect]) -> String {
+fn envelope(handle: u32, view: &FormState, effects: &[Effect], events: &[FormEvent]) -> String {
     match serde_json::to_value(view.view()) {
         Ok(view) => serde_json::json!({
             "handle": handle,
             "view": view,
             "effects": effects,
+            "events": events,
         })
         .to_string(),
         Err(failure) => error("serialize", &failure.to_string()),
@@ -62,8 +65,8 @@ pub fn form_open(
     is_new: bool,
 ) -> String {
     let mut state = FormState::new(doctype, module);
-    let effects = if meta_json.trim().is_empty() {
-        Vec::new()
+    let (effects, events) = if meta_json.trim().is_empty() {
+        (Vec::new(), Vec::new())
     } else {
         let meta = match serde_json::from_str(meta_json) {
             Ok(meta) => meta,
@@ -77,13 +80,15 @@ pub fn form_open(
                 Err(failure) => return error("document", &failure.to_string()),
             }
         };
-        form::reduce(&mut state, FormCommand::Loaded { meta, doc, is_new })
+        let reduction =
+            form::reduce_with_events(&mut state, FormCommand::Loaded { meta, doc, is_new });
+        (reduction.effects, reduction.events)
     };
     let handle = store(state);
     FORMS.with(|forms| {
         forms.borrow().get(&handle).map_or_else(
             || error("handle", "the form vanished while opening"),
-            |state| envelope(handle, state, &effects),
+            |state| envelope(handle, state, &effects, &events),
         )
     })
 }
@@ -101,8 +106,8 @@ pub fn form_dispatch(handle: u32, command_json: &str) -> String {
         let Some(state) = forms.get_mut(&handle) else {
             return error("handle", "unknown form handle");
         };
-        let effects = form::reduce(state, command);
-        envelope(handle, state, &effects)
+        let reduction = form::reduce_with_events(state, command);
+        envelope(handle, state, &reduction.effects, &reduction.events)
     })
 }
 
@@ -187,6 +192,46 @@ mod tests {
         let missing: Value =
             serde_json::from_str(&form_dispatch(handle, "\"Save\"")).expect("an error envelope");
         assert_eq!(missing["error"]["code"], "handle");
+    }
+
+    #[test]
+    fn dispatch_reports_field_and_child_row_events() {
+        let mut meta: Value = serde_json::from_str(&meta()).expect("meta");
+        meta["fields"].as_array_mut().expect("fields").push(json!({
+            "fieldname": "lines", "fieldtype": "Table", "options": "Line",
+            "label": null, "reqd": false, "read_only": false, "hidden": false,
+            "in_list_view": false, "in_standard_filter": false,
+        }));
+        let doc = json!({ "name": "TASK-1", "docstatus": 0, "title": "x", "lines": [] });
+        let opened: Value = serde_json::from_str(&form_open(
+            "Task",
+            "Projects",
+            &meta.to_string(),
+            &doc.to_string(),
+            false,
+        ))
+        .expect("envelope");
+        let handle = u32::try_from(opened["handle"].as_u64().expect("handle"))
+            .expect("the handle fits in u32");
+        assert_eq!(opened["events"], json!([]), "a load reports no events");
+
+        let field = json!({ "SetField": { "field": "title", "value": { "text": "Ship it" } } });
+        let dispatched: Value =
+            serde_json::from_str(&form_dispatch(handle, &field.to_string())).expect("an envelope");
+        assert_eq!(
+            dispatched["events"],
+            json!([{ "kind": "field_changed", "field": "title" }])
+        );
+
+        let row = json!({ "AddChildRow": { "table": "lines", "child_meta": null } });
+        let dispatched: Value =
+            serde_json::from_str(&form_dispatch(handle, &row.to_string())).expect("an envelope");
+        assert_eq!(
+            dispatched["events"],
+            json!([{ "kind": "row_added", "table": "lines", "index": 0 }])
+        );
+
+        form_close(handle);
     }
 
     #[test]

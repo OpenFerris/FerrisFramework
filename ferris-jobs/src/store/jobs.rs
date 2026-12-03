@@ -9,8 +9,8 @@ use ferris_db::{
 
 use super::columns::{MUTABLE_COLUMNS, job_columns, json, ts};
 use super::schema::{
-    TAB_JOB_DEPENDENCIES, TAB_JOB_WORKERS, TAB_JOBS, job_dependencies_table, job_workers_table,
-    jobs_table,
+    TAB_JOB_DEPENDENCIES, TAB_JOB_WORKERS, TAB_JOBS, created_by_column, job_dependencies_table,
+    job_workers_table, jobs_table,
 };
 use crate::job::{Job, JobStatus};
 
@@ -52,6 +52,12 @@ impl JobStore {
     /// rely on.
     pub async fn init(&self) -> Result<()> {
         self.db.ensure_table(TAB_JOBS, &jobs_table()).await?;
+        // A `jobs` table created before the principal existed gains the column
+        // here; `ensure_column` tolerates the duplicate, so a fresh table (which
+        // already has it) and a second boot are both no-ops.
+        self.db
+            .ensure_column(TAB_JOBS, &created_by_column())
+            .await?;
         // `claim` reads the next due job for a queue by
         // (queue, status, priority, created_at).
         self.db

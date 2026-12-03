@@ -85,15 +85,22 @@ pub fn path_log_meta() -> DoctypeMeta {
                 .in_list_view(),
         )
         .field(FieldMeta::int("duration_ms").label("Duration (ms)"))
+        .field(FieldMeta::data("app").label("App"))
+        .field(FieldMeta::data("export").label("Export"))
+        .field(FieldMeta::data("request_id").label("Request ID"))
         .field(FieldMeta::link("user", "User").label("User"))
         .field(FieldMeta::data("ip_address").label("IP Address"))
         .permission(audit_read())
 }
 
 /// A released version of the application.
+///
+/// This is the release record, **not** the per-document history: that lives in
+/// `tab_version` (`ferris_document::versioning`). The name is `App Version` so
+/// the two cannot be confused by a workspace link, a report or an app.
 #[must_use]
-pub fn version_meta() -> DoctypeMeta {
-    DoctypeMeta::new("Version", MODULE)
+pub fn app_version_meta() -> DoctypeMeta {
+    DoctypeMeta::new("App Version", MODULE)
         .description("A released version of the application.")
         .title_field("version")
         .sort("released_on", "desc")
@@ -260,6 +267,9 @@ pub fn api_request_log_meta() -> DoctypeMeta {
                 .in_list_view(),
         )
         .field(FieldMeta::int("duration_ms").label("Duration (ms)"))
+        .field(FieldMeta::data("app").label("App"))
+        .field(FieldMeta::data("export").label("Export"))
+        .field(FieldMeta::data("request_id").label("Request ID"))
         .field(FieldMeta::link("user", "User").label("User"))
         .field(FieldMeta::data("ip_address").label("IP Address"))
         .permission(audit_read())
@@ -326,7 +336,7 @@ pub fn doctype_metas() -> Vec<DoctypeMeta> {
         // Direct
         system_settings_meta(),
         path_log_meta(),
-        version_meta(),
+        app_version_meta(),
         // Jobs
         scheduled_job_type_meta(),
         scheduled_job_log_meta(),
@@ -379,10 +389,23 @@ mod tests {
             idle_timeout_secs: 300,
             max_lifetime_secs: 3600,
             ssl_mode: ferris_core::SslMode::Disable,
+            slow_query_ms: 500,
             schema: None,
         })
         .await
         .expect("memory pool")
+    }
+
+    /// The server's System DocTypes are framework names.
+    #[test]
+    fn system_doctypes_are_statically_reserved() {
+        for meta in doctype_metas() {
+            assert!(
+                ferris_schema::is_reserved_doctype_name(&meta.name),
+                "{} is missing from RESERVED_DOCTYPE_NAMES",
+                meta.name
+            );
+        }
     }
 
     #[test]
@@ -403,6 +426,26 @@ mod tests {
             .map(|m| m.name)
             .collect();
         assert_eq!(singles, vec!["System Settings"]);
+    }
+
+    /// The release record is `App Version`; `Version` is the per-document
+    /// history in `tab_version` and must not be declared as a DocType.
+    #[test]
+    fn the_release_record_does_not_collide_with_document_history() {
+        register_doctypes();
+        let names: Vec<_> = doctype_metas().into_iter().map(|m| m.name).collect();
+        assert!(names.iter().any(|n| n == "App Version"));
+        assert!(
+            !names.iter().any(|n| n == "Version"),
+            "`Version` belongs to tab_version, not the DocType catalog"
+        );
+        let meta = get_doctype("App Version").expect("registered");
+        for field in ["version", "released_on", "commit", "notes"] {
+            assert!(
+                meta.fields.iter().any(|f| f.fieldname == field),
+                "App Version is missing {field}"
+            );
+        }
     }
 
     #[test]

@@ -125,6 +125,7 @@ impl TemplateEngine {
             let Some(replacement) = obj.get(key).map(|value| match value {
                 Value::String(s) => s.clone(),
                 Value::Number(n) => n.to_string(),
+                Value::Decimal(d) => ferris_core::canonical_decimal(*d),
                 Value::Bool(b) => b.to_string(),
                 _ => serde_json::to_string(value).unwrap_or_default(),
             }) else {

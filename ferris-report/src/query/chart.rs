@@ -1,6 +1,8 @@
 //! Value helpers used to build a chart from a report result.
 
-use ferris_core::Value;
+use ferris_core::{Value, canonical_decimal};
+use rust_decimal::Decimal;
+use rust_decimal::prelude::ToPrimitive;
 
 use super::types::ChartAggregate;
 
@@ -9,42 +11,45 @@ pub(super) fn value_label(value: &Value) -> String {
     match value {
         Value::String(s) => s.clone(),
         Value::Null => String::new(),
+        Value::Decimal(decimal) => canonical_decimal(*decimal),
         other => other.to_json().to_string(),
     }
 }
 
-/// Extract a number from a cell, accepting numeric strings.
-pub(super) fn row_number(value: Option<&Value>) -> Option<f64> {
-    match value {
-        Some(Value::Number(n)) => n.as_f64(),
-        Some(Value::String(s)) => s.parse::<f64>().ok(),
-        _ => None,
-    }
+/// Extract an exact decimal from a cell, accepting numeric strings.
+///
+/// The aggregate runs in `Decimal`; only the final chart coordinate is an
+/// `f64`, because the chart contract is a plot point. A currency sum therefore
+/// never accumulates binary rounding error before it is plotted.
+pub(super) fn row_number(value: Option<&Value>) -> Option<Decimal> {
+    value?.as_decimal()
 }
 
-pub(super) fn aggregate_values(values: Vec<Option<f64>>, aggregate: ChartAggregate) -> f64 {
-    match aggregate {
-        ChartAggregate::Count => values.len() as f64,
-        ChartAggregate::Sum => values.iter().flatten().sum(),
+pub(super) fn aggregate_values(values: &[Option<Decimal>], aggregate: ChartAggregate) -> f64 {
+    let total = match aggregate {
+        ChartAggregate::Count => Decimal::from(values.len()),
+        ChartAggregate::Sum => values.iter().flatten().copied().sum(),
         ChartAggregate::Average => {
-            let numbers: Vec<f64> = values.iter().flatten().copied().collect();
+            let numbers: Vec<Decimal> = values.iter().flatten().copied().collect();
             if numbers.is_empty() {
-                0.0
+                Decimal::ZERO
             } else {
-                numbers.iter().sum::<f64>() / numbers.len() as f64
+                let count = Decimal::from(numbers.len());
+                numbers.iter().copied().sum::<Decimal>() / count
             }
         }
         ChartAggregate::Min => values
             .iter()
             .flatten()
             .copied()
-            .reduce(f64::min)
-            .unwrap_or(0.0),
+            .min()
+            .unwrap_or(Decimal::ZERO),
         ChartAggregate::Max => values
             .iter()
             .flatten()
             .copied()
-            .reduce(f64::max)
-            .unwrap_or(0.0),
-    }
+            .max()
+            .unwrap_or(Decimal::ZERO),
+    };
+    total.to_f64().unwrap_or_default()
 }

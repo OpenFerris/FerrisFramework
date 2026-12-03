@@ -168,6 +168,7 @@ pub(super) fn stored_flag(value: Option<&Value>) -> bool {
     match value {
         Some(Value::Bool(flag)) => *flag,
         Some(Value::Number(number)) => number.as_i64().is_some_and(|n| n != 0),
+        Some(Value::Decimal(number)) => !number.is_zero(),
         Some(Value::String(text)) => matches!(text.trim(), "1" | "true" | "True" | "yes"),
         _ => false,
     }

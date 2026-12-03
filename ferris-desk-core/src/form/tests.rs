@@ -106,6 +106,235 @@ fn editing_a_field_makes_the_form_dirty_and_typing_it_back_makes_it_clean() {
 }
 
 #[test]
+fn a_field_change_is_emitted_only_when_the_value_changes() {
+    let mut state = loaded_state();
+    let reduction = reduce_with_events(
+        &mut state,
+        FormCommand::SetField {
+            field: "subject".to_owned(),
+            value: FieldValue::text("Chao"),
+        },
+    );
+    assert_eq!(
+        reduction.events,
+        vec![FormEvent::FieldChanged {
+            field: "subject".to_owned()
+        }]
+    );
+    assert_eq!(reduction.effects, Vec::new(), "a field edit has no effects");
+
+    let same = reduce_with_events(
+        &mut state,
+        FormCommand::SetField {
+            field: "subject".to_owned(),
+            value: FieldValue::text("Chao"),
+        },
+    );
+    assert_eq!(
+        same.events,
+        Vec::new(),
+        "retyping the value is not a change"
+    );
+
+    let unknown = reduce_with_events(
+        &mut state,
+        FormCommand::SetField {
+            field: "missing".to_owned(),
+            value: FieldValue::text("x"),
+        },
+    );
+    assert_eq!(unknown.events, Vec::new(), "an unknown field is a no-op");
+}
+
+#[test]
+fn flipping_a_check_emits_one_field_change() {
+    let mut state = FormState::new("Task", "desk");
+    reduce(
+        &mut state,
+        FormCommand::Loaded {
+            meta: meta(vec![DynField {
+                fieldname: "done".to_owned(),
+                fieldtype: "Check".to_owned(),
+                ..DynField::default()
+            }]),
+            doc: json!({ "name": "TASK-1", "docstatus": 0, "done": false }),
+            is_new: false,
+        },
+    );
+    let reduction = reduce_with_events(
+        &mut state,
+        FormCommand::SetCheck {
+            field: "done".to_owned(),
+            checked: true,
+        },
+    );
+    assert_eq!(
+        reduction.events,
+        vec![FormEvent::FieldChanged {
+            field: "done".to_owned()
+        }]
+    );
+    let unchanged = reduce_with_events(
+        &mut state,
+        FormCommand::SetCheck {
+            field: "done".to_owned(),
+            checked: true,
+        },
+    );
+    assert_eq!(unchanged.events, Vec::new());
+}
+
+#[test]
+fn child_row_commands_emit_their_events_in_order() {
+    let mut state = loaded_state();
+
+    let added = reduce_with_events(
+        &mut state,
+        FormCommand::AddChildRow {
+            table: "lines".to_owned(),
+            child_meta: None,
+        },
+    );
+    assert_eq!(
+        added.events,
+        vec![FormEvent::RowAdded {
+            table: "lines".to_owned(),
+            index: 0
+        }]
+    );
+
+    let changed = reduce_with_events(
+        &mut state,
+        FormCommand::SetChildField {
+            table: "lines".to_owned(),
+            row: 0,
+            field: "label".to_owned(),
+            value: json!("a"),
+        },
+    );
+    assert_eq!(
+        changed.events,
+        vec![FormEvent::RowChanged {
+            table: "lines".to_owned(),
+            index: 0,
+            field: "label".to_owned()
+        }]
+    );
+
+    let same = reduce_with_events(
+        &mut state,
+        FormCommand::SetChildField {
+            table: "lines".to_owned(),
+            row: 0,
+            field: "label".to_owned(),
+            value: json!("a"),
+        },
+    );
+    assert_eq!(
+        same.events,
+        Vec::new(),
+        "the same cell value is not a change"
+    );
+
+    let out_of_range = reduce_with_events(
+        &mut state,
+        FormCommand::SetChildField {
+            table: "lines".to_owned(),
+            row: 9,
+            field: "label".to_owned(),
+            value: json!("x"),
+        },
+    );
+    assert_eq!(out_of_range.events, Vec::new());
+
+    reduce_with_events(
+        &mut state,
+        FormCommand::AddChildRow {
+            table: "lines".to_owned(),
+            child_meta: None,
+        },
+    );
+    let moved = reduce_with_events(
+        &mut state,
+        FormCommand::MoveChildRow {
+            table: "lines".to_owned(),
+            from: 0,
+            to: 1,
+        },
+    );
+    assert_eq!(
+        moved.events,
+        Vec::new(),
+        "a reorder is not a cell edit, so it wakes no row listener"
+    );
+
+    let removed = reduce_with_events(
+        &mut state,
+        FormCommand::RemoveChildRow {
+            table: "lines".to_owned(),
+            row: 0,
+        },
+    );
+    assert_eq!(
+        removed.events,
+        vec![FormEvent::RowRemoved {
+            table: "lines".to_owned(),
+            index: 0
+        }]
+    );
+
+    let missing = reduce_with_events(
+        &mut state,
+        FormCommand::RemoveChildRow {
+            table: "lines".to_owned(),
+            row: 9,
+        },
+    );
+    assert_eq!(missing.events, Vec::new());
+}
+
+#[test]
+fn loads_and_validation_emit_no_field_events() {
+    let mut state = FormState::new("Task", "desk");
+    let loaded = reduce_with_events(
+        &mut state,
+        FormCommand::Loaded {
+            meta: meta(vec![data_field("subject")]),
+            doc: json!({ "name": "TASK-1", "docstatus": 0, "subject": "Hola" }),
+            is_new: false,
+        },
+    );
+    assert_eq!(
+        loaded.events,
+        Vec::new(),
+        "a load rebuilds the form; there is no earlier value to compare"
+    );
+
+    state.fields[0].reqd = true;
+    for command in [
+        FormCommand::Blur {
+            field: "subject".to_owned(),
+        },
+        FormCommand::Validate,
+    ] {
+        assert_eq!(reduce_with_events(&mut state, command).events, Vec::new());
+    }
+
+    // Fill the required field so the save reaches the request instead of
+    // stopping at validation.
+    reduce_with_events(
+        &mut state,
+        FormCommand::SetField {
+            field: "subject".to_owned(),
+            value: FieldValue::text("Hola"),
+        },
+    );
+    let saved = reduce_with_events(&mut state, FormCommand::Save);
+    assert!(!saved.effects.is_empty(), "the save still asks the server");
+    assert_eq!(saved.events, Vec::new(), "a write is not a field change");
+}
+
+#[test]
 fn save_updates_an_existing_document_with_the_payload() {
     let mut state = loaded_state();
     reduce(
@@ -129,6 +358,37 @@ fn save_updates_an_existing_document_with_the_payload() {
     );
     assert!(state.saving);
     assert_eq!(state.pending_write, Some(PendingWrite::Save));
+}
+
+/// A Client Script may unlock a field in the view, but the reducer still sends
+/// the value and the server still decides: the client never authorizes a write.
+#[test]
+fn a_view_unlocked_field_is_still_sent_to_the_server() {
+    let mut state = loaded_state();
+    state
+        .fields
+        .iter_mut()
+        .find(|field| field.fieldname == "subject")
+        .expect("the subject field exists")
+        .read_only = true;
+    reduce_with_events(
+        &mut state,
+        FormCommand::SetField {
+            field: "subject".to_owned(),
+            value: FieldValue::text("Chao"),
+        },
+    );
+    let effects = reduce(&mut state, FormCommand::Save);
+    let requests = requests(&effects);
+    assert_eq!(requests.len(), 1);
+    assert_eq!(
+        requests[0]
+            .body
+            .as_ref()
+            .and_then(|body| body.get("subject")),
+        Some(&json!("Chao")),
+        "the request carries the value; the server validates it"
+    );
 }
 
 #[test]
@@ -856,4 +1116,102 @@ fn child_metadata_is_kept_per_table_and_cleared_by_the_next_load() {
     );
     assert!(state.child_metas.is_empty());
     assert!(state.view().child_metas.is_empty());
+}
+
+/// A document that already exists shows what it stores: a declared default is
+/// not a value the record has.
+#[test]
+fn an_existing_document_does_not_paint_a_default() {
+    let meta = meta(vec![DynField {
+        fieldname: "status".to_owned(),
+        fieldtype: "Data".to_owned(),
+        default: Some("open".to_owned()),
+        ..DynField::default()
+    }]);
+    let fields = build_fields(&meta, &json!({ "name": "TASK-2" }), false);
+    let status = fields
+        .iter()
+        .find(|field| field.fieldname == "status")
+        .expect("the field exists");
+    assert_eq!(
+        status.value.text, "",
+        "an existing doc has no default value"
+    );
+    assert!(!status.defaulted);
+}
+
+/// A new document paints a static default, but the payload omits it until the
+/// user touches the field: the server resolves defaults at write time.
+#[test]
+fn a_untouched_default_is_not_sent() {
+    let mut state = FormState::new("Task", "desk");
+    let fields = vec![DynField {
+        fieldname: "status".to_owned(),
+        fieldtype: "Data".to_owned(),
+        default: Some("open".to_owned()),
+        ..DynField::default()
+    }];
+    reduce(
+        &mut state,
+        FormCommand::Loaded {
+            meta: meta(fields),
+            doc: json!({}),
+            is_new: true,
+        },
+    );
+    assert_eq!(
+        state
+            .fields
+            .iter()
+            .find(|field| field.fieldname == "status")
+            .map(|field| field.value.text.as_str()),
+        Some("open"),
+        "a new form still shows the declared default"
+    );
+    assert!(!state.dirty(), "a painted default is not an edit");
+
+    let effects = reduce(&mut state, FormCommand::Save);
+    let requests = requests(&effects);
+    assert_eq!(requests.len(), 1);
+    let body = requests[0].body.as_ref().expect("a create carries a body");
+    assert!(
+        body.get("status").is_none(),
+        "an untouched default must not travel: {body}"
+    );
+
+    reduce(
+        &mut state,
+        FormCommand::SetField {
+            field: "status".to_owned(),
+            value: FieldValue::text("closed"),
+        },
+    );
+    assert!(state.dirty(), "touching the field is an edit");
+    assert_eq!(
+        state
+            .fields
+            .iter()
+            .find(|field| field.fieldname == "status")
+            .map(|field| field.defaulted),
+        Some(false)
+    );
+}
+
+/// A dynamic default (`Today`, `Now`, `__user`, `:Token`) is resolved only by
+/// the server, so the Desk never paints a literal token.
+#[test]
+fn a_dynamic_default_is_not_painted() {
+    let meta = meta(vec![DynField {
+        fieldname: "posting_date".to_owned(),
+        fieldtype: "Date".to_owned(),
+        default: Some("Today".to_owned()),
+        ..DynField::default()
+    }]);
+    let fields = build_fields(&meta, &json!({}), true);
+    let date = fields
+        .iter()
+        .find(|field| field.fieldname == "posting_date")
+        .expect("the field exists");
+    assert_eq!(date.value.text, "");
+    assert!(!date.defaulted);
 }

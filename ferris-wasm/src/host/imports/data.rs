@@ -6,7 +6,7 @@
 //! - the **capability gate** ([`HostState::require`](crate::host::HostState::require)):
 //!   a call the app was not granted fails with `permission-denied` before the
 //!   service is touched — reads need `docstore-read`, writes `docstore-write`,
-//!   series allocation `docstore-write`, metadata `schema`;
+//!   series allocation `docstore-write`;
 //! - the **shape adaptation**: `write`/`apply` take the typed `write-op` record
 //!   (kind + optional name/data + disposition) and `get` is positional (`none`
 //!   for a missing row), so the guest needs neither a single-document `get` nor
@@ -19,6 +19,9 @@ use crate::host::{
     WriteDisposition,
 };
 
+use super::data_refs::{
+    apply_one, require_reference, require_target, require_transition, validate_body_refs,
+};
 use super::{bridge, classify, with_state};
 
 impl crate::ferris::framework::data::Host for HostState {}
@@ -91,6 +94,13 @@ where
         match op.kind.as_str() {
             "create" => {
                 let data = require_data(&op).map_err(bridge)?;
+                require_reference(&op).map_err(bridge)?;
+                validate_body_refs(&op).map_err(bridge)?;
+                // A single `create` with a batch handle still goes through the
+                // batch primitive so the handle is registered consistently.
+                if op.reference.is_some() {
+                    return apply_one(api, &op).await;
+                }
                 let stored = match op.disposition {
                     WriteDisposition::Silent => {
                         classify(api.docstore_create_no_events(&op.doctype, data).await)?
@@ -103,6 +113,11 @@ where
             }
             "upsert" => {
                 let data = require_data(&op).map_err(bridge)?;
+                require_reference(&op).map_err(bridge)?;
+                validate_body_refs(&op).map_err(bridge)?;
+                if op.reference.is_some() {
+                    return apply_one(api, &op).await;
+                }
                 let stored = match op.disposition {
                     WriteDisposition::Silent => {
                         classify(api.docstore_write_no_events(&op.doctype, data).await)?
@@ -114,29 +129,44 @@ where
                 Ok(Some(stored.into_wit()))
             }
             "update" => {
-                let name = require_name(&op).map_err(bridge)?;
+                require_target(&op).map_err(bridge)?;
                 let data = require_data(&op).map_err(bridge)?;
+                validate_body_refs(&op).map_err(bridge)?;
+                if op.reference.is_some() {
+                    return apply_one(api, &op).await;
+                }
                 let stored = match op.disposition {
-                    WriteDisposition::Silent => {
-                        classify(api.docstore_update_no_events(&op.doctype, name, data).await)?
-                    }
+                    WriteDisposition::Silent => classify(
+                        api.docstore_update_no_events(&op.doctype, &op.name, data)
+                            .await,
+                    )?,
                     WriteDisposition::EmitEvents => {
-                        classify(api.docstore_update(&op.doctype, name, data).await)?
+                        classify(api.docstore_update(&op.doctype, &op.name, data).await)?
                     }
                 };
                 Ok(Some(stored.into_wit()))
             }
             "delete" => {
-                let name = require_name(&op).map_err(bridge)?;
+                require_target(&op).map_err(bridge)?;
+                if op.reference.is_some() {
+                    return apply_one(api, &op).await;
+                }
                 match op.disposition {
                     WriteDisposition::Silent => {
-                        classify(api.docstore_delete_no_events(&op.doctype, name).await)?;
+                        classify(api.docstore_delete_no_events(&op.doctype, &op.name).await)?;
                     }
                     WriteDisposition::EmitEvents => {
-                        classify(api.docstore_delete(&op.doctype, name).await)?;
+                        classify(api.docstore_delete(&op.doctype, &op.name).await)?;
                     }
                 }
                 Ok(None)
+            }
+            "submit" | "cancel" => {
+                require_transition(&op).map_err(bridge)?;
+                // One transition through the same batch primitive the multi-op
+                // call uses: the engine runs the lifecycle inside one
+                // transaction and delivers its after-points after the commit.
+                apply_one(api, &op).await
             }
             other => Err(bridge(BridgeError::Unsupported(format!(
                 "data.write with unknown op `{other}`"
@@ -153,19 +183,50 @@ where
             Ok(state.call())
         })?;
         let ops: Vec<DocOp> = ops.into_iter().map(DocOp::from_wit).collect();
-        if ops.iter().all(|op| op.kind == "create") {
-            // A create-only batch is `create_bulk`: one transaction, one
-            // DocType. The engine's batch primitive is upsert/update/delete,
-            // and pretending a create were an upsert would turn a name
-            // conflict into a silent overwrite.
-            return classify(create_batch(call.api(), &ops).await);
+        // Validate every op's shape before the batch opens. The engine owns
+        // reference resolution (a handle only sees earlier ops); the bridge
+        // rejects a bad selector or a malformed `$ref` so the guest gets a
+        // `validation-failed` with the op named.
+        let mut has_body_refs = false;
+        for op in &ops {
+            match op.kind.as_str() {
+                "create" | "upsert" => {
+                    require_reference(op).map_err(bridge)?;
+                    has_body_refs |= validate_body_refs(op).map_err(bridge)?;
+                }
+                "update" => {
+                    require_target(op).map_err(bridge)?;
+                    require_data(op).map_err(bridge)?;
+                    has_body_refs |= validate_body_refs(op).map_err(bridge)?;
+                }
+                "delete" => require_target(op).map_err(bridge)?,
+                "submit" | "cancel" => require_transition(op).map_err(bridge)?,
+                _ => {}
+            }
         }
-        if ops.iter().any(|op| op.kind == "create") {
-            return Err(bridge(BridgeError::Unsupported(
-                "data.apply mixing `create` with upsert/update/delete \
-                 (send the creates as their own batch)"
-                    .to_string(),
-            )));
+        let one_doctype = ops
+            .first()
+            .is_none_or(|first| ops.iter().all(|op| op.doctype == first.doctype));
+        let uniform_disposition = ops
+            .first()
+            .is_none_or(|first| ops.iter().all(|op| op.disposition == first.disposition));
+        // A handle makes the batch stateful even when every op is a create
+        // (duplicate handles are an error), so those batches go to the engine
+        // too instead of the stateless `create_bulk` fast path.
+        let no_references = ops.iter().all(|op| op.reference.is_none());
+        if one_doctype
+            && uniform_disposition
+            && no_references
+            && !has_body_refs
+            && ops.iter().all(|op| op.kind == "create")
+        {
+            // A create-only batch over one DocType is `create_bulk`: one
+            // transaction, one context, the cheapest path. Everything else
+            // (create + submit/cancel, several DocTypes, mixed dispositions)
+            // goes through the engine's batch primitive, whose `Create` op
+            // keeps a name conflict an error instead of turning it into a
+            // silent overwrite.
+            return classify(create_batch(call.api(), &ops).await);
         }
         let stored = classify(call.api().docstore_apply(&ops).await)?;
         Ok(align_apply_result(&ops, stored))
@@ -262,7 +323,7 @@ where
         doctype: String,
     ) -> Result<String, WitError> {
         let call = with_state(accessor, |state| {
-            state.require(Capability::Schema)?;
+            state.require(Capability::DocstoreRead)?;
             Ok(state.call())
         })?;
         classify(call.api().docstore_doctype_json(&doctype).await)
@@ -272,7 +333,7 @@ where
         accessor: &wasmtime::component::Accessor<T, Self>,
     ) -> Result<Vec<String>, WitError> {
         let call = with_state(accessor, |state| {
-            state.require(Capability::Schema)?;
+            state.require(Capability::DocstoreRead)?;
             Ok(state.call())
         })?;
         Ok(call.api().field_types().await)
@@ -282,7 +343,7 @@ where
         accessor: &wasmtime::component::Accessor<T, Self>,
     ) -> Result<Vec<String>, WitError> {
         let call = with_state(accessor, |state| {
-            state.require(Capability::Schema)?;
+            state.require(Capability::DocstoreRead)?;
             Ok(state.call())
         })?;
         classify(call.api().schema_list_doctypes().await)
@@ -316,17 +377,6 @@ fn require_data(op: &DocOp) -> Result<&str, BridgeError> {
             op.kind, op.doctype
         ))
     })
-}
-
-/// The row name of a write, or the typed error that names the op.
-fn require_name(op: &DocOp) -> Result<&str, BridgeError> {
-    if op.name.is_empty() {
-        return Err(BridgeError::Unsupported(format!(
-            "data.write `{}` on `{}` requires `name`",
-            op.kind, op.doctype
-        )));
-    }
-    Ok(&op.name)
 }
 
 /// A create-only batch: one transaction over one `DocType`, positional result.
@@ -404,6 +454,7 @@ mod tests {
                 name: "T-1".into(),
                 data: Some("{}".into()),
                 disposition: WriteDisposition::EmitEvents,
+                reference: None,
             },
             DocOp {
                 kind: "delete".into(),
@@ -411,6 +462,7 @@ mod tests {
                 name: "T-2".into(),
                 data: None,
                 disposition: WriteDisposition::EmitEvents,
+                reference: None,
             },
             DocOp {
                 kind: "upsert".into(),
@@ -418,6 +470,7 @@ mod tests {
                 name: String::new(),
                 data: Some("{}".into()),
                 disposition: WriteDisposition::EmitEvents,
+                reference: None,
             },
         ];
         let stored = vec![

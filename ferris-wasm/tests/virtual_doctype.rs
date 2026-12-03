@@ -24,13 +24,31 @@
 //! and the test skips — loudly, on stdout — when the component is absent, so a
 //! fresh clone stays green without prebuilt binaries in the repository.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use ferris_core::{DatabaseConfig, DatabaseType, Error, SslMode, ValidationError, Value};
 use ferris_db::create_pool;
 use ferris_document::engine::{DocumentEngine, EngineContext, ListQuery};
 use ferris_wasm::{PluginStore, RuntimeConfig, SharedRuntime};
+
+mod support;
+
+/// The virtual DocType the host registers from the app's `doctypes/` bundle.
+const DEFINITION: &str = r#"{
+    "name": "ProbeVirtual",
+    "module": "probe",
+    "is_virtual": true,
+    "fields": [
+        {"fieldname": "title", "fieldtype": "Data", "label": "Title"},
+        {"fieldname": "idx", "fieldtype": "Int", "label": "Index"}
+    ]
+}"#;
+
+/// The virtual provider and the schema registry are process-wide, so the two
+/// tests in this binary must not register/replace `ProbeVirtual` while the
+/// other is reading through it.
+static GLOBAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 async fn store() -> PluginStore {
     let runtime = Arc::new(
@@ -53,6 +71,7 @@ async fn store() -> PluginStore {
         idle_timeout_secs: 300,
         max_lifetime_secs: 3600,
         ssl_mode: SslMode::Disable,
+        slow_query_ms: 500,
         schema: None,
     })
     .await
@@ -61,11 +80,11 @@ async fn store() -> PluginStore {
 }
 
 fn fixture() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/probe-virtual/target/wasm32-wasip2/debug/probe_virtual.wasm")
+    support::resolve("tests/fixtures/probe-virtual/target/wasm32-wasip2/debug/probe_virtual.wasm")
 }
 
-/// Load the fixture and wire its schema (which registers the virtual provider).
+/// Load the fixture and register its schema (which registers the virtual
+/// provider).
 async fn wired_store() -> Option<Arc<PluginStore>> {
     let path = fixture();
     if !path.exists() {
@@ -80,6 +99,9 @@ async fn wired_store() -> Option<Arc<PluginStore>> {
         .swap_load_and_wire(&bytes, "probe")
         .await
         .expect("probe-virtual must load and wire");
+    store
+        .register_app_doctypes("probe", vec![DEFINITION.to_string()])
+        .expect("the app's DocType metadata must register");
     Some(store)
 }
 
@@ -95,6 +117,7 @@ fn ctx<'a>(meta: &'a ferris_schema::DoctypeMeta) -> EngineContext<'a> {
 
 #[tokio::test]
 async fn the_engine_reads_a_wasm_virtual_doctype_through_its_provider() {
+    let _guard = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
     let Some(store) = wired_store().await else {
         return;
     };
@@ -191,6 +214,7 @@ async fn the_engine_reads_a_wasm_virtual_doctype_through_its_provider() {
 
 #[tokio::test]
 async fn a_guest_rejection_and_a_guest_status_stay_typed() {
+    let _guard = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
     let Some(store) = wired_store().await else {
         return;
     };

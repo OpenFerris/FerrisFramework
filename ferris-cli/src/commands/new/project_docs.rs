@@ -60,10 +60,12 @@ site's pinned component until it is reinstalled with `--force`.
 ## What the app declares
 
 The app contract is `ferris:framework@0.4.0` (`wit/ferris.wit`). Its imports are
-focused by concern — `types`, `data`, `schema`, `http`, `streams`, `datagrams`,
+focused by concern — `types`, `data`, `http`, `streams`, `datagrams`,
 `dns`, `platform`, `config`, `cache`, `jobs`, `pki`, `process`, `events` and
 `descriptor` — and an app imports only the ones it calls. Nothing is configured
 by the host operator: `describe()` declares, and the declaration is the grant.
+DocTypes, fixtures, hooks, reports and scripts are **files**, not declarations
+(see below).
 
 `describe()` returns `Descriptor {{ capabilities, declarations, version }}`.
 `capabilities` lists what the app asks for; `declarations` is one flat list the
@@ -77,7 +79,7 @@ by declaring it. Any call outside the resulting set fails with
 `permission-denied`; `platform::grants()` reports the effective set.
 
 `declarations` is a flat list, not one field per kind. Each entry is a
-`Declaration::Route`, `Doctype`, `Method`, `Folder`, `Workspace`, `Locale` or
+`Declaration::Route`, `Method`, `Folder`, `Workspace`, `Locale` or
 `Subscription` (plus the optional `Theme`, `FormView`, `Widget`, `Dashboard`,
 `WebsiteRoute`, `Config`, `Asset`, network defaults and `RequiresApp`). An
 absent kind is an empty section, never a filled-in default.
@@ -87,6 +89,36 @@ matched `route-id` (API methods arrive as `method:<name>`), and the guest parses
 `request.path` itself. `%stream` routes carry a listener instead, and their
 connections arrive through `handle-stream` (frames) and `handle-stream-event`
 (`opened` / `closed` / `error`).
+
+## Metadata lives in files
+
+Durable metadata is a tree at the app source root, next to `plugin.toml`. The
+host reads it back from the app's **world** — `apps/{name}/` in development,
+`sites/<site>/plugins/{name}/` once installed, both mounted at `/world`:
+
+```text
+doctypes/*.json        one DoctypeMeta per file (the scaffold ships Task.json)
+fixtures/*.json        reference rows, upserted by `name`
+hooks.json             doc events and scheduler: {{"doc_events":{{}},"scheduler":{{}}}}
+reports/*.json         Report rows
+print_formats/*.json   Print Format rows
+server_scripts/*.json  Server Script rows
+client_scripts/*.json  Client Script rows
+```
+
+`ferris build` copies the tree into the package's `world/` template, so the
+package is the one shape `ferris site install-app` copies into a site.
+`ferris app install` and `ferris site install-app` copy it into the world the
+host reads and apply it; `ferris migrate` re-applies every enabled world, and
+`ferris serve`/`ferris dev` validate and apply a bundle before publishing its
+component. A malformed file fails the install or the boot naming the file and
+field.
+
+The files are the source of truth and re-applying is an upsert: a second pass
+never duplicates a row, and removing a file stops managing it without deleting
+stored data. `hooks.json` is parsed and validated today; registering its
+handlers in the hook registry and the scheduler belongs to the host's next
+phase.
 
 The app's own world (`apps/<app>/` in development,
 `sites/<site>/plugins/<app>/` once installed, both mounted at `/world`) is
@@ -104,8 +136,8 @@ without changing identifiers.
 
 ## Permissions (`docperm.toml`)
 
-A WASM descriptor declares DocTypes but has no permissions field. The
-scaffold ships `docperm.toml` next to `plugin.toml`; `ferris site
+A WASM descriptor has no permissions field. The scaffold ships
+`docperm.toml` next to `plugin.toml`; `ferris site
 install-app` applies its `[[permissions]]` rows to that site's database (the
 same rows `ferris role-permissions set` writes). The default grants the
 administrator full rights on `Task`; add a role to let other users in.

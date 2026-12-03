@@ -1,11 +1,19 @@
 // ferris:framework@0.4.0 — the app contract.
 //
-// An app imports the focused interfaces it needs — `types`, `data`, `schema`,
-// `http`, `streams`, `datagrams`, `dns`, `platform`, `config`, `cache`, `jobs`,
-// `pki`, `process`, `events` and `descriptor` — and exports the `ferris-app`
-// world: `describe`, `handle-request`, `doctype-event`, `handle-stream`,
+// An app imports the focused interfaces it needs — `types`, `data`, `http`,
+// `streams`, `datagrams`, `dns`, `platform`, `config`, `cache`, `jobs`, `pki`,
+// `process`, `events` and `descriptor` — and exports the `ferris-app` world:
+// `describe`, `handle-request`, `doctype-event`, `handle-stream`,
 // `handle-stream-event`, `handle-datagram`, `handle-job`, `ui-asset` and
 // `ui-widget`.
+//
+// Durable app metadata does **not** travel through `describe()`: DocTypes,
+// fixtures, hooks, reports, print formats and scripts live as files in the
+// app's own world (`plugins/<app>/`: `doctypes/`, `fixtures/`, `hooks.json`,
+// `reports/`, `print_formats/`, `scripts/`). The host reads and validates
+// those files; `describe()` is only runtime (capabilities, routes, methods,
+// widgets, dashboards, website, config, locales, dependencies, auth and
+// network).
 //
 // The contract is static. A host may be compiled without a vertical (realtime,
 // jobs, email…), and `platform.features()` reports what the running binary
@@ -24,7 +32,7 @@
 // Capabilities are either primordial or specific. The primordial set is always
 // granted and never configured: the app's own world (its files, blobs and
 // `secrets/.env`), its routes including HTTPS, outbound HTTP under policy, the
-// document store, config, schema, the scheduler, notifications and pubsub. The
+// document store, config, the scheduler, notifications and pubsub. The
 // specific set is granted by declaring it — the egress privileges that widen a
 // host boundary (`http-unrestricted`, `tls-client`, `tls-server`, `streams`,
 // `streams-listen`, `udp`, `raw-sockets`, `dns-server`, `process`, `threads`,
@@ -122,7 +130,7 @@ interface types {
 
     /// What an app may reach. Capabilities are either **primordial** (always granted:
     /// `routes`, `http`, `docstore-read`, `docstore-write`, `filesystem`, `config`,
-    /// `schema`, `scheduler`, `notifications`, `pubsub`) or **specific** (granted when
+    /// `scheduler`, `notifications`, `pubsub`) or **specific** (granted when
     /// the app declares them). A capability is a grant on the app, not a check on a
     /// user; `platform.grants` reports the effective set and everything outside it
     /// fails with `permission-denied`.
@@ -162,8 +170,6 @@ interface types {
         scheduler,
         /// Read and write the app's non-secret config keys.
         config,
-        /// Introspect DocType metadata.
-        schema,
         /// Send alerts and messages through the host's delivery infrastructure.
         notifications,
         /// Publish to the app's declared pubsub channels.
@@ -413,13 +419,28 @@ interface data {
         fields: option<list<string>>,
     }
 
-    /// One write: `name` is required by `update`/`delete` and ignored by `create`/`upsert`
-    /// (which take it from the body); `data` is the JSON body, ignored by `delete`;
+    /// One write.
+    ///
+    /// `name` addresses an existing row for `update`/`delete`/`submit`/`cancel` and is
+    /// ignored by `create`/`upsert` (which take it from the body). `ref` is a **batch-local
+    /// handle**: a `create`/`upsert` that sets it registers the name it actually wrote
+    /// (including one minted by a naming series), and a later op in the same `apply` may
+    /// pass that handle instead of `name`. An existing-row op takes exactly one of `name`
+    /// and `ref`. Handles are unique per batch and only resolve to an op that ran earlier.
+    ///
+    /// `data` is the JSON body, ignored by `delete`. Any field value may be
+    /// `{"$ref": "<handle>"}`; the engine replaces it with the resolved name before
+    /// validating/writing, recursively through objects and arrays (child-table rows
+    /// included). Only that exact single-member object is a reference: a plain string is
+    /// never interpreted as one. An unknown handle, a forward reference, a duplicate
+    /// handle, or a `$ref` object with extra/non-string members is `validation-failed`.
+    ///
     /// `disposition` decides whether the app's own handlers re-enter.
     record write-op {
         kind: op-kind,
         doctype: string,
         name: option<string>,
+        ref: option<string>,
         data: option<string>,
         disposition: write-disposition,
     }
@@ -433,6 +454,15 @@ interface data {
         upsert,
         /// Remove the row; returns no document.
         delete,
+        /// Submit a draft row (`draft` -> `submitted`); `name` or `ref` is required and `data`
+        /// must be absent. The transition runs in the same transaction as the batch and
+        /// returns the submitted document. Submitting an already-submitted row is `conflict`,
+        /// not a no-op.
+        submit,
+        /// Cancel a submitted row (`submitted` -> `cancelled`); `name` or `ref` is required and
+        /// `data` must be absent. Same transaction and `conflict` rules as `submit`; a draft
+        /// cannot be cancelled.
+        cancel,
     }
 
     enum write-disposition {
@@ -500,13 +530,19 @@ interface data {
     /// one call covers the single fetch and the batch.
     get: async func(doctype: string, names: list<string>) -> result<list<option<document>>, error>;
 
-    /// Write one document; `none` for `delete`.
+    /// Write one document; `none` for `delete`. A `ref` in this call has no earlier op to
+    /// register it, so it does not resolve; use `apply` for any batch reference.
     write: async func(write: write-op) -> result<option<document>, error>;
 
     /// Apply a batch of writes as **one transaction**: if any op fails (validation,
     /// authorization, conflict, missing row) the whole batch rolls back. Positional result,
     /// `none` for a `delete`. This is the only batch primitive: a `create` op is just a write
-    /// whose `write-op` is `create`.
+    /// whose `write-op` is `create`. A batch may mix DocTypes and dispositions, and may create
+    /// a document and `submit`/`cancel` it in the same call: the transition is part of the
+    /// transaction, so the batch commits the new rows and the new `docstatus` together or
+    /// rolls both back. The `after-*` events of every op are delivered once, after the commit.
+    /// Use `write-op.ref` (and `{"$ref": "<handle>"}` in bodies) to address a row created
+    /// earlier in the same batch when its name is only known after the series is minted.
     apply: async func(ops: list<write-op>) -> result<list<option<document>>, error>;
 
     /// Count without materialising rows: the host pushes predicates and the count into SQL
@@ -558,29 +594,6 @@ interface data {
     /// caller: a method the app does not override is `permission-denied`, and re-entering the
     /// caller's own entry is impossible.
     call: async func(name: string, params: string) -> result<string, error>;
-}
-
-/// Declarative schema for an app that needs the full DocType shape.
-///
-/// `descriptor.doctype` is the convenient subset the host validates at load.
-/// When an app needs a property that subset does not carry (naming type, a
-/// stored view, `allow-on-submit`, tracked changes, per-field print/report
-/// flags, `mask`, …), it calls `declare-doctype` **inside `describe()`** with a
-/// `ferris_schema::DoctypeMeta` JSON document (the registry definition; the
-/// `data.meta` projection is the read-side wire shape). The host
-/// stages the declaration, validates it against the app's ownership and the
-/// canonical fieldtype list, and registers it with the schema registry before
-/// the component serves a request.
-interface schema {
-    use types.{error};
-
-    /// Declare one DocType from its JSON metadata (`ferris_schema::DoctypeMeta`).
-    ///
-    /// The name must not collide with a framework DocType or another app's, and
-    /// every `fieldtype` must be in `data.field-types`. A declaration that
-    /// fails any check fails `describe()` itself, so a half-declared schema can
-    /// never serve traffic.
-    declare-doctype: async func(definition: string) -> result<_, error>;
 }
 
 /// One outbound HTTP call. The host owns the socket and enforces the policy; the guest controls
@@ -875,12 +888,15 @@ interface platform {
     /// header or the host default. `request-id` is the inbound request's
     /// correlation id when the request carries one (`x-request-id`,
     /// `x-correlation-id` or `x-frappe-request-id`); it is `none` for jobs,
-    /// stream events and any call that is not an HTTP request.
+    /// stream events and any call that is not an HTTP request. `job-id` is the
+    /// claimed background job's id for `handle-job` and `none` everywhere else,
+    /// so a guest can correlate its own lines with the job row.
     record execution-context {
         site: string,
         locale: string,
         timezone: string,
         request-id: option<string>,
+        job-id: option<string>,
     }
 
     /// `name` is the row name for a row-level check, `none` for a DocType-wide one.
@@ -1132,73 +1148,6 @@ interface events {
     /// manages a server. `"sms"` requires a host SMS provider and fails closed when none is
     /// configured.
     notify: async func(to: string, channel: string, title: string, message: string) -> result<_, error>;
-}
-
-/// The data half of a declaration: one DocType and its fields.
-interface descriptor-data {
-    use descriptor-ui.{doc-view};
-
-    /// One document type. `allow-*` flags are closed by default (the host opens only what the
-    /// app declares, and authorization still flows through the engine's per-role checks);
-    /// `is-single` declares exactly one document named after the doctype; `in-*` turn on desk
-    /// views (the list view is always available for app doctypes). `indexes` decide which
-    /// fields the Desk offers as columns and `list-default-order` is `"<field> <asc|desc>"` (an
-    /// unknown field or direction falls back, never fails).
-    record doctype {
-        name: string,
-        is-submittable: bool,
-        is-single: bool,
-        allow-submit: bool,
-        allow-cancel: bool,
-        allow-amend: bool,
-        allow-delete: bool,
-        allow-copy: bool,
-        allow-print: bool,
-        allow-rename: bool,
-        in-calendar: bool,
-        in-kanban: bool,
-        in-gantt: bool,
-        in-tree-view: bool,
-        in-report-view: bool,
-        /// Projected onto `DoctypeMeta.view`/`dashboard`.
-        view: doc-view,
-        fields: list<field>,
-        indexes: list<index>,
-        list-default-order: option<string>,
-    }
-
-    variant field {
-        name(string),
-        config(field-config),
-    }
-
-    /// `in-list-view` is opt-in: silence means the field is not a list column.
-    record field-config {
-        name: string,
-        fieldtype: option<string>,
-        label: option<string>,
-        options: option<string>,
-        reqd: bool,
-        read-only: bool,
-        read-only-on-load: bool,
-        hidden: bool,
-        columns: u8,
-        permlevel: u8,
-        placeholder: option<string>,
-        description: option<string>,
-        depends-on: option<string>,
-        min-value: option<string>,
-        max-value: option<string>,
-        precision: option<u8>,
-        default: option<string>,
-        in-list-view: option<bool>,
-    }
-
-    /// An index over the doctype's own fields; the host derives the physical name.
-    record index {
-        fields: list<string>,
-        unique: bool,
-    }
 }
 
 /// The UI half of a declaration: themes, navigation, methods, the one form view, the widget
@@ -1475,7 +1424,6 @@ interface descriptor-network {
 /// app asks for. The host projects the list by kind and derives its registries from it.
 interface descriptor {
     use types.{capability, route-auth, http-policy, tls-client, tls-server};
-    use descriptor-data.{doctype};
     use descriptor-ui.{
         theme, folder, workspace, method, form-view, widget-def, dashboard, website-route,
         config-item,
@@ -1483,13 +1431,12 @@ interface descriptor {
     use descriptor-network.{route};
 
     /// One thing the app declares. Every entry is optional: an app lists only what it uses,
-    /// and an absent kind is an empty section, never a filled-in default.
+    /// and an absent kind is an empty section, never a filled-in default. Durable metadata
+    /// (DocTypes, fixtures, hooks, reports, print formats, scripts) is **not** declared here:
+    /// it lives as files under `plugins/<app>/` and the host applies it from there.
     variant declaration {
         /// Mount one HTTP or stream route.
         route(route),
-        /// Register one DocType (the convenient subset; `schema.declare-doctype` is the
-        /// full-shape escape hatch).
-        doctype(doctype),
         /// Register one UI theme.
         theme(theme),
         /// Group workspace icons on the desk grid.
@@ -1528,7 +1475,7 @@ interface descriptor {
 
     /// Everything an app advertises in `describe()`. `capabilities` is what the app asks the
     /// operator for; anything not covered by a granted one fails with `permission-denied`.
-    /// `declarations` is the flat list the host projects by kind: routes, DocTypes, themes,
+    /// `declarations` is the flat list the host projects by kind: routes, themes,
     /// folders, workspaces, methods, the form view, widgets, dashboards, website routes, config
     /// keys, locales, assets, subscriptions, the network defaults and boot dependencies.
     /// `version` is the app's own version string, when it has one.
@@ -1555,13 +1502,20 @@ interface descriptor {
 /// blocks a p3 I/O task traps — so a guest implements these nine as `async fn`. The app's
 /// request and response bodies are `stream<u8>` (`types.request` / `types.response`); outbound
 /// `http` bodies stay `list<u8>` under the host's policy caps.
+///
+/// Every export runs under the operator's **epoch budget** for its kind: `http_call_budget_ms`
+/// for `handle-request` and the request-shaped exports, `job_call_budget_ms` narrowed by the
+/// job row's own timeout for `handle-job`, `describe_budget_ms` for `describe`, and
+/// `lifecycle_budget_ms` for the lifecycle hooks and document events. An export that outlives
+/// its budget is interrupted and the host reports the typed `timeout` variant (HTTP 504), not a
+/// generic trap. `ferris.toml`'s `[wasm]` section configures the values; each one has an
+/// operator ceiling that fails the boot when exceeded.
 world ferris-app {
     use types.{error, request, response, stream-event};
     use descriptor.{descriptor};
 
     import types;
     import data;
-    import schema;
     import http;
     import streams;
     import datagrams;
@@ -1578,12 +1532,16 @@ world ferris-app {
     /// Typed descriptor: capabilities and the flat list of declarations.
     ///
     /// The host calls this **once per instance**: at load, and again on the
-    /// replacement instance after a trap. It caches the answer (descriptor,
-    /// methods and the `DocType`s staged through `schema.declare-doctype`) and
-    /// serves every later read from that cache, so an app must not expect the
-    /// host to re-describe itself per request. A reload is a new instance and
-    /// describes itself again; an app that needs a changed declaration must be
-    /// reloaded.
+    /// replacement instance after a trap. It caches the answer (descriptor and
+    /// methods) and serves every later read from that cache, so an app must not
+    /// expect the host to re-describe itself per request. A reload is a new
+    /// instance and describes itself again; an app that needs a changed
+    /// declaration must be reloaded. DocTypes and the rest of the durable
+    /// metadata are files under the app's world, not declarations here.
+    ///
+    /// Runs under `describe_budget_ms` (default 30 s): a large declaration is
+    /// not clipped by the request budget. An expired deadline is the typed
+    /// `timeout` error, and the instance is rebuilt before it is published.
     export describe: async func() -> result<descriptor, error>;
 
     /// Dispatch one inbound HTTP request. `route-id` names the matched route (or
@@ -1593,9 +1551,9 @@ world ferris-app {
     /// and a conflicting session cookie; the body is relayed from the returned `stream<u8>`, so
     /// a large reply is streamed instead of materialised in one guest buffer.
     ///
-    /// The host also reserves **`virtual-call`** for the data source of a `DocType` the app
-    /// declares with `"is_virtual": true` through `schema.declare-doctype` (the descriptor
-    /// subset carries no such flag): that `DocType` owns no `tab…` rows, and every
+    /// The host also reserves **`virtual-call`** for the data source of a virtual
+    /// `DocType` the app registers from `plugins/<app>/doctypes/*.json` with
+    /// `"is_virtual": true`: that `DocType` owns no `tab…` rows, and every
     /// `list`/`get`/`create`/`update`/`delete`/`count` the engine performs on it is dispatched
     /// here instead of to storage. No network request
     /// can carry this id — it is only produced host-side, after the engine has authorized the
@@ -1642,8 +1600,8 @@ world ferris-app {
     /// server keeps running.
     ///
     /// The host also reserves **`virtual-field`** for a Virtual **DocField**: a field the app
-    /// declares with `"virtual": true` through `schema.declare-doctype` (the descriptor subset
-    /// carries no such flag). The field is never persisted; the engine computes it on every read
+    /// registers from `plugins/<app>/doctypes/*.json` with `"virtual": true`. The field is
+    /// never persisted; the engine computes it on every read
     /// and rejects a write to it. The synthetic request is `POST /virtual-field` with:
     ///
     /// ```json
@@ -1661,7 +1619,7 @@ world ferris-app {
     /// equivalent.
     ///
     /// The host also reserves **`app-install`**, **`app-migrate`** and **`app-uninstall`** for
-    /// an app's own lifecycle: the one place an app prepares durable data, schema or
+    /// an app's own lifecycle: the one place an app prepares durable data or
     /// migrations when it is installed, upgraded or removed. They ride on this export, so an
     /// app built against an older contract keeps loading and simply answers `404` (or the
     /// typed `not-found`) for the ids it does not implement; the host treats that as "no hook"
@@ -1679,7 +1637,8 @@ world ferris-app {
     /// logs the failure. The hooks run once per command, never per request, and are dispatched
     /// as the command's principal (anonymous for `ferris app install`/`remove`, the site
     /// operator for site commands). See the `ferris` CLI's `app`/`site` commands for the
-    /// exact call sites.
+    /// exact call sites. They run under `lifecycle_budget_ms` (default 60 s), not the request
+    /// budget: a migration is deploy-time work.
     ///
     /// A declared route whose id is `virtual-call`, `virtual-field`, `app-install`,
     /// `app-migrate` or `app-uninstall` is refused at load: the host owns those ids, and a
@@ -1739,6 +1698,11 @@ world ferris-app {
     /// schedule or `jobs.enqueue`) and routes each here with its JSON payload. The
     /// returned string is the job's result. A claimed job no loaded plugin handles fails loudly
     /// (retry, then dead-letter) rather than being dropped.
+    ///
+    /// The epoch deadline is `min(job.timeout, [wasm] job_call_budget_ms)`: the operator
+    /// ceiling always wins, and a job row with a shorter timeout is interrupted sooner. The
+    /// default budget is 60 s, independent of the request budget; an expired deadline is the
+    /// typed `timeout` error (the worker's retry policy decides what happens next).
     export handle-job: async func(job-type: string, payload: string) -> result<string, error>;
 
     /// Serve one UI asset: `path` names a script, stylesheet or image inside the plugin and the

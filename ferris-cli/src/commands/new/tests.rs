@@ -4,6 +4,7 @@ use super::config_files::{
     render_app_catalogue, render_bench_toml, render_standalone_toml, write_locales,
 };
 use super::lib_rs::render_lib_rs;
+use super::metadata::{render_hooks, render_task_doctype, render_task_fixture, write_metadata};
 use super::project_docs::render_readme;
 use super::toolchain::render_toolchain_toml;
 
@@ -38,13 +39,15 @@ fn lib_rs_matches_the_world_export_signatures() {
     let src = render_lib_rs("my-app");
     assert!(src.contains("wit_bindgen::generate!"));
     assert!(src.contains("async fn describe() -> Result<descriptor::Descriptor, Error>"));
-    assert!(src.contains("descriptor_data::Field::Name(\"subject\".to_string())"));
-    assert!(src.contains("indexes: Vec::new()"));
-    // A declared doctype states how its documents open; a scaffold that
-    // omits `view` does not compile against the record.
+    // DocTypes are files, not declarations: the template points at the bundle
+    // and must not emit the retired `Declaration::Doctype`.
     assert!(
-        src.contains("view: descriptor_ui::DocView::Form"),
-        "the scaffold must declare the doctype's view kind"
+        src.contains("doctypes/Task.json"),
+        "the scaffold must say where the DocType metadata lives"
+    );
+    assert!(
+        !src.contains("Declaration::Doctype"),
+        "DocTypes are no longer declared in `describe()`"
     );
     // The request crosses as a typed record (method/path/query/headers/body
     // bytes) and the reply as a typed response, not two `String`s. The
@@ -174,7 +177,6 @@ fn lib_rs_declares_capabilities_and_declarations() {
     assert!(src.contains("descriptor::Declaration::AuthMode(types::RouteAuth::None)"));
     assert!(src.contains("descriptor::Declaration::Route(descriptor_network::Route"));
     assert!(src.contains("kind: descriptor_network::RouteKind::Http"));
-    assert!(src.contains("descriptor::Declaration::Doctype(descriptor_data::Doctype"));
     assert!(src.contains("descriptor::Declaration::Method(descriptor_ui::Method"));
     assert!(src.contains("descriptor::Declaration::Folder(descriptor_ui::Folder"));
     assert!(src.contains("descriptor::Declaration::Workspace(descriptor_ui::Workspace"));
@@ -226,7 +228,6 @@ fn lib_rs_uses_the_focused_interfaces_only() {
     }
     for module in [
         "descriptor",
-        "descriptor_data",
         "descriptor_network",
         "descriptor_ui",
         "data",
@@ -335,6 +336,25 @@ fn the_readme_describes_the_current_contract_once() {
         !readme.contains("`streams` and `streams`"),
         "the scaffold needs exactly one specific grant"
     );
+    assert!(
+        readme.contains("## Metadata lives in files"),
+        "the README must explain where the durable metadata lives"
+    );
+    for entry in [
+        "doctypes/*.json",
+        "fixtures/*.json",
+        "hooks.json",
+        "reports/*.json",
+        "print_formats/*.json",
+        "server_scripts/*.json",
+        "client_scripts/*.json",
+    ] {
+        assert!(readme.contains(entry), "the README must list `{entry}`");
+    }
+    assert!(
+        readme.contains("ferris migrate"),
+        "the README must say when the files are applied"
+    );
 }
 
 /// The scaffold's first request must mount. `path = "/"` is refused by the
@@ -390,5 +410,68 @@ fn the_scaffold_declares_and_ships_the_english_locale() {
     let catalog = ferris_core::i18n::Catalog::from_toml(locale, &text)
         .expect("the scaffold catalogue parses");
     assert!(!catalog.is_empty(), "the catalogue cannot be empty");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The scaffold ships the durable metadata tree and every file it writes is
+/// valid against the same loader the host uses at install and boot.
+#[test]
+fn the_scaffold_ships_a_valid_metadata_tree() {
+    let dir = std::env::temp_dir().join(format!("ferris-new-metadata-{}", uuid::Uuid::new_v4()));
+    write_metadata(&dir, "my-app").expect("the scaffold writes the metadata tree");
+
+    let doctype =
+        std::fs::read_to_string(dir.join("doctypes/Task.json")).expect("doctypes/Task.json exists");
+    let meta: ferris_schema::DoctypeMeta =
+        serde_json::from_str(&doctype).expect("Task.json is a DoctypeMeta");
+    assert_eq!(meta.name, "Task");
+    assert_eq!(meta.title_field.as_deref(), Some("subject"));
+    for (fieldname, fieldtype) in [
+        ("subject", "Data"),
+        ("status", "Select"),
+        ("due_date", "Date"),
+    ] {
+        let field = meta
+            .fields
+            .iter()
+            .find(|field| field.fieldname == fieldname)
+            .unwrap_or_else(|| panic!("Task declares `{fieldname}`"));
+        assert_eq!(field.fieldtype, fieldtype, "{fieldname}");
+    }
+
+    let hooks: ferris_api::app_metadata::HooksFile =
+        serde_json::from_str(&render_hooks()).expect("hooks.json is a HooksFile");
+    assert!(hooks.doc_events.is_empty() && hooks.scheduler.is_empty());
+    assert!(
+        std::fs::read_to_string(dir.join("hooks.json"))
+            .unwrap()
+            .contains("\"doc_events\"")
+    );
+
+    let fixture: serde_json::Value =
+        serde_json::from_str(&render_task_fixture()).expect("the fixture is JSON");
+    assert_eq!(fixture["doctype"], "Task");
+    assert_eq!(fixture["records"][0]["name"], "TASK-EXAMPLE");
+    assert!(dir.join("fixtures/task.json").is_file());
+
+    for entry in [
+        "reports",
+        "print_formats",
+        "server_scripts",
+        "client_scripts",
+    ] {
+        assert!(dir.join(entry).is_dir(), "the scaffold creates `{entry}/`");
+    }
+
+    // The real loader/validator: names, fieldtypes and the fixture target.
+    let bundle = crate::commands::plugin_world::read_world_metadata(&dir)
+        .expect("the scaffold bundle is valid");
+    assert_eq!(bundle.doctypes.len(), 1);
+    assert_eq!(bundle.fixtures.len(), 1);
+    assert!(bundle.hooks.is_some());
+
+    // The DocType declaration is data, not a second copy in `describe()`.
+    assert!(render_task_doctype("my-app").contains("\"name\": \"Task\""));
+
     std::fs::remove_dir_all(&dir).ok();
 }

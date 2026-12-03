@@ -11,6 +11,25 @@ fn test_default_config() {
 }
 
 #[test]
+fn the_short_db_section_sets_the_slow_query_threshold() {
+    // `[db]` folds into `[database]` before the defaults are merged, so the
+    // concise spelling never collides with the serialized default section.
+    let file = toml::from_str::<toml::Value>("[db]\nslow_query_ms = 250\n").expect("toml");
+    let file = super::load::fold_db_section(file);
+    let mut merged = toml::Value::try_from(CliConfig::default()).unwrap();
+    merge_toml(&mut merged, file);
+    let config: CliConfig = merged.try_into().expect("config");
+    assert_eq!(config.database.slow_query_ms, 250);
+    assert_eq!(
+        config.database.r#type, "postgres",
+        "the rest of [database] keeps its defaults"
+    );
+
+    let default = CliConfig::default();
+    assert_eq!(default.database.slow_query_ms, 500);
+}
+
+#[test]
 fn test_partial_config_merges_defaults() {
     let partial = r#"
 [database]
@@ -32,6 +51,64 @@ name = "app"
         PathBuf::from("./plugins"),
         "an absent [apps] section still points at `ferris build`'s output"
     );
+}
+
+#[test]
+fn wasm_budgets_parse_from_their_section() {
+    let text = r#"
+[wasm]
+http_call_budget_ms = 250
+job_call_budget_ms = 5_000
+describe_budget_ms = 4_000
+lifecycle_budget_ms = 6_000
+max_http_call_budget_ms = 500
+"#;
+    let mut merged = toml::Value::try_from(CliConfig::default()).unwrap();
+    merge_toml(&mut merged, toml::from_str::<toml::Value>(text).unwrap());
+    let config: CliConfig = merged.try_into().unwrap();
+    assert_eq!(config.wasm.http_call_budget_ms, 250);
+    assert_eq!(config.wasm.job_call_budget_ms, 5_000);
+    assert_eq!(config.wasm.max_http_call_budget_ms, 500);
+    // Absent keys keep their defaults.
+    assert_eq!(config.wasm.max_job_call_budget_ms, 900_000);
+}
+
+/// The per-app pool sizes are the operator's contract: zero, an override above
+/// the ceiling, and a default above the ceiling are all refused with the app
+/// named.
+#[test]
+fn the_instance_pool_is_validated_including_per_app_overrides() {
+    let mut config = WasmConfig::default();
+    assert_eq!(config.instances_per_app, 1);
+    assert_eq!(config.max_instances_per_app, 32);
+    assert!(config.validate().is_ok());
+
+    config.instances_per_app = 0;
+    assert!(config.validate().is_err());
+
+    config.instances_per_app = 1;
+    config.app_instances.insert("crm".to_string(), 4);
+    assert!(config.validate().is_ok());
+    config.app_instances.insert("crm".to_string(), 0);
+    let error = config.validate().expect_err("zero is invalid");
+    assert!(error.contains("crm"), "{error}");
+
+    config.app_instances.insert("crm".to_string(), 64);
+    let error = config.validate().expect_err("the ceiling wins");
+    assert!(error.contains("crm"), "{error}");
+    assert!(error.contains("max_instances_per_app"), "{error}");
+}
+
+#[test]
+fn a_budget_above_its_ceiling_is_refused() {
+    let config = WasmConfig {
+        http_call_budget_ms: 400,
+        max_http_call_budget_ms: 200,
+        ..WasmConfig::default()
+    };
+    let error = config.validate().expect_err("the ceiling must win");
+    assert!(error.contains("http_call_budget_ms"), "{error}");
+    assert!(error.contains("max_http_call_budget_ms"), "{error}");
 }
 
 #[test]
@@ -164,6 +241,7 @@ fn parses_postgres_url_into_structured_config() {
         user: "x".into(),
         password: "x".into(),
         max_connections: 20,
+        slow_query_ms: 500,
         ssl_mode: "prefer".into(),
     };
     assert!(super::load::apply_database_url(
@@ -240,6 +318,7 @@ fn rejects_unsupported_database_url_scheme() {
         user: "x".into(),
         password: "x".into(),
         max_connections: 20,
+        slow_query_ms: 500,
         ssl_mode: "prefer".into(),
     };
     assert!(!super::load::apply_database_url(

@@ -102,6 +102,16 @@ pub async fn record_request(
     let method = request.method().as_str().to_string();
     let path = request.uri().path().to_string();
     let query = request.uri().query().unwrap_or_default().to_string();
+    // The correlation id is read here, before the handler consumes the
+    // request: the row must name the same id the guest logs under.
+    let request_id = crate::request_context::request_id(request.headers());
+    // The app that served this path, when it is an app namespace; `None` for a
+    // framework route. Declared routes (an app-owned path at the root) cannot
+    // be attributed from the path alone and stay `None`.
+    let (app, export) = match plugin_target(&path) {
+        (Some(app), export) => (Some(app), export),
+        (None, _) => method_target(&state, &path).unwrap_or((None, None)),
+    };
     let ip = trusted_client_ip(
         request.headers(),
         request_peer(&request),
@@ -159,6 +169,9 @@ pub async fn record_request(
         ip,
         user,
         external_api,
+        app,
+        export,
+        request_id,
     };
 
     enqueue_request(&state.api.pool, finished);
@@ -375,6 +388,71 @@ struct FinishedRequest {
     ip: String,
     user: Option<String>,
     external_api: bool,
+    /// The app whose namespace served the request (`/plugins/{app}`,
+    /// `/api/plugins/{app}`), when the path names one.
+    app: Option<String>,
+    /// The guest export the request reached; `handle-request` for an app
+    /// namespace, `describe` for the descriptor endpoint.
+    export: Option<String>,
+    /// Inbound correlation id, so the row joins the guest's own log lines.
+    request_id: Option<String>,
+}
+
+/// The app and export a path names, when it names one.
+///
+/// Only the two app namespaces carry the app in the path. A declared route
+/// (`/webhooks/stripe`) is app-owned but indistinguishable from a framework
+/// path at the logger, so it stays unattributed rather than mislabelled.
+pub(super) fn plugin_target(path: &str) -> (Option<String>, Option<String>) {
+    let (prefix, rest) = if let Some(rest) = path.strip_prefix("/api/plugins/") {
+        ("/api/plugins/", rest)
+    } else if let Some(rest) = path.strip_prefix("/plugins/") {
+        ("/plugins/", rest)
+    } else {
+        return (None, None);
+    };
+    let Some(app) = rest.split('/').next().filter(|segment| !segment.is_empty()) else {
+        return (None, None);
+    };
+    // `/plugins/{app}` is the descriptor endpoint, `/ws`/`/stream/*` are the
+    // stream export, `/widget/*` is SSR, and everything else is the request
+    // export. The app namespace is the request export throughout.
+    let export = if prefix == "/plugins/" {
+        if rest == app {
+            "describe"
+        } else if rest.starts_with(&format!("{app}/ws"))
+            || rest.starts_with(&format!("{app}/stream/"))
+        {
+            "handle-stream"
+        } else if rest.starts_with(&format!("{app}/widget/")) {
+            "ui-widget"
+        } else {
+            "handle-request"
+        }
+    } else {
+        "handle-request"
+    };
+    (Some(app.to_string()), Some(export.to_string()))
+}
+
+/// The app that owns an `/api/method/<name>` call, when the registry says one
+/// does.
+///
+/// A method may be inherited (`base`) and overridden by an app; the last
+/// non-base owner is the code that actually ran. A framework-only method stays
+/// unattributed.
+fn method_target(state: &AppState, path: &str) -> Option<(Option<String>, Option<String>)> {
+    let method = path.strip_prefix("/api/method/")?;
+    if method.is_empty() || method.contains('/') {
+        return None;
+    }
+    let owners = state.api.methods.owners(method);
+    let app = owners
+        .iter()
+        .rev()
+        .find(|owner| owner.as_str() != "base")?
+        .clone();
+    Some((Some(app), Some("handle-request".to_string())))
 }
 
 /// Write the `Path Log`/`API Request Log`/`Error Log`/`View Log` rows of one
@@ -392,8 +470,14 @@ async fn write_request_rows(pool: &Db, request: FinishedRequest) {
         ip,
         user,
         external_api,
+        app,
+        export,
+        request_id,
     } = request;
     let user = user.as_deref();
+    let app = app.as_deref();
+    let export = export.as_deref();
+    let request_id = request_id.as_deref();
     write_row(
         pool,
         "Path Log",
@@ -404,6 +488,9 @@ async fn write_request_rows(pool: &Db, request: FinishedRequest) {
             "duration_ms": duration_ms,
             "user": user,
             "ip_address": ip,
+            "app": app,
+            "export": export,
+            "request_id": request_id,
         }),
     )
     .await;
@@ -430,6 +517,9 @@ async fn write_request_rows(pool: &Db, request: FinishedRequest) {
                 "duration_ms": duration_ms,
                 "user": user,
                 "ip_address": ip,
+                "app": app,
+                "export": export,
+                "request_id": request_id,
             }),
         )
         .await;
@@ -551,6 +641,9 @@ mod queue_tests {
             ip: String::new(),
             user: None,
             external_api: false,
+            app: None,
+            export: None,
+            request_id: None,
         }
     }
 

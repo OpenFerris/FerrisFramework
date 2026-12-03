@@ -316,10 +316,10 @@ impl Server {
             }
         };
 
-        // Audit sink: the events are emitted by `ferris-api` (login/logout) and
-        // `ferris-files` (file reads), which cannot depend on the host. The
-        // sink spawns the write so a slow insert never delays the operation it
-        // describes; without it, `record` is a no-op.
+        // Audit sink: the events are emitted by `ferris-api` (login/logout),
+        // `ferris-files` (file reads) and the CLI (app lifecycle), which cannot
+        // depend on the host. The sink spawns the write so a slow insert never
+        // delays the operation it describes; without it, `record` is a no-op.
         let audit_pool = pool.clone();
         let installed = ferris_core::audit::set_sink(std::sync::Arc::new(move |event| {
             let pool = audit_pool.clone();
@@ -363,6 +363,20 @@ impl Server {
                     } => {
                         crate::observability::record_access(&pool, &user, &file_type, &reference)
                             .await;
+                    }
+                    ferris_core::audit::AuditEvent::AppLifecycle {
+                        app,
+                        action,
+                        principal,
+                    } => {
+                        crate::observability::record_activity(
+                            &pool,
+                            &format!("app_{action}"),
+                            &principal,
+                            "",
+                            &format!("App `{app}`: {action}"),
+                        )
+                        .await;
                     }
                 }
             });
@@ -416,10 +430,13 @@ impl Server {
 
         // The default job queue is built before the modules boot, so the
         // `QueuePort` handle is available to a module's `boot` and not only to
-        // the worker/scheduler started later.
+        // the worker/scheduler started later. A process that can *produce* a
+        // job needs the handle too: the API node enqueues prepared reports
+        // even when the worker runs in another process.
         #[cfg(feature = "jobs")]
         let app_queue = if settings.roles.has(ServerRole::Worker)
             || settings.roles.has(ServerRole::Scheduler)
+            || settings.roles.has(ServerRole::Api)
         {
             Some(crate::background::build_default_queue(settings, &pool).await?)
         } else {
@@ -463,6 +480,10 @@ impl Server {
         // idempotent like the integrations install so a hot reload or a plugin
         // that adds DocTypes can re-run it.
         ferris_api::tags::install(pool.clone());
+        // Report filters: refuse a `Report` row whose declarative `filters`
+        // JSON the runner could not use. Same idempotent install point as the
+        // tag hooks above, after the catalog is registered.
+        ferris_api::report_filters::install();
 
         let handles = ferris_core::ports::ServiceHandles::new();
         #[cfg(feature = "jobs")]
@@ -513,6 +534,7 @@ impl Server {
         let app = build_router(
             settings,
             pool,
+            service_ctx.handles.clone(),
             auth_state,
             session_handlers,
             backend,
@@ -584,6 +606,7 @@ impl Server {
             // the scheduler role becomes self-contained like Frappe's.
             let app_worker = crate::background::start_app_worker(
                 settings,
+                &bg_pool,
                 app_queue.clone(),
                 #[cfg(feature = "integrations")]
                 integrations_worker,

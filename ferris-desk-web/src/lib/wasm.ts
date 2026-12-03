@@ -16,6 +16,7 @@ import type {
   Envelope,
   FormCommand,
   FormEnvelope,
+  FormView,
   ListCommand,
   ListEnvelope,
 } from "../types/bridge";
@@ -223,6 +224,53 @@ export function dispatchForm(
   command: FormCommand,
 ): Envelope<FormEnvelope> {
   return parseEnvelope<FormEnvelope>(module.form_dispatch(handle, JSON.stringify(command)));
+}
+
+/**
+ * Re-read an open form's projection without dispatching a command.
+ *
+ * `form_view` answers the bare `FormView`, not an envelope, and a view has its
+ * own `error` field (a `MessageKey` or `null`). `parseEnvelope` would mistake
+ * that property for the facade's failure marker, so this wrapper recognises the
+ * failure shape by its `{ code, message }` pair instead. It is a core read,
+ * never a document read: the adapter uses it for `ferris.refresh_field`, which
+ * must repaint one field without going back to `/api`.
+ */
+export function readFormView(
+  module: FormArtifact,
+  handle: number,
+): Envelope<FormView> {
+  const text = module.form_view(handle);
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch (failure) {
+    return {
+      ok: false,
+      error: {
+        code: "parse",
+        message: `form_view returned invalid JSON: ${describe(failure)}`,
+      },
+    };
+  }
+  if (raw !== null && typeof raw === "object" && !Array.isArray(raw)) {
+    const failure = (raw as { error?: unknown }).error;
+    if (
+      failure !== null &&
+      typeof failure === "object" &&
+      typeof (failure as { code?: unknown }).code === "string" &&
+      typeof (failure as { message?: unknown }).message === "string"
+    ) {
+      return {
+        ok: false,
+        error: {
+          code: (failure as { code: string }).code,
+          message: (failure as { message: string }).message,
+        },
+      };
+    }
+  }
+  return { ok: true, value: raw as FormView };
 }
 
 export function openList(

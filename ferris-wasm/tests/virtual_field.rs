@@ -27,13 +27,57 @@
 //! and the test skips — loudly, on stdout — when the component is absent, so a
 //! fresh clone stays green without prebuilt binaries in the repository.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use ferris_core::{DatabaseConfig, DatabaseType, DocumentError, Error, SslMode, Value};
 use ferris_db::create_pool;
 use ferris_document::engine::{DocumentEngine, EngineContext};
 use ferris_wasm::{PluginStore, RuntimeConfig, SharedRuntime};
+
+mod support;
+
+/// The stored DocTypes (one virtual field each) the host registers from the
+/// app's `doctypes/` bundle.
+const DEFINITIONS: [&str; 4] = [
+    r#"{
+    "name": "ProbeField",
+    "module": "probe",
+    "fields": [
+        {"fieldname": "title", "fieldtype": "Data", "label": "Title"},
+        {"fieldname": "upper", "fieldtype": "Data", "label": "Upper", "virtual": true}
+    ]
+}"#,
+    r#"{
+    "name": "ProbeFieldFails",
+    "module": "probe",
+    "fields": [
+        {"fieldname": "title", "fieldtype": "Data", "label": "Title"},
+        {"fieldname": "explode", "fieldtype": "Data", "label": "Explode", "virtual": true}
+    ]
+}"#,
+    r#"{
+    "name": "ProbeFieldMissing",
+    "module": "probe",
+    "fields": [
+        {"fieldname": "title", "fieldtype": "Data", "label": "Title"},
+        {"fieldname": "unhandled", "fieldtype": "Data", "label": "Unhandled", "virtual": true}
+    ]
+}"#,
+    r#"{
+    "name": "ProbeFieldRedacted",
+    "module": "probe",
+    "fields": [
+        {"fieldname": "title", "fieldtype": "Data", "label": "Title"},
+        {"fieldname": "api_secret", "fieldtype": "Password", "label": "API Secret"},
+        {"fieldname": "leak", "fieldtype": "Data", "label": "Leak", "virtual": true}
+    ]
+}"#,
+];
+
+/// The virtual provider and the schema registry are process-wide, so these
+/// multi-thread tests must not replace each other's registration mid-read.
+static GLOBAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 async fn store() -> PluginStore {
     let runtime = Arc::new(
@@ -56,6 +100,7 @@ async fn store() -> PluginStore {
         idle_timeout_secs: 300,
         max_lifetime_secs: 3600,
         ssl_mode: SslMode::Disable,
+        slow_query_ms: 500,
         schema: None,
     })
     .await
@@ -64,12 +109,11 @@ async fn store() -> PluginStore {
 }
 
 fn fixture() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/probe-virtual/target/wasm32-wasip2/debug/probe_virtual.wasm")
+    support::resolve("tests/fixtures/probe-virtual/target/wasm32-wasip2/debug/probe_virtual.wasm")
 }
 
-/// Load the fixture and wire its schema (which registers every virtual field
-/// provider).
+/// Load the fixture and register its schema (which registers every virtual
+/// field provider).
 async fn wired_store() -> Option<Arc<PluginStore>> {
     let path = fixture();
     if !path.exists() {
@@ -84,6 +128,15 @@ async fn wired_store() -> Option<Arc<PluginStore>> {
         .swap_load_and_wire(&bytes, "probe")
         .await
         .expect("probe-virtual must load and wire");
+    store
+        .register_app_doctypes(
+            "probe",
+            DEFINITIONS
+                .iter()
+                .map(|definition| (*definition).to_string())
+                .collect(),
+        )
+        .expect("the app's DocType metadata must register");
     Some(store)
 }
 
@@ -108,6 +161,7 @@ fn body(pairs: &[(&str, &str)]) -> Value {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_engine_computes_a_wasm_virtual_field_and_refuses_writes() {
+    let _guard = GLOBAL.lock().await;
     let Some(store) = wired_store().await else {
         return;
     };
@@ -175,6 +229,7 @@ async fn the_engine_computes_a_wasm_virtual_field_and_refuses_writes() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_failing_provider_and_an_unserved_field_stay_typed() {
+    let _guard = GLOBAL.lock().await;
     let Some(store) = wired_store().await else {
         return;
     };
@@ -216,6 +271,7 @@ async fn a_failing_provider_and_an_unserved_field_stay_typed() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_guest_only_sees_the_redacted_document() {
+    let _guard = GLOBAL.lock().await;
     let Some(store) = wired_store().await else {
         return;
     };

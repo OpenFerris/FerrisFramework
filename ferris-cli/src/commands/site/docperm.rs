@@ -28,7 +28,7 @@ struct DocPermFile {
 
 /// One `[[permissions]]` entry. Every right defaults to `false`, matching
 /// `DocPermRow::default`: a row that names nothing grants nothing.
-// One row mirrors `DocPermRow`, whose thirteen rights are independent booleans
+// One row mirrors `DocPermRow`, whose fifteen rights are independent booleans
 // by design: a bitmask here would be a second policy vocabulary to maintain.
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Deserialize)]
@@ -64,6 +64,8 @@ struct DocPermEntry {
     #[serde(default)]
     export: bool,
     #[serde(default)]
+    select: bool,
+    #[serde(default)]
     set_user_permissions: bool,
     #[serde(default)]
     if_owner: bool,
@@ -90,6 +92,7 @@ impl DocPermEntry {
             report: self.report,
             import: self.import,
             export: self.export,
+            select: self.select,
             set_user_permissions: self.set_user_permissions,
             if_owner: self.if_owner,
             apply_to_all_doctypes: self.all_doctypes,

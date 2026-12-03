@@ -13,6 +13,14 @@ pub struct DatabaseConfig {
     pub password: String,
     pub max_connections: u32,
     pub ssl_mode: String,
+    /// Statements slower than this are logged (`0` disables the check).
+    #[serde(default = "default_slow_query_ms")]
+    pub slow_query_ms: u64,
+}
+
+/// Default slow-query threshold, kept in sync with `ferris_core`.
+fn default_slow_query_ms() -> u64 {
+    500
 }
 
 impl fmt::Debug for DatabaseConfig {
@@ -30,6 +38,7 @@ impl fmt::Debug for DatabaseConfig {
             .field("password", &"<redacted>")
             .field("max_connections", &self.max_connections)
             .field("ssl_mode", &self.ssl_mode)
+            .field("slow_query_ms", &self.slow_query_ms)
             .finish()
     }
 }

@@ -16,6 +16,7 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/input";
 import { apiRequest, errorText } from "@/lib/effects";
 import { CsvError, csvRecords, parseCsv } from "@/lib/csv";
+import { canonicalDecimal } from "@/lib/decimal";
 import type { ListMeta, ListMetaField } from "@/lib/list-meta";
 import type { JsonValue } from "@/types/bridge";
 
@@ -46,7 +47,10 @@ function valueFor(field: ListMetaField | undefined, raw: string): JsonValue {
     const parsed = Number.parseInt(raw.trim(), 10);
     return Number.isFinite(parsed) ? parsed : raw;
   }
-  if (["Float", "Currency", "Percent", "Rating"].includes(type)) {
+  if (type === "Currency" || type === "Percent") {
+    return canonicalDecimal(raw) ?? raw;
+  }
+  if (["Float", "Rating"].includes(type)) {
     const parsed = Number(raw.trim());
     return Number.isFinite(parsed) && raw.trim() !== "" ? parsed : raw;
   }

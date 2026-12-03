@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { ListMetaField } from "./list-meta";
 import {
   defaultValueText,
+  missingDeclaredFilters,
   missingQueryFilters,
   parseQueryReportDefinition,
   parseQueryReportResult,
@@ -151,7 +152,7 @@ describe("query report filters", () => {
     );
     expect(
       queryReportPayload(fields, { status: "Open", amount: "12.5", paid: "true" }),
-    ).toEqual({ status: "Open", amount: 12.5, paid: true });
+    ).toEqual({ status: "Open", amount: "12.5", paid: true });
     expect(queryReportPayload(fields, { status: " ", amount: "", paid: "false" })).toEqual({
       paid: false,
     });
@@ -166,6 +167,88 @@ describe("query report filters", () => {
     expect(missingQueryFilters(fields, { status: "Open", from_date: "2026-01-01" })).toEqual(
       [],
     );
+  });
+});
+
+describe("script report filters", () => {
+  const scriptDefinition = {
+    name: "rpt-script",
+    report_name: "By status",
+    ref_doctype: "Task",
+    report_type: "Script Report",
+    filters: [
+      {
+        fieldname: "status",
+        label: "Estado",
+        fieldtype: "Select",
+        options: "Open\nClosed",
+        default: "Open",
+        reqd: true,
+      },
+      {
+        fieldname: "min_amount",
+        label: "Minimum",
+        fieldtype: "Currency",
+        default: null,
+        options: null,
+        reqd: false,
+      },
+      {
+        fieldname: "paid",
+        label: "Paid",
+        fieldtype: "Check",
+        default: false,
+        options: null,
+        reqd: false,
+      },
+    ],
+  };
+
+  it("paints the declaration the server publishes", () => {
+    const parsed = parseQueryReportDefinition(scriptDefinition);
+    expect(parsed).not.toBeNull();
+    if (parsed === null) return;
+    // The declaration wins over a same-named DocType field: the server
+    // validates the run against the declaration, not the DocType.
+    const fields = queryReportFields(parsed, metaFields);
+    expect(fields.map((field) => field.fieldname)).toEqual([
+      "status",
+      "min_amount",
+      "paid",
+    ]);
+    expect(fields[0]).toMatchObject({
+      label: "Estado",
+      fieldtype: "Select",
+      options: "Open\nClosed",
+      required: true,
+    });
+    expect(fields[1]).toMatchObject({ fieldtype: "Currency", required: false });
+    expect(fields[2]).toMatchObject({ fieldtype: "Check", defaultValue: false });
+    expect(queryReportDefaults(fields)).toEqual({
+      status: "Open",
+      min_amount: "",
+      paid: "false",
+    });
+  });
+
+  it("sends the typed values and omits blank optional controls", () => {
+    const parsed = parseQueryReportDefinition(scriptDefinition);
+    expect(parsed).not.toBeNull();
+    if (parsed === null) return;
+    const fields = queryReportFields(parsed, metaFields);
+    expect(
+      queryReportPayload(fields, { status: "Closed", min_amount: "12.5", paid: "true" }),
+    ).toEqual({ status: "Closed", min_amount: "12.5", paid: true });
+    expect(queryReportPayload(fields, { status: "Open", min_amount: "", paid: "false" })).toEqual(
+      { status: "Open", paid: false },
+    );
+    expect(
+      missingDeclaredFilters("Script Report", fields, {
+        status: "",
+        min_amount: "",
+        paid: "",
+      }),
+    ).toEqual([fields[0]]);
   });
 });
 

@@ -13,8 +13,10 @@
 //!    prose: the adapter owns the catalogue.
 //! 3. **What happens next?** [`form::reduce`] and [`list::reduce`] turn a
 //!    command into the next state plus the [`effect::Effect`]s the adapter must
-//!    execute. The core never performs I/O, so it cannot erase the boundary
-//!    between "decided" and "stored".
+//!    execute. The form also reports what changed as [`form::FormEvent`]s
+//!    (a field or a child row), which the adapter delivers to Client Scripts
+//!    after the view is applied. The core never performs I/O, so it cannot
+//!    erase the boundary between "decided" and "stored".
 //!
 //! Permissions are **not** decided here. The server is the authority; this crate
 //! only projects what the metadata and the loaded document already say
@@ -27,6 +29,7 @@
 
 #![forbid(unsafe_code)]
 
+mod decimal;
 pub mod effect;
 pub mod form;
 pub mod list;
@@ -36,7 +39,9 @@ pub mod rules;
 pub mod wire;
 
 pub use effect::{Effect, Intent, Level, MessageKey, WriteVerb};
-pub use form::{FormCommand, FormMode, FormNeighbours, FormState, FormView};
+pub use form::{
+    FormCommand, FormEvent, FormMode, FormNeighbours, FormReduction, FormState, FormView,
+};
 pub use list::{ListCommand, ListState, ListView};
 pub use model::{FieldError, FieldState, FieldValue};
 pub use wire::{ApiRequest, ApiResponse};

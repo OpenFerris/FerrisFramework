@@ -12,6 +12,7 @@ use super::cargo_files::{write_cargo_config, write_cargo_toml};
 use super::config_files::{write_app_config, write_bench_config, write_docperm, write_locales};
 use super::git::init_git;
 use super::lib_rs::write_lib_rs;
+use super::metadata::write_metadata;
 use super::project_docs::{write_bench_gitignore, write_gitignore, write_readme};
 use super::structure::{create_project_structure, write_wit};
 use super::toolchain::{warn_if_target_missing, write_toolchain_toml};
@@ -117,6 +118,9 @@ fn scaffold(project_dir: &Path, name: &str, wit_source: &Path, standalone: bool)
     write_toolchain_toml(project_dir)?;
     write_wit(project_dir, wit_source)?;
     write_lib_rs(project_dir, name)?;
+    // Durable metadata is files, not `describe()` declarations: the scaffold
+    // ships the tree the host reads from the world.
+    write_metadata(project_dir, name)?;
     if standalone {
         write_app_config(project_dir, name)?;
     }

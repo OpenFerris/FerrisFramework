@@ -39,6 +39,7 @@ impl Default for CliConfig {
                 user: DEFAULT_DB_USER.to_string(),
                 password: DEFAULT_DB_PASSWORD.to_string(),
                 max_connections: 20,
+                slow_query_ms: 500,
                 ssl_mode: "prefer".to_string(),
             },
             redis: RedisConfig {
@@ -83,6 +84,7 @@ impl Default for CliConfig {
             jobs: JobsConfig::default(),
             scheduler: SchedulerConfig::default(),
             features: FeatureFlags::default(),
+            wasm: super::WasmConfig::default(),
             apps: ferris_core::AppsConfig::default(),
             secrets: ferris_core::SecretsConfig::default(),
             i18n: I18nConfig::default(),

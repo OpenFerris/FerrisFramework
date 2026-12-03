@@ -43,9 +43,15 @@ import {
 /* Charts and number cards                                                    */
 /* -------------------------------------------------------------------------- */
 
-function formatNumber(value: number | null): string {
+function formatNumber(value: number | string | null): string {
   if (value === null) {
     return "—";
+  }
+  // An exact decimal arrives as its canonical string; render it verbatim
+  // instead of feeding it to `Intl.NumberFormat`, which would parse it as an
+  // `f64` and could show `99.999…` for a sum the server computed exactly.
+  if (typeof value === "string") {
+    return value;
   }
   try {
     return new Intl.NumberFormat(currentLocale() || undefined, {

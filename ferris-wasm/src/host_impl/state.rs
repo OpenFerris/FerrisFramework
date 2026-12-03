@@ -38,6 +38,7 @@ impl Default for HostState {
                 idle_timeout_secs: 300,
                 max_lifetime_secs: 3600,
                 ssl_mode: ferris_core::SslMode::Disable,
+                slow_query_ms: 500,
                 schema: None,
             })
             .await

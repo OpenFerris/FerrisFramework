@@ -25,11 +25,13 @@ import {
   pushToast,
   type FormHooks,
 } from "@/lib/effects";
+import { isFieldHidden, readOnlyOverride } from "@/lib/field-properties";
 import { downloadJson } from "@/lib/files";
 import {
   guardedSave,
   type ClientScriptEvent,
   type ClientScriptEventResult,
+  type FieldProperties,
 } from "@/lib/client-scripts";
 import {
   actionKind,
@@ -73,6 +75,34 @@ export function useFormActions(deps: FormActionsDeps) {
   const [childMeta, setChildMeta] = createSignal<Record<string, unknown | null>>({});
   const childMetaPending = new Set<string>();
   const fetchTimers = new Map<string, number>();
+  /**
+   * Client Script property overrides for this opening: view-only `label`,
+   * `read_only` and `hidden`. They live beside the core view, never inside it:
+   * `FormView` stays the document, and the server keeps the persisted metadata
+   * as the only authority.
+   */
+  const [fieldProperties, setFieldProperties] = createSignal<
+    Record<string, FieldProperties>
+  >({});
+
+  /**
+   * Merge one whitelisted override onto a field of the open form.
+   *
+   * A later `set_field_property` call for the same field merges; a property is
+   * never removed (passing `hidden: false` shows the field again). Unknown
+   * fields are ignored: a script cannot invent a field the metadata does not
+   * declare.
+   */
+  const setFieldProperty = (field: string, properties: FieldProperties): void => {
+    const current = deps.view();
+    if (current === null || !current.fields.some((item) => item.fieldname === field)) {
+      return;
+    }
+    setFieldProperties((all) => ({
+      ...all,
+      [field]: { ...all[field], ...properties },
+    }));
+  };
 
   /* --------------------------------------------------------------- commands */
 
@@ -320,10 +350,22 @@ export function useFormActions(deps: FormActionsDeps) {
     }
   };
 
-  const isVisible = (field: FieldState) => evalRule(field.depends_on);
-  const isReadOnly = (field: FieldState) =>
-    field.read_only ||
-    (field.read_only_depends_on !== null && evalRule(field.read_only_depends_on));
+  const isVisible = (field: FieldState) => {
+    if (isFieldHidden(fieldProperties(), field.fieldname)) {
+      return false;
+    }
+    return evalRule(field.depends_on);
+  };
+  const isReadOnly = (field: FieldState) => {
+    const override = readOnlyOverride(fieldProperties(), field.fieldname);
+    if (override !== undefined) {
+      return override;
+    }
+    return (
+      field.read_only ||
+      (field.read_only_depends_on !== null && evalRule(field.read_only_depends_on))
+    );
+  };
   const isRequired = (field: FieldState) =>
     field.reqd || (field.mandatory_depends_on !== null && evalRule(field.mandatory_depends_on));
 
@@ -445,6 +487,7 @@ export function useFormActions(deps: FormActionsDeps) {
   /** Drop the per-opening caches; called before a new load reads anything. */
   const resetForLoad = (): void => {
     setChildMeta({});
+    setFieldProperties({});
     childMetaPending.clear();
   };
 
@@ -461,6 +504,8 @@ export function useFormActions(deps: FormActionsDeps) {
     sendValue,
     ensureChildMeta,
     childMeta,
+    fieldProperties,
+    setFieldProperty,
     isVisible,
     isReadOnly,
     isRequired,

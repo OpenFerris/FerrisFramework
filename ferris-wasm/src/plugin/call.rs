@@ -12,14 +12,16 @@
 //! the export that called it.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use wasmtime::component::Accessor;
 
 use crate::FerrisApp;
+use crate::budget::{CallKind, EpochBudget};
 use crate::error::{Result as FResult, WasmError};
 use crate::host::HostApi;
 use crate::host_impl::RealHostState;
+use crate::metrics::CallOutcome;
 
 use super::errors::plugin_error;
 use super::instance::Plugin;
@@ -95,21 +97,9 @@ impl Drop for HostScope {
     }
 }
 
-/// Epoch ticks budgeted for one **guest call** (≈10 s at the default 10 ms
-/// tick). Every export (`invoke`, `doctype_event`) re-arms this before entry.
-///
-/// This must be well above a single tick, and above any legitimate host-side
-/// import. The epoch clock keeps ticking while a host import runs, so a call
-/// that crosses into a cold docstore query (first SQLite pool hit, DDL, catalog
-/// materialization) is charged for that wall time; a 1 s budget trapped those
-/// calls at the first guest checkpoint instead of only catching runaway loops.
-/// Ten seconds matches the instantiation budget and still interrupts a true
-/// infinite loop. See `SolmecBOX/docs/SEED-TRAP.md` for the observed 2–3 s host
-/// paths this covers.
-pub(super) const PER_CALL_EPOCH_BUDGET: u64 = 1_000;
-
 impl Plugin {
-    /// Run one guest export as a concurrent task of this instance.
+    /// Run one guest export as a concurrent task of this instance, under the
+    /// epoch budget configured for `kind`.
     ///
     /// The nine `ferris-app` exports are `async func` (WIT 0.4.0), so the
     /// generated `call_*` methods take an [`Accessor`] and have to run inside
@@ -120,17 +110,19 @@ impl Plugin {
     ///
     /// Both error layers are mapped here, once: the wasmtime error of driving
     /// the call (a trap, an expired epoch deadline, a poisoned store) becomes
-    /// [`WasmError::Trap`] labelled with `call`, and the guest's own
-    /// `types::error` becomes the typed [`WasmError::PluginError`].
+    /// [`WasmError::Trap`] labelled with `call`, the epoch interrupt becomes
+    /// the typed [`WasmError::Timeout`], and the guest's own `types::error`
+    /// becomes the typed [`WasmError::PluginError`].
     pub(super) async fn invoke<T>(
         &self,
         call: &'static str,
+        kind: CallKind,
         f: impl AsyncFnOnce(
             &Accessor<RealHostState>,
             &FerrisApp,
         ) -> wasmtime::Result<std::result::Result<T, crate::Error>>,
     ) -> FResult<T> {
-        self.invoke_bounded(call, None, f).await
+        self.invoke_bounded(call, kind, None, f).await
     }
 
     /// [`Self::invoke`] with a bound on how long it waits for the instance.
@@ -141,22 +133,60 @@ impl Plugin {
     pub(super) async fn invoke_bounded<T>(
         &self,
         call: &'static str,
-        budget: Option<Duration>,
+        kind: CallKind,
+        wait: Option<Duration>,
         f: impl AsyncFnOnce(
             &Accessor<RealHostState>,
             &FerrisApp,
         ) -> wasmtime::Result<std::result::Result<T, crate::Error>>,
     ) -> FResult<T> {
-        let mut store = match budget {
-            Some(budget) => tokio::time::timeout(budget, self.store.lock())
-                .await
-                .map_err(|_| WasmError::PluginBusy {
-                    name: self.name.clone(),
-                    seconds: budget.as_secs(),
-                })?,
-            None => self.store.lock().await,
+        let started = Instant::now();
+        let mut store = if let Some(wait) = wait {
+            match tokio::time::timeout(wait, self.store.lock()).await {
+                Ok(store) => {
+                    self.metrics.record_lock_wait(call, started.elapsed());
+                    store
+                }
+                Err(_) => {
+                    // The instance stayed busy for the whole budget. The call
+                    // never reached the guest, but it is still a timeout of this
+                    // export (and the caller gets the typed retryable error).
+                    let elapsed = started.elapsed();
+                    self.metrics.record_lock_wait(call, elapsed);
+                    self.metrics.record(call, elapsed, CallOutcome::Timeout);
+                    return Err(WasmError::PluginBusy {
+                        name: self.name.clone(),
+                        seconds: wait.as_secs(),
+                    });
+                }
+            }
+        } else {
+            let store = self.store.lock().await;
+            self.metrics.record_lock_wait(call, started.elapsed());
+            store
         };
-        self.call_in(&mut store, call, f).await
+        self.call_in(&mut store, call, self.budgets.for_kind(kind), f)
+            .await
+    }
+
+    /// [`Self::invoke`] with an explicit epoch budget.
+    ///
+    /// `handle-job` takes this path: the effective deadline is the operator's
+    /// job ceiling narrowed by the job row's own `timeout`, which
+    /// [`CallBudgets::for_job`] resolves before the call.
+    pub(super) async fn invoke_with_budget<T>(
+        &self,
+        call: &'static str,
+        budget: EpochBudget,
+        f: impl AsyncFnOnce(
+            &Accessor<RealHostState>,
+            &FerrisApp,
+        ) -> wasmtime::Result<std::result::Result<T, crate::Error>>,
+    ) -> FResult<T> {
+        let wait_started = Instant::now();
+        let mut store = self.store.lock().await;
+        self.metrics.record_lock_wait(call, wait_started.elapsed());
+        self.call_in(&mut store, call, budget, f).await
     }
 
     /// Run one guest call against an already-locked store.
@@ -171,12 +201,14 @@ impl Plugin {
         &self,
         store: &mut wasmtime::Store<RealHostState>,
         call: &'static str,
+        budget: EpochBudget,
         f: impl AsyncFnOnce(
             &Accessor<RealHostState>,
             &FerrisApp,
         ) -> wasmtime::Result<std::result::Result<T, crate::Error>>,
     ) -> FResult<T> {
-        store.set_epoch_deadline(PER_CALL_EPOCH_BUDGET);
+        let started = Instant::now();
+        store.set_epoch_deadline(budget.ticks);
         // Every guest call starts from a clean ambient scope and leaves one
         // behind, even when the guest traps mid-call. The guard owns a clone of
         // the host API, so it survives the borrow the event loop takes.
@@ -190,14 +222,50 @@ impl Plugin {
                     .await
             })
             .await;
-        match outcome {
+        let result = match outcome {
             Ok(Ok(Ok(value))) => Ok(value),
             Ok(Ok(Err(error))) => Err(plugin_error(&self.name, call, &error)),
-            Ok(Err(source)) | Err(source) => Err(WasmError::Trap {
+            Ok(Err(source)) | Err(source) => {
+                // A trap (or an epoch interrupt, which wasmtime also records as
+                // a trap) leaves the store poisoned: the pool must replace this
+                // instance before it serves again. Marking the instance, not the
+                // app, is what lets recovery replace exactly one slot.
+                self.mark_poisoned();
+                Err(self.trap_or_timeout(call, budget, source))
+            }
+        };
+        self.metrics.record(
+            call,
+            started.elapsed(),
+            match &result {
+                Ok(_) => CallOutcome::Ok,
+                Err(WasmError::Timeout { .. }) => CallOutcome::Timeout,
+                Err(WasmError::Trap { .. }) => CallOutcome::Trap,
+                Err(_) => CallOutcome::Error,
+            },
+        );
+        result
+    }
+
+    /// Classify a wasmtime failure: an expired epoch deadline is the typed
+    /// [`WasmError::Timeout`] (HTTP 504, retryable), anything else is a trap.
+    fn trap_or_timeout(
+        &self,
+        call: &'static str,
+        budget: EpochBudget,
+        source: wasmtime::Error,
+    ) -> WasmError {
+        if crate::error::is_epoch_interrupt(&source) {
+            return WasmError::Timeout {
                 name: self.name.clone(),
                 call,
-                source,
-            }),
+                budget_ms: budget.millis,
+            };
+        }
+        WasmError::Trap {
+            name: self.name.clone(),
+            call,
+            source,
         }
     }
 }

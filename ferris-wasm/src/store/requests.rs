@@ -1,9 +1,11 @@
 //! Request, stream, job and UI-asset entry points into a registered app.
 
 use anyhow::Result;
-use tracing::warn;
+use std::time::Instant;
+use tracing::{info, warn};
 
 use ferris_auth::User;
+use ferris_auth::user_store::UserStore;
 
 use super::registry::PluginStore;
 use crate::{Request, Response, StreamEvent, StreamInfo};
@@ -183,8 +185,9 @@ impl PluginStore {
         hook: crate::LifecycleHook,
         from_version: Option<&str>,
         to_version: Option<&str>,
+        user: Option<User>,
     ) -> Result<Option<Response>> {
-        self.lifecycle_hook_for(name, name, hook, from_version, to_version)
+        self.lifecycle_hook_for(name, name, hook, from_version, to_version, user)
             .await
     }
 
@@ -207,12 +210,13 @@ impl PluginStore {
         hook: crate::LifecycleHook,
         from_version: Option<&str>,
         to_version: Option<&str>,
+        user: Option<User>,
     ) -> Result<Option<Response>> {
         let Some(plugin) = self.get(store_name) else {
             anyhow::bail!("plugin `{store_name}` is not loaded");
         };
         let res = plugin
-            .lifecycle_hook(hook, app, from_version, to_version)
+            .lifecycle_hook(hook, app, from_version, to_version, user)
             .await;
         self.guard_trap(res, store_name)
             .await
@@ -382,6 +386,33 @@ impl PluginStore {
             .map_err(anyhow::Error::from)
     }
 
+    /// Resolve the principal a claimed job runs as.
+    ///
+    /// `user_id` is `Job.created_by`, which the host stamped at enqueue time:
+    /// the authenticated caller for a request-originated job, or `app:<name>`
+    /// for a cron/anonymous job. The guest never chooses this value; there is no
+    /// `handle-job` parameter for it. A real user is read from the site's
+    /// `User` table (with its roles); an `app:<name>` id resolves to the
+    /// registered service principal (with its approved roles). An id that is
+    /// neither falls back to a synthetic `User` with the same id and **no
+    /// roles**, so the engine's ordinary policy decides and default-denies
+    /// instead of the host inventing a grant.
+    pub async fn resolve_job_user(&self, user_id: &str) -> User {
+        if let Some(app) = user_id.strip_prefix(crate::service_identity::SERVICE_USER_PREFIX) {
+            return self
+                .service_user(app)
+                .unwrap_or_else(|| crate::service_identity::service_user(app, &[]));
+        }
+        match UserStore::new(self.pool.clone()).find_by_id(user_id).await {
+            Ok(Some(stored)) => stored.to_user(),
+            Ok(None) => synthetic_user(user_id),
+            Err(error) => {
+                warn!(user_id, %error, "job principal could not be read; running with no roles");
+                synthetic_user(user_id)
+            }
+        }
+    }
+
     /// Route one claimed background job into the `handle-job` export of the app
     /// that owns its `job_type`, carrying the type and the JSON `payload` the
     /// enqueue wrote.
@@ -421,14 +452,46 @@ impl PluginStore {
         payload: &str,
         user: Option<User>,
     ) -> Result<String> {
+        self.handle_job_bounded(job_type, payload, user, None, None)
+            .await
+    }
+
+    /// [`handle_job_as`](Self::handle_job_as) carrying the job row's own
+    /// `timeout` and `job_id`.
+    ///
+    /// The guest's epoch deadline is `min(timeout, job_call_budget_ms)`: the
+    /// operator ceiling always wins, and a job enqueued with a shorter timeout
+    /// is interrupted sooner. `None` means the operator's ceiling. `job_id` is
+    /// the claimed row's id: it reaches the guest as
+    /// `platform.context.job-id` and appears on the job's log line, while
+    /// `request-id` stays `none` (a job is not an HTTP request).
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed `not-found` plugin error when no app owns `job_type`, the
+    /// guest's own rejection when the owning app fails the job, and
+    /// [`crate::WasmError::Timeout`] (HTTP 504) when the budget expires.
+    pub async fn handle_job_bounded(
+        &self,
+        job_type: &str,
+        payload: &str,
+        user: Option<User>,
+        timeout: Option<std::time::Duration>,
+        job_id: Option<&str>,
+    ) -> Result<String> {
         // Keep the empty-store message the worker (and its retry/dead-letter
         // policy) has always seen: nothing is loaded, nothing can own the job.
         if self.plugins().is_empty() {
+            warn!(
+                job_id = job_id.unwrap_or("-"),
+                job_type, "job refused: no app is loaded"
+            );
             anyhow::bail!("no plugin loaded");
         }
         let Some(owner) = self.owner_of_job(job_type) else {
             if self.notice_once(format!("job:{job_type}")) {
                 warn!(
+                    job_id = job_id.unwrap_or("-"),
                     job_type,
                     "no loaded app owns this job type; refused (name app jobs `<app>.<job>`)"
                 );
@@ -439,12 +502,42 @@ impl PluginStore {
             ));
         };
         let Some(plugin) = self.get(&owner) else {
+            warn!(
+                job_id = job_id.unwrap_or("-"),
+                app = %owner,
+                job_type,
+                "the app that owns this job type is not registered"
+            );
             return Err(job_not_found(
                 &owner,
                 format!("app `{owner}` owns job type `{job_type}` but is not registered"),
             ));
         };
-        let res = plugin.on_job(job_type, payload, user).await;
+        let started = Instant::now();
+        let res = plugin
+            .on_job(job_type, payload, user, timeout, job_id)
+            .await;
+        let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let job_id = job_id.unwrap_or("-");
+        match &res {
+            Ok(_) => info!(
+                job_id,
+                app = %owner,
+                job_type,
+                duration_ms,
+                result = "ok",
+                "job finished"
+            ),
+            Err(error) => warn!(
+                job_id,
+                app = %owner,
+                job_type,
+                duration_ms,
+                result = job_result(error),
+                error = %error,
+                "job failed"
+            ),
+        }
         self.guard_trap(res, &owner)
             .await
             .map_err(anyhow::Error::from)
@@ -510,6 +603,25 @@ impl PluginStore {
     }
 }
 
+/// A principal with an id but no roles, for a `created_by` the user table no
+/// longer has. The engine authorizes it like any other: default-deny until a
+/// `DocPerm`/`Everyone` rule admits it.
+fn synthetic_user(id: &str) -> User {
+    let mut user = User::system_user(format!("{id}@ferris.local"), id.to_string());
+    user.id = id.to_string();
+    user.roles.clear();
+    user
+}
+
+/// How a failed guest call is classified for the job log line.
+fn job_result(error: &crate::WasmError) -> &'static str {
+    match error {
+        crate::WasmError::Timeout { .. } => "timeout",
+        crate::WasmError::Trap { .. } => "trap",
+        _ => "error",
+    }
+}
+
 /// Typed refusal for a job that belongs to no loaded app.
 ///
 /// `NotFound` (404) classifies it as "there is no handler for this type", which
@@ -526,7 +638,7 @@ fn job_not_found(owner: &str, message: String) -> anyhow::Error {
 
 #[cfg(test)]
 mod tests {
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
     use std::sync::Arc;
 
     use super::PluginStore;
@@ -544,7 +656,7 @@ mod tests {
     }
 
     fn fixture(dir: &str, file: &str) -> Option<PathBuf> {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+        let path = crate::test_support::resolve(&format!(
             "tests/fixtures/{dir}/target/wasm32-wasip2/debug/{file}.wasm"
         ));
         if path.exists() {
@@ -556,6 +668,50 @@ mod tests {
             );
             None
         }
+    }
+
+    /// An `app:<name>` job principal resolves to the registered service user
+    /// (with its approved roles); an unknown id becomes a role-less user and
+    /// lets the engine decide, never an implicit grant.
+    #[tokio::test]
+    async fn a_job_principal_resolves_the_app_identity_not_an_arbitrary_user() {
+        let root = std::env::temp_dir().join(format!(
+            "ferris-job-principal-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |duration| duration.as_nanos())
+        ));
+        let world = root.join("crm");
+        std::fs::create_dir_all(&world).expect("world");
+        std::fs::write(
+            world.join("plugin.toml"),
+            "name = \"crm\"\nservice_roles = [\"Sales\"]\n",
+        )
+        .expect("manifest");
+        crate::trust::GrantSet::new(
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            vec!["Sales".to_string()],
+        )
+        .save(&world.join("grants.toml"))
+        .expect("grants");
+
+        let store = store().await.with_worlds(&root);
+        store.bind_service_user("crm").expect("service identity");
+        let user = store.resolve_job_user("app:crm").await;
+        assert_eq!(user.id, "app:crm");
+        assert_eq!(user.roles, vec!["Sales".to_string()]);
+
+        let unknown = store.resolve_job_user("app:ghost").await;
+        assert_eq!(unknown.id, "app:ghost");
+        assert!(unknown.roles.is_empty(), "no fabricated roles");
+
+        let missing = store.resolve_job_user("nobody@example.com").await;
+        assert_eq!(missing.id, "nobody@example.com");
+        assert!(missing.roles.is_empty(), "the engine decides, not the host");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// WIT `handle-job` on `probe-ok` echoes `"{job-type}|{payload}"`; the trap

@@ -45,13 +45,15 @@
 //! (`HostState::default` uses five connections) so the assertion is about the
 //! certificate path and not about the leak.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use ferris_db::Db;
 use ferris_document::DocumentEngine;
 use ferris_schema::{DoctypeMeta, FieldMeta, register_doctype};
 use ferris_wasm::ferris::framework::types::ClientIdentity;
 use ferris_wasm::{PluginStore, Request, RuntimeConfig, SharedRuntime};
+
+mod support;
 
 /// The doctype the fixture writes, registered here so the write has a table to
 /// land in and the only thing that can deny it is authorization.
@@ -129,8 +131,7 @@ async fn store_with_equipo(db: &Db) -> PluginStore {
 }
 
 fn probe_ok() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/probe-ok/target/wasm32-wasip2/debug/probe_ok.wasm")
+    support::resolve("tests/fixtures/probe-ok/target/wasm32-wasip2/debug/probe_ok.wasm")
 }
 
 /// Load `probe-ok` or skip loudly (fresh clone without prebuilt fixtures).

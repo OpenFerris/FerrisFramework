@@ -34,11 +34,21 @@ pub(super) fn jobs_table() -> Vec<Column> {
         Column::new("depends_on", "TEXT"),
         Column::new("tags", "TEXT"),
         Column::new("metadata", "TEXT"),
+        created_by_column(),
         Column::new("created_at", "BIGINT").not_null(),
         Column::new("updated_at", "BIGINT").not_null(),
         Column::new("worker_id", "VARCHAR(255)"),
         Column::new("result", "TEXT"),
     ]
+}
+
+/// The job's principal column.
+///
+/// A function so the create (`jobs_table`) and the migration (`JobStore::init`
+/// runs `ensure_column` for the same definition) cannot drift; a database
+/// created before the column existed gains it on the next boot.
+pub(super) fn created_by_column() -> Column {
+    Column::new("created_by", "VARCHAR(255)")
 }
 
 pub(super) fn job_workers_table() -> Vec<Column> {

@@ -18,11 +18,13 @@
 //! cargo build --target wasm32-wasip2 --manifest-path ferris-wasm/tests/fixtures/probe-ok/Cargo.toml
 //! ```
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use ferris_core::{DatabaseConfig, DatabaseType, SslMode};
 use ferris_db::create_pool;
 use ferris_wasm::{PluginStore, Request, RuntimeConfig, SharedRuntime};
+
+mod support;
 
 /// One dev server's plugin store on in-memory SQLite. Epoch interrupts stay
 /// off: nothing ticks the epoch in a test, so the call deadlines never fire.
@@ -47,6 +49,7 @@ async fn store() -> PluginStore {
         idle_timeout_secs: 300,
         max_lifetime_secs: 3600,
         ssl_mode: SslMode::Disable,
+        slow_query_ms: 500,
         schema: None,
     })
     .await
@@ -55,8 +58,7 @@ async fn store() -> PluginStore {
 }
 
 fn probe_ok() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/probe-ok/target/wasm32-wasip2/debug/probe_ok.wasm")
+    support::resolve("tests/fixtures/probe-ok/target/wasm32-wasip2/debug/probe_ok.wasm")
 }
 
 /// Load `probe-ok` or skip loudly (fresh clone without prebuilt fixtures).

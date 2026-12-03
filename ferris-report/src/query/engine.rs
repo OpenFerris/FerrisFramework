@@ -110,6 +110,21 @@ impl ReportEngine {
         self
     }
 
+    /// Validate filters against the report's declaration without executing it.
+    ///
+    /// Used when queuing a prepared report: the request must fail now instead
+    /// of creating a run that fails later in the worker. Returns the resolved
+    /// object (defaults filled) so the stored run carries exactly the values
+    /// the job will bind.
+    #[allow(clippy::result_large_err)] // the crate-wide taxonomy; boxing would leak
+    pub fn validate_filters(&self, report: &QueryReport, filters: &Value) -> Result<Value> {
+        let merged = merge_filters(report, filters)?;
+        // Scanning the SQL now also proves every declared placeholder has a
+        // value; `build_sql` is the same binder the run uses.
+        build_sql(&report.query, &merged)?;
+        Ok(merged)
+    }
+
     /// Run a report, applying filter defaults and binding every value.
     pub async fn run(&self, report: &QueryReport, filters: &Value) -> Result<ReportResult> {
         self.authorize(report)?;
@@ -153,7 +168,7 @@ impl ReportEngine {
             .map(|row| {
                 columns
                     .iter()
-                    .map(|c| read_value(row, &c.fieldname))
+                    .map(|c| read_value(row, &c.fieldname, &c.fieldtype))
                     .collect::<Result<Vec<_>>>()
             })
             .collect::<Result<Vec<_>>>()?;
@@ -281,7 +296,7 @@ impl ReportEngine {
                                     .collect::<Vec<_>>()
                             })
                             .unwrap_or_default();
-                        aggregate_values(numbers, aggregate)
+                        aggregate_values(&numbers, aggregate)
                     })
                     .collect();
                 datasets.push(ChartDataset {

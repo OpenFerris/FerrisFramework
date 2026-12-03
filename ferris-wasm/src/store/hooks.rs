@@ -140,6 +140,7 @@ pub(super) fn register_event_hook(
             let event = event.clone();
             let doctype = doc.doctype().to_string();
             let name = doc.name().to_string();
+            let request_id = ctx.request_id.clone();
             let fields: HashMap<String, Value> = doc.get_fields().clone();
             // Resolve the operation's identity: prefer the full ambient user
             // (scoped by `ferris_document::with_user`); otherwise rebuild a
@@ -179,7 +180,14 @@ pub(super) fn register_event_hook(
                         .map_err(|e| plugin_error_to_core(&e))?;
                 } else {
                     store
-                        .on_doctype_event(&event, &doctype, &name, &data, user)
+                        .on_doctype_event_with_context(
+                            &event,
+                            &doctype,
+                            &name,
+                            &data,
+                            user,
+                            request_id.as_deref(),
+                        )
                         .await
                         .map_err(|e| {
                             ferris_core::Error::Job(ferris_core::JobError::Failed(e.to_string()))

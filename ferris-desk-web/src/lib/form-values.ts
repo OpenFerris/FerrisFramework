@@ -18,6 +18,8 @@
 
 import type { FieldState, JsonValue } from "@/types/bridge";
 
+import { canonicalDecimal, formatDecimal, isDecimalType } from "./decimal";
+
 export const NUMERIC_TYPES: ReadonlySet<string> = new Set([
   "Int",
   "Float",
@@ -220,6 +222,12 @@ export function exportPayload(fields: readonly FieldState[]): Record<string, Jso
         continue;
       }
     }
+    // A default the user never touched is resolved by the server; exporting (or
+    // handing to a Client Script) the value the Desk happened to paint would
+    // freeze a dynamic default it cannot know (`Today`, `Now`, `:Company`).
+    if (field.defaulted) {
+      continue;
+    }
     const text = field.value.text;
     switch (field.fieldtype) {
       case "Check":
@@ -235,9 +243,18 @@ export function exportPayload(fields: readonly FieldState[]): Record<string, Jso
         }
         break;
       }
-      case "Float":
+      // Money and percentages travel as their canonical decimal string: a
+      // JSON number would be re-read as an `f64` and lose cents. `Float` stays
+      // the approximate number it always was.
       case "Currency":
       case "Percent": {
+        const decimal = canonicalDecimal(text);
+        if (decimal !== null) {
+          out[field.fieldname] = decimal;
+        }
+        break;
+      }
+      case "Float": {
         const number = numberText(text);
         if (number !== null) {
           out[field.fieldname] = number;
@@ -401,12 +418,16 @@ export function parseChildRows(raw: string): ParsedRows {
 }
 
 /** One cell as text, with an `Int` never showing a fractional part. */
-export function childCellText(value: JsonValue | undefined, fieldtype: string): string {
+export function childCellText(
+  value: JsonValue | undefined,
+  fieldtype: string,
+  precision: number | null = null,
+): string {
   if (value === undefined || value === null) {
     return "";
   }
   if (typeof value === "string") {
-    return value;
+    return isDecimalType(fieldtype) ? formatDecimal(value, precision) : value;
   }
   if (typeof value === "number") {
     // An `Int` cell never shows a fractional part, even when an older save
@@ -414,7 +435,9 @@ export function childCellText(value: JsonValue | undefined, fieldtype: string): 
     if (fieldtype === "Int") {
       return String(Math.trunc(value));
     }
-    return String(value);
+    return isDecimalType(fieldtype)
+      ? formatDecimal(String(value), precision)
+      : String(value);
   }
   if (typeof value === "boolean") {
     return value ? "1" : "0";
@@ -440,6 +463,11 @@ export function toChildCell(text: string, fieldtype: string): JsonValue {
   if (fieldtype === "Int") {
     const number = numberText(text.replace(/[.,]/g, ""));
     return number !== null && Number.isInteger(number) ? number : null;
+  }
+  // A child `Currency`/`Percent` cell keeps the exact decimal string; only an
+  // approximate `Float` becomes a number.
+  if (isDecimalType(fieldtype)) {
+    return canonicalDecimal(text);
   }
   if (isNumericType(fieldtype)) {
     return numberText(text);

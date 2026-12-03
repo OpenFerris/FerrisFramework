@@ -284,7 +284,8 @@ function Cell(props: CellProps) {
       /[^a-zA-Z0-9_-]/g,
       "-",
     );
-  const text = () => childCellText(value(), props.column.fieldtype);
+  const text = () =>
+    childCellText(value(), props.column.fieldtype, props.column.precision);
 
   const onInput = (raw: string) => {
     const fieldtype = props.column.fieldtype;

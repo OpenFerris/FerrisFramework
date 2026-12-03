@@ -228,6 +228,7 @@ pub fn form_layout(fields: &[FieldState]) -> (Vec<(String, String)>, String, Vec
 /// `Prompt` is editable and required, and every engine-owned strategy is shown
 /// read-only.
 #[must_use]
+#[allow(clippy::too_many_lines)] // One flat arm per fieldtype is the clearest form.
 pub fn build_fields(meta: &DynMeta, doc: &Value, is_new: bool) -> Vec<FieldState> {
     let mut fields_out = Vec::new();
     if is_new && !meta.is_single {
@@ -247,13 +248,27 @@ pub fn build_fields(meta: &DynMeta, doc: &Value, is_new: bool) -> Vec<FieldState
         let fieldtype = legacy_alias(&fm.fieldtype)
             .unwrap_or(fm.fieldtype.as_str())
             .to_owned();
+        // A declared default is painted only on a **new** document, and only
+        // when it is a static value. On an existing document the absence of a
+        // value is the truth: painting the default showed a value the record
+        // does not have, and sent it back on the next save. A dynamic token
+        // (`Today`, `Now`, `__user`, `:Token`) is never painted either: only the
+        // server knows the clock and the context, so the Desk leaves the field
+        // empty and the engine resolves it. `defaulted` lets the payload drop a
+        // static default the user never touched.
+        let static_default = fm
+            .default
+            .as_deref()
+            .filter(|default| !default.is_empty() && !is_dynamic_default(default));
+        let paint_default = is_new && static_default.is_some();
+        let defaulted = paint_default && raw.is_null();
         let (text, checked) = match (fieldtype.as_str(), raw) {
             // A new document has no value for the flag, so the declared
             // default applies. Without this, a Check declared `default = "1"`
             // opened unchecked and sent `false` on the first save.
             ("Check", Value::Null) => (
                 String::new(),
-                matches!(fm.default.as_deref(), Some("1" | "true")),
+                paint_default && matches!(static_default, Some("1" | "true")),
             ),
             ("Check", _) => (
                 String::new(),
@@ -272,10 +287,13 @@ pub fn build_fields(meta: &DynMeta, doc: &Value, is_new: bool) -> Vec<FieldState
                 integral_number(n).map_or_else(|| n.to_string(), |value| value.to_string()),
                 false,
             ),
-            // Money and percentages read as an amount with the declared
-            // precision: storing `10` and showing `10.0` in a field configured
-            // for two decimals reads as a bug.
-            ("Float" | "Currency" | "Percent", Value::Number(n)) => {
+            // Money/percent keep the exact decimal spelling, from the canonical
+            // string the server sends or a legacy JSON number read lexically.
+            ("Currency" | "Percent", raw @ (Value::Number(_) | Value::String(_))) => {
+                (decimal_field_text(raw, fm.precision), false)
+            }
+            // `Float` stays approximate: it is the JSON number it always was.
+            ("Float", Value::Number(n)) => {
                 let text = match (fm.precision, n.as_f64()) {
                     (Some(precision), Some(number)) => {
                         format!("{number:.precision$}", precision = precision as usize)
@@ -299,10 +317,15 @@ pub fn build_fields(meta: &DynMeta, doc: &Value, is_new: bool) -> Vec<FieldState
             // user never touched.
             ("Table", Value::Null) => ("[]".to_owned(), false),
             ("Table", other) => (other.to_string(), false),
-            _ => (
-                fm.default.clone().unwrap_or_default(),
-                fm.default.as_deref() == Some("1"),
+            (_, Value::Null) => (
+                if paint_default {
+                    static_default.unwrap_or_default().to_owned()
+                } else {
+                    String::new()
+                },
+                false,
             ),
+            _ => (String::new(), false),
         };
         let read_only = fm.read_only
             || fm.r#virtual
@@ -318,6 +341,7 @@ pub fn build_fields(meta: &DynMeta, doc: &Value, is_new: bool) -> Vec<FieldState
             },
             fieldtype,
             options: fm.options.clone(),
+            link_filters: fm.link_filters.clone(),
             reqd: fm.reqd,
             read_only,
             placeholder: fm.placeholder.clone(),
@@ -341,9 +365,19 @@ pub fn build_fields(meta: &DynMeta, doc: &Value, is_new: bool) -> Vec<FieldState
             set_only_once: fm.set_only_once,
             value: FieldValue { text, checked },
             error: None,
+            defaulted,
         });
     }
     fields_out
+}
+
+/// Whether a declared default is resolved by the server at write time.
+///
+/// Mirrors `ferris-document`'s token set; the list is deliberately small and
+/// exact, because a static default that merely starts with a colon or is titled
+/// `Today` must keep working as a literal.
+fn is_dynamic_default(default: &str) -> bool {
+    matches!(default, "Today" | "Now" | "__user") || (default.starts_with(':') && default.len() > 1)
 }
 
 /// The synthetic `ID` field a `new` form leads with.
@@ -529,6 +563,45 @@ fn error_for(fields: &[FieldState], index: usize) -> Option<FieldError> {
     }
 }
 
+/// A metadata bound when it parses as a decimal; an unparsable bound is
+/// ignored, exactly as the approximate path ignores it, instead of inventing a
+/// limit.
+fn decimal_bound(bound: Option<&str>) -> Option<String> {
+    let bound = bound?.trim();
+    if bound.is_empty() || crate::decimal::canonical(bound).is_none() {
+        return None;
+    }
+    Some(bound.to_owned())
+}
+
+/// The text a stored `Currency`/`Percent` cell opens with.
+///
+/// A JSON number is read lexically (`Number::to_string`) and never through
+/// `f64`; the declared `precision` is the display scale (`100` shows as
+/// `100.00`), not a stored value.
+fn decimal_field_text(raw: &Value, precision: Option<u8>) -> String {
+    match raw {
+        Value::Number(number) => decimal_display(&number.to_string(), precision),
+        Value::String(text) => decimal_display(text, precision),
+        _ => String::new(),
+    }
+}
+
+/// The text a `Currency`/`Percent` control shows.
+///
+/// With a declared `precision` the value is padded (or display-rounded) to that
+/// scale; without one the canonical decimal is shown. Text that is not a
+/// decimal (a malformed legacy cell) is returned untouched so the user can see
+/// and fix it instead of the Desk inventing `0`.
+fn decimal_display(raw: &str, precision: Option<u8>) -> String {
+    precision
+        .map_or_else(
+            || crate::decimal::canonical(raw),
+            |scale| crate::decimal::format_with_scale(raw, scale),
+        )
+        .unwrap_or_else(|| raw.trim().to_owned())
+}
+
 /// An `Int` stored as a JSON float (`12.0`) reads as `12`.
 ///
 /// `Number::as_i64` only answers for the integer representation, so an older
@@ -551,9 +624,37 @@ const fn truncate(value: f64) -> i64 {
 /// The reason a numeric field's text is not valid, or `None`.
 ///
 /// The widget accepts the locale's comma; the engine wants a number. Bounds
-/// come from the metadata and `Int` must be integral.
+/// come from the metadata and `Int` must be integral. `Currency`/`Percent`
+/// compare as exact decimals: turning money into an `f64` here would let a
+/// value outside `f64`'s integer range pass the wrong bound.
 fn number_error(field: &FieldState, trimmed: &str) -> Option<FieldError> {
-    let Ok(number) = trimmed.replace(',', ".").parse::<f64>() else {
+    let text = trimmed.replace(',', ".");
+    if matches!(field.fieldtype.as_str(), "Currency" | "Percent") {
+        if crate::decimal::canonical(&text).is_none() {
+            return Some(FieldError::new(
+                &field.fieldname,
+                "components.form.validation.number",
+            ));
+        }
+        if let Some(min) = decimal_bound(field.min_value.as_deref())
+            && crate::decimal::compare(&text, &min) == Some(std::cmp::Ordering::Less)
+        {
+            return Some(
+                FieldError::new(&field.fieldname, "components.form.validation.min")
+                    .with_arg("min", min),
+            );
+        }
+        if let Some(max) = decimal_bound(field.max_value.as_deref())
+            && crate::decimal::compare(&text, &max) == Some(std::cmp::Ordering::Greater)
+        {
+            return Some(
+                FieldError::new(&field.fieldname, "components.form.validation.max")
+                    .with_arg("max", max),
+            );
+        }
+        return None;
+    }
+    let Ok(number) = text.parse::<f64>() else {
         return Some(FieldError::new(
             &field.fieldname,
             "components.form.validation.number",

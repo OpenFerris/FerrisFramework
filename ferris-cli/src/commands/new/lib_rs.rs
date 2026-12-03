@@ -10,9 +10,14 @@ use std::path::Path;
 /// for the focused framework interfaces (`descriptor`, `data`, `http`,
 /// `streams`, `events`, `platform`, `jobs`, …). The nine exported functions
 /// below are what the host calls. This scaffold implements all of them, but it
-/// only *demonstrates* the four surfaces a new app almost always needs: a
-/// DocType, an HTTP route, an API method and a background job. The rest are
-/// honest stubs, so the first `cargo check` is warning-free.
+/// only *demonstrates* the surfaces a new app almost always needs: an HTTP
+/// route, an API method and a background job. The rest are honest stubs, so the
+/// first `cargo check` is warning-free.
+///
+/// Durable metadata is **not** part of `describe()`: `DocType`s live as one JSON
+/// file per doctype under `doctypes/`, with `fixtures/`, `hooks.json`, reports
+/// and scripts next to them (the scaffold writes that tree). `describe()` stays
+/// runtime-only.
 ///
 /// Since contract 0.4.0 every export *and every import* is `async func`, so
 /// the generated `Guest` trait declares the nine as `async fn` and every call
@@ -36,12 +41,16 @@ pub(super) fn render_lib_rs(name: &str) -> String {
 //!
 //! `describe()` returns the typed descriptor: the capabilities the app asks
 //! for plus one flat `declarations` list. The host projects that list by kind
-//! (routes, DocTypes, workspaces, methods, locales, subscriptions, …), so a
-//! thing that is not declared does not exist. The primordial capabilities
-//! (routes, the document store, config, schema, scheduler, notifications,
-//! pubsub, filesystem) are always granted; the specific ones (streams, UDP,
-//! TLS, process, …) are granted by declaring them. A call outside the
-//! resulting set fails with `permission-denied`.
+//! (routes, workspaces, methods, locales, subscriptions, …), so a thing that is
+//! not declared does not exist. The primordial capabilities (routes, the
+//! document store, config, scheduler, notifications, pubsub, filesystem) are
+//! always granted; the specific ones (streams, UDP, TLS, process, …) are
+//! granted by declaring them. A call outside the resulting set fails with
+//! `permission-denied`.
+//!
+//! DocTypes are **files**, not declarations: the host reads
+//! `plugins/{name}/doctypes/*.json` (plus fixtures, hooks, reports and
+//! scripts). `describe()` is runtime-only.
 
 wit_bindgen::generate!({{
     world: "ferris-app",
@@ -54,8 +63,7 @@ wit_bindgen::generate!({{
 // `config`, `cache`, `pki` and `process`; import one of those only when the
 // app calls it.
 use ferris::framework::{{
-    data, descriptor, descriptor_data, descriptor_network, descriptor_ui, events, jobs, platform,
-    streams, types,
+    data, descriptor, descriptor_network, descriptor_ui, events, jobs, platform, streams, types,
 }};
 
 /// A response whose body is a `stream<u8>`.
@@ -103,9 +111,9 @@ struct MyComponent;
 
 impl Guest for MyComponent {{
     /// The typed descriptor. `declarations` is a flat list, not one field per
-    /// kind: each entry is a `Declaration::{{Route, Doctype, Method, …}}` and
-    /// the host builds its registries by matching on the variant. An absent
-    /// kind is an empty section, never a filled-in default.
+    /// kind: each entry is a `Declaration::{{Route, Method, …}}` and the host
+    /// builds its registries by matching on the variant. An absent kind is an
+    /// empty section, never a filled-in default.
     async fn describe() -> Result<descriptor::Descriptor, Error> {{
         Ok(descriptor::Descriptor {{
             capabilities: vec![
@@ -136,35 +144,11 @@ impl Guest for MyComponent {{
                     tls_server: None,
                     listener: None,
                 }}),
-                // The app's DocType. Bare field names have their fieldtype
-                // inferred from the site's schema; use `Field::Config` for
-                // label/fieldtype/options. The host creates `tabTask` and
-                // exposes the generic list and form.
-                descriptor::Declaration::Doctype(descriptor_data::Doctype {{
-                    name: "Task".to_string(),
-                    is_submittable: false,
-                    is_single: false,
-                    allow_submit: false,
-                    allow_cancel: false,
-                    allow_amend: false,
-                    allow_delete: true,
-                    allow_copy: true,
-                    allow_print: true,
-                    allow_rename: true,
-                    in_calendar: false,
-                    in_kanban: false,
-                    in_gantt: false,
-                    in_tree_view: false,
-                    in_report_view: false,
-                    view: descriptor_ui::DocView::Form,
-                    fields: vec![
-                        descriptor_data::Field::Name("subject".to_string()),
-                        descriptor_data::Field::Name("status".to_string()),
-                        descriptor_data::Field::Name("due_date".to_string()),
-                    ],
-                    indexes: Vec::new(),
-                    list_default_order: Some("due_date asc".to_string()),
-                }}),
+                // The app's DocTypes are files, not declarations: ship
+                // `doctypes/Task.json` (next to `plugin.toml`) with the full
+                // `DoctypeMeta` JSON (fields, permissions, naming). The host
+                // validates and applies it at install/migrate; the generic
+                // list and form appear for every registered DocType.
                 // An API method at `/api/method/{name}.ping`. It reaches
                 // `handle_request` with the reserved route id
                 // `method:{name}.ping`.

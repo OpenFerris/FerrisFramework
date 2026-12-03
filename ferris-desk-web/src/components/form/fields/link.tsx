@@ -62,6 +62,7 @@ export function LinkControl(props: ControlProps) {
         target={target()}
         values={values()}
         mode="single"
+        filters={props.field.link_filters}
         placeholder={placeholder()}
         readOnly={props.readOnly}
         allowFreeText
@@ -80,6 +81,15 @@ export function LinkControl(props: ControlProps) {
   );
 }
 
+/**
+ * `Table MultiSelect`: a child table of `Link` rows, stored as a JSON array of
+ * names.
+ *
+ * The parent field is a `Table`, so it declares no `link_filters` of its own;
+ * the narrowing would live on the child table's `Link` field, which the parent
+ * metadata does not carry. The picker therefore searches the child DocType
+ * unfiltered — a declared exclusion, not a silently ignored property.
+ */
 export function MultiLinkControl(props: ControlProps) {
   return (
     <DocPicker

@@ -556,6 +556,51 @@ async fn certificate_service_mode_never_opts_into_anonymous_authorization() {
     );
 }
 
+/// `platform.can` and `data.get` answer the same question for the same
+/// principal: administrator allowed, plain user denied, anonymous denied (the
+/// engine default-denies a missing user; `Guest` is a user, not "no user").
+#[tokio::test]
+async fn session_can_matches_docstore_get_for_the_same_principal() {
+    let host = test_host(memory_pool().await);
+    let created = host
+        .docstore_create("Probe", r#"{"title":"shared"}"#)
+        .await
+        .expect("create as admin");
+
+    assert!(
+        host.session_can("Probe", "read", Some(&created.name))
+            .await
+            .expect("admin verdict")
+    );
+    host.docstore_get("Probe", &created.name)
+        .await
+        .expect("admin get");
+
+    host.set_current_user(Some(plain_user("nobody@x")));
+    assert!(
+        !host
+            .session_can("Probe", "read", Some(&created.name))
+            .await
+            .expect("plain verdict")
+    );
+    assert!(
+        host.docstore_get("Probe", &created.name).await.is_err(),
+        "the plain user's get must be denied too"
+    );
+
+    host.set_current_user(None);
+    assert!(
+        !host
+            .session_can("Probe", "read", Some(&created.name))
+            .await
+            .expect("anonymous verdict")
+    );
+    assert!(
+        host.docstore_get("Probe", &created.name).await.is_err(),
+        "an anonymous get is default-denied, so can must be false"
+    );
+}
+
 /// H7/M: a row-level `session::can` check answers `false` for a row that
 /// does not exist, exactly like a row the caller may not see. The guest
 /// never learns whether an arbitrary id exists.
@@ -683,6 +728,61 @@ async fn a_custom_permission_name_is_a_verdict_not_an_error() {
     assert!(!verdict, "no Custom DocPerm rule grants it");
 }
 
+/// `select` is a real action on the `platform.can` surface: it parses through
+/// the same `Permission` enum as read/write, so a rule that carries it answers
+/// true and a read-only rule answers false.
+#[tokio::test]
+async fn session_can_answers_the_select_right() {
+    use ferris_core::permissions::{
+        Permission, PermissionEngine, Policy, PolicyStatement, Principal, Resource,
+        set_global_engine,
+    };
+
+    let _guard = crate::test_scope::lock();
+    const WITH_SELECT: &str = "B2 SelectCan With";
+    const READ_ONLY: &str = "B2 SelectCan ReadOnly";
+
+    let previous = ferris_core::permissions::global_engine_ref()
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    let mut engine = PermissionEngine::default();
+    engine.add_policy(Policy::new(vec![
+        PolicyStatement::allow(
+            vec![Principal::role("Lister")],
+            vec![Permission::Select],
+            vec![Resource::new(WITH_SELECT, "*")],
+        ),
+        PolicyStatement::allow(
+            vec![Principal::role("Lister")],
+            vec![Permission::Read],
+            vec![Resource::new(READ_ONLY, "*")],
+        ),
+    ]));
+    set_global_engine(engine);
+
+    let host = test_host(memory_pool().await);
+    let mut lister = plain_user("lister@x");
+    lister.roles = vec!["Lister".to_string()];
+    host.set_current_user(Some(lister));
+
+    assert!(
+        host.session_can(WITH_SELECT, "select", None)
+            .await
+            .expect("a select question is a verdict"),
+        "a rule with `select` must grant it"
+    );
+    assert!(
+        !host
+            .session_can(READ_ONLY, "select", None)
+            .await
+            .expect("a select question is a verdict"),
+        "a read-only rule must not grant Select"
+    );
+
+    set_global_engine(previous);
+}
+
 /// B7: `write-disposition.silent` is honoured by **create** and **update**, not
 /// only by `upsert`. The host must still persist and stamp the row; what it
 /// suppresses is the plugin `doctype-event` forwarder, which is observable
@@ -796,6 +896,7 @@ async fn apply_ops_delete_emits_the_post_delete_hooks() {
         name: created.name.clone(),
         data: None,
         disposition: WriteDisposition::EmitEvents,
+        reference: None,
     }])
     .await
     .expect("the batch delete commits");

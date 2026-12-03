@@ -26,6 +26,33 @@ fn schedule(name: &str) -> Schedule {
     )
 }
 
+/// A schedule registered by an app runs as `app:<name>`; a framework schedule
+/// keeps no principal (the system enqueued it).
+#[tokio::test]
+async fn a_plugin_schedule_stamps_the_app_service_principal() {
+    let queue = Arc::new(JobQueue::new_db(
+        QueueConfig::default(),
+        ferris_db::memory_db().await.unwrap(),
+    ));
+    queue.init().await.unwrap();
+    let config = ScheduleConfig {
+        job_name: "crm.nightly".to_string(),
+        tags: vec!["plugin:crm".to_string()],
+        ..Default::default()
+    };
+    let id = build_and_enqueue(&queue, &config).await.unwrap();
+    let job = queue.get_job(&id).await.unwrap().unwrap();
+    assert_eq!(job.created_by.as_deref(), Some("app:crm"));
+
+    let framework = ScheduleConfig {
+        job_name: "integrations_push_delivery".to_string(),
+        ..Default::default()
+    };
+    let id = build_and_enqueue(&queue, &framework).await.unwrap();
+    let job = queue.get_job(&id).await.unwrap().unwrap();
+    assert_eq!(job.created_by, None);
+}
+
 /// SCH1: the returned id must be the id of the schedule that was added, not
 /// whichever key the `HashMap` iterator happens to end on.
 #[tokio::test]
