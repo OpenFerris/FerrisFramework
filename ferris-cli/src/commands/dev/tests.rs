@@ -341,11 +341,7 @@ fn a_built_artifact_covers_every_source_it_was_built_from() {
     assert!(artifact_is_current(&dir, &package));
     std::fs::create_dir_all(target_dir(&dir).join("wasm32-wasip3/debug")).unwrap();
     let wasm = app_core_wasm_path(&dir, "wasm32-wasip3", &package, "dev");
-    std::fs::write(
-        &wasm,
-        b"\0asm\x0d\x00\x01\x00",
-    )
-    .unwrap();
+    std::fs::write(&wasm, b"\0asm\x0d\x00\x01\x00").unwrap();
 
     assert!(
         artifact_is_current(&dir, &package),

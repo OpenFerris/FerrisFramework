@@ -262,6 +262,7 @@ fn install_app_hooks(app: &str, world: &std::path::Path, methods: &ferris_api::M
 pub async fn build_router(
     settings: &ServerSettings,
     pool: Db,
+    handles: ferris_core::ports::ServiceHandles,
     auth_state: AuthState,
     session_handlers: SessionHandlers,
     backend: Backend,
@@ -397,6 +398,10 @@ pub async fn build_router(
     };
 
     let base_api = ApiState::with_policy_path(pool.clone(), settings.policy_path.clone())
+        // The queue handle the bulk export/import routes enqueue through. A
+        // build without `jobs` leaves it empty and those routes answer with a
+        // typed "no queue" error.
+        .with_handles(handles)
         // Same `AuthConfig` as the login gate, so the authenticated MFA
         // self-service routes agree with the login flow's settings.
         .with_auth_config(&settings.config.auth)

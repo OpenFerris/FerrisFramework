@@ -39,6 +39,11 @@ mod email;
 #[cfg(feature = "email")]
 pub use email::*;
 
+// Bulk export/import runners. Core data, not a vertical: every build with the
+// job queue can execute them.
+mod data;
+pub use data::{DataJob, DataJobKind};
+
 #[cfg(all(test, feature = "jobs", feature = "integrations"))]
 mod tests;
 
@@ -131,6 +136,10 @@ pub async fn start_app_worker(
     // the account that asked for the run.
     #[cfg(feature = "report")]
     dispatcher.register(ferris_report::PreparedReportJob::new(pool.clone()));
+    // Bulk export/import run on the same queue, as the account that asked for
+    // the work. Their checkpoint is what makes a retry resume.
+    dispatcher.register(DataJob::new(pool.clone(), DataJobKind::Export));
+    dispatcher.register(DataJob::new(pool.clone(), DataJobKind::Import));
     #[cfg(not(feature = "report"))]
     let _ = pool;
     #[cfg(feature = "integrations")]

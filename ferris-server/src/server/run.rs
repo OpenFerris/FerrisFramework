@@ -534,6 +534,7 @@ impl Server {
         let app = build_router(
             settings,
             pool,
+            service_ctx.handles.clone(),
             auth_state,
             session_handlers,
             backend,

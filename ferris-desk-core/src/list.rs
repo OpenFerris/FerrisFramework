@@ -252,6 +252,7 @@ impl ListQuery {
             fields: self.fields.clone(),
             search: self.search_value(),
             only_liked: self.only_liked.then_some(true),
+            cursor: None,
         }
     }
 }

@@ -98,6 +98,7 @@ impl ListDocsQuery {
             // typed `doc.data` always carries.
             fields: None,
             only_liked: None,
+            cursor: None,
         })
     }
 
