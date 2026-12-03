@@ -22,7 +22,7 @@ host = ""
 port = 0
 user = ""
 password = ""
-max_connections = 5
+max_connections = 1
 ssl_mode = "disable"
 
 [server]
@@ -54,7 +54,7 @@ host = ""
 port = 0
 user = ""
 password = ""
-max_connections = 5
+max_connections = 1
 ssl_mode = "disable"
 
 [server]
