@@ -16,7 +16,7 @@ externas y **no** se han verificado aquí.
 | P0.1 | Identidad de servicio | **Parcial** | `handle_job` pasa `None`; `JobContext.user_id` existe y **nunca se rellena**; lifecycle anónimo; no hay roles de app ni auditoría. `None` no es Guest en el motor: es anónimo con default-deny. |
 | P0.2 | `apply` + transición | **Parcial** | `ApplyKind` tiene 3 variantes, pero el WIT `op-kind` ya tiene 4 (`create`). `set_docstatus_in_tx` existe y es privado. Los `after-*` de `apply` corren **dentro** de la transacción (eventos fantasma). Naming sólo se quema en los caminos `create`. |
 | P0.3 | Declaración masiva | **Parcial** | `describe()` tiene presupuesto propio (~10 s), pero **todas** las declaraciones comparten ese único presupuesto. El descriptor ya admite N DocTypes (subset). Validación previa, registro incremental. `declare-doctype` fuera de `describe` se acepta y se pierde. No hay detección de duplicados intra-lote. |
-| P0.4 | Concurrencia real | **Confirmado** | Un `Plugin` = un `wasmtime::Store` tras `tokio::sync::Mutex`. `.instances(8)` es un `StoreLimits`, no un pool. No hay config `instances`. `threads` existe pero no se puede activar por configuración. |
+| P0.4 | Concurrencia real | **Hecho (pool por app)** | Cada app se sirve desde un `PluginPool`: `Vec<Arc<Plugin>>` con selección least-busy y desempate round-robin. `[wasm] instances_per_app` (default `1`) + override por app; `describe()` una vez por app; trap por instancia. `threads` sigue reservado (no hay target Rust que emita un componente threaded válido). Ver Fase 7. |
 | P0.5 | Entrega duradera | **Confirmado** | Cola en memoria `MAX_PENDING = 1024` **por store** (no por app), descarta el evento nuevo con `warn!`; reintento sólo ante trap (2); sin outbox, DLQ ni backpressure. |
 | P1.6 | Reglas | **Parcial** | Soporta `== != > < ... && \|\| !`, `in`, listas. No soporta `===`, `!==`, `__islocal`, `__unsaved`, `parent.`, `.length`, `.includes`. **Lo grave:** varios de esos se resuelven como campo vacío y desactivan la regla en silencio; sólo `===`, `!==` y `.includes(...)` fallan. `depends_on` no se evalúa en servidor por diseño. |
 | P1.7 | Defaults / `fetch_from` | **Parcial** | `Today/Now/__user/:Company` no existen (0 ocurrencias). Defaults de servidor sólo para `Single`; en el resto se guardan literales o no se aplican. `fetch_from` sólo en el Desk. No hay `DefaultProvider`. |
@@ -257,13 +257,22 @@ reintento o DLQ; el operador ve y reprocesa la DLQ.
 Nota: P1.8 y P1.7 dependen de Fase 1 para `__user`, y de Fase 2 si tocan
 importes.
 
-### Fase 7 — P0.4 Pool de instancias (3–4 semanas, decisión de producto)
+### Fase 7 — P0.4 Pool de instancias (implementado en `ferris-wasm`)
 
-- Contrato multi-réplica documentado primero (Postgres/MySQL, sesiones
-  compartidas, un scheduler, sin estado de negocio en memoria).
-- Pool opcional `[apps.<name>] instances = N`, round-robin/least-busy,
-  recuperación de trap por instancia, `describe`/registro una sola vez,
-  caché por instancia.
+- Pool opcional por app: `[wasm] instances_per_app = N` (default `1`) es el
+  tamaño global; `[wasm.app_instances] <app> = N` y
+  `site_config.json` → `plugins.<app>.instances` lo overridean por app. El
+  techo del operador es `[wasm] max_instances_per_app` (default `32`) y un
+  valor fuera de rango falla el boot, nunca se recorta.
+- Selección least-busy con desempate round-robin; una instancia con trap se
+  reemplaza sola y las demás siguen sirviendo. `describe()` corre una vez por
+  app y se aplica a todas las instancias.
+- El outbox sigue entregando exactamente una vez (el claim `pending →
+  delivering` es atómico); sólo se relaja el orden por app. Un stream
+  (byte-stream o datagram socket) se fija a una instancia al registrarse.
+- Contrato multi-réplica: el pool es **por proceso**. Varias réplicas siguen
+  necesitando sesiones compartidas, un único scheduler y ningún estado de
+  negocio en memoria de invitado.
 - `threads` sigue reservado: no hay target Rust que emita un componente
   threaded válido.
 

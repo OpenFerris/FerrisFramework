@@ -137,6 +137,26 @@ pub struct RuntimeConfig {
     /// A soft per-app backlog that produces one throttled warning (the rows
     /// stay pending and are delivered). Metrics carry the exact counts.
     pub event_outbox_pending_warn_per_app: usize,
+    /// Live instances the host keeps per app.
+    ///
+    /// One instance serializes every call that lands on it; N instances let up
+    /// to N calls of the same app run in parallel on the shared engine. The
+    /// default is **one**, which reproduces the historical single-instance
+    /// behaviour. The value is a global default: a site may override it per app
+    /// (`[wasm.app_instances] <app> = N`, or `plugins.<app>.instances` in
+    /// `site_config.json`).
+    ///
+    /// # Memory
+    ///
+    /// Each instance is an independent store with its own linear memory, so the
+    /// deployment pays roughly N × `max_memory_bytes` in the worst case.
+    pub instances_per_app: usize,
+    /// Operator ceiling for [`Self::instances_per_app`] and every per-app
+    /// override.
+    ///
+    /// A configured value above this is a boot error, never a silent clamp:
+    /// the operator asked for a pool the deployment refuses. `0` is invalid.
+    pub max_instances_per_app: usize,
 }
 
 impl Default for RuntimeConfig {
@@ -167,6 +187,8 @@ impl Default for RuntimeConfig {
             event_outbox_retry_base_ms: 250,
             event_outbox_retry_max_ms: 300_000,
             event_outbox_pending_warn_per_app: 10_000,
+            instances_per_app: 1,
+            max_instances_per_app: 32,
         }
     }
 }
@@ -215,6 +237,38 @@ impl RuntimeConfig {
         if self.event_outbox_retry_base_ms == 0 {
             return Err(WasmError::InvalidConfig {
                 message: "event_outbox_retry_base_ms must be greater than zero".to_string(),
+            });
+        }
+        if self.max_instances_per_app == 0 {
+            return Err(WasmError::InvalidConfig {
+                message: "max_instances_per_app must be greater than zero".to_string(),
+            });
+        }
+        self.validate_instances_per_app(self.instances_per_app)?;
+        Ok(())
+    }
+
+    /// Check one pool size against the operator ceiling.
+    ///
+    /// The store runs this again per app, so a per-app override cannot bypass
+    /// the runtime's own validation.
+    ///
+    /// # Errors
+    ///
+    /// [`WasmError::InvalidConfig`] when `instances` is zero or above
+    /// [`Self::max_instances_per_app`].
+    pub fn validate_instances_per_app(&self, instances: usize) -> FResult<()> {
+        if instances == 0 {
+            return Err(WasmError::InvalidConfig {
+                message: "instances_per_app must be at least 1".to_string(),
+            });
+        }
+        if instances > self.max_instances_per_app {
+            return Err(WasmError::InvalidConfig {
+                message: format!(
+                    "instances_per_app = {instances} exceeds max_instances_per_app = {}",
+                    self.max_instances_per_app
+                ),
             });
         }
         Ok(())
@@ -621,10 +675,32 @@ mod tests {
         assert_eq!(config.job_call_budget_ms, 60_000);
         assert_eq!(config.describe_budget_ms, 30_000);
         assert_eq!(config.lifecycle_budget_ms, 60_000);
+        assert_eq!(
+            config.instances_per_app, 1,
+            "one instance is the historical behaviour"
+        );
+        assert_eq!(config.max_instances_per_app, 32);
         assert!(
             config.validate().is_ok(),
             "the default budgets must fit their own ceilings"
         );
+    }
+
+    /// A pool larger than the operator ceiling is a boot error, never a silent
+    /// clamp; zero instances is invalid too.
+    #[test]
+    fn the_pool_size_is_validated_against_its_ceiling() {
+        let mut config = RuntimeConfig::default();
+        assert!(config.validate_instances_per_app(1).is_ok());
+        assert!(config.validate_instances_per_app(32).is_ok());
+        assert!(config.validate_instances_per_app(0).is_err());
+        assert!(config.validate_instances_per_app(33).is_err());
+
+        config.instances_per_app = 33;
+        assert!(config.validate().is_err(), "the default is validated too");
+        config.instances_per_app = 2;
+        config.max_instances_per_app = 1;
+        assert!(config.validate().is_err(), "the ceiling bounds the default");
     }
 
     /// Threads are opt-in at the runtime level: with the switch off there is no

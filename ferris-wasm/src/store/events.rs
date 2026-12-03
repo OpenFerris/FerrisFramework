@@ -21,7 +21,6 @@ use tracing::{error, warn};
 use ferris_auth::User;
 
 use super::registry::PluginStore;
-use crate::Plugin;
 
 tokio::task_local! {
     /// True while this task is already dispatching a `doctype_event`. A guest
@@ -158,7 +157,7 @@ impl PluginStore {
         // and instead of letting the write through unvalidated.
         if crate::plugin::in_guest_call() {
             return Err(Self::before_unavailable(
-                &plugin,
+                plugin.name(),
                 event,
                 doctype,
                 name,
@@ -167,7 +166,7 @@ impl PluginStore {
         }
         if dispatching() {
             return Err(Self::before_unavailable(
-                &plugin,
+                plugin.name(),
                 event,
                 doctype,
                 name,
@@ -191,14 +190,14 @@ impl PluginStore {
     /// validation it declared; the message names the explicit opt-out so the
     /// fix is mechanical.
     fn before_unavailable(
-        plugin: &Plugin,
+        app: &str,
         event: &str,
         doctype: &str,
         name: &str,
         reason: &str,
     ) -> crate::WasmError {
         crate::WasmError::PluginError {
-            name: plugin.name().to_string(),
+            name: app.to_string(),
             call: "doctype-event",
             kind: crate::PluginErrorKind::ValidationFailed,
             message: format!(

@@ -10,6 +10,7 @@ use tracing::{info, warn};
 
 use crate::Plugin;
 use crate::host_impl::RealHostState;
+use crate::plugin::PluginPool;
 use crate::runtime::SharedRuntime;
 use ferris_auth::User;
 use ferris_db::Db;
@@ -24,8 +25,18 @@ use ferris_db::Db;
 pub struct PluginStore {
     pub(super) runtime: Arc<SharedRuntime>,
     pub(super) pool: Db,
-    /// Name → live instance.
-    pub(super) plugins: RwLock<HashMap<String, Arc<Plugin>>>,
+    /// Name → the live instances of that app.
+    ///
+    /// One pool per app, holding one or more instances (`RuntimeConfig::
+    /// instances_per_app` plus any per-app override). The default size is one,
+    /// which is the historical behaviour: every call is serialized on the app's
+    /// single store.
+    pub(super) plugins: RwLock<HashMap<String, Arc<PluginPool>>>,
+    /// Per-app pool sizes, overriding `RuntimeConfig::instances_per_app`.
+    ///
+    /// Cleared by nothing on purpose: a reload keeps the operator's choice for
+    /// the app, and an app that disappears keeps a harmless entry.
+    pub(super) app_instances: RwLock<HashMap<String, usize>>,
     /// Name of the most recently swapped app; the default for the name-less
     /// accessors (doctype events, jobs, `describe`).
     pub(super) current: RwLock<Option<String>>,
@@ -95,6 +106,7 @@ impl PluginStore {
             runtime,
             pool,
             plugins: RwLock::new(HashMap::new()),
+            app_instances: RwLock::new(HashMap::new()),
             current: RwLock::new(None),
             synced: Mutex::new(HashMap::new()),
             outbox_ready: AtomicBool::new(false),
@@ -186,12 +198,16 @@ impl PluginStore {
         self.runtime.ensure_epoch_clock()
     }
 
-    /// Swap in an already-instantiated plugin (e.g. pre-warmed before the
-    /// router was built). Other apps already registered keep serving; a plugin
-    /// with the same name is replaced.
-    pub fn swap(&self, plugin: Arc<Plugin>) {
+    /// Swap in an already-instantiated app pool (e.g. pre-warmed before the
+    /// router was built). Other apps already registered keep serving; an app
+    /// with the same name replaces its whole pool.
+    pub fn swap(&self, plugin: Arc<PluginPool>) {
         let name = plugin.name().to_string();
-        info!(plugin = %name, "hot-reloaded plugin swapped in");
+        info!(
+            plugin = %name,
+            instances = plugin.instance_count(),
+            "hot-reloaded plugin swapped in"
+        );
         self.plugins.write().insert(name.clone(), plugin);
         *self.current.write() = Some(name);
         // A reload can change which surfaces have an owner, so the warn-once
@@ -201,8 +217,41 @@ impl PluginStore {
 
     /// The app registered under `name`, if any (SRV17).
     #[must_use]
-    pub fn get(&self, name: &str) -> Option<Arc<Plugin>> {
+    pub fn get(&self, name: &str) -> Option<Arc<PluginPool>> {
         self.plugins.read().get(name).cloned()
+    }
+
+    /// Override the number of live instances for one app.
+    ///
+    /// Applied at the app's next load: the pool is built when the component is
+    /// compiled, so a running app keeps its current size until it reloads. A
+    /// value outside `1..=RuntimeConfig::max_instances_per_app` is a typed
+    /// configuration error, never a silent clamp.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::WasmError::InvalidConfig`] when `instances` is zero or above the
+    /// runtime's operator ceiling.
+    pub fn set_instances_for_app(&self, app: &str, instances: usize) -> Result<()> {
+        self.runtime
+            .config()
+            .validate_instances_per_app(instances)
+            .map_err(anyhow::Error::from)?;
+        self.app_instances
+            .write()
+            .insert(app.to_string(), instances);
+        Ok(())
+    }
+
+    /// The pool size a load of `app` uses: its override, else the runtime
+    /// default.
+    #[must_use]
+    pub fn instances_of(&self, app: &str) -> usize {
+        self.app_instances
+            .read()
+            .get(app)
+            .copied()
+            .unwrap_or(self.runtime.config().instances_per_app)
     }
 
     /// Drop an app from the store: its live instance, the bytes trap recovery
@@ -241,14 +290,14 @@ impl PluginStore {
     /// same app first, so a name collision is reproducible instead of a
     /// race with whichever `HashMap` order the process happened to build.
     #[must_use]
-    pub fn plugins(&self) -> Vec<Arc<Plugin>> {
-        let mut plugins: Vec<Arc<Plugin>> = self.plugins.read().values().cloned().collect();
+    pub fn plugins(&self) -> Vec<Arc<PluginPool>> {
+        let mut plugins: Vec<Arc<PluginPool>> = self.plugins.read().values().cloned().collect();
         plugins.sort_by(|a, b| a.name().cmp(b.name()));
         plugins
     }
 
-    /// The most recently swapped plugin, if any.
-    pub fn loaded(&self) -> Option<Arc<Plugin>> {
+    /// The most recently swapped app pool, if any.
+    pub fn loaded(&self) -> Option<Arc<PluginPool>> {
         let name = self.current.read().clone()?;
         self.get(&name)
     }
@@ -258,11 +307,12 @@ impl PluginStore {
         self.loaded().map(|p| p.name().to_string())
     }
 
-    /// Compile a component into a plugin without publishing it.
+    /// Compile a component into an app pool without publishing it.
     ///
     /// The component is compiled and its imports resolved at most once per app
     /// ([`Self::prepared`]); a reload with the same bytes only builds the host
-    /// state, a store and the instance.
+    /// state, the stores and the instances. The number of instances is
+    /// [`Self::instances_of`] (one by default).
     ///
     /// The artifact is scanned **before** compilation, so the engine and the
     /// shared-memory cap come from the bytes, never from the descriptor:
@@ -278,7 +328,7 @@ impl PluginStore {
     /// and `grants.toml` approved the capability. Doing it here, not only in
     /// the wiring path, is what makes `swap_load_bytes`, `preload_component`
     /// and trap recovery go through the same gate.
-    pub(super) async fn compile(&self, bytes: &[u8], name: &str) -> Result<Arc<Plugin>> {
+    pub(super) async fn compile(&self, bytes: &[u8], name: &str) -> Result<Arc<PluginPool>> {
         self.compile_with(bytes, name, false).await
     }
 
@@ -295,7 +345,7 @@ impl PluginStore {
         &self,
         bytes: &[u8],
         name: &str,
-    ) -> Result<Arc<Plugin>> {
+    ) -> Result<Arc<PluginPool>> {
         self.compile_with(bytes, name, true).await
     }
 
@@ -304,7 +354,7 @@ impl PluginStore {
         bytes: &[u8],
         name: &str,
         force_threaded: bool,
-    ) -> Result<Arc<Plugin>> {
+    ) -> Result<Arc<PluginPool>> {
         let scan = crate::sandbox::scan_component(bytes).map_err(|source| {
             crate::WasmError::SharedMemoryScan {
                 name: name.to_string(),
@@ -318,6 +368,57 @@ impl PluginStore {
         // behaves as if it had declared shared memory.
         let requires_threads = scan.requires_threads_grant() || force_threaded;
 
+        let count = self.instances_of(name);
+        let mut instances = Vec::with_capacity(count);
+        let mut prepared_cache: Option<Arc<super::prepared::PreparedApp>> = None;
+        for _ in 0..count {
+            let mut state = RealHostState::for_pool(self.pool.clone());
+            state.set_worlds_root(self.worlds.clone());
+            let (store, mounted_world) =
+                crate::plugin::prepare_store(&self.runtime, state, name, threaded)?;
+            let prepared = match &prepared_cache {
+                Some(prepared) => Arc::clone(prepared),
+                None => {
+                    let fresh = self.prepared(bytes, name, mounted_world, threaded)?;
+                    prepared_cache = Some(Arc::clone(&fresh));
+                    fresh
+                }
+            };
+            let plugin = Plugin::from_instance_pre(
+                store,
+                name.to_string(),
+                prepared.instance_pre(),
+                requires_threads,
+                self.runtime.config().call_budgets(),
+            )
+            .await?;
+            instances.push(Arc::new(plugin));
+        }
+        let pool = Arc::new(PluginPool::new(name.to_string(), instances));
+        if threaded {
+            // The engine gate has passed; the capability gate runs against the
+            // descriptor now, before this pool can be published by any caller
+            // of `compile`. `describe()` runs once and applies the declaration
+            // to every instance.
+            pool.describe().await?;
+        }
+        Ok(pool)
+    }
+
+    /// Compile one fresh instance of `name`, for trap recovery.
+    ///
+    /// Recovery replaces exactly the poisoned slot instead of rebuilding the
+    /// whole pool. The prepared component is reused, so the rebuild does not
+    /// recompile.
+    pub(super) async fn compile_one(&self, bytes: &[u8], name: &str) -> Result<Arc<Plugin>> {
+        let scan = crate::sandbox::scan_component(bytes).map_err(|source| {
+            crate::WasmError::SharedMemoryScan {
+                name: name.to_string(),
+                source,
+            }
+        })?;
+        let threaded = crate::plugin::threads::select_engine(self.runtime.config(), &scan, name)?;
+        let requires_threads = scan.requires_threads_grant();
         let mut state = RealHostState::for_pool(self.pool.clone());
         state.set_worlds_root(self.worlds.clone());
         let (store, mounted_world) =
@@ -331,14 +432,7 @@ impl PluginStore {
             self.runtime.config().call_budgets(),
         )
         .await?;
-        let plugin = Arc::new(plugin);
-        if threaded {
-            // The engine gate has passed; the capability gate runs against the
-            // descriptor now, before this instance can be published by any
-            // caller of `compile`.
-            plugin.describe().await?;
-        }
-        Ok(plugin)
+        Ok(Arc::new(plugin))
     }
 
     /// Keep the bytes of the app registered under `name`, so a trapped instance
@@ -441,7 +535,7 @@ impl PluginStore {
     /// A name in the declaration record whose instance has gone away is an
     /// unowned surface, not a reason to fall back to another app.
     #[must_use]
-    pub fn owner_plugin(&self, doctype: &str) -> Option<Arc<Plugin>> {
+    pub fn owner_plugin(&self, doctype: &str) -> Option<Arc<PluginPool>> {
         self.owner_of_doctype(doctype)
             .and_then(|owner| self.get(&owner))
     }

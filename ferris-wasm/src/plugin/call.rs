@@ -205,7 +205,14 @@ impl Plugin {
         match outcome {
             Ok(Ok(Ok(value))) => Ok(value),
             Ok(Ok(Err(error))) => Err(plugin_error(&self.name, call, &error)),
-            Ok(Err(source)) | Err(source) => Err(self.trap_or_timeout(call, budget, source)),
+            Ok(Err(source)) | Err(source) => {
+                // A trap (or an epoch interrupt, which wasmtime also records as
+                // a trap) leaves the store poisoned: the pool must replace this
+                // instance before it serves again. Marking the instance, not the
+                // app, is what lets recovery replace exactly one slot.
+                self.mark_poisoned();
+                Err(self.trap_or_timeout(call, budget, source))
+            }
         }
     }
 

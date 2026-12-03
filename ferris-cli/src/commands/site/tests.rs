@@ -64,6 +64,39 @@ fn a_site_rewrites_the_database_files_redis_and_apps() {
     assert_eq!(cli.apps.wasm_dir, plugins);
 }
 
+/// The site's per-app table sizes one app's pool without touching the
+/// deployment default; a non-numeric value becomes `0`, which the boot
+/// validation rejects instead of silently sizing the pool to zero.
+#[test]
+fn a_site_sizes_the_pool_of_one_app() {
+    let mut cli = site_cli();
+    let site = SiteConfig::from_json(
+        r#"{
+            "name": "erp",
+            "plugins": {
+                "crm": {"instances": 4},
+                "reports": {"instances": "lots"}
+            }
+        }"#,
+        "erp",
+    )
+    .expect("the site parses");
+
+    apply_site(&mut cli, &site, &PathBuf::from("/plugins"));
+
+    assert_eq!(cli.wasm.instances_per_app, 1, "the default is untouched");
+    assert_eq!(cli.wasm.app_instances.get("crm"), Some(&4));
+    assert_eq!(
+        cli.wasm.app_instances.get("reports"),
+        Some(&0),
+        "a malformed override is refused at boot, not guessed"
+    );
+    assert!(
+        cli.wasm.validate().is_err(),
+        "zero instances is a configuration error"
+    );
+}
+
 #[test]
 fn a_disabled_site_is_refused() {
     let mut site = SiteConfig::new("erp");

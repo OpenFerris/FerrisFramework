@@ -571,14 +571,20 @@ async fn case_trap(bytes: &[u8]) {
 
     let mut samples = Vec::new();
     for _ in 0..5 {
-        let before = store.loaded().expect("a plugin is loaded");
+        let before = store
+            .loaded()
+            .expect("a plugin is loaded")
+            .instance_serials();
         let started = Instant::now();
         let trapped = store.handle_request("probe", &trap).await;
         samples.push(started.elapsed().as_nanos() as u64);
         assert!(trapped.is_err(), "GET /trap must trap");
-        let after = store.loaded().expect("recovery publishes a fresh instance");
-        assert!(
-            !Arc::ptr_eq(&before, &after),
+        let after = store
+            .loaded()
+            .expect("recovery publishes a fresh instance")
+            .instance_serials();
+        assert_ne!(
+            before, after,
             "trap recovery must replace the poisoned instance"
         );
         pong(&store).await;

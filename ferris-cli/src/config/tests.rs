@@ -54,6 +54,32 @@ max_http_call_budget_ms = 500
     assert_eq!(config.wasm.max_job_call_budget_ms, 900_000);
 }
 
+/// The per-app pool sizes are the operator's contract: zero, an override above
+/// the ceiling, and a default above the ceiling are all refused with the app
+/// named.
+#[test]
+fn the_instance_pool_is_validated_including_per_app_overrides() {
+    let mut config = WasmConfig::default();
+    assert_eq!(config.instances_per_app, 1);
+    assert_eq!(config.max_instances_per_app, 32);
+    assert!(config.validate().is_ok());
+
+    config.instances_per_app = 0;
+    assert!(config.validate().is_err());
+
+    config.instances_per_app = 1;
+    config.app_instances.insert("crm".to_string(), 4);
+    assert!(config.validate().is_ok());
+    config.app_instances.insert("crm".to_string(), 0);
+    let error = config.validate().expect_err("zero is invalid");
+    assert!(error.contains("crm"), "{error}");
+
+    config.app_instances.insert("crm".to_string(), 64);
+    let error = config.validate().expect_err("the ceiling wins");
+    assert!(error.contains("crm"), "{error}");
+    assert!(error.contains("max_instances_per_app"), "{error}");
+}
+
 #[test]
 fn a_budget_above_its_ceiling_is_refused() {
     let config = WasmConfig {

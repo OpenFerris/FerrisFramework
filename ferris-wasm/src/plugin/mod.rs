@@ -6,6 +6,7 @@ mod errors;
 mod exports;
 mod instance;
 mod lifecycle;
+mod pool;
 mod stream;
 pub(crate) mod threads;
 mod virtual_doctype;
@@ -20,6 +21,7 @@ pub use lifecycle::{
     APP_INSTALL_ROUTE_ID, APP_MIGRATE_ROUTE_ID, APP_UNINSTALL_ROUTE_ID, LifecycleHook,
     lifecycle_request,
 };
+pub use pool::{InstanceLease, PluginPool};
 // The raw seam over the generated `stream<u8>` records. Public because the
 // preview-3 integration test (`tests/p3_wasi.rs`) drives `call_handle_request`
 // directly; every product path goes through `Plugin`/`PluginStore` instead.

@@ -19,11 +19,15 @@ fn is_site_dir(cwd: &Path) -> bool {
 /// `serve` instead of after a redeploy.
 pub(super) fn check_wasm_budgets(config: &CliConfig) -> HealthCheck {
     let budgets = config.wasm.budgets();
-    let summary = budgets
+    let mut summary = budgets
         .iter()
         .map(|(name, value, cap)| format!("{name}={value}ms/{cap}ms"))
         .collect::<Vec<_>>()
         .join(", ");
+    summary.push_str(&format!(
+        "; instances_per_app={}",
+        config.wasm.pool_summary()
+    ));
     match config.wasm.validate() {
         Ok(()) => HealthCheck {
             name: "WASM budgets".to_string(),

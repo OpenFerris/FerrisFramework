@@ -1,0 +1,773 @@
+//! A pool of live instances for one app.
+//!
+//! One `wasmtime::Store` serializes every call that lands on it, so an app with
+//! a single instance is a single-lane server. A [`PluginPool`] keeps N
+//! independent instances of the same component and dispatches each call to the
+//! least-busy one, with a round-robin tie-break so simultaneous calls spread
+//! across the pool instead of all racing to instance zero.
+//!
+//! The default pool size is **one**, which reproduces the historical
+//! single-instance behaviour exactly.
+//!
+//! # What is shared and what is not
+//!
+//! * Shared per app: the component bytes, the compiled `InstancePre`, the
+//!   `describe()` answer (run once, then applied to every instance without a
+//!   guest call), the declared network surface and the stream → instance pin.
+//! * Per instance: the store, its host state (user, request context, grants,
+//!   secrets), its guest linear memory and its carry-over stream buffers.
+//!
+//! A trap poisons one instance only. [`PluginStore::recover_after_trap`] sees
+//! the pool's poisoned slots, rebuilds exactly those and leaves every other
+//! instance serving. The failing call still returns its typed error.
+//!
+//! # Ordering
+//!
+//! Calls to one app may run on different instances, so the relative order of
+//! two concurrent operations is not guaranteed by the pool. Events and jobs
+//! stay exactly-once because the outbox claim is atomic and the job queue is
+//! claimed before dispatch; only their *ordering* per app can differ. A stream
+//! (byte stream or datagram socket) is pinned to one instance at registration,
+//! so its frames and per-connection guest state stay on the same store.
+//!
+//! [`PluginStore::recover_after_trap`]: crate::PluginStore::recover_after_trap
+
+use std::collections::HashMap;
+use std::ops::Deref;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+
+use parking_lot::{Mutex, RwLock};
+
+use ferris_auth::User;
+
+use super::instance::{Description, Plugin};
+use super::lifecycle::LifecycleHook;
+use crate::descriptor::{MethodSpec, NetworkSpec};
+use crate::error::{Result as FResult, WasmError};
+use crate::host::GrantSet;
+use crate::{Request, Response, StreamEvent, StreamInfo};
+
+/// One connection's lease on a pooled instance.
+///
+/// Holds an `Arc<Plugin>` for the duration of the call and decrements the
+/// instance's in-flight counter on drop — including when the guest traps, so a
+/// poisoned instance never keeps looking busy forever.
+pub struct InstanceLease {
+    plugin: Arc<Plugin>,
+}
+
+impl InstanceLease {
+    /// The instance this lease reserved.
+    #[must_use]
+    pub fn plugin(&self) -> &Plugin {
+        &self.plugin
+    }
+}
+
+impl Deref for InstanceLease {
+    type Target = Plugin;
+
+    fn deref(&self) -> &Self::Target {
+        &self.plugin
+    }
+}
+
+impl Drop for InstanceLease {
+    fn drop(&mut self) {
+        self.plugin.leave();
+    }
+}
+
+/// The runtime instances of one app: N stores sharing one component and one
+/// `describe()` answer.
+pub struct PluginPool {
+    name: String,
+    /// The live instances, in stable order. Never empty: a load either builds a
+    /// valid pool or fails.
+    instances: Mutex<Vec<Arc<Plugin>>>,
+    /// Round-robin cursor used as the tie-break among equally idle instances.
+    cursor: AtomicUsize,
+    /// The app's description, projected once from the guest. Replaced whole.
+    described: RwLock<Option<Arc<Description>>>,
+    /// The network surface the app declared, cached at the pool so the router
+    /// reads one value regardless of which instance answered `describe()`.
+    network: RwLock<Option<NetworkSpec>>,
+    /// Serializes `describe()` so N concurrent readers still enter the guest
+    /// exactly once.
+    describe_lock: tokio::sync::Mutex<()>,
+    /// Serializes trap recovery, so two calls that trap the same instance do
+    /// not rebuild it twice.
+    recovery_lock: tokio::sync::Mutex<()>,
+    /// Which instance a live stream (a byte stream or a datagram socket) is
+    /// pinned to, so guest-side per-connection state stays on one store.
+    streams: Mutex<HashMap<String, usize>>,
+    /// How many times a guest `describe()` was actually run for this app.
+    describe_entries: AtomicU64,
+}
+
+impl std::fmt::Debug for PluginPool {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PluginPool")
+            .field("name", &self.name)
+            .field("instances", &self.instance_count())
+            .finish_non_exhaustive()
+    }
+}
+
+impl PluginPool {
+    /// Build a pool from already-instantiated instances of one app.
+    ///
+    /// # Panics
+    ///
+    /// The caller always builds at least one instance; an empty pool is a load
+    /// bug, not a runtime state, and serving from it would be a silent 404.
+    pub(crate) fn new(name: String, instances: Vec<Arc<Plugin>>) -> Self {
+        assert!(
+            !instances.is_empty(),
+            "an app pool must hold at least one instance"
+        );
+        Self {
+            name,
+            instances: Mutex::new(instances),
+            cursor: AtomicUsize::new(0),
+            described: RwLock::new(None),
+            network: RwLock::new(None),
+            describe_lock: tokio::sync::Mutex::new(()),
+            recovery_lock: tokio::sync::Mutex::new(()),
+            streams: Mutex::new(HashMap::new()),
+            describe_entries: AtomicU64::new(0),
+        }
+    }
+
+    /// The app these instances serve.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// How many instances the pool holds.
+    #[must_use]
+    pub fn instance_count(&self) -> usize {
+        self.instances.lock().len()
+    }
+
+    /// A snapshot of the live instances, in stable order.
+    ///
+    /// Diagnostics and tests only: a product caller uses a pool method, which
+    /// reserves an instance for the duration of the call.
+    #[must_use]
+    pub fn instances(&self) -> Vec<Arc<Plugin>> {
+        self.instances.lock().clone()
+    }
+
+    /// Instantiation serials, one per instance. Trap recovery changes exactly
+    /// the serial of the instance it replaced.
+    #[must_use]
+    pub fn instance_serials(&self) -> Vec<u64> {
+        self.instances
+            .lock()
+            .iter()
+            .map(|plugin| plugin.serial())
+            .collect()
+    }
+
+    /// How many guest `describe()` calls this app performed.
+    ///
+    /// Observability: a pool of N instances still describes once.
+    #[must_use]
+    pub fn describe_entries(&self) -> u64 {
+        self.describe_entries.load(Ordering::Relaxed)
+    }
+
+    /// Instances a trap left poisoned and that still need replacing.
+    ///
+    /// Recovery rebuilds exactly these slots; the healthy ones keep serving.
+    pub(crate) fn poisoned_instances(&self) -> Vec<(usize, Arc<Plugin>)> {
+        self.instances
+            .lock()
+            .iter()
+            .enumerate()
+            .filter(|(_, plugin)| plugin.is_poisoned())
+            .map(|(index, plugin)| (index, Arc::clone(plugin)))
+            .collect()
+    }
+
+    /// The lock that serializes recovery passes for this app.
+    pub(crate) async fn lock_recovery(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.recovery_lock.lock().await
+    }
+
+    /// Replace the instance at `index` with `fresh`, but only if it is still the
+    /// exact instance recovery inspected.
+    ///
+    /// Returns whether the swap happened; a concurrent recovery that already
+    /// replaced the slot makes this a no-op instead of discarding a healthy
+    /// candidate.
+    pub(crate) fn replace_instance(
+        &self,
+        index: usize,
+        expected: &Arc<Plugin>,
+        fresh: Arc<Plugin>,
+    ) -> bool {
+        let mut instances = self.instances.lock();
+        let Some(slot) = instances.get(index) else {
+            return false;
+        };
+        if !Arc::ptr_eq(slot, expected) {
+            return false;
+        }
+        instances[index] = fresh;
+        true
+    }
+
+    /// Pick the least-busy instance and reserve it for one call.
+    ///
+    /// A free instance always wins; among free instances the round-robin cursor
+    /// decides, so N simultaneous calls reach N distinct stores. Poisoned
+    /// instances are skipped — recovery is about to replace them — unless every
+    /// instance is poisoned, in which case one is returned so the caller gets a
+    /// typed trap instead of a panic.
+    pub fn select(&self) -> InstanceLease {
+        let (_, lease) = self.select_indexed();
+        lease
+    }
+
+    /// [`Self::select`] that also reports the slot index (stream pinning).
+    fn select_indexed(&self) -> (usize, InstanceLease) {
+        let instances = self.instances.lock();
+        let count = instances.len();
+        let start = self.cursor.fetch_add(1, Ordering::Relaxed) % count;
+        let mut index = start;
+        let mut best_load = usize::MAX;
+        for offset in 0..count {
+            let candidate = (start + offset) % count;
+            let plugin = &instances[candidate];
+            if plugin.is_poisoned() {
+                continue;
+            }
+            let load = plugin.in_flight();
+            if load == 0 {
+                index = candidate;
+                break;
+            }
+            if load < best_load {
+                best_load = load;
+                index = candidate;
+            }
+        }
+        let plugin = Arc::clone(&instances[index]);
+        // Reserve while the list lock is still held: two callers that read the
+        // same counter must not both believe the instance was idle.
+        plugin.enter();
+        drop(instances);
+        (index, InstanceLease { plugin })
+    }
+
+    /// The lease a live stream is pinned to, creating the pin if needed.
+    fn lease_for_stream(&self, stream_id: &str) -> InstanceLease {
+        let streams = self.streams.lock();
+        let pinned = streams.get(stream_id).copied();
+        drop(streams);
+        if let Some(index) = pinned
+            && index < self.instance_count()
+        {
+            let instances = self.instances.lock();
+            let plugin = Arc::clone(&instances[index]);
+            plugin.enter();
+            drop(instances);
+            return InstanceLease { plugin };
+        }
+        let (index, lease) = self.select_indexed();
+        self.streams.lock().insert(stream_id.to_string(), index);
+        lease
+    }
+
+    // ---------------------------------------------------------------------
+    // Description, grants and network surface (app-level, shared by instances)
+    // ---------------------------------------------------------------------
+
+    /// What the app advertises, reading the guest's `describe()` only when the
+    /// pool has not described itself yet.
+    ///
+    /// Exactly one instance runs the guest call; every other instance gets the
+    /// same declaration applied host-side.
+    ///
+    /// # Errors
+    ///
+    /// The guest's `describe` fails or traps, or another instance refuses the
+    /// declaration (a `threads` artifact the operator did not approve).
+    pub async fn describe(&self) -> FResult<crate::ferris::framework::descriptor::Descriptor> {
+        if let Some(cached) = self.described.read().as_ref() {
+            return Ok((*cached.descriptor).clone());
+        }
+        let _guard = self.describe_lock.lock().await;
+        if let Some(cached) = self.described.read().as_ref() {
+            return Ok((*cached.descriptor).clone());
+        }
+        let described = self.select().describe().await?;
+        self.describe_entries.fetch_add(1, Ordering::Relaxed);
+        let instances = self.instances();
+        for instance in instances {
+            instance.apply_descriptor(&described).await?;
+        }
+        self.publish_description(&described);
+        Ok(described)
+    }
+
+    /// The cached declaration, when the app has already described itself.
+    #[must_use]
+    pub(crate) fn cached_descriptor(
+        &self,
+    ) -> Option<Arc<crate::ferris::framework::descriptor::Descriptor>> {
+        self.described
+            .read()
+            .as_ref()
+            .map(|cached| Arc::clone(&cached.descriptor))
+    }
+
+    /// Publish a declaration a recovery candidate read itself.
+    pub(crate) fn remember_description(
+        &self,
+        described: &crate::ferris::framework::descriptor::Descriptor,
+    ) {
+        self.describe_entries.fetch_add(1, Ordering::Relaxed);
+        self.publish_description(described);
+    }
+
+    fn publish_description(&self, described: &crate::ferris::framework::descriptor::Descriptor) {
+        let methods = described
+            .methods()
+            .into_iter()
+            .map(MethodSpec::from)
+            .collect();
+        *self.described.write() = Some(Arc::new(Description {
+            descriptor: Arc::new(described.clone()),
+            methods,
+        }));
+        *self.network.write() = Some(NetworkSpec::from(described));
+    }
+
+    /// The typed descriptor, from the pool cache (describing first if needed).
+    ///
+    /// # Errors
+    ///
+    /// Same as [`Self::describe`].
+    pub async fn descriptor(
+        &self,
+    ) -> FResult<Arc<crate::ferris::framework::descriptor::Descriptor>> {
+        if let Some(cached) = self.described.read().as_ref() {
+            return Ok(Arc::clone(&cached.descriptor));
+        }
+        self.describe().await?;
+        self.described
+            .read()
+            .as_ref()
+            .map(|cached| Arc::clone(&cached.descriptor))
+            .ok_or_else(|| WasmError::Instantiate {
+                name: self.name.clone(),
+                source: wasmtime::Error::msg(
+                    "describe() returned without publishing a description",
+                ),
+            })
+    }
+
+    /// The API methods the app declared, from the same cache.
+    ///
+    /// # Errors
+    ///
+    /// Same as [`Self::describe`].
+    pub async fn methods_cached(&self) -> FResult<Arc<[MethodSpec]>> {
+        if let Some(cached) = self.described.read().as_ref() {
+            return Ok(Arc::clone(&cached.methods));
+        }
+        self.describe().await?;
+        self.described
+            .read()
+            .as_ref()
+            .map(|cached| Arc::clone(&cached.methods))
+            .ok_or_else(|| WasmError::Instantiate {
+                name: self.name.clone(),
+                source: wasmtime::Error::msg(
+                    "describe() returned without publishing a description",
+                ),
+            })
+    }
+
+    /// The network surface the app declared, once it described itself.
+    #[must_use]
+    pub fn network(&self) -> Option<NetworkSpec> {
+        self.network.read().clone()
+    }
+
+    /// The effective capability grant every instance of this app enforces.
+    pub async fn grants(&self) -> GrantSet {
+        self.select().grants().await
+    }
+
+    // ---------------------------------------------------------------------
+    // Requests, exports and lifecycle
+    // ---------------------------------------------------------------------
+
+    /// Bind the ambient user on one instance for a call the host makes outside
+    /// the pool's request path.
+    pub async fn set_current_user(&self, user: Option<User>) {
+        self.select().set_current_user(user).await;
+    }
+
+    /// Announce a live stream and pin it to one instance, so every later frame
+    /// and lifecycle event reaches the store that owns its guest-side state.
+    pub async fn register_stream(&self, stream_id: &str, info: StreamInfo) {
+        let (index, lease) = self.select_indexed();
+        lease.register_stream(stream_id, info).await;
+        self.streams.lock().insert(stream_id.to_string(), index);
+    }
+
+    /// Forget a pinned stream on every instance (idempotent).
+    pub async fn unregister_stream(&self, stream_id: &str) {
+        let pinned = self.streams.lock().remove(stream_id);
+        let Some(index) = pinned else {
+            return;
+        };
+        let instance = self.instances.lock().get(index).cloned();
+        if let Some(instance) = instance {
+            instance.unregister_stream(stream_id).await;
+        }
+    }
+
+    /// See [`Plugin::handle_request`](super::Plugin::handle_request).
+    ///
+    /// # Errors
+    ///
+    /// The selected instance rejects or traps the request.
+    pub async fn handle_request(&self, req: &Request) -> FResult<Response> {
+        self.select().handle_request(req).await
+    }
+
+    /// See [`Plugin::handle_request_owned`](super::Plugin::handle_request_owned).
+    ///
+    /// # Errors
+    ///
+    /// The selected instance rejects or traps the request.
+    pub async fn handle_request_owned(&self, req: Request) -> FResult<Response> {
+        self.select().handle_request_owned(req).await
+    }
+
+    /// See [`Plugin::handle_request_as`](super::Plugin::handle_request_as).
+    ///
+    /// # Errors
+    ///
+    /// The selected instance rejects or traps the request.
+    pub async fn handle_request_as(&self, req: &Request, user: Option<User>) -> FResult<Response> {
+        self.select().handle_request_as(req, user).await
+    }
+
+    /// See [`Plugin::handle_request_as_owned`](super::Plugin::handle_request_as_owned).
+    ///
+    /// # Errors
+    ///
+    /// The selected instance rejects or traps the request.
+    pub async fn handle_request_as_owned(
+        &self,
+        req: Request,
+        user: Option<User>,
+    ) -> FResult<Response> {
+        self.select().handle_request_as_owned(req, user).await
+    }
+
+    /// See [`Plugin::handle_request_for_route`](super::Plugin::handle_request_for_route).
+    ///
+    /// # Errors
+    ///
+    /// The selected instance rejects or traps the request.
+    pub async fn handle_request_for_route(
+        &self,
+        route_id: &str,
+        req: &Request,
+        user: Option<User>,
+    ) -> FResult<Response> {
+        self.select()
+            .handle_request_for_route(route_id, req, user)
+            .await
+    }
+
+    /// See [`Plugin::handle_request_for_route_owned`](super::Plugin::handle_request_for_route_owned).
+    ///
+    /// # Errors
+    ///
+    /// The selected instance rejects or traps the request.
+    pub async fn handle_request_for_route_owned(
+        &self,
+        route_id: &str,
+        req: Request,
+        user: Option<User>,
+    ) -> FResult<Response> {
+        self.select()
+            .handle_request_for_route_owned(route_id, req, user)
+            .await
+    }
+
+    /// The app-wide `/plugins/{app}` route.
+    ///
+    /// # Errors
+    ///
+    /// The selected instance rejects or traps the request.
+    pub async fn handle_method(
+        &self,
+        method: &str,
+        req: &Request,
+        user: Option<User>,
+    ) -> FResult<Response> {
+        self.select().handle_method(method, req, user).await
+    }
+
+    /// [`Self::handle_method`] taking ownership of the request.
+    ///
+    /// # Errors
+    ///
+    /// The selected instance rejects or traps the request.
+    pub async fn handle_method_owned(
+        &self,
+        method: &str,
+        req: Request,
+        user: Option<User>,
+    ) -> FResult<Response> {
+        self.select().handle_method_owned(method, req, user).await
+    }
+
+    /// Forward one lifecycle event to one instance.
+    ///
+    /// # Errors
+    ///
+    /// The selected instance rejects or traps the event.
+    pub async fn on_doctype_event(
+        &self,
+        event: &str,
+        doctype: &str,
+        name: &str,
+        data: &str,
+        user: Option<User>,
+    ) -> FResult<()> {
+        self.select()
+            .on_doctype_event(event, doctype, name, data, user)
+            .await
+    }
+
+    /// Forward one lifecycle event to **an idle** instance.
+    ///
+    /// Tries every instance once: with N instances an event that finds instance
+    /// zero busy can still be delivered immediately on another. `Ok(None)` means
+    /// every instance was busy, which the outbox treats as "not due yet".
+    ///
+    /// # Errors
+    ///
+    /// The instance that accepted the event rejects or traps it.
+    pub async fn try_on_doctype_event(
+        &self,
+        event: &str,
+        doctype: &str,
+        name: &str,
+        data: &str,
+        user: Option<User>,
+    ) -> FResult<Option<()>> {
+        let instances = self.instances();
+        for instance in instances {
+            if instance.is_poisoned() {
+                // Recovery is already replacing it; delivering to another
+                // healthy instance is preferable to failing the whole event.
+                continue;
+            }
+            if instance
+                .try_on_doctype_event(event, doctype, name, data, user.clone())
+                .await?
+                .is_some()
+            {
+                return Ok(Some(()));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Run one background job on an instance.
+    ///
+    /// # Errors
+    ///
+    /// The selected instance rejects, traps or times out the job.
+    pub async fn on_job(
+        &self,
+        job_type: &str,
+        payload: &str,
+        user: Option<User>,
+        timeout: Option<std::time::Duration>,
+    ) -> FResult<String> {
+        self.select().on_job(job_type, payload, user, timeout).await
+    }
+
+    /// Forward one stream chunk to the instance the stream is pinned to.
+    ///
+    /// # Errors
+    ///
+    /// The pinned instance rejects or traps the chunk.
+    pub async fn handle_stream(&self, stream_id: &str, chunk: &[u8]) -> FResult<Vec<u8>> {
+        self.lease_for_stream(stream_id)
+            .handle_stream(stream_id, chunk)
+            .await
+    }
+
+    /// [`Self::handle_stream`] bound to an ambient user.
+    ///
+    /// # Errors
+    ///
+    /// The pinned instance rejects or traps the chunk.
+    pub async fn handle_stream_as(
+        &self,
+        stream_id: &str,
+        chunk: &[u8],
+        user: Option<User>,
+    ) -> FResult<Vec<u8>> {
+        self.lease_for_stream(stream_id)
+            .handle_stream_as(stream_id, chunk, user)
+            .await
+    }
+
+    /// Forward one datagram to the instance its socket is pinned to.
+    ///
+    /// # Errors
+    ///
+    /// The pinned instance rejects or traps the datagram.
+    pub async fn handle_datagram(
+        &self,
+        stream_id: &str,
+        data: &[u8],
+        peer: &str,
+    ) -> FResult<Vec<u8>> {
+        self.lease_for_stream(stream_id)
+            .handle_datagram(stream_id, data, peer)
+            .await
+    }
+
+    /// [`Self::handle_datagram`] bound to an ambient user.
+    ///
+    /// # Errors
+    ///
+    /// The pinned instance rejects or traps the datagram.
+    pub async fn handle_datagram_as(
+        &self,
+        stream_id: &str,
+        data: &[u8],
+        peer: &str,
+        user: Option<User>,
+    ) -> FResult<Vec<u8>> {
+        self.lease_for_stream(stream_id)
+            .handle_datagram_as(stream_id, data, peer, user)
+            .await
+    }
+
+    /// Deliver one stream lifecycle event to the pinned instance.
+    ///
+    /// # Errors
+    ///
+    /// The pinned instance rejects or traps the event.
+    pub async fn on_stream_event(&self, stream_id: &str, event: StreamEvent) -> FResult<()> {
+        self.lease_for_stream(stream_id)
+            .on_stream_event(stream_id, event)
+            .await
+    }
+
+    /// [`Self::on_stream_event`] bound to an ambient user.
+    ///
+    /// # Errors
+    ///
+    /// The pinned instance rejects or traps the event.
+    pub async fn on_stream_event_as(
+        &self,
+        stream_id: &str,
+        event: StreamEvent,
+        user: Option<User>,
+    ) -> FResult<()> {
+        self.lease_for_stream(stream_id)
+            .on_stream_event_as(stream_id, event, user)
+            .await
+    }
+
+    /// Serve one UI asset.
+    ///
+    /// # Errors
+    ///
+    /// The selected instance rejects or traps the request.
+    pub async fn ui_asset(&self, path: &str) -> FResult<Vec<u8>> {
+        self.select().ui_asset(path).await
+    }
+
+    /// Render one widget.
+    ///
+    /// # Errors
+    ///
+    /// The selected instance rejects or traps the request.
+    pub async fn ui_widget(&self, widget: &str, params: &[(String, String)]) -> FResult<String> {
+        self.select().ui_widget(widget, params).await
+    }
+
+    /// [`Self::ui_widget`] bound to an ambient user.
+    ///
+    /// # Errors
+    ///
+    /// The selected instance rejects or traps the request.
+    pub async fn ui_widget_as(
+        &self,
+        widget: &str,
+        params: &[(String, String)],
+        user: Option<User>,
+    ) -> FResult<String> {
+        self.select().ui_widget_as(widget, params, user).await
+    }
+
+    /// Ask the app to run one lifecycle hook on an instance.
+    ///
+    /// # Errors
+    ///
+    /// The selected instance rejects or traps the hook.
+    pub async fn lifecycle_hook(
+        &self,
+        hook: LifecycleHook,
+        app: &str,
+        from_version: Option<&str>,
+        to_version: Option<&str>,
+        user: Option<User>,
+    ) -> FResult<Option<Response>> {
+        self.select()
+            .lifecycle_hook(hook, app, from_version, to_version, user)
+            .await
+    }
+
+    /// Ask one instance for a Virtual `DocType` operation.
+    ///
+    /// # Errors
+    ///
+    /// See [`Plugin::virtual_call`](super::Plugin::virtual_call).
+    pub fn virtual_call(
+        &self,
+        op: &str,
+        doctype: &str,
+        name: Option<&str>,
+        payload: &str,
+        user: Option<User>,
+    ) -> FResult<String> {
+        self.select().virtual_call(op, doctype, name, payload, user)
+    }
+
+    /// Ask one instance for a Virtual `DocField` value.
+    ///
+    /// # Errors
+    ///
+    /// See [`Plugin::virtual_field`](super::Plugin::virtual_field).
+    pub fn virtual_field(
+        &self,
+        doctype: &str,
+        field: &str,
+        document: &str,
+        user: Option<User>,
+    ) -> FResult<String> {
+        self.select().virtual_field(doctype, field, document, user)
+    }
+}
