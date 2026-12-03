@@ -22,6 +22,8 @@ Reglas:
   falta alguno. El modelo completo está en
   [`service-identity.md`](service-identity.md).
 - Los archivos son la **fuente de verdad**. Reaplicar es idempotente.
+- En `fixtures/`, ser fuente de verdad no significa pisar datos vivos: el modo
+  por defecto es `create` y sólo `upsert` actualiza una fila existente (§3.2).
 - Quitar un archivo **no borra** datos ni DocTypes: sólo deja de gestionarlos.
   El borrado es explícito y auditado (`ferris app prune`, futuro).
 - Toda validación ocurre **antes** de cualquier efecto, y un fallo no deja
@@ -92,11 +94,21 @@ Dos formas aceptadas:
 ```json
 {
   "doctype": "Currency",
+  "mode": "upsert",
   "records": [ { "name": "EUR", "enabled": 1 } ]
 }
 ```
 
-- Upsert por `name`; nunca borra.
+- **Modo `create` (por defecto).** El archivo es una semilla: si la fila ya
+  existe, no se toca. Reaplicar un bundle nunca pisa datos vivos que el operador
+  haya editado. El array plano y un objeto sin `mode` usan este modo.
+- **Modo `upsert` (explícito).** Para datos de referencia que deben seguir al
+  archivo (monedas, unidades, estados): crea la fila si falta y la reescribe si
+  el archivo difiere. Un `mode` distinto de `"create"`/`"upsert"` es error de
+  formato con la ruta del archivo.
+- `mode` es a nivel de archivo (el objeto `{doctype, records}`); no se admite
+  por registro.
+- Nunca borra filas.
 - `doctype` debe existir (framework o de la app) antes de aplicar.
 - Los campos de sistema (`owner`, `creation`, `docstatus`) se ignoran salvo que
   el operador use el modo de importación privilegiado (futuro).
