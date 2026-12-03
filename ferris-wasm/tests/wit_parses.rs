@@ -864,7 +864,10 @@ fn data_surface_has_one_write_and_one_batch() {
     );
     assert_eq!(
         param_strs(&ctx, func(data, "apply")),
-        vec![("ops", "list<write-op>".to_string())]
+        vec![
+            ("ops", "list<write-op>".to_string()),
+            ("idempotency-key", "option<string>".to_string()),
+        ]
     );
     assert_eq!(
         result_types(&ctx, func(data, "apply")),
@@ -881,6 +884,7 @@ fn data_surface_has_one_write_and_one_batch() {
             ("name", "option<string>".to_string()),
             ("ref", "option<string>".to_string()),
             ("data", "option<string>".to_string()),
+            ("expected-version", "option<string>".to_string()),
             ("disposition", "write-disposition".to_string()),
         ]
     );
