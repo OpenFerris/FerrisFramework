@@ -85,6 +85,9 @@ pub fn path_log_meta() -> DoctypeMeta {
                 .in_list_view(),
         )
         .field(FieldMeta::int("duration_ms").label("Duration (ms)"))
+        .field(FieldMeta::data("app").label("App"))
+        .field(FieldMeta::data("export").label("Export"))
+        .field(FieldMeta::data("request_id").label("Request ID"))
         .field(FieldMeta::link("user", "User").label("User"))
         .field(FieldMeta::data("ip_address").label("IP Address"))
         .permission(audit_read())
@@ -264,6 +267,9 @@ pub fn api_request_log_meta() -> DoctypeMeta {
                 .in_list_view(),
         )
         .field(FieldMeta::int("duration_ms").label("Duration (ms)"))
+        .field(FieldMeta::data("app").label("App"))
+        .field(FieldMeta::data("export").label("Export"))
+        .field(FieldMeta::data("request_id").label("Request ID"))
         .field(FieldMeta::link("user", "User").label("User"))
         .field(FieldMeta::data("ip_address").label("IP Address"))
         .permission(audit_read())
@@ -383,6 +389,7 @@ mod tests {
             idle_timeout_secs: 300,
             max_lifetime_secs: 3600,
             ssl_mode: ferris_core::SslMode::Disable,
+            slow_query_ms: 500,
             schema: None,
         })
         .await

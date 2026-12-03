@@ -6,12 +6,13 @@
 //! (delivered, retry with backoff, dead) stay in one place.
 
 use std::sync::atomic::Ordering;
+use std::time::Instant;
 
 use anyhow::Result;
 use ferris_auth::User;
 use ferris_core::Value;
 use ferris_db::Stmt;
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use super::{
     EventOutboxRow, PluginStore, STATUS_DEAD, STATUS_DELIVERED, STATUS_DELIVERING, STATUS_FAILED,
@@ -111,7 +112,8 @@ impl PluginStore {
         };
         let res = super::super::events::DISPATCHING
             .scope(true, async {
-                plugin
+                let started = Instant::now();
+                let result = plugin
                     .try_on_doctype_event(
                         &row.event,
                         &row.doctype,
@@ -119,9 +121,12 @@ impl PluginStore {
                         &row.payload,
                         user,
                     )
-                    .await
+                    .await;
+                (result, started.elapsed())
             })
             .await;
+        let (res, elapsed) = res;
+        let duration_ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
         match res {
             Ok(Some(())) => {
                 self.mark_delivered(&row).await?;
@@ -131,7 +136,9 @@ impl PluginStore {
                     event = %row.event,
                     doctype = %row.doctype,
                     name = %row.docname,
+                    request_id = row.request_id.as_deref().unwrap_or("-"),
                     attempts = row.attempts,
+                    duration_ms,
                     "doctype event delivered"
                 );
                 Ok(true)
@@ -139,6 +146,13 @@ impl PluginStore {
             Ok(None) => {
                 // Instance busy (another thread's request holds it): not a
                 // failure, just not due yet.
+                debug!(
+                    app = %row.app,
+                    event = %row.event,
+                    doctype = %row.doctype,
+                    duration_ms,
+                    "doctype event not delivered: every instance is busy"
+                );
                 self.release(row, now_millis() + self.busy_retry_ms())
                     .await?;
                 Ok(false)
@@ -153,6 +167,16 @@ impl PluginStore {
                     // attempt, exactly as the synchronous path does.
                     self.recover_after_trap(&row.app).await;
                 }
+                warn!(
+                    app = %row.app,
+                    event = %row.event,
+                    doctype = %row.doctype,
+                    request_id = row.request_id.as_deref().unwrap_or("-"),
+                    attempts = row.attempts,
+                    duration_ms,
+                    error = %error,
+                    "doctype event delivery failed"
+                );
                 self.record_failure(row, &error.to_string()).await?;
                 Ok(false)
             }

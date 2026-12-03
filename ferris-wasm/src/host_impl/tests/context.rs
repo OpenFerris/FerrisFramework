@@ -13,6 +13,7 @@ async fn an_unconfigured_host_reports_safe_defaults() {
     assert_eq!(context.locale, "en");
     assert_eq!(context.timezone, "UTC");
     assert_eq!(context.request_id, None);
+    assert_eq!(context.job_id, None);
 }
 
 /// The site is host-configured, while a request may narrow locale/timezone and
@@ -25,12 +26,14 @@ async fn a_request_overrides_locale_and_timezone_but_never_the_site() {
         locale: "es".to_string(),
         timezone: "Europe/Madrid".to_string(),
         request_id: Some("ignored".to_string()),
+        job_id: Some("ignored".to_string()),
     });
 
     host.set_request_context(Some(RequestContext {
         request_id: Some("req-7".to_string()),
         locale: Some("pt-BR".to_string()),
         timezone: None,
+        job_id: None,
     }));
     let context = host.execution_context().await.expect("context");
     assert_eq!(
@@ -51,6 +54,17 @@ async fn a_request_overrides_locale_and_timezone_but_never_the_site() {
     assert_eq!(context.locale, "es");
     assert_eq!(context.timezone, "Europe/Madrid");
     assert_eq!(context.request_id, None, "off a request there is no id");
+    assert_eq!(context.job_id, None, "off a job there is no job id");
+}
+
+/// A background job supplies its own id; it never fabricates a request id.
+#[tokio::test]
+async fn a_job_context_carries_the_job_id_and_no_request_id() {
+    let host = test_host(memory_pool().await);
+    host.set_request_context(Some(RequestContext::for_job("job-42")));
+    let context = host.execution_context().await.expect("context");
+    assert_eq!(context.job_id.as_deref(), Some("job-42"));
+    assert_eq!(context.request_id, None);
 }
 
 /// `platform::log` accepts the four documented levels and rejects an unknown

@@ -242,6 +242,12 @@ pub struct ExecutionContext {
     pub timezone: String,
     /// Inbound request correlation id, or `None` off an HTTP request.
     pub request_id: Option<String>,
+    /// The claimed job's id, or `None` when the call is not a background job.
+    ///
+    /// A job has no inbound request, so `request_id` stays `None` there; the
+    /// `job_id` is the correlation id an operator joins the guest's log lines
+    /// with the `RQ Job` row.
+    pub job_id: Option<String>,
 }
 
 impl Default for ExecutionContext {
@@ -253,6 +259,7 @@ impl Default for ExecutionContext {
             locale: "en".to_string(),
             timezone: "UTC".to_string(),
             request_id: None,
+            job_id: None,
         }
     }
 }
@@ -275,6 +282,7 @@ impl ExecutionContext {
             locale,
             timezone,
             request_id: None,
+            job_id: None,
         }
     }
 }
@@ -292,9 +300,21 @@ pub struct RequestContext {
     pub locale: Option<String>,
     /// `x-timezone` / `x-time-zone`.
     pub timezone: Option<String>,
+    /// The claimed job's id, for a `handle-job` call. Never read from a header.
+    pub job_id: Option<String>,
 }
 
 impl RequestContext {
+    /// The context of one background job: its id, and nothing a request would
+    /// have supplied (no request id, no caller locale or timezone).
+    #[must_use]
+    pub fn for_job(job_id: impl Into<String>) -> Self {
+        Self {
+            job_id: Some(job_id.into()),
+            ..Self::default()
+        }
+    }
+
     /// Read the context headers the host forwards on an inbound request.
     ///
     /// Header names are matched case-insensitively even though the host
@@ -313,6 +333,7 @@ impl RequestContext {
             locale: header(headers, &["accept-language"]).and_then(|value| first_locale(&value)),
             timezone: header(headers, &["x-timezone", "x-time-zone"])
                 .filter(|value| is_safe_timezone(value)),
+            job_id: None,
         }
     }
 }

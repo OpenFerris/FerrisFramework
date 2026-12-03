@@ -4,6 +4,8 @@
 //! rebuilt. The failing call still returns its typed error, and the other
 //! instances keep serving throughout.
 
+use std::sync::Arc;
+
 use tracing::{error, warn};
 
 use super::registry::PluginStore;
@@ -83,7 +85,10 @@ impl PluginStore {
 
         let mut recovered = true;
         for (index, previous) in poisoned {
-            let candidate = match self.compile_one(&bytes, name).await {
+            let candidate = match self
+                .compile_one(&bytes, name, Arc::clone(pool.metrics()))
+                .await
+            {
                 Ok(candidate) => candidate,
                 Err(e) => {
                     error!(plugin = %name, error = %e, "failed to rebuild plugin after trap");

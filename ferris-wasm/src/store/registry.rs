@@ -10,6 +10,7 @@ use tracing::{info, warn};
 
 use crate::Plugin;
 use crate::host_impl::RealHostState;
+use crate::metrics::AppMetrics;
 use crate::plugin::PluginPool;
 use crate::runtime::SharedRuntime;
 use ferris_auth::User;
@@ -369,6 +370,7 @@ impl PluginStore {
         let requires_threads = scan.requires_threads_grant() || force_threaded;
 
         let count = self.instances_of(name);
+        let metrics = AppMetrics::new(name.to_string());
         let mut instances = Vec::with_capacity(count);
         let mut prepared_cache: Option<Arc<super::prepared::PreparedApp>> = None;
         for _ in 0..count {
@@ -390,6 +392,7 @@ impl PluginStore {
                 prepared.instance_pre(),
                 requires_threads,
                 self.runtime.config().call_budgets(),
+                Arc::clone(&metrics),
             )
             .await?;
             instances.push(Arc::new(plugin));
@@ -410,7 +413,12 @@ impl PluginStore {
     /// Recovery replaces exactly the poisoned slot instead of rebuilding the
     /// whole pool. The prepared component is reused, so the rebuild does not
     /// recompile.
-    pub(super) async fn compile_one(&self, bytes: &[u8], name: &str) -> Result<Arc<Plugin>> {
+    pub(super) async fn compile_one(
+        &self,
+        bytes: &[u8],
+        name: &str,
+        metrics: Arc<AppMetrics>,
+    ) -> Result<Arc<Plugin>> {
         let scan = crate::sandbox::scan_component(bytes).map_err(|source| {
             crate::WasmError::SharedMemoryScan {
                 name: name.to_string(),
@@ -430,6 +438,7 @@ impl PluginStore {
             prepared.instance_pre(),
             requires_threads,
             self.runtime.config().call_budgets(),
+            metrics,
         )
         .await?;
         Ok(Arc::new(plugin))

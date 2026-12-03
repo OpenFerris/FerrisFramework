@@ -12,7 +12,7 @@
 //! the export that called it.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use wasmtime::component::Accessor;
 
@@ -21,6 +21,7 @@ use crate::budget::{CallKind, EpochBudget};
 use crate::error::{Result as FResult, WasmError};
 use crate::host::HostApi;
 use crate::host_impl::RealHostState;
+use crate::metrics::CallOutcome;
 
 use super::errors::plugin_error;
 use super::instance::Plugin;
@@ -139,14 +140,30 @@ impl Plugin {
             &FerrisApp,
         ) -> wasmtime::Result<std::result::Result<T, crate::Error>>,
     ) -> FResult<T> {
-        let mut store = match wait {
-            Some(wait) => tokio::time::timeout(wait, self.store.lock())
-                .await
-                .map_err(|_| WasmError::PluginBusy {
-                    name: self.name.clone(),
-                    seconds: wait.as_secs(),
-                })?,
-            None => self.store.lock().await,
+        let started = Instant::now();
+        let mut store = if let Some(wait) = wait {
+            match tokio::time::timeout(wait, self.store.lock()).await {
+                Ok(store) => {
+                    self.metrics.record_lock_wait(call, started.elapsed());
+                    store
+                }
+                Err(_) => {
+                    // The instance stayed busy for the whole budget. The call
+                    // never reached the guest, but it is still a timeout of this
+                    // export (and the caller gets the typed retryable error).
+                    let elapsed = started.elapsed();
+                    self.metrics.record_lock_wait(call, elapsed);
+                    self.metrics.record(call, elapsed, CallOutcome::Timeout);
+                    return Err(WasmError::PluginBusy {
+                        name: self.name.clone(),
+                        seconds: wait.as_secs(),
+                    });
+                }
+            }
+        } else {
+            let store = self.store.lock().await;
+            self.metrics.record_lock_wait(call, started.elapsed());
+            store
         };
         self.call_in(&mut store, call, self.budgets.for_kind(kind), f)
             .await
@@ -166,7 +183,9 @@ impl Plugin {
             &FerrisApp,
         ) -> wasmtime::Result<std::result::Result<T, crate::Error>>,
     ) -> FResult<T> {
+        let wait_started = Instant::now();
         let mut store = self.store.lock().await;
+        self.metrics.record_lock_wait(call, wait_started.elapsed());
         self.call_in(&mut store, call, budget, f).await
     }
 
@@ -188,6 +207,7 @@ impl Plugin {
             &FerrisApp,
         ) -> wasmtime::Result<std::result::Result<T, crate::Error>>,
     ) -> FResult<T> {
+        let started = Instant::now();
         store.set_epoch_deadline(budget.ticks);
         // Every guest call starts from a clean ambient scope and leaves one
         // behind, even when the guest traps mid-call. The guard owns a clone of
@@ -202,7 +222,7 @@ impl Plugin {
                     .await
             })
             .await;
-        match outcome {
+        let result = match outcome {
             Ok(Ok(Ok(value))) => Ok(value),
             Ok(Ok(Err(error))) => Err(plugin_error(&self.name, call, &error)),
             Ok(Err(source)) | Err(source) => {
@@ -213,7 +233,18 @@ impl Plugin {
                 self.mark_poisoned();
                 Err(self.trap_or_timeout(call, budget, source))
             }
-        }
+        };
+        self.metrics.record(
+            call,
+            started.elapsed(),
+            match &result {
+                Ok(_) => CallOutcome::Ok,
+                Err(WasmError::Timeout { .. }) => CallOutcome::Timeout,
+                Err(WasmError::Trap { .. }) => CallOutcome::Trap,
+                Err(_) => CallOutcome::Error,
+            },
+        );
+        result
     }
 
     /// Classify a wasmtime failure: an expired epoch deadline is the typed

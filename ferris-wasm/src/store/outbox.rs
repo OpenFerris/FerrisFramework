@@ -59,6 +59,7 @@ use anyhow::Result;
 use ferris_auth::User;
 use ferris_core::Value;
 use ferris_db::{Stmt, sql::Column};
+use serde::Serialize;
 use tracing::{debug, warn};
 
 use super::registry::PluginStore;
@@ -92,7 +93,7 @@ pub struct EventOutboxRow {
 }
 
 /// Per-app counts of one status, from the database (the durable truth).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct AppEventOutboxStats {
     pub app: String,
     pub pending: u64,
@@ -103,7 +104,7 @@ pub struct AppEventOutboxStats {
 }
 
 /// A point-in-time view of the outbox: durable counts plus process counters.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct EventOutboxSnapshot {
     pub apps: Vec<AppEventOutboxStats>,
     pub pending: u64,

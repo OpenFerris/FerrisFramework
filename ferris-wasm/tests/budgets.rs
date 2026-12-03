@@ -48,6 +48,7 @@ async fn store_with(config: RuntimeConfig) -> PluginStore {
         idle_timeout_secs: 300,
         max_lifetime_secs: 3600,
         ssl_mode: SslMode::Disable,
+        slow_query_ms: 500,
         schema: None,
     })
     .await
@@ -128,7 +129,7 @@ async fn http_and_job_budgets_are_independent() {
     // The same guest, on the job export, sleeps 1.5 s and finishes: the HTTP
     // deadline did not leak into the job path.
     let out = store
-        .handle_job_bounded("sleep", "1500", None, None)
+        .handle_job_bounded("sleep", "1500", None, None, None)
         .await
         .expect("a 1.5 s job fits the 2 s job budget");
     assert_eq!(out, "slept|1500");
@@ -142,7 +143,7 @@ async fn a_job_over_its_budget_is_a_typed_timeout() {
         return;
     };
     let err = store
-        .handle_job_bounded("sleep", "1500", None, None)
+        .handle_job_bounded("sleep", "1500", None, None, None)
         .await
         .expect_err("1.5 s must exceed the 1 s job budget");
     assert_timeout(&err);
@@ -161,7 +162,7 @@ async fn a_row_timeout_narrows_but_never_widens_the_ceiling() {
         return;
     };
     let err = store
-        .handle_job_bounded("sleep", "500", None, Some(Duration::from_millis(100)))
+        .handle_job_bounded("sleep", "500", None, Some(Duration::from_millis(100)), None)
         .await
         .expect_err("the row's 100 ms timeout must win over the 5 s ceiling");
     assert_timeout(&err);
@@ -172,7 +173,7 @@ async fn a_row_timeout_narrows_but_never_widens_the_ceiling() {
     };
     let started = Instant::now();
     let err = store
-        .handle_job_bounded("sleep", "500", None, Some(Duration::from_secs(300)))
+        .handle_job_bounded("sleep", "500", None, Some(Duration::from_secs(300)), None)
         .await
         .expect_err("the 300 s row timeout must be clamped to the 150 ms ceiling");
     assert_timeout(&err);

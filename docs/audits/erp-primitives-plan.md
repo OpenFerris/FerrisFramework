@@ -26,7 +26,7 @@ externas y **no** se han verificado aquí.
 | P1.11 | Reportes grandes | **Parcial** | `Report` no declara filtros; Query Report los pinta desde placeholders, Script Report recibe `{}`. `PreparedReport` es andamiaje: tabla + `prepare` síncrono llamado sólo por un test, sin job ni ruta de creación. Topes 10k/50k y 30 s. |
 | P1.12 | Presupuestos | **Hecho (por export)** | Presupuesto propio para HTTP (10 s), job (60 s, acotado por `Job.timeout`), `describe` (30 s) y lifecycle (60 s), con techos de operador en `[wasm]` que fallan el boot si se exceden. El timeout de epoch es el error tipado `timeout` (504), no un trap. Queda la cuota por app/rol y las métricas. |
 | P1.13 | Import/export por cursor | **Parcial** | `MAX_IMPORT_ROWS = 1.000`, `MAX_EXPORT_ROWS = 10.000`, `OFFSET` confirmado. Sin keyset ni checkpoint persistido; el export pagina por offset. |
-| P1.14 | Observabilidad por app | **Parcial** | Logs con método/path/status/duración/user/ip, **sin app**. `request-id` llega al guest HTTP pero no a los logs; `job-id` no llega al guest. Dependencias de métricas/OTel declaradas y sin usar. |
+| P1.14 | Observabilidad por app | **Hecho** | `ferris-wasm/src/metrics.rs` cuenta por app y export: llamadas, errores, timeouts, traps, duración (total/máximo) y espera de lock; el snapshot añade tamaño de pool, in-flight, memoria viva/límite y el outbox durable (`PluginStore::metrics_snapshot`). `Path Log`/`API Request Log` guardan `app`, `export` y `request_id` (columnas declaradas; el motor añade las que falten con `ALTER TABLE` idempotente). `GET /api/console/metrics` sirve el snapshot a `System Manager`/`Administrator`. `handle-job` recibe el `job-id` en `platform.context` y cada línea de job lo incluye con app, tipo, duración y resultado. Queries lentas: `[database] slow_query_ms` (alias `[db]`, default 500) registra SQL parametrizado y `doctype`, sin valores. |
 | P1.15 | DocTypes de framework | **Hecho** | El DocType de release es `App Version`; `tab_version` queda como historial. `Role Profile`/`Module Profile` y `User.role_profile` se retiraron (duplicaban `User.roles`/`allow_modules`). `Has Role` es la child table de `Workspace.roles` y `visible_to` la consulta: no concede roles. `Notification Log` se retiró (nadie lo escribía). La lista de reservados cubre todos los DocTypes de framework, incluidas las verticales. `User` gana `first_name`/`last_name`/`phone`/`company`; `Report` gana `module`/`is_standard`/`disabled` y el runner respeta `disabled`; `Print Format` declara `disabled`. |
 
 ---
@@ -307,8 +307,15 @@ después de Fase 6.
 - **P1.10 (hecho)** Client Script: `FormEvent` de campo y fila en el Core,
   `on_field_change`/`on_row_*`, `refresh_field` y `set_field_property` con lista
   blanca; el servidor sigue siendo la autoridad.
-- **P1.14** Observabilidad por app: duración/espera de lock/memoria/traps/cola,
-  `request_id` en logs, `job-id` en el contexto, endpoint de métricas.
+- **P1.14 (hecho)** Observabilidad por app: contadores por app/export
+  (llamadas, errores, timeouts, traps, duración y espera de lock), gauges de
+  pool/in-flight/memoria, `request_id` y `app` en `Path Log`/`API Request Log`,
+  `job-id` en `platform.context` y en la línea de cada job, outbox en el
+  snapshot y `GET /api/console/metrics` (solo lectura, rol de operador). Las
+  queries lentas usan `[database] slow_query_ms` (alias `[db]`, 500 ms por
+  defecto) y registran SQL parametrizado + `doctype`. No usa la fachada
+  `metrics`/OTel: no está en el grafo de Framework y no se añadió una
+  dependencia por unos contadores `AtomicU64`.
 - **P1.15 (hecho)** Compatibilidad de DocTypes: `App Version` frente a
   `tab_version`; `Role Profile`/`Module Profile` retirados; `Has Role`
   autoritativo para `Workspace.roles`; reservados completos; campos de

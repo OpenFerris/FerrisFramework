@@ -3,6 +3,7 @@
 use crate::budget::CallBudgets;
 use crate::error::{Result as FResult, WasmError};
 use crate::host_impl::RealHostState;
+use crate::metrics::AppMetrics;
 use crate::runtime::SharedRuntime;
 use crate::{FerrisApp, FerrisAppPre, StreamInfo};
 use ferris_auth::User;
@@ -83,6 +84,11 @@ pub struct Plugin {
     /// serial per instance; trap recovery changes exactly one serial, which is
     /// what the isolation tests observe.
     pub(super) serial: u64,
+    /// The app's counter registry, shared by every instance of the same pool.
+    pub(super) metrics: Arc<AppMetrics>,
+    /// The instance's live linear-memory gauge, shared with its store limits so
+    /// the metrics snapshot reads it without taking the store lock.
+    pub(super) memory_gauge: Arc<AtomicUsize>,
 }
 
 /// Unique serial for every instantiation in the process.
@@ -238,12 +244,14 @@ impl Plugin {
                     name: name.clone(),
                     source: e,
                 })?;
+        let metrics = AppMetrics::new(name.clone());
         let plugin = Self::from_instance_pre(
             store,
             name,
             &instance_pre,
             is_threaded,
             runtime.config().call_budgets(),
+            metrics,
         )
         .await?;
         // A shared-memory app is described immediately so the declaration and
@@ -273,6 +281,7 @@ impl Plugin {
         instance_pre: &component::InstancePre<RealHostState>,
         requires_threads: bool,
         budgets: CallBudgets,
+        metrics: Arc<AppMetrics>,
     ) -> FResult<Self> {
         let pre = FerrisAppPre::new(instance_pre.clone()).map_err(|e| WasmError::Instantiate {
             name: name.clone(),
@@ -293,6 +302,9 @@ impl Plugin {
                     name: name.clone(),
                     source: e,
                 })?;
+        // Read the gauge before the store moves behind the mutex: the snapshot
+        // must never wait for a running call just to report memory.
+        let memory_gauge = store.data().memory_gauge();
 
         Ok(Self {
             name,
@@ -305,6 +317,8 @@ impl Plugin {
             in_flight: AtomicUsize::new(0),
             poisoned: AtomicBool::new(false),
             serial: next_serial(),
+            metrics,
+            memory_gauge,
         })
     }
 
@@ -312,6 +326,17 @@ impl Plugin {
     #[must_use]
     pub fn in_flight(&self) -> usize {
         self.in_flight.load(Ordering::Relaxed)
+    }
+
+    /// Live linear memory this instance holds, in bytes.
+    ///
+    /// A gauge: the engine updates it on creation and every growth through the
+    /// store's [`MeasuredLimits`](crate::host::MeasuredLimits). It is read from
+    /// the gauge, never from the store lock, so a snapshot cannot block on a
+    /// running call.
+    #[must_use]
+    pub fn memory_bytes(&self) -> usize {
+        self.memory_gauge.load(Ordering::Relaxed)
     }
 
     /// Account one call about to run on this instance.

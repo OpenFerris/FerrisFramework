@@ -96,6 +96,7 @@ const MAX_QUERIES: usize = 10;
 pub(super) fn routes() -> axum::Router<AppState> {
     axum::Router::new()
         .route("/api/console/methods", get(methods))
+        .route("/api/console/metrics", get(metrics))
         .route("/api/console/query", post(query))
 }
 
@@ -158,6 +159,53 @@ pub(super) async fn methods(
         return refusal;
     }
     Json(serde_json::json!({ "methods": state.api.methods.names() })).into_response()
+}
+
+/// `GET /api/console/metrics` — the plugin runtime snapshot.
+///
+/// Read-only and role-gated like the rest of the console. The body is the
+/// per-app counters/gauges plus the durable event-outbox counts; it never
+/// enters a guest and never runs SQL. A build without the plugin host answers
+/// an empty snapshot, so the endpoint's shape is stable across the feature
+/// matrix.
+pub(super) async fn metrics(
+    State(state): State<AppState>,
+    AuthenticatedUser(user): AuthenticatedUser,
+) -> Response {
+    if let Err(refusal) = authorize(&user) {
+        return refusal;
+    }
+    #[cfg(feature = "wasm")]
+    {
+        let snapshot = match &state.plugins {
+            Some(plugins) => plugins.metrics_snapshot().await,
+            None => Ok(ferris_wasm::MetricsSnapshot::default()),
+        };
+        match snapshot {
+            Ok(snapshot) => Json(snapshot).into_response(),
+            Err(cause) => error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("metrics snapshot unavailable: {cause}"),
+            ),
+        }
+    }
+    #[cfg(not(feature = "wasm"))]
+    {
+        let _ = state;
+        Json(serde_json::json!({
+            "apps": [],
+            "totals": {
+                "apps": 0, "calls": 0, "errors": 0, "timeouts": 0, "traps": 0,
+                "pool_size": 0, "in_flight": 0, "memory_bytes": 0
+            },
+            "outbox": {
+                "apps": [], "pending": 0, "delivering": 0, "delivered": 0,
+                "dead": 0, "failed": 0, "enqueued": 0, "delivered_by_process": 0,
+                "retried": 0, "died": 0, "enqueue_failures": 0
+            }
+        }))
+        .into_response()
+    }
 }
 
 /// `POST /api/console/query` — run one read-only statement.
@@ -418,6 +466,32 @@ mod tests {
             !body.contains("SELECT"),
             "no request echo for a denied caller"
         );
+    }
+
+    #[tokio::test]
+    async fn metrics_requires_an_admin_role_and_returns_the_snapshot() {
+        let state = fixture().await;
+        let (status, _) = call(
+            app(&state, user(&["Reader"])),
+            Method::GET,
+            "/api/console/metrics",
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+
+        let (status, body) = call(
+            app(&state, user(&["System Manager"])),
+            Method::GET,
+            "/api/console/metrics",
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let snapshot: serde_json::Value = serde_json::from_str(&body).expect("snapshot JSON");
+        assert!(snapshot["apps"].is_array(), "{body}");
+        assert!(snapshot["totals"]["calls"].is_u64(), "{body}");
+        assert!(snapshot["outbox"]["pending"].is_u64(), "{body}");
     }
 
     #[tokio::test]

@@ -36,7 +36,7 @@ pub use globals::{
 };
 pub use grants::{ApprovedGrants, Capability, GrantSet};
 pub use null::NullHost;
-pub use state::HostState;
+pub use state::{HostState, MeasuredLimits};
 pub use types::{
     CertUsage, DnsRecord, DnsRecordType, DnsSoa, DnsZone, DocAggregateRow, DocAggregateSpec,
     DocFilter, DocOp, DocRecord, ExecutionContext, JobState, ListDocsQuery, ListenerTransport,

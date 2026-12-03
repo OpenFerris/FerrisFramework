@@ -202,6 +202,10 @@ async fn dispatch(
     } else {
         format!("/{rest}")
     };
+    // Read the correlation id before the request is consumed and forwarded; it
+    // is a log field of the dispatch line, never a metric label.
+    let request_id = crate::request_context::request_id(req.headers());
+    let started = std::time::Instant::now();
 
     // The app declares the policy next to each route; `/api/plugins/<app>/…`
     // uses the same table. Unmatched paths are `session` (fail-closed), so an
@@ -248,14 +252,33 @@ async fn dispatch(
         run_plugin(plugins.handle_request_for_route_owned(&plugin, &route, request, user)).await;
 
     match outcome {
-        Ok(reply) => plugin_response(reply),
+        Ok(reply) => {
+            tracing::debug!(
+                app = %name,
+                export = "handle-request",
+                route = %route,
+                request_id = request_id.as_deref().unwrap_or("-"),
+                duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                status = reply.status,
+                "app request dispatched"
+            );
+            plugin_response(reply)
+        }
         Err(error) => {
             let status = error
                 .downcast_ref::<ferris_wasm::WasmError>()
                 .and_then(ferris_wasm::WasmError::status)
                 .and_then(|code| StatusCode::from_u16(code).ok())
                 .unwrap_or(StatusCode::BAD_REQUEST);
-            tracing::warn!(app = %name, %error, "app namespace request failed");
+            tracing::warn!(
+                app = %name,
+                export = "handle-request",
+                route = %route,
+                request_id = request_id.as_deref().unwrap_or("-"),
+                duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                %error,
+                "app namespace request failed"
+            );
             status.into_response()
         }
     }

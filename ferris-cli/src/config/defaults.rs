@@ -39,6 +39,7 @@ impl Default for CliConfig {
                 user: DEFAULT_DB_USER.to_string(),
                 password: DEFAULT_DB_PASSWORD.to_string(),
                 max_connections: 20,
+                slow_query_ms: 500,
                 ssl_mode: "prefer".to_string(),
             },
             redis: RedisConfig {

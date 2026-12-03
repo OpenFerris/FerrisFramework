@@ -91,6 +91,22 @@ fn context_headers(headers: &HeaderMap) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The inbound correlation id, if the caller supplied one.
+///
+/// The order is the contract `RequestContext::from_headers` in `ferris-wasm`
+/// applies: `x-request-id` wins over `x-correlation-id`, which wins over the
+/// Frappe spelling. The value is trimmed and capped so a hostile header cannot
+/// write an unbounded string into a log row.
+#[must_use]
+pub(crate) fn request_id(headers: &HeaderMap) -> Option<String> {
+    ["x-request-id", "x-correlation-id", "x-frappe-request-id"]
+        .iter()
+        .find_map(|name| headers.get(*name)?.to_str().ok())
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && value.len() <= 255)
+        .map(str::to_string)
+}
+
 #[cfg(test)]
 mod tests {
     use axum::Router;

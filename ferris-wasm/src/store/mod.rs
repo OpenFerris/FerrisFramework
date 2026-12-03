@@ -20,6 +20,7 @@ mod doctypes;
 mod events;
 mod hooks;
 mod load;
+mod metrics;
 mod outbox;
 mod prepared;
 mod recovery;

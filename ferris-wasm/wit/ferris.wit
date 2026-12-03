@@ -888,12 +888,15 @@ interface platform {
     /// header or the host default. `request-id` is the inbound request's
     /// correlation id when the request carries one (`x-request-id`,
     /// `x-correlation-id` or `x-frappe-request-id`); it is `none` for jobs,
-    /// stream events and any call that is not an HTTP request.
+    /// stream events and any call that is not an HTTP request. `job-id` is the
+    /// claimed background job's id for `handle-job` and `none` everywhere else,
+    /// so a guest can correlate its own lines with the job row.
     record execution-context {
         site: string,
         locale: string,
         timezone: string,
         request-id: option<string>,
+        job-id: option<string>,
     }
 
     /// `name` is the row name for a row-level check, `none` for a DocType-wide one.

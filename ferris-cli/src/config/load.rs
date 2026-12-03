@@ -277,6 +277,33 @@ pub(crate) fn find_bench_root(start: &Path) -> Option<(PathBuf, PathBuf)> {
     None
 }
 
+/// Fold a short `[db]` section into the documented `[database]` one.
+///
+/// `[db] slow_query_ms = 250` is the concise spelling; because the loader
+/// merges the file over the serialized defaults (which already contain
+/// `[database]`), a plain serde alias would see both keys and reject the file.
+/// Folding first keeps either spelling valid; when both are present the
+/// explicit `[database]` wins.
+pub(super) fn fold_db_section(value: toml::Value) -> toml::Value {
+    let toml::Value::Table(mut table) = value else {
+        return value;
+    };
+    let Some(short) = table.remove("db") else {
+        return toml::Value::Table(table);
+    };
+    match table.remove("database") {
+        Some(full) => {
+            let mut merged = short;
+            merge_toml(&mut merged, full);
+            table.insert("database".to_string(), merged);
+        }
+        None => {
+            table.insert("database".to_string(), short);
+        }
+    }
+    toml::Value::Table(table)
+}
+
 fn load_from_file(path: &Path) -> Result<CliConfig> {
     let content = fs::read_to_string(path).map_err(|e| {
         Error::Config(ferris_core::ConfigError::Invalid {
@@ -291,6 +318,7 @@ fn load_from_file(path: &Path) -> Result<CliConfig> {
             msg: format!("failed to parse: {e}"),
         })
     })?;
+    let file_value = fold_db_section(file_value);
 
     let mut merged = toml::Value::try_from(CliConfig::default()).map_err(|e| {
         Error::Config(ferris_core::ConfigError::Invalid {

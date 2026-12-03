@@ -46,6 +46,7 @@ use super::lifecycle::LifecycleHook;
 use crate::descriptor::{MethodSpec, NetworkSpec};
 use crate::error::{Result as FResult, WasmError};
 use crate::host::GrantSet;
+use crate::metrics::{AppMetrics, AppMetricsSnapshot};
 use crate::{Request, Response, StreamEvent, StreamInfo};
 
 /// One connection's lease on a pooled instance.
@@ -104,6 +105,8 @@ pub struct PluginPool {
     streams: Mutex<HashMap<String, usize>>,
     /// How many times a guest `describe()` was actually run for this app.
     describe_entries: AtomicU64,
+    /// The app's counter registry; every instance of the pool records into it.
+    metrics: Arc<AppMetrics>,
 }
 
 impl std::fmt::Debug for PluginPool {
@@ -127,6 +130,13 @@ impl PluginPool {
             !instances.is_empty(),
             "an app pool must hold at least one instance"
         );
+        // Every instance records into one registry, so a call that lands on any
+        // slot still lands in the app's counters. The first instance already
+        // carries it when the store built the pool; `metrics_of` keeps the
+        // uncached constructor honest.
+        let metrics = instances
+            .first()
+            .map_or_else(|| AppMetrics::new(name.clone()), |p| Arc::clone(&p.metrics));
         Self {
             name,
             instances: Mutex::new(instances),
@@ -137,6 +147,7 @@ impl PluginPool {
             recovery_lock: tokio::sync::Mutex::new(()),
             streams: Mutex::new(HashMap::new()),
             describe_entries: AtomicU64::new(0),
+            metrics,
         }
     }
 
@@ -178,6 +189,38 @@ impl PluginPool {
     #[must_use]
     pub fn describe_entries(&self) -> u64 {
         self.describe_entries.load(Ordering::Relaxed)
+    }
+
+    /// The app's counter registry.
+    #[must_use]
+    pub fn metrics(&self) -> &Arc<AppMetrics> {
+        &self.metrics
+    }
+
+    /// This app's slice of the metrics snapshot: counters plus the live gauges
+    /// (pool size, in-flight calls and linear memory).
+    ///
+    /// `max_memory_bytes` is the configured per-instance ceiling, reported so an
+    /// operator can compare the gauge against it.
+    pub fn metrics_snapshot(&self, max_memory_bytes: u64) -> AppMetricsSnapshot {
+        let instances = self.instances();
+        let pool_size = instances.len() as u64;
+        let mut in_flight = 0_u64;
+        let mut memory_bytes = 0_u64;
+        for instance in &instances {
+            in_flight += instance.in_flight() as u64;
+            memory_bytes += instance.memory_bytes() as u64;
+        }
+        let exports = self.metrics.exports();
+        AppMetricsSnapshot {
+            app: self.name.clone(),
+            pool_size,
+            in_flight,
+            memory_bytes,
+            max_memory_bytes,
+            traps: exports.iter().map(|row| row.traps).sum(),
+            exports,
+        }
     }
 
     /// Instances a trap left poisoned and that still need replacing.
@@ -599,8 +642,11 @@ impl PluginPool {
         payload: &str,
         user: Option<User>,
         timeout: Option<std::time::Duration>,
+        job_id: Option<&str>,
     ) -> FResult<String> {
-        self.select().on_job(job_type, payload, user, timeout).await
+        self.select()
+            .on_job(job_type, payload, user, timeout, job_id)
+            .await
     }
 
     /// Forward one stream chunk to the instance the stream is pinned to.

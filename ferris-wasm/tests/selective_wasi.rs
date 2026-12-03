@@ -67,6 +67,7 @@ async fn store_with_worlds_opt(worlds: Option<std::path::PathBuf>) -> PluginStor
         idle_timeout_secs: 300,
         max_lifetime_secs: 3600,
         ssl_mode: SslMode::Disable,
+        slow_query_ms: 500,
         schema: None,
     })
     .await

@@ -11,6 +11,25 @@ fn test_default_config() {
 }
 
 #[test]
+fn the_short_db_section_sets_the_slow_query_threshold() {
+    // `[db]` folds into `[database]` before the defaults are merged, so the
+    // concise spelling never collides with the serialized default section.
+    let file = toml::from_str::<toml::Value>("[db]\nslow_query_ms = 250\n").expect("toml");
+    let file = super::load::fold_db_section(file);
+    let mut merged = toml::Value::try_from(CliConfig::default()).unwrap();
+    merge_toml(&mut merged, file);
+    let config: CliConfig = merged.try_into().expect("config");
+    assert_eq!(config.database.slow_query_ms, 250);
+    assert_eq!(
+        config.database.r#type, "postgres",
+        "the rest of [database] keeps its defaults"
+    );
+
+    let default = CliConfig::default();
+    assert_eq!(default.database.slow_query_ms, 500);
+}
+
+#[test]
 fn test_partial_config_merges_defaults() {
     let partial = r#"
 [database]
@@ -222,6 +241,7 @@ fn parses_postgres_url_into_structured_config() {
         user: "x".into(),
         password: "x".into(),
         max_connections: 20,
+        slow_query_ms: 500,
         ssl_mode: "prefer".into(),
     };
     assert!(super::load::apply_database_url(
@@ -298,6 +318,7 @@ fn rejects_unsupported_database_url_scheme() {
         user: "x".into(),
         password: "x".into(),
         max_connections: 20,
+        slow_query_ms: 500,
         ssl_mode: "prefer".into(),
     };
     assert!(!super::load::apply_database_url(

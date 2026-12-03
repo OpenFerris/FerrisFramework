@@ -559,6 +559,7 @@ mod tests {
                 user: "u".into(),
                 password: "p".into(),
                 max_connections: 5,
+                slow_query_ms: 500,
                 ssl_mode: "prefer".into(),
             };
             assert_eq!(database_config(&cli).unwrap().r#type, expected, "for {raw}");

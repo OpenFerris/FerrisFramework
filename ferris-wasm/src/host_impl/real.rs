@@ -106,6 +106,7 @@ impl RealHostApi {
         stored.locale = context.locale;
         stored.timezone = context.timezone;
         stored.request_id = None;
+        stored.job_id = None;
     }
 
     fn create_job_queue(pool: &Db) -> Option<Arc<JobQueue>> {

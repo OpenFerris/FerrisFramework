@@ -377,6 +377,20 @@ impl Guest for Probe {
                 Ok(user) => Ok(format!("{}|{}", user.name, user.roles.join(","))),
                 Err(error) => Err(error),
             },
+            // The execution-context probe: `site|locale|timezone|request-id|job-id`.
+            // A job has no request, so the fourth field is `-` and the fifth is
+            // the claimed job's id.
+            "context" => match ferris::framework::platform::context().await {
+                Ok(context) => Ok(format!(
+                    "{}|{}|{}|{}|{}",
+                    context.site,
+                    context.locale,
+                    context.timezone,
+                    context.request_id.unwrap_or_else(|| "-".to_string()),
+                    context.job_id.unwrap_or_else(|| "-".to_string()),
+                )),
+                Err(error) => Err(error),
+            },
             "write-equipo" => {
                 let write = ferris::framework::data::WriteOp {
                     kind: ferris::framework::data::OpKind::Upsert,

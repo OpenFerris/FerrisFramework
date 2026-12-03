@@ -153,6 +153,7 @@ impl RealHostApi {
             locale: request.locale.unwrap_or(base.locale),
             timezone: request.timezone.unwrap_or(base.timezone),
             request_id: request.request_id,
+            job_id: request.job_id,
         })
     }
 

@@ -555,14 +555,21 @@ impl Plugin {
         payload: &str,
         user: Option<User>,
         timeout: Option<Duration>,
+        job_id: Option<&str>,
     ) -> FResult<String> {
+        // A job is not an HTTP request: `platform.context` carries the claimed
+        // job's id (so the guest can correlate its lines with the job row) and
+        // no `request-id` (`call_in` cleared the previous call's context).
+        let context = job_id.map(crate::host::RequestContext::for_job);
         self.invoke_with_budget(
             "handle-job",
             self.budgets.for_job(timeout),
             async |accessor, instance| {
-                // A job is not an HTTP request: `platform.context.request-id`
-                // is `none` (`call_in` cleared the previous call's context).
-                accessor.with(|mut access| access.get().api().set_current_user(user));
+                accessor.with(|mut access| {
+                    let api = access.get().api();
+                    api.set_current_user(user);
+                    api.set_request_context(context);
+                });
                 instance
                     .call_handle_job(accessor, job_type.to_string(), payload.to_string())
                     .await

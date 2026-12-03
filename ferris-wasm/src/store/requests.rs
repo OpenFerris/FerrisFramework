@@ -1,7 +1,8 @@
 //! Request, stream, job and UI-asset entry points into a registered app.
 
 use anyhow::Result;
-use tracing::warn;
+use std::time::Instant;
+use tracing::{info, warn};
 
 use ferris_auth::User;
 use ferris_auth::user_store::UserStore;
@@ -451,15 +452,19 @@ impl PluginStore {
         payload: &str,
         user: Option<User>,
     ) -> Result<String> {
-        self.handle_job_bounded(job_type, payload, user, None).await
+        self.handle_job_bounded(job_type, payload, user, None, None)
+            .await
     }
 
     /// [`handle_job_as`](Self::handle_job_as) carrying the job row's own
-    /// `timeout`.
+    /// `timeout` and `job_id`.
     ///
     /// The guest's epoch deadline is `min(timeout, job_call_budget_ms)`: the
     /// operator ceiling always wins, and a job enqueued with a shorter timeout
-    /// is interrupted sooner. `None` means the operator's ceiling.
+    /// is interrupted sooner. `None` means the operator's ceiling. `job_id` is
+    /// the claimed row's id: it reaches the guest as
+    /// `platform.context.job-id` and appears on the job's log line, while
+    /// `request-id` stays `none` (a job is not an HTTP request).
     ///
     /// # Errors
     ///
@@ -472,15 +477,21 @@ impl PluginStore {
         payload: &str,
         user: Option<User>,
         timeout: Option<std::time::Duration>,
+        job_id: Option<&str>,
     ) -> Result<String> {
         // Keep the empty-store message the worker (and its retry/dead-letter
         // policy) has always seen: nothing is loaded, nothing can own the job.
         if self.plugins().is_empty() {
+            warn!(
+                job_id = job_id.unwrap_or("-"),
+                job_type, "job refused: no app is loaded"
+            );
             anyhow::bail!("no plugin loaded");
         }
         let Some(owner) = self.owner_of_job(job_type) else {
             if self.notice_once(format!("job:{job_type}")) {
                 warn!(
+                    job_id = job_id.unwrap_or("-"),
                     job_type,
                     "no loaded app owns this job type; refused (name app jobs `<app>.<job>`)"
                 );
@@ -491,12 +502,42 @@ impl PluginStore {
             ));
         };
         let Some(plugin) = self.get(&owner) else {
+            warn!(
+                job_id = job_id.unwrap_or("-"),
+                app = %owner,
+                job_type,
+                "the app that owns this job type is not registered"
+            );
             return Err(job_not_found(
                 &owner,
                 format!("app `{owner}` owns job type `{job_type}` but is not registered"),
             ));
         };
-        let res = plugin.on_job(job_type, payload, user, timeout).await;
+        let started = Instant::now();
+        let res = plugin
+            .on_job(job_type, payload, user, timeout, job_id)
+            .await;
+        let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let job_id = job_id.unwrap_or("-");
+        match &res {
+            Ok(_) => info!(
+                job_id,
+                app = %owner,
+                job_type,
+                duration_ms,
+                result = "ok",
+                "job finished"
+            ),
+            Err(error) => warn!(
+                job_id,
+                app = %owner,
+                job_type,
+                duration_ms,
+                result = job_result(error),
+                error = %error,
+                "job failed"
+            ),
+        }
         self.guard_trap(res, &owner)
             .await
             .map_err(anyhow::Error::from)
@@ -570,6 +611,15 @@ fn synthetic_user(id: &str) -> User {
     user.id = id.to_string();
     user.roles.clear();
     user
+}
+
+/// How a failed guest call is classified for the job log line.
+fn job_result(error: &crate::WasmError) -> &'static str {
+    match error {
+        crate::WasmError::Timeout { .. } => "timeout",
+        crate::WasmError::Trap { .. } => "trap",
+        _ => "error",
+    }
 }
 
 /// Typed refusal for a job that belongs to no loaded app.

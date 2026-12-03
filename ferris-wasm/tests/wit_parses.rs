@@ -1217,6 +1217,7 @@ fn platform_config_jobs_pki_and_process_are_focused() {
             ("locale", "string".to_string()),
             ("timezone", "string".to_string()),
             ("request-id", "option<string>".to_string()),
+            ("job-id", "option<string>".to_string()),
         ]
     );
     assert_eq!(
