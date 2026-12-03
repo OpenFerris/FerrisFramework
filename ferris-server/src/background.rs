@@ -271,7 +271,9 @@ impl ferris_jobs::JobHandler for PluginJobHandler {
         // the authenticated caller for a request-originated job, `app:<name>`
         // for a cron/anonymous one. The guest has no parameter to choose it.
         let user = match ctx.user_id.as_deref() {
-            Some(user_id) => Some(self.plugins.resolve_job_user(user_id).await),
+            Some(user_id) => Some(self.plugins.resolve_job_user(user_id).await.map_err(
+                |error| ferris_core::Error::Job(ferris_core::JobError::Failed(error.to_string())),
+            )?),
             None => None,
         };
         let out = self

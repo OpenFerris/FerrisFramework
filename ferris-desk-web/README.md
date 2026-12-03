@@ -246,7 +246,7 @@ dashboard/list/form, edits and saves the form, and deletes the document. It need
 # in the container: a site + the dev server
 ferris init /tmp/bench && cd /tmp/bench
 ferris site new demo --db-type sqlite --admin-email admin@demo.local --admin-password '…'
-ferris site migrate demo && ferris serve --site demo --port 8000 --all
+ferris site migrate --site demo && ferris serve --site demo --port 8000 --all
 cd /workspace/ferris-desk-web && FERRIS_API=http://127.0.0.1:8000 bun run dev -- --host 0.0.0.0
 
 # on the host

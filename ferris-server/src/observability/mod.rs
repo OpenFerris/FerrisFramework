@@ -39,9 +39,11 @@ use ferris_db::Db;
 use ferris_document::engine::{DocumentEngine, EngineContext};
 use tracing::debug;
 
+mod audit;
 mod logs;
 mod mirrors;
 
+pub use audit::{AUDIT_DOCTYPE, install as install_document_audit, record_document_write};
 pub use logs::{record_access, record_activity, record_request};
 pub use mirrors::spawn;
 pub(crate) use mirrors::{health_snapshot, storage_snapshot};
@@ -112,6 +114,7 @@ pub const AUDIT_DOCTYPES: &[&str] = &[
     "Error Log",
     "Activity Log",
     "Access Log",
+    "Audit Event",
 ];
 
 /// Tag that makes re-installing the guard replace the previous registration

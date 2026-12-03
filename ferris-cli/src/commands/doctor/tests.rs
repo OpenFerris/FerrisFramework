@@ -1,4 +1,6 @@
-use super::checks::{check_logs_dir, check_redis, redis_required};
+use super::checks::{
+    check_logs_dir, check_redis, check_sqlite_single_writer, check_worker_stack, redis_required,
+};
 use super::features::check_features;
 use super::migrations::{Migrations, check_migrations, inspect_migrations};
 use crate::config::CliConfig;
@@ -139,6 +141,39 @@ fn redis_is_optional_once_realtime_is_off() {
     );
 }
 
+/// The worker stack is critical: a value below the floor cannot build the
+/// runtime, and one below the default is reported instead of silently accepted.
+#[test]
+fn the_worker_stack_check_reports_value_and_warning() {
+    let default = CliConfig::default();
+    let check = check_worker_stack(&default);
+    assert!(check.passed, "{}", check.message);
+    assert!(check.critical);
+    assert!(
+        check.message.contains("worker_stack_mb=16"),
+        "{}",
+        check.message
+    );
+    assert!(!check.message.contains("below"), "{}", check.message);
+
+    let mut smaller = CliConfig::default();
+    smaller.runtime.worker_stack_mb = 8;
+    let check = check_worker_stack(&smaller);
+    assert!(check.passed, "8 MiB is a deliberate, valid choice");
+    assert!(
+        check.message.contains("below the 16 MiB default"),
+        "{}",
+        check.message
+    );
+
+    let mut invalid = CliConfig::default();
+    invalid.runtime.worker_stack_mb = 1;
+    let check = check_worker_stack(&invalid);
+    assert!(!check.passed);
+    assert!(check.critical);
+    assert!(check.message.contains("minimum"), "{}", check.message);
+}
+
 #[test]
 fn an_enabled_feature_with_no_url_is_reported_not_passed() {
     let mut config = CliConfig::default();
@@ -179,4 +214,65 @@ fn the_feature_check_always_prints_both_sides() {
     );
     assert!(check.message.contains("compiled:"), "{}", check.message);
     assert!(check.message.contains("configured:"), "{}", check.message);
+}
+
+/// A PostgreSQL install keeps its configured pool size, so the SQLite check has
+/// nothing to say.
+#[test]
+fn the_sqlite_writer_check_is_not_applicable_to_postgres() {
+    let check = check_sqlite_single_writer(&CliConfig::default());
+    assert!(check.passed, "{}", check.message);
+    assert!(
+        check.message.contains("not applicable"),
+        "{}",
+        check.message
+    );
+}
+
+/// Worker + scheduler over SQLite with a larger configured pool is the exact
+/// shape the audit saw: the driver reduces it to one connection, so the config
+/// is lying and a second process against the file would block the API.
+#[test]
+fn worker_plus_scheduler_over_sqlite_warns_about_the_single_writer_cap() {
+    let mut config = CliConfig::default();
+    config.database.r#type = "sqlite".into();
+    config.database.max_connections = 20;
+    config.server.roles = vec!["api".into(), "worker".into(), "scheduler".into()];
+
+    let check = check_sqlite_single_writer(&config);
+    assert!(!check.passed, "{}", check.message);
+    assert!(!check.critical, "a warning must not block the boot");
+    assert!(
+        check.message.contains("single-writer cap"),
+        "{}",
+        check.message
+    );
+    assert!(check.message.contains("PostgreSQL"), "{}", check.message);
+}
+
+/// A `1`-connection SQLite config with the background roles in the same process
+/// is the supported shape and passes.
+#[test]
+fn a_single_writer_sqlite_config_passes() {
+    let mut config = CliConfig::default();
+    config.database.r#type = "sqlite".into();
+    config.database.max_connections = 1;
+    config.server.roles = vec!["all".into()];
+
+    let check = check_sqlite_single_writer(&config);
+    assert!(check.passed, "{}", check.message);
+    assert!(check.message.contains("single-writer"), "{}", check.message);
+}
+
+/// An API-only SQLite process does not race a background writer, whatever the
+/// configured pool size says.
+#[test]
+fn an_api_only_sqlite_process_is_not_flagged() {
+    let mut config = CliConfig::default();
+    config.database.r#type = "sqlite".into();
+    config.database.max_connections = 20;
+    config.server.roles = vec!["api".into(), "web".into()];
+
+    let check = check_sqlite_single_writer(&config);
+    assert!(check.passed, "{}", check.message);
 }

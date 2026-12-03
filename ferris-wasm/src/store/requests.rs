@@ -4,6 +4,7 @@ use anyhow::Result;
 use std::time::Instant;
 use tracing::{info, warn};
 
+use crate::error::Result as FResult;
 use ferris_auth::User;
 use ferris_auth::user_store::UserStore;
 
@@ -393,22 +394,32 @@ impl PluginStore {
     /// for a cron/anonymous job. The guest never chooses this value; there is no
     /// `handle-job` parameter for it. A real user is read from the site's
     /// `User` table (with its roles); an `app:<name>` id resolves to the
-    /// registered service principal (with its approved roles). An id that is
-    /// neither falls back to a synthetic `User` with the same id and **no
-    /// roles**, so the engine's ordinary policy decides and default-denies
-    /// instead of the host inventing a grant.
-    pub async fn resolve_job_user(&self, user_id: &str) -> User {
+    /// registered service principal (with its approved roles).
+    ///
+    /// # Errors
+    ///
+    /// [`crate::WasmError::UnknownPrincipal`] when `user_id` names neither a
+    /// stored `User` nor a registered service principal. A job must not run
+    /// silently as an anonymous synthetic identity: the worker retries and then
+    /// dead-letters it, and the operator sees which principal is missing.
+    pub async fn resolve_job_user(&self, user_id: &str) -> FResult<User> {
         if let Some(app) = user_id.strip_prefix(crate::service_identity::SERVICE_USER_PREFIX) {
             return self
                 .service_user(app)
-                .unwrap_or_else(|| crate::service_identity::service_user(app, &[]));
+                .ok_or_else(|| crate::WasmError::UnknownPrincipal {
+                    user_id: user_id.to_string(),
+                });
         }
         match UserStore::new(self.pool.clone()).find_by_id(user_id).await {
-            Ok(Some(stored)) => stored.to_user(),
-            Ok(None) => synthetic_user(user_id),
+            Ok(Some(stored)) => Ok(stored.to_user()),
+            Ok(None) => Err(crate::WasmError::UnknownPrincipal {
+                user_id: user_id.to_string(),
+            }),
             Err(error) => {
-                warn!(user_id, %error, "job principal could not be read; running with no roles");
-                synthetic_user(user_id)
+                warn!(user_id, %error, "job principal could not be read");
+                Err(crate::WasmError::UnknownPrincipal {
+                    user_id: user_id.to_string(),
+                })
             }
         }
     }
@@ -603,16 +614,6 @@ impl PluginStore {
     }
 }
 
-/// A principal with an id but no roles, for a `created_by` the user table no
-/// longer has. The engine authorizes it like any other: default-deny until a
-/// `DocPerm`/`Everyone` rule admits it.
-fn synthetic_user(id: &str) -> User {
-    let mut user = User::system_user(format!("{id}@ferris.local"), id.to_string());
-    user.id = id.to_string();
-    user.roles.clear();
-    user
-}
-
 /// How a failed guest call is classified for the job log line.
 fn job_result(error: &crate::WasmError) -> &'static str {
     match error {
@@ -671,8 +672,8 @@ mod tests {
     }
 
     /// An `app:<name>` job principal resolves to the registered service user
-    /// (with its approved roles); an unknown id becomes a role-less user and
-    /// lets the engine decide, never an implicit grant.
+    /// (with its approved roles); an id that names no stored user and no bound
+    /// service principal is a typed failure, not a silent role-less identity.
     #[tokio::test]
     async fn a_job_principal_resolves_the_app_identity_not_an_arbitrary_user() {
         let root = std::env::temp_dir().join(format!(
@@ -700,17 +701,34 @@ mod tests {
 
         let store = store().await.with_worlds(&root);
         store.bind_service_user("crm").expect("service identity");
-        let user = store.resolve_job_user("app:crm").await;
+        let user = store.resolve_job_user("app:crm").await.expect("bound app");
         assert_eq!(user.id, "app:crm");
         assert_eq!(user.roles, vec!["Sales".to_string()]);
 
-        let unknown = store.resolve_job_user("app:ghost").await;
-        assert_eq!(unknown.id, "app:ghost");
-        assert!(unknown.roles.is_empty(), "no fabricated roles");
+        let unknown = store
+            .resolve_job_user("app:ghost")
+            .await
+            .expect_err("an unbound service app is refused");
+        assert!(
+            matches!(
+                unknown,
+                crate::WasmError::UnknownPrincipal { ref user_id } if user_id == "app:ghost"
+            ),
+            "unexpected error: {unknown}"
+        );
 
-        let missing = store.resolve_job_user("nobody@example.com").await;
-        assert_eq!(missing.id, "nobody@example.com");
-        assert!(missing.roles.is_empty(), "the engine decides, not the host");
+        let missing = store
+            .resolve_job_user("nobody@example.com")
+            .await
+            .expect_err("a missing user is refused");
+        assert!(
+            matches!(
+                missing,
+                crate::WasmError::UnknownPrincipal { ref user_id }
+                    if user_id == "nobody@example.com"
+            ),
+            "unexpected error: {missing}"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

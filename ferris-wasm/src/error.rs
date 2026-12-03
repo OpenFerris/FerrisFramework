@@ -114,6 +114,15 @@ pub enum WasmError {
     #[error("plugin `{name}` stayed busy for {seconds}s; the call was not started")]
     PluginBusy { name: String, seconds: u64 },
 
+    #[error("job principal `{user_id}` does not exist; the job was not started")]
+    UnknownPrincipal { user_id: String },
+
+    #[error(
+        "plugin `{name}` tried to re-enter `{call}` on an instance this task is already running; \
+         the call was refused instead of waiting on its own store lock"
+    )]
+    Reentrant { name: String, call: &'static str },
+
     #[error(
         "plugin `{name}` uses the threads proposal (shared memory or atomics), but the runtime has threads disabled"
     )]
@@ -153,6 +162,10 @@ impl WasmError {
         match self {
             Self::PluginError { kind, .. } => Some(kind.status()),
             Self::Timeout { .. } => Some(504),
+            // A plugin that re-entered its own busy instance (or stayed busy
+            // for the whole wait budget) is temporarily unavailable, not a
+            // defect in the request: 503 tells the caller to retry.
+            Self::PluginBusy { .. } | Self::Reentrant { .. } => Some(503),
             Self::Trap { .. } => Some(500),
             _ => None,
         }
@@ -213,5 +226,23 @@ mod tests {
         assert_eq!(error.status(), Some(504));
         assert!(error.is_timeout());
         assert!(error.to_string().contains("1000 ms"));
+    }
+
+    /// A re-entrant call (or a pool that waited out its budget) is a retryable
+    /// service-unavailable, not a 500: the instance is busy, not broken.
+    #[test]
+    fn a_busy_or_reentrant_plugin_is_a_typed_503() {
+        let reentrant = WasmError::Reentrant {
+            name: "app".to_string(),
+            call: "handle-request",
+        };
+        assert_eq!(reentrant.status(), Some(503));
+        assert!(reentrant.to_string().contains("re-enter"));
+
+        let busy = WasmError::PluginBusy {
+            name: "app".to_string(),
+            seconds: 5,
+        };
+        assert_eq!(busy.status(), Some(503));
     }
 }

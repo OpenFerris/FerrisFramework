@@ -49,6 +49,17 @@ tokio::task_local! {
     /// (the drainer thread, an engine write that is not plugin-initiated) the
     /// key is simply absent, which reads as `false`.
     pub(super) static IN_GUEST_CALL: bool;
+
+    /// Instantiation serials of every guest call this **task** is executing,
+    /// outermost first.
+    ///
+    /// The pool excludes every serial in this stack when it selects an instance:
+    /// a hook, a virtual `DocType` read or a method call raised from inside a
+    /// guest call cannot pick the store the outer frame holds, or the task would
+    /// wait on its own lock. A task-local, for the same reason as
+    /// [`IN_GUEST_CALL`]: the component-model event loop may resume on another
+    /// worker thread. Outside a guest call the key is absent (an empty stack).
+    pub(super) static CALL_STACK: Vec<u64>;
 }
 
 /// Whether the current task is inside a guest export (on any plugin). Lets the
@@ -57,6 +68,25 @@ tokio::task_local! {
 #[must_use]
 pub(crate) fn in_guest_call() -> bool {
     IN_GUEST_CALL.try_with(|inside| *inside).unwrap_or(false)
+}
+
+/// Instantiation serials the current task is already executing, outermost
+/// first.
+#[must_use]
+pub(crate) fn call_stack() -> Vec<u64> {
+    CALL_STACK.try_with(Clone::clone).unwrap_or_default()
+}
+
+/// Run `fut` with `stack` as the re-entry exclusion set.
+///
+/// Used when a dispatch is moved to a fresh thread: the new thread has no
+/// task-local of its own, but it must still refuse every instance the outer
+/// task owns.
+pub(crate) async fn with_call_stack<T, F>(stack: Vec<u64>, fut: F) -> T
+where
+    F: std::future::Future<Output = T>,
+{
+    CALL_STACK.scope(stack, fut).await
 }
 
 /// Clears the ambient identity around one guest call.
@@ -140,6 +170,16 @@ impl Plugin {
             &FerrisApp,
         ) -> wasmtime::Result<std::result::Result<T, crate::Error>>,
     ) -> FResult<T> {
+        // Refuse before touching the store lock: a call that tries to run on an
+        // instance this same task is already executing can never succeed — the
+        // outer frame owns the lock — so waiting here is a deadlock, not
+        // backpressure.
+        if call_stack().contains(&self.serial) {
+            return Err(WasmError::Reentrant {
+                name: self.name.clone(),
+                call,
+            });
+        }
         let started = Instant::now();
         let mut store = if let Some(wait) = wait {
             match tokio::time::timeout(wait, self.store.lock()).await {
@@ -183,6 +223,12 @@ impl Plugin {
             &FerrisApp,
         ) -> wasmtime::Result<std::result::Result<T, crate::Error>>,
     ) -> FResult<T> {
+        if call_stack().contains(&self.serial) {
+            return Err(WasmError::Reentrant {
+                name: self.name.clone(),
+                call,
+            });
+        }
         let wait_started = Instant::now();
         let mut store = self.store.lock().await;
         self.metrics.record_lock_wait(call, wait_started.elapsed());
@@ -214,14 +260,26 @@ impl Plugin {
         // the host API, so it survives the borrow the event loop takes.
         let _scope = HostScope::enter(store);
         let instance = &self.instance;
+        // The stack records every frame this task is running, so a nested call
+        // (a hook or a virtual read) excludes all of them, not only the
+        // innermost. `CURRENT_APP` travels with the frame for the audit hook.
+        let mut stack = call_stack();
+        stack.push(self.serial);
+        let app = Some(self.name.clone());
         // Two wasmtime layers: the event loop's own error, then the call's.
-        let outcome = IN_GUEST_CALL
-            .scope(true, async {
-                store
-                    .run_concurrent(async |accessor| f(accessor, instance).await)
+        let outcome = ferris_document::with_app(
+            app,
+            CALL_STACK.scope(stack, async {
+                IN_GUEST_CALL
+                    .scope(true, async {
+                        store
+                            .run_concurrent(async |accessor| f(accessor, instance).await)
+                            .await
+                    })
                     .await
-            })
-            .await;
+            }),
+        )
+        .await;
         let result = match outcome {
             Ok(Ok(Ok(value))) => Ok(value),
             Ok(Ok(Err(error))) => Err(plugin_error(&self.name, call, &error)),
@@ -326,5 +384,29 @@ mod tests {
         // A sibling task does not inherit the scope of the task that spawned it.
         let seen = tokio::spawn(async { super::in_guest_call() }).await;
         assert!(!seen.expect("join"));
+    }
+
+    /// The running-instance stack is task-scoped and nests: a hook raised from
+    /// inside a call sees both frames, so the pool can exclude every store this
+    /// task already owns.
+    #[tokio::test]
+    async fn the_running_instance_stack_nests() {
+        assert!(super::call_stack().is_empty());
+        super::CALL_STACK
+            .scope(vec![7], async {
+                assert_eq!(super::call_stack().last().copied(), Some(7));
+                super::CALL_STACK
+                    .scope(vec![7, 9], async {
+                        assert_eq!(super::call_stack(), vec![7, 9]);
+                        assert_eq!(super::call_stack().last().copied(), Some(9));
+                    })
+                    .await;
+                assert_eq!(super::call_stack().last().copied(), Some(7));
+            })
+            .await;
+        assert!(super::call_stack().is_empty());
+
+        let seen = tokio::spawn(async { super::call_stack() }).await;
+        assert!(seen.expect("join").is_empty());
     }
 }

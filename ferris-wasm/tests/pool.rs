@@ -318,3 +318,127 @@ async fn the_outbox_delivers_each_event_once_with_many_instances() {
     assert_eq!(snapshot.delivering, 0);
     assert_eq!(snapshot.dead, 0);
 }
+
+/// A pool raises the floor for an app with document hooks without lowering a
+/// larger override.
+#[tokio::test]
+async fn the_hook_pool_floor_is_two_and_never_lowers_an_override() {
+    let store = store_with(1).await;
+    assert_eq!(store.instances_of("crm"), 1);
+    store
+        .ensure_min_instances_for_app("crm", 2)
+        .expect("the default ceiling admits two instances");
+    assert_eq!(store.instances_of("crm"), 2);
+
+    store
+        .set_instances_for_app("crm", 4)
+        .expect("4 is inside the default ceiling");
+    store
+        .ensure_min_instances_for_app("crm", 2)
+        .expect("the floor is already met");
+    assert_eq!(store.instances_of("crm"), 4, "a larger override wins");
+}
+
+/// A document hook that re-enters the app is served by a second instance when
+/// the pool has one, and refused with a typed `plugin-busy` (never a hang) when
+/// the only instance is the one running the hook.
+///
+/// The hook is the real seam: `/write-eq` makes the guest write `Equipo`, the
+/// host observer calls `handle_request` on the same app from inside that write.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_reentrant_hook_uses_a_free_instance_or_fails_busy() {
+    use std::sync::Mutex;
+
+    use ferris_core::hooks::{HookPoint, HookRegistry};
+    use ferris_document::engine::DocumentEngine;
+    use ferris_schema::{DoctypeMeta, FieldMeta};
+
+    let Some(probe) = fixture("probe-ok", "probe_ok") else {
+        return;
+    };
+    ferris_schema::register_doctype(
+        DoctypeMeta::new("Equipo", "test").field(FieldMeta::new("probe", "Data")),
+    );
+
+    // One test, both phases, so the process-wide hook is never racing another
+    // test in this binary.
+    let observed = Arc::new(Mutex::new(None));
+    let mut admin =
+        ferris_auth::User::system_user("ada@ferris.local".to_string(), "Ada".to_string());
+    admin.roles = vec!["System Manager".to_string()];
+
+    for instances in [1_usize, 2_usize] {
+        let store = Arc::new(store_with(instances).await);
+        DocumentEngine::new(store.pool().clone())
+            .ensure_table("Equipo")
+            .await
+            .expect("Equipo table");
+        store
+            .swap_load_with_name(&probe, "probe")
+            .await
+            .expect("probe-ok must instantiate");
+
+        let cell = Arc::clone(&observed);
+        *cell.lock().expect("observed lock") = None;
+        let hook_store = Arc::clone(&store);
+        HookRegistry::replace_global(
+            "pool-reentry-test",
+            "Equipo".to_string(),
+            HookPoint::AfterInsert,
+            Box::new(move |_ctx, _doc| {
+                let store = Arc::clone(&hook_store);
+                let cell = Arc::clone(&cell);
+                Box::pin(async move {
+                    // Production wraps a hook's method dispatch in this
+                    // helper (`ferris-server::app_hooks`): the nested guest
+                    // call must not start its event loop on the outer stack.
+                    let request = get("/echo");
+                    let nested_store = Arc::clone(&store);
+                    let answer = ferris_wasm::dispatch_on_fresh_thread(move || {
+                        let store = Arc::clone(&nested_store);
+                        Box::pin(async move { store.handle_request_owned("probe", request).await })
+                    })
+                    .await
+                    .map(|response| body(response))
+                    .map_err(|error| error.to_string());
+                    *cell.lock().expect("observed lock") = Some(answer);
+                    Ok(())
+                })
+            }),
+            0,
+            None,
+        );
+
+        let mut request = get("/write-eq");
+        request.method = "POST".to_string();
+        let outer = tokio::time::timeout(
+            Duration::from_secs(10),
+            store.handle_request_as_owned("probe", request, Some(admin.clone())),
+        )
+        .await
+        .expect("the hook must not hang the outer write");
+        assert!(outer.is_ok(), "the outer write commits: {outer:?}");
+
+        let answer = observed
+            .lock()
+            .expect("observed lock")
+            .clone()
+            .expect("the hook ran");
+        match instances {
+            1 => {
+                let message = answer.expect_err("one instance must refuse the re-entry");
+                assert!(
+                    message.contains("re-enter") || message.contains("busy"),
+                    "unexpected error: {message}"
+                );
+            }
+            _ => {
+                let echoed = answer.expect("a free instance serves the nested call");
+                assert!(
+                    echoed.starts_with("GET|"),
+                    "the nested request reached the other instance: {echoed:?}"
+                );
+            }
+        }
+    }
+}

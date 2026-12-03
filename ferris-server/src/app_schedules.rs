@@ -405,7 +405,13 @@ impl ferris_jobs::JobHandler for SchedulerHookJob {
         }
 
         let principal = ctx.user_id.clone().unwrap_or_else(|| format!("app:{app}"));
-        let user = self.plugins.resolve_job_user(&principal).await;
+        let user = self
+            .plugins
+            .resolve_job_user(&principal)
+            .await
+            .map_err(|error| {
+                ferris_core::Error::Job(ferris_core::JobError::Failed(error.to_string()))
+            })?;
         let method = scheduled_method(&app, &handler)?;
 
         let mut params = match payload {
@@ -421,6 +427,10 @@ impl ferris_jobs::JobHandler for SchedulerHookJob {
                  of app `{app}` cannot run"
             )))
         })?;
-        ferris_document::with_user(Some(user), methods.call(&method, Value::Object(params))).await
+        ferris_document::with_job(Some(ctx.job_id.clone()), async {
+            ferris_document::with_user(Some(user), methods.call(&method, Value::Object(params)))
+                .await
+        })
+        .await
     }
 }

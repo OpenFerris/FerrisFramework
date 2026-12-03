@@ -15,11 +15,33 @@ use tracing::info;
 pub fn run(config: &CliConfig) -> Result<()> {
     print_version_info();
     print_features(config);
+    print_runtime_config(config);
     print_wasm_budgets(config);
     print_tool_info();
     print_project_info(&config.source.project_dir);
     print_dependencies();
     Ok(())
+}
+
+/// The worker stack the process runtime will use.
+///
+/// `serve`/`run`/`dev` read it from `[runtime]` (or
+/// `FERRIS_WORKER_STACK_MB`), so `ferris info` answers "why is the worker
+/// stack this size?" without starting a server.
+fn print_runtime_config(config: &CliConfig) {
+    info!("=== Runtime ===");
+    match config.runtime.stack_bytes() {
+        Ok(bytes) => {
+            info!(
+                "  worker stack: {} MiB ({} bytes)",
+                config.runtime.worker_stack_mb, bytes
+            );
+        }
+        Err(message) => info!("  worker stack: invalid — {message}"),
+    }
+    if let Some(warning) = config.runtime.below_default_warning() {
+        info!("  warning: {warning}");
+    }
 }
 
 /// What this binary contains, next to what `[features]` asks for.

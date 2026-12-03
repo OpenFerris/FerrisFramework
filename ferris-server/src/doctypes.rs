@@ -6,10 +6,10 @@
 //! module only declares the metas and registers them, and the host calls it
 //! from [`crate::catalog::register_doctype_catalog`] (§14.1).
 //!
-//! `Activity Log` and `Access Log` are deliberately **not** declared here: they
-//! are declared by `ferris-auth` (the Users section) so the install has one
-//! declaration of each (§16.2/§16.9, plan §11 #8). The System workspace may
-//! still link to them; a link is not a declaration.
+//! `Activity Log`, `Access Log` and `Audit Event` are deliberately **not**
+//! declared here: they are declared by `ferris-auth` (the Users section) so the
+//! install has one declaration of each (§16.2/§16.9, plan §11 #8). The System
+//! workspace may still link to them; a link is not a declaration.
 #![allow(clippy::doc_markdown)]
 
 use ferris_schema::{DoctypeMeta, FieldMeta, RolePermission};

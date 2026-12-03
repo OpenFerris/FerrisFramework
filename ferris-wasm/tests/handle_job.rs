@@ -120,6 +120,26 @@ async fn a_job_acts_as_the_bound_principal_and_not_a_payload_field() {
         ..Default::default()
     });
 
+    // A document hook observes the ambient identity the job dispatch scoped:
+    // the write inside the guest must run as the job principal, with roles, not
+    // as an anonymous task.
+    let ambient = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let hook_ambient = std::sync::Arc::clone(&ambient);
+    ferris_core::hooks::HookRegistry::replace_global(
+        "handle-job-identity-test",
+        "Equipo".to_string(),
+        ferris_core::hooks::HookPoint::AfterInsert,
+        Box::new(move |_ctx, _doc| {
+            let observed = std::sync::Arc::clone(&hook_ambient);
+            Box::pin(async move {
+                *observed.lock().expect("ambient lock") = ferris_document::current_user();
+                Ok(())
+            })
+        }),
+        0,
+        None,
+    );
+
     let mut admin =
         ferris_auth::User::system_user("ada@example.com".to_string(), "Ada".to_string());
     admin.id = "ada@example.com".to_string();
@@ -141,6 +161,12 @@ async fn a_job_acts_as_the_bound_principal_and_not_a_payload_field() {
         .await
         .expect("an administrator may write");
     assert_eq!(written, "ok|JOB-1");
+    let seen = ambient.lock().expect("ambient lock").clone();
+    assert_eq!(
+        seen.map(|user| user.id),
+        Some("ada@example.com".to_string()),
+        "the hook must run with the job's ambient user, not anonymous"
+    );
 
     let mut plain = ferris_auth::user::User::system_user(
         "nobody@example.com".to_string(),

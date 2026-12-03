@@ -7,7 +7,11 @@
 //! across the pool instead of all racing to instance zero.
 //!
 //! The default pool size is **one**, which reproduces the historical
-//! single-instance behaviour exactly.
+//! single-instance behaviour exactly. An app whose `hooks.json` declares
+//! `doc_events` or `patch` needs at least **two**: the hook re-enters the app
+//! from inside a document write, and with one instance that nested call is
+//! refused as `plugin-busy` (HTTP 503) instead of hanging on the store it
+//! already holds. The boot raises such an app's floor to two automatically.
 //!
 //! # What is shared and what is not
 //!
@@ -266,18 +270,100 @@ impl PluginPool {
 
     /// Pick the least-busy instance and reserve it for one call.
     ///
+    /// Every instance this task is already running is excluded (see
+    /// [`call_stack`](super::call::call_stack)): a hook or virtual read raised
+    /// from inside a guest call must never wait on the store its own outer frame
+    /// holds. When the pool has no other usable instance the call fails with the
+    /// typed [`WasmError::Reentrant`] instead of blocking.
+    ///
     /// A free instance always wins; among free instances the round-robin cursor
     /// decides, so N simultaneous calls reach N distinct stores. Poisoned
     /// instances are skipped — recovery is about to replace them — unless every
-    /// instance is poisoned, in which case one is returned so the caller gets a
-    /// typed trap instead of a panic.
-    pub fn select(&self) -> InstanceLease {
-        let (_, lease) = self.select_indexed();
-        lease
+    /// eligible instance is poisoned, in which case one is returned so the
+    /// caller gets a typed trap instead of a panic.
+    ///
+    /// # Errors
+    ///
+    /// [`WasmError::Reentrant`] when the only instance(s) left are the ones this
+    /// task is already executing (mapped to HTTP 503).
+    pub fn select(&self) -> FResult<InstanceLease> {
+        self.select_indexed()
+            .map(|(_, lease)| lease)
+            .ok_or_else(|| WasmError::Reentrant {
+                name: self.name.clone(),
+                call: "pool-select",
+            })
     }
 
     /// [`Self::select`] that also reports the slot index (stream pinning).
-    fn select_indexed(&self) -> (usize, InstanceLease) {
+    fn select_indexed(&self) -> Option<(usize, InstanceLease)> {
+        let stack = super::call::call_stack();
+        let instances = self.instances.lock();
+        // Is this task already executing *this app*? Then it must only reuse an
+        // idle instance: picking a busy one would wait on another frame's lock
+        // (or on a sibling call of this same app in a cycle) instead of
+        // answering the typed busy error.
+        let reentrant_app = stack
+            .iter()
+            .any(|serial| instances.iter().any(|plugin| plugin.serial() == *serial));
+        let count = instances.len();
+        let start = self.cursor.fetch_add(1, Ordering::Relaxed) % count;
+        let mut index = None;
+        let mut best_load = usize::MAX;
+        let mut poisoned = None;
+        for offset in 0..count {
+            let candidate = (start + offset) % count;
+            let plugin = &instances[candidate];
+            // A frame of this same task still owns the store lock. Waiting for
+            // it is a deadlock, so the instance is not a candidate at all.
+            if stack.contains(&plugin.serial()) {
+                continue;
+            }
+            if plugin.is_poisoned() {
+                poisoned.get_or_insert(candidate);
+                continue;
+            }
+            let load = plugin.in_flight();
+            if load == 0 {
+                index = Some(candidate);
+                break;
+            }
+            if reentrant_app {
+                // A re-entrant call that finds every other instance busy cannot
+                // wait: the cycle would never unwind.
+                continue;
+            }
+            if load < best_load {
+                best_load = load;
+                index = Some(candidate);
+            }
+        }
+        // If every remaining slot is poisoned, hand one back so the caller gets
+        // the typed trap; recovery replaces it. The old behaviour used to do
+        // this and the isolation tests depend on it.
+        let index = index.or(poisoned)?;
+        let plugin = Arc::clone(&instances[index]);
+        // Reserve while the list lock is still held: two callers that read the
+        // same counter must not both believe the instance was idle.
+        plugin.enter();
+        drop(instances);
+        Some((index, InstanceLease { plugin }))
+    }
+
+    /// Pick an instance for a host-internal operation (`describe`, grants, a
+    /// stream registration).
+    ///
+    /// These never run inside a guest call, so the re-entry exclusion does not
+    /// apply; the least-busy instance is always usable. The caller still waits
+    /// on the store lock if that instance is busy, which is the historical
+    /// behaviour for these control-plane reads.
+    fn select_internal(&self) -> InstanceLease {
+        let (_, lease) = self.select_internal_indexed();
+        lease
+    }
+
+    /// [`Self::select_internal`] with the slot index (stream pinning).
+    fn select_internal_indexed(&self) -> (usize, InstanceLease) {
         let instances = self.instances.lock();
         let count = instances.len();
         let start = self.cursor.fetch_add(1, Ordering::Relaxed) % count;
@@ -300,15 +386,17 @@ impl PluginPool {
             }
         }
         let plugin = Arc::clone(&instances[index]);
-        // Reserve while the list lock is still held: two callers that read the
-        // same counter must not both believe the instance was idle.
         plugin.enter();
         drop(instances);
         (index, InstanceLease { plugin })
     }
 
     /// The lease a live stream is pinned to, creating the pin if needed.
-    fn lease_for_stream(&self, stream_id: &str) -> InstanceLease {
+    fn lease_for_stream(&self, stream_id: &str) -> FResult<InstanceLease> {
+        let reentrant = || WasmError::Reentrant {
+            name: self.name.clone(),
+            call: "handle-stream",
+        };
         let streams = self.streams.lock();
         let pinned = streams.get(stream_id).copied();
         drop(streams);
@@ -317,13 +405,19 @@ impl PluginPool {
         {
             let instances = self.instances.lock();
             let plugin = Arc::clone(&instances[index]);
-            plugin.enter();
             drop(instances);
-            return InstanceLease { plugin };
+            // A pinned stream cannot move to another store without losing its
+            // guest-side state; a frame raised from a frame of the same instance
+            // is therefore refused, not re-routed.
+            if super::call::call_stack().contains(&plugin.serial()) {
+                return Err(reentrant());
+            }
+            plugin.enter();
+            return Ok(InstanceLease { plugin });
         }
-        let (index, lease) = self.select_indexed();
+        let (index, lease) = self.select_indexed().ok_or_else(reentrant)?;
         self.streams.lock().insert(stream_id.to_string(), index);
-        lease
+        Ok(lease)
     }
 
     // ---------------------------------------------------------------------
@@ -348,7 +442,7 @@ impl PluginPool {
         if let Some(cached) = self.described.read().as_ref() {
             return Ok((*cached.descriptor).clone());
         }
-        let described = self.select().describe().await?;
+        let described = self.select_internal().describe().await?;
         self.describe_entries.fetch_add(1, Ordering::Relaxed);
         let instances = self.instances();
         for instance in instances {
@@ -445,7 +539,7 @@ impl PluginPool {
 
     /// The effective capability grant every instance of this app enforces.
     pub async fn grants(&self) -> GrantSet {
-        self.select().grants().await
+        self.select_internal().grants().await
     }
 
     // ---------------------------------------------------------------------
@@ -455,13 +549,13 @@ impl PluginPool {
     /// Bind the ambient user on one instance for a call the host makes outside
     /// the pool's request path.
     pub async fn set_current_user(&self, user: Option<User>) {
-        self.select().set_current_user(user).await;
+        self.select_internal().set_current_user(user).await;
     }
 
     /// Announce a live stream and pin it to one instance, so every later frame
     /// and lifecycle event reaches the store that owns its guest-side state.
     pub async fn register_stream(&self, stream_id: &str, info: StreamInfo) {
-        let (index, lease) = self.select_indexed();
+        let (index, lease) = self.select_internal_indexed();
         lease.register_stream(stream_id, info).await;
         self.streams.lock().insert(stream_id.to_string(), index);
     }
@@ -484,7 +578,7 @@ impl PluginPool {
     ///
     /// The selected instance rejects or traps the request.
     pub async fn handle_request(&self, req: &Request) -> FResult<Response> {
-        self.select().handle_request(req).await
+        self.select()?.handle_request(req).await
     }
 
     /// See [`Plugin::handle_request_owned`](super::Plugin::handle_request_owned).
@@ -493,7 +587,7 @@ impl PluginPool {
     ///
     /// The selected instance rejects or traps the request.
     pub async fn handle_request_owned(&self, req: Request) -> FResult<Response> {
-        self.select().handle_request_owned(req).await
+        self.select()?.handle_request_owned(req).await
     }
 
     /// See [`Plugin::handle_request_as`](super::Plugin::handle_request_as).
@@ -502,7 +596,11 @@ impl PluginPool {
     ///
     /// The selected instance rejects or traps the request.
     pub async fn handle_request_as(&self, req: &Request, user: Option<User>) -> FResult<Response> {
-        self.select().handle_request_as(req, user).await
+        let ambient = user.clone();
+        ferris_document::with_user(ambient, async move {
+            self.select()?.handle_request_as(req, user).await
+        })
+        .await
     }
 
     /// See [`Plugin::handle_request_as_owned`](super::Plugin::handle_request_as_owned).
@@ -515,7 +613,11 @@ impl PluginPool {
         req: Request,
         user: Option<User>,
     ) -> FResult<Response> {
-        self.select().handle_request_as_owned(req, user).await
+        let ambient = user.clone();
+        ferris_document::with_user(ambient, async move {
+            self.select()?.handle_request_as_owned(req, user).await
+        })
+        .await
     }
 
     /// See [`Plugin::handle_request_for_route`](super::Plugin::handle_request_for_route).
@@ -529,9 +631,13 @@ impl PluginPool {
         req: &Request,
         user: Option<User>,
     ) -> FResult<Response> {
-        self.select()
-            .handle_request_for_route(route_id, req, user)
-            .await
+        let ambient = user.clone();
+        ferris_document::with_user(ambient, async move {
+            self.select()?
+                .handle_request_for_route(route_id, req, user)
+                .await
+        })
+        .await
     }
 
     /// See [`Plugin::handle_request_for_route_owned`](super::Plugin::handle_request_for_route_owned).
@@ -545,9 +651,13 @@ impl PluginPool {
         req: Request,
         user: Option<User>,
     ) -> FResult<Response> {
-        self.select()
-            .handle_request_for_route_owned(route_id, req, user)
-            .await
+        let ambient = user.clone();
+        ferris_document::with_user(ambient, async move {
+            self.select()?
+                .handle_request_for_route_owned(route_id, req, user)
+                .await
+        })
+        .await
     }
 
     /// The app-wide `/plugins/{app}` route.
@@ -561,7 +671,11 @@ impl PluginPool {
         req: &Request,
         user: Option<User>,
     ) -> FResult<Response> {
-        self.select().handle_method(method, req, user).await
+        let ambient = user.clone();
+        ferris_document::with_user(ambient, async move {
+            self.select()?.handle_method(method, req, user).await
+        })
+        .await
     }
 
     /// [`Self::handle_method`] taking ownership of the request.
@@ -575,7 +689,11 @@ impl PluginPool {
         req: Request,
         user: Option<User>,
     ) -> FResult<Response> {
-        self.select().handle_method_owned(method, req, user).await
+        let ambient = user.clone();
+        ferris_document::with_user(ambient, async move {
+            self.select()?.handle_method_owned(method, req, user).await
+        })
+        .await
     }
 
     /// Forward one lifecycle event to one instance.
@@ -591,9 +709,13 @@ impl PluginPool {
         data: &str,
         user: Option<User>,
     ) -> FResult<()> {
-        self.select()
-            .on_doctype_event(event, doctype, name, data, user)
-            .await
+        let ambient = user.clone();
+        ferris_document::with_user(ambient, async move {
+            self.select()?
+                .on_doctype_event(event, doctype, name, data, user)
+                .await
+        })
+        .await
     }
 
     /// Forward one lifecycle event to **an idle** instance.
@@ -613,22 +735,32 @@ impl PluginPool {
         data: &str,
         user: Option<User>,
     ) -> FResult<Option<()>> {
-        let instances = self.instances();
-        for instance in instances {
-            if instance.is_poisoned() {
-                // Recovery is already replacing it; delivering to another
-                // healthy instance is preferable to failing the whole event.
-                continue;
+        let ambient = user.clone();
+        let stack = super::call::call_stack();
+        ferris_document::with_user(ambient, async move {
+            let instances = self.instances();
+            for instance in instances {
+                // A frame of this same task owns the store lock; trying it here
+                // would only observe a busy instance. Try the next one.
+                if stack.contains(&instance.serial()) {
+                    continue;
+                }
+                if instance.is_poisoned() {
+                    // Recovery is already replacing it; delivering to another
+                    // healthy instance is preferable to failing the whole event.
+                    continue;
+                }
+                if instance
+                    .try_on_doctype_event(event, doctype, name, data, user.clone())
+                    .await?
+                    .is_some()
+                {
+                    return Ok(Some(()));
+                }
             }
-            if instance
-                .try_on_doctype_event(event, doctype, name, data, user.clone())
-                .await?
-                .is_some()
-            {
-                return Ok(Some(()));
-            }
-        }
-        Ok(None)
+            Ok(None)
+        })
+        .await
     }
 
     /// Run one background job on an instance.
@@ -644,9 +776,18 @@ impl PluginPool {
         timeout: Option<std::time::Duration>,
         job_id: Option<&str>,
     ) -> FResult<String> {
-        self.select()
-            .on_job(job_type, payload, user, timeout, job_id)
+        let ambient = user.clone();
+        let job = job_id.map(str::to_string);
+        let audited_job = job.clone();
+        ferris_document::with_job(audited_job, async move {
+            ferris_document::with_user(ambient, async move {
+                self.select()?
+                    .on_job(job_type, payload, user, timeout, job.as_deref())
+                    .await
+            })
             .await
+        })
+        .await
     }
 
     /// Forward one stream chunk to the instance the stream is pinned to.
@@ -655,7 +796,7 @@ impl PluginPool {
     ///
     /// The pinned instance rejects or traps the chunk.
     pub async fn handle_stream(&self, stream_id: &str, chunk: &[u8]) -> FResult<Vec<u8>> {
-        self.lease_for_stream(stream_id)
+        self.lease_for_stream(stream_id)?
             .handle_stream(stream_id, chunk)
             .await
     }
@@ -671,9 +812,13 @@ impl PluginPool {
         chunk: &[u8],
         user: Option<User>,
     ) -> FResult<Vec<u8>> {
-        self.lease_for_stream(stream_id)
-            .handle_stream_as(stream_id, chunk, user)
-            .await
+        let ambient = user.clone();
+        ferris_document::with_user(ambient, async move {
+            self.lease_for_stream(stream_id)?
+                .handle_stream_as(stream_id, chunk, user)
+                .await
+        })
+        .await
     }
 
     /// Forward one datagram to the instance its socket is pinned to.
@@ -687,7 +832,7 @@ impl PluginPool {
         data: &[u8],
         peer: &str,
     ) -> FResult<Vec<u8>> {
-        self.lease_for_stream(stream_id)
+        self.lease_for_stream(stream_id)?
             .handle_datagram(stream_id, data, peer)
             .await
     }
@@ -704,9 +849,13 @@ impl PluginPool {
         peer: &str,
         user: Option<User>,
     ) -> FResult<Vec<u8>> {
-        self.lease_for_stream(stream_id)
-            .handle_datagram_as(stream_id, data, peer, user)
-            .await
+        let ambient = user.clone();
+        ferris_document::with_user(ambient, async move {
+            self.lease_for_stream(stream_id)?
+                .handle_datagram_as(stream_id, data, peer, user)
+                .await
+        })
+        .await
     }
 
     /// Deliver one stream lifecycle event to the pinned instance.
@@ -715,7 +864,7 @@ impl PluginPool {
     ///
     /// The pinned instance rejects or traps the event.
     pub async fn on_stream_event(&self, stream_id: &str, event: StreamEvent) -> FResult<()> {
-        self.lease_for_stream(stream_id)
+        self.lease_for_stream(stream_id)?
             .on_stream_event(stream_id, event)
             .await
     }
@@ -731,9 +880,13 @@ impl PluginPool {
         event: StreamEvent,
         user: Option<User>,
     ) -> FResult<()> {
-        self.lease_for_stream(stream_id)
-            .on_stream_event_as(stream_id, event, user)
-            .await
+        let ambient = user.clone();
+        ferris_document::with_user(ambient, async move {
+            self.lease_for_stream(stream_id)?
+                .on_stream_event_as(stream_id, event, user)
+                .await
+        })
+        .await
     }
 
     /// Serve one UI asset.
@@ -742,7 +895,7 @@ impl PluginPool {
     ///
     /// The selected instance rejects or traps the request.
     pub async fn ui_asset(&self, path: &str) -> FResult<Vec<u8>> {
-        self.select().ui_asset(path).await
+        self.select()?.ui_asset(path).await
     }
 
     /// Render one widget.
@@ -751,7 +904,7 @@ impl PluginPool {
     ///
     /// The selected instance rejects or traps the request.
     pub async fn ui_widget(&self, widget: &str, params: &[(String, String)]) -> FResult<String> {
-        self.select().ui_widget(widget, params).await
+        self.select()?.ui_widget(widget, params).await
     }
 
     /// [`Self::ui_widget`] bound to an ambient user.
@@ -765,7 +918,11 @@ impl PluginPool {
         params: &[(String, String)],
         user: Option<User>,
     ) -> FResult<String> {
-        self.select().ui_widget_as(widget, params, user).await
+        let ambient = user.clone();
+        ferris_document::with_user(ambient, async move {
+            self.select()?.ui_widget_as(widget, params, user).await
+        })
+        .await
     }
 
     /// Ask the app to run one lifecycle hook on an instance.
@@ -781,9 +938,13 @@ impl PluginPool {
         to_version: Option<&str>,
         user: Option<User>,
     ) -> FResult<Option<Response>> {
-        self.select()
-            .lifecycle_hook(hook, app, from_version, to_version, user)
-            .await
+        let ambient = user.clone();
+        ferris_document::with_user(ambient, async move {
+            self.select()?
+                .lifecycle_hook(hook, app, from_version, to_version, user)
+                .await
+        })
+        .await
     }
 
     /// Ask one instance for a Virtual `DocType` operation.
@@ -799,7 +960,8 @@ impl PluginPool {
         payload: &str,
         user: Option<User>,
     ) -> FResult<String> {
-        self.select().virtual_call(op, doctype, name, payload, user)
+        self.select()?
+            .virtual_call(op, doctype, name, payload, user)
     }
 
     /// Ask one instance for a Virtual `DocField` value.
@@ -814,6 +976,6 @@ impl PluginPool {
         document: &str,
         user: Option<User>,
     ) -> FResult<String> {
-        self.select().virtual_field(doctype, field, document, user)
+        self.select()?.virtual_field(doctype, field, document, user)
     }
 }

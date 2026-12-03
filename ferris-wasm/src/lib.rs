@@ -77,7 +77,7 @@ pub use metrics::{AppMetrics, AppMetricsSnapshot, ExportMetrics, MetricsSnapshot
 pub use plugin::{
     APP_INSTALL_ROUTE_ID, APP_MIGRATE_ROUTE_ID, APP_UNINSTALL_ROUTE_ID, InstanceLease,
     LifecycleHook, PLUGIN_ROUTE_ID, Plugin, PluginPool, VIRTUAL_FIELD_ROUTE_ID, VIRTUAL_ROUTE_ID,
-    lifecycle_request,
+    dispatch_on_fresh_thread, lifecycle_request,
 };
 pub use runtime::{CACHE_DIR_ENV, RuntimeConfig, SharedRuntime};
 pub use service_identity::{ServiceIdentity, service_user, service_user_id};

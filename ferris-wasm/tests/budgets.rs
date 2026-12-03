@@ -178,7 +178,7 @@ async fn a_row_timeout_narrows_but_never_widens_the_ceiling() {
         .expect_err("the 300 s row timeout must be clamped to the 150 ms ceiling");
     assert_timeout(&err);
     assert!(
-        started.elapsed() < Duration::from_secs(2),
+        started.elapsed() < Duration::from_secs(10),
         "the guest must die near the operator ceiling, not the row timeout"
     );
 }

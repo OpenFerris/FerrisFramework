@@ -114,6 +114,14 @@ impl RealHostApi {
         meta: Option<&'a DoctypeMeta>,
     ) -> EngineContext<'a> {
         let mut ctx = self.ctx(doctype);
+        if let Some(meta) = meta {
+            // The declaration is authoritative for naming, exactly as the REST
+            // store's `context` does: without this the host kept the implicit
+            // "series if any, else UUID" resolution and a `naming_type: field`
+            // DocType created by a guest ignored its `naming_field`.
+            ctx.naming_type = meta.effective_naming_type();
+            ctx.naming_field.clone_from(&meta.naming_field);
+        }
         ctx.meta = meta;
         ctx
     }

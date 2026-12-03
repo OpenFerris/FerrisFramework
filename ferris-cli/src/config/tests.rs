@@ -112,6 +112,32 @@ fn a_budget_above_its_ceiling_is_refused() {
 }
 
 #[test]
+fn the_runtime_section_parses_and_is_validated() {
+    let text = r#"
+[runtime]
+worker_stack_mb = 24
+"#;
+    let mut merged = toml::Value::try_from(CliConfig::default()).unwrap();
+    merge_toml(&mut merged, toml::from_str::<toml::Value>(text).unwrap());
+    let config: CliConfig = merged.try_into().unwrap();
+    assert_eq!(config.runtime.worker_stack_mb, 24);
+    assert_eq!(
+        config.runtime.stack_bytes().expect("24 MiB is valid"),
+        24 << 20
+    );
+
+    // An absent section keeps the 16 MiB default.
+    assert_eq!(CliConfig::default().runtime.worker_stack_mb, 16);
+
+    // Below the hard floor is refused, above it but below the default warns.
+    let too_small = RuntimeConfig { worker_stack_mb: 1 };
+    assert!(too_small.stack_bytes().is_err());
+    let below_default = RuntimeConfig { worker_stack_mb: 8 };
+    assert!(below_default.stack_bytes().is_ok());
+    assert!(below_default.below_default_warning().is_some());
+}
+
+#[test]
 fn every_section_round_trips_through_toml() {
     let mut original = CliConfig::default();
     original.server.body_limit_mb = 96;
@@ -131,6 +157,7 @@ fn every_section_round_trips_through_toml() {
     original.scheduler.max_concurrent_jobs = 42;
     original.features.realtime = false;
     original.features.report = false;
+    original.runtime.worker_stack_mb = 24;
 
     let text = toml::to_string(&original).expect("an all-defaults config serializes");
     let parsed: CliConfig = toml::from_str(&text).expect("its own output parses");
@@ -152,6 +179,7 @@ fn every_section_round_trips_through_toml() {
     assert_eq!(parsed.scheduler.max_concurrent_jobs, 42);
     assert!(!parsed.features.realtime);
     assert!(!parsed.features.report);
+    assert_eq!(parsed.runtime.worker_stack_mb, 24);
 }
 
 /// A config file written before `[email]`/`[search]` existed (or with only

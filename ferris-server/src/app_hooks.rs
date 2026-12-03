@@ -471,6 +471,51 @@ fn hook_params(context: &HookContext, doc: &dyn DocumentHook, event: &str) -> Va
     Value::Object(params)
 }
 
+/// Invoke one published method, moving a re-entrant call to a fresh thread.
+///
+/// A document hook can run while the app's guest call is still on the stack
+/// (the plugin wrote the document it is now reacting to). Re-entering another
+/// instance from that stack nests wasmtime's event loop and can exhaust the
+/// thread stack, so the host moves the call out; outside a guest call the
+/// helper simply awaits it.
+async fn call_published(
+    methods: &MethodRegistry,
+    handler: &str,
+    params: Value,
+) -> ferris_core::Result<Value> {
+    #[cfg(feature = "wasm")]
+    {
+        let methods = methods.clone();
+        let handler = handler.to_string();
+        // The fresh thread has no task-local of its own: carry the write's
+        // identity and correlation id into it, or the method dispatcher would
+        // see an anonymous caller and refuse the hook.
+        let user = ferris_document::current_user();
+        let job = ferris_document::current_job();
+        let headers = crate::request_context::current_request_headers();
+        ferris_wasm::dispatch_on_fresh_thread(move || {
+            let methods = methods;
+            let handler = handler;
+            Box::pin(async move {
+                let call = async move { methods.call(&handler, params).await };
+                ferris_document::with_job(
+                    job,
+                    ferris_document::with_user(
+                        user,
+                        crate::request_context::with_request_headers(headers, call),
+                    ),
+                )
+                .await
+            })
+        })
+        .await
+    }
+    #[cfg(not(feature = "wasm"))]
+    {
+        methods.call(handler, params).await
+    }
+}
+
 /// The [`HookFn`] that forwards one lifecycle point to one published method.
 ///
 /// Field changes a method returns under `doc` are **not** applied: the hook
@@ -489,7 +534,7 @@ fn method_hook(handler: String, event: String, methods: MethodRegistry) -> HookF
             // error taxonomy are exactly the ones `/api/method` uses, and an
             // error it returns (including `NotFound` after a hot reload)
             // aborts the write instead of being swallowed.
-            methods.call(&handler, params).await?;
+            call_published(&methods, &handler, params).await?;
             Ok(())
         })
     })
@@ -522,7 +567,7 @@ impl Hook for PatchHook {
     ) -> Pin<Box<dyn Future<Output = ferris_core::Result<()>> + Send + 'a>> {
         Box::pin(async move {
             let params = hook_params(context, doc, "patch");
-            let patches = self.methods.call(&self.handler, params).await?;
+            let patches = call_published(&self.methods, &self.handler, params).await?;
             apply_patches(doc, &patches)
         })
     }
@@ -657,7 +702,6 @@ mod tests {
         seen: Arc<std::sync::Mutex<Vec<Value>>>,
         fail: bool,
     }
-
     #[async_trait]
     impl MethodHandler for Probe {
         async fn call(&self, params: Value) -> CoreResult<Value> {
@@ -672,6 +716,27 @@ mod tests {
                     name: "boom".to_string(),
                 }));
             }
+            Ok(Value::Object(HashMap::new()))
+        }
+
+        fn owner(&self) -> Option<&str> {
+            Some("probe-app")
+        }
+    }
+
+    /// Records the ambient caller the method dispatcher authorized against.
+    struct AmbientProbe {
+        seen: Arc<std::sync::Mutex<Option<ferris_auth::User>>>,
+    }
+
+    #[async_trait]
+    impl MethodHandler for AmbientProbe {
+        async fn call(&self, _params: Value) -> CoreResult<Value> {
+            *self
+                .seen
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                ferris_document::current_user();
             Ok(Value::Object(HashMap::new()))
         }
 
@@ -777,6 +842,53 @@ mod tests {
             doc.get_field("title").and_then(Value::as_str),
             Some("before"),
             "the document belongs to the engine, not to the handler"
+        );
+    }
+
+    /// The hook dispatcher authorizes against the *full* ambient user of the
+    /// write (roles included), not a bare id: a role-gated method must see the
+    /// caller's roles.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_method_hook_runs_as_the_writer_with_roles() {
+        let _scope = test_scope::lock();
+        let doctype = format!("Hooks Roles {}", uuid::Uuid::new_v4().simple());
+        let method = format!("probe.{}.roles", uuid::Uuid::new_v4().simple());
+        let seen = Arc::new(std::sync::Mutex::new(None));
+        let methods = MethodRegistry::new();
+        methods.declare(
+            method.clone(),
+            Arc::new(AmbientProbe {
+                seen: Arc::clone(&seen),
+            }),
+        );
+        let file = hooks(
+            json!({ doctype.clone(): {"validate": [method.clone()]}}),
+            json!({}),
+        );
+        install("probe-app", &file, &methods).expect("the method is published");
+
+        let mut author = system_user();
+        let expected_id = author.id.clone();
+        author.roles = vec!["Sales".to_string()];
+        let mut context = HookContext::new(doctype.clone(), "doc-1".into(), expected_id.clone());
+        let mut doc = TestDoc::new(&doctype);
+        ferris_document::with_user(
+            Some(author),
+            HookRegistry::execute_global(&doctype, HookPoint::Validate, &mut context, &mut doc),
+        )
+        .await
+        .expect("the write runs as its author");
+
+        let seen = seen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+            .expect("the method ran");
+        assert_eq!(seen.id, expected_id);
+        assert_eq!(
+            seen.roles,
+            vec!["Sales".to_string()],
+            "the dispatcher must see the writer's roles, not just the id"
         );
     }
 
