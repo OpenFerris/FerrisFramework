@@ -255,6 +255,34 @@ impl PluginStore {
             .unwrap_or(self.runtime.config().instances_per_app)
     }
 
+    /// Raise the pool floor for `app` without lowering an operator override.
+    ///
+    /// An app whose `hooks.json` declares `doc_events`/`patch` re-enters the app
+    /// from inside a guest call (a document write triggers a published method).
+    /// With one instance that nested call would wait on the store the outer
+    /// frame holds; the host refuses it with `plugin-busy` instead of
+    /// deadlocking, but the app loses the hook. Two instances are the minimum
+    /// for a working hook, so the boot raises the floor to 2 and leaves a larger
+    /// `[wasm.app_instances]`/`site_config` override untouched.
+    ///
+    /// Applied at the app's **next** load, exactly like
+    /// [`Self::set_instances_for_app`]. A ceiling below `minimum` is a typed
+    /// configuration error, never a silent clamp.
+    ///
+    /// # Errors
+    ///
+    /// A configuration error when `minimum` is zero or above the runtime's
+    /// operator ceiling.
+    pub fn ensure_min_instances_for_app(&self, app: &str, minimum: usize) -> Result<()> {
+        if minimum == 0 {
+            anyhow::bail!("the pool floor for app `{app}` must be at least one instance");
+        }
+        if self.instances_of(app) >= minimum {
+            return Ok(());
+        }
+        self.set_instances_for_app(app, minimum)
+    }
+
     /// Drop an app from the store: its live instance, the bytes trap recovery
     /// would rebuild from, and the prepared component that made reloads cheap.
     ///

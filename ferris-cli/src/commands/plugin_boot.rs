@@ -395,6 +395,24 @@ async fn apply_files(
     })?;
     let definitions = super::plugin_world::doctype_definitions(&applied.bundle)
         .with_context(|| format!("cannot register the DocTypes of app `{}`", app.name))?;
+    // A reload can add a document hook to a world that had none. Raise the
+    // floor before the component is swapped, so `swap_load` builds the extra
+    // instance; an operator override above 2 is left untouched.
+    if applied
+        .bundle
+        .hooks
+        .as_ref()
+        .is_some_and(|hooks| !hooks.doc_events.is_empty() || !hooks.patch.is_empty())
+    {
+        store
+            .ensure_min_instances_for_app(&app.name, 2)
+            .with_context(|| {
+                format!(
+                    "app `{}` declares document hooks and needs at least two instances",
+                    app.name
+                )
+            })?;
+    }
     store
         .register_app_doctypes(&app.name, definitions.clone())
         .with_context(|| format!("cannot register the DocTypes of app `{}`", app.name))?;
@@ -613,7 +631,7 @@ pub async fn bootstrap(
     // Prepare every world and config before any component is published. The
     // preload reads each app's `requires-apps`; nothing is registered or
     // swapped yet, so a published app can never outrun its dependency.
-    let worlds = prepare_worlds(&pool, &dir, &discovered).await?;
+    let worlds = prepare_worlds(&store, &pool, &dir, &discovered).await?;
     // The service identity is resolved from the world's `plugin.toml` request
     // and `grants.toml` approval before any job can run as it. A requested role
     // the operator did not approve stops the boot naming app and role.
@@ -647,6 +665,7 @@ pub async fn bootstrap(
 /// race the first boot. `config.toml` is applied before `describe()`, so the
 /// guest and the first `config-get` already see the operator's values.
 async fn prepare_worlds(
+    store: &Arc<PluginStore>,
     pool: &Db,
     dir: &Path,
     discovered: &[AppComponent],
@@ -656,6 +675,25 @@ async fn prepare_worlds(
         let world = ferris_core::plugins::ensure_world_at(dir, &app.name)
             .with_context(|| format!("cannot prepare the world for app `{}`", app.name))?;
         debug!(app = %app.name, world = %world.display(), "app world ready");
+        // A world that declares document hooks or a patch runs published code
+        // from inside a document write. One instance would have that nested
+        // call wait on its own store, so the app needs at least two. The floor
+        // never lowers an operator override.
+        if world_needs_hook_instances(&world)? {
+            store
+                .ensure_min_instances_for_app(&app.name, 2)
+                .with_context(|| {
+                    format!(
+                        "app `{}` declares document hooks and needs at least two instances",
+                        app.name
+                    )
+                })?;
+            debug!(
+                app = %app.name,
+                instances = store.instances_of(&app.name),
+                "app declares document hooks; pool floor raised"
+            );
+        }
         if let Some(values) = read_world_config(&world)? {
             seed_config(pool, &app.name, &values)
                 .await
@@ -665,6 +703,23 @@ async fn prepare_worlds(
         worlds.insert(app.name.clone(), world);
     }
     Ok(worlds)
+}
+
+/// Whether a world's `hooks.json` declares a document hook or a patch.
+///
+/// These are the handlers that run a published method synchronously inside a
+/// write, and therefore need a free instance. The scheduler table does not: it
+/// enqueues a job, so it already returns before the guest is re-entered.
+fn world_needs_hook_instances(world: &Path) -> Result<bool> {
+    let path = world.join("hooks.json");
+    if !path.is_file() {
+        return Ok(false);
+    }
+    let raw = std::fs::read_to_string(&path)
+        .with_context(|| format!("cannot read {}", path.display()))?;
+    let hooks: ferris_api::app_metadata::HooksFile = serde_json::from_str(&raw)
+        .with_context(|| format!("{} is not a valid hooks.json", path.display()))?;
+    Ok(!hooks.doc_events.is_empty() || !hooks.patch.is_empty())
 }
 
 /// Resolve every app's service principal from its world before publishing.
@@ -1188,6 +1243,36 @@ mod tests {
         assert_eq!(
             config_row(&rt, &pool, "token_cache").as_deref(),
             Some("keep")
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A world with document hooks or a patch needs two instances; the
+    /// scheduler table does not (it enqueues a job before re-entering).
+    #[test]
+    fn a_world_with_document_hooks_needs_two_instances() {
+        let dir = scratch_dir("hooks-floor");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("hooks.json");
+        assert!(!world_needs_hook_instances(&dir).unwrap());
+
+        std::fs::write(&file, r#"{"doc_events":{}}"#).unwrap();
+        assert!(!world_needs_hook_instances(&dir).unwrap());
+
+        std::fs::write(
+            &file,
+            r#"{"doc_events":{"Task":{"validate":["crm.task.validate"]}}}"#,
+        )
+        .unwrap();
+        assert!(world_needs_hook_instances(&dir).unwrap());
+
+        std::fs::write(&file, r#"{"patch":{"Task":["crm.task.patch"]}}"#).unwrap();
+        assert!(world_needs_hook_instances(&dir).unwrap());
+
+        std::fs::write(&file, r#"{"scheduler":{"daily":["crm.task.run"]}}"#).unwrap();
+        assert!(
+            !world_needs_hook_instances(&dir).unwrap(),
+            "a scheduler entry enqueues a job; it does not re-enter from a write"
         );
         std::fs::remove_dir_all(&dir).unwrap();
     }

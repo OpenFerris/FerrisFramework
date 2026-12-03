@@ -42,6 +42,14 @@ pub struct WasmConfig {
     pub max_lifecycle_budget_ms: u64,
     /// Live instances the host keeps for every app (`1` is the historical
     /// single-instance behaviour). See `ferris_wasm::RuntimeConfig`.
+    ///
+    /// An app whose `hooks.json` declares `doc_events` or `patch` needs **two**
+    /// at minimum: the hook runs a published method from inside a document
+    /// write, and one instance would make that nested call wait on the store its
+    /// own outer frame holds. The boot raises such an app's floor to `2`
+    /// automatically (a larger `app_instances` override wins). With a single
+    /// instance the hook fails with a retryable `plugin-busy`/`503` instead of
+    /// hanging the request.
     #[serde(default = "default_instances_per_app")]
     pub instances_per_app: usize,
     /// Operator ceiling for `instances_per_app` and every per-app override.

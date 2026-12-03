@@ -320,6 +320,9 @@ impl Server {
         // `ferris-files` (file reads) and the CLI (app lifecycle), which cannot
         // depend on the host. The sink spawns the write so a slow insert never
         // delays the operation it describes; without it, `record` is a no-op.
+        // The document-write observer is a second, synchronous producer: it
+        // must run inside the write's task to read the ambient user/app/job.
+        crate::observability::install_document_audit(&pool);
         let audit_pool = pool.clone();
         let installed = ferris_core::audit::set_sink(std::sync::Arc::new(move |event| {
             let pool = audit_pool.clone();
@@ -377,6 +380,30 @@ impl Server {
                             &format!("App `{app}`: {action}"),
                         )
                         .await;
+                    }
+                    // The document observer writes synchronously (it needs the
+                    // write's task scopes); this branch exists for an embedder
+                    // that records the same event through the sink.
+                    ferris_core::audit::AuditEvent::DocumentWrite {
+                        actor,
+                        app,
+                        doctype,
+                        name,
+                        action,
+                    } => {
+                        let event = ferris_core::audit::AuditEvent::DocumentWrite {
+                            actor,
+                            app,
+                            doctype,
+                            name,
+                            action,
+                        };
+                        if let Err(error) =
+                            crate::observability::record_document_write(&pool, &event, None, None)
+                                .await
+                        {
+                            tracing::warn!(%error, "document audit write failed");
+                        }
                     }
                 }
             });

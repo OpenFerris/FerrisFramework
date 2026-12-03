@@ -107,6 +107,25 @@ pub(crate) fn request_id(headers: &HeaderMap) -> Option<String> {
         .map(str::to_string)
 }
 
+/// The correlation id scoped for the current task, if the request carried one.
+///
+/// Used by the document-audit hook: a write caused by an HTTP request records
+/// the id its caller sent, while a job or a boot task has none.
+#[must_use]
+pub(crate) fn current_request_id() -> Option<String> {
+    let headers = CURRENT_REQUEST_HEADERS.try_with(Clone::clone).ok()?;
+    ["x-request-id", "x-correlation-id", "x-frappe-request-id"]
+        .iter()
+        .find_map(|name| {
+            headers
+                .iter()
+                .find(|(header, _)| header == name)
+                .map(|(_, value)| value.trim())
+                .filter(|value| !value.is_empty() && value.len() <= 255)
+                .map(str::to_string)
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use axum::Router;

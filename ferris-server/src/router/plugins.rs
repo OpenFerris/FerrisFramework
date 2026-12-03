@@ -246,6 +246,15 @@ fn map_plugin_error(err: &anyhow::Error) -> ferris_core::Error {
                     ferris_core::Error::Job(ferris_core::JobError::Failed(message.clone()))
                 }
             },
+            // A plugin that re-entered its own busy instance (or that stayed
+            // busy for the whole wait budget) is temporarily unavailable. It is
+            // not a 404: the caller may retry once the outer call finishes.
+            WasmError::PluginBusy { .. } | WasmError::Reentrant { .. } => {
+                ferris_core::Error::Job(ferris_core::JobError::Busy(err.to_string()))
+            }
+            WasmError::UnknownPrincipal { user_id } => ferris_core::Error::Job(
+                ferris_core::JobError::Failed(format!("job principal `{user_id}` does not exist")),
+            ),
             // A trap is the guest crashing the call; nothing the caller can
             // retry.
             WasmError::Trap { .. } => {
@@ -286,10 +295,10 @@ mod tests {
         routing::post,
     };
     use ferris_api::ApiState;
-    use ferris_wasm::{PluginStore, RuntimeConfig, SharedRuntime};
+    use ferris_wasm::{PluginStore, RuntimeConfig, SharedRuntime, WasmError};
     use tower::ServiceExt;
 
-    use super::register_plugin_methods;
+    use super::{map_plugin_error, register_plugin_methods};
     use crate::request_context::bind_request_context;
 
     fn fixture() -> PathBuf {
@@ -425,5 +434,23 @@ mod tests {
             .await
             .expect("body reads");
         assert_eq!(String::from_utf8_lossy(&body), "en|UTC|-|false");
+    }
+
+    /// A plugin that re-entered its own busy instance is a retryable `503`, not
+    /// the generic "not found" a wiring error used to become.
+    #[test]
+    fn a_reentrant_plugin_maps_to_a_busy_job_error() {
+        let error = anyhow::Error::new(WasmError::Reentrant {
+            name: "probe".to_string(),
+            call: "handle-request",
+        });
+        let mapped = map_plugin_error(&error);
+        assert!(
+            matches!(
+                mapped,
+                ferris_core::Error::Job(ferris_core::JobError::Busy(_))
+            ),
+            "unexpected mapping: {mapped:?}"
+        );
     }
 }
