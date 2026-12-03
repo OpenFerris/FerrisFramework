@@ -621,6 +621,7 @@ fn a_write_failure_reports_the_server_detail() {
         FormCommand::WriteFailed {
             verb: WriteVerb::Save,
             message: "boom".to_owned(),
+            conflict: false,
         },
     );
     assert!(!state.saving);

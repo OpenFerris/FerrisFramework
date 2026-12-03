@@ -492,6 +492,12 @@ pub struct DocOp {
     /// A field value may be `{"$ref": "<handle>"}`, which the engine replaces
     /// with the name registered by an earlier `create`/`upsert` in the batch.
     pub data: Option<String>,
+    /// The canonical `modified` the client read, for optimistic concurrency.
+    ///
+    /// `update`/`submit`/`cancel`/`delete` compare it with the stored row before
+    /// writing; a mismatch is a `conflict`. `create` ignores it and `upsert`
+    /// checks it only when the body's name already exists.
+    pub expected_version: Option<String>,
     /// Whether the app's own handlers re-enter on this write.
     #[serde(default)]
     pub disposition: WriteDisposition,

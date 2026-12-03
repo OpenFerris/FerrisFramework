@@ -33,6 +33,29 @@ pub(super) fn begin_write(state: &mut FormState, pending: &PendingWrite) -> Effe
     }
 }
 
+/// The `modified` the form loaded, percent-encoded for the query string.
+///
+/// A create (or a Single that was never materialised) has no stored version, so
+/// it omits the precondition and the server keeps its last-write-wins path.
+fn expected_version(state: &FormState) -> Option<String> {
+    if state.is_new || state.name.is_empty() {
+        return None;
+    }
+    state
+        .doc
+        .get("modified")
+        .and_then(Value::as_str)
+        .map(path_segment)
+}
+
+/// Append `?expected_version=...` to a write route, when the form holds one.
+fn with_expected_version(path: String, state: &FormState) -> String {
+    match expected_version(state) {
+        Some(version) => format!("{path}?expected_version={version}"),
+        None => path,
+    }
+}
+
 fn pending_request(state: &FormState, pending: &PendingWrite) -> ApiRequest {
     let doctype = path_segment(&state.doctype);
     let name = path_segment(&state.name);
@@ -40,23 +63,34 @@ fn pending_request(state: &FormState, pending: &PendingWrite) -> ApiRequest {
         PendingWrite::Save => {
             let payload = strip_virtual_fields(build_payload(&state.fields), state.meta.as_ref());
             if state.is_single {
-                ApiRequest::put(format!("/api/single/{doctype}"), payload)
+                ApiRequest::put(
+                    with_expected_version(format!("/api/single/{doctype}"), state),
+                    payload,
+                )
             } else if state.is_new || state.name.is_empty() {
                 ApiRequest::post(format!("/api/resource/{doctype}"), payload)
             } else {
-                ApiRequest::put(format!("/api/resource/{doctype}/{name}"), payload)
+                ApiRequest::put(
+                    with_expected_version(format!("/api/resource/{doctype}/{name}"), state),
+                    payload,
+                )
             }
         }
-        PendingWrite::Submit => {
-            ApiRequest::post(format!("/api/resource/{doctype}/{name}/submit"), json!({}))
-        }
-        PendingWrite::Cancel => {
-            ApiRequest::post(format!("/api/resource/{doctype}/{name}/cancel"), json!({}))
-        }
+        PendingWrite::Submit => ApiRequest::post(
+            with_expected_version(format!("/api/resource/{doctype}/{name}/submit"), state),
+            json!({}),
+        ),
+        PendingWrite::Cancel => ApiRequest::post(
+            with_expected_version(format!("/api/resource/{doctype}/{name}/cancel"), state),
+            json!({}),
+        ),
         PendingWrite::Amend => {
             ApiRequest::post(format!("/api/resource/{doctype}/{name}/amend"), json!({}))
         }
-        PendingWrite::Delete => ApiRequest::delete(format!("/api/resource/{doctype}/{name}")),
+        PendingWrite::Delete => ApiRequest::delete(with_expected_version(
+            format!("/api/resource/{doctype}/{name}"),
+            state,
+        )),
         PendingWrite::Duplicate => {
             let payload =
                 strip_virtual_fields(duplicate_payload(&state.fields), state.meta.as_ref());
@@ -317,17 +351,27 @@ fn succeeded_form_write(state: &mut FormState, verb: WriteVerb, doc: &Value) -> 
     effects
 }
 
-pub(super) fn write_failed(state: &mut FormState, verb: WriteVerb, message: String) -> Vec<Effect> {
+pub(super) fn write_failed(
+    state: &mut FormState,
+    verb: WriteVerb,
+    message: String,
+    conflict: bool,
+) -> Vec<Effect> {
     state.saving = false;
     let pending = state.pending_write.take();
     // A rename has its own catalogue entry, which interpolates the detail; the
     // generic write keys do not, so the detail travels next to the key in
-    // `error_detail` and the adapter appends it.
-    let key = match pending {
-        Some(PendingWrite::Rename { .. }) => {
-            MessageKey::new("components.form.rename.failed").with_arg("message", message.clone())
+    // `error_detail` and the adapter appends it. A version conflict has its own
+    // wording because the write did not fail for the reason the verb names: the
+    // document moved under the form, so the adapter reloads it.
+    let key = if conflict {
+        MessageKey::new("components.form.write.error.conflict")
+    } else {
+        match pending {
+            Some(PendingWrite::Rename { .. }) => MessageKey::new("components.form.rename.failed")
+                .with_arg("message", message.clone()),
+            _ => MessageKey::new(verb.error_key()),
         }
-        _ => MessageKey::new(verb.error_key()),
     };
     state.error = Some(key.clone());
     state.error_detail = Some(message.clone());
@@ -335,8 +379,14 @@ pub(super) fn write_failed(state: &mut FormState, verb: WriteVerb, message: Stri
         verb,
         detail: Some(message),
     });
-    vec![Effect::Notify {
+    let mut effects = vec![Effect::Notify {
         level: Level::Error,
         message: key,
-    }]
+    }];
+    if conflict {
+        // The form holds a stale document; re-read the stored one instead of
+        // letting the next save overwrite it with the same stale payload.
+        effects.push(Effect::Reload);
+    }
+    effects
 }

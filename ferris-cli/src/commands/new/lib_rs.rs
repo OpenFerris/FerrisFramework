@@ -254,6 +254,7 @@ impl Guest for MyComponent {{
                     doctype: "Task".to_string(),
                     name: None,
                     data: Some(body),
+                    expected_version: None,
                     disposition: data::WriteDisposition::EmitEvents,
                 }};
                 match data::write(write).await? {{

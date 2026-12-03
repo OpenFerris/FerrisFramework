@@ -9,6 +9,7 @@ use crate::host::{
 };
 use anyhow::Result;
 use ferris_core::Value;
+use ferris_document::AppCommandScope;
 use ferris_document::engine::{ApplyKind, ApplyOp};
 use ferris_schema::contract::ListRequest;
 use std::collections::HashMap;
@@ -446,6 +447,18 @@ impl RealHostApi {
     /// atomically. Returns the documents written by every non-delete op, in op
     /// order (`delete` ops contribute none).
     pub(super) async fn docstore_apply(&self, ops: &[DocOp]) -> Result<Vec<DocRecord>> {
+        self.docstore_apply_scoped(ops, None).await
+    }
+
+    /// [`Self::docstore_apply`] with the guest's idempotency scope. `scope`
+    /// is resolved by the bridge from the calling app, the caller's key and a
+    /// hash of the ops; the engine writes the ledger row in the same
+    /// transaction and replays a previous result instead of re-running.
+    pub(super) async fn docstore_apply_scoped(
+        &self,
+        ops: &[DocOp],
+        scope: Option<&AppCommandScope>,
+    ) -> Result<Vec<DocRecord>> {
         // One registry lookup per op, kept alive for the whole batch: each
         // `ctx` borrows its own `DocType`'s declaration.
         let metas: Vec<Option<std::sync::Arc<ferris_schema::DoctypeMeta>>> = ops
@@ -485,13 +498,19 @@ impl RealHostApi {
             if op.disposition == WriteDisposition::Silent {
                 ctx.suppress_events = true;
             }
+            if let Some(expected) = op.expected_version.as_deref() {
+                ctx = ctx.with_expected_version(expected);
+            }
             batch.push(ApplyOp {
                 ctx,
                 op: op_kind,
                 reference: op.reference.clone(),
             });
         }
-        let stored = self.engine.apply(batch).await?;
+        let stored = match scope {
+            Some(scope) => self.engine.apply_idempotent(batch, scope.clone()).await?,
+            None => self.engine.apply(batch).await?,
+        };
         // `delete` ops contribute no document; walk the ops in step with the
         // returned docs so each record is labelled with its own DocType.
         let mut out = Vec::with_capacity(stored.len());

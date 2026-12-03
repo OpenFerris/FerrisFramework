@@ -2,6 +2,7 @@
 
 use anyhow::Result;
 use async_trait::async_trait;
+use ferris_document::AppCommandScope;
 
 use super::error::BridgeError;
 use super::types::{
@@ -85,6 +86,15 @@ pub trait HostApi: Send + Sync + 'static {
     /// transaction, returning the documents written in op order (`delete` ops
     /// contribute none). Any failing op rolls the whole batch back.
     async fn docstore_apply(&self, ops: &[DocOp]) -> Result<Vec<DocRecord>>;
+    /// [`docstore_apply`](Self::docstore_apply) with the caller's idempotency
+    /// scope. When `scope` is `Some`, the command ledger row is written in the
+    /// same transaction and a replay returns the saved result; `None` is the
+    /// plain, non-deduplicated batch.
+    async fn docstore_apply_scoped(
+        &self,
+        ops: &[DocOp],
+        scope: Option<&AppCommandScope>,
+    ) -> Result<Vec<DocRecord>>;
     /// Rename a document's primary key.
     async fn docstore_rename(&self, doctype: &str, name: &str, new_name: &str)
     -> Result<DocRecord>;
