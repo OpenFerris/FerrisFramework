@@ -386,6 +386,56 @@ fn use_selects_the_default_site_and_refuses_a_disabled_one() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// `site migrate` takes the site as `--site`, like `site install-app`, instead
+/// of the old positional argument.
+#[test]
+fn site_migrate_parses_the_site_as_a_flag() {
+    use clap::Parser as _;
+
+    let args =
+        SiteArgs::try_parse_from(["ferris", "migrate", "--site", "acme"]).expect("the flag parses");
+    match args.command {
+        SiteCommand::Migrate { site, target } => {
+            assert_eq!(site.as_deref(), Some("acme"));
+            assert_eq!(target, None);
+        }
+        _ => panic!("migrate must parse as SiteCommand::Migrate"),
+    }
+
+    assert!(
+        SiteArgs::try_parse_from(["ferris", "migrate", "acme"]).is_err(),
+        "the legacy positional form must not survive"
+    );
+}
+
+/// The `site install-app --force` refusal describes what the flag does: replace
+/// the instance world and metadata, keep the site's data and secrets, and
+/// replace the instance's grants with the catalogue's approval.
+#[test]
+fn the_force_refusal_describes_the_upgrade() {
+    let error = already_installed_error("acme", "facturacion").to_string();
+    for needle in [
+        "already installed",
+        "--force",
+        "instance's world",
+        "metadata",
+        "fixtures",
+        "data",
+        "files",
+        "secrets",
+        "grants.toml",
+    ] {
+        assert!(error.contains(needle), "missing `{needle}` in: {error}");
+    }
+}
+
+/// `site migrate` without the flag names the flag, not the old positional form.
+#[test]
+fn required_site_flag_names_the_flag() {
+    let error = required_site_flag(None).expect_err("a site name is required");
+    assert!(error.to_string().contains("--site <name>"), "{error}");
+}
+
 /// A bare `ferris serve` resolves the selected site through the bench the CLI
 /// loaded, not the current directory.
 #[test]

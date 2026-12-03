@@ -67,13 +67,13 @@ pub fn run(args: SiteArgs, config: &CliConfig) -> Result<()> {
         SiteCommand::Enable { site } => set_enabled(&manager, &required_site(site)?, true),
         SiteCommand::Disable { site } => set_enabled(&manager, &required_site(site)?, false),
         SiteCommand::Migrate { site, target } => {
-            migrate_site(&manager, &required_site(site)?, target)
+            migrate_site(&manager, &required_site_flag(site)?, target)
         }
         SiteCommand::InstallApp { app, site, force } => {
-            install_app(&manager, &required_site(site)?, &app, force)
+            install_app(&manager, &required_site_flag(site)?, &app, force)
         }
         SiteCommand::UninstallApp { app, site, purge } => {
-            uninstall_app(&manager, &required_site(site)?, &app, purge)
+            uninstall_app(&manager, &required_site_flag(site)?, &app, purge)
         }
     }
 }
@@ -84,6 +84,15 @@ fn required_site(site: Option<String>) -> Result<String> {
     site.ok_or_else(|| {
         anyhow::anyhow!(
             "this subcommand needs a site name; pass `<site>` or run it from inside `sites/<site>`"
+        )
+    })
+}
+
+/// The same, for the subcommands whose site is a `--site` flag.
+fn required_site_flag(site: Option<String>) -> Result<String> {
+    site.ok_or_else(|| {
+        anyhow::anyhow!(
+            "this subcommand needs a site name; pass `--site <name>` or run it from inside `sites/<site>`"
         )
     })
 }
@@ -648,6 +657,12 @@ fn install_app(manager: &SiteManager, site: &str, app: &str, force: bool) -> Res
     // The catalogue was validated when it was installed; this catches a file
     // edited in place (or copied by hand) before it reaches the site's boot.
     let package = manager.global_app_dir(app)?;
+    // Refuse before touching the site and say what `--force` actually does:
+    // Core guards the same state, but its short message does not describe the
+    // upgrade. The instance is the unit that is replaced.
+    if !force && manager.instance_world(site, app)?.is_dir() {
+        return Err(already_installed_error(site, app));
+    }
     let tags = super::app_catalogues::validate(&package, None)?;
     if !tags.is_empty() {
         info!("App '{app}' translates itself into: {}", tags.join(", "));
@@ -764,6 +779,21 @@ fn install_app(manager: &SiteManager, site: &str, app: &str, force: bool) -> Res
         instance.display()
     );
     Ok(())
+}
+
+/// The refusal `site install-app` gives over an existing instance.
+///
+/// It names every effect of `--force`, because the short Core guard
+/// ("pass force to upgrade it") leaves the operator guessing whether the
+/// site's data or the approved grants are replaced.
+fn already_installed_error(site: &str, app: &str) -> anyhow::Error {
+    anyhow::anyhow!(
+        "app `{app}` is already installed in site `{site}`; pass `--force` to replace the \
+         instance's world (component, manifest, metadata, locales and grants.toml) and \
+         re-apply its metadata and fixtures. The site's data, files and secrets are kept \
+         and `config.toml` is merged; the catalogue's grants.toml replaces the instance's \
+         approval."
+    )
 }
 
 fn uninstall_app(manager: &SiteManager, site: &str, app: &str, purge: bool) -> Result<()> {

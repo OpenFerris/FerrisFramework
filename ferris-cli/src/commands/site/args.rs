@@ -70,6 +70,7 @@ pub enum SiteCommand {
     /// Apply the migrations to a site's own database
     Migrate {
         /// Site name (default: the enclosing site)
+        #[arg(long, value_name = "NAME")]
         site: Option<String>,
         #[arg(long)]
         target: Option<u32>,
@@ -80,7 +81,10 @@ pub enum SiteCommand {
         /// Site name (default: the enclosing site)
         #[arg(long, value_name = "NAME")]
         site: Option<String>,
-        /// Upgrade an already installed app, keeping the site's data and secrets
+        /// Replace an installed app's instance world (component, manifest,
+        /// metadata, locales and grants.toml), re-apply its metadata and
+        /// fixtures, and keep the site's data, files and secrets; `config.toml`
+        /// is merged rather than replaced
         #[arg(long)]
         force: bool,
     },

@@ -101,15 +101,54 @@ pub fn validate(package: &Path, declared: Option<&[String]>) -> Result<Vec<Strin
             })
             .collect::<Result<_>>()?;
         if declared != shipped {
-            anyhow::bail!(
-                "descriptor.locales and locales/ disagree: declared [{}], shipped [{}]",
-                join(&declared),
-                join(&shipped)
-            );
+            anyhow::bail!("{}", disagreement(package, &declared, &shipped));
         }
     }
 
     Ok(shipped.into_iter().collect())
+}
+
+/// Describe a declaration/catalogue mismatch with the path the operator has to
+/// fix.
+///
+/// The catalogue is read from the package root (`locales/<tag>.toml`), while the
+/// rest of the durable metadata lives in the `world/` template. A file that was
+/// moved to `world/locales/` is a common packaging mistake, so the error names
+/// both places instead of only the sets.
+fn disagreement(package: &Path, declared: &BTreeSet<String>, shipped: &BTreeSet<String>) -> String {
+    let root = package.join(ferris_core::site::LOCALES_DIR);
+    let world = package
+        .join(ferris_core::site::TEMPLATE_WORLD)
+        .join(ferris_core::site::LOCALES_DIR);
+    let mut message = format!(
+        "descriptor.locales and locales/ disagree: declared [{}], shipped [{}].",
+        join(declared),
+        join(shipped)
+    );
+    for tag in declared.difference(shipped) {
+        let root_file = root.join(format!("{tag}.toml"));
+        let world_file = world.join(format!("{tag}.toml"));
+        if world_file.is_file() {
+            message.push_str(&format!(
+                " Missing `{}` at the package root; `{tag}` was found only in \
+                 `world/locales/{tag}.toml`, and `ferris app install` reads `{}/locales/<tag>.toml`.",
+                root_file.display(),
+                package.display()
+            ));
+        } else {
+            message.push_str(&format!(
+                " Missing `{}` for declared locale `{tag}` (expected metadata path: \
+                 `world/locales/{tag}.toml`).",
+                root_file.display()
+            ));
+        }
+    }
+    for tag in shipped.difference(declared) {
+        message.push_str(&format!(
+            " `locales/{tag}.toml` is shipped but `{tag}` is not declared in descriptor.locales."
+        ));
+    }
+    message
 }
 
 fn join(tags: &BTreeSet<String>) -> String {
@@ -148,6 +187,32 @@ mod tests {
         let error = validate(&package, Some(&["en".to_string(), "es".to_string()]))
             .expect_err("the declaration must be honoured");
         assert!(error.to_string().contains("disagree"));
+        assert!(
+            error.to_string().contains("locales/es.toml"),
+            "the error names the file that is missing: {error}"
+        );
+        assert!(
+            error.to_string().contains("world/locales/es.toml"),
+            "the error names the expected metadata path: {error}"
+        );
+        fs::remove_dir_all(package).ok();
+    }
+
+    /// A package built with its catalogues inside the `world/` template is the
+    /// common mistake: the error has to say that the files are there, not just
+    /// that the root `locales/` is empty.
+    #[test]
+    fn a_catalogue_only_in_the_world_says_so() {
+        let package = package("world-only");
+        fs::remove_dir_all(package.join("locales")).ok();
+        fs::create_dir_all(package.join("world/locales")).expect("the world fixture");
+        fs::write(package.join("world/locales/en.toml"), "\"a.b\" = \"A\"\n").expect("fixture");
+
+        let error = validate(&package, Some(&["en".to_string()]))
+            .expect_err("the root catalogue is the one app install reads");
+        let text = error.to_string();
+        assert!(text.contains("world/locales/en.toml"), "{text}");
+        assert!(text.contains("only"), "{text}");
         fs::remove_dir_all(package).ok();
     }
 
