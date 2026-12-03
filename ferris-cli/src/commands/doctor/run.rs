@@ -33,11 +33,8 @@ pub fn run(config: &CliConfig) -> Result<()> {
         // binary does not contain can never boot, whatever the database says.
         check_features(config),
         check_wasm_budgets(config),
-<<<<<<< HEAD
         check_worker_stack(config),
-=======
         check_sqlite_single_writer(config),
->>>>>>> feature/erp-hardening-sqlite
         check_database(config),
         check_redis(config),
         check_secret_fields(config),
