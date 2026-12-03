@@ -150,6 +150,24 @@ impl CliConfig {
             }
         }
 
+        // The worker stack is a safety valve, not a knob to shrink silently: a
+        // value below the floor is ignored and the config keeps its default.
+        // `ferris doctor`/`info` report the value the runtime will actually use.
+        if let Ok(value) = std::env::var("FERRIS_WORKER_STACK_MB") {
+            match value.parse::<usize>() {
+                Ok(mb) if mb >= super::runtime::MIN_WORKER_STACK_MB => {
+                    self.runtime.worker_stack_mb = mb;
+                }
+                Ok(mb) => warn!(
+                    "FERRIS_WORKER_STACK_MB={mb} is below the {} MiB minimum; ignoring",
+                    super::runtime::MIN_WORKER_STACK_MB
+                ),
+                Err(_) => {
+                    warn!("FERRIS_WORKER_STACK_MB={value:?} is not a number; ignoring");
+                }
+            }
+        }
+
         apply_bool_env("FERRIS_REALTIME", &mut self.features.realtime);
         apply_bool_env("FERRIS_JOBS", &mut self.features.jobs);
         apply_bool_env("FERRIS_SCHEDULER", &mut self.features.scheduler);
@@ -258,6 +276,9 @@ impl CliConfig {
                 "database credentials are still the example defaults \
                  (user={DEFAULT_DB_USER:?}, password=<default>); do not use in production"
             );
+        }
+        if let Some(warning) = self.runtime.below_default_warning() {
+            warn!("{warning}");
         }
     }
 }

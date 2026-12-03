@@ -15,6 +15,7 @@ use super::files::FilesConfig;
 use super::i18n::I18nConfig;
 use super::project::ProjectConfig;
 use super::redis::RedisConfig;
+use super::runtime::RuntimeConfig;
 use super::server::ServerConfig;
 use super::wasm::WasmConfig;
 
@@ -25,6 +26,9 @@ pub struct CliConfig {
     pub database: DatabaseConfig,
     pub redis: RedisConfig,
     pub server: ServerConfig,
+    /// Process runtime settings (`[runtime]`): the worker thread stack.
+    #[serde(default)]
+    pub runtime: RuntimeConfig,
     pub auth: AuthConfig,
     /// Files backend. Defaults match [`ferris_core::FilesConfig`]; a section
     /// written before the S3/Azure/GCS fields existed keeps parsing because the
@@ -109,6 +113,7 @@ impl fmt::Debug for CliConfig {
             .field("database", &self.database)
             .field("redis", &self.redis)
             .field("server", &self.server)
+            .field("runtime", &self.runtime)
             .field("auth", &self.auth)
             .field("files", &self.files)
             .field("email", &self.email)

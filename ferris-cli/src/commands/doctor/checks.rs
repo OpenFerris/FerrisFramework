@@ -44,6 +44,38 @@ pub(super) fn check_wasm_budgets(config: &CliConfig) -> HealthCheck {
     }
 }
 
+/// The process runtime's worker stack. A value below the configured minimum
+/// cannot build a runtime at all; one below the 16 MiB default is accepted but
+/// reported, because it reopens the `data.apply` overflow this setting exists
+/// to close.
+pub(super) fn check_worker_stack(config: &CliConfig) -> HealthCheck {
+    let configured = config.runtime.worker_stack_mb;
+    match config.runtime.stack_bytes() {
+        Ok(bytes) => {
+            let mut message = format!(
+                "worker_stack_mb={configured} ({bytes} bytes); configured by [runtime] or \
+                 FERRIS_WORKER_STACK_MB"
+            );
+            if let Some(warning) = config.runtime.below_default_warning() {
+                message.push_str(" — ");
+                message.push_str(&warning);
+            }
+            HealthCheck {
+                name: "Runtime worker stack".to_string(),
+                passed: true,
+                message,
+                critical: true,
+            }
+        }
+        Err(message) => HealthCheck {
+            name: "Runtime worker stack".to_string(),
+            passed: false,
+            message,
+            critical: true,
+        },
+    }
+}
+
 pub(super) fn check_rust_toolchain() -> HealthCheck {
     match Command::new("rustc").arg("--version").output() {
         Ok(out) if out.status.success() => HealthCheck {

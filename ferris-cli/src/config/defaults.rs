@@ -12,6 +12,7 @@ use super::files::FilesConfig;
 use super::i18n::I18nConfig;
 use super::project::ProjectConfig;
 use super::redis::RedisConfig;
+use super::runtime::RuntimeConfig;
 use super::server::{ServerConfig, default_body_limit_mb};
 use super::types::{CliConfig, ConfigSource, EnvOverrides};
 
@@ -61,6 +62,7 @@ impl Default for CliConfig {
                 pki: None,
                 external_url: None,
             },
+            runtime: RuntimeConfig::default(),
             auth: AuthConfig {
                 password_min_length: 8,
                 password_require_uppercase: true,

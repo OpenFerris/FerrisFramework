@@ -31,6 +31,11 @@ fn runtime() -> &'static tokio::runtime::Runtime {
         tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .thread_name("ferris-plugin-setup")
+            // Same reason as the CLI/server runtimes: plugin setup opens the
+            // engine and can run a post-commit hook chain. The setup runtime
+            // lives in this crate, which does not read `[runtime]`, so it
+            // carries the documented 16 MiB default literally.
+            .thread_stack_size(16 * 1024 * 1024)
             .enable_all()
             .build()
             .expect("multi-thread runtime for plugin setup")

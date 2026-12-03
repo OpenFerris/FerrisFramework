@@ -77,7 +77,7 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
     // the plugin load all need it, and building one per call would spawn sets of
     // worker threads only to drop them again. The guest calls themselves are
     // futures now, so no thread is parked while one runs.
-    let runtime_handle = Arc::new(tokio::runtime::Runtime::new()?);
+    let runtime_handle = Arc::new(crate::runtime::server_runtime()?);
     let pool = runtime_handle.block_on(ferris_db::create_pool(&settings.database))?;
 
     // 5b. Seed a default operator so the Desk login works out of the box in
