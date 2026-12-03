@@ -89,11 +89,13 @@ pub fn run(args: super::MigrateArgs, config: &CliConfig) -> Result<()> {
         .await?;
         for world in &applied {
             info!(
-                "Applied app `{}` metadata from {}: {}; {} customization(s).",
+                "Applied app `{}` metadata from {}: {}; {} customization(s); \
+                 {} scheduler entry(ies).",
                 world.bundle.app,
                 plugins.display(),
                 super::plugin_world::counters_line(&world.report),
-                world.customizations
+                world.customizations,
+                world.schedules
             );
         }
 

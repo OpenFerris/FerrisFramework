@@ -116,9 +116,10 @@ field.
 
 The files are the source of truth and re-applying is an upsert: a second pass
 never duplicates a row, and removing a file stops managing it without deleting
-stored data. `hooks.json` is parsed and validated today; registering its
-handlers in the hook registry and the scheduler belongs to the host's next
-phase.
+stored data. The host wires `hooks.json` doc events at boot; its `scheduler`
+entries become rows of the installation-wide schedule table, fired through the
+job queue. Removing an entry stops it on the next metadata pass; scheduling
+created at runtime through `jobs.schedule` is independent and untouched.
 
 The app's own world (`apps/<app>/` in development,
 `sites/<site>/plugins/<app>/` once installed, both mounted at `/world`) is

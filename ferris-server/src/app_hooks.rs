@@ -17,14 +17,20 @@
 //! * `server_script:<name>` is **only validated**: the `Server Script` row wires
 //!   itself from its own `doctype_event`. Registering a second hook here would
 //!   run the script twice, so this module never does.
-//! * the `scheduler` table is validated (published methods only) but not
-//!   enqueued yet; see the TODO on [`check_methods`].
+//! * the `scheduler` table is validated (published methods only) and becomes
+//!   one row of the installation-wide `schedules` table per entry
+//!   ([`crate::app_schedules`]). The tick enqueues a job and the handler in
+//!   that module invokes the published method as the app's service principal,
+//!   so the app never runs inside the scheduler's tick thread and
+//!   retries/dead-letter are the job system's own.
 //!
 //! Registration is tagged per `(app, doctype, event, handler)`, so a boot, a
 //! reinstall or a dev reload replaces its own entry instead of stacking a
 //! second copy. A handler removed from `hooks.json` stops being installed at the
 //! next boot; this module never unregisters one (the process-global registry
-//! has no "remove by tag" and removal must not race a live write).
+//! has no "remove by tag" and removal must not race a live write). The scheduler
+//! rows are the exception: `app_schedules` prunes the ones the file no longer
+//! declares.
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{LazyLock, RwLock};
@@ -50,7 +56,7 @@ pub const HOOK_TAG: &str = "ferris-app-hooks";
 static LIVE_METHODS: LazyLock<RwLock<Option<MethodRegistry>>> = LazyLock::new(|| RwLock::new(None));
 
 /// The prefix a `hooks.json` handler uses to name a `Server Script` row.
-const SERVER_SCRIPT_PREFIX: &str = "server_script:";
+pub(crate) const SERVER_SCRIPT_PREFIX: &str = "server_script:";
 
 /// One `hooks.json` reference that does not resolve.
 ///
@@ -176,14 +182,10 @@ pub fn check_server_scripts(
 /// naming a framework base or another app's method is refused instead of
 /// silently borrowing it.
 ///
-/// The `scheduler` table is validated here too. It is **not** enqueued yet:
-///
-/// TODO(app-metadata-files): register the scheduler entries with the
-/// `ferris-scheduler` runtime. That needs a decision this phase does not make
-/// (which process owns the schedule when several replicas boot, and how a
-/// stored `Scheduled Job` relates to a file declaration), so `hooks.json`
-/// scheduler entries are validated and logged as not applied. Until then an
-/// app must ship a `Scheduled Job` row for work that has to run on a timer.
+/// The `scheduler` table is validated here too. It is not a doc event: its rows
+/// are applied to the `schedules` table by [`crate::app_schedules`] and fired
+/// through the job queue, so this check only refuses a handler the app does not
+/// publish.
 ///
 /// # Errors
 ///
@@ -249,7 +251,8 @@ pub fn check_methods(
 ///
 /// The `server_script:` entries are skipped on purpose: their row installs the
 /// hook through the script catalogue, and doing it twice would run the script
-/// twice. The scheduler is not installed (see [`check_methods`]).
+/// twice. The scheduler half lives in [`crate::app_schedules`]: it is a job
+/// queue route, not a document hook.
 ///
 /// Returns how many method hooks were installed.
 ///
@@ -322,6 +325,19 @@ pub fn install_live(methods: MethodRegistry) {
     *LIVE_METHODS
         .write()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(methods);
+}
+
+/// The registry the router installed, when this process built one.
+///
+/// The scheduler's job handler ([`crate::app_schedules::SchedulerHookJob`])
+/// resolves a `hooks.json` method through it: a CLI command validating a bundle
+/// has no registry, and a job claimed there has nothing to invoke.
+#[cfg(feature = "scheduler")]
+pub(crate) fn live_methods() -> Option<MethodRegistry> {
+    LIVE_METHODS
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
 }
 
 /// Install a world's doc events against the live registry, when the process has

@@ -414,14 +414,12 @@ async fn apply_files(
 
 /// Refuse a `hooks.json` handler the app does not publish.
 ///
-/// The doc events name the app's own API methods; the scheduler names jobs.
-/// Both are resolved against the descriptor the freshly published component
-/// reported, not against the whole process registry: an app wires its own
-/// methods, so a framework base or another app's name is a typo here.
-///
-/// The scheduler table is validated but **not** enqueued yet — a TODO in
-/// [`ferris_server::app_hooks::check_methods`] tracks it. The boot says so once
-/// per app instead of letting the entries look applied.
+/// The doc events name the app's own API methods; the scheduler names the
+/// methods its rows will invoke. Both are resolved against the descriptor the
+/// freshly published component reported, not against the whole process
+/// registry: an app wires its own methods, so a framework base or another app's
+/// name is a typo here. The schedules themselves were written by the metadata
+/// pass (`ferris_server::app_schedules`) before this check.
 ///
 /// # Errors
 ///
@@ -448,14 +446,6 @@ async fn validate_hook_targets(
             bundle.app,
             bundle.hooks_path().display(),
             ferris_server::app_hooks::describe_errors(&errors)
-        );
-    }
-    if !hooks.scheduler.is_empty() {
-        warn!(
-            app = %bundle.app,
-            entries = hooks.scheduler.len(),
-            "hooks.json scheduler entries are validated but not enqueued yet; \
-             ship a Scheduled Job row for work that must run on a timer"
         );
     }
     Ok(())

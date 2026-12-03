@@ -6,7 +6,7 @@
 //! ```text
 //! doctypes/Task.json      one DoctypeMeta JSON per file
 //! fixtures/task.json      reference rows, upserted by `name`
-//! hooks.json              doc events and scheduler (parsed and validated)
+//! hooks.json              doc events and cron schedules (both applied)
 //! reports/                Report rows
 //! print_formats/          Print Format rows
 //! server_scripts/         Server Script rows
@@ -103,8 +103,7 @@ pub fn render_task_fixture() -> String {
 /// The shape is the contract: `doc_events` maps a `DocType` to event names
 /// (`validate`, `on_submit`, …) and handlers (`app.module.function` or
 /// `server_script:<name>`); `scheduler` maps a cadence or cron expression to
-/// published methods. Parsed and validated today; registering the handlers in
-/// the host is the next phase.
+/// published methods, which the host registers on the schedule table.
 #[must_use]
 pub fn render_hooks() -> String {
     "{\n  \"doc_events\": {},\n  \"scheduler\": {}\n}\n".to_string()

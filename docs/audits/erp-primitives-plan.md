@@ -126,6 +126,41 @@ caso anónimo). El contrato completo está en
 **Riesgo:** dar principal de sistema a lifecycle sin aprobación convierte
 `app install` en ejecución arbitraria sobre DocTypes.
 
+#### Implementado (2026-12-03): `hooks.json.scheduler` ya dispara
+
+La tabla `scheduler` de `hooks.json` dejó de ser sólo validada. En cada pasada
+de metadatos (`app install`, `site install-app`, `migrate` y el boot de
+`serve`/`dev`):
+
+- `ferris-server::app_schedules::plan` convierte cada entrada en un
+  `Schedule` con id determinista `(app, handler, cadencia)`, cron de 5–6 campos
+  o cadencia fija (`hourly|daily|weekly|monthly|yearly`; `all` se rechaza porque
+  es el tick del propio scheduler) y cola vacía, que el `Scheduler` rellena con
+  el `[jobs] default_queue` del despliegue al cargar la fila.
+- `apply` hace upsert de esa fila en `schedules` (idempotente: reinstalar no
+  duplica) y **poda** las que el archivo ya no declara. Sólo toca filas con id
+  `app-hook-*` y los tags `hooks.json` + `plugin:<app>`: los horarios creados en
+  runtime con `jobs.schedule` (id UUID, sin esos tags) quedan intactos. Al
+  reaplicar, conserva contadores, `enabled` y `next_run`.
+- El tick no ejecuta la app: encola un job `ferris.app-hooks.scheduler` con
+  `created_by = app:<name>` (el scheduler ya lo deriva del tag `plugin:<app>`) y
+  payload `{app, handler, cadence}`. `SchedulerHookJob` (worker) resuelve el
+  principal de servicio con `PluginStore::resolve_job_user`, comprueba que el
+  handler pertenece a esa app y llama al método publicado con
+  `ferris_document::with_user`. Reintentos y dead-letter son los del sistema de
+  jobs.
+- `server_script:<name>` no es aceptable en `scheduler`: el validador de Core
+  ya lo rechaza con `InvalidHandler` (un script sólo corre en un evento de
+  documento o como método `script.<name>` de una fila `API`). El host repite el
+  rechazo con error tipado para que un cambio futuro del contrato no registre
+  un horario que nunca podría ejecutarse.
+
+**`jobs.schedule` sigue siendo la vía programática.** Un app puede crear,
+listar y cancelar horarios en runtime desde WIT (`platform.schedule`); esas
+filas nacen con cola y tags propios y no las toca la pasada de archivos. La
+diferencia es la fuente: `hooks.json` es declarativo y se sincroniza en cada
+deploy; `jobs.schedule` es runtime y persiste hasta que el guest lo cancela.
+
 ### Fase 2 — P1.9 Decimal exacto (**bloqueo de contabilidad**, 30–45 días)
 
 Va **antes** de P0.2 si el ERP va a postear asientos. `apply` con submit/cancel
