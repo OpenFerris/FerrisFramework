@@ -66,7 +66,7 @@ const TAG: &str = "ferris-integrations";
 tokio::task_local! {
     static RUN_DEPTH: Cell<usize>;
 }
-const MAX_DEPTH: usize = 8;
+const MAX_DEPTH: usize = 1;
 
 /// Framework log documents must not fan out into integrations.
 ///
@@ -233,13 +233,19 @@ async fn run_point(
             .await;
         }
         HookPoint::OnUpdate => {
-            best_effort(
-                "milestone",
-                doctype,
-                docname,
-                milestone::check(state, doctype, docname, fields),
-            )
-            .await;
+            // Marking a milestone achieved writes the Milestone row, whose own
+            // OnUpdate would otherwise look itself up and re-enter the check
+            // (post-commit hooks exposed the loop). Tracking is about the
+            // tracked document; the milestone table never tracks itself.
+            if doctype != crate::runtime::names::MILESTONE {
+                best_effort(
+                    "milestone",
+                    doctype,
+                    docname,
+                    milestone::check(state, doctype, docname, fields),
+                )
+                .await;
+            }
         }
         // OnSubmit/OnCancel/OnTrash stage no integration side effect today.
         _ => {}

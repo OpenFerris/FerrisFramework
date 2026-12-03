@@ -682,8 +682,13 @@ fn install_app(manager: &SiteManager, site: &str, app: &str, force: bool) -> Res
             )
         })?;
     }
+    #[cfg(feature = "wasm")]
     ferris_wasm::service_identity::ServiceIdentity::from_world(app, &instance)
         .with_context(|| format!("app `{app}` has an invalid service identity"))?;
+    #[cfg(not(feature = "wasm"))]
+    anyhow::bail!(
+        "this `ferris` build has no wasm support; rebuild with `--features wasm` to install apps"
+    );
     let rt = crate::runtime::block_on_runtime(Some(2))?;
     let pool = rt.block_on(ferris_db::create_pool(&database))?;
     // The instance world is now in the site: apply the app's file metadata to
