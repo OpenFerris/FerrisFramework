@@ -637,10 +637,7 @@ fn migrate_site(manager: &SiteManager, name: &str, target: Option<u32>) -> Resul
     Ok(())
 }
 
-#[cfg_attr(
-    not(feature = "wasm"),
-    allow(unreachable_code, unused_variables)
-)]
+#[cfg_attr(not(feature = "wasm"), allow(unreachable_code, unused_variables))]
 fn install_app(manager: &SiteManager, site: &str, app: &str, force: bool) -> Result<()> {
     #[cfg(feature = "wasm")]
     let catalogue = manager.app_manifest(app)?;
