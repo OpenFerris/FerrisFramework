@@ -149,10 +149,14 @@ necesita el `MethodRegistry` y el `HookRegistry`, que son del proceso:
    bundle o ya almacenada) y se cablea desde su `doctype_event`. El host no
    registra un segundo hook para ella, así que el script no corre dos veces.
 3. `scheduler` → sólo admite métodos publicados (nunca `server_script:`). Se
-   valida contra el descriptor; **no se encola todavía**. `TODO`: decidir qué
-   proceso es dueño del calendario con varias réplicas y cómo se relaciona con
-   una fila `Scheduled Job`; mientras tanto el boot avisa una vez por app y una
-   app que necesite un temporizador entrega una fila `Scheduled Job`.
+   valida contra el descriptor y cada entrada se escribe como fila de la tabla
+   `schedules` con id determinista `(app, handler, cadencia)`
+   (`ferris-server::app_schedules`). El liderazgo entre réplicas ya es el del
+   scheduler (`scheduler_lease`), que sólo encola; el método se ejecuta en el
+   worker como job, con `created_by = app:<name>` y los reintentos/dead-letter
+   del sistema de jobs. Quitar una entrada del archivo poda su fila en la
+   siguiente pasada; `jobs.schedule` sigue siendo la vía de runtime y no se
+   toca.
 
 **Idempotencia.** Cada hook se registra con
 `replace_global("ferris-app-hooks:<app>:<doctype>:<event>:<handler>", …)`, así
@@ -192,8 +196,8 @@ Orden fijo por app:
 2. `customizations/*.json` — Custom Field / Property Setter.
 3. `fixtures/*.json` — filas de referencia.
 4. `reports/`, `print_formats/`, `server_scripts/`, `client_scripts/`.
-5. `hooks.json` — validar sus referencias; el boot registra los doc events de
-   método y valida el scheduler (que aún no se encola).
+5. `hooks.json` — validar sus referencias y sincronizar la tabla `schedules`
+   (upsert + poda); el boot registra los doc events de método.
 6. `locales/*.toml`.
 
 Se ejecuta en `app install`, `site install-app` y `ferris migrate`; `serve`

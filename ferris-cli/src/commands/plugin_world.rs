@@ -75,6 +75,9 @@ pub struct AppliedWorld {
     /// Custom Field / Property Setter rows applied from `customizations/`
     /// (`0` when the pass skipped them).
     pub customizations: usize,
+    /// `hooks.json` scheduler entries synced into the `schedules` table
+    /// (`0` when the build has no `scheduler` feature).
+    pub schedules: usize,
 }
 
 impl AppliedWorld {
@@ -93,7 +96,7 @@ impl AppliedWorld {
             self.report.server_scripts,
             self.report.client_scripts,
         ];
-        counters.iter().all(|counters| counters.total() == 0)
+        counters.iter().all(|counters| counters.total() == 0) && self.schedules == 0
     }
 }
 
@@ -181,12 +184,16 @@ pub fn read_world_metadata(world: &Path) -> Result<MetadataBundle> {
 /// `hooks.json` travels in the bundle and is parsed and validated here. Its
 /// `server_script:<name>` references are resolved against the rows that will
 /// exist (the bundle's own `server_scripts/` plus the stored catalogue) before
-/// the first write. The method half (`app.module.function`) is the host's job:
-/// resolving it needs the component's published descriptor, so
+/// the first write. The doc-event method half (`app.module.function`) is the
+/// host's job: resolving it needs the component's published descriptor, so
 /// `ferris-server::app_hooks` checks it when the app is loaded and installs the
-/// doc events at boot. Registering a hook here would outlive a process that
-/// never published the method, and the scheduler is validated but not enqueued
-/// yet (see `ferris-server::app_hooks::check_methods`).
+/// events at boot.
+///
+/// The `scheduler` half is planned here — before any write, so a bad cadence
+/// aborts the pass — and applied at the end as rows of the installation-wide
+/// `schedules` table (`ferris-server::app_schedules`). The scheduler role loads
+/// them on boot, stamps the deployment's default queue and fires each one as a
+/// job; every pass also prunes the entries the file no longer declares.
 ///
 /// # Errors
 ///
@@ -220,6 +227,20 @@ pub async fn apply_world_metadata(
             );
         }
     }
+
+    // The scheduler entries are planned before the first write too: an
+    // unsupported cadence or a handler that cannot run as a job must fail the
+    // pass without leaving the DocTypes half applied. An app with no
+    // `hooks.json` plans the empty set, which prunes what it used to declare.
+    #[cfg(feature = "scheduler")]
+    let scheduled = ferris_server::app_schedules::plan(&bundle.app, bundle.hooks.as_ref())
+        .with_context(|| {
+            format!(
+                "app `{}` has an invalid hooks.json in {}",
+                bundle.app,
+                bundle.hooks_path().display()
+            )
+        })?;
 
     let mut report = ApplyReport::new(bundle.app.clone());
 
@@ -264,10 +285,31 @@ pub async fn apply_world_metadata(
         .with_context(|| format!("cannot apply the metadata rows of app `{}`", bundle.app))?;
     merge_report(&mut report, &applied);
 
+    // 4. `hooks.json` scheduler rows. They live in the scheduler's own table,
+    //    not in a DocType, so they go after the rest and are idempotent by
+    //    `(app, handler, cadence)`; the entries the file no longer declares are
+    //    pruned here.
+    #[cfg(feature = "scheduler")]
+    let schedules = {
+        let count = scheduled.len();
+        ferris_server::app_schedules::apply(pool, &bundle.app, scheduled)
+            .await
+            .with_context(|| {
+                format!(
+                    "cannot register the scheduler entries of app `{}`",
+                    bundle.app
+                )
+            })?;
+        count
+    };
+    #[cfg(not(feature = "scheduler"))]
+    let schedules = 0;
+
     Ok(AppliedWorld {
         bundle,
         report,
         customizations,
+        schedules,
     })
 }
 

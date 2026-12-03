@@ -241,17 +241,6 @@ fn install_app_hooks(app: &str, world: &std::path::Path, methods: &ferris_api::M
              their document events fail closed"
         ),
     }
-    if !hooks.scheduler.is_empty() {
-        // TODO(app-metadata-files): enqueue these with `ferris-scheduler`
-        // (see `app_hooks::check_methods`). Saying it once at boot keeps the
-        // limitation visible instead of looking like the entries ran.
-        warn!(
-            app,
-            entries = hooks.scheduler.len(),
-            "hooks.json scheduler entries are validated but not enqueued yet; \
-             ship a Scheduled Job row for work that must run on a timer"
-        );
-    }
 }
 
 /// Fuse REST API, realtime socket.io, the public CMS and the Solid Desk SPA

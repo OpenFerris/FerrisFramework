@@ -161,6 +161,11 @@ pub async fn start_app_worker(
     // fallback: a claim while no plugin is loaded still fails loudly.
     #[cfg(feature = "wasm")]
     if let Some(plugins) = plugins {
+        // Exact-name route for the schedules `hooks.json` declares: the job
+        // payload names the app method. It must be registered before the
+        // fallback, which would otherwise send the job to `handle-job`.
+        #[cfg(feature = "scheduler")]
+        dispatcher.register(crate::app_schedules::SchedulerHookJob::new(plugins.clone()));
         dispatcher.set_fallback(PluginJobHandler { plugins });
     }
 

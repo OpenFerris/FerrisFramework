@@ -32,6 +32,8 @@
 #![recursion_limit = "512"]
 
 pub mod app_hooks;
+#[cfg(feature = "scheduler")]
+pub mod app_schedules;
 #[cfg(feature = "jobs")]
 pub mod background;
 pub mod catalog;

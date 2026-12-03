@@ -600,12 +600,14 @@ fn migrate_site(manager: &SiteManager, name: &str, target: Option<u32>) -> Resul
         .await?;
         for world in &applied {
             info!(
-                "Site '{}': applied app `{}` metadata from {}: {}; {} customization(s).",
+                "Site '{}': applied app `{}` metadata from {}: {}; {} customization(s); \
+                 {} scheduler entry(ies).",
                 site.name,
                 world.bundle.app,
                 plugins.display(),
                 super::plugin_world::counters_line(&world.report),
-                world.customizations
+                world.customizations,
+                world.schedules
             );
         }
         Ok(())
@@ -705,10 +707,12 @@ fn install_app(manager: &SiteManager, site: &str, app: &str, force: bool) -> Res
         ))
         .with_context(|| format!("app `{app}` has invalid metadata in {}", instance.display()))?;
     info!(
-        "App '{app}' metadata applied from {}: {}; {} customization(s).",
+        "App '{app}' metadata applied from {}: {}; {} customization(s); \
+         {} scheduler entry(ies).",
         instance.display(),
         super::plugin_world::counters_line(&metadata.report),
-        metadata.customizations
+        metadata.customizations,
+        metadata.schedules
     );
     let applied = docperm::apply(manager, site, app)?;
     if applied > 0 {
