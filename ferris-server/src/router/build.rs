@@ -208,7 +208,8 @@ fn load_script_catalog(catalog: &Arc<super::scripts::ScriptCatalog>) {
     }
 }
 
-/// Wire one app's `hooks.json` doc events into the global registry.
+/// Wire one app's `hooks.json` doc events and field patches into the global
+/// registry.
 ///
 /// The bundle was parsed and validated by the load path; this reads the same
 /// file the runtime reads (`plugins/<app>/hooks.json`, resolved from the plugin
@@ -228,29 +229,18 @@ fn install_app_hooks(app: &str, world: &std::path::Path, methods: &ferris_api::M
     let Some(hooks) = &bundle.hooks else {
         return;
     };
-    if hooks.doc_events.is_empty() && hooks.scheduler.is_empty() {
+    if hooks.doc_events.is_empty() && hooks.scheduler.is_empty() && hooks.patch.is_empty() {
         return;
     }
     match crate::app_hooks::install(app, hooks, methods) {
         Ok(0) => {}
-        Ok(count) => info!(app, hooks = count, "app doc events wired from hooks.json"),
+        Ok(count) => info!(app, hooks = count, "app hooks wired from hooks.json"),
         Err(errors) => tracing::error!(
             app,
             problems = %crate::app_hooks::describe_errors(&errors),
             "app hooks.json names handlers that are not published; \
              their document events fail closed"
         ),
-    }
-    if !hooks.scheduler.is_empty() {
-        // TODO(app-metadata-files): enqueue these with `ferris-scheduler`
-        // (see `app_hooks::check_methods`). Saying it once at boot keeps the
-        // limitation visible instead of looking like the entries ran.
-        warn!(
-            app,
-            entries = hooks.scheduler.len(),
-            "hooks.json scheduler entries are validated but not enqueued yet; \
-             ship a Scheduled Job row for work that must run on a timer"
-        );
     }
 }
 

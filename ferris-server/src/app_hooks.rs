@@ -17,22 +17,37 @@
 //! * `server_script:<name>` is **only validated**: the `Server Script` row wires
 //!   itself from its own `doctype_event`. Registering a second hook here would
 //!   run the script twice, so this module never does.
-//! * the `scheduler` table is validated (published methods only) but not
-//!   enqueued yet; see the TODO on [`check_methods`].
+//! * the `scheduler` table is validated (published methods only) and becomes
+//!   one row of the installation-wide `schedules` table per entry
+//!   ([`crate::app_schedules`]). The tick enqueues a job and the handler in
+//!   that module invokes the published method as the app's service principal,
+//!   so the app never runs inside the scheduler's tick thread and
+//!   retries/dead-letter are the job system's own.
+//! * the `patch` table installs a [`Hook`] object at [`HookPoint::BeforeValidate`]
+//!   for each `DocType`: it calls the published method, receives a JSON object
+//!   of `{field: value}` pairs and applies them to the in-flight document
+//!   **after** the await, so schema validation and the `Validate`/`BeforeSave`
+//!   hooks see the derived values. The generic form and `/api/resource` share
+//!   this engine path; a command that bypasses the engine (a raw SQL import, a
+//!   rename/delete) does not run it.
 //!
 //! Registration is tagged per `(app, doctype, event, handler)`, so a boot, a
 //! reinstall or a dev reload replaces its own entry instead of stacking a
 //! second copy. A handler removed from `hooks.json` stops being installed at the
 //! next boot; this module never unregisters one (the process-global registry
-//! has no "remove by tag" and removal must not race a live write).
+//! has no "remove by tag" and removal must not race a live write). The scheduler
+//! rows are the exception: `app_schedules` prunes the ones the file no longer
+//! declares.
 
 use std::collections::{BTreeSet, HashMap};
-use std::sync::{LazyLock, RwLock};
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Arc, LazyLock, RwLock};
 
 use ferris_api::MethodRegistry;
 use ferris_api::app_metadata::{HooksFile, parse_hook_point};
-use ferris_core::Value;
-use ferris_core::hooks::{DocumentHook, HookContext, HookFn, HookRegistry};
+use ferris_core::hooks::{DocumentHook, Hook, HookContext, HookFn, HookPoint, HookRegistry};
+use ferris_core::{Error, ValidationError, Value};
 
 /// Prefix of every hook tag this module owns.
 ///
@@ -50,7 +65,27 @@ pub const HOOK_TAG: &str = "ferris-app-hooks";
 static LIVE_METHODS: LazyLock<RwLock<Option<MethodRegistry>>> = LazyLock::new(|| RwLock::new(None));
 
 /// The prefix a `hooks.json` handler uses to name a `Server Script` row.
-const SERVER_SCRIPT_PREFIX: &str = "server_script:";
+pub(crate) const SERVER_SCRIPT_PREFIX: &str = "server_script:";
+
+/// The system fields a `patch` method may not set.
+///
+/// They describe the stored row or the lifecycle, not the document body, and the
+/// engine owns them. `workflow_state` is not listed because it is a declared
+/// system column a workflow moves through its own API, not through a patch.
+const PATCH_SYSTEM_FIELDS: [&str; 7] = [
+    "name",
+    "owner",
+    "docstatus",
+    "creation",
+    "modified",
+    "modified_by",
+    "amended_from",
+];
+
+/// Priority of a patch hook: above the published method and `Server Script`
+/// hooks (priority 0), so every later `BeforeValidate` point sees the derived
+/// values.
+const PATCH_PRIORITY: i32 = 100;
 
 /// One `hooks.json` reference that does not resolve.
 ///
@@ -176,14 +211,10 @@ pub fn check_server_scripts(
 /// naming a framework base or another app's method is refused instead of
 /// silently borrowing it.
 ///
-/// The `scheduler` table is validated here too. It is **not** enqueued yet:
-///
-/// TODO(app-metadata-files): register the scheduler entries with the
-/// `ferris-scheduler` runtime. That needs a decision this phase does not make
-/// (which process owns the schedule when several replicas boot, and how a
-/// stored `Scheduled Job` relates to a file declaration), so `hooks.json`
-/// scheduler entries are validated and logged as not applied. Until then an
-/// app must ship a `Scheduled Job` row for work that has to run on a timer.
+/// The `scheduler` table is validated here too. It is not a doc event: its rows
+/// are applied to the `schedules` table by [`crate::app_schedules`] and fired
+/// through the job queue, so this check only refuses a handler the app does not
+/// publish.
 ///
 /// # Errors
 ///
@@ -217,6 +248,22 @@ pub fn check_methods(
             }
         }
     }
+    for (doctype, handlers) in &hooks.patch {
+        for handler in handlers {
+            if !declared.contains(handler.trim()) {
+                errors.push(HookError::doc_event(
+                    app,
+                    doctype,
+                    "patch",
+                    handler,
+                    format!(
+                        "the app does not declare the method `{}` in its descriptor",
+                        handler.trim()
+                    ),
+                ));
+            }
+        }
+    }
     for (cadence, jobs) in &hooks.scheduler {
         for job in jobs {
             if !declared.contains(job.trim()) {
@@ -239,7 +286,8 @@ pub fn check_methods(
     }
 }
 
-/// Install the doc events of one app's `hooks.json` in the global registry.
+/// Install the doc events and patches of one app's `hooks.json` in the global
+/// registry.
 ///
 /// `methods` must already hold every method the app published: the boot calls
 /// this after `register_plugin_methods`, before the router answers. Each entry
@@ -249,9 +297,10 @@ pub fn check_methods(
 ///
 /// The `server_script:` entries are skipped on purpose: their row installs the
 /// hook through the script catalogue, and doing it twice would run the script
-/// twice. The scheduler is not installed (see [`check_methods`]).
+/// twice. The scheduler half lives in [`crate::app_schedules`]: it is a job
+/// queue route, not a document hook.
 ///
-/// Returns how many method hooks were installed.
+/// Returns how many method hooks and patches were installed.
 ///
 /// # Errors
 ///
@@ -305,6 +354,37 @@ pub fn install(
             }
         }
     }
+    for (doctype, handlers) in &hooks.patch {
+        for handler in handlers {
+            let handler = handler.trim().to_string();
+            if !methods.contains(&handler) {
+                errors.push(HookError::doc_event(
+                    app,
+                    doctype,
+                    "patch",
+                    &handler,
+                    format!("no published method named `{handler}`"),
+                ));
+                continue;
+            }
+            let tag = format!("{HOOK_TAG}:{app}:{doctype}:patch:{handler}");
+            HookRegistry::replace_hook_global(
+                &tag,
+                doctype.clone(),
+                // Patches run before schema validation and before the business
+                // hooks. `BeforeSave` is too late (it runs after `validate` and
+                // is never emitted by an insert), so the shared pre-validation
+                // point is the only one that covers both create and update.
+                HookPoint::BeforeValidate,
+                Arc::new(PatchHook {
+                    handler,
+                    methods: methods.clone(),
+                }),
+                None,
+            );
+            installed += 1;
+        }
+    }
     if errors.is_empty() {
         Ok(installed)
     } else {
@@ -322,6 +402,19 @@ pub fn install_live(methods: MethodRegistry) {
     *LIVE_METHODS
         .write()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(methods);
+}
+
+/// The registry the router installed, when this process built one.
+///
+/// The scheduler's job handler ([`crate::app_schedules::SchedulerHookJob`])
+/// resolves a `hooks.json` method through it: a CLI command validating a bundle
+/// has no registry, and a job claimed there has nothing to invoke.
+#[cfg(feature = "scheduler")]
+pub(crate) fn live_methods() -> Option<MethodRegistry> {
+    LIVE_METHODS
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
 }
 
 /// Install a world's doc events against the live registry, when the process has
@@ -400,6 +493,85 @@ fn method_hook(handler: String, event: String, methods: MethodRegistry) -> HookF
             Ok(())
         })
     })
+}
+
+/// The [`Hook`] that derives fields through one published patch method.
+///
+/// The method receives the same `params` as a doc event (with `event: "patch"`)
+/// and must return a JSON object of `{field: value}` pairs. The pairs are
+/// validated before any of them lands, so a rejected patch never leaves a
+/// half-applied document behind.
+struct PatchHook {
+    handler: String,
+    methods: MethodRegistry,
+}
+
+impl Hook for PatchHook {
+    fn name(&self) -> &'static str {
+        "ferris-app-patch"
+    }
+
+    fn priority(&self) -> i32 {
+        PATCH_PRIORITY
+    }
+
+    fn execute<'a>(
+        &'a self,
+        context: &'a mut HookContext,
+        doc: &'a mut dyn DocumentHook,
+    ) -> Pin<Box<dyn Future<Output = ferris_core::Result<()>> + Send + 'a>> {
+        Box::pin(async move {
+            let params = hook_params(context, doc, "patch");
+            let patches = self.methods.call(&self.handler, params).await?;
+            apply_patches(doc, &patches)
+        })
+    }
+}
+
+/// Validate and apply the object a patch method returned.
+///
+/// A value that is not an object, a system field, or a field the `DocType` does
+/// not declare aborts the write with [`ValidationError::Field`]. The whole
+/// object is validated before the first `set_field`, so the failure cannot leave
+/// a partially patched document for the caller's error path to persist.
+fn apply_patches(doc: &mut dyn DocumentHook, patches: &Value) -> ferris_core::Result<()> {
+    let Some(patches) = patches.as_object() else {
+        return Err(Error::Validation(ValidationError::Invalid(format!(
+            "patch method for `{}` must return a JSON object of field values",
+            doc.doctype()
+        ))));
+    };
+    let meta = ferris_schema::get_doctype(doc.doctype()).ok_or_else(|| {
+        Error::Document(ferris_core::DocumentError::NotFound {
+            doctype: "DocType".to_string(),
+            name: doc.doctype().to_string(),
+        })
+    })?;
+    for field in patches.keys() {
+        if PATCH_SYSTEM_FIELDS.contains(&field.as_str()) {
+            return Err(Error::Validation(ValidationError::Field {
+                field: field.clone(),
+                message: "a patch method cannot set a system field".to_string(),
+            }));
+        }
+        if !meta
+            .fields
+            .iter()
+            .any(|declared| declared.fieldname == *field)
+        {
+            return Err(Error::Validation(ValidationError::Field {
+                field: field.clone(),
+                message: format!(
+                    "`{}` does not declare this field; a patch only sets declared fields",
+                    doc.doctype()
+                ),
+            }));
+        }
+    }
+    for (field, value) in patches {
+        doc.set_field(field.clone(), value.clone());
+    }
+    Ok(())
 }
 
 /// The one-line-per-error report the CLI and the boot print.

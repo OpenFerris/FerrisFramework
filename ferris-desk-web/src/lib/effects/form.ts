@@ -178,9 +178,16 @@ async function answerFormRequest(
       doc: ok ? (outcome.body as JsonValue) : null,
       message,
     });
+    // A 409 on a request that carried `expected_version` means the document
+    // moved under the form. The reducer turns that into the conflict message
+    // plus a reload, so the next save cannot overwrite the newer edit.
+    const conflict =
+      outcome.ok &&
+      outcome.status === 409 &&
+      request.path.includes("expected_version=");
     const command: FormCommand = ok
       ? { WriteSucceeded: { verb: intent.verb, doc: outcome.body as JsonValue } }
-      : { WriteFailed: { verb: intent.verb, message: message ?? "" } };
+      : { WriteFailed: { verb: intent.verb, message: message ?? "", conflict } };
     await formCommand(module, handle, command, hooks);
     return;
   }

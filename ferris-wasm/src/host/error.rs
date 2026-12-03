@@ -128,7 +128,9 @@ fn classify_core_error(core: &ferris_core::Error) -> HostError {
         Core::Document(doc) => match doc {
             ferris_core::DocumentError::NotFound { .. } => HostError::NotFound(core.to_string()),
             ferris_core::DocumentError::AlreadyExists { .. }
-            | ferris_core::DocumentError::InvalidTransition { .. } => {
+            | ferris_core::DocumentError::InvalidTransition { .. }
+            | ferris_core::DocumentError::VersionConflict { .. }
+            | ferris_core::DocumentError::IdempotencyConflict { .. } => {
                 HostError::Conflict(core.to_string())
             }
             _ => HostError::ValidationFailed(core.to_string()),

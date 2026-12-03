@@ -337,6 +337,10 @@ pub enum FormCommand {
     WriteFailed {
         verb: WriteVerb,
         message: String,
+        /// The server answered `409` to a write that carried an
+        /// `expected_version`: the document changed since this form loaded it.
+        /// The reducer raises the conflict message and asks for a reload.
+        conflict: bool,
     },
 }
 
@@ -611,7 +615,11 @@ pub fn reduce_with_events(state: &mut FormState, command: FormCommand) -> FormRe
         FormCommand::Restore { token } => write::restore(state, &token),
         FormCommand::Rename { to } => write::rename(state, &to),
         FormCommand::WriteSucceeded { verb, doc } => write::write_succeeded(state, verb, &doc),
-        FormCommand::WriteFailed { verb, message } => write::write_failed(state, verb, message),
+        FormCommand::WriteFailed {
+            verb,
+            message,
+            conflict,
+        } => write::write_failed(state, verb, message, conflict),
     };
     FormReduction { effects, events }
 }

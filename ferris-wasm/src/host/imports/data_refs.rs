@@ -133,6 +133,7 @@ mod tests {
             name: name.into(),
             reference: reference.map(str::to_string),
             data: data.map(str::to_string),
+            expected_version: None,
             disposition: WriteDisposition::EmitEvents,
         }
     }

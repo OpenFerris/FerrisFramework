@@ -18,6 +18,7 @@ use crate::host::{
     BridgeError, Capability, DocAggregateSpec, DocOp, DocRecord, HostApi, HostState, ListDocsQuery,
     WriteDisposition,
 };
+use ferris_document::AppCommandScope;
 
 use super::data_refs::{
     apply_one, require_reference, require_target, require_transition, validate_body_refs,
@@ -115,7 +116,9 @@ where
                 let data = require_data(&op).map_err(bridge)?;
                 require_reference(&op).map_err(bridge)?;
                 validate_body_refs(&op).map_err(bridge)?;
-                if op.reference.is_some() {
+                // An upsert checks `expected-version` only when it finds an
+                // existing row; the batch primitive owns that decision.
+                if op.reference.is_some() || op.expected_version.is_some() {
                     return apply_one(api, &op).await;
                 }
                 let stored = match op.disposition {
@@ -132,7 +135,10 @@ where
                 require_target(&op).map_err(bridge)?;
                 let data = require_data(&op).map_err(bridge)?;
                 validate_body_refs(&op).map_err(bridge)?;
-                if op.reference.is_some() {
+                // A version precondition is enforced by the batch primitive,
+                // whose context carries `expected-version`; a plain update keeps
+                // the single-call path.
+                if op.reference.is_some() || op.expected_version.is_some() {
                     return apply_one(api, &op).await;
                 }
                 let stored = match op.disposition {
@@ -148,7 +154,7 @@ where
             }
             "delete" => {
                 require_target(&op).map_err(bridge)?;
-                if op.reference.is_some() {
+                if op.reference.is_some() || op.expected_version.is_some() {
                     return apply_one(api, &op).await;
                 }
                 match op.disposition {
@@ -177,12 +183,17 @@ where
     async fn apply(
         accessor: &wasmtime::component::Accessor<T, Self>,
         ops: Vec<wit_data::WriteOp>,
+        idempotency_key: Option<String>,
     ) -> Result<Vec<Option<wit_data::Document>>, WitError> {
         let call = with_state(accessor, |state| {
             state.require(Capability::DocstoreWrite)?;
             Ok(state.call())
         })?;
         let ops: Vec<DocOp> = ops.into_iter().map(DocOp::from_wit).collect();
+        let scope = match idempotency_key {
+            Some(key) => Some(app_command_scope(&call, key, &ops)?),
+            None => None,
+        };
         // Validate every op's shape before the batch opens. The engine owns
         // reference resolution (a handle only sees earlier ops); the bridge
         // rejects a bad selector or a malformed `$ref` so the guest gets a
@@ -214,7 +225,8 @@ where
         // (duplicate handles are an error), so those batches go to the engine
         // too instead of the stateless `create_bulk` fast path.
         let no_references = ops.iter().all(|op| op.reference.is_none());
-        if one_doctype
+        if scope.is_none()
+            && one_doctype
             && uniform_disposition
             && no_references
             && !has_body_refs
@@ -228,7 +240,7 @@ where
             // silent overwrite.
             return classify(create_batch(call.api(), &ops).await);
         }
-        let stored = classify(call.api().docstore_apply(&ops).await)?;
+        let stored = classify(call.api().docstore_apply_scoped(&ops, scope.as_ref()).await)?;
         Ok(align_apply_result(&ops, stored))
     }
 
@@ -369,6 +381,50 @@ where
 
 // -- helpers ----------------------------------------------------------------
 
+/// Environment override for the idempotency ledger TTL, in seconds.
+const APP_COMMAND_TTL_ENV: &str = "FERRIS_APP_COMMAND_TTL_SECS";
+
+fn app_command_ttl_seconds() -> i64 {
+    std::env::var(APP_COMMAND_TTL_ENV)
+        .ok()
+        .and_then(|raw| raw.trim().parse::<i64>().ok())
+        .filter(|seconds| *seconds > 0)
+        .unwrap_or(ferris_document::DEFAULT_APP_COMMAND_TTL_SECONDS)
+}
+
+/// Resolve the calling app, the key and a canonical hash of the ops into the
+/// engine's idempotency scope.
+///
+/// The hash covers the whole op list (including every `expected-version`), so
+/// reusing a key for a different command is a conflict rather than a replay of
+/// the wrong result. The key is a database column (`VARCHAR(255)`), so an
+/// oversized value is refused at the boundary instead of being truncated by a
+/// backend.
+fn app_command_scope(
+    call: &super::Call,
+    key: String,
+    ops: &[DocOp],
+) -> Result<AppCommandScope, WitError> {
+    if key.is_empty() {
+        return Err(bridge(BridgeError::Invalid(
+            "`data.apply` idempotency key must not be empty".to_string(),
+        )));
+    }
+    if key.len() > 255 {
+        return Err(bridge(BridgeError::Invalid(
+            "`data.apply` idempotency key must be at most 255 bytes".to_string(),
+        )));
+    }
+    let payload = serde_json::to_vec(ops)
+        .map_err(|error| WitError::Internal(format!("cannot hash the apply payload: {error}")))?;
+    Ok(AppCommandScope {
+        app: call.plugin().to_string(),
+        key,
+        payload_hash: crate::trust::sha256_hex(&payload),
+        ttl_seconds: app_command_ttl_seconds(),
+    })
+}
+
 /// The JSON body of a write, or the typed error that names the op.
 fn require_data(op: &DocOp) -> Result<&str, BridgeError> {
     op.data.as_deref().ok_or_else(|| {
@@ -453,6 +509,7 @@ mod tests {
                 doctype: "Task".into(),
                 name: "T-1".into(),
                 data: Some("{}".into()),
+                expected_version: None,
                 disposition: WriteDisposition::EmitEvents,
                 reference: None,
             },
@@ -461,6 +518,7 @@ mod tests {
                 doctype: "Task".into(),
                 name: "T-2".into(),
                 data: None,
+                expected_version: None,
                 disposition: WriteDisposition::EmitEvents,
                 reference: None,
             },
@@ -469,6 +527,7 @@ mod tests {
                 doctype: "Task".into(),
                 name: String::new(),
                 data: Some("{}".into()),
+                expected_version: None,
                 disposition: WriteDisposition::EmitEvents,
                 reference: None,
             },

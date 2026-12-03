@@ -435,6 +435,13 @@ interface data {
     /// never interpreted as one. An unknown handle, a forward reference, a duplicate
     /// handle, or a `$ref` object with extra/non-string members is `validation-failed`.
     ///
+    /// `expected-version` is the canonical `modified` the client read before
+    /// this write. `update`, `submit`, `cancel` and `delete` compare it with
+    /// the stored value **before** touching the row; a mismatch is `conflict`
+    /// and the message names the current `modified`, so the caller re-reads
+    /// instead of overwriting a newer edit. `none` opts out; `create` ignores
+    /// it, and `upsert` checks it only when it lands on an existing row.
+    ///
     /// `disposition` decides whether the app's own handlers re-enter.
     record write-op {
         kind: op-kind,
@@ -442,6 +449,7 @@ interface data {
         name: option<string>,
         ref: option<string>,
         data: option<string>,
+        expected-version: option<string>,
         disposition: write-disposition,
     }
 
@@ -543,7 +551,18 @@ interface data {
     /// rolls both back. The `after-*` events of every op are delivered once, after the commit.
     /// Use `write-op.ref` (and `{"$ref": "<handle>"}` in bodies) to address a row created
     /// earlier in the same batch when its name is only known after the series is minted.
-    apply: async func(ops: list<write-op>) -> result<list<option<document>>, error>;
+    ///
+    /// `idempotency-key` deduplicates the batch inside the calling app. The host
+    /// records the key, a hash of the ops and the batch result in the same
+    /// transaction as the writes. Replaying a key with the same ops returns the
+    /// saved result without running the batch again; reusing it with different
+    /// ops is `conflict`, never a silent replay of the wrong documents.
+    /// `none` keeps the plain, non-deduplicated behaviour. The record expires
+    /// after the host's configured TTL (one week by default).
+    apply: async func(
+        ops: list<write-op>,
+        idempotency-key: option<string>,
+    ) -> result<list<option<document>>, error>;
 
     /// Count without materialising rows: the host pushes predicates and the count into SQL
     /// whenever they are column-backed. `limit`/`offset`/`fields` are ignored.

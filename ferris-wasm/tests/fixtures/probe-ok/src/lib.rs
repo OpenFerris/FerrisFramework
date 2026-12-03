@@ -223,6 +223,7 @@ impl Guest for Probe {
                     name: None,
                     ref_: None,
                     data: Some(payload.to_string()),
+                    expected_version: None,
                     disposition: ferris::framework::data::WriteDisposition::Silent,
                 };
                 match ferris::framework::data::write(write).await {
@@ -256,6 +257,7 @@ impl Guest for Probe {
                         name: None,
                         ref_: None,
                         data: Some(r#"{"name":"LIFECYCLE-1","probe":"install"}"#.to_string()),
+                        expected_version: None,
                         disposition: ferris::framework::data::WriteDisposition::Silent,
                     };
                     return match ferris::framework::data::write(write).await {
@@ -398,6 +400,7 @@ impl Guest for Probe {
                     name: None,
                     ref_: None,
                     data: Some(r#"{"name":"JOB-1","probe":"job"}"#.to_string()),
+                    expected_version: None,
                     disposition: ferris::framework::data::WriteDisposition::Silent,
                 };
                 match ferris::framework::data::write(write).await {

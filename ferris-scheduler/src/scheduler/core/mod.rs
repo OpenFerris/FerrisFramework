@@ -60,7 +60,16 @@ const LEASE_NAME: &str = "scheduler";
 async fn build_and_enqueue(job_queue: &JobQueue, config: &ScheduleConfig) -> Result<String> {
     let mut job = Job::new(config.job_name.clone(), config.payload.clone());
     job.id = Uuid::new_v4().to_string();
-    job.queue = config.queue.clone();
+    // A schedule persisted by the CLI (`hooks.json`) leaves the queue empty:
+    // the deployment's default queue is an operator setting the deploy-time
+    // process does not own, so it is resolved against the queue this scheduler
+    // actually consumes. Every loaded row is stamped in
+    // `add_schedule_internal`, and this guard covers a hand-written row.
+    job.queue = if config.queue.trim().is_empty() {
+        job_queue.default_queue().to_string()
+    } else {
+        config.queue.clone()
+    };
     job.priority = config.priority;
     job.timeout = config.timeout;
     job.max_retries = config.max_retries;
@@ -237,6 +246,15 @@ impl Scheduler {
     /// The row is written first; only then do memory and the tick loop see it,
     /// so a failed save never leaves a schedule that nothing will fire.
     async fn add_schedule_internal(&self, mut schedule: Schedule) -> Result<()> {
+        // A row written by the deploy-time metadata pass (`hooks.json` in
+        // `ferris-server::app_schedules`) names no queue: the default queue
+        // belongs to this deployment and this process is the one that enqueues.
+        // Stamping it here also persists the resolved value, so the row and the
+        // worker agree after the first boot.
+        if schedule.config.queue.trim().is_empty() {
+            schedule.config.queue = self.job_queue.default_queue().to_string();
+        }
+
         // Disabled schedules are persisted but never registered.
         if schedule.enabled && schedule.next_run.is_none() {
             // A12: persist the first computed deadline for a schedule that has

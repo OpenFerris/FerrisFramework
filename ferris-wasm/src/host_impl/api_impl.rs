@@ -105,6 +105,14 @@ impl HostApi for RealHostApi {
         RealHostApi::docstore_apply(self, ops).await
     }
 
+    async fn docstore_apply_scoped(
+        &self,
+        ops: &[DocOp],
+        scope: Option<&ferris_document::AppCommandScope>,
+    ) -> Result<Vec<DocRecord>> {
+        RealHostApi::docstore_apply_scoped(self, ops, scope).await
+    }
+
     async fn docstore_rename(
         &self,
         doctype: &str,

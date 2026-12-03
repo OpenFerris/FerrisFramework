@@ -895,6 +895,7 @@ async fn apply_ops_delete_emits_the_post_delete_hooks() {
         doctype: DOCTYPE.into(),
         name: created.name.clone(),
         data: None,
+        expected_version: None,
         disposition: WriteDisposition::EmitEvents,
         reference: None,
     }])

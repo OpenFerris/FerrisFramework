@@ -94,6 +94,13 @@ impl HostApi for NullHost {
     async fn docstore_apply(&self, _ops: &[DocOp]) -> Result<Vec<DocRecord>> {
         anyhow::bail!("docstore service is not enabled in this runtime")
     }
+    async fn docstore_apply_scoped(
+        &self,
+        _ops: &[DocOp],
+        _scope: Option<&ferris_document::AppCommandScope>,
+    ) -> Result<Vec<DocRecord>> {
+        anyhow::bail!("docstore service is not enabled in this runtime")
+    }
     async fn docstore_rename(
         &self,
         _doctype: &str,

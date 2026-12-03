@@ -121,6 +121,7 @@ pub(super) fn doc_op_from_wit(write: wit_data::WriteOp) -> DocOp {
         name: write.name.unwrap_or_default(),
         reference: write.ref_,
         data: write.data,
+        expected_version: write.expected_version,
         disposition: match write.disposition {
             wit_data::WriteDisposition::EmitEvents => WriteDisposition::EmitEvents,
             wit_data::WriteDisposition::Silent => WriteDisposition::Silent,
@@ -593,6 +594,7 @@ mod tests {
             name: None,
             ref_: Some("task".into()),
             data: Some("{\"name\":\"T-1\"}".into()),
+            expected_version: None,
             disposition: wit_data::WriteDisposition::Silent,
         });
         assert_eq!(op.kind, "upsert");
@@ -606,6 +608,7 @@ mod tests {
             name: Some("T-1".into()),
             ref_: None,
             data: None,
+            expected_version: None,
             disposition: wit_data::WriteDisposition::EmitEvents,
         });
         assert_eq!(delete.kind, "delete");

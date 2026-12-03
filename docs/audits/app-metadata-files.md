@@ -115,6 +115,9 @@ Dos formas aceptadas:
   "scheduler": {
     "daily": ["myapp.tasks.cleanup"],
     "cron:0 3 * * *": ["myapp.tasks.nightly"]
+  },
+  "patch": {
+    "Sales Invoice": ["myapp.invoice.derive"]
   }
 }
 ```
@@ -140,7 +143,8 @@ necesita el `MethodRegistry` y el `HookRegistry`, que son del proceso:
    en `doc`; **no** reescribe los campos en vuelo (el futuro del hook es
    `'static` y no puede tomar prestado el `DocumentHook` a través de la llamada
    al guest): para transformar campos en la misma escritura se usa un
-   `Server Script` (Rhai) o el método escribe la fila. La llamada pasa por la
+   `Server Script` (Rhai), el método escribe la fila, o la tabla `patch` de
+   abajo. La llamada pasa por la
    política del `MethodRegistry`: una escritura sin usuario ambiente (fuera de
    un request, un job o un script) sólo admite un método `guest`.
    Un nombre que la app no declara es error de carga/instalación con app,
@@ -149,10 +153,32 @@ necesita el `MethodRegistry` y el `HookRegistry`, que son del proceso:
    bundle o ya almacenada) y se cablea desde su `doctype_event`. El host no
    registra un segundo hook para ella, así que el script no corre dos veces.
 3. `scheduler` → sólo admite métodos publicados (nunca `server_script:`). Se
-   valida contra el descriptor; **no se encola todavía**. `TODO`: decidir qué
-   proceso es dueño del calendario con varias réplicas y cómo se relaciona con
-   una fila `Scheduled Job`; mientras tanto el boot avisa una vez por app y una
-   app que necesite un temporizador entrega una fila `Scheduled Job`.
+   valida contra el descriptor y cada entrada se escribe como fila de la tabla
+   `schedules` con id determinista `(app, handler, cadencia)`
+   (`ferris-server::app_schedules`). El liderazgo entre réplicas ya es el del
+   scheduler (`scheduler_lease`), que sólo encola; el método se ejecuta en el
+   worker como job, con `created_by = app:<name>` y los reintentos/dead-letter
+   del sistema de jobs. Quitar una entrada del archivo poda su fila en la
+   siguiente pasada; `jobs.schedule` sigue siendo la vía de runtime y no se
+   toca.
+4. `patch` → **sólo métodos publicados** (nunca `server_script:`: la fila del
+   script se cablea en su propio punto y no puede devolver un objeto de campos).
+   El host registra un `Hook` en `BeforeValidate` para el `DocType`, con
+   prioridad 100, que llama al método con los mismos parámetros de un doc event
+   (`event: "patch"`) y espera un objeto JSON `{campo: valor}`. Los pares se
+   validan antes de aplicarse: no se admite ningún campo de sistema (`name`,
+   `owner`, `docstatus`, `creation`, `modified`, `modified_by`,
+   `amended_from`) ni un campo que el `DocType` no declare. Un objeto inválido o
+   un método que devuelve error abortan la escritura con error tipado.
+
+**Alcance de `patch`.** Corre en el motor de documentos, así que lo ven el
+formulario genérico del Desk, `/api/resource`, el método `/api/data/*` y los
+jobs que escriben con el motor: todos comparten la misma secuencia
+`BeforeValidate → validación → Validate → BeforeSave`. Los batches
+`create_bulk`/`apply` lo ejecutan porque reutilizan `prepare_insert_checked` y
+`update_via`. No corre en comandos que no pasan por ese motor (un import SQL
+crudo, `rename`, `delete`). El servidor sigue siendo la autoridad: el motor
+revalida los campos, la obligatoriedad y los permisos después del parche.
 
 **Idempotencia.** Cada hook se registra con
 `replace_global("ferris-app-hooks:<app>:<doctype>:<event>:<handler>", …)`, así
@@ -192,8 +218,8 @@ Orden fijo por app:
 2. `customizations/*.json` — Custom Field / Property Setter.
 3. `fixtures/*.json` — filas de referencia.
 4. `reports/`, `print_formats/`, `server_scripts/`, `client_scripts/`.
-5. `hooks.json` — validar sus referencias; el boot registra los doc events de
-   método y valida el scheduler (que aún no se encola).
+5. `hooks.json` — validar sus referencias y sincronizar la tabla `schedules`
+   (upsert + poda); el boot registra los doc events de método.
 6. `locales/*.toml`.
 
 Se ejecuta en `app install`, `site install-app` y `ferris migrate`; `serve`
