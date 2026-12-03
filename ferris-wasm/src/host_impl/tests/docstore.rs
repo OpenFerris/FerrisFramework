@@ -908,3 +908,76 @@ async fn apply_ops_delete_emits_the_post_delete_hooks() {
         "a batched delete must emit OnTrash and AfterDelete"
     );
 }
+
+/// P1-1: the host copies the `DocType`'s naming declaration into the engine
+/// context. Every host write path shares `doc_context`, so `create`,
+/// `create_bulk` and a batched `apply` must all name the row after `code` —
+/// before the fix they minted a UUID and ignored `naming_field`.
+#[tokio::test]
+async fn field_naming_from_metadata_names_every_host_write() {
+    let host = test_host(memory_pool().await);
+
+    let created = host
+        .docstore_create("NamingProbe", r#"{"code":"NP-CREATE","title":"one"}"#)
+        .await
+        .expect("create names from the field");
+    assert_eq!(created.name, "NP-CREATE");
+
+    let bulk = host
+        .docstore_bulk_create(
+            "NamingProbe",
+            &[
+                r#"{"code":"NP-BULK-1","title":"two"}"#.to_string(),
+                r#"{"code":"NP-BULK-2","title":"three"}"#.to_string(),
+            ],
+        )
+        .await
+        .expect("create_bulk names from the field");
+    assert_eq!(
+        bulk.iter()
+            .map(|record| record.name.as_str())
+            .collect::<Vec<_>>(),
+        ["NP-BULK-1", "NP-BULK-2"]
+    );
+
+    let applied = host
+        .docstore_apply(&[DocOp {
+            kind: "create".into(),
+            doctype: "NamingProbe".into(),
+            name: String::new(),
+            data: Some(r#"{"code":"NP-APPLY","title":"four"}"#.into()),
+            expected_version: None,
+            disposition: WriteDisposition::EmitEvents,
+            reference: None,
+        }])
+        .await
+        .expect("apply names from the field");
+    assert_eq!(applied.len(), 1);
+    assert_eq!(applied[0].name, "NP-APPLY");
+}
+
+/// P0-2: boxing the engine future keeps the host's `data.apply` state machine
+/// off the worker stack. Before the boxing, the whole engine write path was
+/// embedded in this future; the bound is deliberately generous (16 KiB) so it
+/// catches the regression that matters — the engine future reappearing inline —
+/// without pinning an exact layout.
+#[tokio::test]
+async fn the_apply_future_stays_small_with_the_engine_boxed() {
+    let host = test_host(memory_pool().await);
+    let ops = vec![DocOp {
+        kind: "create".into(),
+        doctype: "Probe".into(),
+        name: String::new(),
+        data: Some(r#"{"title":"size"}"#.into()),
+        expected_version: None,
+        disposition: WriteDisposition::EmitEvents,
+        reference: None,
+    }];
+    let future = host.docstore_apply_scoped(&ops, None);
+    let size = std::mem::size_of_val(&future);
+    drop(future);
+    assert!(
+        size < 16 * 1024,
+        "the host apply future is {size} bytes; the engine call must stay boxed"
+    );
+}

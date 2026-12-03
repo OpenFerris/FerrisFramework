@@ -220,7 +220,11 @@ impl RealHostApi {
         let mut ctx = self.doc_context(doctype, meta.as_deref());
         ctx.suppress_events = suppress_events;
 
-        let stored = self.engine.create(&ctx, value).await?;
+        // The engine's create future carries the whole write path (validation,
+        // hooks, history). Box it so the state machine lives on the heap
+        // instead of inside the host future the runtime polls on its worker
+        // stack.
+        let stored = Box::pin(self.engine.create(&ctx, value)).await?;
         Ok(Self::record_from_value(doctype, &stored))
     }
 
@@ -507,9 +511,13 @@ impl RealHostApi {
                 reference: op.reference.clone(),
             });
         }
+        // `apply` keeps the batch, the transaction and the deferred after-hooks
+        // in one state machine. Boxing it is deliberate: the host future is
+        // polled on a tokio worker, and in a debug build this call is the one
+        // that overflowed that stack after the commit (P0-2).
         let stored = match scope {
-            Some(scope) => self.engine.apply_idempotent(batch, scope.clone()).await?,
-            None => self.engine.apply(batch).await?,
+            Some(scope) => Box::pin(self.engine.apply_idempotent(batch, scope.clone())).await?,
+            None => Box::pin(self.engine.apply(batch)).await?,
         };
         // `delete` ops contribute no document; walk the ops in step with the
         // returned docs so each record is labelled with its own DocType.

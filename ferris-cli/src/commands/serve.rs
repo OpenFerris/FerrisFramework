@@ -275,16 +275,14 @@ fn build_core_config(cli_config: &CliConfig) -> Result<CoreConfig> {
 /// and the server, so no second set of worker threads or connections is opened.
 pub(in crate::commands) fn start(settings: ServerSettings, config: &CliConfig) -> Result<()> {
     // Only the `wasm` boot path mutates `settings` (to attach the plugin store)
-    // or reads `config` (the `[apps]` table); the minimal build must not warn
-    // about either.
+    // or reads the `[apps]` table; the minimal build must not warn about either.
+    // The worker stack below reads `config` in every build.
     #[cfg(feature = "wasm")]
     let mut settings = settings;
-    #[cfg(not(feature = "wasm"))]
-    let _ = config;
 
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()?;
+    let runtime = crate::runtime::server_runtime_with_stack(
+        config.runtime.stack_bytes().map_err(anyhow::Error::msg)?,
+    )?;
 
     #[cfg(feature = "wasm")]
     if needs_plugin_boot(&settings) {

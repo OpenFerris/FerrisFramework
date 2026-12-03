@@ -36,6 +36,16 @@ fn register_fixtures() {
         ],
         ..Default::default()
     });
+    // A DocType whose name comes from one of its fields. The host context has to
+    // copy the declaration (`naming_type`/`naming_field`) into the engine, or a
+    // guest create mints a UUID instead of using `code` (P1-1).
+    ferris_schema::register_doctype(DoctypeMeta {
+        name: "NamingProbe".to_string(),
+        fields: vec![FieldMeta::data("code"), FieldMeta::data("title")],
+        naming_type: Some(ferris_schema::contract::NamingType::Field),
+        naming_field: Some("code".to_string()),
+        ..Default::default()
+    });
 }
 
 pub(super) async fn memory_pool() -> ferris_db::Db {

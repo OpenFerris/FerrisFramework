@@ -113,7 +113,7 @@ pub fn run(args: ServeArgs, config: &CliConfig) -> Result<()> {
     }
 
     let routes = Arc::new(routes);
-    let runtime = tokio::runtime::Runtime::new()?;
+    let runtime = crate::runtime::server_runtime()?;
     let result = runtime.block_on(serve(args.host, args.port, routes));
     // `children` drops here (also on the accept error path): the process owns
     // its site processes, and a leaked child would keep a pool open after the

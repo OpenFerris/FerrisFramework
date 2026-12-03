@@ -67,6 +67,16 @@ fn main() -> Result<()> {
     // Load configuration
     let mut config = CliConfig::load(cli.config.as_deref(), cli.dir.as_deref())?;
 
+    // Resolve the worker stack once, before any command builds a runtime or
+    // spawns a task. A value below the floor is a config error, not something
+    // to paper over: `thread_stack_size(0)` panics and a tiny stack turns the
+    // `data.apply` overflow back into the default.
+    let worker_stack = config
+        .runtime
+        .stack_bytes()
+        .map_err(|error| color_eyre::eyre::eyre!("{error}"))?;
+    ferris_cli::runtime::set_worker_stack_bytes(worker_stack);
+
     // Install the `Secret` keyring (H3) as early as possible: `shell`, `migrate`
     // and the server's hooks all reach credentials through the document engine,
     // so the first reader should not be the thing that discovers a bad key.
