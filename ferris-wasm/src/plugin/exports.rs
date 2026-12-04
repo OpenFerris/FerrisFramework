@@ -31,6 +31,20 @@ pub const PLUGIN_ROUTE_ID: &str = "plugins";
 /// the protocol the guest implements.
 pub const MAX_DATAGRAM_BYTES: usize = 65_535;
 
+/// Accounts a call on an instance for as long as the guard lives.
+///
+/// The counter is decremented on **every** drop path, including a caller that
+/// cancels the future while it is waiting for the instance lock. Pairing
+/// `enter`/`leave` by hand leaked the count whenever the future was dropped
+/// between them, leaving the instance looking permanently busy.
+struct InFlightGuard<'a>(&'a Plugin);
+
+impl Drop for InFlightGuard<'_> {
+    fn drop(&mut self) {
+        self.0.leave();
+    }
+}
+
 impl Plugin {
     /// What the app advertises: themes, workspaces, folders and
     /// API methods, as the typed WIT `descriptor` record. Nothing is
@@ -337,8 +351,10 @@ impl Plugin {
     /// Both bodies cross the component boundary as `stream<u8>`
     /// (see `super::stream`): the request buffer becomes a producer, and the
     /// guest's reply stream is **drained** into the returned [`Response`] while
-    /// this call still holds the instance. The returned body is therefore
-    /// buffered; it is not forwarded to the client as a live stream.
+    /// this call still holds the instance. The drain is bounded by
+    /// [`crate::RuntimeConfig::max_response_bytes`] and
+    /// [`crate::RuntimeConfig::response_stream_timeout_ms`], so the returned
+    /// body is buffered, never forwarded to the client as a live stream.
     ///
     /// # Errors
     ///
@@ -385,6 +401,7 @@ impl Plugin {
         // configured the site; a header cannot choose it.
         let context = RequestContext::from_headers(&req.headers);
         let route_id = route_id.to_string();
+        let stream_limits = self.stream_limits;
         let call = async move |accessor: &wasmtime::component::Accessor<RealHostState>,
                                instance: &crate::FerrisApp| {
             accessor.with(|mut access| {
@@ -404,9 +421,17 @@ impl Plugin {
             match response {
                 // The guest's body is a `stream<u8>` that belongs to this store:
                 // drain it inside the same concurrent pass, before `call_in`
-                // releases the instance lock. The host-facing response is
-                // therefore a byte buffer, not a live stream.
-                Ok(response) => Ok(Ok(super::stream::drain_response(accessor, response).await?)),
+                // releases the instance lock. The drain is bounded by
+                // `max_response_bytes` and `response_stream_timeout_ms`; a body
+                // over the cap or a stream that never completes fails the call
+                // (and poisons the instance) instead of returning a truncated
+                // `200` or parking the worker.
+                Ok(response) => Ok(Ok(super::stream::drain_response(
+                    accessor,
+                    response,
+                    stream_limits,
+                )
+                .await?)),
                 Err(error) => Ok(Err(error)),
             }
         };
@@ -499,11 +524,12 @@ impl Plugin {
     ) -> FResult<Option<()>> {
         // Count the call as in-flight even before the try-lock: an idle test
         // that then blocks on the lock is exactly the misprediction the pool's
-        // least-busy selection is meant to avoid.
+        // least-busy selection is meant to avoid. The guard guarantees the
+        // matching `leave` on the early return and on cancellation.
         self.enter();
+        let _in_flight = InFlightGuard(self);
         let budget = self.budgets.for_kind(CallKind::Lifecycle);
         let Ok(mut guard) = self.store.try_lock() else {
-            self.leave();
             return Ok(None);
         };
         // This path takes the instance lock directly instead of going through
@@ -527,7 +553,6 @@ impl Plugin {
                 },
             )
             .await;
-        self.leave();
         outcome.map(Some)
     }
 

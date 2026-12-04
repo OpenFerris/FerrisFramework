@@ -79,7 +79,7 @@ pub use plugin::{
     LifecycleHook, PLUGIN_ROUTE_ID, Plugin, PluginPool, VIRTUAL_FIELD_ROUTE_ID, VIRTUAL_ROUTE_ID,
     dispatch_on_fresh_thread, lifecycle_request,
 };
-pub use runtime::{CACHE_DIR_ENV, RuntimeConfig, SharedRuntime};
+pub use runtime::{CACHE_DIR_ENV, RuntimeConfig, SharedRuntime, StreamLimits};
 pub use service_identity::{ServiceIdentity, service_user, service_user_id};
 pub use store::{AppEventOutboxStats, EventOutboxRow, EventOutboxSnapshot, PluginStore};
 // Publisher trust: the signed manifest and the operator's key/grant sets. The
