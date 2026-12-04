@@ -15,6 +15,7 @@ use crate::plugin::PluginPool;
 use crate::runtime::SharedRuntime;
 use ferris_auth::User;
 use ferris_db::Db;
+use ferris_document::naming::NamingSeriesStore;
 
 /// The app plugins the host serves, keyed by name and atomically swappable.
 ///
@@ -51,6 +52,25 @@ pub struct PluginStore {
     /// durable outbox (`app_event_outbox`) instead of an in-memory queue; this
     /// flag says the table and its indexes were already ensured.
     pub(super) outbox_ready: AtomicBool,
+    /// Whether `tab_series` was already prepared ([`Self::new`] does it once).
+    ///
+    /// Registration must not run its `ensure_table` while the event drainer is
+    /// querying: SQLite has a single effective connection, so two setup DDLs
+    /// racing for it surface as `pool exhausted`. Preparing it before any
+    /// drainer can start removes the race from the request path; this flag is
+    /// what lets the registration skip the round-trip, and a store whose
+    /// construction failed keeps it `false` so the first registration retries
+    /// and still fails closed.
+    pub(super) naming_ready: AtomicBool,
+    /// Whether a registration pass already completed.
+    ///
+    /// The load paths start the event drainer as soon as the component is
+    /// swapped, but the caller registers the app's `DocTypes` right after that.
+    /// A drainer started while this is `false` waits for the caller instead of
+    /// competing for the database connection (bounded by a short grace period).
+    pub(super) registration_complete: AtomicBool,
+    /// Wakes the drainer once the post-swap registration finished.
+    pub(super) drainer_gate: OnceLock<mpsc::Sender<()>>,
     /// Wakes the drainer the moment an event is enqueued (set once).
     pub(super) wake: OnceLock<mpsc::Sender<()>>,
     /// Process-local delivery counters, exposed by
@@ -100,9 +120,41 @@ impl PluginStore {
     /// every app before the server exists, and without a live clock the epoch
     /// deadline those calls arm never fires. The call is idempotent, so the
     /// server's boot seam is a no-op for a store that already started one.
+    ///
+    /// The naming-series table is prepared here too, **before any event drainer
+    /// can start**. SQLite only affords one connection
+    /// (`ferris_db::pool::SQLITE_SINGLE_WRITER_CONNECTIONS`), so letting the
+    /// first `register_app_doctypes` create the table while the drainer is
+    /// already querying the outbox exhausted the pool deterministically. A
+    /// failure is not fatal here: the flag stays `false`, so the first
+    /// registration retries the DDL and still fails closed.
+    ///
+    /// A **current-thread** tokio runtime cannot drive this: the pool's
+    /// connection-return tasks live on that runtime and are parked while this
+    /// synchronous constructor blocks on the setup runtime, so the acquire
+    /// would only time out. There the flag stays `false` and the first
+    /// registration (which runs after an await) prepares the table instead,
+    /// still before the drainer gate opens.
     #[must_use]
     pub fn new(runtime: Arc<SharedRuntime>, pool: Db) -> Self {
         let _ = runtime.ensure_epoch_clock();
+        let on_current_thread = tokio::runtime::Handle::try_current().is_ok_and(|handle| {
+            handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::CurrentThread
+        });
+        let naming_ready = if on_current_thread {
+            false
+        } else {
+            match crate::setup::block_on(NamingSeriesStore::ensure_table(&pool)) {
+                Ok(()) => true,
+                Err(error) => {
+                    warn!(
+                        error = %error,
+                        "naming series table not prepared; the first registration retries it"
+                    );
+                    false
+                }
+            }
+        };
         Self {
             runtime,
             pool,
@@ -111,6 +163,9 @@ impl PluginStore {
             current: RwLock::new(None),
             synced: Mutex::new(HashMap::new()),
             outbox_ready: AtomicBool::new(false),
+            naming_ready: AtomicBool::new(naming_ready),
+            registration_complete: AtomicBool::new(false),
+            drainer_gate: OnceLock::new(),
             wake: OnceLock::new(),
             events_enqueued: AtomicU64::new(0),
             events_delivered: AtomicU64::new(0),
@@ -689,5 +744,28 @@ mod tests {
         assert_eq!(store.owner_of_doctype("Invoice"), None);
         assert_eq!(store.owner_of_job("a.nightly"), None);
         assert_eq!(store.owner_of_job("task_nightly"), None);
+    }
+
+    /// A9/SQLite: construction prepares the naming-series table *before* any
+    /// drainer can start, so the first `register_app_doctypes` has no setup DDL
+    /// to run while the outbox drainer queries the same single connection.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn new_prepares_the_naming_series_table() {
+        let store = store().await;
+        assert!(
+            store
+                .naming_ready
+                .load(std::sync::atomic::Ordering::Acquire),
+            "construction prepared `tab_series`"
+        );
+        let row = store
+            .pool
+            .fetch_one(&ferris_db::Stmt::new(
+                "SELECT COUNT(*) AS series_rows FROM tab_series",
+                vec![],
+            ))
+            .await
+            .expect("tab_series exists");
+        assert_eq!(row.i64("series_rows").expect("count"), 0);
     }
 }

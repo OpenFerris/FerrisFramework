@@ -129,3 +129,44 @@ fn workspace_tree_degrades_dangling_parent() {
     assert_eq!(spec.items.len(), 2);
     assert_eq!(spec.items[1].kind(), WorkspaceItemKind::Route);
 }
+
+/// Rows are guest-controlled, so the rebuild must not recurse per parent level:
+/// a chain deep enough to overflow the host stack must still produce one
+/// bounded tree. The walk dismantles it iteratively too, so the result's drop
+/// does not recurse either.
+#[test]
+fn workspace_tree_builds_a_deep_chain_iteratively() {
+    const DEPTH: usize = 10_000;
+    let items = (0..DEPTH)
+        .map(|i| WorkspaceItem {
+            id: u32::try_from(i).expect("10k fits in u32"),
+            parent: (i > 0).then(|| u32::try_from(i - 1).expect("10k fits in u32")),
+            label: format!("item-{i}"),
+            icon: None,
+            doctype: None,
+            route: None,
+            href: None,
+            open_in_new_tab: false,
+        })
+        .collect();
+    let workspace = Workspace {
+        name: "deep".into(),
+        label: "Deep".into(),
+        module: "test".into(),
+        icon: None,
+        folder: None,
+        items,
+    };
+
+    let spec = workspace_spec(&workspace);
+    assert_eq!(spec.items.len(), 1, "the chain hangs from a single root");
+
+    let mut current = spec.items.into_iter().next();
+    let mut depth = 0;
+    while let Some(mut node) = current {
+        depth += 1;
+        assert!(node.children.len() <= 1, "a chain has at most one child");
+        current = node.children.pop();
+    }
+    assert_eq!(depth, DEPTH);
+}

@@ -150,7 +150,11 @@ impl PluginStore {
             prepare_meta(&module, meta, &mut prepared)?;
         }
         let plugin = self.get(app);
-        self.apply_prepared_doctypes(&module, prepared, plugin.as_ref())
+        let wired = self.apply_prepared_doctypes(&module, prepared, plugin.as_ref())?;
+        // The caller finished registering this app: a drainer that a load path
+        // started right after the swap may now query the database.
+        self.mark_registration_complete();
+        Ok(wired)
     }
 
     /// Register a validated batch and return the DocTypes whose fingerprint
@@ -168,9 +172,15 @@ impl PluginStore {
             .synced
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if synced.is_empty() {
-            // First registration: make sure naming series work on a fresh DB.
+        if !self.naming_ready.load(std::sync::atomic::Ordering::Acquire) {
+            // Construction could not prepare it (or this store was built over a
+            // database that was not ready yet). Retry once here, still before
+            // any registration side effect, and keep the failure loud: the
+            // first registration fails closed instead of registering against a
+            // missing `tab_series`.
             crate::setup::block_on(NamingSeriesStore::ensure_table(&self.pool))?;
+            self.naming_ready
+                .store(true, std::sync::atomic::Ordering::Release);
         }
         for (meta, fingerprint) in prepared {
             let name = meta.name.clone();
@@ -301,6 +311,9 @@ impl PluginStore {
     /// Returns an error when no plugin is loaded or wiring fails.
     pub async fn wire_engine_events(self: &Arc<Self>) -> Result<()> {
         self.start_drainer();
+        // The caller wired the registered DocTypes itself: nothing else is
+        // coming, so the drainer must not wait for a load-path registration.
+        self.mark_registration_complete();
         let plugin = self
             .loaded()
             .ok_or_else(|| anyhow::anyhow!("no plugin loaded"))?;

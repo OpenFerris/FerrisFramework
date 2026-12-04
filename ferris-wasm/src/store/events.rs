@@ -13,6 +13,7 @@
 //! it. A failed delivery is retried with exponential backoff and ends in
 //! `dead` (queryable and reprocessable), never in a silent drop.
 
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, mpsc};
 
 use anyhow::Result;
@@ -21,6 +22,18 @@ use tracing::{error, warn};
 use ferris_auth::User;
 
 use super::registry::PluginStore;
+
+/// How long the event drainer waits for the load path's `DocType` registration
+/// before its first database query.
+///
+/// [`PluginStore::swap_load_and_wire`] and [`PluginStore::publish_component`]
+/// start the drainer as soon as the component is published, but their callers
+/// register the app's `DocTypes` immediately afterwards. With SQLite's single
+/// effective connection, a drainer querying the outbox while registration runs
+/// its setup DDL is the `pool exhausted` this wait removes. The gate opens as
+/// soon as registration finishes; the bound only covers a caller that never
+/// registers at all.
+const DRAINER_REGISTRATION_GRACE: std::time::Duration = std::time::Duration::from_secs(1);
 
 tokio::task_local! {
     /// True while this task is already dispatching a `doctype_event`. A guest
@@ -225,31 +238,68 @@ impl PluginStore {
     /// shares. Called from any context (dev startup, hot reload); building a
     /// runtime here would require an empty reactor and would duplicate the
     /// setup pool.
+    ///
+    /// The first query waits for [`Self::mark_registration_complete`], up to
+    /// [`DRAINER_REGISTRATION_GRACE`]: a load path starts the drainer before its
+    /// caller registers the app's `DocTypes`, and both need the same database
+    /// connection. An explicit [`Self::start_event_drainer`] (or
+    /// [`Self::wire_engine_events`]) opens the gate immediately, since those
+    /// callers are not in the middle of a registration pass.
     pub(super) fn start_drainer(self: &Arc<Self>) {
         if self.wake.get().is_some() {
             return;
         }
         let (tx, rx) = mpsc::channel::<()>();
         let _ = self.wake.set(tx);
+        let (gate_tx, gate_rx) = mpsc::channel::<()>();
+        let _ = self.drainer_gate.set(gate_tx.clone());
+        // Store-then-check pairs with `mark_registration_complete`'s
+        // store-then-send, so a registration that races with this call either
+        // finds the sender or is found by this check.
+        if self.registration_complete.load(Ordering::Acquire) {
+            let _ = gate_tx.send(());
+        }
         let store = self.clone();
         std::thread::Builder::new()
             .name("ferris-plugin-events".into())
-            .spawn(move || drain_loop(&store, &rx))
+            .spawn(move || drain_loop(&store, &rx, &gate_rx))
             .ok();
+    }
+
+    /// Release a drainer waiting for the post-swap `DocType` registration.
+    ///
+    /// Called once the app's metadata was applied (including an empty bundle:
+    /// the caller finished registering), and immediately by the explicit start
+    /// paths. Idempotent.
+    pub(super) fn mark_registration_complete(&self) {
+        self.registration_complete.store(true, Ordering::Release);
+        if let Some(gate) = self.drainer_gate.get() {
+            let _ = gate.send(());
+        }
     }
 
     /// Public alias of the internal drainer start, for hosts that build a store
     /// without the wiring path (`ferris dev` tests, tools).
+    ///
+    /// An explicit start means the caller is done registering, so the drainer
+    /// begins immediately instead of waiting for the registration grace.
     pub fn start_event_drainer(self: &Arc<Self>) {
         self.start_drainer();
+        self.mark_registration_complete();
     }
 }
 
-/// Background loop delivering durable events. Waits for a wake or for the next
-/// retry deadline, then drains every due row app by app. Self-triggered events
-/// fired from inside a dispatch are written to the outbox and picked up once
-/// the current instance call returns instead of deadlocking it.
-fn drain_loop(store: &Arc<PluginStore>, rx: &mpsc::Receiver<()>) {
+/// Background loop delivering durable events. Waits for the registration gate,
+/// then for a wake or for the next retry deadline, then drains every due row
+/// app by app. Self-triggered events fired from inside a dispatch are written to
+/// the outbox and picked up once the current instance call returns instead of
+/// deadlocking it.
+fn drain_loop(store: &Arc<PluginStore>, rx: &mpsc::Receiver<()>, gate: &mpsc::Receiver<()>) {
+    // The load paths start this thread before their caller finishes
+    // registering the app's `DocTypes`; on SQLite both operations share the one
+    // connection. Wait for that registration (or a short bound when the caller
+    // registers nothing) before touching the database.
+    let _ = gate.recv_timeout(DRAINER_REGISTRATION_GRACE);
     let mut last_recovery = std::time::Instant::now()
         .checked_sub(std::time::Duration::from_secs(60))
         .unwrap_or_else(std::time::Instant::now);

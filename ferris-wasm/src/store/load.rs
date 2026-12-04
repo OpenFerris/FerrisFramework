@@ -122,7 +122,9 @@ impl PluginStore {
         self.swap(plugin.clone());
         // Start the drainer once an app is published: a row for an app that is
         // not loaded yet waits in the outbox instead of being tombstoned during
-        // boot.
+        // boot. Its first query waits for the caller's `DocType` registration
+        // (`register_app_doctypes` opens the gate); a row that appears earlier
+        // is durable and loses nothing by waiting.
         self.start_drainer();
         Ok(())
     }
