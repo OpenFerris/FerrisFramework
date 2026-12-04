@@ -17,6 +17,7 @@ import { createMemo, createSignal, type Accessor } from "solid-js";
 import { useNavigate } from "@solidjs/router";
 
 import { useSession } from "@/app/session";
+import { useCustomPermissions } from "@/lib/custom-permissions";
 import { t } from "@/app/text";
 import { useActionRunner } from "@/lib/action-runner";
 import {
@@ -332,12 +333,14 @@ export function useFormActions(deps: FormActionsDeps) {
    * `canCreate` follow `can_save`. The server still authorizes the call and a
    * hidden control is only an affordance.
    */
+  const customPermissions = useCustomPermissions(() => deps.view()?.doctype);
+
   const actionFacts = (): ActionFacts => {
     const view = deps.view();
     const user = session.user();
     return {
       roles: user === null ? "" : user.roles.join(","),
-      customPermissions: "",
+      customPermissions: customPermissions(),
       canWrite: view?.actions.can_save ?? false,
       canCreate: view?.actions.can_save ?? false,
       canDelete: view?.actions.can_delete ?? false,

@@ -28,6 +28,7 @@ import { createEffect, createSignal, onCleanup, type Accessor } from "solid-js";
 
 import { iconFor } from "@/app/icons";
 import { useSession } from "@/app/session";
+import { useCustomPermissions } from "@/lib/custom-permissions";
 import { tOr } from "@/app/text";
 import {
   useFormBar,
@@ -355,6 +356,7 @@ export function useCollectionActions(
   // The shell provides the runner in product code; a test or an embedded
   // surface can hand its own and avoid mounting the provider.
   const runner = options.runner ?? useActionRunner();
+  const customPermissions = useCustomPermissions(() => params.doctype ?? "");
   const [rules, setRules] = createSignal<RulesArtifact | null>(null);
 
   // One artifact per app: the list page already loaded it, and a board that
@@ -396,6 +398,7 @@ export function useCollectionActions(
         doctype: target.doctype,
         facts: collectionFacts({
           roles,
+          customPermissions: customPermissions(),
           canWrite: metaCanWrite(meta, roles),
           canCreate: metaCanCreate(meta, roles),
           canDelete: metaCanDelete(meta, roles),

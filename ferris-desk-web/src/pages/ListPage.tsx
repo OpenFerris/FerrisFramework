@@ -34,6 +34,7 @@ import { visibleActions, type DeclaredAction } from "@/lib/form-doctype";
 import { viewModes } from "@/lib/list-views";
 import { asRow, documentPath, type Row } from "@/lib/rows";
 import { useListView } from "@/pages/list/use-list-view";
+import { useCustomPermissions } from "@/lib/custom-permissions";
 
 // A Single opens the document form in place. Loading it only when a
 // Single is actually rendered keeps the form bundle out of every list.
@@ -140,9 +141,11 @@ export default function ListPage() {
    * DocType's write/create/delete affordances and the checked count are live;
    * everything else keeps the collection defaults (`is_new`/`is_dirty` false).
    */
+  const customPermissions = useCustomPermissions(doctype);
   const facts = createMemo<ActionFacts>(() =>
     collectionFacts({
       roles: session.user()?.roles ?? [],
+      customPermissions: customPermissions(),
       canWrite: canWrite(),
       canCreate: canCreate(),
       canDelete: canDelete(),
