@@ -1,6 +1,8 @@
 # Auditoría del contrato WIT — diseño final 0.4.0
 
 **Fecha:** 2026-12-01
+**Revisión:** 2026-12-04 (cifras del contrato vigente: 16 interfaces, 14 imports;
+se conserva el diseño original como contexto)
 **Contrato:** `ferris-wasm/wit/ferris.wit` (`ferris:framework@0.4.0`)
 **Objetivo:** comprobar que una app puede extender el host, con una API
 ergonómica, eficiente y sin boilerplate.
@@ -9,13 +11,12 @@ ergonómica, eficiente y sin boilerplate.
 
 ## 1. Estructura
 
-**18 interfaces**, 9 exports y 22 capacidades.
+**16 interfaces**, 9 exports y 21 capacidades.
 
 | Interfaz | Funciones | Responsabilidad |
 |---|---:|---|
 | `types` | — | error, request, headers, client-identity, capabilities, grants, auth, HTTP policy, TLS, streams |
 | `data` | 14 | documentos, listas, escritura, agregados, naming, rename, status, metadata, métodos |
-| `schema` | 1 | `declare-doctype` (JSON completo) |
 | `http` | 1 | `send` |
 | `streams` | 7 | connect/listen/send/close/describe/read-state/write-state |
 | `datagrams` | 7 | UDP y raw |
@@ -27,13 +28,12 @@ ergonómica, eficiente y sin boilerplate.
 | `pki` | 4 | sign/ca/revoke/is-revoked |
 | `process` | 4 | run/spawn/wait/kill |
 | `events` | 2 | publish/notify |
-| `descriptor-data` | — | doctype, field, index |
 | `descriptor-ui` | — | theme, folder, workspace, method, form-view, widgets, dashboards, website, config |
 | `descriptor-network` | — | route/route-kind |
 | `descriptor` | — | `declaration` + `descriptor { capabilities, declarations, version }` |
 
-El world `ferris-app` importa las 15 interfaces de servicio y exporta
-`describe`, `handle-request`, `doctype-event`, `handle-stream`,
+El world `ferris-app` importa 14 interfaces (13 de servicio más `descriptor`)
+y exporta `describe`, `handle-request`, `doctype-event`, `handle-stream`,
 `handle-stream-event`, `handle-datagram`, `handle-job`, `ui-asset` y
 `ui-widget`.
 
@@ -52,7 +52,6 @@ record descriptor {
 
 variant declaration {
     route(route),
-    doctype(doctype),
     theme(theme),
     folder(folder),
     workspace(workspace),
@@ -80,7 +79,6 @@ Descriptor {
     capabilities: vec![Capability::Routes, Capability::DocstoreRead],
     declarations: vec![
         Declaration::Route(route),
-        Declaration::Doctype(task),
         Declaration::Method(ping),
         Declaration::Locale("en".into()),
     ],
@@ -98,7 +96,7 @@ declaraciones independientes.
 
 - Acciones cortas: `list`, `get`, `write`, `apply`, `send`, `open`, `close`,
   `serve`, `publish`.
-- Records en singular: `document`, `filter`, `query`, `route`, `doctype`.
+- Records en singular: `document`, `filter`, `query`, `route`, `theme`.
 - Interfaces por dominio: `http`, `streams`, `datagrams`, `dns`, `jobs`, `pki`,
   `process`, `events`, `config`, `cache`.
 - `%list` y `%record` solo donde WIT lo exige por palabra reservada.
@@ -112,7 +110,7 @@ declaraciones independientes.
 
 | Necesidad | Cobertura |
 |---|---|
-| DocTypes, campos, índices, Singles, child tables, virtuales | `descriptor-data.doctype` o `schema.declare-doctype` |
+| DocTypes, campos, índices, Singles, child tables, virtuales | archivos `plugins/<app>/doctypes/*.json` (metadatos durables, fuera de `describe`) |
 | CRUD/list/count/aggregate/naming/rename/status | `data.*` |
 | Rutas HTTP y streams | `descriptor-network.route` + `handle-request`/streams |
 | Formulario propio, dashboards, widgets, website | `form-view`, `widget`, `dashboard`, `website` |
@@ -148,8 +146,8 @@ declaraciones independientes.
 - **Una sola UI extension**: `form-view`; no se reintroducen slots.
 - **WASI**: reloj, random, stdio y `/world` con `wasi:filesystem`; sockets solo
   por `http`/`streams`/`datagrams`/`dns`.
-- **Errores**: `unsupported`/`unimplemented` tipados; guest→host aún se pliega a
-  `internal` (límite del bridge de errores de Core).
+- **Errores**: las nueve variantes de `types.error` están tipadas; `unsupported`
+  y `unimplemented` viajan del guest al host como `501`, no como `internal`.
 - **Dependencias**: `requires-app` + orden topológico; ciclos y ausencias fallan
   el arranque/instalación.
 - **Jobs**: `enqueue-id`/`status`; `enqueue` se conserva por compatibilidad.
@@ -163,7 +161,7 @@ declaraciones independientes.
 - `wasm-tools component wit` y `cargo check --all-targets`/`check-cli` — OK.
 - `cargo check-cli`, `cargo check --all-targets`, `cargo fmt` — OK.
 - Scaffold `ferris new` generado y compilado a `wasm32-wasip2`.
-- FerrisDocs actualizado a 18 interfaces y `declarations`; build del sitio verde.
+- FerrisDocs actualizado a 16 interfaces y `declarations`; build del sitio verde.
 
 **Conclusión:** el WIT queda centrado en lo que la app necesita declarar y usar;
 el programador no rellena secciones vacías ni escribe nombres largos, y el host

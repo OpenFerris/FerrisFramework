@@ -93,12 +93,11 @@ pub use trust::{
 // (`ferris-app`) defines the exports every plugin must provide and the
 // imports the host must satisfy.
 //
-// Host-side async only: the WIT is unchanged, so every guest export keeps its
-// synchronous lift and no guest has to be rebuilt. `imports: { default: async }`
-// turns every WIT-sync import into a real Rust future, driven by wasmtime on the
-// call's fiber instead of parking the calling thread in `block_on`.
-// `exports: { default: async }` gives the host the `call_*_async` wrappers over
-// the same sync lift; a store with async imports rejects the sync entry point.
+// The contract declares every import and every world export `async func`, and
+// the bindgen options lift both directions asynchronously so wasmtime runs each
+// call as a concurrent guest task instead of parking a worker in `block_on`.
+// A guest therefore implements the nine exports as `async fn` and awaits the
+// imports; the async lift is part of the contract, not a host-side switch.
 //
 // The expansion lives in a private module so the generated boundary records do
 // not take the crate-root names: `types.request`/`types.response` carry

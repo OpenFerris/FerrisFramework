@@ -300,6 +300,20 @@ fn declared_package(source: &str) -> Option<&str> {
         .find(|line| line.starts_with("package "))
 }
 
+/// The interfaces a world imports directly, from the source's `import <name>;`
+/// lines, in declaration order.
+///
+/// `Resolve::worlds[…].imports` also carries the interfaces pulled in
+/// transitively by `descriptor` (its `descriptor-ui`/`descriptor-network` uses),
+/// so it cannot answer "how many does the world declare?" by itself.
+fn declared_imports(source: &str) -> Vec<&str> {
+    source
+        .lines()
+        .map(str::trim)
+        .filter_map(|line| line.strip_prefix("import ")?.strip_suffix(';'))
+        .collect()
+}
+
 /// The exported top-level functions of the world, in declaration order.
 fn export_fns(world: &wit_parser::World) -> Vec<&str> {
     world
@@ -465,10 +479,43 @@ fn framework_wit_parses() {
     let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/wit/ferris.wit"))
         .expect("the wit file is readable");
     assert_eq!(
+        declared_imports(&source),
+        IMPORTS,
+        "world `ferris-app` declares exactly the fourteen imports, in order"
+    );
+    assert_eq!(
         declared_package(&source),
         Some(PACKAGE),
         "the contract must declare the framework package: {:?}",
         source.lines().next().unwrap_or("<empty>")
+    );
+}
+
+/// The classified failure is the whole error taxonomy: a guest branches on the
+/// variant and the host maps it to a status without parsing text. All nine
+/// cases and their payloads are pinned, including the two `501` cases the host
+/// used to fold into `internal`.
+#[test]
+fn error_taxonomy_is_pinned() {
+    let ctx = resolve();
+    let world = framework_world(&ctx);
+    let imports = items(&ctx, world);
+    let types = iface(&ctx, &imports, "types");
+
+    assert_eq!(
+        variant_cases(&ctx, types, "error"),
+        vec![
+            ("not-found", Some("string".to_string())),
+            ("permission-denied", Some("string".to_string())),
+            ("validation-failed", Some("string".to_string())),
+            ("conflict", Some("string".to_string())),
+            ("rate-limited", Some("u32".to_string())),
+            ("timeout", Some("string".to_string())),
+            ("unsupported", Some("string".to_string())),
+            ("unimplemented", Some("string".to_string())),
+            ("internal", Some("string".to_string())),
+        ],
+        "the nine `types.error` variants, in WIT order"
     );
 }
 
