@@ -10,6 +10,7 @@ use ferris_core::hooks::{DocumentHook, HookContext, HookPoint, HookRegistry};
 use ferris_document::engine::{DocumentEngine, EngineContext, ListQuery};
 use parking_lot::Mutex;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// §C2 regression: an in-app notification sent by a plugin must land in the
 /// same `Notification` doctype the Desk feed reads. The engine's `Create`
@@ -24,7 +25,7 @@ async fn notify_in_app_persists_as_a_notification_doc() {
         engine: DocumentEngine::new(pool.clone()),
         pool: pool.clone(),
         job_queue: None,
-        scheduler: Mutex::new(None),
+        scheduler: Arc::new(Mutex::new(None)),
         streams: Mutex::new(HashMap::new()),
         stream_buffers: Mutex::new(HashMap::new()),
         current_user: Mutex::new(None),

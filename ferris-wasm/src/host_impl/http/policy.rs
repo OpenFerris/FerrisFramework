@@ -70,6 +70,7 @@ impl reqwest::dns::Resolve for GuardedResolver {
 /// - `FERRIS_HTTP_ALLOW_PRIVATE` — whether the default allow-list may reach
 ///   loopback/RFC 1918 targets; today the default list is loopback-only on
 ///   purpose, so a deployment that needs a private target adds it explicitly.
+#[derive(Clone)]
 pub struct HttpPolicy {
     pub allowed_hosts: Vec<String>,
     pub max_body_bytes: usize,

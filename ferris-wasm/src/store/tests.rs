@@ -649,11 +649,20 @@ async fn trap_recovery_rebuilds_from_the_shared_source() {
 #[tokio::test]
 async fn prepared_components_are_reused_and_replaced() {
     let store = fixture_store().await;
+    let prepare = |bytes: &[u8], name: &str, mounted_world: bool, threaded: bool| {
+        let scanned = store.scan_artifact(bytes, name).expect("scan");
+        store.prepared(
+            bytes,
+            name,
+            mounted_world,
+            threaded,
+            scanned.sha256,
+            scanned.threads,
+        )
+    };
     let bytes = wat::parse_str("(component)").expect("an empty component");
-    let first = store
-        .prepared(&bytes, "app", false, false)
-        .expect("an empty component has no imports");
-    let same = store.prepared(&bytes, "app", false, false).expect("reuse");
+    let first = prepare(&bytes, "app", false, false).expect("an empty component has no imports");
+    let same = prepare(&bytes, "app", false, false).expect("reuse");
     assert!(
         Arc::ptr_eq(&first, &same),
         "identical bytes reuse the entry"
@@ -662,9 +671,7 @@ async fn prepared_components_are_reused_and_replaced() {
 
     // Different bytes are a different component: compile and replace.
     let changed = wat::parse_str("(component (core module))").expect("component wat");
-    let replaced = store
-        .prepared(&changed, "app", false, false)
-        .expect("prepare");
+    let replaced = prepare(&changed, "app", false, false).expect("prepare");
     assert!(
         !Arc::ptr_eq(&first, &replaced),
         "changed bytes replace the entry"
@@ -672,17 +679,13 @@ async fn prepared_components_are_reused_and_replaced() {
     assert_eq!(store.compilations(), 2);
 
     // A second app gets its own entry, even for the same bytes.
-    let other = store
-        .prepared(&changed, "other-app", false, false)
-        .expect("prepare");
+    let other = prepare(&changed, "other-app", false, false).expect("prepare");
     assert!(!Arc::ptr_eq(&replaced, &other));
     assert_eq!(store.compilations(), 3);
 
     // A world appearing changes the WASI surface the imports were resolved
     // against, so the prepared entry cannot be reused either.
-    let world = store
-        .prepared(&changed, "app", true, false)
-        .expect("prepare");
+    let world = prepare(&changed, "app", true, false).expect("prepare");
     assert!(
         !Arc::ptr_eq(&replaced, &world),
         "a linker shape change replaces the entry"
@@ -692,12 +695,20 @@ async fn prepared_components_are_reused_and_replaced() {
     // The threaded flag is part of the key: the same bytes resolved on the
     // other engine cannot reuse the base entry.
     let threaded_store = threads_store(64 * 1024 * 1024).await;
-    let base = threaded_store
-        .prepared(&changed, "app", false, false)
-        .expect("prepare on the base engine");
-    let threaded = threaded_store
-        .prepared(&changed, "app", false, true)
-        .expect("prepare on the threaded engine");
+    let prepare_threaded = |bytes: &[u8], name: &str, mounted_world: bool, threaded: bool| {
+        let scanned = threaded_store.scan_artifact(bytes, name).expect("scan");
+        threaded_store.prepared(
+            bytes,
+            name,
+            mounted_world,
+            threaded,
+            scanned.sha256,
+            scanned.threads,
+        )
+    };
+    let base = prepare_threaded(&changed, "app", false, false).expect("prepare on the base engine");
+    let threaded =
+        prepare_threaded(&changed, "app", false, true).expect("prepare on the threaded engine");
     assert!(
         !Arc::ptr_eq(&base, &threaded),
         "a different engine replaces the entry"

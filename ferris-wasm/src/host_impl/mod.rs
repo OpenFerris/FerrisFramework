@@ -26,6 +26,7 @@ mod streams;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use real::HostServices;
 pub use real::RealHostApi;
 pub use sms::{SmsWebhookConfig, WebhookSms, install_sms_from_env};
 pub use state::RealHostState;

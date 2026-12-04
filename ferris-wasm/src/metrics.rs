@@ -21,8 +21,8 @@
 //! never in this registry.
 
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use parking_lot::RwLock;
@@ -56,6 +56,24 @@ struct Counters {
     lock_wait_ms_max: AtomicU64,
 }
 
+/// The exports the runtime records.
+///
+/// A fixed array gives the hot path one atomic load instead of a lock plus a
+/// hash lookup on every guest call. An export outside this list still works
+/// through the fallback map, so adding a new runtime export does not lose its
+/// counters.
+const KNOWN_EXPORTS: [&str; 9] = [
+    "describe",
+    "doctype-event",
+    "handle-datagram",
+    "handle-job",
+    "handle-request",
+    "handle-stream",
+    "handle-stream-event",
+    "ui-asset",
+    "ui-widget",
+];
+
 /// The registry of one app, shared by every instance of its pool.
 ///
 /// One instance is enough: the pool owns it and every `Plugin` built for that
@@ -64,7 +82,11 @@ struct Counters {
 #[derive(Debug)]
 pub struct AppMetrics {
     app: String,
-    exports: RwLock<HashMap<&'static str, Arc<Counters>>>,
+    /// One lazily-created counter block per known export, indexed by
+    /// [`export_slot`].
+    known: [OnceLock<Arc<Counters>>; KNOWN_EXPORTS.len()],
+    /// Exports the runtime does not enumerate here (future or tool-only names).
+    other: RwLock<HashMap<&'static str, Arc<Counters>>>,
 }
 
 impl AppMetrics {
@@ -73,7 +95,8 @@ impl AppMetrics {
     pub fn new(app: impl Into<String>) -> Arc<Self> {
         Arc::new(Self {
             app: app.into(),
-            exports: RwLock::new(HashMap::new()),
+            known: std::array::from_fn(|_| OnceLock::new()),
+            other: RwLock::new(HashMap::new()),
         })
     }
 
@@ -84,13 +107,15 @@ impl AppMetrics {
     }
 
     fn counters(&self, export: &'static str) -> Arc<Counters> {
-        // The read path is the hot one: almost every call finds its export
-        // already registered. Only the first call of an export takes the write
-        // side.
-        if let Some(counters) = self.exports.read().get(export) {
+        if let Some(slot) = export_slot(export) {
+            return Arc::clone(self.known[slot].get_or_init(|| Arc::new(Counters::default())));
+        }
+        // Unknown names are rare (a new export compiled against an older
+        // registry); keep the original read-then-write map path for them.
+        if let Some(counters) = self.other.read().get(export) {
             return Arc::clone(counters);
         }
-        Arc::clone(self.exports.write().entry(export).or_default())
+        Arc::clone(self.other.write().entry(export).or_default())
     }
 
     /// Record one finished call.
@@ -135,22 +160,22 @@ impl AppMetrics {
     /// One row per export, sorted for a stable wire shape.
     #[must_use]
     pub fn exports(&self) -> Vec<ExportMetrics> {
-        let exports = self.exports.read();
-        let mut rows: Vec<ExportMetrics> = exports
+        let mut rows: Vec<ExportMetrics> = KNOWN_EXPORTS
             .iter()
-            .map(|(export, counters)| ExportMetrics {
-                export: (*export).to_string(),
-                calls: counters.calls.load(Ordering::Relaxed),
-                errors: counters.errors.load(Ordering::Relaxed),
-                timeouts: counters.timeouts.load(Ordering::Relaxed),
-                traps: counters.traps.load(Ordering::Relaxed),
-                duration_ms_total: counters.duration_ms_total.load(Ordering::Relaxed),
-                duration_ms_max: counters.duration_ms_max.load(Ordering::Relaxed),
-                lock_wait_ms_total: counters.lock_wait_ms_total.load(Ordering::Relaxed),
-                lock_wait_ms_max: counters.lock_wait_ms_max.load(Ordering::Relaxed),
+            .enumerate()
+            .filter_map(|(slot, export)| {
+                self.known[slot]
+                    .get()
+                    .map(|counters| row(*export, counters))
             })
             .collect();
-        drop(exports);
+        let other = self.other.read();
+        rows.extend(
+            other
+                .iter()
+                .map(|(export, counters)| row(*export, counters)),
+        );
+        drop(other);
         rows.sort_by(|a, b| a.export.cmp(&b.export));
         rows
     }
@@ -259,6 +284,26 @@ impl MetricsSnapshot {
     }
 }
 
+/// The slot of a known export, or `None` for the fallback map.
+fn export_slot(export: &'static str) -> Option<usize> {
+    KNOWN_EXPORTS.binary_search(&export).ok()
+}
+
+/// Project the atomics of one counter block onto the wire row.
+fn row(export: &str, counters: &Counters) -> ExportMetrics {
+    ExportMetrics {
+        export: export.to_string(),
+        calls: counters.calls.load(Ordering::Relaxed),
+        errors: counters.errors.load(Ordering::Relaxed),
+        timeouts: counters.timeouts.load(Ordering::Relaxed),
+        traps: counters.traps.load(Ordering::Relaxed),
+        duration_ms_total: counters.duration_ms_total.load(Ordering::Relaxed),
+        duration_ms_max: counters.duration_ms_max.load(Ordering::Relaxed),
+        lock_wait_ms_total: counters.lock_wait_ms_total.load(Ordering::Relaxed),
+        lock_wait_ms_max: counters.lock_wait_ms_max.load(Ordering::Relaxed),
+    }
+}
+
 fn millis(duration: Duration) -> u64 {
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
@@ -295,6 +340,20 @@ mod tests {
         assert_eq!(totals.calls, 3);
         assert_eq!(totals.traps, 1);
         assert_eq!(totals.errors, 1);
+    }
+
+    /// A name outside the fixed list still records; the fast path is an
+    /// optimisation, not a closed set.
+    #[test]
+    fn an_unknown_export_falls_back_to_the_map() {
+        let metrics = AppMetrics::new("crm");
+        metrics.record("custom-export", Duration::from_millis(3), CallOutcome::Ok);
+        let row = metrics
+            .exports()
+            .into_iter()
+            .find(|row| row.export == "custom-export")
+            .expect("fallback row");
+        assert_eq!(row.calls, 1);
     }
 
     #[test]

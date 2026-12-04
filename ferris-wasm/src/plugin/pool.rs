@@ -21,6 +21,21 @@
 //! * Per instance: the store, its host state (user, request context, grants,
 //!   secrets), its guest linear memory and its carry-over stream buffers.
 //!
+//! # Per-app backpressure
+//!
+//! Each pool owns a [`CallGate`] with one permit per instance. A top-level call
+//! to the app must hold one before it selects an instance, so a slow app can
+//! only queue behind **its own** calls; another app's pool has its own gate and
+//! keeps serving. The gate is a bounded `tokio` semaphore, not a queue: a
+//! waiting caller parks on the permit, and the in-flight total for the whole
+//! process is bounded by the sum of the pools' permits.
+//!
+//! A re-entrant call (a hook or virtual read raised from inside this same
+//! app's guest frame) does **not** take a second permit. It is already bounded
+//! by instance selection, which excludes every store the task is executing and
+//! refuses the call with [`WasmError::Reentrant`] when no other instance is
+//! free; charging it again would let N outer calls deadlock N nested ones.
+//!
 //! A trap poisons one instance only. [`PluginStore::recover_after_trap`] sees
 //! the pool's poisoned slots, rebuilds exactly those and leaves every other
 //! instance serving. The failing call still returns its typed error.
@@ -52,6 +67,54 @@ use crate::error::{Result as FResult, WasmError};
 use crate::host::GrantSet;
 use crate::metrics::{AppMetrics, AppMetricsSnapshot};
 use crate::{Request, Response, StreamEvent, StreamInfo};
+
+/// The app's own admission control: one permit per instance, held for the
+/// duration of a top-level guest call.
+///
+/// Keeping the bound here, instead of in one process-static semaphore shared by
+/// every app, is what stops one slow app from consuming another app's slots.
+/// The total number of in-flight guest calls remains bounded by the sum of the
+/// installed pools' instance counts.
+#[derive(Debug)]
+struct CallGate {
+    permits: tokio::sync::Semaphore,
+}
+
+impl CallGate {
+    fn new(instances: usize) -> Self {
+        Self {
+            // A pool is never empty, but `max(1)` keeps a future construction
+            // mistake from turning the gate into a permanent refusal.
+            permits: tokio::sync::Semaphore::new(instances.max(1)),
+        }
+    }
+
+    /// Wait for a permit; `None` means this call is re-entrant and the pool's
+    /// instance selection is already its bound.
+    async fn admit(&self, reentrant: bool) -> Option<tokio::sync::SemaphorePermit<'_>> {
+        if reentrant {
+            return None;
+        }
+        // The semaphore is owned by the pool and never closed, so `acquire`
+        // cannot fail; if it ever did, the call still runs rather than
+        // panicking the request path.
+        self.permits.acquire().await.ok()
+    }
+
+    /// Non-blocking admission for the outbox: `Err(())` means every permit is
+    /// in use, which the caller treats as "not due yet".
+    fn try_admit(&self, reentrant: bool) -> Result<Option<tokio::sync::SemaphorePermit<'_>>, ()> {
+        if reentrant {
+            return Ok(None);
+        }
+        self.permits.try_acquire().map(Some).map_err(|_| ())
+    }
+
+    #[cfg(test)]
+    fn available(&self) -> usize {
+        self.permits.available_permits()
+    }
+}
 
 /// One connection's lease on a pooled instance.
 ///
@@ -107,6 +170,10 @@ pub struct PluginPool {
     /// Which instance a live stream (a byte stream or a datagram socket) is
     /// pinned to, so guest-side per-connection state stays on one store.
     streams: Mutex<HashMap<String, usize>>,
+    /// Per-app admission control: one permit per instance for top-level calls.
+    /// Acquired before instance selection so a waiting call belongs to this
+    /// app's pool only.
+    calls: CallGate,
     /// How many times a guest `describe()` was actually run for this app.
     describe_entries: AtomicU64,
     /// The app's counter registry; every instance of the pool records into it.
@@ -141,6 +208,7 @@ impl PluginPool {
         let metrics = instances
             .first()
             .map_or_else(|| AppMetrics::new(name.clone()), |p| Arc::clone(&p.metrics));
+        let calls = CallGate::new(instances.len());
         Self {
             name,
             instances: Mutex::new(instances),
@@ -150,9 +218,34 @@ impl PluginPool {
             describe_lock: tokio::sync::Mutex::new(()),
             recovery_lock: tokio::sync::Mutex::new(()),
             streams: Mutex::new(HashMap::new()),
+            calls,
             describe_entries: AtomicU64::new(0),
             metrics,
         }
+    }
+
+    /// Wait for one of this app's permits, unless the call is re-entrant.
+    async fn admit(&self) -> Option<tokio::sync::SemaphorePermit<'_>> {
+        self.calls.admit(self.is_executing_this_app()).await
+    }
+
+    /// Non-blocking version for the outbox: `Err(())` means this app is at its
+    /// own ceiling, so the event is not due yet.
+    fn try_admit(&self) -> Result<Option<tokio::sync::SemaphorePermit<'_>>, ()> {
+        self.calls.try_admit(self.is_executing_this_app())
+    }
+
+    /// Whether the current task is already executing one of this app's
+    /// instances (a hook or virtual read raised from inside a guest call).
+    fn is_executing_this_app(&self) -> bool {
+        let stack = super::call::call_stack();
+        if stack.is_empty() {
+            return false;
+        }
+        let instances = self.instances.lock();
+        stack
+            .iter()
+            .any(|serial| instances.iter().any(|plugin| plugin.serial() == *serial))
     }
 
     /// The app these instances serve.
@@ -600,6 +693,7 @@ impl PluginPool {
     ///
     /// The selected instance rejects or traps the request.
     pub async fn handle_request(&self, req: &Request) -> FResult<Response> {
+        let _permit = self.admit().await;
         self.select()?.handle_request(req).await
     }
 
@@ -609,6 +703,7 @@ impl PluginPool {
     ///
     /// The selected instance rejects or traps the request.
     pub async fn handle_request_owned(&self, req: Request) -> FResult<Response> {
+        let _permit = self.admit().await;
         self.select()?.handle_request_owned(req).await
     }
 
@@ -618,6 +713,7 @@ impl PluginPool {
     ///
     /// The selected instance rejects or traps the request.
     pub async fn handle_request_as(&self, req: &Request, user: Option<User>) -> FResult<Response> {
+        let _permit = self.admit().await;
         let ambient = user.clone();
         ferris_document::with_user(ambient, async move {
             self.select()?.handle_request_as(req, user).await
@@ -635,6 +731,7 @@ impl PluginPool {
         req: Request,
         user: Option<User>,
     ) -> FResult<Response> {
+        let _permit = self.admit().await;
         let ambient = user.clone();
         ferris_document::with_user(ambient, async move {
             self.select()?.handle_request_as_owned(req, user).await
@@ -653,6 +750,7 @@ impl PluginPool {
         req: &Request,
         user: Option<User>,
     ) -> FResult<Response> {
+        let _permit = self.admit().await;
         let ambient = user.clone();
         ferris_document::with_user(ambient, async move {
             self.select()?
@@ -673,6 +771,7 @@ impl PluginPool {
         req: Request,
         user: Option<User>,
     ) -> FResult<Response> {
+        let _permit = self.admit().await;
         let ambient = user.clone();
         ferris_document::with_user(ambient, async move {
             self.select()?
@@ -693,6 +792,7 @@ impl PluginPool {
         req: &Request,
         user: Option<User>,
     ) -> FResult<Response> {
+        let _permit = self.admit().await;
         let ambient = user.clone();
         ferris_document::with_user(ambient, async move {
             self.select()?.handle_method(method, req, user).await
@@ -711,6 +811,7 @@ impl PluginPool {
         req: Request,
         user: Option<User>,
     ) -> FResult<Response> {
+        let _permit = self.admit().await;
         let ambient = user.clone();
         ferris_document::with_user(ambient, async move {
             self.select()?.handle_method_owned(method, req, user).await
@@ -731,6 +832,7 @@ impl PluginPool {
         data: &str,
         user: Option<User>,
     ) -> FResult<()> {
+        let _permit = self.admit().await;
         let ambient = user.clone();
         ferris_document::with_user(ambient, async move {
             self.select()?
@@ -757,6 +859,12 @@ impl PluginPool {
         data: &str,
         user: Option<User>,
     ) -> FResult<Option<()>> {
+        let _permit = match self.try_admit() {
+            Ok(permit) => permit,
+            // Every permit is in use: the outbox leaves the event for a later
+            // pass instead of queueing it in front of this app's running calls.
+            Err(()) => return Ok(None),
+        };
         let ambient = user.clone();
         let stack = super::call::call_stack();
         ferris_document::with_user(ambient, async move {
@@ -798,6 +906,7 @@ impl PluginPool {
         timeout: Option<std::time::Duration>,
         job_id: Option<&str>,
     ) -> FResult<String> {
+        let _permit = self.admit().await;
         let ambient = user.clone();
         let job = job_id.map(str::to_string);
         let audited_job = job.clone();
@@ -818,6 +927,7 @@ impl PluginPool {
     ///
     /// The pinned instance rejects or traps the chunk.
     pub async fn handle_stream(&self, stream_id: &str, chunk: &[u8]) -> FResult<Vec<u8>> {
+        let _permit = self.admit().await;
         self.lease_for_stream(stream_id)?
             .handle_stream(stream_id, chunk)
             .await
@@ -834,6 +944,7 @@ impl PluginPool {
         chunk: &[u8],
         user: Option<User>,
     ) -> FResult<Vec<u8>> {
+        let _permit = self.admit().await;
         let ambient = user.clone();
         ferris_document::with_user(ambient, async move {
             self.lease_for_stream(stream_id)?
@@ -854,6 +965,7 @@ impl PluginPool {
         data: &[u8],
         peer: &str,
     ) -> FResult<Vec<u8>> {
+        let _permit = self.admit().await;
         self.lease_for_stream(stream_id)?
             .handle_datagram(stream_id, data, peer)
             .await
@@ -871,6 +983,7 @@ impl PluginPool {
         peer: &str,
         user: Option<User>,
     ) -> FResult<Vec<u8>> {
+        let _permit = self.admit().await;
         let ambient = user.clone();
         ferris_document::with_user(ambient, async move {
             self.lease_for_stream(stream_id)?
@@ -886,6 +999,7 @@ impl PluginPool {
     ///
     /// The pinned instance rejects or traps the event.
     pub async fn on_stream_event(&self, stream_id: &str, event: StreamEvent) -> FResult<()> {
+        let _permit = self.admit().await;
         self.lease_for_stream(stream_id)?
             .on_stream_event(stream_id, event)
             .await
@@ -902,6 +1016,7 @@ impl PluginPool {
         event: StreamEvent,
         user: Option<User>,
     ) -> FResult<()> {
+        let _permit = self.admit().await;
         let ambient = user.clone();
         ferris_document::with_user(ambient, async move {
             self.lease_for_stream(stream_id)?
@@ -917,6 +1032,7 @@ impl PluginPool {
     ///
     /// The selected instance rejects or traps the request.
     pub async fn ui_asset(&self, path: &str) -> FResult<Vec<u8>> {
+        let _permit = self.admit().await;
         self.select()?.ui_asset(path).await
     }
 
@@ -926,6 +1042,7 @@ impl PluginPool {
     ///
     /// The selected instance rejects or traps the request.
     pub async fn ui_widget(&self, widget: &str, params: &[(String, String)]) -> FResult<String> {
+        let _permit = self.admit().await;
         self.select()?.ui_widget(widget, params).await
     }
 
@@ -940,6 +1057,7 @@ impl PluginPool {
         params: &[(String, String)],
         user: Option<User>,
     ) -> FResult<String> {
+        let _permit = self.admit().await;
         let ambient = user.clone();
         ferris_document::with_user(ambient, async move {
             self.select()?.ui_widget_as(widget, params, user).await
@@ -960,6 +1078,7 @@ impl PluginPool {
         to_version: Option<&str>,
         user: Option<User>,
     ) -> FResult<Option<Response>> {
+        let _permit = self.admit().await;
         let ambient = user.clone();
         ferris_document::with_user(ambient, async move {
             self.select()?
@@ -999,5 +1118,38 @@ impl PluginPool {
         user: Option<User>,
     ) -> FResult<String> {
         self.select()?.virtual_field(doctype, field, document, user)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CallGate;
+
+    /// The backpressure this pins: a pool hands out only its own permits, a
+    /// pool at its ceiling refuses non-blocking admission, and a re-entrant
+    /// call is not charged a second permit (instance selection is its bound).
+    #[tokio::test]
+    async fn perf_gate_hands_out_only_its_own_permits_and_skips_reentry() {
+        let gate = CallGate::new(2);
+        assert_eq!(gate.available(), 2);
+
+        let first = gate.admit(false).await.expect("first permit");
+        let second = gate.admit(false).await.expect("second permit");
+        assert_eq!(gate.available(), 0);
+        assert!(
+            gate.try_admit(false).is_err(),
+            "a third top-level call must not enter until one finishes"
+        );
+
+        assert!(
+            gate.admit(true).await.is_none(),
+            "a re-entrant call is bounded by the pool, not the gate"
+        );
+        assert_eq!(gate.available(), 0, "re-entry must not consume a permit");
+
+        drop(first);
+        drop(second);
+        assert_eq!(gate.available(), 2);
+        assert!(gate.try_admit(false).is_ok());
     }
 }
