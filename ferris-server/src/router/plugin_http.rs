@@ -14,8 +14,7 @@ use ferris_auth::User;
 use ferris_auth::middleware::OptionalUser;
 use ferris_core::ClientIdentity;
 use ferris_wasm::{
-    PluginStore, Request as PluginRequest, Response as PluginResponse, WasmError,
-    sanitize_response_headers,
+    PluginStore, Request as PluginRequest, Response as PluginResponse, sanitize_response_headers,
 };
 use serde::Deserialize;
 use tracing::warn;
@@ -334,31 +333,20 @@ pub(super) async fn plugin_handle_request(
             Ok(plugin_response(reply))
         }
         Err(e) => {
-            // A typed `WasmError` carries the semantic status the guest chose
-            // (`PluginError::status()`: 404/403/422/409/429, traps → 500).
-            // Host-side guards ("no plugin loaded", name mismatch) still mean
-            // the plugin cannot serve this route → 404. Anything else keeps the
-            // historical 400.
-            let status = e
-                .downcast_ref::<WasmError>()
-                .and_then(WasmError::status)
-                .or_else(|| {
-                    let msg = e.to_string();
-                    (msg.contains("not loaded") || msg.contains("mismatch"))
-                        .then_some(StatusCode::NOT_FOUND.as_u16())
-                })
-                .and_then(|code| StatusCode::from_u16(code).ok())
-                .unwrap_or(StatusCode::BAD_REQUEST);
+            // The typed status the guest chose, the host's "cannot serve this
+            // route" guards, and the small JSON body all live in `plugin_error`
+            // so the three dispatch paths cannot drift.
+            let response = super::plugin_error::plugin_error_response(&e);
             warn!(
                 app = %name,
                 export = "handle-request",
                 request_id = request_id.as_deref().unwrap_or("-"),
                 duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-                status = status.as_u16(),
+                status = response.status().as_u16(),
                 error = %e,
                 "plugin request failed"
             );
-            Err(status)
+            Ok(response)
         }
     }
 }

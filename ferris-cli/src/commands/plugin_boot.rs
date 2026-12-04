@@ -226,9 +226,9 @@ pub fn order_by_dependencies(
 /// cannot be used downgrades to "no cache" with a warning rather than failing
 /// the boot.
 ///
-/// `wasm` carries the `[wasm]` budgets, their operator ceilings and the pool
-/// sizes (`instances_per_app` plus per-app overrides); a value above a ceiling
-/// fails the boot here, before the engine is built.
+/// `wasm` carries the `[wasm]` budgets, their operator ceilings, the pool sizes
+/// (`instances_per_app` plus per-app overrides) and the trap-backtrace switch;
+/// a value above a ceiling fails the boot here, before the engine is built.
 ///
 /// The WASM epoch clock is started by [`PluginStore::new`] (idempotently), so
 /// the guest calls this module makes during boot — compile, `describe`, wiring —

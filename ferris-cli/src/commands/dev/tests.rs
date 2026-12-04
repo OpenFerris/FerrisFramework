@@ -29,6 +29,29 @@ fn rebuilds_on_source_edits_in_watched_roots() {
         "wit/ferris.wit",
         "Cargo.toml",
         "Cargo.lock",
+        "README.md",
+    ] {
+        assert!(
+            should_rebuild(&write(path)),
+            "{path} should trigger a rebuild"
+        );
+    }
+}
+
+/// The app's file metadata is re-applied on a reload: a doc type, a locale or
+/// a hook must not wait for a manual restart.
+#[test]
+fn rebuilds_on_metadata_edits() {
+    for path in [
+        "doctypes/Task.json",
+        "fixtures/task.json",
+        "locales/en.toml",
+        "reports/sales.json",
+        "print_formats/invoice.json",
+        "scripts/validate.rs",
+        "customizations/Task.json",
+        "hooks.json",
+        "plugin.toml",
     ] {
         assert!(
             should_rebuild(&write(path)),
@@ -38,15 +61,14 @@ fn rebuilds_on_source_edits_in_watched_roots() {
 }
 
 #[test]
-fn ignores_files_that_cannot_change_the_component() {
-    // Editor scratch files, docs and fixtures live under the same roots.
+fn ignores_files_that_cannot_change_the_app() {
+    // Editor scratch files and build output live under the same roots.
     for path in [
         "src/.#lib.rs",
         "src/#lib.rs#",
         "src/lib.rs~",
         "src/lib.rs.swp",
         "src/~lib.rs",
-        "README.md",
         "src/style.css",
     ] {
         assert!(

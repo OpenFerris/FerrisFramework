@@ -19,13 +19,23 @@ const DESK_DIR_ENV: &str = "FERRIS_DESK_DIR";
 
 /// Resolve the bundle, building it with Bun when this checkout has no `dist`.
 ///
+/// With `--no-desk`/`--api-only` nothing is built or served, and the caller
+/// keeps the API role.
+///
 /// A production deployment does not run this (only `ferris dev` does): it ships
 /// `desk/index.html` beside the binary or sets `FERRIS_DESK_DIR`.
-pub(super) fn ensure_desk_bundle() -> Result<PathBuf> {
+pub(super) fn ensure_desk_bundle() -> Result<()> {
+    if desk_disabled() {
+        info!(
+            "the Desk SPA is disabled (--no-desk/--api-only); \
+             the server answers the API without a browser shell"
+        );
+        return Ok(());
+    }
     if let Some(dir) = std::env::var_os(DESK_DIR_ENV) {
         let dir = PathBuf::from(dir);
         if dir.join("index.html").is_file() {
-            return Ok(dir);
+            return Ok(());
         }
         bail!(
             "{} points at {}, which has no index.html; build the Desk \
@@ -39,7 +49,7 @@ pub(super) fn ensure_desk_bundle() -> Result<PathBuf> {
     for candidate in [PathBuf::from("desk"), web.join("dist")] {
         if candidate.join("index.html").is_file() {
             info!(dir = %candidate.display(), "Desk bundle");
-            return Ok(candidate);
+            return Ok(());
         }
     }
 
@@ -59,7 +69,16 @@ pub(super) fn ensure_desk_bundle() -> Result<PathBuf> {
         );
     }
     info!(dir = %dist.display(), "Desk bundle built");
-    Ok(dist)
+    Ok(())
+}
+
+/// Whether this invocation asked for the API-only session.
+///
+/// `DevArgs::no_desk` owns the documented flag (with `--api-only` as its
+/// visible alias); the bundle is resolved from the command line, so the argv
+/// spelling is the signal that survives the supervisor and the dev run loop.
+fn desk_disabled() -> bool {
+    std::env::args_os().any(|arg| arg == "--no-desk" || arg == "--api-only")
 }
 
 /// Build the per-feature wasm handles the SPA loads from `/pkg`.

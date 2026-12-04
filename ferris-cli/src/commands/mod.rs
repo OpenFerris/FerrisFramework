@@ -168,6 +168,13 @@ pub struct DevArgs {
     #[arg(long)]
     pub open: bool,
 
+    /// Do not build or serve the Desk SPA; keep the API (and realtime) only.
+    ///
+    /// Useful for a backend-only session and for a smoke test that has no Bun
+    /// toolchain. The default still builds and serves the Solid Desk.
+    #[arg(long = "no-desk", visible_alias = "api-only")]
+    pub no_desk: bool,
+
     /// Serve a site from `sites/<name>/`: its database, files root, Redis,
     /// enabled apps and plugin instances. One process per site.
     #[arg(long, value_name = "NAME")]

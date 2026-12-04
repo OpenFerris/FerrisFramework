@@ -1,11 +1,14 @@
-//! `[wasm]` section: the operator's epoch budgets for guest exports.
+//! `[wasm]` section: the operator's epoch budgets and diagnostics for guest
+//! exports.
 //!
 //! The values are milliseconds because that is what an operator reasons about;
 //! `ferris-wasm` converts them to engine ticks once per runtime. Every budget
 //! has a ceiling: asking for more than the deployment allows is a boot error,
-//! never a silent clamp. Keeping the section here (not in `[server]`) mirrors
-//! where the runtime is built: the CLI owns the `SharedRuntime` for `serve`,
-//! `run` and `dev`, and the server receives the store.
+//! never a silent clamp. `backtraces` is the one non-budget switch: it turns on
+//! trap backtraces for a debugging session. Keeping the section here (not in
+//! `[server]`) mirrors where the runtime is built: the CLI owns the
+//! `SharedRuntime` for `serve`, `run` and `dev`, and the server receives the
+//! store.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -62,6 +65,12 @@ pub struct WasmConfig {
     /// deployment can size one hot app without resizing every app.
     #[serde(default)]
     pub app_instances: BTreeMap<String, usize>,
+    /// Collect wasm backtraces when a guest traps (`RuntimeConfig`
+    /// `collect_backtraces`). Off by default: a backtrace costs time and memory
+    /// on every trap, and a production install should not pay it unless an
+    /// operator is actively debugging an app.
+    #[serde(default)]
+    pub backtraces: bool,
 }
 
 impl Default for WasmConfig {
@@ -78,6 +87,7 @@ impl Default for WasmConfig {
             instances_per_app: default_instances_per_app(),
             max_instances_per_app: default_max_instances_per_app(),
             app_instances: BTreeMap::new(),
+            backtraces: false,
         }
     }
 }
@@ -120,6 +130,10 @@ impl WasmConfig {
         config.max_lifecycle_budget_ms = self.max_lifecycle_budget_ms;
         config.instances_per_app = self.instances_per_app;
         config.max_instances_per_app = self.max_instances_per_app;
+        // Trap diagnostics are the operator's choice: `SharedRuntime::new`
+        // turns this into `wasm_backtrace_max_frames(32)` or disables the
+        // backtrace details entirely.
+        config.collect_backtraces = self.backtraces;
         config.validate().map_err(|error| error.to_string())?;
         for (app, instances) in &self.app_instances {
             config

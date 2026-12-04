@@ -27,6 +27,8 @@ mod pages;
 #[cfg(feature = "wasm")]
 mod plugin_app;
 #[cfg(feature = "wasm")]
+mod plugin_error;
+#[cfg(feature = "wasm")]
 pub(crate) mod plugin_http;
 #[cfg(feature = "wasm")]
 pub mod plugin_routes;
