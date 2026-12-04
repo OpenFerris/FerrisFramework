@@ -143,12 +143,14 @@ pub(super) fn load_plugin(
 
     // Development has no `grants.toml`: trust what the component declares so a
     // dev app can exercise its optional surfaces without an install step. This
-    // is deliberately dev-only and never runs in `serve`/`run`.
+    // is deliberately dev-only and never runs in `serve`/`run`. The store flag
+    // makes a trap recovery re-apply the same approval to the rebuilt instance.
+    plugins.set_dev_trust_declared(true);
     if let Some(pool) = plugins.get(package_name) {
         rt.block_on(pool.approve_declared_grants());
         tracing::warn!(
             app = %package_name,
-            "development mode trusts every capability the app declares; no grants.toml is required"
+            "development mode trusts every capability and declared HTTP host; no grants.toml is required"
         );
     }
     Ok(())

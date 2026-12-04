@@ -442,6 +442,12 @@ impl Plugin {
     /// it deliberately collapses the two halves of a grant. The caller logs the
     /// warning that makes the widening visible.
     pub async fn approve_declared_grants(&self) {
+        self.approve_declared_grants_with_hosts(Vec::new()).await;
+    }
+
+    /// [`Self::approve_declared_grants`] with the outbound hosts the app
+    /// declared, so `ferris dev` can reach them without a `grants.toml` too.
+    pub async fn approve_declared_grants_with_hosts(&self, http_hosts: Vec<String>) {
         let mut store = self.store.lock().await;
         let capabilities = store
             .data()
@@ -453,7 +459,7 @@ impl Plugin {
             .data_mut()
             .set_approved_grants(Some(crate::trust::GrantSet::new(
                 capabilities,
-                Vec::new(),
+                http_hosts,
                 Vec::new(),
                 Vec::new(),
             )));

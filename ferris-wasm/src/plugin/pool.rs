@@ -652,9 +652,25 @@ impl PluginPool {
     /// a dev app does not need a `grants.toml` it would never ship. Never call
     /// this from `serve`/`run`.
     pub async fn approve_declared_grants(&self) {
+        let hosts = self.declared_http_hosts();
         for plugin in self.instances() {
-            plugin.approve_declared_grants().await;
+            plugin
+                .approve_declared_grants_with_hosts(hosts.clone())
+                .await;
         }
+    }
+
+    /// The outbound hosts the app's descriptor declares, for the dev-only
+    /// approval and for a recovery candidate.
+    #[must_use]
+    pub(crate) fn declared_http_hosts(&self) -> Vec<String> {
+        self.cached_descriptor()
+            .and_then(|descriptor| {
+                descriptor
+                    .http_policy()
+                    .map(|policy| policy.allowed_hosts.clone())
+            })
+            .unwrap_or_default()
     }
 
     // ---------------------------------------------------------------------

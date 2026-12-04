@@ -70,8 +70,7 @@ mod tests {
             assert_eq!(kind, expected);
             assert_eq!(kind.status(), 501);
             assert!(
-                message.contains("no ")
-                    && (message.contains("udp") || message.contains("process")),
+                message.contains("no ") && (message.contains("udp") || message.contains("process")),
                 "the guest message must travel unchanged: {message}"
             );
         }

@@ -245,6 +245,13 @@ fn map_plugin_error(err: &anyhow::Error) -> ferris_core::Error {
                 // variant, which `ferris-api` renders as `504 Gateway Timeout`
                 // instead of the generic 500 a plain internal error gets.
                 PluginErrorKind::Timeout => ferris_core::Error::Job(ferris_core::JobError::Timeout),
+                // 501 on the direct routes. `/api/method/*` goes through the
+                // Core error taxonomy, which has no 501 variant today; keep the
+                // message and degrade to 500 instead of inventing a status the
+                // REST mapper cannot render.
+                PluginErrorKind::Unsupported | PluginErrorKind::Unimplemented => {
+                    ferris_core::Error::Job(ferris_core::JobError::Failed(message.clone()))
+                }
                 PluginErrorKind::Internal => {
                     ferris_core::Error::Job(ferris_core::JobError::Failed(message.clone()))
                 }

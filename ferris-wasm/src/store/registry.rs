@@ -1,7 +1,7 @@
 //! The store itself: the app registry, its atomic swap and the shared runtime.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, AtomicU64};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 
 use anyhow::Result;
@@ -115,6 +115,10 @@ pub struct PluginStore {
     /// app, and by trap recovery. `None` until the first instance needs it, so
     /// a store that hosts no app never opens Redis or migrates a table.
     pub(super) host_services: OnceLock<Arc<HostServices>>,
+    /// `ferris dev` only: a rebuilt instance must keep trusting the manifest
+    /// after a trap, because the dev approval lives in memory and has no
+    /// `grants.toml` to re-read.
+    pub(super) dev_trust_declared: AtomicBool,
 }
 
 impl PluginStore {
@@ -195,7 +199,24 @@ impl PluginStore {
             service_users: RwLock::new(HashMap::new()),
             noticed: parking_lot::Mutex::new(HashSet::new()),
             host_services: OnceLock::new(),
+            dev_trust_declared: AtomicBool::new(false),
         }
+    }
+
+    /// Make this store trust each app's declared capabilities, for
+    /// `ferris dev` only.
+    ///
+    /// A real deployment writes `grants.toml`; development has no install step,
+    /// so the dev loop sets this flag and approves the current instances. A
+    /// trap recovery re-applies the same dev approval to the rebuilt instance.
+    pub fn set_dev_trust_declared(&self, trusted: bool) {
+        self.dev_trust_declared.store(trusted, Ordering::Release);
+    }
+
+    /// Whether this store trusts declared capabilities (dev only).
+    #[must_use]
+    pub fn dev_trust_declared(&self) -> bool {
+        self.dev_trust_declared.load(Ordering::Acquire)
     }
 
     /// The process-wide host services, opened on first use.
