@@ -160,4 +160,29 @@ describe("ListTable", () => {
     expect(screen.getByRole("button", { name: "Clear filters" })).toBeTruthy();
     expect(screen.queryByText("No documents yet.")).toBeNull();
   });
+
+  it("centres the empty state over the viewport instead of below the table", () => {
+    renderTable(listView());
+
+    const table = screen.getByRole("table", { name: "Task documents" });
+    const empty = screen.getByText("No documents yet.").closest(
+      '[data-slot="empty"]',
+    ) as HTMLElement | null;
+    const overlay = empty?.closest('[data-slot="list-empty"]') as HTMLElement | null;
+
+    expect(empty).toBeTruthy();
+    expect(overlay).toBeTruthy();
+    // ARIA: the message is not a child of `role="table"` (which only accepts
+    // rowgroups/rows); it is a positioned sibling covering the viewport.
+    expect(table.contains(empty)).toBe(false);
+    expect(overlay?.parentElement?.contains(table)).toBe(true);
+    expect(overlay?.parentElement?.className).toContain("relative");
+    expect(overlay?.className).toContain("absolute");
+    expect(overlay?.className).toContain("bottom-0");
+    // It starts below the sticky header, so the columns and their count stay
+    // visible and the empty state gets the height that is left.
+    expect(overlay?.style.top).toBe("39px");
+    expect(screen.getByRole("columnheader", { name: "Subject" })).toBeTruthy();
+    expect(screen.getByText("0 of 0")).toBeTruthy();
+  });
 });
