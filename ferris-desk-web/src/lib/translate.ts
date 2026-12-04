@@ -74,7 +74,7 @@ export function resetCatalogue(): void {
 }
 
 async function loadCatalogue(): Promise<boolean> {
-  // Shared with `fetchLocalePolicy()`: one request per tab, not two.
+  // Shared with every other reader of the policy: one request per tab.
   const advertised = await loadLocalePolicy();
   if (advertised === null) {
     return false;

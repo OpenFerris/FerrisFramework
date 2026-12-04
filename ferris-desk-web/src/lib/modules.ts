@@ -276,6 +276,11 @@ export function workspacePageName(pathname: string): string | null {
  * unknown route defers to the user's explicit pick, then to the first match,
  * then to the first workspace — the same rule as `desk/sidebar/mod.rs`, where
  * apps may reuse a route across workspaces.
+ *
+ * The pick is a hint, not a bypass: a name that does not match the current
+ * route is stale (the user is on another module) and must not win over the
+ * workspace the URL actually names. "Unknown route" still honours the pick, so
+ * a page outside every workspace keeps the rail the user chose.
  */
 export function activeWorkspaceIndex(
   workspaces: Workspace[],
@@ -293,7 +298,8 @@ export function activeWorkspaceIndex(
   }
   const pickedIndex =
     picked === null ? -1 : workspaces.findIndex((workspace) => workspace.name === picked);
-  return pickedIndex >= 0 ? pickedIndex : (matches[0] ?? 0);
+  const pinned = pickedIndex >= 0 && (matches.length === 0 || matches.includes(pickedIndex));
+  return pinned ? pickedIndex : (matches[0] ?? 0);
 }
 
 export function routeIsActive(current: string, target: string): boolean {

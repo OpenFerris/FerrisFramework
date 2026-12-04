@@ -1,5 +1,5 @@
 /**
- * Session, login and language endpoints.
+ * Session and login endpoints.
  *
  * This module owns the paths and the wire decoding; `src/app/session.tsx` owns
  * the reactive state, the auth guard and the 401 behaviour. Keeping the two
@@ -13,14 +13,12 @@
  *   POST /api/auth/login          -> WebUser | { mfa_required, challenge }
  *   POST /api/auth/mfa/verify     -> WebUser
  *   POST /api/auth/logout         -> 204
- *   PUT  /api/auth/language       -> { language }
  *   GET  /api/oauth/providers     -> { providers: string[] }
  *   GET  /api/site-settings       -> SiteSettings
- *   GET  /api/i18n                -> { default, supported }
  */
 
 import { apiRequest, type FetchOutcome } from "./effects";
-import { loadLocalePolicy, type LocalePolicy } from "./locale";
+
 import { clearUserCache } from "./users";
 import {
   parseOauthProviders,
@@ -39,9 +37,6 @@ export type LoginResult =
   | { kind: "signed_in"; user: WebUser }
   | { kind: "mfa_required"; challenge: string }
   | { kind: "failed"; message: string; status: number };
-
-/** The `GET /api/i18n` shape, owned by `lib/locale.ts` and re-exported here. */
-export type { LocalePolicy };
 
 function isSuccess(outcome: FetchOutcome): boolean {
   return outcome.ok && outcome.status >= 200 && outcome.status < 300;
@@ -156,24 +151,6 @@ export async function logout(): Promise<void> {
   clearUserCache();
 }
 
-/**
- * `PUT /api/auth/language` — persist the account's locale.
- *
- * The server applies it on the next render, so the caller reloads the page
- * (the same behaviour as `desk/language_picker.rs`).
- */
-export async function setLanguage(language: string): Promise<{ ok: true } | { error: string }> {
-  const outcome = await apiRequest({
-    method: "PUT",
-    path: "/api/auth/language",
-    body: { language },
-  });
-  if (!isSuccess(outcome)) {
-    return { error: outcomeMessage(outcome) };
-  }
-  return { ok: true };
-}
-
 /** `GET /api/oauth/providers`; empty when the surface is not mounted. */
 export async function fetchOauthProviders(): Promise<string[]> {
   const outcome = await apiRequest({ method: "GET", path: "/api/oauth/providers", body: null });
@@ -190,16 +167,6 @@ export async function fetchSiteSettings(): Promise<SiteSettings | null> {
     return null;
   }
   return parseSiteSettings(outcome.body);
-}
-
-/**
- * `GET /api/i18n` — the locale policy, which is public (the login page needs it).
- *
- * Delegates to `lib/locale.ts`: the catalogue loader reads the same endpoint,
- * and the two callers share one request per tab instead of asking twice.
- */
-export function fetchLocalePolicy(): Promise<LocalePolicy | null> {
-  return loadLocalePolicy();
 }
 
 /** One OAuth provider's sign-in URL, carrying the post-login destination. */

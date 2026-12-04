@@ -8,7 +8,7 @@
  * in the catalogue.
  */
 
-import type { NavLabels } from "@/lib/modules";
+import type { NavLabels, Workspace } from "@/lib/modules";
 import { crumbLabel, percentDecode } from "./routing";
 import { st } from "./text";
 
@@ -67,8 +67,33 @@ function settingsSection(segment: string): string {
   }
 }
 
-/** The trail for `pathname`, in reading order. Empty when the page has none. */
-export function trail(pathname: string, labels: NavLabels): Crumb[] {
+/**
+ * The module crumb: the active workspace's own label.
+ *
+ * Two workspaces can share a module (`Selling`), so the feed's first
+ * declaration is not necessarily the one the rail shows. When the active
+ * workspace declares this module its label is the truth; otherwise fall back to
+ * the feed's module label, as before.
+ */
+function moduleLabel(module: string, active: Workspace | null, labels: NavLabels): string {
+  if (active !== null && active.module === module) {
+    return active.label;
+  }
+  return labels.module(module);
+}
+
+/**
+ * The trail for `pathname`, in reading order. Empty when the page has none.
+ *
+ * `active` is the workspace the rail is showing (see `activeWorkspaceIndex`);
+ * it only affects the module crumb, so a route shared by two workspaces is
+ * labelled with the one the user has open.
+ */
+export function trail(
+  pathname: string,
+  labels: NavLabels,
+  active: Workspace | null = null,
+): Crumb[] {
   const segments = pathname.split("/").filter((segment) => segment !== "");
   const home = st("nav.desk");
 
@@ -114,7 +139,7 @@ export function trail(pathname: string, labels: NavLabels): Crumb[] {
   if (module === undefined || doctype === undefined) {
     return [];
   }
-  const head = [link(home, "/desk"), plain(labels.module(module))];
+  const head = [link(home, "/desk"), plain(moduleLabel(module, active, labels))];
   if (segments.length === 3) {
     return [...head, current(labels.doctype(doctype))];
   }

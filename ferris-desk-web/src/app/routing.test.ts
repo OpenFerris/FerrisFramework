@@ -4,7 +4,6 @@ import {
   currentTarget,
   isBareChrome,
   isDeskHome,
-  isDeskPath,
   isLoginPath,
   loginRedirect,
   postLoginTarget,
@@ -86,15 +85,10 @@ describe("chrome rules", () => {
     expect(isBareChrome("/settings")).toBe(false);
   });
 
-  it("scopes the Desk to /desk and its children", () => {
-    expect(isDeskPath("/desk")).toBe(true);
-    expect(isDeskPath("/desk/")).toBe(true);
-    expect(isDeskPath("/desk/Users/Role")).toBe(true);
-    expect(isDeskPath("/desk/Users/Role/new")).toBe(true);
-    expect(isDeskPath("/deskfoo")).toBe(false);
-    expect(isDeskPath("/settings")).toBe(false);
-    expect(isDeskPath("/report/ops")).toBe(false);
-    expect(isDeskPath("/calendar")).toBe(false);
-    expect(isDeskPath("/")).toBe(false);
+  it("distinguishes the desk grid from its child routes", () => {
+    expect(isDeskHome("/desk/Users/Role")).toBe(false);
+    expect(isDeskHome("/deskfoo")).toBe(false);
+    expect(isDeskHome("/settings")).toBe(false);
+    expect(isDeskHome("/")).toBe(false);
   });
 });

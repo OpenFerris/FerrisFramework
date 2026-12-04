@@ -6,8 +6,8 @@
  * The pieces are the Desk's own: the same `h-12` bar, the same search button
  * that opens the palette, the same bell with the unread count (honouring the
  * `desktop` notification preference) and the same user menu with profile,
- * settings, theme, language and sign-out. The sidebar offers the search and
- * bell again as quick actions, exactly like the rail does.
+ * settings, theme and sign-out. The sidebar offers the search and bell again as
+ * quick actions, exactly like the rail does.
  *
  * A route can replace the middle and the right of the bar through the registry
  * in `components/form/form-bar.tsx`. It paints the Desk's own order —
@@ -42,7 +42,7 @@ import { safeHref, type Workspace } from "@/lib/modules";
 
 import type { Crumb } from "./crumbs";
 import { Icon } from "./icons";
-import { isDeskHome, isDeskPath } from "./routing";
+import { isDeskHome } from "./routing";
 import { SwitcherMenu } from "./switcher-menu";
 import { st } from "./text";
 import {
@@ -56,9 +56,9 @@ import {
 import type { SiteSettings, WebUser } from "./types";
 import { UserMenu } from "./user-menu";
 
-// The account menu and its language picker live beside the shell chrome; the
-// sidebar imports them from this module.
-export { LanguagePicker, UserMenu } from "./user-menu";
+// The account menu lives beside the shell chrome; the sidebar imports it from
+// this module.
+export { UserMenu } from "./user-menu";
 export type { UserMenuProps } from "./user-menu";
 
 export interface TopBarProps {
@@ -238,7 +238,7 @@ export function TopBar(props: TopBarProps) {
                 </Button>
               </Show>
 
-              <Show when={isDeskPath(location.pathname)}>
+              <Show when={isDeskHome(location.pathname)}>
                 <DeskAccountActions
                   user={props.user}
                   workspaces={props.workspaces}
@@ -446,7 +446,7 @@ export function TopBar(props: TopBarProps) {
                 </DropdownMenu>
               </Show>
 
-              <Show when={isDeskPath(location.pathname)}>
+              <Show when={isDeskHome(location.pathname)}>
                 <DeskAccountActions
                   user={props.user}
                   workspaces={props.workspaces}
@@ -468,8 +468,9 @@ export function TopBar(props: TopBarProps) {
 
 /**
  * The personal actions shared by the default and the route-owned bar: the
- * account menu and the bell. They are Desk chrome (the caller scopes them with
- * `isDeskPath`) and only the avatar leaves when a dashboard owns the viewport.
+ * account menu and the bell. They belong to the desk grid only (the caller
+ * scopes them with `isDeskHome`); every other route keeps them in the rail, and
+ * only the avatar leaves when a dashboard owns the viewport.
  */
 function DeskAccountActions(props: {
   user: WebUser | null;

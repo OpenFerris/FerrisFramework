@@ -35,16 +35,13 @@ import { currentTarget, loginRedirect, LOGIN_PATH } from "@/app/routing";
 import { setUnauthorizedHandler } from "@/lib/effects";
 import { invalidateNavigation } from "@/lib/modules";
 import {
-  fetchLocalePolicy,
   fetchSiteSettings,
   logout,
   probeSession,
-  setLanguage,
-  type LocalePolicy,
   type SessionProbe,
 } from "@/lib/session";
 import { expiryDecision } from "@/lib/session-expiry";
-import { currentLocale, ensureCatalogue, resetCatalogue } from "@/lib/translate";
+import { ensureCatalogue, resetCatalogue } from "@/lib/translate";
 
 export type SessionStatus = "loading" | "authenticated" | "anonymous" | "offline";
 
@@ -52,8 +49,6 @@ export interface SessionContextValue {
   status: Accessor<SessionStatus>;
   user: Accessor<WebUser | null>;
   site: Accessor<SiteSettings>;
-  locales: Accessor<LocalePolicy | null>;
-  locale: Accessor<string>;
   /** Why the probe could not answer (network / 5xx). `null` when it did. */
   error: Accessor<string | null>;
   /** The session expired under a signed-in user; the relogin dialog is open. */
@@ -64,8 +59,6 @@ export interface SessionContextValue {
   clearExpired: () => void;
   /** Leave the page for `/login?next=<current>`, dropping the local identity. */
   goToLogin: () => void;
-  /** Persist the account's locale and reload so the catalogue follows. */
-  changeLocale: (language: string) => Promise<string | null>;
   /** Re-run the boot probe after an offline start. */
   retry: () => void;
 }
@@ -79,7 +72,6 @@ export function SessionProvider(props: { children?: JSX.Element }): JSX.Element 
   const [status, setStatus] = createSignal<SessionStatus>("loading");
   const [user, setUser] = createSignal<WebUser | null>(null);
   const [site, setSite] = createSignal<SiteSettings>({ ...DEFAULT_SITE_SETTINGS });
-  const [locales, setLocales] = createSignal<LocalePolicy | null>(null);
   const [error, setError] = createSignal<string | null>(null);
   const [expired, setExpired] = createSignal(false);
 
@@ -129,16 +121,6 @@ export function SessionProvider(props: { children?: JSX.Element }): JSX.Element 
     }
   };
 
-  const loadPublicData = (): void => {
-    void ensureCatalogue();
-    void (async () => {
-      const policy = await fetchLocalePolicy();
-      if (policy !== null) {
-        setLocales(policy);
-      }
-    })();
-  };
-
   const loadSite = (): void => {
     void (async () => {
       const settings = await fetchSiteSettings();
@@ -160,12 +142,6 @@ export function SessionProvider(props: { children?: JSX.Element }): JSX.Element 
       // The catalogue is part of boot, not a background improvement: every
       // chrome label reads it, so the shell must not paint before it lands.
       const catalogue = ensureCatalogue();
-      void (async () => {
-        const policy = await fetchLocalePolicy();
-        if (policy !== null) {
-          setLocales(policy);
-        }
-      })();
       await catalogue;
       if (probe.kind === "authenticated") {
         setUser(probe.user);
@@ -271,36 +247,16 @@ export function SessionProvider(props: { children?: JSX.Element }): JSX.Element 
     navigate(loginRedirect(target), { replace: true });
   };
 
-  const changeLocale = async (language: string): Promise<string | null> => {
-    const result = await setLanguage(language);
-    if ("error" in result) {
-      return result.error;
-    }
-    const me = user();
-    if (me !== null) {
-      setUser({ ...me, language });
-    }
-    // The server applies the locale on the next render; a reload is what makes
-    // the catalogue and every label agree, exactly like the Leptos picker.
-    if (typeof window !== "undefined") {
-      window.location.reload();
-    }
-    return null;
-  };
-
   const value: SessionContextValue = {
     status,
     user,
     site,
-    locales,
-    locale: () => currentLocale(),
     error,
     expired,
     adopt,
     signOut,
     clearExpired: () => setExpired(false),
     goToLogin,
-    changeLocale,
     // A failed catalogue promise is dropped before the probe runs again, so a
     // retry re-fetches the labels instead of reusing the rejection/empty run.
     retry: () => {
