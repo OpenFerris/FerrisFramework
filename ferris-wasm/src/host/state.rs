@@ -384,6 +384,24 @@ impl HostState {
         &self.grants
     }
 
+    /// The grant that is actually in force: the manifest request intersected
+    /// with the operator approval for every specific capability.
+    ///
+    /// Primordial capabilities keep the manifest-only rule, exactly like
+    /// [`Self::require`]; a specific capability appears here only when the
+    /// manifest declares it **and** `grants.toml` approves it. This is the set
+    /// `platform.grants` reports and the one the listener bind checks.
+    #[must_use]
+    pub fn effective_grants(&self) -> GrantSet {
+        let mut grants = GrantSet::default();
+        grants.set(
+            Capability::ALL
+                .into_iter()
+                .filter(|capability| self.require(*capability).is_ok()),
+        );
+        grants
+    }
+
     /// Replace the grant (descriptor installation, tests).
     ///
     /// `describe()` recomputes it from the component that is actually running;
@@ -702,6 +720,58 @@ mod tests {
         ] {
             assert!(host.require(capability).is_ok(), "{capability}");
         }
+    }
+
+    /// Declaring `http-unrestricted` is a request, not a grant: without an
+    /// approving `grants.toml` the egress widening is refused. Regression for
+    /// the HTTP bridge reading the manifest set instead of [`HostState::require`].
+    #[test]
+    fn declared_http_unrestricted_needs_the_operator_approval() {
+        let mut host = host();
+        host.set_grants(GrantSet::for_declaration([Capability::HttpUnrestricted]));
+        host.set_approved_grants(None);
+        let error = host
+            .require(Capability::HttpUnrestricted)
+            .expect_err("the manifest alone must not grant unrestricted egress");
+        match error {
+            crate::ferris::framework::types::Error::PermissionDenied(message) => {
+                assert!(message.contains("`http-unrestricted`"), "{message}");
+                assert!(message.contains("grants.toml"), "{message}");
+            }
+            other => panic!("expected permission-denied, got {other:?}"),
+        }
+
+        host.set_approved_grants(Some(approval(&["http-unrestricted"], &[])));
+        assert!(
+            host.require(Capability::HttpUnrestricted).is_ok(),
+            "the operator approval unlocks the declared capability"
+        );
+    }
+
+    /// The effective grant is what `platform.grants` reports and what the
+    /// listener bind checks: primordial capabilities stay, a specific one needs
+    /// the operator approval too.
+    #[test]
+    fn effective_grants_intersect_the_manifest_with_the_approval() {
+        let mut host = host();
+        host.set_grants(GrantSet::for_declaration([
+            Capability::StreamsListen,
+            Capability::TlsServer,
+        ]));
+        host.set_approved_grants(Some(approval(&["streams-listen"], &[])));
+        let effective = host.effective_grants();
+        assert!(
+            effective.contains(Capability::Http),
+            "primordial capabilities keep the manifest-only rule"
+        );
+        assert!(
+            effective.contains(Capability::StreamsListen),
+            "declared and approved"
+        );
+        assert!(
+            !effective.contains(Capability::TlsServer),
+            "declared but not approved"
+        );
     }
 
     /// A specific capability needs both halves: the manifest request and the

@@ -166,13 +166,16 @@ impl ServerStreams {
         self.core.entries.lock().len() + self.datagrams.len()
     }
 
-    /// Whether `app` holds an outbound capability.
+    /// Whether `app` holds a capability **in force**: the manifest declared it
+    /// and, for a specific capability, the operator approved it.
     ///
-    /// The grant set lives inside the instance's store, so reading it takes the
-    /// app's (async) store lock.
+    /// The grant lives inside the instance's store, so reading it takes the
+    /// app's (async) store lock. Using the effective check (not the manifest
+    /// alone) is what stops `streams-listen`/`tls-server` from binding a socket
+    /// on a declaration the operator never approved.
     async fn granted(&self, app: &str, capability: Capability) -> bool {
         match self.core.store.get(app) {
-            Some(plugin) => plugin.grants().await.contains(capability),
+            Some(plugin) => plugin.allows_capability(capability).await,
             None => false,
         }
     }

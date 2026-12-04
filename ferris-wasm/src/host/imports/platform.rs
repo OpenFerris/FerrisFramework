@@ -46,10 +46,11 @@ where
     async fn grants(
         accessor: &wasmtime::component::Accessor<T, Self>,
     ) -> Result<GrantSet, WitError> {
-        // The effective grant, after intersecting the declaration with the
-        // effective set: the app branches on this instead of probing for
-        // failures.
-        with_state(accessor, |state| Ok(state.grant_set().to_wit()))
+        // The effective grant: the manifest request intersected with the
+        // operator approval for every specific capability. The app branches on
+        // this instead of probing for failures; a declared-but-unapproved
+        // capability must not appear here.
+        with_state(accessor, |state| Ok(state.effective_grants().to_wit()))
     }
 
     // Feature detection is a local set lookup: the WIT signature is async,
@@ -75,6 +76,18 @@ where
             // the proposal, so the runtime adds it here (and only when it did).
             if state.threads_supported() {
                 names.insert("threads".to_string());
+            }
+            // The socket and process surfaces are services the composition root
+            // registers at boot, not compile-time features this crate can read:
+            // a process that never registered them answers `unsupported`, so it
+            // must not advertise the surface either.
+            if crate::host::stream_service().is_some() {
+                names.insert("udp".to_string());
+                names.insert("raw-sockets".to_string());
+                names.insert("dns-server".to_string());
+            }
+            if crate::host::process_service().is_some() {
+                names.insert("process".to_string());
             }
             Ok(names.into_iter().collect())
         })

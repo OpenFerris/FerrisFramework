@@ -417,6 +417,43 @@ impl Plugin {
         self.store.lock().await.data().grant_set().clone()
     }
 
+    /// The grant actually in force: the manifest request intersected with the
+    /// operator approval for every specific capability.
+    pub async fn effective_grants(&self) -> crate::host::GrantSet {
+        self.store.lock().await.data().effective_grants()
+    }
+
+    /// Whether `capability` passes the same gate every host import uses:
+    /// declared in the manifest **and**, when specific, approved by the
+    /// operator in `grants.toml`.
+    pub async fn allows_capability(&self, capability: crate::host::Capability) -> bool {
+        self.store.lock().await.data().require(capability).is_ok()
+    }
+
+    /// Trust every capability the app declared, for `ferris dev` only.
+    ///
+    /// Development has no `grants.toml`, so the operator approval is replaced
+    /// with the manifest request. This must never be called by `serve`/`run`:
+    /// it deliberately collapses the two halves of a grant. The caller logs the
+    /// warning that makes the widening visible.
+    pub async fn approve_declared_grants(&self) {
+        let mut store = self.store.lock().await;
+        let capabilities = store
+            .data()
+            .grant_set()
+            .iter()
+            .map(|capability| capability.name().to_string())
+            .collect();
+        store
+            .data_mut()
+            .set_approved_grants(Some(crate::trust::GrantSet::new(
+                capabilities,
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+            )));
+    }
+
     /// Announce a live stream to the plugin's host so the `streams::info`
     /// import can answer for its `stream-id` (transport + peer).
     pub async fn register_stream(&self, stream_id: &str, info: StreamInfo) {
