@@ -78,6 +78,14 @@ export interface FormBarMenuItem {
   label: string;
   disabled?: boolean;
   destructive?: boolean;
+  /** Leading glyph (a `DocType Action` icon; unknown names paint nothing). */
+  icon?: ListIconName;
+  /** Menu subtitle: the action's own description or rule hint. */
+  description?: string;
+  /** Keyboard hint shown at the trailing edge (display only). */
+  shortcut?: string;
+  /** The row's own request is in flight; the item paints a spinner. */
+  busy?: boolean;
   /**
    * When present the item is a real link instead of an action. The bar paints
    * it as `<a href>`; `sameOrigin` documents in prose are kept local by the
@@ -114,6 +122,8 @@ export interface FormBarButton {
   iconOnly?: boolean;
   /** Keep this action while the route is in full-screen mode. */
   keepInFullscreen?: boolean;
+  /** The action's request is in flight; the button paints a spinner. */
+  busy?: boolean;
   run: () => void;
 }
 

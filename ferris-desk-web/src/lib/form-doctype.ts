@@ -13,6 +13,26 @@
  * reader here is defensive: a missing key is an empty value, never a throw.
  */
 
+import type { WidgetParam } from "@/components/dashboard/types";
+import type {
+  ActionContext,
+  ActionPlacement,
+  ActionRefresh,
+  ActionResultView,
+  ActionTarget,
+  ActionVariant,
+  DeclaredAction,
+} from "@/lib/action-model";
+
+export type { DeclaredAction } from "@/lib/action-model";
+
+/**
+ * The subset the surfaces ported before the action rework still read.
+ *
+ * New code consumes `DeclaredAction`; `actionKind`/`actionLabel` accept either
+ * shape because a parsed row is structurally one. Kept so the form sidebar and
+ * the collection bar keep compiling until B2/B4 migrate them.
+ */
 export interface DocTypeAction {
   name: string;
   label: string;
@@ -41,32 +61,144 @@ function list(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
 }
 
-/** The declared actions, hidden rows included (the caller filters). */
-export function readActions(meta: unknown): DocTypeAction[] {
+function optionalText(value: unknown): string | undefined {
+  return typeof value === "string" ? value : undefined;
+}
+
+function oneOf<T extends string>(value: unknown, allowed: readonly T[], fallback: T): T {
+  if (typeof value !== "string") {
+    return fallback;
+  }
+  const normalized = value.trim().toLowerCase();
+  return (allowed as readonly string[]).includes(normalized) ? (normalized as T) : fallback;
+}
+
+const CONTEXTS = ["document", "collection", "both", "global"] as const;
+const TARGETS = ["document", "selection", "query", "none"] as const;
+const PLACEMENTS = ["menu", "toolbar", "primary", "button"] as const;
+const VARIANTS = ["default", "primary", "danger"] as const;
+const REFRESHES = ["auto", "document", "list", "none"] as const;
+const RESULT_VIEWS = ["toast", "dialog", "none"] as const;
+
+/**
+ * The wire spells the two combined contexts out; the model keeps one value.
+ *
+ * Unknown or missing values fall back to `document`, the DocType default, so a
+ * malformed row still renders instead of disappearing.
+ */
+function readContext(value: unknown): ActionContext {
+  if (typeof value !== "string") {
+    return "document";
+  }
+  const normalized = value.trim().toLowerCase();
+  if (normalized === "document + collection" || normalized === "both") {
+    return "both";
+  }
+  return oneOf(normalized, CONTEXTS, "document");
+}
+
+/** One `Widget Param` row, shared with dashboard widgets. */
+function readWidgetParam(entry: unknown): WidgetParam | null {
+  const param = record(entry);
+  if (param === null) {
+    return null;
+  }
+  const name = text(param["name"]);
+  if (name === "") {
+    return null;
+  }
+  // `value-type` is the WIT spelling; `value_type` is accepted defensively for
+  // a hand-written fixture.
+  const valueType =
+    text(param["value-type"]) !== ""
+      ? text(param["value-type"])
+      : text(param["value_type"]);
+  return {
+    name,
+    label: optionalText(param["label"]),
+    "value-type": valueType !== "" ? valueType : "string",
+    default: optionalText(param["default"]),
+    options: list(param["options"]).filter(
+      (option): option is string => typeof option === "string",
+    ),
+    required: param["required"] === true,
+    description: optionalText(param["description"]),
+    group: optionalText(param["group"]),
+    placeholder: optionalText(param["placeholder"]),
+    depends_on: optionalText(param["depends_on"]),
+    read_only: param["read_only"] === true,
+    hidden: param["hidden"] === true,
+  };
+}
+
+function readParams(value: unknown): WidgetParam[] {
+  return list(value).flatMap((entry) => {
+    const param = readWidgetParam(entry);
+    return param === null ? [] : [param];
+  });
+}
+
+/**
+ * The declared actions, hidden rows included (the caller filters).
+ *
+ * Every wire field is read defensively: the response is metadata, and a row
+ * written before the rework must still produce a usable `DeclaredAction` with
+ * the documented defaults (`context: document`, `target: document`,
+ * `placement: menu`, `variant: default`, `refresh: auto`,
+ * `resultView: toast`).
+ */
+export function readActions(meta: unknown): DeclaredAction[] {
   const source = record(meta);
   if (source === null) {
     return [];
   }
+  const metaDoctype = text(source["name"]);
   return list(source["actions"]).flatMap((entry) => {
     const action = record(entry);
     if (action === null) {
       return [];
     }
+    const label = text(action["label"]);
+    const order = action["order"];
+    const successMessage = text(action["success_message"]);
     return [
       {
         name: text(action["name"]),
-        label: text(action["label"]),
-        actionType: text(action["action_type"]),
+        doctype: text(action["document_type"]) || metaDoctype,
+        label,
+        actionType: text(action["action_type"]) || "Server Action",
         action: text(action["action"]),
-        group: typeof action["group"] === "string" ? action["group"] : null,
+        context: readContext(action["context"]),
+        target: oneOf(action["target"], TARGETS, "document"),
+        placement: oneOf(action["placement"], PLACEMENTS, "menu"),
+        group: text(action["group"]),
+        order: typeof order === "number" && Number.isFinite(order) ? order : 0,
+        icon: text(action["icon"]),
+        variant: oneOf(action["variant"], VARIANTS, "default"),
+        description: text(action["description"]),
+        requires: text(action["requires"]),
+        visibleIf: text(action["visible_if"]),
+        enabledIf: text(action["enabled_if"]),
+        showDisabled: action["show_disabled"] === true,
+        confirm: action["confirm"] === true,
+        confirmMessage: text(action["confirm_message"]),
+        params: readParams(action["params"]),
+        // The storage default is the label; resolve it here so every surface
+        // paints the same success text.
+        successMessage: successMessage.trim() !== "" ? successMessage : label,
+        refresh: oneOf(action["refresh"], REFRESHES, "auto"),
+        resultView: oneOf(action["result_view"], RESULT_VIEWS, "toast"),
+        rowAction: action["row_action"] === true,
         hidden: action["hidden"] === true,
+        app: text(action["app"]),
+        managed: action["managed"] === true,
       },
     ];
   });
 }
 
 /** The rows the UI offers: declared, not hidden, and naming something. */
-export function visibleActions(meta: unknown): DocTypeAction[] {
+export function visibleActions(meta: unknown): DeclaredAction[] {
   return readActions(meta).filter(
     (action) => !action.hidden && action.action.trim() !== "",
   );
