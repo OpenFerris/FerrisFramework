@@ -74,7 +74,8 @@ const CONTEXT: FormContext = {
   fieldText: () => "",
   reload: () => {},
   notify: () => {},
-  invokeMethod: () => {},
+  runAction: () => {},
+  canRunAction: () => false,
 };
 
 export interface ParamFieldProps {

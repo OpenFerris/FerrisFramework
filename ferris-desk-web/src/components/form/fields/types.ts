@@ -20,7 +20,16 @@ export interface FormContext {
   fieldText: (fieldname: string) => string;
   reload: () => void;
   notify: (level: Level, text: string) => void;
-  invokeMethod: (method: string, label: string) => void;
+  /**
+   * Run the `DocType Action` a `Button` field names in `field.options`.
+   *
+   * The form resolves the row against its metadata and checks that the current
+   * document may run it; the shared runner owns confirm, params, refresh and
+   * the result. A bare method is never called.
+   */
+  runAction: (name: string) => void;
+  /** Whether the named action is declared and runnable for this document. */
+  canRunAction: (name: string) => boolean;
 }
 
 export interface ControlProps {

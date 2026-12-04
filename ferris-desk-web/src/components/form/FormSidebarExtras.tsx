@@ -7,131 +7,56 @@ import { ariaBool } from "@/lib/aria";
  * (`ferris-web/src/components/views/form/sidebar_extra.rs`) and they follow it
  * one for one:
  *
- * - a `Route` action is a real link; a `Server Action` calls the whitelisted
- *   method with Frappe's `kwargs` shape (`doctype`, `docname`, `doc`), reports
- *   the server's error instead of swallowing it, and reloads the form after a
- *   success so any write the method performed is visible;
- * - a hidden action is never drawn;
+ * - every declared action goes through the shared runner with the form's
+ *   surface, so confirm, parameters, the server call, refresh and the result
+ *   policy are decided in one place;
+ * - a widget action belongs to the form bar (`/plugins/{app}/widget/{name}`),
+ *   never to this panel;
  * - Connections come from `GET /api/doctype/connections/{doctype}/{name}`; the
  *   server already applied the caller's read permission to every document in
  *   the payload.
  */
 
-import { createSignal, For, Show } from "solid-js";
+import { For, Show } from "solid-js";
 
 import { Button } from "@/components/ui/button";
-import { apiRequest, errorText } from "@/lib/effects";
 import { t } from "@/app/text";
-import { exportPayload } from "@/lib/form-layout";
-import {
-  actionKind,
-  actionLabel,
-  type ConnectionGroup,
-  type DocTypeAction,
-} from "@/lib/form-doctype";
-import type { FieldState } from "@/types/bridge";
+import { actionLabel, type ConnectionGroup } from "@/lib/form-doctype";
+import type {
+  ActionRunner,
+  ActionSurface,
+  DeclaredAction,
+} from "@/lib/action-model";
 
 export interface DocTypeActionsProps {
-  actions: readonly DocTypeAction[];
-  doctype: string;
-  name: string;
-  fields: readonly FieldState[];
-  onReload: () => void;
+  actions: readonly DeclaredAction[];
+  /** The one runner every surface shares. */
+  runner: ActionRunner;
+  /** The open document: doctype, name, doc and rule facts. */
+  surface: ActionSurface;
 }
 
 export function DocTypeActionsPanel(props: DocTypeActionsProps) {
-  const [busy, setBusy] = createSignal(false);
-  const [notice, setNotice] = createSignal<string | null>(null);
-  const [error, setError] = createSignal<string | null>(null);
-
-  const canRun = () => props.name.trim() !== "";
-
-  const routeHref = (action: DocTypeAction): string | null => {
-    const kind = actionKind(action);
-    return kind?.kind === "route" ? kind.href : null;
-  };
-
-  const methodFor = (action: DocTypeAction): string | null => {
-    const kind = actionKind(action);
-    return kind?.kind === "method" ? kind.name : null;
-  };
-
-  const run = async (action: DocTypeAction, method: string) => {
-    if (busy() || !canRun()) {
-      return;
-    }
-    setBusy(true);
-    setNotice(null);
-    setError(null);
-    const outcome = await apiRequest({
-      method: "POST",
-      path: `/api/method/${encodeURIComponent(method)}`,
-      body: {
-        doctype: props.doctype,
-        docname: props.name,
-        doc: exportPayload(props.fields),
-      },
-    });
-    setBusy(false);
-    if (!outcome.ok || outcome.status < 200 || outcome.status >= 300) {
-      setError(
-        errorText(
-          outcome,
-          t("components.form.action.failed_generic", [["label", actionLabel(action)]]),
-        ),
-      );
-      return;
-    }
-    setNotice(t("components.form.action.ran", [["label", actionLabel(action)]]));
-    props.onReload();
-  };
-
   return (
     <Show when={props.actions.length > 0}>
       <section class="flex flex-col gap-2" aria-label={t("components.form.sidebar.actions")}>
         <h3 class="text-sm font-semibold">{t("components.form.sidebar.actions")}</h3>
         <For each={props.actions}>
-          {(action) => (
-            <Show
-              when={routeHref(action)}
-              fallback={
-                <Button
-                  variant="outline"
-                  size="sm"
-                  aria-busy={ariaBool(busy())}
-                  disabled={busy() || !canRun() || methodFor(action) === null}
-                  onClick={() => {
-                    const method = methodFor(action);
-                    if (method !== null) {
-                      void run(action, method);
-                    }
-                  }}
-                >
-                  {actionLabel(action)}
-                </Button>
-              }
-            >
-              {(href) => (
-                <a
-                  class="truncate text-sm text-primary underline-offset-4 hover:underline"
-                  href={href()}
-                >
-                  {actionLabel(action)}
-                </a>
-              )}
-            </Show>
-          )}
+          {(action) => {
+            const busy = () => props.runner.isBusy(action.name);
+            return (
+              <Button
+                variant="outline"
+                size="sm"
+                aria-busy={ariaBool(busy())}
+                disabled={busy()}
+                onClick={() => void props.runner.run(action, props.surface)}
+              >
+                {actionLabel(action)}
+              </Button>
+            );
+          }}
         </For>
-        <Show when={error()}>
-          {(message) => (
-            <p class="text-xs break-words text-destructive" role="alert">
-              {message()}
-            </p>
-          )}
-        </Show>
-        <Show when={notice()}>
-          {(message) => <p class="text-xs text-muted-foreground">{message()}</p>}
-        </Show>
       </section>
     </Show>
   );

@@ -34,13 +34,15 @@ import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown";
+import { Spinner } from "@/components/ui/spinner";
+import { ariaBool } from "@/lib/aria";
 import { safeHref, type Workspace } from "@/lib/modules";
 
 import type { Crumb } from "./crumbs";
+import { BarActionButton, BarMenuRowView, useGlobalActionBar } from "./global-actions";
 import { Icon } from "./icons";
 import { isDeskHome } from "./routing";
 import { SwitcherMenu } from "./switcher-menu";
@@ -85,6 +87,10 @@ export function TopBar(props: TopBarProps) {
   const helpLink = () => safeHref(props.site.help_link);
   const siteLogo = () => safeHref(props.site.logo);
   const currentCrumb = () => currentCrumbLabel(props.crumbs, form()?.title ?? null);
+
+  // The shell's global rows: the runner decides what is available, the hook
+  // paints the three slots. A route's own primary wins the slot (see below).
+  const globalBar = useGlobalActionBar(() => (form()?.primary ?? null) !== null);
 
   return (
     <header class="ferris-topbar sticky top-0 z-30 border-b text-foreground">
@@ -238,6 +244,31 @@ export function TopBar(props: TopBarProps) {
                 </Button>
               </Show>
 
+              {/* Global actions belong to the shell, not to a route: a page
+                  that publishes no bar still offers them. */}
+              <For each={globalBar.toolbar()}>
+                {(button) => <BarActionButton button={button} primary={false} />}
+              </For>
+              <Show when={globalBar.primary()}>
+                {(button) => <BarActionButton button={button()} primary={true} />}
+              </Show>
+              <Show when={globalBar.menu().length > 0}>
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    class="h-8 w-8 shrink-0 px-0 max-md:h-10 max-md:w-10"
+                    aria-label={st("desk.topbar.more_actions")}
+                    title={st("desk.topbar.more_actions")}
+                  >
+                    <ListIcon name="more" class="size-4" />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <For each={globalBar.menu()}>
+                      {(item) => <BarMenuRowView item={item} />}
+                    </For>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </Show>
+
               <Show when={isDeskHome(location.pathname)}>
                 <DeskAccountActions
                   user={props.user}
@@ -287,15 +318,7 @@ export function TopBar(props: TopBarProps) {
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end">
                           <For each={menu()}>
-                            {(item) => (
-                              <DropdownMenuItem
-                                disabled={item.disabled}
-                                class={item.destructive ? "text-destructive" : undefined}
-                                onSelect={() => item.run?.()}
-                              >
-                                {item.label}
-                              </DropdownMenuItem>
-                            )}
+                            {(item) => <BarMenuRowView item={item} />}
                           </For>
                         </DropdownMenuContent>
                       </DropdownMenu>
@@ -313,18 +336,35 @@ export function TopBar(props: TopBarProps) {
                     variant={button.variant ?? "outline"}
                     size={button.iconOnly === true ? "icon-sm" : "sm"}
                     class={button.iconOnly === true ? "max-md:size-10" : "max-md:h-10"}
-                    disabled={button.disabled}
+                    disabled={button.disabled === true || button.busy === true}
+                    aria-busy={ariaBool(button.busy)}
                     title={button.title ?? button.label}
                     aria-label={button.iconOnly === true ? button.label : undefined}
                     onClick={() => button.run()}
                   >
-                    <Show when={button.icon}>
-                      {(icon) => <ListIcon name={icon()} class="size-4" />}
+                    <Show
+                      when={button.busy === true}
+                      fallback={
+                        <Show when={button.icon}>
+                          {(icon) => <ListIcon name={icon()} class="size-4" />}
+                        </Show>
+                      }
+                    >
+                      <Spinner class="size-3.5" aria-hidden="true" />
                     </Show>
                     <Show when={button.iconOnly !== true}>{button.label}</Show>
                   </Button>
                 )}
               </For>
+
+              {/* Global actions painted as labelled buttons. They are the
+                  shell's, so they survive across routes but not full screen:
+                  the board owns the viewport there. */}
+              <Show when={!fullscreen()}>
+                <For each={globalBar.toolbar()}>
+                  {(button) => <BarActionButton button={button} primary={false} />}
+                </For>
+              </Show>
 
               {/* Full screen keeps only the toggle (the board owns the
                   screen), so the switcher, the primary action and the menu are
@@ -373,15 +413,7 @@ export function TopBar(props: TopBarProps) {
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end">
                           <For each={menu()}>
-                            {(item: FormBarMenuItem) => (
-                              <DropdownMenuItem
-                                disabled={item.disabled}
-                                class={item.destructive ? "text-destructive" : undefined}
-                                onSelect={() => item.run?.()}
-                              >
-                                {item.label}
-                              </DropdownMenuItem>
-                            )}
+                            {(item: FormBarMenuItem) => <BarMenuRowView item={item} />}
                           </For>
                         </DropdownMenuContent>
                       </DropdownMenu>
@@ -390,7 +422,14 @@ export function TopBar(props: TopBarProps) {
                 )}
               </Show>
 
-              <Show when={state().groups.length > 0}>
+              {/* A global `primary` takes the slot only while the route
+                  published none; otherwise `paintGlobalActions` moved it into
+                  the menu, so this never competes with the page's own action. */}
+              <Show when={globalBar.primary()}>
+                {(button) => <BarActionButton button={button()} primary={true} />}
+              </Show>
+
+              <Show when={state().groups.length > 0 || globalBar.menu().length > 0}>
                 <DropdownMenu>
                   <DropdownMenuTrigger
                     class="h-8 w-8 shrink-0 px-0 max-md:h-10 max-md:w-10"
@@ -407,41 +446,21 @@ export function TopBar(props: TopBarProps) {
                             <DropdownMenuSeparator />
                           </Show>
                           <For each={group.items}>
-                            {(item) => (
-                              <Show
-                                when={item.href}
-                                fallback={
-                                  <DropdownMenuItem
-                                    disabled={item.disabled}
-                                    class={item.destructive ? "text-destructive" : undefined}
-                                    onSelect={() => item.run?.()}
-                                  >
-                                    {item.label}
-                                  </DropdownMenuItem>
-                                }
-                              >
-                                {(href) => (
-                                  <DropdownMenuItem
-                                    disabled={item.disabled}
-                                    class={item.destructive ? "text-destructive" : undefined}
-                                    render={(partProps) => (
-                                      <a
-                                        {...partProps}
-                                        href={href()}
-                                        target={item.newTab === false ? undefined : "_blank"}
-                                        rel={item.newTab === false ? undefined : "noopener noreferrer"}
-                                      >
-                                        {item.label}
-                                      </a>
-                                    )}
-                                  />
-                                )}
-                              </Show>
-                            )}
+                            {(item) => <BarMenuRowView item={item} />}
                           </For>
                         </>
                       )}
                     </For>
+                    {/* Global actions always come after the route's own
+                        groups: the page's actions are the more specific ones. */}
+                    <Show when={globalBar.menu().length > 0}>
+                      <Show when={state().groups.length > 0}>
+                        <DropdownMenuSeparator />
+                      </Show>
+                      <For each={globalBar.menu()}>
+                        {(item) => <BarMenuRowView item={item} />}
+                      </For>
+                    </Show>
                   </DropdownMenuContent>
                 </DropdownMenu>
               </Show>
