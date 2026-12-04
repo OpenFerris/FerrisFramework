@@ -38,7 +38,7 @@ import type { DocTypeAction } from "@/lib/form-doctype";
 import { exportPayload, isRecord, linkTarget } from "@/lib/form-layout";
 import type { HandleLease } from "@/lib/handle-lease";
 import { loadMeta } from "@/lib/meta-cache";
-import type { FormArtifact } from "@/lib/wasm";
+import { evaluateRule, evaluateRuleStrict, type FormArtifact } from "@/lib/wasm";
 import type {
   FieldState,
   FieldValue,
@@ -314,17 +314,8 @@ export function useFormActions(deps: FormActionsDeps) {
 
   const fieldsJson = createMemo(() => JSON.stringify(deps.view()?.fields ?? []));
 
-  const evalRule = (expression: string | null | undefined): boolean => {
-    const module = deps.artifact();
-    if (module === null || expression === null || expression === undefined || expression === "") {
-      return true;
-    }
-    try {
-      return module.eval_rule(expression, fieldsJson());
-    } catch {
-      return true;
-    }
-  };
+  const evalRule = (expression: string | null | undefined): boolean =>
+    evaluateRule(deps.artifact(), expression, fieldsJson());
 
   /**
    * The same evaluator with the parse failure kept apart: `null` means the
@@ -332,20 +323,8 @@ export function useFormActions(deps: FormActionsDeps) {
    * typo blocks the step instead of silently advancing (unlike visibility,
    * where fail-open is the right policy).
    */
-  const evalRuleChecked = (expression: string | null | undefined): boolean | null => {
-    const module = deps.artifact();
-    if (module === null || expression === null || expression === undefined || expression === "") {
-      return true;
-    }
-    try {
-      if (typeof module.eval_rule_strict === "function") {
-        return module.eval_rule_strict(expression, fieldsJson()) ?? null;
-      }
-      return module.eval_rule(expression, fieldsJson());
-    } catch {
-      return null;
-    }
-  };
+  const evalRuleChecked = (expression: string | null | undefined): boolean | null =>
+    evaluateRuleStrict(deps.artifact(), expression, fieldsJson());
 
   const isVisible = (field: FieldState) => {
     if (isFieldHidden(fieldProperties(), field.fieldname)) {

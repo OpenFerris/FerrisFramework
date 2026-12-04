@@ -9,18 +9,15 @@
  * sidebar as a real column only when it is occupied.
  */
 
-import { createEffect, createSignal, createUniqueId, For, Show } from "solid-js";
-import type { JSX } from "@solidjs/web";
+import { For, Show } from "solid-js";
 
 import { t } from "@/app/text";
 import { DocViewHost } from "@/components/ext/DocViewHost";
 import { FormBanners } from "@/components/form/FormBanners";
 import { FormEngagement } from "@/components/form/FormEngagement";
 import { FormField } from "@/components/form/FormField";
-import { FormIcon } from "@/components/form/FormIcon";
 import { FormSidebar } from "@/components/form/FormSidebar";
-import { sectionGridClass } from "@/components/form/form-helpers";
-import { ariaBool } from "@/lib/aria";
+import { SectionCard } from "@/components/form/SectionCard";
 import type { FormContext } from "@/components/form/fields/types";
 import { Empty, EmptyDescription, EmptyTitle } from "@/components/ui/empty";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -29,7 +26,6 @@ import type { SlotExtension } from "@/lib/ui-feed";
 import type {
   FieldState,
   FormCommand,
-  FormSection,
   FormView,
   JsonValue,
 } from "@/types/bridge";
@@ -67,73 +63,6 @@ export interface FormBodyProps {
   onCloseSidebar: () => void;
   onPrint: () => void;
   onReload: () => void;
-}
-
-/**
- * One section card. A `Section Break` declared `collapsible` gets a real
- * disclosure button (label + `aria-expanded`/`aria-controls`); the initial
- * state is the core's `FormSection.collapsed`, recomputed with
- * `rules::is_collapsed` on every view. A section without the flag renders
- * exactly as before.
- */
-function SectionCard(props: {
-  section: FormSection;
-  entries: number;
-  children: JSX.Element;
-}) {
-  const bodyId = createUniqueId();
-  const [expanded, setExpanded] = createSignal(!props.section.collapsed);
-
-  createEffect(
-    () => props.section.collapsed,
-    (collapsed) => {
-      setExpanded(!collapsed);
-    },
-  );
-
-  const heading = () =>
-    props.section.heading === "" ? t("components.form.general") : props.section.heading;
-
-  return (
-    <section
-      class="min-w-0 rounded-2xl border border-border/80 bg-card p-4 shadow-[var(--shadow-soft)] sm:p-5"
-      aria-label={heading()}
-    >
-      <div class="mb-3 flex min-w-0 items-center gap-2">
-        <Show
-          when={props.section.collapsible}
-          fallback={
-            <h3 class="min-w-0 break-words text-sm font-semibold text-foreground">
-              {heading()}
-            </h3>
-          }
-        >
-          <button
-            type="button"
-            class="flex min-w-0 flex-1 items-center gap-2 rounded-md text-left text-sm font-semibold text-foreground hover:text-foreground/80 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-            aria-expanded={ariaBool(expanded())}
-            aria-controls={bodyId}
-            onClick={() => setExpanded((open) => !open)}
-          >
-            <FormIcon
-              name="chevron-right"
-              class={`size-4 shrink-0 text-muted-foreground transition-transform ${
-                expanded() ? "rotate-90" : ""
-              }`}
-            />
-            <span class="min-w-0 break-words">{heading()}</span>
-          </button>
-        </Show>
-      </div>
-      <div
-        id={bodyId}
-        hidden={props.section.collapsible && !expanded()}
-        class={sectionGridClass(props.section.cols, props.entries)}
-      >
-        {props.children}
-      </div>
-    </section>
-  );
 }
 
 export function FormBody(props: FormBodyProps) {

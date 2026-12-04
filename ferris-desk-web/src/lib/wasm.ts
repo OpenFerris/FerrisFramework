@@ -202,6 +202,60 @@ export function artifactInstructions(feature: DeskFeature): string[] {
 }
 
 /* -------------------------------------------------------------------------- */
+/* Rule evaluation: one language, every surface                               */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Evaluate a metadata condition against serialized `FieldState`s.
+ *
+ * This is the only bridge to the core's rule language: the form, the dashboard
+ * settings and any future surface call it instead of walking `depends_on`
+ * themselves. The policy is the core's (`ferris_desk_core::rules::evaluate`):
+ * an empty expression is visible, and a missing artifact, a throw or a
+ * malformed expression fails **open** so a metadata typo cannot hide a control
+ * the user needs in order to save.
+ */
+export function evaluateRule(
+  module: RulesArtifact | null,
+  expression: string | null | undefined,
+  fieldsJson: string,
+): boolean {
+  if (module === null || expression === null || expression === undefined || expression === "") {
+    return true;
+  }
+  try {
+    return module.eval_rule(expression, fieldsJson);
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Like [`evaluateRule`], but `null` means the expression could not be parsed.
+ *
+ * A guarded form tour needs the difference: fail-open is right for visibility,
+ * while a broken condition must stop the step. A stale artifact without
+ * `eval_rule_strict` keeps the fail-open result.
+ */
+export function evaluateRuleStrict(
+  module: RulesArtifact | null,
+  expression: string | null | undefined,
+  fieldsJson: string,
+): boolean | null {
+  if (module === null || expression === null || expression === undefined || expression === "") {
+    return true;
+  }
+  try {
+    if (typeof module.eval_rule_strict === "function") {
+      return module.eval_rule_strict(expression, fieldsJson) ?? null;
+    }
+    return module.eval_rule(expression, fieldsJson);
+  } catch {
+    return null;
+  }
+}
+
+/* -------------------------------------------------------------------------- */
 /* Typed wrappers: pages never touch JSON strings                             */
 /* -------------------------------------------------------------------------- */
 
