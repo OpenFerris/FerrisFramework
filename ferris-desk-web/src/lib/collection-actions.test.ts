@@ -19,6 +19,7 @@ import type { DeclaredAction } from "@/lib/form-doctype";
 import type { RulesArtifact } from "@/lib/wasm";
 
 import {
+  collectionActionBar,
   collectionActionGroups,
   collectionBarState,
   resolveCollectionTarget,
@@ -307,6 +308,65 @@ describe("collectionActionGroups", () => {
     // An unknown Lucide name means no icon, never a placeholder glyph.
     expect(items[1]?.icon).toBeUndefined();
     expect(items[1]?.busy).toBe(false);
+  });
+});
+
+describe("collectionActionBar", () => {
+  it("splits menu, toolbar and primary by placement", () => {
+    const parts = collectionActionBar({
+      actions: [
+        action({ name: "menu", placement: "menu", label: "Menu", target: "selection" }),
+        action({ name: "toolbar", placement: "toolbar", label: "Toolbar", target: "selection" }),
+        action({ name: "primary", placement: "primary", label: "Primary", target: "selection" }),
+      ],
+      surface: surface({}, ["A"]),
+      runner: runner(),
+      hasPrimary: false,
+    });
+    expect(parts.groups.flatMap((group) => group.items.map((item) => item.label))).toEqual([
+      "Menu (1)",
+    ]);
+    expect(parts.buttons.map((button) => button.label)).toEqual(["Toolbar (1)"]);
+    expect(parts.primary?.label).toBe("Primary (1)");
+  });
+
+  it("falls a declared primary back to a button when the page owns the slot", () => {
+    const parts = collectionActionBar({
+      actions: [
+        action({
+          name: "primary",
+          placement: "primary",
+          label: "Primary",
+          target: "selection",
+        }),
+        action({
+          name: "toolbar",
+          placement: "toolbar",
+          label: "Toolbar",
+          target: "selection",
+        }),
+      ],
+      surface: surface({}, ["A"]),
+      runner: runner(),
+      hasPrimary: true,
+    });
+    expect(parts.primary).toBeNull();
+    expect(parts.buttons.map((button) => button.label)).toEqual([
+      "Primary (1)",
+      "Toolbar (1)",
+    ]);
+  });
+
+  it("never puts a Button-field placement in the collection bar", () => {
+    const parts = collectionActionBar({
+      actions: [action({ placement: "button" })],
+      surface: surface({}, ["A"]),
+      runner: runner(),
+      hasPrimary: false,
+    });
+    expect(parts.groups).toEqual([]);
+    expect(parts.buttons).toEqual([]);
+    expect(parts.primary).toBeNull();
   });
 });
 
