@@ -9,8 +9,8 @@ use std::time::Duration;
 use tracing::info;
 
 pub(crate) fn start_watcher(dir: &Path, tx: mpsc::Sender<Event>) -> Result<RecommendedWatcher> {
-    // Watches the app sources so `--hot-reload app` (in-process) and
-    // `--hot-reload both` (frontend dev server) can rebuild + swap the plugin.
+    // Watches the app sources and the metadata that is re-applied on every
+    // reload, so the dev server rebuilds + swaps the plugin and its files.
     // No poll interval here: `RecommendedWatcher` is inotify/kqueue on these
     // platforms and reads no such config, only `PollWatcher` does.
     let mut watcher = RecommendedWatcher::new(
@@ -28,7 +28,29 @@ pub(crate) fn start_watcher(dir: &Path, tx: mpsc::Sender<Event>) -> Result<Recom
     // Optional: an app without a committed lockfile has nothing to watch here.
     let _ = watcher.watch(&dir.join("Cargo.lock"), RecursiveMode::NonRecursive);
 
-    info!("Watching for changes in src/, wit/, Cargo.toml, Cargo.lock");
+    // The app's file metadata, next to `plugin.toml`. Every entry is optional:
+    // the scaffold creates most of them, a hand-written app may use only a
+    // subset, and a missing path is not a watcher error.
+    for entry in [
+        "doctypes",
+        "fixtures",
+        "locales",
+        "reports",
+        "print_formats",
+        "scripts",
+        "customizations",
+    ] {
+        let _ = watcher.watch(&dir.join(entry), RecursiveMode::Recursive);
+    }
+    for entry in ["hooks.json", "plugin.toml"] {
+        let _ = watcher.watch(&dir.join(entry), RecursiveMode::NonRecursive);
+    }
+
+    info!(
+        "Watching src/, wit/, Cargo.toml, Cargo.lock and the app metadata \
+         (doctypes/, fixtures/, locales/, reports/, print_formats/, scripts/, \
+         customizations/, hooks.json, plugin.toml)"
+    );
     Ok(watcher)
 }
 
@@ -39,18 +61,21 @@ pub(super) fn should_rebuild(event: &Event) -> bool {
     ) {
         return false;
     }
-    // The watched roots are `src/`, `wit/`, `Cargo.toml` and `Cargo.lock`, but
-    // editors and tools drop plenty of files in there that cannot change the
-    // component (swap files, `~` backups, `.gitignore`, fixtures). A rebuild
-    // costs a full `cargo build`, so only real sources get through.
+    // The watched roots also receive plenty of files that cannot change the
+    // app (swap files, `~` backups, `.gitignore`, build output). A rebuild costs
+    // a full `cargo build` plus a metadata pass, so only real sources and the
+    // file metadata get through.
     event.paths.iter().any(|path| is_source_file(path))
 }
 
-/// Whether a path is a file whose contents actually reach the component.
+/// Whether a path is a file whose contents actually reach the app.
+///
+/// `json` and `md` are metadata: a `DocType`, fixture or hook edit must reapply
+/// the world, even though it does not change the component.
 fn is_source_file(path: &Path) -> bool {
     if !matches!(
         path.extension().and_then(OsStr::to_str),
-        Some("rs" | "wit" | "toml" | "lock")
+        Some("rs" | "wit" | "toml" | "lock" | "json" | "md")
     ) {
         return false;
     }
@@ -103,8 +128,8 @@ pub(super) fn drain_pending(rx: &mpsc::Receiver<Event>) -> usize {
     dropped
 }
 
-/// Watch loop shared by `--hot-reload app` and the app watcher of `--hot-reload
-/// both`. Rebuilds once per settled change, and returns when the watcher closes.
+/// Watch loop behind `ferris dev`: rebuilds once per settled change and
+/// returns when the watcher closes.
 ///
 /// `artifact_is_current` is asked, but only when events piled up *during* a
 /// rebuild, whether the artifact really contains them: an edit saved while
