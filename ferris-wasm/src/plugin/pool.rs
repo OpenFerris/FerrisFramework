@@ -77,42 +77,53 @@ use crate::{Request, Response, StreamEvent, StreamInfo};
 /// installed pools' instance counts.
 #[derive(Debug)]
 struct CallGate {
-    permits: tokio::sync::Semaphore,
+    /// `None` for a one-instance pool: the store lock is already the admission
+    /// bound, so a second queue in front of it would only hide the lock wait
+    /// from the metrics and add latency. A gate is meaningful only when the
+    /// app has more than one instance to choose from.
+    permits: Option<tokio::sync::Semaphore>,
 }
 
 impl CallGate {
     fn new(instances: usize) -> Self {
         Self {
-            // A pool is never empty, but `max(1)` keeps a future construction
-            // mistake from turning the gate into a permanent refusal.
-            permits: tokio::sync::Semaphore::new(instances.max(1)),
+            permits: (instances > 1).then(|| tokio::sync::Semaphore::new(instances)),
         }
     }
 
-    /// Wait for a permit; `None` means this call is re-entrant and the pool's
-    /// instance selection is already its bound.
+    /// Wait for a permit; `None` means this call is re-entrant or the pool has a
+    /// single instance, and the pool's instance selection/store lock is already
+    /// its bound.
     async fn admit(&self, reentrant: bool) -> Option<tokio::sync::SemaphorePermit<'_>> {
+        let Some(permits) = &self.permits else {
+            return None;
+        };
         if reentrant {
             return None;
         }
         // The semaphore is owned by the pool and never closed, so `acquire`
         // cannot fail; if it ever did, the call still runs rather than
         // panicking the request path.
-        self.permits.acquire().await.ok()
+        permits.acquire().await.ok()
     }
 
     /// Non-blocking admission for the outbox: `Err(())` means every permit is
     /// in use, which the caller treats as "not due yet".
     fn try_admit(&self, reentrant: bool) -> Result<Option<tokio::sync::SemaphorePermit<'_>>, ()> {
+        let Some(permits) = &self.permits else {
+            return Ok(None);
+        };
         if reentrant {
             return Ok(None);
         }
-        self.permits.try_acquire().map(Some).map_err(|_| ())
+        permits.try_acquire().map(Some).map_err(|_| ())
     }
 
     #[cfg(test)]
     fn available(&self) -> usize {
-        self.permits.available_permits()
+        self.permits
+            .as_ref()
+            .map_or(usize::MAX, tokio::sync::Semaphore::available_permits)
     }
 }
 
