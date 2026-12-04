@@ -247,6 +247,11 @@ fn worker_plus_scheduler_over_sqlite_warns_about_the_single_writer_cap() {
         "{}",
         check.message
     );
+    assert!(
+        check.message.contains("server minimum 5 clamped to 1"),
+        "{}",
+        check.message
+    );
     assert!(check.message.contains("PostgreSQL"), "{}", check.message);
 }
 
@@ -262,6 +267,11 @@ fn a_single_writer_sqlite_config_passes() {
     let check = check_sqlite_single_writer(&config);
     assert!(check.passed, "{}", check.message);
     assert!(check.message.contains("single-writer"), "{}", check.message);
+    assert!(
+        check.message.contains("server minimum 5 clamped to 1"),
+        "{}",
+        check.message
+    );
 }
 
 /// An API-only SQLite process does not race a background writer, whatever the

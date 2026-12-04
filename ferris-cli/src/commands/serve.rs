@@ -6,7 +6,7 @@ use ferris_core::{Config as CoreConfig, DatabaseConfig as CoreDatabaseConfig};
 use ferris_server::{Server, ServerRole, ServerRoles, ServerSettings};
 
 use super::ServeArgs;
-use crate::config::{CliConfig, DatabaseConfig};
+use crate::config::{CliConfig, DatabaseConfig, SERVER_MIN_CONNECTIONS};
 use crate::features;
 
 pub fn run(mut args: ServeArgs, config: &CliConfig) -> Result<()> {
@@ -316,13 +316,13 @@ const fn needs_plugin_boot(settings: &ServerSettings) -> bool {
     settings.plugins.is_none()
 }
 
-/// Connections the server keeps open for the life of the process. A dev command
-/// does not want these: it opens a pool for one migration and drops it.
-const SERVER_MIN_CONNECTIONS: u32 = 5;
-
 fn database_config(cli: &DatabaseConfig) -> Result<CoreDatabaseConfig> {
     let mut config = super::db_map::core_database(cli, cli.name.clone())?;
-    config.min_connections = SERVER_MIN_CONNECTIONS;
+    // The server minimum is a wish, not a reason to refuse boot. SQLite is
+    // capped at one writer by the driver, so a hard 5 here produced
+    // `min_connections=5 exceeds max_connections=1` on every site.
+    let ceiling = ferris_db::effective_max_connections(&config).max(1);
+    config.min_connections = SERVER_MIN_CONNECTIONS.min(ceiling);
     Ok(config)
 }
 
@@ -561,6 +561,32 @@ mod tests {
                 ssl_mode: "prefer".into(),
             };
             assert_eq!(database_config(&cli).unwrap().r#type, expected, "for {raw}");
+        }
+    }
+
+    /// SQLite is capped at one writer; the server minimum must follow that cap
+    /// instead of making the pool reject its own configuration at boot.
+    #[test]
+    fn the_server_minimum_follows_the_effective_pool_ceiling() {
+        for (raw, max_connections, expected) in
+            [("sqlite", 1, 1), ("postgres", 10, 5), ("postgres", 2, 2)]
+        {
+            let cli = DatabaseConfig {
+                r#type: raw.into(),
+                host: "localhost".into(),
+                port: 5432,
+                name: "db".into(),
+                user: "u".into(),
+                password: "p".into(),
+                max_connections,
+                slow_query_ms: 500,
+                ssl_mode: "prefer".into(),
+            };
+            assert_eq!(
+                database_config(&cli).unwrap().min_connections,
+                expected,
+                "{raw} with max_connections={max_connections}"
+            );
         }
     }
 

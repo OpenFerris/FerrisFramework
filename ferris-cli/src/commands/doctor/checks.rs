@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use crate::config::CliConfig;
+use crate::config::{CliConfig, SERVER_MIN_CONNECTIONS};
 
 use super::health::HealthCheck;
 
@@ -495,13 +495,21 @@ pub(super) fn check_sqlite_single_writer(config: &CliConfig) -> HealthCheck {
             .any(|role| role.eq_ignore_ascii_case("scheduler"));
     let configured = config.database.max_connections.max(1);
     let effective = configured.min(ferris_db::SQLITE_SINGLE_WRITER_CONNECTIONS);
+    // `serve` clamps its desired minimum to the pool's real ceiling; reporting
+    // both numbers is what makes the old `min_connections=5` regression
+    // visible instead of hiding behind a green single-writer line.
+    let server_min = SERVER_MIN_CONNECTIONS.min(effective);
+    let budget = format!(
+        "server minimum {SERVER_MIN_CONNECTIONS} clamped to {server_min} \
+         (effective pool {effective}, configured {configured})"
+    );
 
     if !(worker && scheduler) {
         return HealthCheck {
             name: NAME.to_string(),
             passed: true,
             message: format!(
-                "single-writer pool: {effective} connection(s) (configured {configured}); \
+                "single-writer pool: {effective} connection(s); {budget}; \
                  no worker+scheduler pair runs in this process"
             ),
             critical: false,
@@ -515,10 +523,10 @@ pub(super) fn check_sqlite_single_writer(config: &CliConfig) -> HealthCheck {
             message: format!(
                 "worker and scheduler share a SQLite database, but \
                  database.max_connections={configured} exceeds the single-writer cap of \
-                 {effective}; the value is ignored at runtime. Set it to 1 to match, keep \
-                 worker and scheduler in the same `ferris serve` process (they share its \
-                 pool), and never start a second process against the same file. Use \
-                 PostgreSQL to run the worker or scheduler separately."
+                 {effective}; the value is ignored at runtime ({budget}). Set it to 1 to \
+                 match, keep worker and scheduler in the same `ferris serve` process (they \
+                 share its pool), and never start a second process against the same file. \
+                 Use PostgreSQL to run the worker or scheduler separately."
             ),
             critical: false,
         };
@@ -527,9 +535,10 @@ pub(super) fn check_sqlite_single_writer(config: &CliConfig) -> HealthCheck {
     HealthCheck {
         name: NAME.to_string(),
         passed: true,
-        message: "single-writer pool: 1 connection; worker and scheduler share the API \
-                  pool, so do not run a second `ferris` process against the same SQLite file"
-            .to_string(),
+        message: format!(
+            "single-writer pool: 1 connection; {budget}; worker and scheduler share the API \
+             pool, so do not run a second `ferris` process against the same SQLite file"
+        ),
         critical: false,
     }
 }
