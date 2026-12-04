@@ -24,7 +24,7 @@ import {
   type ActionFacts,
   type ActionSurface,
 } from "@/lib/action-runner";
-import { collectionActionGroups } from "@/lib/collection-actions";
+import { collectionActionBar } from "@/lib/collection-actions";
 import {
   collectionFacts,
   collectionSurface,
@@ -221,6 +221,56 @@ export default function ListPage() {
     // primary that is "New" when nothing is selected and the selection menu
     // when rows are checked (`TopBarAction::SelectionMenu`). The page body is
     // left with the filters and the table; it never grows a second toolbar.
+    const pagePrimary =
+      selected > 0
+        ? canEdit || canErase
+          ? {
+              label:
+                selected === 1
+                  ? tOr("views.list.selection_one", "1 action")
+                  : tOr("views.list.selection_many", "{count} actions", [
+                      ["count", String(selected)],
+                    ]),
+              disabled: false,
+              menu: [
+                ...(canEdit
+                  ? [
+                      {
+                        label: tOr("views.list.bulk_edit", "Bulk edit"),
+                        run: () => setBulkUpdateOpen(true),
+                      },
+                    ]
+                  : []),
+                ...(canErase
+                  ? [
+                      {
+                        label: tOr("views.common.delete", "Delete"),
+                        destructive: true,
+                        run: () => {
+                          setBulkBatch(selected);
+                          void send("StartBulk");
+                        },
+                      },
+                    ]
+                  : []),
+              ],
+            }
+          : null
+        : canNew
+          ? {
+              label: tOr("views.common.new", "New"),
+              icon: "plus" as const,
+              disabled: false,
+              run: () => void navigate(documentPath(moduleName(), doctype(), "new")),
+            }
+          : null;
+    const actionParts = collectionActionBar({
+      actions: visibleActions(metaRaw()),
+      surface: surface(),
+      runner,
+      hasPrimary: pagePrimary !== null,
+    });
+
     bar.publish({
       status: null,
       doctype: doctype(),
@@ -290,55 +340,11 @@ export default function ListPage() {
       switcher: switcher(),
       // Same policy as every collection view: context, placement and target
       // are filtered against this surface, the runner refines the rules, and
-      // the server reauthorizes the call.
-      groups: collectionActionGroups({
-        actions: visibleActions(metaRaw()),
-        surface: surface(),
-        runner,
-      }),
-      primary:
-        selected > 0
-          ? canEdit || canErase
-            ? {
-                label:
-                  selected === 1
-                    ? tOr("views.list.selection_one", "1 action")
-                    : tOr("views.list.selection_many", "{count} actions", [
-                        ["count", String(selected)],
-                      ]),
-                disabled: false,
-                menu: [
-                  ...(canEdit
-                    ? [
-                        {
-                          label: tOr("views.list.bulk_edit", "Bulk edit"),
-                          run: () => setBulkUpdateOpen(true),
-                        },
-                      ]
-                    : []),
-                  ...(canErase
-                    ? [
-                        {
-                          label: tOr("views.common.delete", "Delete"),
-                          destructive: true,
-                          run: () => {
-                            setBulkBatch(selected);
-                            void send("StartBulk");
-                          },
-                        },
-                      ]
-                    : []),
-                ],
-              }
-            : null
-          : canNew
-            ? {
-                label: tOr("views.common.new", "New"),
-                icon: "plus" as const,
-                disabled: false,
-                run: () => void navigate(documentPath(moduleName(), doctype(), "new")),
-              }
-            : null,
+      // the server reauthorizes the call. A declared primary only takes the
+      // slot when the page's own selection/New primary is absent.
+      primary: pagePrimary ?? actionParts.primary,
+      buttons: actionParts.buttons,
+      groups: actionParts.groups,
     });
   });
   onCleanup(() => bar?.publish(null));

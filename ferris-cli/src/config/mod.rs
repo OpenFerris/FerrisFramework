@@ -20,6 +20,7 @@ mod wasm;
 pub use auth::AuthConfig;
 pub use cli::CliSettings;
 pub use database::DatabaseConfig;
+pub(crate) use database::SERVER_MIN_CONNECTIONS;
 pub use files::FilesConfig;
 pub use i18n::{I18nConfig, merge_installed_app_catalogues};
 pub(crate) use load::find_bench_root;

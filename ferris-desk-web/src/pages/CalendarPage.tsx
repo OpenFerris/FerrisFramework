@@ -54,6 +54,7 @@ import {
   staleCalendarFields,
   todayDay,
   type CalendarScale,
+  rangeFilters,
 } from "@/lib/collection-calendar";
 import { CALENDAR_PAGE } from "@/lib/collection-list";
 import { useCollectionActions } from "@/lib/collection-actions";
@@ -209,9 +210,23 @@ export default function CalendarPage() {
 
   // The shared collection bar: switcher, reload and "New". The period, scale
   // and DocType picker stay in the body, where the calendar owns them.
-  useCollectionActions(metaRaw, "calendar", () => {
-    void load();
-  });
+  useCollectionActions(
+    metaRaw,
+    "calendar",
+    () => {
+      void load();
+    },
+    {
+      // The visible month/week is the calendar's own filter set.
+      filters: () => {
+        const current = meta();
+        const range = gridWindow();
+        return current === null || range === null
+          ? []
+          : rangeFilters(current.dateField, current.endField, range.from, range.to);
+      },
+    },
+  );
 
   const pickDoctype = (value: string) => {
     if (value === "") {

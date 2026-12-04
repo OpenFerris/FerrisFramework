@@ -3,6 +3,13 @@
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
+/// Connections `ferris serve` keeps open for the life of the process.
+///
+/// It is a *desired* minimum, not a hard requirement: the server clamps it to
+/// the pool's effective ceiling. SQLite is a single-writer database, so that
+/// ceiling is one and the minimum becomes one instead of failing the boot.
+pub(crate) const SERVER_MIN_CONNECTIONS: u32 = 5;
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct DatabaseConfig {
     pub r#type: String,

@@ -32,8 +32,10 @@ import { useCustomPermissions } from "@/lib/custom-permissions";
 import { tOr } from "@/app/text";
 import {
   useFormBar,
+  type FormBarButton,
   type FormBarMenuGroup,
   type FormBarMenuItem,
+  type FormBarPrimary,
   type FormBarState,
   type FormBarSwitcher,
 } from "@/components/form/form-bar";
@@ -199,19 +201,6 @@ export interface CollectionActionMenuOptions {
  * action's own icon, description and in-flight state travel with the item; a
  * group with no surviving row is omitted instead of opening an empty menu.
  */
-export function collectionActionGroups(
-  options: CollectionActionMenuOptions,
-): FormBarMenuGroup[] {
-  const { actions, surface, runner } = options;
-  const selectionCount = surface.selection?.length ?? surface.facts.selectionCount;
-  const offered = actions
-    .filter(
-      (action) =>
-        collectionActionOffered(action, surface) &&
-        runner.available(action, surface),
-    )
-    .sort(compareActions);
-
 /** A false `enabled_if` hides the row unless the metadata opts into disabled. */
 function collectionActionEnabled(
   action: DeclaredAction,
@@ -227,10 +216,31 @@ function collectionActionEnabled(
   }
 }
 
+/** The offered rows, in the server's `group`/`order`/label order. */
+function offeredCollectionActions(
+  options: CollectionActionMenuOptions,
+): DeclaredAction[] {
+  const { actions, surface, runner } = options;
+  return actions
+    .filter(
+      (action) =>
+        collectionActionOffered(action, surface) &&
+        runner.available(action, surface),
+    )
+    .sort(compareActions);
+}
+
+/** One `group` value per menu section; rows keep the server's order. */
+function collectionMenuGroups(
+  actions: readonly DeclaredAction[],
+  surface: ActionSurface,
+  runner: CollectionActionRunner,
+): FormBarMenuGroup[] {
+  const selectionCount = surface.selection?.length ?? surface.facts.selectionCount;
   const groups: FormBarMenuGroup[] = [];
   let current: FormBarMenuGroup | null = null;
   let currentGroup: string | null = null;
-  for (const action of offered) {
+  for (const action of actions) {
     if (current === null || currentGroup !== action.group) {
       current = { items: [] };
       groups.push(current);
@@ -249,6 +259,78 @@ function collectionActionEnabled(
     current.items.push(item);
   }
   return groups;
+}
+
+/** The menu-only view: every offered row, regardless of placement. */
+export function collectionActionGroups(
+  options: CollectionActionMenuOptions,
+): FormBarMenuGroup[] {
+  return collectionMenuGroups(
+    offeredCollectionActions(options),
+    options.surface,
+    options.runner,
+  );
+}
+
+export interface CollectionActionBarOptions extends CollectionActionMenuOptions {
+  /** The bar already owns a primary (New, the selection menu). */
+  hasPrimary: boolean;
+}
+
+export interface CollectionActionBar {
+  groups: FormBarMenuGroup[];
+  buttons: FormBarButton[];
+  primary: FormBarPrimary | null;
+}
+
+/**
+ * Split the offered rows by `placement`.
+ *
+ * `menu` goes to the "⋯" groups, `toolbar` to labelled buttons, and the first
+ * `primary` takes the bar's primary slot **only when the page has not already
+ * taken it** (New, the list's selection menu); the rest fall back to buttons.
+ * `button` never reaches this surface.
+ */
+export function collectionActionBar(
+  options: CollectionActionBarOptions,
+): CollectionActionBar {
+  const { surface, runner, hasPrimary } = options;
+  const selectionCount = surface.selection?.length ?? surface.facts.selectionCount;
+  const menu: DeclaredAction[] = [];
+  const buttons: FormBarButton[] = [];
+  let primary: FormBarPrimary | null = null;
+
+  for (const action of offeredCollectionActions(options)) {
+    const label = selectionActionLabel(action, selectionCount);
+    const icon = declaredActionIcon(action);
+    const busy = runner.isBusy(action.name);
+    const disabled = !collectionActionEnabled(action, surface);
+    const run = () => runner.run(action, surface);
+
+    if (action.placement === "primary" && !hasPrimary && primary === null) {
+      primary = { label, icon, disabled: disabled || busy, run };
+      continue;
+    }
+    if (action.placement === "menu") {
+      menu.push(action);
+      continue;
+    }
+    buttons.push({
+      label,
+      icon,
+      variant: action.variant === "primary" ? "default" : "outline",
+      title: action.description.trim() !== "" ? action.description : undefined,
+      busy,
+      disabled,
+      run,
+    });
+  }
+
+  return {
+    groups: collectionMenuGroups(menu, surface, runner),
+    buttons,
+    primary,
+  };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -271,6 +353,8 @@ export interface CollectionBarOptions {
   actions: readonly DeclaredAction[];
   /** The action surface this page publishes, see `collectionSurface`. */
   surface: ActionSurface;
+  /** The page already owns a primary (New or the list's selection menu). */
+  hasPrimary?: boolean;
   /** Availability, busy state and execution for the declared rows. */
   runner: CollectionActionRunner;
 }
@@ -304,6 +388,23 @@ export function collectionBarState(options: CollectionBarOptions): FormBarState 
       ? { label: current.label, options: modes, current }
       : null;
 
+  const parts = collectionActionBar({
+    actions,
+    surface,
+    runner,
+    // A board's only primary is New; a page with its own primary passes
+    // `hasPrimary: true` so a declared primary falls back to a toolbar button.
+    hasPrimary: options.hasPrimary ?? mayCreate,
+  });
+  const pagePrimary: FormBarPrimary | null = mayCreate
+    ? {
+        label: tOr("views.common.new", "New"),
+        icon: "plus",
+        disabled: false,
+        run: onNew,
+      }
+    : null;
+
   return {
     status: null,
     doctype: target.doctype,
@@ -316,18 +417,12 @@ export function collectionBarState(options: CollectionBarOptions): FormBarState 
       },
     ],
     switcher,
-    primary: mayCreate
-      ? {
-          label: tOr("views.common.new", "New"),
-          icon: "plus",
-          disabled: false,
-          run: onNew,
-        }
-      : null,
+    primary: pagePrimary ?? parts.primary,
+    buttons: parts.buttons,
     // The same `DocType Action` rows the form renders. A view without a
     // DocType (settings, a plugin page) has no metadata to declare them and
     // publishes none; there is no separate top-bar slot in the WIT contract.
-    groups: collectionActionGroups({ actions, surface, runner }),
+    groups: parts.groups,
   };
 }
 

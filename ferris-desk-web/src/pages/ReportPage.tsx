@@ -323,13 +323,27 @@ export default function ReportPage() {
   // body: they operate on the report's filters, not on the collection. Reload
   // follows whatever body is active, so a selected saved report is not left
   // stale behind a generic re-run.
-  useCollectionActions(meta, "report", () => {
-    if (savedReportActive()) {
-      setSavedRefresh((current) => current + 1);
-      return;
-    }
-    void run();
-  });
+  useCollectionActions(
+    meta,
+    "report",
+    () => {
+      if (savedReportActive()) {
+        setSavedRefresh((current) => current + 1);
+        return;
+      }
+      void run();
+    },
+    {
+      // The report's controls are its filters; a query action receives the
+      // same selection the Run button would apply.
+      filters: () =>
+        reportFilters({
+          period: period(),
+          status: status(),
+          keyword: keyword(),
+        }),
+    },
+  );
 
   const columns = createMemo<ReportColumn[]>(() => reportColumns(meta()));
   const listMeta = createMemo(() => readListMeta(meta()));
