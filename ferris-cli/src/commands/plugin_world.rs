@@ -2,7 +2,7 @@
 //!
 //! A plugin's durable metadata lives in files under its **world**
 //! (`plugins/<app>/`): `doctypes/`, `fixtures/`, `hooks.json`, `reports/`,
-//! `print_formats/`, `server_scripts/`, `client_scripts/` and
+//! `print_formats/`, `server_scripts/`, `client_scripts/`, `actions/` and
 //! `customizations/`. The host reads them there and the database is a
 //! projection: `ferris app install`, `ferris site install-app` and
 //! `ferris migrate` copy the tree into the world and apply it; `serve`/`dev`
@@ -28,8 +28,9 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use ferris_api::app_metadata::{
-    self, ApplyCounters, ApplyReport, CLIENT_SCRIPTS_DIR, DOCTYPES_DIR, FIXTURES_DIR, HOOKS_FILE,
-    MetadataBundle, PRINT_FORMATS_DIR, REPORTS_DIR, SERVER_SCRIPT_DOCTYPE, SERVER_SCRIPTS_DIR,
+    self, ACTIONS_DIR, ApplyCounters, ApplyReport, CLIENT_SCRIPTS_DIR, DOCTYPES_DIR, FIXTURES_DIR,
+    HOOKS_FILE, MetadataBundle, PRINT_FORMATS_DIR, REPORTS_DIR, SERVER_SCRIPT_DOCTYPE,
+    SERVER_SCRIPTS_DIR,
 };
 use ferris_db::Db;
 use ferris_schema::CustomizationStore;
@@ -43,7 +44,7 @@ use tracing::{debug, info};
 /// The names come from [`ferris_api::app_metadata`] so the writer here and the
 /// reader there cannot drift. `customizations/` and `locales/` are not part of
 /// this list: they already have their own copy paths.
-pub const METADATA_ENTRIES: [&str; 7] = [
+pub const METADATA_ENTRIES: [&str; 8] = [
     DOCTYPES_DIR,
     FIXTURES_DIR,
     HOOKS_FILE,
@@ -51,6 +52,7 @@ pub const METADATA_ENTRIES: [&str; 7] = [
     PRINT_FORMATS_DIR,
     SERVER_SCRIPTS_DIR,
     CLIENT_SCRIPTS_DIR,
+    ACTIONS_DIR,
 ];
 
 /// Whether a pass applies a world's exported `customizations/`.
@@ -95,6 +97,7 @@ impl AppliedWorld {
             self.report.print_formats,
             self.report.server_scripts,
             self.report.client_scripts,
+            self.report.actions,
         ];
         counters.iter().all(|counters| counters.total() == 0) && self.schedules == 0
     }
@@ -448,7 +451,7 @@ fn remove_entry(path: &Path) -> Result<bool> {
 pub fn counters_line(report: &ApplyReport) -> String {
     format!(
         "doctypes {} ({} new), fixtures {} ({} new), reports {}, print formats {}, \
-         server scripts {}, client scripts {}",
+         server scripts {}, client scripts {}, actions {} ({} new)",
         report.doctypes.total(),
         report.doctypes.created,
         report.fixtures.total(),
@@ -456,7 +459,9 @@ pub fn counters_line(report: &ApplyReport) -> String {
         report.reports.total(),
         report.print_formats.total(),
         report.server_scripts.total(),
-        report.client_scripts.total()
+        report.client_scripts.total(),
+        report.actions.total(),
+        report.actions.created
     )
 }
 
@@ -467,12 +472,14 @@ const fn merge_report(into: &mut ApplyReport, from: &ApplyReport) {
     merge_counters(&mut into.print_formats, from.print_formats);
     merge_counters(&mut into.server_scripts, from.server_scripts);
     merge_counters(&mut into.client_scripts, from.client_scripts);
+    merge_counters(&mut into.actions, from.actions);
 }
 
 const fn merge_counters(into: &mut ApplyCounters, from: ApplyCounters) {
     into.created += from.created;
     into.updated += from.updated;
     into.skipped += from.skipped;
+    into.deleted += from.deleted;
 }
 
 /// The plugin worlds of an install, in file-name order.

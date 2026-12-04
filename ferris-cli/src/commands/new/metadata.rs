@@ -11,6 +11,7 @@
 //! print_formats/          Print Format rows
 //! server_scripts/         Server Script rows
 //! client_scripts/         Client Script rows
+//! actions/                managed DocType Action rows
 //! ```
 //!
 //! `ferris build` copies this tree into the package's `world/` template, and
@@ -19,19 +20,20 @@
 
 use anyhow::{Context, Result};
 use ferris_api::app_metadata::{
-    CLIENT_SCRIPTS_DIR, DOCTYPES_DIR, FIXTURES_DIR, HOOKS_FILE, PRINT_FORMATS_DIR, REPORTS_DIR,
-    SERVER_SCRIPTS_DIR,
+    ACTIONS_DIR, CLIENT_SCRIPTS_DIR, DOCTYPES_DIR, FIXTURES_DIR, HOOKS_FILE, PRINT_FORMATS_DIR,
+    REPORTS_DIR, SERVER_SCRIPTS_DIR,
 };
 use std::fs;
 use std::path::Path;
 
 /// The directories the scaffold creates empty, so the layout is visible
 /// without inventing metadata the app does not need yet.
-const EMPTY_DIRS: [&str; 4] = [
+const EMPTY_DIRS: [&str; 5] = [
     REPORTS_DIR,
     PRINT_FORMATS_DIR,
     SERVER_SCRIPTS_DIR,
     CLIENT_SCRIPTS_DIR,
+    ACTIONS_DIR,
 ];
 
 /// The scaffold's `Task` `DocType`.
