@@ -11,7 +11,9 @@ import { toast } from "@/components/ui/toast";
  *
  * `App` renders the Solid UI `Toaster`; the shared store means every surface
  * (form, list, dashboard, shell) shows the same toast with the same lifecycle.
- * Errors stay until the user closes them, as the Desk's did.
+ * Errors have no timer, so they stay until the reader closes them: the toaster
+ * always paints a close button (`common.close`), which is what makes that
+ * possible for a keyboard or screen-reader user.
  */
 export function pushToast(level: Level, text: string): void {
   const duration = level === "error" ? Infinity : 6000;
