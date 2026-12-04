@@ -4,7 +4,8 @@
  * The state machine — metadata, `list_open`, effects, commands, filters and the
  * persisted view — lives in `pages/list/use-list-view.ts`; the widgets live in
  * `components/list/`. This module only publishes the bar (reload, import,
- * export, the selection menu and the view switcher) and paints the table.
+ * export, the selection menu, the view switcher and the DocType's declared
+ * actions) and paints the table.
  */
 
 import { useNavigate } from "@solidjs/router";
@@ -17,6 +18,11 @@ import { BulkFailureBanner, BulkRunningBanner, ErrorBanner } from "@/components/
 import { ListSkeleton, ListTable } from "@/components/list/ListTable";
 import { ListToolbar } from "@/components/list/ListToolbar";
 import { createListEngagement } from "@/components/list/use-engagement";
+import {
+  declaredActionGroups,
+  runDocTypeAction,
+} from "@/lib/doctype-actions";
+import { visibleActions, type DocTypeAction } from "@/lib/form-doctype";
 import { viewModes } from "@/lib/list-views";
 import { asRow, documentPath, type Row } from "@/lib/rows";
 import { useListView } from "@/pages/list/use-list-view";
@@ -44,6 +50,7 @@ export default function ListPage() {
     moduleName,
     doctype,
     meta,
+    metaRaw,
     view,
     projection,
     selection,
@@ -113,6 +120,26 @@ export default function ListPage() {
     return { label: current.label, options: modes, current };
   });
 
+  /**
+   * Run one `DocType Action` from the list's "⋯" menu.
+   *
+   * The form, the list and every collection view share this executor, so a
+   * route, a widget and a server method behave the same everywhere. The server
+   * still authorizes the call; a method that may have changed rows re-runs the
+   * list, while navigation leaves the page.
+   */
+  const runAction = (action: DocTypeAction) => {
+    const module = meta()?.module || moduleName() || doctype();
+    void runDocTypeAction(action, {
+      module,
+      navigate: (href) => void navigate(href),
+    }).then((ran) => {
+      if (ran) {
+        void send("Reload");
+      }
+    });
+  };
+
   createTrackedEffect(() => {
     // A Single is edited by `FormPage`; publishing a collection bar here races
     // the form's bar and the last writer wins.
@@ -177,17 +204,26 @@ export default function ListPage() {
                     label: tOr("views.list.export_page", "Export page"),
                     run: () => void exportRows(pageRows()),
                   },
-                  {
-                    label: tOr("views.list.export_selection", "Export selection"),
-                    disabled: selected === 0,
-                    run: () => void exportRows(selectedRows()),
-                  },
+                  // With nothing checked there is no selection to export: the
+                  // row is absent, not drawn inert.
+                  ...(selected === 0
+                    ? []
+                    : [
+                        {
+                          label: tOr(
+                            "views.list.export_selection",
+                            "Export selection",
+                          ),
+                          run: () => void exportRows(selectedRows()),
+                        },
+                      ]),
                 ],
               },
             ]
           : []),
       ],
       switcher: switcher(),
+      groups: declaredActionGroups(visibleActions(metaRaw()), runAction),
       primary:
         selected > 0
           ? canEdit || canErase
@@ -231,7 +267,6 @@ export default function ListPage() {
                 run: () => void navigate(documentPath(moduleName(), doctype(), "new")),
               }
             : null,
-      groups: [],
     });
   });
   onCleanup(() => bar?.publish(null));

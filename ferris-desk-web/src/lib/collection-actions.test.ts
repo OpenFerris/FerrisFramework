@@ -62,6 +62,8 @@ describe("collectionBarState", () => {
       canCreate: true,
       onReload: reload,
       onNew: create,
+      actions: [],
+      onAction: () => undefined,
     });
 
     expect(state.doctype).toBe("Task");
@@ -95,6 +97,8 @@ describe("collectionBarState", () => {
       canCreate: false,
       onReload: () => undefined,
       onNew: () => undefined,
+      actions: [],
+      onAction: () => undefined,
     });
     expect(state.primary).toBeNull();
     expect(state.actions).toHaveLength(1);
@@ -109,7 +113,52 @@ describe("collectionBarState", () => {
       canCreate: false,
       onReload: () => undefined,
       onNew: () => undefined,
+      actions: [],
+      onAction: () => undefined,
     });
     expect(state.switcher).toBeNull();
+  });
+
+  it("publishes the DocType's declared actions as the one extra menu", () => {
+    const run = vi.fn();
+    const action = {
+      name: "close-task",
+      label: "Close task",
+      actionType: "Server Action",
+      action: "myapp.tasks.close",
+      group: null,
+      hidden: false,
+    };
+    const state = collectionBarState({
+      meta,
+      view: "kanban",
+      target: target(),
+      canCreate: false,
+      onReload: () => undefined,
+      onNew: () => undefined,
+      actions: [action],
+      onAction: run,
+    });
+
+    expect(state.groups).toHaveLength(1);
+    const item = state.groups[0]?.items[0];
+    expect(item?.label).toBe("Close task");
+    expect(item?.disabled).toBe(false);
+    item?.run?.();
+    expect(run).toHaveBeenCalledWith(action);
+  });
+
+  it("publishes no menu when the DocType declares no actions", () => {
+    const state = collectionBarState({
+      meta,
+      view: "kanban",
+      target: target(),
+      canCreate: false,
+      onReload: () => undefined,
+      onNew: () => undefined,
+      actions: [],
+      onAction: () => undefined,
+    });
+    expect(state.groups).toEqual([]);
   });
 });
