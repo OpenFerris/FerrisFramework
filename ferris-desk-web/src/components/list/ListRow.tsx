@@ -4,22 +4,36 @@ import { ariaBool } from "@/lib/aria";
  * One row of the list.
  *
  * The row is the largest click target, but every control inside it keeps its
- * own behaviour: the checkbox and the like button are real elements, and a
- * click landing on either does not open the document. The title link and
- * Enter on a focused row are the keyboard paths the hosted Desk provides too.
- * The row carries no extra "⋯" menu: the reference row has none.
+ * own behaviour: the checkbox, the like button and the row-action menu are real
+ * elements, and a click landing on any of them does not open the document. The
+ * title link and Enter on a focused row are the keyboard paths the hosted Desk
+ * provides too.
+ *
+ * A row only grows the trailing "⋯" cell when the DocType declares a
+ * `row_action`; the action rules are evaluated per row by the page and the
+ * surviving rows are handed in. Opening the menu never counts as opening the
+ * document (`stopPropagation` on the trigger, and the menu content lives in a
+ * portal outside the row).
  */
-
 
 import { For, Show } from "solid-js";
 
+import { Icon } from "@/app/icons";
 import { tOr } from "@/app/text";
 import { Badge } from "@/components/ui/badge";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Checkbox } from "@/components/ui/input";
 import { TableCell, TableRow } from "@/components/ui/table";
 import { ListIcon } from "@/components/list/icons";
 import { UserName } from "@/components/form/UserName";
 import type { RowEngagement } from "@/components/list/use-engagement";
+import { declaredActionIcon } from "@/lib/collection-actions";
+import { actionLabel, type DeclaredAction } from "@/lib/form-doctype";
 import { docStatus, stampAge } from "@/lib/list-format";
 import { displayValue, isUserField } from "@/lib/list-meta";
 import { documentPath, rowName, type Row } from "@/lib/rows";
@@ -46,6 +60,11 @@ export interface ListRowProps {
   onSelect: (name: string, selected: boolean) => void;
   onToggleLike: (name: string) => void;
   onOpen: (name: string) => void;
+  /** The eligible per-row actions; absent/empty paints no trailing cell. */
+  rowActions?: readonly DeclaredAction[];
+  /** Whether one action applies to this row (its rule artifact). */
+  rowActionEnabled?: (action: DeclaredAction, row: Row) => boolean;
+  onRowAction?: (action: DeclaredAction, row: Row) => void;
 }
 
 /**
@@ -104,6 +123,12 @@ export function ListRow(props: ListRowProps) {
     column.fieldtype === "Datetime"
       ? stampAge(props.row[column.fieldname]).exact || undefined
       : cellTextFor(column) || undefined;
+
+  /** The declared rows that survive this row's rules. */
+  const menuActions = (): readonly DeclaredAction[] =>
+    (props.rowActions ?? []).filter(
+      (action) => props.rowActionEnabled?.(action, props.row) ?? true,
+    );
 
   return (
     <TableRow
@@ -265,6 +290,66 @@ export function ListRow(props: ListRowProps) {
           </button>
         </div>
       </TableCell>
+
+      {/* The trailing "⋯": only when the DocType declares a row action. The
+          cell is painted for every row (the column is part of the shared
+          template) but the trigger only exists while an action survives this
+          row's rules. */}
+      <Show when={(props.rowActions?.length ?? 0) > 0}>
+        <TableCell class="flex items-center justify-end">
+          <Show when={menuActions().length > 0}>
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                class="inline-flex size-8 items-center justify-center rounded-md border-0 bg-transparent text-muted-foreground shadow-none hover:bg-muted hover:text-foreground max-md:size-10"
+                data-row-action=""
+                aria-label={tOr(
+                  "views.tree.actions_aria",
+                  "Actions for “{label}”",
+                  [["label", name()]],
+                )}
+                title={tOr(
+                  "views.tree.actions_aria",
+                  "Actions for “{label}”",
+                  [["label", name()]],
+                )}
+                onClick={(event) => event.stopPropagation()}
+                onKeyDown={(event) => event.stopPropagation()}
+              >
+                <ListIcon name="more" class="size-4" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" class="w-56">
+                <For each={menuActions()}>
+                  {(action) => (
+                    <DropdownMenuItem
+                      class={
+                        action.variant === "danger" ? "text-destructive" : undefined
+                      }
+                      title={
+                        action.description.trim() !== ""
+                          ? action.description
+                          : undefined
+                      }
+                      // A press inside the menu is never a press on the row:
+                      // the popup is mounted next to the row in some hosts, and
+                      // the row's own click opens the document.
+                      data-row-action=""
+                      onClick={(event) => event.stopPropagation()}
+                      onSelect={() => props.onRowAction?.(action, props.row)}
+                    >
+                      <span class="inline-flex min-w-0 items-center gap-2">
+                        <Show when={declaredActionIcon(action)}>
+                          {(name) => <Icon name={name()} class="size-4 shrink-0" />}
+                        </Show>
+                        <span class="truncate">{actionLabel(action)}</span>
+                      </span>
+                    </DropdownMenuItem>
+                  )}
+                </For>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </Show>
+        </TableCell>
+      </Show>
     </TableRow>
   );
 }
