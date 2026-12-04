@@ -1,8 +1,8 @@
 {
   "schema": 1,
-  "commit": "bd77456",
+  "commit": "08c36e8",
   "git_dirty": false,
-  "generated": "2026-12-01",
+  "generated": "2026-12-04",
   "harness": "ferris-wasm/tests/bench_runtime.rs",
   "contract": "ferris:framework@0.4.0 — 63 async imports, nine async exports, app request/response bodies stream<u8>",
   "note": "Release host and release guest fixtures. Numbers are shared-host observations; the observed range is recorded where the case was repeated. The stream body adds a fixed ~10-15 us per round trip, so the small-body cases are slower than the previous list<u8> baseline; large bodies avoid a full guest-side body allocation. Requests are still buffered by the server and responses are drained into a Vec at the host boundary.",
@@ -21,16 +21,14 @@
   },
   "fixtures": {
     "probe_ok": {
-      "path": "ferris-wasm/tests/fixtures/probe-ok/target/wasm32-wasip2/release/probe_ok.wasm",
-      "bytes": 256465,
-      "sha256": "50474a89ca41694e8a3192e0de05ffca65c8982d0a8419a12933a7053c59d35f",
+      "bytes": 267038,
+      "sha256": "2c0a4b054b16f20d73629c657401ffd0bc298a6b2ec9eb3e66f5f4cc448bf997",
       "profile": "release",
       "target": "wasm32-wasip2"
     },
     "probe_trap": {
-      "path": "ferris-wasm/tests/fixtures/probe-trap/target/wasm32-wasip2/release/probe_trap.wasm",
-      "bytes": 259549,
-      "sha256": "8b3740c2b26a62f730581449458e415579e9ce000e98255c969222f39ff29008",
+      "bytes": 249220,
+      "sha256": "17ddc2463f6b933784683e74b20a415bab820a2ca8551003e96f707e1014e3c5",
       "profile": "release",
       "target": "wasm32-wasip2"
     }
@@ -38,140 +36,218 @@
   "cases": [
     {
       "case": "load",
+      "op": "engine_new",
+      "bytes": 0,
+      "iters": 1,
+      "min_ns": 1567366,
+      "p50_ns": 1567366,
+      "p95_ns": 1567366,
+      "mean_ns": 1567366
+    },
+    {
+      "case": "load",
       "op": "component_from_binary",
-      "bytes": 256465,
+      "bytes": 267038,
       "iters": 5,
-      "p50_ns": 136828619,
-      "runs": 1,
-      "observed_p50_range_ns": [127748836, 141624557],
-      "note": "cranelift, no compile cache"
+      "min_ns": 137544627,
+      "p50_ns": 143351904,
+      "p95_ns": 163763874,
+      "mean_ns": 148638423
     },
     {
       "case": "load",
       "op": "plugin_from_bytes",
-      "bytes": 256465,
+      "bytes": 267038,
       "iters": 5,
-      "p50_ns": 128273832,
-      "runs": 1,
-      "observed_p50_range_ns": [125933372, 136423300],
-      "note": "compile + store limits + grants + world mount + shared Linker + instantiate + _start"
+      "min_ns": 148144690,
+      "p50_ns": 153768375,
+      "p95_ns": 159260795,
+      "mean_ns": 154776848
+    },
+    {
+      "case": "load",
+      "op": "link_instantiate_derived",
+      "bytes": 267038,
+      "iters": 1,
+      "min_ns": 10416471,
+      "p50_ns": 10416471,
+      "p95_ns": 10416471,
+      "mean_ns": 10416471
     },
     {
       "case": "load",
       "op": "reload_first_bytes",
-      "bytes": 256465,
+      "bytes": 267038,
       "iters": 1,
-      "p50_ns": 125484090,
-      "runs": 1
+      "min_ns": 178834652,
+      "p50_ns": 178834652,
+      "p95_ns": 178834652,
+      "mean_ns": 178834652
     },
     {
       "case": "load",
       "op": "reload_same_bytes_cached",
-      "bytes": 256465,
+      "bytes": 267038,
       "iters": 1,
-      "p50_ns": 6631728,
-      "runs": 1,
-      "note": "InstancePre + prepared component reuse; no compilation"
+      "min_ns": 1162852,
+      "p50_ns": 1162852,
+      "p95_ns": 1162852,
+      "mean_ns": 1162852
+    },
+    {
+      "case": "load",
+      "op": "engine_new",
+      "bytes": 0,
+      "iters": 1,
+      "min_ns": 5426549,
+      "p50_ns": 5426549,
+      "p95_ns": 5426549,
+      "mean_ns": 5426549
+    },
+    {
+      "case": "load",
+      "op": "engine_new",
+      "bytes": 0,
+      "iters": 1,
+      "min_ns": 1405782,
+      "p50_ns": 1405782,
+      "p95_ns": 1405782,
+      "mean_ns": 1405782
     },
     {
       "case": "warm",
       "op": "first_boot",
-      "bytes": 256465,
+      "bytes": 267038,
       "iters": 1,
-      "p50_ns": 139396143,
-      "runs": 1,
-      "note": "compile_cache on, cache variables pinned to a freshly deleted directory"
+      "min_ns": 192010672,
+      "p50_ns": 192010672,
+      "p95_ns": 192010672,
+      "mean_ns": 192010672
     },
     {
       "case": "warm",
       "op": "second_boot_new_engine",
-      "bytes": 256465,
+      "bytes": 267038,
       "iters": 1,
-      "p50_ns": 10070088,
-      "runs": 1,
-      "note": "new Engine, same on-disk cache"
+      "min_ns": 13562511,
+      "p50_ns": 13562511,
+      "p95_ns": 13562511,
+      "mean_ns": 13562511
     },
     {
       "case": "warm",
       "op": "second_over_first",
-      "ratio": 13.843,
-      "runs": 1
+      "ratio": 14.157
+    },
+    {
+      "case": "load",
+      "op": "engine_new",
+      "bytes": 0,
+      "iters": 1,
+      "min_ns": 822913,
+      "p50_ns": 822913,
+      "p95_ns": 822913,
+      "mean_ns": 822913
     },
     {
       "case": "call",
       "op": "handle_request",
       "bytes": 0,
       "iters": 500,
-      "p50_ns": 13251,
-      "runs": 1,
-      "note": "stream request/response; includes the stream round-trip overhead"
+      "min_ns": 40665,
+      "p50_ns": 46712,
+      "p95_ns": 67657,
+      "mean_ns": 49461
     },
     {
       "case": "call",
       "op": "handle_request_64k_body",
       "bytes": 65536,
       "iters": 100,
-      "p50_ns": 33651,
-      "runs": 1,
-      "note": "borrowed Request path; stream body"
+      "min_ns": 77256,
+      "p50_ns": 98457,
+      "p95_ns": 119340,
+      "mean_ns": 99680
     },
     {
       "case": "call",
       "op": "handle_request_owned_64k_body",
       "bytes": 65536,
       "iters": 100,
-      "p50_ns": 31627,
-      "runs": 1,
-      "note": "request moved into the guest call, stream body"
+      "min_ns": 71036,
+      "p50_ns": 76735,
+      "p95_ns": 85455,
+      "mean_ns": 76975
     },
     {
       "case": "call",
       "op": "handle_method",
       "bytes": 0,
       "iters": 500,
-      "p50_ns": 12076,
-      "runs": 1
+      "min_ns": 34896,
+      "p50_ns": 40714,
+      "p95_ns": 48716,
+      "mean_ns": 41223
     },
     {
       "case": "call",
       "op": "doctype_event",
       "bytes": 0,
       "iters": 500,
-      "p50_ns": 3481,
-      "runs": 1
+      "min_ns": 11380,
+      "p50_ns": 11937,
+      "p95_ns": 13319,
+      "mean_ns": 12231
+    },
+    {
+      "case": "load",
+      "op": "engine_new",
+      "bytes": 0,
+      "iters": 1,
+      "min_ns": 766873,
+      "p50_ns": 766873,
+      "p95_ns": 766873,
+      "mean_ns": 766873
     },
     {
       "case": "stream",
       "op": "handle_stream",
       "bytes": 1024,
       "iters": 500,
-      "p50_ns": 6514,
-      "runs": 1
+      "min_ns": 14529,
+      "p50_ns": 20476,
+      "p95_ns": 29844,
+      "mean_ns": 22440
     },
     {
       "case": "stream",
       "op": "handle_stream",
       "bytes": 65536,
       "iters": 100,
-      "p50_ns": 17559,
-      "runs": 1
+      "min_ns": 27372,
+      "p50_ns": 27876,
+      "p95_ns": 36023,
+      "mean_ns": 28913
     },
     {
       "case": "stream",
       "op": "handle_stream",
       "bytes": 524288,
       "iters": 100,
-      "p50_ns": 82372,
-      "runs": 1
+      "min_ns": 145642,
+      "p50_ns": 154647,
+      "p95_ns": 187285,
+      "mean_ns": 159440
     },
     {
-      "case": "trap",
-      "op": "trap_plus_recovery",
-      "bytes": 259549,
-      "iters": 5,
-      "p50_ns": 4845330,
-      "runs": 1,
-      "note": "prepared component reuse; no recompilation"
+      "case": "load",
+      "op": "engine_new",
+      "bytes": 0,
+      "iters": 1,
+      "min_ns": 743379,
+      "p50_ns": 743379,
+      "p95_ns": 743379,
+      "mean_ns": 743379
     },
     {
       "case": "conc",
@@ -179,8 +255,8 @@
       "apps": 1,
       "threads": 1,
       "calls": 300,
-      "per_call_ns": 22144,
-      "runs": 1
+      "total_ns": 18399979,
+      "per_call_ns": 61333
     },
     {
       "case": "conc",
@@ -188,9 +264,8 @@
       "apps": 1,
       "threads": 4,
       "calls": 1200,
-      "per_call_ns": 23519,
-      "runs": 1,
-      "note": "one app serializes on its store lock"
+      "total_ns": 60669959,
+      "per_call_ns": 50558
     },
     {
       "case": "conc",
@@ -198,53 +273,98 @@
       "apps": 4,
       "threads": 4,
       "calls": 1200,
-      "per_call_ns": 13922,
-      "runs": 1
+      "total_ns": 32452077,
+      "per_call_ns": 27043
+    },
+    {
+      "case": "load",
+      "op": "engine_new",
+      "bytes": 0,
+      "iters": 1,
+      "min_ns": 1348103,
+      "p50_ns": 1348103,
+      "p95_ns": 1348103,
+      "mean_ns": 1348103
+    },
+    {
+      "case": "trap",
+      "op": "trap_plus_recovery",
+      "bytes": 249220,
+      "iters": 5,
+      "min_ns": 598467,
+      "p50_ns": 740692,
+      "p95_ns": 1013240,
+      "mean_ns": 758367
     },
     {
       "case": "rss",
       "op": "after_load",
       "plugins": 1,
-      "peak_kb": 55796,
+      "peak_kb": 53480,
       "runs": 1
     },
     {
       "case": "rss",
       "op": "after_load",
       "plugins": 2,
-      "peak_kb": 61056,
+      "peak_kb": 59916,
       "runs": 1
     },
     {
       "case": "rss",
       "op": "after_load",
       "plugins": 4,
-      "peak_kb": 68652,
+      "peak_kb": 70512,
       "runs": 1
     },
     {
       "case": "rss",
       "op": "after_load",
       "plugins": 8,
-      "peak_kb": 74016,
+      "peak_kb": 78504,
       "runs": 1
     }
   ],
   "pre_optimization": {
     "note": "Earlier runs on this branch. They are not directly comparable to the stream/async contract; the meaningful comparisons are the same-process ratios and the reload/trap delta.",
-    "list_bodies_call_handle_request_p50_ns": [7150, 13057],
-    "list_bodies_call_handle_request_64k_p50_ns": [19560, 20820],
-    "list_bodies_stream_64k_p50_ns": [18920, 64602],
-    "trap_plus_recovery_p50_ns": [4360000, 9011538],
-    "reload_same_bytes_cached_p50_ns": [6631728, 10949624],
-    "warm_second_over_first": [13.843, 20.411],
-    "rss_peak_kb_1_2_4_8_apps": [51292, 56092, 65268, 69632]
+    "list_bodies_call_handle_request_p50_ns": [
+      7150,
+      13057
+    ],
+    "list_bodies_call_handle_request_64k_p50_ns": [
+      19560,
+      20820
+    ],
+    "list_bodies_stream_64k_p50_ns": [
+      18920,
+      64602
+    ],
+    "trap_plus_recovery_p50_ns": [
+      4360000,
+      9011538
+    ],
+    "reload_same_bytes_cached_p50_ns": [
+      6631728,
+      10949624
+    ],
+    "warm_second_over_first": [
+      13.843,
+      20.411
+    ],
+    "rss_peak_kb_1_2_4_8_apps": [
+      51292,
+      56092,
+      65268,
+      69632
+    ]
   },
   "unverified": [
     "Absolute values are shared-host observations; compare ratios measured in the same process.",
-    "The stream contract adds a fixed overhead; small-body callers that do not need streaming should keep their payloads in a dedicated buffered interface in a future contract.",
-    "End-to-end response streaming to axum (holding the store lock for the body lifetime) is not implemented; the body is drained at the host boundary.",
-    "A guest that returns a reader and never writes/drops the writer parks the drain; a stream timeout must replace the instance.",
+    "The host was under concurrent load for this run (ferris dev); call p50 values are higher than the idle-host bd77456 baseline and should not be read as a regression without a quiet rerun.",
+    "RSS was measured in separate processes (FERRIS_BENCH_MODE=rss) after the call benchmark.",
+    "End-to-end response streaming to axum is not implemented; the body is bounded and drained at the host boundary.",
+    "A guest that never closes its response writer is stopped by the host wall-clock drain timeout and the instance is replaced.",
     "No valid threaded ferris-app exists to benchmark."
-  ]
+  ],
+  "measurement_note": "This run was taken while a concurrent ferris dev process was active on the same host. Absolute call numbers are not directly comparable to the bd77456 baseline; use the same-process ratios (warm, reload/first) and the RSS figures. The per-call gate is disabled for one-instance pools, so the lock-wait metric remains the store lock."
 }

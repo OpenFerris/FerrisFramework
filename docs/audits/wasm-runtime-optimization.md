@@ -240,8 +240,12 @@ A strict audit of the merged runtime found and closed:
   items explicitly listed as future phases.
 - The benchmark harness is `ferris-wasm/tests/bench_runtime.rs` and the measured
   baseline is `benchmarks/wasm/baseline.json`.
-- Numbers are single-session observations unless stated; a final median-of-three
-  run is still required.
+- The 2026-12-04 baseline was regenerated at `08c36e8`; a concurrent
+  `ferris dev` process was active, so its absolute call numbers are noted in
+  `measurement_note` and are not directly comparable to the earlier idle-host
+  baseline. The in-process ratios and the separately measured RSS are the
+  useful signal; a quiet median-of-three run is still required before quoting
+  absolute latency.
 - FerrisCore and FerrisFramework both remain at 0.4.0 during development. The
   shared-version policy fixes the number at release time; this branch does not
   edit the Core checkout.
