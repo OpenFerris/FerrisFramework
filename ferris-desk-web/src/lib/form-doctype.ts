@@ -97,6 +97,17 @@ function readContext(value: unknown): ActionContext {
   return oneOf(normalized, CONTEXTS, "document");
 }
 
+/** What an action receives when its row does not name a target. */
+function derivedTarget(context: ActionContext): ActionTarget {
+  if (context === "collection") {
+    return "selection";
+  }
+  if (context === "global") {
+    return "none";
+  }
+  return "document";
+}
+
 /** One `Widget Param` row, shared with dashboard widgets. */
 function readWidgetParam(entry: unknown): WidgetParam | null {
   const param = record(entry);
@@ -161,6 +172,8 @@ export function readActions(meta: unknown): DeclaredAction[] {
     const label = text(action["label"]);
     const order = action["order"];
     const successMessage = text(action["success_message"]);
+    const context = readContext(action["context"]);
+    const target = oneOf(action["target"], TARGETS, derivedTarget(context));
     return [
       {
         name: text(action["name"]),
@@ -168,8 +181,8 @@ export function readActions(meta: unknown): DeclaredAction[] {
         label,
         actionType: text(action["action_type"]) || "Server Action",
         action: text(action["action"]),
-        context: readContext(action["context"]),
-        target: oneOf(action["target"], TARGETS, "document"),
+        context,
+        target,
         placement: oneOf(action["placement"], PLACEMENTS, "menu"),
         group: text(action["group"]),
         order: typeof order === "number" && Number.isFinite(order) ? order : 0,

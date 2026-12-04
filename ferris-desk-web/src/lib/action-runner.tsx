@@ -244,6 +244,12 @@ export function createActionRunner(deps: ActionRunnerDeps): ActionRunner {
 
   /** The target matches what the surface carries. */
   const allowsTarget = (action: DeclaredAction, surface: ActionSurface): boolean => {
+    // `Document + Collection` is one row serving two payloads: the form hands
+    // it the document and the collection hands it the selection/filters. The
+    // stored `target` only constrains a collection-only action.
+    if (action.context === "both") {
+      return true;
+    }
     const selection = surface.selection?.length ?? surface.facts.selectionCount;
     switch (action.target) {
       case "selection":
