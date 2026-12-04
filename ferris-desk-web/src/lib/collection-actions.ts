@@ -1,5 +1,6 @@
 /**
- * The collection views' contribution to the global top bar.
+ * The collection views' contribution to the global top bar, and the surfaces
+ * their declared `DocType Action` rows run against.
  *
  * Every collection route (list, kanban, calendar, tree, gantt, report) is a
  * peer: the same DocType, the same module, one URL per mode. The Leptos Desk
@@ -9,41 +10,55 @@
  * `use_collection_actions`) — instead of letting each view draw its own
  * toolbar.
  *
- * This is the Solid twin of that function. The page keeps its own metadata
- * signal (the raw `DynMeta` payload), passes the mode it renders and its own
- * refresh callback, and this hook publishes into the shell registry in
- * `components/form/form-bar.tsx`. The shell owns the bar, so a page cannot hand
- * it props: the registry is the seam.
+ * This is the Solid twin of that function, now over the shared action model:
+ * `collection-surface.ts` builds the `ActionSurface` a collection hands the
+ * runner (selection, applied filters, the synthetic rule facts), and
+ * `collectionActionGroups` turns the declared rows into the bar's "⋯" menu.
+ * The page keeps its own metadata signal (the raw `DynMeta` payload), passes
+ * the mode it renders and its own refresh callback, and this hook publishes
+ * into the shell registry in `components/form/form-bar.tsx`. The shell owns the
+ * bar, so a page cannot hand it props: the registry is the seam.
  *
- * The pure half (`resolveCollectionTarget`, `collectionBarState`) is separate
+ * The pure half (`collectionActionGroups`, `collectionBarState`) is separate
  * from the hook so the rules can be pinned without a router or a session.
  */
 
 import { useNavigate, useParams } from "@solidjs/router";
-import { createEffect, onCleanup, type Accessor } from "solid-js";
+import { createEffect, createSignal, onCleanup, type Accessor } from "solid-js";
 
+import { iconFor } from "@/app/icons";
 import { useSession } from "@/app/session";
 import { tOr } from "@/app/text";
 import {
   useFormBar,
+  type FormBarMenuGroup,
+  type FormBarMenuItem,
   type FormBarState,
   type FormBarSwitcher,
 } from "@/components/form/form-bar";
+import type { ListIconName } from "@/components/list/icons";
+import { type ActionRunner, type ActionSurface } from "@/lib/action-model";
+import { useActionRunner } from "@/lib/action-runner";
+import { collectionFacts, collectionSurface } from "@/lib/collection-surface";
 import {
-  declaredActionGroups,
-  runDocTypeAction,
-} from "@/lib/doctype-actions";
-import {
+  actionLabel,
   visibleActions,
-  type DocTypeAction,
+  type DeclaredAction,
 } from "@/lib/form-doctype";
-import { canCreate, readListMeta, type ListMeta } from "@/lib/list-meta";
+import {
+  canCreate as metaCanCreate,
+  canDelete as metaCanDelete,
+  canWrite as metaCanWrite,
+  readListMeta,
+  type ListMeta,
+} from "@/lib/list-meta";
 import {
   viewModes,
   type CollectionView,
   type CollectionViewMode,
 } from "@/lib/list-views";
 import { documentPath } from "@/lib/rows";
+import { loadDesk, type RulesArtifact } from "@/lib/wasm";
 
 /** Where a collection's documents live: module, DocType and the create URL. */
 export interface CollectionTarget {
@@ -71,6 +86,158 @@ export function resolveCollectionTarget(
   return { module, doctype, newHref: documentPath(module, doctype, "new") };
 }
 
+/* -------------------------------------------------------------------------- */
+/* The "⋯" menu                                                                */
+/* -------------------------------------------------------------------------- */
+
+/** The runner calls the bar needs; `ActionRunner` satisfies it. */
+export type CollectionActionRunner = Pick<
+  ActionRunner,
+  "available" | "run" | "isBusy"
+>;
+
+/**
+ * Whether the collection bar may offer one declared row.
+ *
+ * This is the bar's own policy on top of `runner.available`:
+ *
+ * - `context` must include collections (`collection`/`both`); a document or
+ *   global action belongs to another surface;
+ * - `placement = button` is reserved for a `Button` field, so the bar declines
+ *   it (menu/toolbar/primary all reach the one "⋯" menu);
+ * - `target = selection` needs a checked row, `query` always applies, and
+ *   `document`/`none` cannot be answered by a collection request.
+ */
+export function collectionActionOffered(
+  action: DeclaredAction,
+  surface: ActionSurface,
+): boolean {
+  if (action.hidden || action.placement === "button") {
+    return false;
+  }
+  if (action.context !== "collection" && action.context !== "both") {
+    return false;
+  }
+  const selection = surface.selection?.length ?? surface.facts.selectionCount;
+  switch (action.target) {
+    case "selection":
+      return selection > 0;
+    case "query":
+      return true;
+    default:
+      return false;
+  }
+}
+
+/**
+ * The label a selection action shows, with the checked count appended.
+ *
+ * UI decision: the count is part of the affordance ("Reconocer (3)"), so the
+ * operator knows how many documents the click will touch before opening the
+ * confirmation. The author keeps control: a label containing `{count}` is
+ * interpolated instead of suffixed, so the token can sit anywhere in the text.
+ */
+export function selectionActionLabel(
+  action: DeclaredAction,
+  selectionCount: number,
+): string {
+  const label = actionLabel(action);
+  if (action.target !== "selection" || selectionCount <= 0) {
+    return label;
+  }
+  if (label.includes("{count}")) {
+    return label.replaceAll("{count}", String(selectionCount));
+  }
+  return `${label} (${selectionCount})`;
+}
+
+/**
+ * A declared icon as the bar's narrower name union.
+ *
+ * The resolver paints a `Circle` for an unknown Lucide name, while the action
+ * contract says an unknown icon means *no* icon. Resolve once here and omit
+ * the property when the name is not in the curated map. The row menu uses the
+ * same rule, so both surfaces drop the same unknown names.
+ */
+export function declaredActionIcon(
+  action: DeclaredAction,
+): ListIconName | undefined {
+  const declared = action.icon.trim();
+  if (declared === "") {
+    return undefined;
+  }
+  if (iconFor(declared) === "circle" && declared.toLowerCase() !== "circle") {
+    return undefined;
+  }
+  return declared as ListIconName;
+}
+
+/** Server order mirrored locally: group (empty first), order, then label. */
+function compareActions(left: DeclaredAction, right: DeclaredAction): number {
+  if (left.group !== right.group) {
+    return left.group.localeCompare(right.group);
+  }
+  if (left.order !== right.order) {
+    return left.order - right.order;
+  }
+  return actionLabel(left).localeCompare(actionLabel(right));
+}
+
+export interface CollectionActionMenuOptions {
+  /** The DocType's declared rows (hidden ones included; filtered here). */
+  actions: readonly DeclaredAction[];
+  surface: ActionSurface;
+  runner: CollectionActionRunner;
+}
+
+/**
+ * Build the bar's menu groups from the declared rows.
+ *
+ * Each `group` value becomes one menu section (the bar draws a divider between
+ * groups), and the rows inside keep the server's `order`/label order. The
+ * action's own icon, description and in-flight state travel with the item; a
+ * group with no surviving row is omitted instead of opening an empty menu.
+ */
+export function collectionActionGroups(
+  options: CollectionActionMenuOptions,
+): FormBarMenuGroup[] {
+  const { actions, surface, runner } = options;
+  const selectionCount = surface.selection?.length ?? surface.facts.selectionCount;
+  const offered = actions
+    .filter(
+      (action) =>
+        collectionActionOffered(action, surface) &&
+        runner.available(action, surface),
+    )
+    .sort(compareActions);
+
+  const groups: FormBarMenuGroup[] = [];
+  let current: FormBarMenuGroup | null = null;
+  let currentGroup: string | null = null;
+  for (const action of offered) {
+    if (current === null || currentGroup !== action.group) {
+      current = { items: [] };
+      groups.push(current);
+      currentGroup = action.group;
+    }
+    const item: FormBarMenuItem = {
+      label: selectionActionLabel(action, selectionCount),
+      icon: declaredActionIcon(action),
+      description:
+        action.description.trim() !== "" ? action.description : undefined,
+      destructive: action.variant === "danger" ? true : undefined,
+      busy: runner.isBusy(action.name),
+      run: () => runner.run(action, surface),
+    };
+    current.items.push(item);
+  }
+  return groups;
+}
+
+/* -------------------------------------------------------------------------- */
+/* The bar                                                                     */
+/* -------------------------------------------------------------------------- */
+
 /** The state a collection route publishes into the shell bar. */
 export interface CollectionBarOptions {
   meta: ListMeta;
@@ -84,9 +251,11 @@ export interface CollectionBarOptions {
   /** Navigate to the create form; the hook builds it from `target.newHref`. */
   onNew: () => void;
   /** The DocType's declared actions, hidden rows already excluded. */
-  actions: readonly DocTypeAction[];
-  /** Run one action through the shared `runDocTypeAction` path. */
-  onAction: (action: DocTypeAction) => void;
+  actions: readonly DeclaredAction[];
+  /** The action surface this page publishes, see `collectionSurface`. */
+  surface: ActionSurface;
+  /** Availability, busy state and execution for the declared rows. */
+  runner: CollectionActionRunner;
 }
 
 /**
@@ -96,7 +265,8 @@ export interface CollectionBarOptions {
  * declares more than one mode), the icon-only reload, and "New" as the primary
  * while the metadata grants creation. Status stays empty: a collection has no
  * document lifecycle. The "⋯" group carries the DocType's declared actions,
- * exactly as on the form, and is absent when the DocType declares none.
+ * exactly as on the form, and is absent when none survives the surface's
+ * context/target filters.
  */
 export function collectionBarState(options: CollectionBarOptions): FormBarState {
   const {
@@ -107,7 +277,8 @@ export function collectionBarState(options: CollectionBarOptions): FormBarState 
     onReload,
     onNew,
     actions,
-    onAction,
+    surface,
+    runner,
   } = options;
   const modes: CollectionViewMode[] = viewModes(meta, target.module, target.doctype);
   const current = modes.find((mode) => mode.id === view) ?? modes[0];
@@ -139,8 +310,21 @@ export function collectionBarState(options: CollectionBarOptions): FormBarState 
     // The same `DocType Action` rows the form renders. A view without a
     // DocType (settings, a plugin page) has no metadata to declare them and
     // publishes none; there is no separate top-bar slot in the WIT contract.
-    groups: declaredActionGroups(actions, onAction),
+    groups: collectionActionGroups({ actions, surface, runner }),
   };
+}
+
+/** The optional surface inputs a collection page can supply. */
+export interface CollectionActionOptions {
+  /**
+   * The runner to use. Omitted in product code: the shell's
+   * `ActionRunnerProvider` is mounted once beside the session.
+   */
+  runner?: ActionRunner;
+  /** The checked names, when the view can select rows (the list). */
+  selection?: Accessor<readonly string[]>;
+  /** The applied advanced + quick filters, forwarded to a `query` action. */
+  filters?: Accessor<readonly unknown[]>;
 }
 
 /**
@@ -148,38 +332,47 @@ export function collectionBarState(options: CollectionBarOptions): FormBarState 
  *
  * Call it once during the page's setup with the raw metadata signal the page
  * already fetched. The effect re-publishes when the metadata (or the route's
- * module/DocType) changes, publishes nothing while it is absent, and clears the
- * registry on unmount so the next route starts from its own bar.
+ * module/DocType, the selection or the filters) changes, publishes nothing
+ * while it is absent, and clears the registry on unmount so the next route
+ * starts from its own bar.
  *
  * `rawMeta` is `unknown` on purpose: it is the server payload, read through
- * `readListMeta` exactly once per publish.
+ * `readListMeta` exactly once per publish. The rule evaluator is the `list`
+ * artifact (`loadDesk("list")`, cached with the page's own copy); until it
+ * answers, every expression fails open and no action is hidden by a slow
+ * module.
  */
 export function useCollectionActions(
   rawMeta: Accessor<unknown>,
   view: CollectionView,
   onReload: () => void,
+  options: CollectionActionOptions = {},
 ): void {
   const registry = useFormBar();
   const navigate = useNavigate();
   const params = useParams();
   const session = useSession();
+  // The shell provides the runner in product code; a test or an embedded
+  // surface can hand its own and avoid mounting the provider.
+  const runner = options.runner ?? useActionRunner();
+  const [rules, setRules] = createSignal<RulesArtifact | null>(null);
 
-  const runAction = (action: DocTypeAction) => {
-    const target = resolveCollectionTarget(
-      readListMeta(rawMeta()),
-      params.module ?? "",
-      params.doctype ?? "",
-    );
-    void runDocTypeAction(action, {
-      module: target.module,
-      navigate: (href) => void navigate(href),
-    }).then((ran) => {
-      // A method may have changed the rows; a route or widget has left the page.
-      if (ran) {
-        onReload();
+  // One artifact per app: the list page already loaded it, and a board that
+  // declares no rule-bearing action never waits on it. A failure is not
+  // retried here; `evaluate` fails open until a later mount loads it.
+  createEffect(
+    () => rules() === null,
+    (missing) => {
+      if (!missing) {
+        return;
       }
-    });
-  };
+      void loadDesk("list").then((loaded) => {
+        if (loaded.ok) {
+          setRules(loaded.module);
+        }
+      });
+    },
+  );
 
   createEffect(
     () => {
@@ -197,17 +390,35 @@ export function useCollectionActions(
         params.doctype ?? "",
       );
       const roles = session.user()?.roles ?? [];
+      const selection = options.selection?.() ?? [];
+      const filters = options.filters?.() ?? [];
+      const surface = collectionSurface({
+        doctype: target.doctype,
+        facts: collectionFacts({
+          roles,
+          canWrite: metaCanWrite(meta, roles),
+          canCreate: metaCanCreate(meta, roles),
+          canDelete: metaCanDelete(meta, roles),
+          selectionCount: selection.length,
+        }),
+        artifact: rules(),
+        selection,
+        filters,
+        navigate: (href) => void navigate(href),
+        onRefreshList: onReload,
+      });
       return collectionBarState({
         meta,
         view,
         target,
-        canCreate: canCreate(meta, roles),
+        canCreate: metaCanCreate(meta, roles),
         onReload,
         onNew: () => {
           void navigate(target.newHref);
         },
         actions: visibleActions(raw),
-        onAction: runAction,
+        surface,
+        runner,
       });
     },
     (state) => {

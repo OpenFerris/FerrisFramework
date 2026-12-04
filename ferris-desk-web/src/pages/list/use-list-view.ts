@@ -428,6 +428,8 @@ export function useListView() {
     meta,
     /** The raw `DynMeta` payload: the bar reads declared actions from it. */
     metaRaw,
+    /** The `list` artifact, so the bar can evaluate action rules with it. */
+    artifact,
     view,
     projection,
     selection,

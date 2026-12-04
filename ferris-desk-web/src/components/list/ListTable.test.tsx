@@ -7,12 +7,13 @@
  * by the parity audit, not here.
  */
 
-import { cleanup, render, screen } from "@solidjs/testing-library";
+import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
+import type { DeclaredAction } from "@/lib/form-doctype";
 import type { ListView } from "@/types/bridge";
 
-import { ListTable } from "./ListTable";
+import { ListTable, type ListTableProps } from "./ListTable";
 
 /** jsdom ships no `matchMedia`; the table uses it for the phone row height. */
 const noMedia = {
@@ -37,6 +38,10 @@ beforeAll(() => {
   canvasContext = vi
     .spyOn(HTMLCanvasElement.prototype, "getContext")
     .mockReturnValue(null);
+  // The row menu focuses its first item on open; jsdom implements no scrolling
+  // and no Web Animations, which the popup's presence checks call.
+  Element.prototype.scrollIntoView = vi.fn();
+  Element.prototype.getAnimations = (() => []) as typeof Element.prototype.getAnimations;
 });
 
 afterAll(() => {
@@ -101,7 +106,11 @@ function listView(overrides: Partial<ListView> = {}): ListView {
   };
 }
 
-function renderTable(view: ListView, filtered = false) {
+function renderTable(
+  view: ListView,
+  filtered = false,
+  extra: Partial<ListTableProps> = {},
+) {
   const noop = vi.fn();
   render(() => (
     <ListTable
@@ -125,8 +134,67 @@ function renderTable(view: ListView, filtered = false) {
       onOpen={noop}
       onCreate={noop}
       onClearFilters={noop}
+      {...extra}
     />
   ));
+}
+
+/** One row action declaration; only the fields the row menu reads matter. */
+function rowAction(overrides: Partial<DeclaredAction> = {}): DeclaredAction {
+  return {
+    name: "acknowledge",
+    doctype: "Task",
+    label: "Acknowledge",
+    actionType: "Server Action",
+    action: "myapp.tasks.acknowledge",
+    context: "document",
+    target: "document",
+    placement: "menu",
+    group: "",
+    order: 0,
+    icon: "",
+    variant: "default",
+    description: "",
+    requires: "",
+    visibleIf: "",
+    enabledIf: "",
+    showDisabled: false,
+    confirm: false,
+    confirmMessage: "",
+    params: [],
+    successMessage: "Acknowledged",
+    refresh: "auto",
+    resultView: "toast",
+    rowAction: true,
+    hidden: false,
+    app: "",
+    managed: false,
+    ...overrides,
+  };
+}
+
+/** A loaded page with one row, enough for the row menu to exist. */
+function viewWithRow(overrides: Partial<ListView> = {}): ListView {
+  return listView({
+    rows: [
+      {
+        name: "TASK-1",
+        subject: "Fix the printer",
+        status: "Open",
+        docstatus: 0,
+        modified: "2026-01-02T03:04:05Z",
+      },
+    ],
+    total: 1,
+    ...overrides,
+  });
+}
+
+/** The shared grid template every header and row must carry. */
+function gridTemplates(): string[] {
+  return Array.from(document.querySelectorAll<HTMLElement>('[role="row"]')).map(
+    (row) => row.style.gridTemplateColumns,
+  );
 }
 
 describe("ListTable", () => {
@@ -159,6 +227,119 @@ describe("ListTable", () => {
     ).toBeTruthy();
     expect(screen.getByRole("button", { name: "Clear filters" })).toBeTruthy();
     expect(screen.queryByText("No documents yet.")).toBeNull();
+  });
+
+  it("adds no row-action column when the DocType declares none", () => {
+    renderTable(viewWithRow());
+
+    const table = screen.getByRole("table", { name: "Task documents" });
+    // Two metadata columns, the select track, status and meta = five columns.
+    expect(table.getAttribute("aria-colcount")).toBe("5");
+    expect(screen.queryByRole("columnheader", { name: "Actions" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /Actions for/ }),
+    ).toBeNull();
+  });
+
+  it("adds one shared row-action track for the header and every row", () => {
+    renderTable(viewWithRow(), false, { rowActions: [rowAction()] });
+
+    const table = screen.getByRole("table", { name: "Task documents" });
+    expect(table.getAttribute("aria-colcount")).toBe("6");
+    expect(screen.getByRole("columnheader", { name: "Actions" })).toBeTruthy();
+
+    const templates = gridTemplates();
+    // The header and the virtual row are two separate CSS grids; they must
+    // receive the exact same measured template, including the extra track.
+    expect(templates).toHaveLength(2);
+    expect(templates[0]).toBe(templates[1]);
+    expect(templates[0]).toContain("2.5rem");
+    // A track is either a bare token or `minmax(px, 1fr)`; the row-action
+    // track is appended, so the header keeps one more than the bare count.
+    expect(templates[0]).toMatch(/ 2\.5rem$/);
+  });
+
+  it("keeps the metadata template unchanged when the row column is added", () => {
+    const { unmount } = render(() => (
+      <ListTable
+        view={viewWithRow()}
+        module="Desk"
+        doctype="Task"
+        titleField="subject"
+        selected={new Set<string>()}
+        engagement={{}}
+        likePending={false}
+        filtered={false}
+        onlyLiked={false}
+        canCreate
+        onPage={vi.fn()}
+        onPageSize={vi.fn()}
+        onSort={vi.fn()}
+        onSelectAll={vi.fn()}
+        onSelectRow={vi.fn()}
+        onToggleLike={vi.fn()}
+        onToggleOnlyLiked={vi.fn()}
+        onOpen={vi.fn()}
+        onCreate={vi.fn()}
+        onClearFilters={vi.fn()}
+      />
+    ));
+    const without = gridTemplates()[0] ?? "";
+    unmount();
+    cleanup();
+
+    renderTable(viewWithRow(), false, { rowActions: [rowAction()] });
+    const withColumn = gridTemplates()[0] ?? "";
+
+    // Only the trailing track is appended; the measured columns keep their
+    // order and widths, so adding the menu never reshuffles the table.
+    expect(withColumn.startsWith(`${without} `)).toBe(true);
+    expect(withColumn.slice(without.length + 1)).toBe("2.5rem");
+  });
+
+  it("runs a row action with its row and does not open the document", async () => {
+    const onOpen = vi.fn();
+    const onRowAction = vi.fn();
+    renderTable(viewWithRow(), false, {
+      onOpen,
+      rowActions: [rowAction()],
+      onRowAction,
+    });
+
+    const trigger = screen.getByRole("button", { name: /Actions for/ });
+    fireEvent.click(trigger);
+    expect(onOpen).not.toHaveBeenCalled();
+
+    // The popup renders with `popover="manual"`; the accessibility-tree query
+    // treats that as hidden under jsdom, so find the row by its text and click
+    // its menuitem ancestor.
+    const label = await screen.findByText("Acknowledge");
+    const item = label.closest('[role="menuitem"]');
+    expect(item).toBeTruthy();
+    fireEvent.click(item as Element);
+
+    expect(onRowAction).toHaveBeenCalledTimes(1);
+    const [sent, row] = onRowAction.mock.calls[0] as [
+      DeclaredAction,
+      Record<string, unknown>,
+    ];
+    expect(sent.name).toBe("acknowledge");
+    expect(row["name"]).toBe("TASK-1");
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it("keeps the column but hides an action the row's rules refuse", () => {
+    renderTable(viewWithRow(), false, {
+      rowActions: [rowAction()],
+      rowActionEnabled: () => false,
+    });
+
+    // The track and its header stay (the template is shared)…
+    expect(screen.getByRole("columnheader", { name: "Actions" })).toBeTruthy();
+    // …but this row offers no trigger.
+    expect(
+      screen.queryByRole("button", { name: /Actions for/ }),
+    ).toBeNull();
   });
 
   it("centres the empty state over the viewport instead of below the table", () => {
