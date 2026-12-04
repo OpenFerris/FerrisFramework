@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   actionFactsFields,
+  documentVersion,
   sessionFacts,
   type ActionFacts,
   type DeclaredAction,
@@ -319,5 +320,14 @@ describe("sessionFacts", () => {
     });
     expect(merged.roles).toBe("Custom");
     expect(merged.user).toBe("grace");
+  });
+});
+
+describe("documentVersion", () => {
+  it("reads the modified token when the document carries one", () => {
+    expect(documentVersion({ modified: 7 })).toBe(7);
+    expect(documentVersion({ modified: "2026-12-04" })).toBe("2026-12-04");
+    expect(documentVersion({})).toBeUndefined();
+    expect(documentVersion(null)).toBeUndefined();
   });
 });

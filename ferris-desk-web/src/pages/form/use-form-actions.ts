@@ -18,6 +18,7 @@ import { useNavigate } from "@solidjs/router";
 
 import { useSession } from "@/app/session";
 import { useCustomPermissions } from "@/lib/custom-permissions";
+import { documentVersion } from "@/lib/action-model";
 import { t } from "@/app/text";
 import { useActionRunner } from "@/lib/action-runner";
 import {
@@ -377,6 +378,7 @@ export function useFormActions(deps: FormActionsDeps) {
       name: view?.name ?? "",
       doc: facts.doc,
       selection: [],
+      expectedVersion: documentVersion(facts.doc),
       facts,
       evaluate: (expression) => evaluateRule(deps.artifact(), expression, actionFieldsJson()),
       onRefreshDocument: () => deps.reload(),

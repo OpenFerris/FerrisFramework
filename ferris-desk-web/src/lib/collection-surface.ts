@@ -16,6 +16,7 @@
 
 import {
   actionFactsFields,
+  documentVersion,
   type ActionFacts,
   type ActionSurface,
 } from "@/lib/action-model";
@@ -182,6 +183,7 @@ export function rowActionSurface(input: CollectionActionInput): ActionSurface {
     doctype: input.doctype,
     name,
     doc,
+    expectedVersion: documentVersion(doc),
     // A row targets exactly one document: the collection selection is not part
     // of the request, so `selection_count` is zero for the rule engine too.
     facts: { ...input.facts, selectionCount: 0, doc },
