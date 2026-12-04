@@ -115,7 +115,11 @@ fn ctx<'a>(meta: &'a ferris_schema::DoctypeMeta) -> EngineContext<'a> {
         .allow_anonymous(true)
 }
 
-#[tokio::test]
+// Multi-thread: `PluginStore::new` drives the naming-series setup on the
+// shared setup runtime, and the pool must be free to return the connections
+// its own background tasks own. A current-thread runtime parks those tasks for
+// as long as `new` blocks, which is the `pool exhausted` this suite regresses.
+#[tokio::test(flavor = "multi_thread")]
 async fn the_engine_reads_a_wasm_virtual_doctype_through_its_provider() {
     let _guard = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
     let Some(store) = wired_store().await else {
@@ -212,7 +216,7 @@ async fn the_engine_reads_a_wasm_virtual_doctype_through_its_provider() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn a_guest_rejection_and_a_guest_status_stay_typed() {
     let _guard = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
     let Some(store) = wired_store().await else {

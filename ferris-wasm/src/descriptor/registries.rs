@@ -233,7 +233,7 @@ fn workspace_item_tree(rows: &[WorkspaceItem]) -> Vec<WorkspaceItemSpec> {
         .enumerate()
         .map(|(i, row)| (row.id, i))
         .collect();
-    // child spec index -> parent spec index, for every *valid* link.
+    // Child spec index -> parent spec index, for every *valid* link.
     let mut parents: HashMap<usize, usize> = HashMap::new();
     for (i, row) in rows.iter().enumerate() {
         match row.parent {
@@ -253,27 +253,34 @@ fn workspace_item_tree(rows: &[WorkspaceItem]) -> Vec<WorkspaceItemSpec> {
         }
     }
 
-    let mut roots = Vec::new();
-    for i in 0..specs.len() {
-        if !parents.contains_key(&i) {
-            roots.push(build_workspace_item(i, &specs, &parents));
+    // Attach bottom-up instead of recursing. Rows are ordered, so every parent
+    // index is below its children: walking from the last row to the first means
+    // each row's subtree is already assembled when the row itself is attached.
+    // A guest can declare an arbitrarily deep chain, so recursion here would let
+    // the component grow the host stack until it overflows; this loop is O(n)
+    // and uses only the result vector.
+    let mut nodes: Vec<Option<WorkspaceItemSpec>> = specs.into_iter().map(Some).collect();
+    for i in (0..nodes.len()).rev() {
+        let Some(node) = nodes[i].take() else {
+            continue;
+        };
+        match parents.get(&i).copied() {
+            Some(parent) => {
+                // `parent < i` was checked above, so the parent slot was not
+                // taken yet; a defensive miss keeps the row as a root instead of
+                // dropping it.
+                match nodes.get_mut(parent).and_then(Option::as_mut) {
+                    Some(parent_node) => parent_node.children.push(node),
+                    None => nodes[i] = Some(node),
+                }
+            }
+            None => nodes[i] = Some(node),
         }
     }
-    roots
-}
-
-/// Recursively attach children to one row; `parents` was validated above.
-fn build_workspace_item(
-    i: usize,
-    specs: &[WorkspaceItemSpec],
-    parents: &HashMap<usize, usize>,
-) -> WorkspaceItemSpec {
-    let mut spec = specs[i].clone();
-    for (child, parent) in parents {
-        if *parent == i {
-            spec.children
-                .push(build_workspace_item(*child, specs, parents));
-        }
+    // Children were pushed from the last row to the first; restore declaration
+    // order per level. Each vector is independent, so one flat pass is enough.
+    for node in nodes.iter_mut().flatten() {
+        node.children.reverse();
     }
-    spec
+    nodes.into_iter().flatten().collect()
 }
