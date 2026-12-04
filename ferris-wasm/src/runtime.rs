@@ -1097,7 +1097,7 @@ mod tests {
     }
 
     /// A path that cannot be a directory downgrades to "no cache" instead of
-    /// failing the boot with `CompileCache`.
+    /// failing the boot.
     #[test]
     fn an_unusable_cache_directory_falls_back_to_no_cache() {
         let root = cache_test_dir("nocache");

@@ -311,6 +311,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Corregido
 
+- **Aprobación de capacidades en el host WASM**: `http-unrestricted` y
+  `tls-client.verify = false` exigen ahora el manifiesto **y** la aprobación del
+  operador; los listeners `%stream` (`streams-listen`/`tls-server`) consultan la
+  aprobación efectiva. `platform.grants` devuelve el conjunto efectivo y
+  `platform.features` reporta `udp`/`raw-sockets`/`dns-server`/`process` cuando
+  el host puede servirlos. `ferris dev` aprueba las capacidades y hosts
+  declarados, y conserva esa aprobación tras una recuperación por trap.
+- **Boundary de respuesta WASM acotado**: el drenaje de `types.response.body`
+  tiene un tope de 8 MiB y un deadline de 30 s; un body mayor o un stream que no
+  completa falla con error tipado, nunca con un `200` truncado, y la instancia
+  se reemplaza como tras un trap. El estado de `streams.set-state` está limitado
+  a 1 MiB.
+- **Registro de DocTypes en SQLite**: la tabla de naming series se prepara antes
+  de abrir el drenador de eventos y éste espera a que termine el registro, así
+  que un pool SQLite de una conexión ya no falla con `pool exhausted` al cargar
+  un Virtual DocType.
+- **Descriptor profundo**: el árbol de `workspace.items` se construye de forma
+  iterativa con profundidad acotada; una cadena de miles de niveles ya no puede
+  desbordar la pila del host.
+- **Taxonomía de errores WASM**: `unsupported`/`unimplemented` vuelven a ser
+  `501` en las rutas directas (el camino `/api/method/*` conserva el mensaje y
+  degrada a `500` mientras Core no tenga variante 501). Se elimina la variante
+  muerta `CompileCache`.
+- **Carreras de admisión y backend**: cada pool limita sus propias llamadas
+  (solo con más de una instancia, para no ocultar el lock wait de una sola);
+  Redis, la cola de jobs, el DDL de configuración, el cliente HTTP y el cron se
+  abren una vez por store, no una por instancia ni por recuperación. El SHA-256
+  y el escaneo de shared memory se calculan una vez por carga.
+- **Loop de desarrollo**: el watcher recarga `doctypes/`, `fixtures/`,
+  `locales/`, `hooks.json`, `plugin.toml` y el resto de metadata; `RUST_LOG` y
+  `[wasm] backtraces` son configurables; los errores de rutas custom devuelven
+  un cuerpo JSON; `ferris dev` ejecuta worker y scheduler, admite `--no-desk` y
+  avisa de que una ruta nueva necesita reinicio. `ferris doctor` compara el
+  target WASM real de la app.
+- **CI de componentes WASM**: el job `Test` instala `wasm32-wasip2/wasip3`,
+  compila los ocho probes y falla si un fixture requerido no aparece, en vez de
+  dar verde con los tests E2E saltados.
 - **Memoria de arranque del servidor**: `Router::layer` clona su estado por
   cada ruta; el logger de peticiones y el guard de páginas públicas recibían
   `AppState` por valor y multiplicaban el registro de métodos, i18n y OpenAPI
