@@ -33,15 +33,12 @@ import {
   type ClientScriptEventResult,
   type FieldProperties,
 } from "@/lib/client-scripts";
-import {
-  actionKind,
-  actionLabel,
-  type DocTypeAction,
-} from "@/lib/form-doctype";
+import { runDocTypeAction } from "@/lib/doctype-actions";
+import type { DocTypeAction } from "@/lib/form-doctype";
 import { exportPayload, isRecord, linkTarget } from "@/lib/form-layout";
 import type { HandleLease } from "@/lib/handle-lease";
 import { loadMeta } from "@/lib/meta-cache";
-import type { FormArtifact } from "@/lib/wasm";
+import { evaluateRule, evaluateRuleStrict, type FormArtifact } from "@/lib/wasm";
 import type {
   FieldState,
   FieldValue,
@@ -317,17 +314,8 @@ export function useFormActions(deps: FormActionsDeps) {
 
   const fieldsJson = createMemo(() => JSON.stringify(deps.view()?.fields ?? []));
 
-  const evalRule = (expression: string | null | undefined): boolean => {
-    const module = deps.artifact();
-    if (module === null || expression === null || expression === undefined || expression === "") {
-      return true;
-    }
-    try {
-      return module.eval_rule(expression, fieldsJson());
-    } catch {
-      return true;
-    }
-  };
+  const evalRule = (expression: string | null | undefined): boolean =>
+    evaluateRule(deps.artifact(), expression, fieldsJson());
 
   /**
    * The same evaluator with the parse failure kept apart: `null` means the
@@ -335,20 +323,8 @@ export function useFormActions(deps: FormActionsDeps) {
    * typo blocks the step instead of silently advancing (unlike visibility,
    * where fail-open is the right policy).
    */
-  const evalRuleChecked = (expression: string | null | undefined): boolean | null => {
-    const module = deps.artifact();
-    if (module === null || expression === null || expression === undefined || expression === "") {
-      return true;
-    }
-    try {
-      if (typeof module.eval_rule_strict === "function") {
-        return module.eval_rule_strict(expression, fieldsJson()) ?? null;
-      }
-      return module.eval_rule(expression, fieldsJson());
-    } catch {
-      return null;
-    }
-  };
+  const evalRuleChecked = (expression: string | null | undefined): boolean | null =>
+    evaluateRuleStrict(deps.artifact(), expression, fieldsJson());
 
   const isVisible = (field: FieldState) => {
     if (isFieldHidden(fieldProperties(), field.fieldname)) {
@@ -409,44 +385,10 @@ export function useFormActions(deps: FormActionsDeps) {
    * throw away unsaved field edits.
    */
   const runDeclaredAction = async (action: DocTypeAction) => {
-    const kind = actionKind(action);
-    if (kind === null) {
-      return;
-    }
-    if (kind.kind === "route") {
-      if (/^https?:\/\//i.test(kind.href)) {
-        window.location.assign(kind.href);
-      } else {
-        void navigate(kind.href);
-      }
-      return;
-    }
-    if (kind.kind === "widget") {
-      const app = kind.app !== null && kind.app !== "" ? kind.app : deps.moduleName();
-      void navigate(
-        `/plugins/${encodeURIComponent(app)}/widget/${encodeURIComponent(kind.widget)}`,
-      );
-      return;
-    }
-    const outcome = await apiRequest({
-      method: "POST",
-      path: `/api/method/${encodeURIComponent(kind.name)}`,
-      body: {},
+    await runDocTypeAction(action, {
+      module: deps.moduleName(),
+      navigate: (href) => void navigate(href),
     });
-    if (!outcome.ok || outcome.status < 200 || outcome.status >= 300) {
-      pushToast(
-        "error",
-        t("components.form.action.failed", [
-          ["label", actionLabel(action)],
-          ["message", errorText(outcome)],
-        ]),
-      );
-      return;
-    }
-    pushToast(
-      "success",
-      t("components.form.action.ran", [["label", actionLabel(action)]]),
-    );
   };
 
   const doExport = () => {

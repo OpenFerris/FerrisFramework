@@ -3,10 +3,11 @@
  *
  * Every collection route (list, kanban, calendar, tree, gantt, report) is a
  * peer: the same DocType, the same module, one URL per mode. The Leptos Desk
- * publishes one shared bar for all of them — the view switcher, "Reload" and,
- * when the DocType grants it, "New" (`ferris-web/src/views/views_components/
- * collection.rs`, `use_collection_actions`) — instead of letting each view draw
- * its own toolbar.
+ * publishes one shared bar for all of them — the view switcher, "Reload",
+ * when the DocType grants it "New", and its declared `DocType Action` rows
+ * (`ferris-web/src/views/views_components/collection.rs`,
+ * `use_collection_actions`) — instead of letting each view draw its own
+ * toolbar.
  *
  * This is the Solid twin of that function. The page keeps its own metadata
  * signal (the raw `DynMeta` payload), passes the mode it renders and its own
@@ -28,6 +29,14 @@ import {
   type FormBarState,
   type FormBarSwitcher,
 } from "@/components/form/form-bar";
+import {
+  declaredActionGroups,
+  runDocTypeAction,
+} from "@/lib/doctype-actions";
+import {
+  visibleActions,
+  type DocTypeAction,
+} from "@/lib/form-doctype";
 import { canCreate, readListMeta, type ListMeta } from "@/lib/list-meta";
 import {
   viewModes,
@@ -74,6 +83,10 @@ export interface CollectionBarOptions {
   onReload: () => void;
   /** Navigate to the create form; the hook builds it from `target.newHref`. */
   onNew: () => void;
+  /** The DocType's declared actions, hidden rows already excluded. */
+  actions: readonly DocTypeAction[];
+  /** Run one action through the shared `runDocTypeAction` path. */
+  onAction: (action: DocTypeAction) => void;
 }
 
 /**
@@ -81,11 +94,21 @@ export interface CollectionBarOptions {
  *
  * The order is the reference's: the view switcher (only when the DocType
  * declares more than one mode), the icon-only reload, and "New" as the primary
- * while the metadata grants creation. Status and the "⋯" groups stay empty: a
- * collection has no document lifecycle to report and no extra menu.
+ * while the metadata grants creation. Status stays empty: a collection has no
+ * document lifecycle. The "⋯" group carries the DocType's declared actions,
+ * exactly as on the form, and is absent when the DocType declares none.
  */
 export function collectionBarState(options: CollectionBarOptions): FormBarState {
-  const { meta, view, target, canCreate: mayCreate, onReload, onNew } = options;
+  const {
+    meta,
+    view,
+    target,
+    canCreate: mayCreate,
+    onReload,
+    onNew,
+    actions,
+    onAction,
+  } = options;
   const modes: CollectionViewMode[] = viewModes(meta, target.module, target.doctype);
   const current = modes.find((mode) => mode.id === view) ?? modes[0];
   const switcher: FormBarSwitcher | null =
@@ -113,7 +136,10 @@ export function collectionBarState(options: CollectionBarOptions): FormBarState 
           run: onNew,
         }
       : null,
-    groups: [],
+    // The same `DocType Action` rows the form renders. A view without a
+    // DocType (settings, a plugin page) has no metadata to declare them and
+    // publishes none; there is no separate top-bar slot in the WIT contract.
+    groups: declaredActionGroups(actions, onAction),
   };
 }
 
@@ -137,6 +163,23 @@ export function useCollectionActions(
   const navigate = useNavigate();
   const params = useParams();
   const session = useSession();
+
+  const runAction = (action: DocTypeAction) => {
+    const target = resolveCollectionTarget(
+      readListMeta(rawMeta()),
+      params.module ?? "",
+      params.doctype ?? "",
+    );
+    void runDocTypeAction(action, {
+      module: target.module,
+      navigate: (href) => void navigate(href),
+    }).then((ran) => {
+      // A method may have changed the rows; a route or widget has left the page.
+      if (ran) {
+        onReload();
+      }
+    });
+  };
 
   createEffect(
     () => {
@@ -163,6 +206,8 @@ export function useCollectionActions(
         onNew: () => {
           void navigate(target.newHref);
         },
+        actions: visibleActions(raw),
+        onAction: runAction,
       });
     },
     (state) => {

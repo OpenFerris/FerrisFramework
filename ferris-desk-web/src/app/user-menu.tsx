@@ -2,15 +2,17 @@
  * The account menu shared by the top bar and the rail, on Solid UI.
  *
  * `DropdownMenu` owns the keyboard model, the collision handling and the
- * submenu semantics; this module only maps the account rows and the per-account
- * language picker. The rail uses the same component with `identity`/`rail`
- * layouts, so the trigger is one implementation in both places.
+ * submenu semantics; this module only maps the account rows. The rail uses the
+ * same component with `identity`/`rail` layouts, so the trigger is one
+ * implementation in both places.
+ *
+ * The account language is a `User` field, not a menu preference: the profile
+ * row opens that form, and the Desk does not keep a second editor here.
  */
 
-import { createMemo, createSignal, For, Show } from "solid-js";
+import { Show } from "solid-js";
 import { useNavigate } from "@solidjs/router";
 
-import { Select } from "@/components/ui/input";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -103,78 +105,11 @@ export function UserMenu(props: UserMenuProps) {
           </DropdownMenuItem>
         </Show>
         <DropdownMenuSeparator />
-        <div class="px-2 py-1.5">
-          <LanguagePicker />
-        </div>
-        <DropdownMenuSeparator />
         <DropdownMenuItem variant="destructive" onSelect={() => void session.signOut()}>
           <Icon name="logout" class="size-4" />
           {st("nav.logout")}
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
-  );
-}
-
-/**
- * Per-account language picker.
- *
- * The server stores the choice on the `User` row and applies it on the next
- * render, so the provider reloads the page after a successful `PUT
- * /api/auth/language` — the same behaviour as the Desk picker.
- */
-export function LanguagePicker() {
-  const session = useSession();
-  const [error, setError] = createSignal<string | null>(null);
-  const options = (): string[] => {
-    const supported = session.locales()?.supported ?? [];
-    if (supported.length > 0) {
-      return supported;
-    }
-    const current = session.locale();
-    return current === "" ? [] : [current];
-  };
-  const current = (): string => session.user()?.language ?? session.locale();
-
-  return (
-    <div class="flex flex-col gap-1">
-      <label class="text-xs font-medium text-muted-foreground" for="desk-language">
-        {st("desk.language.label")}
-      </label>
-      <Select
-        id="desk-language"
-        aria-label={st("desk.language.label")}
-        value={current()}
-        onChange={(event) => {
-          const next = event.currentTarget.value;
-          if (next === "" || next === current()) {
-            return;
-          }
-          setError(null);
-          void (async () => {
-            const message = await session.changeLocale(next);
-            if (message !== null) {
-              setError(message);
-            }
-          })();
-        }}
-      >
-        <For each={options()}>
-          {(code) => {
-            const key = `desk.language.${code}`;
-            const label = createMemo(() => {
-              const text = st(key);
-              return text === key ? code : text;
-            });
-            return <option value={code}>{label()}</option>;
-          }}
-        </For>
-      </Select>
-      <Show when={error() !== null}>
-        <p class="text-xs text-destructive" role="alert">
-          {error()}
-        </p>
-      </Show>
-    </div>
   );
 }

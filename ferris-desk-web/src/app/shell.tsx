@@ -59,6 +59,8 @@ import { declaredBarePath } from "@/lib/plugin-routes";
 import { useUiFeed } from "@/lib/ui-feed";
 import ReloginDialog from "@/pages/ReloginDialog";
 
+import { pickedWorkspace, pinWorkspace } from "./workspace-selection";
+
 import { trail } from "./crumbs";
 import { MobileNav } from "./mobile-shell";
 import type { MobilePrefs } from "./mobile";
@@ -135,7 +137,6 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
   const [notificationsMode, setNotificationsMode] =
     createSignal<NotificationsPanelMode>("panel");
   const [themeOpen, setThemeOpen] = createSignal(false);
-  const [picked, setPicked] = createSignal<string | null>(null);
 
   const [workspaces, setWorkspaces] = createSignal<Workspace[]>([]);
   const [icons, setIcons] = createSignal<DeskIcon[]>([]);
@@ -161,10 +162,12 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
     isBareChrome(location.pathname) || declaredBarePath(uiFeed.apps(), location.pathname);
 
   const activeIndex = createMemo(() =>
-    activeWorkspaceIndex(workspaces(), location.pathname, picked()),
+    activeWorkspaceIndex(workspaces(), location.pathname, pickedWorkspace()),
   );
   const labels = createMemo(() => navLabels(workspaces()));
-  const crumbs = createMemo(() => trail(location.pathname, labels()));
+  const crumbs = createMemo(() =>
+    trail(location.pathname, labels(), workspaces()[activeIndex()] ?? null),
+  );
 
   // Returning to the grid is not a workspace selection. A pin left over from
   // the previous page would otherwise keep Build highlighted and could make the
@@ -174,7 +177,7 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
       () => location.pathname,
       (pathname) => {
         if (pathname.replace(/\/+$/, "") === "/desk") {
-          setPicked(null);
+          pinWorkspace(null);
         }
       },
     ),
@@ -342,7 +345,7 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
   );
 
   const selectWorkspace = (name: string): void => {
-    setPicked(name);
+    pinWorkspace(name);
     sidebar.setOpenMobile(false);
     const target = workspaceTarget(workspaces(), name);
     if (target !== null) {
@@ -435,7 +438,7 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
               activeIndex={activeIndex()}
               pathname={location.pathname}
               onSelectWorkspace={selectWorkspace}
-              onPinWorkspace={(name) => setPicked(name)}
+              onPinWorkspace={(name) => pinWorkspace(name)}
               onOpenSearch={() => setSearchOpen(true)}
               onOpenNotifications={() => toggleNotifications("panel")}
               onOpenTheme={() => setThemeOpen(true)}

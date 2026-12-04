@@ -34,7 +34,7 @@ import {
 } from "./form-bar";
 import { t } from "@/app/text";
 import type { DocTypeAction } from "@/lib/form-doctype";
-import { actionLabel } from "@/lib/form-doctype";
+import { declaredActionGroup } from "@/lib/doctype-actions";
 import type { FormNeighbors } from "@/lib/form-projection";
 import type { FormCommand, FormView } from "@/types/bridge";
 import type { FormTour } from "@/lib/form-tours";
@@ -49,6 +49,8 @@ export interface FormTopBarProps {
   /** A deleted document's restore token, when the route carries one. */
   restoreToken: string | null;
   canPrint: boolean;
+  /** An app-declared `form.view` owns the body: the field/tab tools do not apply. */
+  customView: boolean;
   /** `FormView.neighbors`, null until the adapter has loaded the pair. */
   neighbors: FormNeighbors | null;
   /** The DocType's declared actions, hidden rows already excluded. */
@@ -138,18 +140,81 @@ function fieldChecked(fields: FormView["fields"], fieldname: string): boolean {
   return field.value.checked || field.value.text.trim() === "1";
 }
 
+/**
+ * Whether the current document could run a lifecycle transition.
+ *
+ * The core's flags collapse to `false` while a request is in flight, so an
+ * action that was available a moment ago would vanish instead of being drawn
+ * disabled. `view.saving` restores it for the duration of the save; the
+ * structural checks below still exclude a transition that can never apply
+ * (a draft cannot be amended, a submitted document cannot be duplicated).
+ */
+function available(flag: boolean, view: FormView): boolean {
+  return flag || view.saving;
+}
+
 /** A save only makes sense on a draft, or on a submitted draft with an edit. */
 function canSave(view: FormView): boolean {
-  return view.actions.can_save && (view.docstatus === 0 || view.dirty);
+  return (view.docstatus === 0 || view.dirty) && available(view.actions.can_save, view);
 }
 
 /** A dirty draft must be saved before it can be submitted. */
 function canSubmit(view: FormView): boolean {
-  return !view.is_new && view.actions.can_submit && !view.dirty;
+  return (
+    !view.is_new &&
+    !view.is_single &&
+    view.docstatus === 0 &&
+    !view.dirty &&
+    available(view.actions.can_submit, view)
+  );
+}
+
+function canCancel(view: FormView): boolean {
+  return (
+    !view.is_new &&
+    view.docstatus === 1 &&
+    available(view.actions.can_cancel, view)
+  );
+}
+
+function canAmend(view: FormView): boolean {
+  return view.docstatus === 2 && available(view.actions.can_amend, view);
+}
+
+function canDuplicate(view: FormView): boolean {
+  return (
+    !view.is_new &&
+    !view.is_single &&
+    view.docstatus === 0 &&
+    available(view.actions.can_duplicate, view)
+  );
+}
+
+function canRename(view: FormView): boolean {
+  return (
+    !view.is_new &&
+    !view.is_single &&
+    view.docstatus === 0 &&
+    available(view.actions.can_rename, view)
+  );
+}
+
+function canDelete(view: FormView): boolean {
+  return (
+    !view.is_new &&
+    !view.is_single &&
+    view.docstatus === 0 &&
+    available(view.actions.can_delete, view)
+  );
+}
+
+/** Print, email, copy and the website link need a stored document. */
+function hasStoredDocument(view: FormView): boolean {
+  return !view.is_new && view.name !== "";
 }
 
 function primaryAction(view: FormView, props: FormTopBarProps) {
-  if (canSubmit(view) && !view.is_new && view.docstatus === 0) {
+  if (canSubmit(view)) {
     return { label: t("components.form.action.submit"), run: () => props.onCommand("Submit") };
   }
   if (view.docstatus === 0) {
@@ -158,10 +223,10 @@ function primaryAction(view: FormView, props: FormTopBarProps) {
   if (view.docstatus === 1 && view.dirty && canSave(view)) {
     return { label: t("components.form.action.update"), run: () => props.onCommand("Save") };
   }
-  if (view.docstatus === 1 && view.actions.can_cancel) {
+  if (canCancel(view)) {
     return { label: t("components.form.action.cancel"), run: () => props.onCommand("Cancel") };
   }
-  if (view.docstatus === 2 && view.actions.can_amend) {
+  if (canAmend(view)) {
     return { label: t("components.form.action.amend"), run: () => props.onCommand("Amend") };
   }
   return null;
@@ -192,44 +257,78 @@ function menuGroups(
 ): FormBarMenuGroup[] {
   const listHref = `/desk/${encodeURIComponent(props.module)}/${encodeURIComponent(view.doctype)}`;
   const busy = view.saving || view.loading;
+  const stored = hasStoredDocument(view);
 
+  // Only the actions the document can actually run are published. A structural
+  // "no" is silence, not a grey row: a submitted document offers no Rename, a
+  // draft no Cancel, and a new form no Print. Once an action is published,
+  // `busy` is the only reason to draw it disabled.
   const lifecycle: FormBarMenuGroup = {
     items: [
-      {
-        label: t("common.save"),
-        disabled: !canSave(view) || busy,
-        run: () => props.onCommand("Save"),
-      },
-      {
-        label: t("components.form.action.submit"),
-        disabled: !canSubmit(view) || busy,
-        run: () => props.onCommand("Submit"),
-      },
-      {
-        label: t("components.form.action.cancel"),
-        disabled: !view.actions.can_cancel || busy,
-        run: () => props.onCommand("Cancel"),
-      },
-      {
-        label: t("components.form.action.amend"),
-        disabled: !view.actions.can_amend || busy,
-        run: () => props.onCommand("Amend"),
-      },
-      {
-        label: t("components.form.menu.duplicate"),
-        disabled:
-          !view.actions.can_duplicate || view.docstatus !== 0 || busy,
-        run: () => props.onCommand("Duplicate"),
-      },
-      {
-        label: t("components.form.menu.rename"),
-        disabled: !view.actions.can_rename || busy,
-        run: () => props.onRename(),
-      },
+      ...(canSave(view)
+        ? [
+            {
+              label: t("common.save"),
+              disabled: busy,
+              run: () => props.onCommand("Save"),
+            },
+          ]
+        : []),
+      ...(canSubmit(view)
+        ? [
+            {
+              label: t("components.form.action.submit"),
+              disabled: busy,
+              run: () => props.onCommand("Submit"),
+            },
+          ]
+        : []),
+      ...(canCancel(view)
+        ? [
+            {
+              label: t("components.form.action.cancel"),
+              disabled: busy,
+              run: () => props.onCommand("Cancel"),
+            },
+          ]
+        : []),
+      ...(canAmend(view)
+        ? [
+            {
+              label: t("components.form.action.amend"),
+              disabled: busy,
+              run: () => props.onCommand("Amend"),
+            },
+          ]
+        : []),
+      ...(canDuplicate(view)
+        ? [
+            {
+              label: t("components.form.menu.duplicate"),
+              disabled: busy,
+              run: () => props.onCommand("Duplicate"),
+            },
+          ]
+        : []),
+      ...(canRename(view)
+        ? [
+            {
+              label: t("components.form.menu.rename"),
+              disabled: busy,
+              run: () => props.onRename(),
+            },
+          ]
+        : []),
       ...(props.restoreToken === null
         ? []
-        : [{ label: t("components.form.menu.restore"), disabled: busy, run: () => props.onRestore() }]),
-      ...(view.actions.can_delete && view.docstatus === 0
+        : [
+            {
+              label: t("components.form.menu.restore"),
+              disabled: busy,
+              run: () => props.onRestore(),
+            },
+          ]),
+      ...(canDelete(view)
         ? [
             {
               label: t("components.form.menu.delete"),
@@ -247,24 +346,46 @@ function menuGroups(
       // A published CMS document opens on its public route (a real link, in a
       // new tab). The Desk does not preview the site itself.
       ...(site === null ? [] : [site]),
-      {
-        label: t("components.form.sidebar.print"),
-        disabled: view.is_new || view.name === "" || !props.canPrint,
-        run: () => props.onPrint(),
-      },
-      {
-        label: t("components.form.menu.email"),
-        disabled: view.is_new || view.name === "",
-        run: () => props.onEmail(),
-      },
+      ...(stored && props.canPrint
+        ? [
+            {
+              label: t("components.form.sidebar.print"),
+              disabled: busy,
+              run: () => props.onPrint(),
+            },
+          ]
+        : []),
+      ...(stored
+        ? [
+            {
+              label: t("components.form.menu.email"),
+              disabled: busy,
+              run: () => props.onEmail(),
+            },
+          ]
+        : []),
       { label: t("components.form.menu.export_json"), run: () => props.onExport() },
-      {
-        label: t("components.form.menu.copy_json"),
-        disabled: view.is_new || view.name === "",
-        run: () => props.onCopyJson(),
-      },
+      ...(stored
+        ? [
+            {
+              label: t("components.form.menu.copy_json"),
+              disabled: busy,
+              run: () => props.onCopyJson(),
+            },
+          ]
+        : []),
       { label: t("components.form.menu.reload"), run: () => props.onReload() },
-      { label: t("components.form.menu.jump_to_field"), run: () => props.onJump() },
+      // A custom `form.view` owns the body: there are no `FormField` anchors and
+      // no metadata tabs to walk, so both field tools are absent rather than
+      // inert.
+      ...(props.customView
+        ? []
+        : [
+            {
+              label: t("components.form.menu.jump_to_field"),
+              run: () => props.onJump(),
+            },
+          ]),
       { label: t("components.form.menu.linked_documents"), run: () => props.onLinks() },
       ...(view.is_single
         ? []
@@ -274,11 +395,15 @@ function menuGroups(
               run: () => void navigate(`${listHref}/new`),
             },
           ]),
-      {
-        label: t("components.form.menu.layout"),
-        disabled: view.is_new,
-        run: () => props.onLayout(),
-      },
+      ...(view.is_new
+        ? []
+        : [
+            {
+              label: t("components.form.menu.layout"),
+              disabled: busy,
+              run: () => props.onLayout(),
+            },
+          ]),
     ],
   };
 
@@ -288,7 +413,16 @@ function menuGroups(
         label: t("components.form.menu.sidebar"),
         run: () => props.onToggleSidebar(),
       },
-      { label: t("components.form.menu.shortcuts"), run: () => props.onShortcuts() },
+      // The shortcut reference advertises field/tab navigation; a custom view
+      // has neither. Save/Submit keep working from the keyboard regardless.
+      ...(props.customView
+        ? []
+        : [
+            {
+              label: t("components.form.menu.shortcuts"),
+              run: () => props.onShortcuts(),
+            },
+          ]),
       { label: t("components.form.menu.back_to_list"), run: () => void navigate(listHref) },
     ],
   };
@@ -308,20 +442,19 @@ function menuGroups(
           },
         ];
 
-  const declared: FormBarMenuGroup[] =
-    props.docActions.length === 0
-      ? []
-      : [
-          {
-            items: props.docActions.map((action) => ({
-              label: actionLabel(action),
-              disabled: busy,
-              run: () => props.onDeclaredAction(action),
-            })),
-          },
-        ];
+  const declared = declaredActionGroup(
+    props.docActions,
+    props.onDeclaredAction,
+    busy,
+  );
 
-  return [lifecycle, tools, ...guide, ...declared, chrome];
+  return [
+    lifecycle,
+    tools,
+    ...guide,
+    ...(declared === null ? [] : [declared]),
+    chrome,
+  ].filter((group) => group.items.length > 0);
 }
 
 function navActions(view: FormView, props: FormTopBarProps) {
@@ -393,7 +526,7 @@ function documentLabel(view: FormView, titleField: string | null): string | null
   return null;
 }
 
-function formBarState(
+export function formBarState(
   props: FormTopBarProps,
   navigate: Navigator,
   site: FormBarMenuItem | null,

@@ -11,6 +11,7 @@ import {
 } from "@ui-sdk/solid/toast"
 import { Match, Switch } from "solid-js"
 
+import { t } from "@/app/text"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 
@@ -141,16 +142,17 @@ export function Toaster(
           <SdkToastAction
             render={(part) => <Button {...part} variant="outline" size="sm" />}
           />
-          {item.cancel && (
-            <SdkToastClose
-              action={(event, details) =>
-                item.cancel?.onCancel?.(event, details)
-              }
-              render={(part) => <Button {...part} variant="ghost" size="sm" />}
-            >
-              {item.cancel.label}
-            </SdkToastClose>
-          )}
+          {/* Always closeable: an error toast has no timer (and a long
+              message can outlive its relevance), so a visible close button is
+              the only way out. A toast that declares its own `cancel` keeps
+              that label and handler; otherwise the catalogue's `common.close`
+              closes it through the SDK. */}
+          <SdkToastClose
+            action={item.cancel?.onCancel}
+            render={(part) => <Button {...part} variant="ghost" size="sm" />}
+          >
+            {item.cancel?.label ?? t("common.close")}
+          </SdkToastClose>
         </SdkToast>
       )}
     </SdkToastRegion>

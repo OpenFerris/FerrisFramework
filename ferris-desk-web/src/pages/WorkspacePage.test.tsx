@@ -27,6 +27,12 @@ vi.mock("@/lib/workspaces", async (importOriginal) => {
   return { ...actual, fetchWorkspacePage: vi.fn() };
 });
 
+const pin = vi.hoisted(() => vi.fn());
+
+vi.mock("@/app/workspace-selection", () => ({
+  pinWorkspace: pin,
+}));
+
 const fetchPage = vi.mocked(fetchWorkspacePage);
 
 const CATALOGUE = {
@@ -79,6 +85,15 @@ describe("WorkspacePage", () => {
 
     expect(await screen.findByText("This workspace has no blocks yet")).toBeTruthy();
     expect(fetchPage).toHaveBeenCalledWith("ops");
+  });
+
+  it("pins the workspace it opens for the shared-module routes", async () => {
+    installCatalogue(CATALOGUE, "en");
+    fetchPage.mockResolvedValue({ ok: true, value: emptyPage() });
+    renderPage();
+
+    expect(await screen.findByText("This workspace has no blocks yet")).toBeTruthy();
+    expect(pin).toHaveBeenCalledWith("ops");
   });
 
   it("paints the server's 404 as a not-found page with a way out", async () => {

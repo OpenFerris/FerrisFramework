@@ -139,6 +139,9 @@ export default function FormPage() {
     isReadOnly: actions.isReadOnly,
   });
 
+  /** An app-declared view owns the body: the field/tab tools have no target. */
+  const customView = () => projection.customView() !== null;
+
   const scriptPorts = {
     sendText: actions.sendText,
     sendCheck: actions.sendCheck,
@@ -284,6 +287,7 @@ export default function FormPage() {
               sidebarOpen={sidebarOpen()}
               restoreToken={restoreToken()}
               canPrint={projection.canPrint()}
+              customView={customView()}
               neighbors={projection.neighbors()}
               onCommand={actions.send}
               onPrev={() => actions.goToNeighbor(projection.neighbors()?.prev ?? null)}
@@ -403,12 +407,17 @@ export default function FormPage() {
         onStay={shortcuts.stay}
         onLeave={shortcuts.confirmLeave}
       />
-      <ShortcutsDialog open={shortcutsOpen()} onClose={() => setShortcutsOpen(false)} />
-      <JumpToFieldDialog
-        open={jumpOpen()}
-        fields={form.view()?.fields ?? []}
-        onClose={() => setJumpOpen(false)}
-      />
+      {/* A custom `form.view` has no `FormField` anchors and no metadata tabs,
+          so neither field dialog is mounted; Ctrl/⌘+S and Ctrl/⌘+Enter still
+          save and submit from `useFormShortcuts`. */}
+      <Show when={!customView()}>
+        <ShortcutsDialog open={shortcutsOpen()} onClose={() => setShortcutsOpen(false)} />
+        <JumpToFieldDialog
+          open={jumpOpen()}
+          fields={form.view()?.fields ?? []}
+          onClose={() => setJumpOpen(false)}
+        />
+      </Show>
       <LinkedDocumentsDialog
         open={linksOpen()}
         module={moduleName()}

@@ -19,9 +19,9 @@ import { usePreferences } from "@/app/preferences";
 import { useTheme } from "@/app/theme";
 import type { NotificationSettings } from "@/app/types";
 import { Button } from "@/components/ui/button";
-import { Select } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import type { MobilePrefs } from "@/app/mobile";
+import { fetchNavigation, userFormRoute, type Workspace } from "@/lib/modules";
 
 import {
   fetchDeskCatalogue,
@@ -29,7 +29,7 @@ import {
   fetchNotificationSettings,
   saveNotificationSettings,
 } from "./api";
-import { Feedback, LoadingBlock, SettingsField, SettingsPanel } from "./Section";
+import { Feedback, LoadingBlock, SettingsPanel } from "./Section";
 
 function valueOrDash(value: string): string {
   const trimmed = value.trim();
@@ -225,34 +225,22 @@ function DiagnosticsCard() {
 function AppearanceCard() {
   const session = useSession();
   const theme = useTheme();
-  const [languageBusy, setLanguageBusy] = createSignal(false);
-  const [languageError, setLanguageError] = createSignal<string | null>(null);
-
-  const supported = createMemo(() => {
-    const policy = session.locales();
-    const current = session.locale() !== "" ? session.locale() : (policy?.default ?? "");
-    const locales = policy?.supported ?? [];
-    const list = [...locales];
-    if (current !== "" && !list.includes(current)) {
-      list.push(current);
-    }
-    return list;
+  // The User form's module comes from the feed; the shell already fetched it,
+  // so this reads the cached navigation. The fallback keeps the link usable
+  // while the feed is offline.
+  const [workspaces, setWorkspaces] = createSignal<Workspace[]>([]);
+  onSettled(() => {
+    void (async () => {
+      const navigation = await fetchNavigation();
+      if (navigation !== null) {
+        setWorkspaces(navigation.workspaces);
+      }
+    })();
   });
-
-  const selectedLanguage = (): string =>
-    session.locale() !== "" ? session.locale() : (session.locales()?.default ?? "");
-
-  const changeLanguage = async (language: string): Promise<void> => {
-    setLanguageBusy(true);
-    setLanguageError(null);
-    const failure = await session.changeLocale(language);
-    setLanguageBusy(false);
-    if (failure !== null) {
-      setLanguageError(failure);
-    }
+  const profileRoute = (): string => {
+    const me = session.user();
+    return me === null ? "/desk/Users/User" : userFormRoute(workspaces(), me);
   };
-
-  const languageLabel = (tag: string): string => tOr(`desk.language.${tag}`, tag);
 
   return (
     <SettingsPanel
@@ -299,32 +287,23 @@ function AppearanceCard() {
         </p>
       </fieldset>
 
-      <SettingsField
-        id="settings-language"
-        class="sm:max-w-xs"
-        label={tOr("desk.language.label", "Language")}
-        hint={tOr(
-          "views.settings.language_hint",
-          "The account language; the page reloads so every label follows.",
-        )}
-      >
-        <Select
-          id="settings-language"
-          class="h-8"
-          value={selectedLanguage()}
-          disabled={languageBusy()}
-          aria-describedby="settings-language-hint"
-          onChange={(event) => void changeLanguage(event.currentTarget.value)}
-        >
-          <Show when={supported().length === 0}>
-            <option value={selectedLanguage()}>{languageLabel(selectedLanguage())}</option>
-          </Show>
-          <For each={supported()}>
-            {(tag) => <option value={tag}>{languageLabel(tag)}</option>}
-          </For>
-        </Select>
-      </SettingsField>
-      <Feedback kind="error" message={languageError()} />
+      {/* Language is a field on the `User` record, not a settings preference:
+          the generic User form is its only editor. This panel links there
+          instead of keeping a second control that could disagree with it. */}
+      <div class="flex flex-col gap-2 border-t border-border pt-3">
+        <p class="text-sm font-medium text-foreground">
+          {tOr("desk.language.label", "Language")}
+        </p>
+        <p class="text-xs text-muted-foreground">
+          {tOr(
+            "views.settings.language_hint",
+            "The account language; the page reloads so every label follows.",
+          )}
+        </p>
+        <Button as="a" href={profileRoute()} variant="outline" size="sm" class="w-fit">
+          {tOr("desk.user_menu.profile", "My profile")}
+        </Button>
+      </div>
     </SettingsPanel>
   );
 }

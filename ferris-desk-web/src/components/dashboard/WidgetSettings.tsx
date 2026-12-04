@@ -11,17 +11,22 @@
  * default. The `Estilo` section writes the instance's own `StyleSpec`, which
  * the board resolves over the definition's declared style.
  *
- * `depends_on` is deliberately not evaluated here: the form renderer's
- * expression language belongs to the form engine (M3), and inventing a second
- * one in the dashboard is exactly what ADR 0003 §4 forbids.
+ * Parameters are laid out like a form: `Tab Break`, `Section Break` and
+ * `Column Break` arrange tabs, sections and columns, and `depends_on` is
+ * evaluated by the core's own rule engine (`evaluateRule` over the wasm
+ * artifact, never a second language). The panel and validation read the same
+ * painted projection, so a conditionally hidden parameter is neither drawn nor
+ * able to block "Apply"; a draft still keeps every stored value.
  */
 
-import { createTrackedEffect, createSignal, For, Show, createEffect } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 
+import { SectionCard } from "@/components/form/SectionCard";
 import { AppSheet as Sheet } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { t } from "@/app/text";
 import {
   applyParams,
@@ -29,9 +34,6 @@ import {
   MAX_BORDER_WIDTH,
   MAX_PADDING,
   MAX_RADIUS,
-  paramCarriesValue,
-  paramControl,
-  paramFieldtype,
   paramValue,
   resolveRefIn,
   SHADOW_TOKENS,
@@ -43,7 +45,20 @@ import {
   type WidgetInstance,
   type WidgetParam,
 } from "@/lib/dashboard";
+import { isWideField } from "@/lib/form-layout";
+import { evaluateRule, loadDesk, type RulesArtifact } from "@/lib/wasm";
+import type { FormSection } from "@/types/bridge";
 import { ParamField } from "./ParamField";
+import {
+  buildParamLayout,
+  paintedParams,
+  validateParamValues,
+  visibleParamNames,
+  type ParamEntry,
+  type ParamErrorCode,
+  type ParamSection,
+} from "./param-layout";
+import { paramFieldState } from "./param-state";
 
 export interface WidgetSettingsProps {
   open: boolean;
@@ -65,17 +80,60 @@ export function WidgetSettings(props: WidgetSettingsProps) {
   const [values, setValues] = createSignal<Record<string, string>>({});
   const [errors, setErrors] = createSignal<Record<string, string>>({});
   const [style, setStyle] = createSignal<StyleSpec>({});
+  const [activeTab, setActiveTab] = createSignal("");
+  /** The core's rule engine, loaded on first use; `null` fails open. */
+  const [rules, setRules] = createSignal<RulesArtifact | null>(null);
 
   const definition = (): WidgetDef | undefined =>
     props.instance === undefined
       ? undefined
       : resolveRefIn(props.apps, props.owner, props.instance.widget)?.def;
 
-  const visibleParams = (): WidgetParam[] =>
-    (definition()?.params ?? []).filter((param) => !param.hidden);
+  const params = (): WidgetParam[] => definition()?.params ?? [];
 
-  const paramRows = (): ParamRow[] =>
-    buildParamRows(visibleParams(), t("views.dashboard.settings"));
+  /**
+   * Only a definition that declares a condition pays for the artifact: an
+   * unconditional panel keeps working (and stays cheap) without it.
+   */
+  createEffect(
+    () => [props.open, props.instance, rules()] as const,
+    ([open, , loaded]) => {
+      if (!open || loaded !== null) {
+        return;
+      }
+      if (!params().some((param) => param.depends_on !== undefined)) {
+        return;
+      }
+      void loadDesk("form").then((loaded) => {
+        if (loaded.ok) {
+          setRules(loaded.module);
+        }
+      });
+    },
+  );
+
+  /**
+   * The names the current draft makes visible: `param.hidden` plus the core's
+   * `depends_on` result. `evaluateRule` fails open while the artifact loads.
+   */
+  const visible = createMemo(() =>
+    visibleParamNames(params(), values(), (expression, fieldsJson) =>
+      evaluateRule(rules(), expression, fieldsJson),
+    ),
+  );
+
+  const paramTabs = createMemo(() =>
+    buildParamLayout(params(), (param) => visible().has(param.name)),
+  );
+
+  /** The active tab, falling back when the draft hides the selected one. */
+  const tabKey = (): string => {
+    const tabs = paramTabs();
+    return tabs.some((tab) => tab.key === activeTab()) ? activeTab() : (tabs[0]?.key ?? "");
+  };
+
+  const currentSections = (): ParamSection[] =>
+    paramTabs().find((tab) => tab.key === tabKey())?.sections ?? [];
 
   // Reset the draft whenever the panel opens on another instance.
   createEffect(
@@ -84,20 +142,24 @@ export function WidgetSettings(props: WidgetSettingsProps) {
       if (!open || instance === undefined) {
         return;
       }
-    setLabel(instance.label ?? "");
-    setShowTitle(instance.show_title ?? true);
-    setSubtitle(instance.subtitle ?? "");
-    setShowSubtitle(instance.show_subtitle ?? false);
-    const sizing = sizingFor(props.apps, props.owner, instance.widget);
-    setSpan(instance.span ?? sizing.size.span);
-    setRows(instance.rows ?? sizing.size.rows);
-    setStyle(instance.style === undefined ? {} : { ...instance.style });
-    const next: Record<string, string> = {};
-    for (const param of visibleParams()) {
-      next[param.name] = paramValue(instance, param);
-    }
+      setLabel(instance.label ?? "");
+      setShowTitle(instance.show_title ?? true);
+      setSubtitle(instance.subtitle ?? "");
+      setShowSubtitle(instance.show_subtitle ?? false);
+      const sizing = sizingFor(props.apps, props.owner, instance.widget);
+      setSpan(instance.span ?? sizing.size.span);
+      setRows(instance.rows ?? sizing.size.rows);
+      setStyle(instance.style === undefined ? {} : { ...instance.style });
+      // Seed every parameter, including the ones a condition hides right now:
+      // `applyParams` writes the draft back, and an unseeded hidden value would
+      // be erased on Apply.
+      const next: Record<string, string> = {};
+      for (const param of params()) {
+        next[param.name] = paramValue(instance, param);
+      }
       setValues(next);
       setErrors({});
+      setActiveTab("");
     },
   );
 
@@ -127,26 +189,9 @@ export function WidgetSettings(props: WidgetSettingsProps) {
       return;
     }
     const nextErrors: Record<string, string> = {};
-    for (const param of visibleParams()) {
-      if (!paramCarriesValue(param) || param.read_only) {
-        continue;
-      }
-      const value = values()[param.name] ?? "";
-      if (param.required && value.trim() === "") {
-        nextErrors[param.name] = t("components.form.validation.required");
-        continue;
-      }
-      const control = paramControl(param);
-      if (value.trim() !== "" && control === "number" && !Number.isFinite(Number(value))) {
-        nextErrors[param.name] = t("components.form.validation.number");
-      }
-      if (value.trim() !== "" && control === "json") {
-        try {
-          JSON.parse(value);
-        } catch {
-          nextErrors[param.name] = t("components.form.validation.json");
-        }
-      }
+    const codes = validateParamValues(paintedParams(paramTabs()), values());
+    for (const [name, code] of Object.entries(codes)) {
+      nextErrors[name] = t(PARAM_ERROR_KEYS[code]);
     }
     if (Object.keys(nextErrors).length > 0) {
       setErrors(nextErrors);
@@ -362,31 +407,81 @@ export function WidgetSettings(props: WidgetSettingsProps) {
           </label>
         </section>
 
-        <Show when={visibleParams().length > 0}>
+        <Show when={paramTabs().length > 0}>
           <div class="flex flex-col gap-3 border-t border-border pt-3">
-            <For each={paramRows()}>
-              {(row) => (
-                <Show
-                  when={row.kind === "heading"}
-                  fallback={
-                    <Show when={row.kind === "param" ? row.param : undefined}>
-                      {(param) => (
-                        <ParamField
-                          param={param()}
-                          value={values()[param().name] ?? ""}
-                          error={errors()[param().name]}
-                          onChange={(value) => setValue(param().name, value)}
-                        />
-                      )}
-                    </Show>
-                  }
+            <Tabs
+              value={tabKey()}
+              onValueChange={(value) => setActiveTab(value ?? "")}
+              class="w-full"
+            >
+              <Show when={paramTabs().length > 1}>
+                <TabsList
+                  variant="line"
+                  class="w-full justify-start overflow-x-auto border-b border-border"
                 >
-                  <h4 class="text-[0.65rem] font-medium tracking-wide text-muted-foreground uppercase">
-                    {(row as { kind: "heading"; label: string }).label}
-                  </h4>
-                </Show>
-              )}
-            </For>
+                  <For each={paramTabs()} keyed={false}>
+                    {(tab) => (
+                      <TabsTrigger
+                        value={tab().key}
+                        class="flex-none px-2 pb-2 text-xs data-[selected]:font-semibold"
+                      >
+                        {tab().label === "" ? t("components.form.general") : tab().label}
+                      </TabsTrigger>
+                    )}
+                  </For>
+                </TabsList>
+              </Show>
+
+              <TabsContent value={tabKey()}>
+                <div class="flex flex-col gap-4 py-3">
+                  <For each={currentSections()} keyed={false}>
+                    {(section) => (
+                      <SectionCard
+                        section={paramFormSection(section())}
+                        entries={section().entries.length}
+                        maxCols={2}
+                        variant="plain"
+                      >
+                        <For each={section().entries} keyed={false}>
+                          {(entry) => (
+                            <Show
+                              when={paramOf(entry())}
+                              fallback={
+                                <h4 class="[grid-column:1/-1] text-[0.65rem] font-medium tracking-wide text-muted-foreground uppercase">
+                                  {headingOf(entry())}
+                                </h4>
+                              }
+                            >
+                              {(param) => (
+                                <div
+                                  class={
+                                    isWideField(
+                                      paramFieldState(
+                                        param(),
+                                        values()[param().name] ?? "",
+                                      ),
+                                    )
+                                      ? "min-w-0 [grid-column:1/-1]"
+                                      : "min-w-0"
+                                  }
+                                >
+                                  <ParamField
+                                    param={param()}
+                                    value={values()[param().name] ?? ""}
+                                    error={errors()[param().name]}
+                                    onChange={(value) => setValue(param().name, value)}
+                                  />
+                                </div>
+                              )}
+                            </Show>
+                          )}
+                        </For>
+                      </SectionCard>
+                    )}
+                  </For>
+                </div>
+              </TabsContent>
+            </Tabs>
           </div>
         </Show>
       </>
@@ -452,55 +547,29 @@ function StyleNumber(props: {
   );
 }
 
-type ParamRow =
-  | { kind: "heading"; label: string }
-  | { kind: "param"; param: WidgetParam };
+/** A parameter error code and the catalogue message it paints. */
+const PARAM_ERROR_KEYS: Record<ParamErrorCode, string> = {
+  required: "components.form.validation.required",
+  number: "components.form.validation.number",
+  json: "components.form.validation.json",
+};
 
-const LAYOUT_MARKERS: ReadonlySet<string> = new Set([
-  "Tab Break",
-  "Section Break",
-  "Column Break",
-]);
+/** The published shape `SectionCard` reads; the panel only fills its heading. */
+function paramFormSection(section: ParamSection): FormSection {
+  return {
+    tab: "",
+    heading: section.label,
+    cols: section.columns,
+    collapsible: section.collapsible,
+    collapsed: section.collapsed,
+    items: [],
+  };
+}
 
-/**
- * The panel's field order: a definition that declares layout markers keeps
- * them (a `Column Break` has no columns to break here, so it is skipped); a
- * definition without them gets a section per `group`, the shape the properties
- * panel has always had. Display-only and layout params still take their place,
- * they simply never write a value (`applyParams` skips them).
- */
-function buildParamRows(params: WidgetParam[], fallbackSection: string): ParamRow[] {
-  const rows: ParamRow[] = [];
-  const declaredLayout = params.some((param) =>
-    LAYOUT_MARKERS.has(paramFieldtype(param)),
-  );
-  let current: string | null = null;
-  for (const param of params) {
-    const fieldtype = paramFieldtype(param);
-    if (declaredLayout) {
-      if (fieldtype === "Column Break" || fieldtype === "HTML") {
-        continue;
-      }
-      if (fieldtype === "Tab Break" || fieldtype === "Section Break" || fieldtype === "Heading") {
-        rows.push({ kind: "heading", label: (param.label ?? "").trim() || param.name });
-        continue;
-      }
-      rows.push({ kind: "param", param });
-      continue;
-    }
-    if (fieldtype === "HTML") {
-      continue;
-    }
-    if (fieldtype === "Heading") {
-      rows.push({ kind: "heading", label: (param.label ?? "").trim() || param.name });
-      continue;
-    }
-    const group = (param.group ?? "").trim() || fallbackSection;
-    if (group !== current) {
-      rows.push({ kind: "heading", label: group });
-      current = group;
-    }
-    rows.push({ kind: "param", param });
-  }
-  return rows;
+function paramOf(entry: ParamEntry): WidgetParam | undefined {
+  return entry.kind === "param" ? entry.param : undefined;
+}
+
+function headingOf(entry: ParamEntry): string | undefined {
+  return entry.kind === "heading" ? entry.label : undefined;
 }

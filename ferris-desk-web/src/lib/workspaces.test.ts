@@ -219,6 +219,28 @@ describe("workspace routes", () => {
     expect(activeWorkspaceIndex(workspaces, "/desk/Selling/Item", null)).toBe(0);
   });
 
+  it("lets a matching pick decide between workspaces that share a module", () => {
+    const shared = { kind: "doctype", label: "Item", doctype: "Item", route: "/desk/Selling/Item" };
+    const workspaces = toWorkspaces([
+      { name: "sales", label: "Sales", module: "Selling", items: [shared] },
+      { name: "ops", label: "Operations", module: "Selling", items: [shared] },
+      {
+        name: "build",
+        label: "Build",
+        module: "Build",
+        items: [{ kind: "doctype", label: "Task", doctype: "Task", route: "/desk/Build/Task" }],
+      },
+    ]);
+
+    expect(activeWorkspaceIndex(workspaces, "/desk/Selling/Item", "sales")).toBe(0);
+    expect(activeWorkspaceIndex(workspaces, "/desk/Selling/Item", "ops")).toBe(1);
+    // A stale pick from another module must not outrank the route's own
+    // workspace: the URL is the authority, the pin only breaks ties.
+    expect(activeWorkspaceIndex(workspaces, "/desk/Selling/Item", "build")).toBe(0);
+    // An unknown route keeps the explicit choice.
+    expect(activeWorkspaceIndex(workspaces, "/settings", "ops")).toBe(1);
+  });
+
   it("opens the page only when the page list found blocks", () => {
     const [workspace] = toWorkspaces([
       {

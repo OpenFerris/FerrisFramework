@@ -25,6 +25,7 @@ import type { JSX } from "@solidjs/web";
 import { useSession } from "@/app/session";
 import { Icon } from "@/app/icons";
 import { t, tOr } from "@/app/text";
+import { pinWorkspace } from "@/app/workspace-selection";
 import { useTopBar, type FormBarButton, type FormBarState } from "@/components/form/form-bar";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -101,11 +102,16 @@ export default function WorkspacePage() {
     setState({ kind: "ready", page: result.value });
   };
 
-  // The split form: read the name in the compute phase, start the load in the
-  // apply phase. A reload after a reset goes through the same path.
+  // The split form: read the name in the compute phase, pin it and start the
+  // load in the apply phase. A workspace page names its workspace outright, so
+  // every later link keeps the same rail even when another workspace shares its
+  // module. A reload after a reset goes through the same path.
   createEffect(
     () => name(),
     (target) => {
+      if (target !== "") {
+        pinWorkspace(target);
+      }
       void load(target);
     },
   );

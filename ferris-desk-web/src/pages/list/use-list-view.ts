@@ -426,6 +426,8 @@ export function useListView() {
     moduleName,
     doctype,
     meta,
+    /** The raw `DynMeta` payload: the bar reads declared actions from it. */
+    metaRaw,
     view,
     projection,
     selection,

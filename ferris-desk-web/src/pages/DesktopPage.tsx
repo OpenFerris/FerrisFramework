@@ -30,6 +30,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Icon } from "@/app/icons";
 import { st, t, tOr } from "@/app/text";
 import type { DeskIcon } from "@/app/types";
+import { pinWorkspace } from "@/app/workspace-selection";
 import {
   fetchNavigation,
   invalidateNavigation,
@@ -170,6 +171,10 @@ export default function DesktopPage() {
       pushToast("info", tOr("desk.desktop.no_route", "This workspace has no page yet."));
       return;
     }
+    // Pin before navigating: the destination route can belong to several
+    // workspaces that share a module, and the rail must stay on the tile the
+    // user just opened.
+    pinWorkspace(name);
     navigate(route);
   };
 

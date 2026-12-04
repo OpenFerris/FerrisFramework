@@ -130,16 +130,6 @@ export function isDeskHome(pathname: string): boolean {
 }
 
 /**
- * Is this a Desk route? Everything under `/desk` belongs to the Desk chrome
- * (the grid, a workspace list, a document form), while `/settings`, `/report`,
- * `/calendar` and the website are separate surfaces.
- */
-export function isDeskPath(pathname: string): boolean {
-  const path = pathname.replace(/\/+$/, "");
-  return path === DESK_PATH || path.startsWith(`${DESK_PATH}/`);
-}
-
-/**
  * Does this page render without the desk chrome? `/login` and the two recovery
  * screens own the whole page and `/desk` is the grid itself. A declared app
  * page can also opt out; `declaredBarePath` in `lib/plugin-routes` adds the
