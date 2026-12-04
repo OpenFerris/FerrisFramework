@@ -22,6 +22,7 @@ import type { FormContext } from "@/components/form/fields/types";
 import { Empty, EmptyDescription, EmptyTitle } from "@/components/ui/empty";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { isWideField, type ProjectedSection } from "@/lib/form-layout";
+import type { ActionRunner, ActionSurface } from "@/lib/action-model";
 import type { SlotExtension } from "@/lib/ui-feed";
 import type {
   FieldState,
@@ -54,6 +55,9 @@ export interface FormBodyProps {
   sidebarOpen: boolean;
   doc: JsonValue;
   meta: unknown;
+  /** The shared action runner and the open document's surface. */
+  runner: ActionRunner;
+  surface: ActionSurface;
   titleField: string | null;
   tagsValue: string;
   tagsReadOnly: boolean;
@@ -62,7 +66,6 @@ export interface FormBodyProps {
   onToggleLike: () => void;
   onCloseSidebar: () => void;
   onPrint: () => void;
-  onReload: () => void;
 }
 
 export function FormBody(props: FormBodyProps) {
@@ -219,6 +222,8 @@ export function FormBody(props: FormBodyProps) {
               open={props.sidebarOpen}
               doc={props.doc}
               meta={props.meta}
+              runner={props.runner}
+              surface={props.surface}
               titleField={props.titleField}
               tagsValue={props.tagsValue}
               tagsReadOnly={props.tagsReadOnly}
@@ -230,7 +235,6 @@ export function FormBody(props: FormBodyProps) {
               onClose={props.onCloseSidebar}
               onPrint={props.onPrint}
               onSetField={props.onSetField}
-              onReload={props.onReload}
             />
           </div>
         </div>

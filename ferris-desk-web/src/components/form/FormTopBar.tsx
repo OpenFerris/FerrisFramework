@@ -2,8 +2,13 @@
 /**
  * The document's contribution to the Desk's single top bar.
  *
- * What a user may do is read from `FormView.actions`; this component only
- * publishes it. The bar itself is the shell's (`src/app/top-bar.tsx`), which is
+ * What a user may do is read from `FormView.actions` for the document's own
+ * lifecycle, and from the DocType's declared `DocType Action` rows for
+ * metadata-driven commands; this component only publishes them. Declared rows
+ * are filtered by the shared runner (`available`/`isBusy`) and split by
+ * placement: `menu` into the "⋯" groups, `toolbar` into labelled bar buttons,
+ * and `primary` into the bar's primary only when the document has none. The
+ * bar itself is the shell's (`src/app/top-bar.tsx`), which is
  * the same arrangement as the Leptos Desk: `FormTopBar` writes the status and
  * the actions into the shared registry and the shell bar renders them, so the
  * form route has one row — breadcrumbs, status, primary action and menu — and no
@@ -28,13 +33,16 @@ import { useNavigate, type Navigator } from "@solidjs/router";
 
 import {
   useFormBar,
+  type FormBarButton,
   type FormBarMenuGroup,
   type FormBarMenuItem,
+  type FormBarPrimary,
   type FormBarState,
 } from "./form-bar";
 import { t } from "@/app/text";
-import type { DocTypeAction } from "@/lib/form-doctype";
-import { declaredActionGroup } from "@/lib/doctype-actions";
+import type { ActionRunner, ActionSurface, DeclaredAction } from "@/lib/action-model";
+import { actionLabel } from "@/lib/form-doctype";
+import type { ListIconName } from "@/components/list/icons";
 import type { FormNeighbors } from "@/lib/form-projection";
 import type { FormCommand, FormView } from "@/types/bridge";
 import type { FormTour } from "@/lib/form-tours";
@@ -54,7 +62,11 @@ export interface FormTopBarProps {
   /** `FormView.neighbors`, null until the adapter has loaded the pair. */
   neighbors: FormNeighbors | null;
   /** The DocType's declared actions, hidden rows already excluded. */
-  docActions: readonly DocTypeAction[];
+  docActions: readonly DeclaredAction[];
+  /** The shared runner every surface publishes through. */
+  runner: ActionRunner;
+  /** The open document: doctype, name, doc and rule facts. */
+  surface: ActionSurface;
   /** Guided tours declared for this DocType. */
   tours: readonly FormTour[];
   onCommand: (command: FormCommand) => void;
@@ -74,7 +86,7 @@ export interface FormTopBarProps {
   onJump: () => void;
   onLinks: () => void;
   onStartTour: (tour: FormTour) => void;
-  onDeclaredAction: (action: DocTypeAction) => void;
+  onDeclaredAction: (action: DeclaredAction) => void;
 }
 
 /**
@@ -249,11 +261,132 @@ function statusOf(view: FormView): FormBarState["status"] {
   return { label: t("components.list.status.draft"), variant: "secondary" };
 }
 
+/**
+ * A declared action's glyph. Metadata names a Lucide icon; the icon resolver
+ * paints an unknown name as `Circle`, so an unknown value is not an error.
+ */
+function actionIcon(action: DeclaredAction): ListIconName | undefined {
+  const name = action.icon.trim();
+  return name === "" ? undefined : (name as ListIconName);
+}
+
+/**
+ * Whether a row that asked to stay visible (`show_disabled`) is actually
+ * enabled. The runner already filters a false `enabled_if` when
+ * `show_disabled` is off; this only decides the painted disabled state.
+ */
+function actionEnabled(action: DeclaredAction, surface: ActionSurface): boolean {
+  if (action.enabledIf.trim() === "") {
+    return true;
+  }
+  try {
+    return surface.evaluate(action.enabledIf) !== false;
+  } catch {
+    return true;
+  }
+}
+
+/** One row of the "⋯" menu. Busy only disables it; the label stays put. */
+function declaredMenuItem(
+  action: DeclaredAction,
+  props: FormTopBarProps,
+): FormBarMenuItem {
+  const busy = props.runner.isBusy(action.name);
+  const description = action.description.trim();
+  return {
+    label: actionLabel(action),
+    disabled: busy || !actionEnabled(action, props.surface),
+    destructive: action.variant === "danger",
+    icon: actionIcon(action),
+    description: description === "" ? undefined : description,
+    busy,
+    run: () => props.onDeclaredAction(action),
+  };
+}
+
+/** The menu groups, one per declared `group`, in the server's order. */
+function declaredMenuGroups(
+  actions: readonly DeclaredAction[],
+  props: FormTopBarProps,
+): FormBarMenuGroup[] {
+  const groups = new Map<string, FormBarMenuItem[]>();
+  for (const action of actions) {
+    const items = groups.get(action.group) ?? [];
+    items.push(declaredMenuItem(action, props));
+    groups.set(action.group, items);
+  }
+  return [...groups.values()].map((items) => ({ items }));
+}
+
+/** One labelled toolbar button. */
+function declaredButton(action: DeclaredAction, props: FormTopBarProps): FormBarButton {
+  const busy = props.runner.isBusy(action.name);
+  return {
+    label: actionLabel(action),
+    icon: actionIcon(action),
+    // The shell's labelled buttons have no destructive variant; a danger row
+    // keeps the outline surface and the runner still confirms it.
+    variant: action.variant === "primary" ? "default" : "outline",
+    disabled: busy || !actionEnabled(action, props.surface),
+    busy,
+    title: action.description.trim() === "" ? undefined : action.description,
+    run: () => props.onDeclaredAction(action),
+  };
+}
+
+function declaredPrimary(action: DeclaredAction, props: FormTopBarProps): FormBarPrimary {
+  const busy = props.runner.isBusy(action.name);
+  return {
+    label: actionLabel(action),
+    icon: actionIcon(action),
+    disabled: busy || !actionEnabled(action, props.surface),
+    run: () => props.onDeclaredAction(action),
+  };
+}
+
+interface DeclaredBar {
+  groups: FormBarMenuGroup[];
+  buttons: FormBarButton[];
+  primary: FormBarPrimary | null;
+}
+
+/**
+ * Split the declared rows into the three slots the form bar has.
+ *
+ * `menu` rows stay in the "⋯" menu, grouped by their declared `group`. A
+ * `toolbar` row is a labelled button. A `primary` row is only the bar's primary
+ * when the document has no lifecycle action of its own (Submit/Save/Cancel/…);
+ * otherwise it falls back to the toolbar, so a DocType can never displace the
+ * document's own primary.
+ */
+function declaredBar(props: FormTopBarProps, hasNativePrimary: boolean): DeclaredBar {
+  const runnable = props.docActions.filter(
+    (action) =>
+      action.placement !== "button" && props.runner.available(action, props.surface),
+  );
+  const menu = runnable.filter((action) => action.placement === "menu");
+  const toolbar = runnable.filter((action) => action.placement === "toolbar");
+  const primaries = runnable.filter((action) => action.placement === "primary");
+  const candidate = primaries[0];
+  const primary =
+    !hasNativePrimary && candidate !== undefined ? candidate : null;
+  const buttons = [
+    ...toolbar,
+    ...primaries.filter((action) => action !== primary),
+  ].map((action) => declaredButton(action, props));
+  return {
+    groups: declaredMenuGroups(menu, props),
+    buttons,
+    primary: primary === null ? null : declaredPrimary(primary, props),
+  };
+}
+
 function menuGroups(
   view: FormView,
   props: FormTopBarProps,
   navigate: Navigator,
   site: FormBarMenuItem | null,
+  declaredGroups: readonly FormBarMenuGroup[],
 ): FormBarMenuGroup[] {
   const listHref = `/desk/${encodeURIComponent(props.module)}/${encodeURIComponent(view.doctype)}`;
   const busy = view.saving || view.loading;
@@ -427,9 +560,8 @@ function menuGroups(
     ],
   };
 
-  // The DocType's own actions come last: they are the most specific group and
-  // their number and labels arrive with the metadata. A `Route` navigates, a
-  // method runs through the page's one write path.
+  // The DocType's own actions keep their declared groups; they are the most
+  // specific rows and their number and labels arrive with the metadata.
   const guide: FormBarMenuGroup[] =
     props.tours.length === 0
       ? []
@@ -442,17 +574,11 @@ function menuGroups(
           },
         ];
 
-  const declared = declaredActionGroup(
-    props.docActions,
-    props.onDeclaredAction,
-    busy,
-  );
-
   return [
     lifecycle,
     tools,
     ...guide,
-    ...(declared === null ? [] : [declared]),
+    ...declaredGroups,
     chrome,
   ].filter((group) => group.items.length > 0);
 }
@@ -532,19 +658,22 @@ export function formBarState(
   site: FormBarMenuItem | null,
 ): FormBarState {
   const view = props.view;
-  const primary = primaryAction(view, props);
+  const nativePrimary = primaryAction(view, props);
   const busy = view.saving || view.loading;
+  const declared = declaredBar(props, nativePrimary !== null);
+  const primary =
+    nativePrimary === null
+      ? declared.primary
+      : { label: nativePrimary.label, disabled: busy, run: nativePrimary.run };
   return {
     status: statusOf(view),
     doctype: view.doctype,
     title: documentLabel(view, props.titleField),
     saving: view.saving,
     actions: navActions(view, props),
-    primary:
-      primary === null
-        ? null
-        : { label: primary.label, disabled: busy, run: primary.run },
-    groups: menuGroups(view, props, navigate, site),
+    primary,
+    groups: menuGroups(view, props, navigate, site, declared.groups),
+    buttons: declared.buttons,
   };
 }
 
