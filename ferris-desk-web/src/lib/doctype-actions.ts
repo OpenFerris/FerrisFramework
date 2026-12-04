@@ -3,9 +3,11 @@
  *
  * A `DocType Action` belongs to the DocType, not to the form: the same row is
  * offered by the list and every collection view. The parser stays in
- * `form-doctype.ts`; this module owns the one execution path so the form and
- * the collection bar cannot drift: a `Route` navigates, a `Widget` opens its
- * app world, and `Server Action` posts to `/api/method/{name}`.
+ * `form-doctype.ts`; this module is the **pre-runner** path the form and the
+ * collection bar still call while B2/B4 migrate them. New surfaces use
+ * `useActionRunner()` / `ActionRunner` (`action-runner.tsx`), which resolves
+ * the row server-side at `/api/action/…`; this one keeps the old
+ * `/api/method/{name}` shape for the unmigrated tree.
  *
  * The server authorizes every call. Hiding a row (`hidden`) is an affordance;
  * a refusal is a toast and leaves the page where it was.

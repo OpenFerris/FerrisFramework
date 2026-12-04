@@ -39,6 +39,7 @@ import {
   metaModule,
   type ConnectionGroup,
 } from "@/lib/form-doctype";
+import type { ActionRunner, ActionSurface } from "@/lib/action-model";
 import { joinTags, splitTags } from "@/lib/form-layout";
 import type { FormView, JsonValue } from "@/types/bridge";
 
@@ -73,6 +74,9 @@ export interface FormSidebarProps {
   doc: JsonValue;
   /** `DynMeta` as the metadata endpoint returned it (actions and modules). */
   meta: unknown;
+  /** The shared action runner and the open document's surface. */
+  runner: ActionRunner;
+  surface: ActionSurface;
   /** `DynMeta.title_field`, when the metadata declared one. */
   titleField: string | null;
   tagsValue: string;
@@ -86,8 +90,6 @@ export interface FormSidebarProps {
   onClose: () => void;
   onPrint: () => void;
   onSetField: (field: string, text: string) => void;
-  /** Re-read the document after a DocType action wrote something. */
-  onReload: () => void;
 }
 
 type Section = "assign" | "files" | "tags" | "share";
@@ -116,8 +118,12 @@ export function FormSidebar(props: FormSidebarProps) {
     visibleActions(props.meta).filter((action) => {
       const kind = actionKind(action);
       // A widget belongs to the form bar (`/plugins/{app}/widget/{name}`);
-      // the sidebar only runs methods and shows route links.
-      return kind !== null && kind.kind !== "widget";
+      // the sidebar only offers runnable document actions.
+      return (
+        kind !== null &&
+        kind.kind !== "widget" &&
+        props.runner.available(action, props.surface)
+      );
     });
 
   const [openSection, setOpenSection] = createSignal<Section | null>(null);
@@ -474,10 +480,8 @@ export function FormSidebar(props: FormSidebarProps) {
 
       <DocTypeActionsPanel
         actions={actions()}
-        doctype={props.view.doctype}
-        name={props.view.name}
-        fields={props.view.fields}
-        onReload={() => props.onReload()}
+        runner={props.runner}
+        surface={props.surface}
       />
 
       {/* ---- Assign ---- */}

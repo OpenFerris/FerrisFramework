@@ -111,6 +111,7 @@ export default function FormPage() {
     artifact: form.artifact,
     view: form.view,
     doc: form.doc,
+    metaState: form.metaState,
     lease: form.lease,
     hooks: form.hooks,
     reload: form.reload,
@@ -133,7 +134,8 @@ export default function FormPage() {
     childMeta: actions.childMeta,
     fieldProperties: actions.fieldProperties,
     reload: form.reload,
-    invokeMethod: actions.invokeMethod,
+    runAction: actions.runAction,
+    canRunAction: actions.canRunAction,
     send: actions.send,
     isVisible: actions.isVisible,
     isReadOnly: actions.isReadOnly,
@@ -289,6 +291,9 @@ export default function FormPage() {
               canPrint={projection.canPrint()}
               customView={customView()}
               neighbors={projection.neighbors()}
+              docActions={projection.docActions()}
+              runner={actions.runner}
+              surface={actions.surface()}
               onCommand={actions.send}
               onPrev={() => actions.goToNeighbor(projection.neighbors()?.prev ?? null)}
               onNext={() => actions.goToNeighbor(projection.neighbors()?.next ?? null)}
@@ -309,7 +314,6 @@ export default function FormPage() {
               onShortcuts={() => setShortcutsOpen(true)}
               onJump={() => setJumpOpen(true)}
               onLinks={() => setLinksOpen(true)}
-              docActions={projection.docActions()}
               tours={tours.tours()}
               onStartTour={tours.startTour}
               onDeclaredAction={(action) => void actions.runDeclaredAction(action)}
@@ -340,6 +344,8 @@ export default function FormPage() {
               sidebarOpen={sidebarOpen()}
               doc={form.doc()}
               meta={form.metaState()}
+              runner={actions.runner}
+              surface={actions.surface()}
               titleField={form.titleField()}
               tagsValue={projection.tagsValue()}
               tagsReadOnly={projection.tagsReadOnly()}
@@ -348,7 +354,6 @@ export default function FormPage() {
               onToggleLike={() => void projection.toggleLike()}
               onCloseSidebar={() => setSidebarOpen(false)}
               onPrint={doPrint}
-              onReload={() => void form.reload()}
             />
           </Show>
         )}

@@ -16,7 +16,7 @@ import { t } from "@/app/text";
 import { apiRequest, errorText, pushToast } from "@/lib/effects";
 import {
   visibleActions,
-  type DocTypeAction,
+  type DeclaredAction,
 } from "@/lib/form-doctype";
 import { applyFieldLabels } from "@/lib/field-properties";
 import { isRecord, projectSections, type ProjectedSection } from "@/lib/form-layout";
@@ -54,7 +54,10 @@ export interface FormProjectionDeps {
   /** Client Script view-only overrides (labels are applied here). */
   fieldProperties: Accessor<Record<string, FieldProperties>>;
   reload: () => void | Promise<void>;
-  invokeMethod: (method: string, label: string) => void;
+  /** Run one declared action from a `Button` field. */
+  runAction: (name: string) => void;
+  /** Whether a `Button` field's action is declared and runnable now. */
+  canRunAction: (name: string) => boolean;
   send: (command: FormCommand) => void;
   isVisible: (field: FieldState) => boolean;
   isReadOnly: (field: FieldState) => boolean;
@@ -75,7 +78,7 @@ export function useFormProjection(deps: FormProjectionDeps) {
     projection().allowPrint ?? readAllowPrint(deps.metaValue()) ?? true;
 
   /** The DocType's declared actions, hidden rows excluded. */
-  const docActions = createMemo<DocTypeAction[]>(() => {
+  const docActions = createMemo<DeclaredAction[]>(() => {
     void deps.view();
     return visibleActions(deps.metaState());
   });
@@ -221,7 +224,8 @@ export function useFormProjection(deps: FormProjectionDeps) {
     },
     reload: () => void deps.reload(),
     notify: pushToast,
-    invokeMethod: (method: string, label: string) => void deps.invokeMethod(method, label),
+    runAction: (name: string) => deps.runAction(name),
+    canRunAction: (name: string) => deps.canRunAction(name),
   });
 
   const listHref = () =>

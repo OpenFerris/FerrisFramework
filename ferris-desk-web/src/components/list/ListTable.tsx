@@ -39,6 +39,7 @@ import {
 import { ListIcon } from "@/components/list/icons";
 import { ListRow, listCellText } from "@/components/list/ListRow";
 import type { RowEngagement } from "@/components/list/use-engagement";
+import type { DeclaredAction } from "@/lib/form-doctype";
 import { rowName, type Row } from "@/lib/rows";
 import type { ListView } from "@/types/bridge";
 
@@ -54,10 +55,17 @@ const HEADER_HEIGHT_PX = 39;
 const SELECT_COLUMN = "2.5rem";
 const STATUS_COLUMN = "6.25rem";
 const META_COLUMN = "11.25rem";
-/** The same three tracks in pixels, for the computed horizontal floor. */
+/**
+ * The trailing row-action track, present only when the DocType declares a
+ * `row_action`. It is a real column so the header and every virtual row keep
+ * one template; the "⋯" button is 32px (40px on a phone) plus its gap.
+ */
+const ROW_ACTIONS_COLUMN = "2.5rem";
+/** The same four tracks in pixels, for the computed horizontal floor. */
 const SELECT_COLUMN_PX = 40;
 const STATUS_COLUMN_PX = 100;
 const META_COLUMN_PX = 180;
+const ROW_ACTIONS_COLUMN_PX = 40;
 /** `.ferris-table__row` horizontal padding (`0 0.875rem`). */
 const ROW_PADDING_PX = 28;
 /** The page sizes the pager offers; the core defaults to 20. */
@@ -126,6 +134,15 @@ export interface ListTableProps {
   onOpen: (name: string) => void;
   onCreate: () => void;
   onClearFilters: () => void;
+  /**
+   * The document actions offered in every row's menu, already narrowed to
+   * `row_action` + document context. An empty list paints no column at all.
+   */
+  rowActions?: readonly DeclaredAction[];
+  /** Whether an action applies to this row (its rules); defaults to `true`. */
+  rowActionEnabled?: (action: DeclaredAction, row: Row) => boolean;
+  /** Run one row action; called from the row's "⋯" menu, never from a click. */
+  onRowAction?: (action: DeclaredAction, row: Row) => void;
 }
 
 /** The first-load skeleton: the list surface, before `ListView` exists. */
@@ -201,12 +218,20 @@ export function ListTable(props: ListTableProps) {
     });
   });
 
+  /** The DocType declares at least one per-row action: the "⋯" column exists. */
+  const hasRowActions = (): boolean => (props.rowActions?.length ?? 0) > 0;
+
   const gridTemplate = createMemo(() => {
     const widths: string[] = [SELECT_COLUMN];
     for (const width of columnWidths()) {
       widths.push(`minmax(${width}px, 1fr)`);
     }
     widths.push(STATUS_COLUMN, META_COLUMN);
+    // The row-action track is appended to the same template, so the header and
+    // every row keep matching tracks when the column is present.
+    if (hasRowActions()) {
+      widths.push(ROW_ACTIONS_COLUMN);
+    }
     return widths.join(" ");
   });
 
@@ -221,11 +246,13 @@ export function ListTable(props: ListTableProps) {
    * single hardcoded number that stops matching when a column is hidden.
    */
   const minWidth = createMemo(() => {
-    const gaps = (columns().length + 2) * 12;
+    const extra = hasRowActions() ? 1 : 0;
+    const gaps = (columns().length + 2 + extra) * 12;
     const tracks =
       SELECT_COLUMN_PX +
       STATUS_COLUMN_PX +
       META_COLUMN_PX +
+      (hasRowActions() ? ROW_ACTIONS_COLUMN_PX : 0) +
       columnWidths().reduce((sum, width) => sum + width, 0);
     return `${Math.max(MIN_TABLE_WIDTH, tracks + gaps + ROW_PADDING_PX)}px`;
   });
@@ -296,6 +323,11 @@ export function ListTable(props: ListTableProps) {
           <div role="cell" class="ferris-table__cell">
             <Skeleton class="ms-auto h-3 w-24" />
           </div>
+          <Show when={hasRowActions()}>
+            <div role="cell" class="ferris-table__cell">
+              <Skeleton class="ms-auto size-7" />
+            </div>
+          </Show>
         </TableRow>
       )}
     </For>
@@ -316,7 +348,7 @@ export function ListTable(props: ListTableProps) {
           ])}
           aria-busy={ariaBool(props.view.loading || props.view.loading_more)}
           aria-rowcount={props.view.total + 1}
-          aria-colcount={columns().length + 3}
+          aria-colcount={columns().length + 3 + (hasRowActions() ? 1 : 0)}
         >
           <TableViewport
             elementRef={(element) => {
@@ -399,6 +431,18 @@ export function ListTable(props: ListTableProps) {
                     </button>
                   </span>
                 </TableHeaderCell>
+
+                {/* The row-action column is a real header cell, so the table's
+                    column count and the header/row template stay honest. It is
+                    named for screen readers only: the glyph is self-describing
+                    once a row exposes its own trigger. */}
+                <Show when={hasRowActions()}>
+                  <TableHeaderCell class="text-right">
+                    <span class="sr-only">
+                      {tOr("components.list.table.actions", "Actions")}
+                    </span>
+                  </TableHeaderCell>
+                </Show>
               </TableRow>
             </div>
 
@@ -441,6 +485,9 @@ export function ListTable(props: ListTableProps) {
                               onSelect={props.onSelectRow}
                               onToggleLike={props.onToggleLike}
                               onOpen={props.onOpen}
+                              rowActions={props.rowActions}
+                              rowActionEnabled={props.rowActionEnabled}
+                              onRowAction={props.onRowAction}
                             />
                           );
                         }}

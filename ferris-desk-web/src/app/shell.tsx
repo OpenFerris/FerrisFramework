@@ -32,8 +32,10 @@ import {
 import type { JSX } from "@solidjs/web";
 import { useLocation, useNavigate } from "@solidjs/router";
 
+import { ActionDialog } from "@/components/actions/ActionDialog";
 import { FormBarProvider, useFormBar } from "@/components/form/form-bar";
 import { SidebarInset, SidebarProvider, useSidebar } from "@/components/ui/sidebar";
+import { ActionRunnerProvider, useActionRunner } from "@/lib/action-runner";
 import { pushToast } from "@/lib/effects";
 import {
   activeWorkspaceIndex,
@@ -105,16 +107,19 @@ function Redirect(props: { href: string }): JSX.Element {
 export function AppFrame(props: { children?: JSX.Element }): JSX.Element {
   // The provider wraps the whole shell, not only the bar: a route in
   // full-screen mode must be able to hide the rail and the bottom bar, and
-  // those live outside `<main>`.
+  // those live outside `<main>`. Every route shares one action runner and one
+  // dialog; a page never mounts its own.
   return (
-    <FormBarProvider>
-      <SidebarProvider
-        class="ferris-app-shell h-dvh min-h-0"
-        style={{ "--sidebar-width": "16rem", "--sidebar-width-icon": "3.75rem" }}
-      >
-        <AppFrameBody>{props.children}</AppFrameBody>
-      </SidebarProvider>
-    </FormBarProvider>
+    <ActionRunnerProvider>
+      <FormBarProvider>
+        <SidebarProvider
+          class="ferris-app-shell h-dvh min-h-0"
+          style={{ "--sidebar-width": "16rem", "--sidebar-width-icon": "3.75rem" }}
+        >
+          <AppFrameBody>{props.children}</AppFrameBody>
+        </SidebarProvider>
+      </FormBarProvider>
+    </ActionRunnerProvider>
   );
 }
 
@@ -123,6 +128,7 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
   const location = useLocation();
   const navigate = useNavigate();
   const bar = useFormBar();
+  const runner = useActionRunner();
   const uiFeed = useUiFeed();
   // Dashboard full screen: the board owns the viewport, so the shell removes
   // the navigation and the bar keeps only the exit action (`app/mod.rs:438`).
@@ -566,6 +572,10 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
             dashboard saving in the background), so the re-login prompt stays
             mounted outside that gate: it is the only way back to a session. */}
         <ReloginDialog open={session.expired()} onClose={leaveToLogin} />
+
+        {/* The one action dialog for the whole shell: every surface paints the
+            same phases here; it renders nothing while closed. */}
+        <ActionDialog runner={runner} />
       </div>
     </>
   );

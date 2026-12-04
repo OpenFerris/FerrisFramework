@@ -104,6 +104,7 @@ reports/*.json         Report rows
 print_formats/*.json   Print Format rows
 server_scripts/*.json  Server Script rows
 client_scripts/*.json  Client Script rows
+actions/*.json         DocType Action rows the app owns (reconciled)
 ```
 
 `ferris build` copies the tree into the package's `world/` template, so the
@@ -116,10 +117,13 @@ field.
 
 The files are the source of truth and re-applying is an upsert: a second pass
 never duplicates a row, and removing a file stops managing it without deleting
-stored data. The host wires `hooks.json` doc events at boot; its `scheduler`
-entries become rows of the installation-wide schedule table, fired through the
-job queue. Removing an entry stops it on the next metadata pass; scheduling
-created at runtime through `jobs.schedule` is independent and untouched.
+stored data. `actions/` is the exception: those rows are managed by the app, so
+an action dropped from the files is deleted (with its params) on the next pass,
+while operator rows created in the Desk (`app = ""`) are never touched. The host
+wires `hooks.json` doc events at boot; its `scheduler` entries become rows of the
+installation-wide schedule table, fired through the job queue. Removing an entry
+stops it on the next metadata pass; scheduling created at runtime through
+`jobs.schedule` is independent and untouched.
 
 The app's own world (`apps/<app>/` in development,
 `sites/<site>/plugins/<app>/` once installed, both mounted at `/world`) is

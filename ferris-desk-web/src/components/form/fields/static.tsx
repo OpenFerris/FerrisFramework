@@ -1,11 +1,13 @@
 /**
  * The three fieldtypes that are not inputs: `HTML` (raw markup the server
- * authored), `Heading` (a section title) and `Button` (which invokes a
- * document method through the form context).
+ * authored), `Heading` (a section title) and `Button` (which runs the declared
+ * `DocType Action` its `options` names).
  *
  * None of them holds a value, so none of them writes: the shell skips their
  * label/error chrome (`NO_CAPTION`) and the control is the whole row.
  */
+
+import { Show } from "solid-js";
 
 import { Button } from "@/components/ui/button";
 
@@ -32,19 +34,22 @@ export function HeadingControl(props: ControlProps) {
 }
 
 export function ButtonControl(props: ControlProps) {
-  const method = (props.field.options ?? "").trim();
-  const label = () => props.field.label || method || t("components.form.button.run");
-  const disabled = () => props.ctx.isNew || props.ctx.name === "" || method === "";
+  // `options` is the `DocType Action` row name, never a bare method. A row the
+  // metadata does not declare, or one the current document may not run right
+  // now, paints nothing: a static "Button" row has no other purpose.
+  const name = (props.field.options ?? "").trim();
+  const available = () => name !== "" && props.ctx.canRunAction(name);
+  const label = () => props.field.label || name || t("components.form.button.run");
   return (
-    <Button
-      id={props.id}
-      variant="default"
-      size="sm"
-      disabled={disabled()}
-      title={disabled() ? t("components.form.button.save_first") : undefined}
-      onClick={() => props.ctx.invokeMethod(method, label())}
-    >
-      {label()}
-    </Button>
+    <Show when={available()}>
+      <Button
+        id={props.id}
+        variant="default"
+        size="sm"
+        onClick={() => props.ctx.runAction(name)}
+      >
+        {label()}
+      </Button>
+    </Show>
   );
 }

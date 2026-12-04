@@ -11,6 +11,7 @@
 import { useNavigate } from "@solidjs/router";
 import { createMemo, createTrackedEffect, lazy, Loading, onCleanup, Show } from "solid-js";
 
+import { useSession } from "@/app/session";
 import { tOr } from "@/app/text";
 import { MissingArtifact } from "@/components/MissingArtifact";
 import { useFormBar, type FormBarSwitcher } from "@/components/form/form-bar";
@@ -19,13 +20,21 @@ import { ListSkeleton, ListTable } from "@/components/list/ListTable";
 import { ListToolbar } from "@/components/list/ListToolbar";
 import { createListEngagement } from "@/components/list/use-engagement";
 import {
-  declaredActionGroups,
-  runDocTypeAction,
-} from "@/lib/doctype-actions";
-import { visibleActions, type DocTypeAction } from "@/lib/form-doctype";
+  useActionRunner,
+  type ActionFacts,
+  type ActionSurface,
+} from "@/lib/action-runner";
+import { collectionActionGroups } from "@/lib/collection-actions";
+import {
+  collectionFacts,
+  collectionSurface,
+  rowActionSurface,
+} from "@/lib/collection-surface";
+import { visibleActions, type DeclaredAction } from "@/lib/form-doctype";
 import { viewModes } from "@/lib/list-views";
 import { asRow, documentPath, type Row } from "@/lib/rows";
 import { useListView } from "@/pages/list/use-list-view";
+import { useCustomPermissions } from "@/lib/custom-permissions";
 
 // A Single opens the document form in place. Loading it only when a
 // Single is actually rendered keeps the form bundle out of every list.
@@ -46,11 +55,16 @@ const BulkDeleteDialog = lazy(async () => ({
 
 export default function ListPage() {
   const navigate = useNavigate();
+  const session = useSession();
+  // The one runner the shell provides: the list's bar, its row menus and the
+  // confirmation/parameter dialogs all execute through it.
+  const runner = useActionRunner();
   const {
     moduleName,
     doctype,
     meta,
     metaRaw,
+    artifact,
     view,
     projection,
     selection,
@@ -121,24 +135,75 @@ export default function ListPage() {
   });
 
   /**
-   * Run one `DocType Action` from the list's "⋯" menu.
+   * The facts the action rules evaluate against.
    *
-   * The form, the list and every collection view share this executor, so a
-   * route, a widget and a server method behave the same everywhere. The server
-   * still authorizes the call; a method that may have changed rows re-runs the
-   * list, while navigation leaves the page.
+   * The list has no document lifecycle, so only the session identity, the
+   * DocType's write/create/delete affordances and the checked count are live;
+   * everything else keeps the collection defaults (`is_new`/`is_dirty` false).
    */
-  const runAction = (action: DocTypeAction) => {
-    const module = meta()?.module || moduleName() || doctype();
-    void runDocTypeAction(action, {
-      module,
+  const customPermissions = useCustomPermissions(doctype);
+  const facts = createMemo<ActionFacts>(() =>
+    collectionFacts({
+      roles: session.user()?.roles ?? [],
+      customPermissions: customPermissions(),
+      canWrite: canWrite(),
+      canCreate: canCreate(),
+      canDelete: canDelete(),
+      selectionCount: view()?.selection_count ?? 0,
+    }),
+  );
+
+  /** A method may have changed rows; a route/widget has already left the page. */
+  const refreshList = () => void send("Reload");
+
+  /**
+   * The surface a collection action receives: the checked names, the applied
+   * advanced + quick filters, and the list artifact that evaluates `requires`,
+   * `visible_if` and `enabled_if` (fail-open until it loads).
+   */
+  const surface = createMemo<ActionSurface>(() =>
+    collectionSurface({
+      doctype: doctype(),
+      facts: facts(),
+      artifact: artifact(),
+      selection: projection().selected,
+      filters: [...advanced(), ...quick()],
       navigate: (href) => void navigate(href),
-    }).then((ran) => {
-      if (ran) {
-        void send("Reload");
-      }
+      onRefreshList: refreshList,
+    }),
+  );
+
+  /** The declared rows the DocType also offers in each row's own menu. */
+  const rowActions = createMemo(() =>
+    visibleActions(metaRaw()).filter(
+      (action) =>
+        action.rowAction &&
+        action.target === "document" &&
+        (action.context === "document" || action.context === "both"),
+    ),
+  );
+
+  /**
+   * One row's surface: its `name` and values, a zero selection and the row's
+   * column types, so `doc.status` keeps its declared `Check`/numeric type.
+   */
+  const rowSurface = (row: Row): ActionSurface =>
+    rowActionSurface({
+      doctype: doctype(),
+      facts: facts(),
+      artifact: artifact(),
+      doc: row,
+      columns: view()?.columns ?? [],
+      navigate: (href) => void navigate(href),
+      onRefreshList: refreshList,
     });
+
+  const runRowAction = (action: DeclaredAction, row: Row): void => {
+    void runner.run(action, rowSurface(row));
   };
+
+  const rowActionEnabled = (action: DeclaredAction, row: Row): boolean =>
+    runner.available(action, rowSurface(row));
 
   createTrackedEffect(() => {
     // A Single is edited by `FormPage`; publishing a collection bar here races
@@ -223,7 +288,14 @@ export default function ListPage() {
           : []),
       ],
       switcher: switcher(),
-      groups: declaredActionGroups(visibleActions(metaRaw()), runAction),
+      // Same policy as every collection view: context, placement and target
+      // are filtered against this surface, the runner refines the rules, and
+      // the server reauthorizes the call.
+      groups: collectionActionGroups({
+        actions: visibleActions(metaRaw()),
+        surface: surface(),
+        runner,
+      }),
       primary:
         selected > 0
           ? canEdit || canErase
@@ -356,6 +428,9 @@ export default function ListPage() {
                 onOpen={(name) => void navigate(documentPath(moduleName(), doctype(), name))}
                 onCreate={() => void navigate(documentPath(moduleName(), doctype(), "new"))}
                 onClearFilters={clearFilters}
+                rowActions={rowActions()}
+                rowActionEnabled={rowActionEnabled}
+                onRowAction={runRowAction}
               />
             </div>
           </>

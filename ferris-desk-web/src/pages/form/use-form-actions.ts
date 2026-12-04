@@ -16,11 +16,17 @@
 import { createMemo, createSignal, type Accessor } from "solid-js";
 import { useNavigate } from "@solidjs/router";
 
+import { useSession } from "@/app/session";
+import { useCustomPermissions } from "@/lib/custom-permissions";
 import { t } from "@/app/text";
+import { useActionRunner } from "@/lib/action-runner";
+import {
+  actionFactsFields,
+  type ActionFacts,
+  type ActionSurface,
+} from "@/lib/action-model";
 import {
   apiGet,
-  apiRequest,
-  errorText,
   formCommand,
   pushToast,
   type FormHooks,
@@ -33,8 +39,7 @@ import {
   type ClientScriptEventResult,
   type FieldProperties,
 } from "@/lib/client-scripts";
-import { runDocTypeAction } from "@/lib/doctype-actions";
-import type { DocTypeAction } from "@/lib/form-doctype";
+import { visibleActions, type DeclaredAction } from "@/lib/form-doctype";
 import { exportPayload, isRecord, linkTarget } from "@/lib/form-layout";
 import type { HandleLease } from "@/lib/handle-lease";
 import { loadMeta } from "@/lib/meta-cache";
@@ -53,6 +58,8 @@ export interface FormActionsDeps {
   artifact: Accessor<FormArtifact | null>;
   view: Accessor<FormView | null>;
   doc: Accessor<JsonValue>;
+  /** `DynMeta`, the source of the declared `DocType Action` rows. */
+  metaState: Accessor<unknown>;
   lease: HandleLease<FormArtifact>;
   /** The loader's base hooks: same credentials as every other dispatch. */
   hooks: FormHooks;
@@ -68,6 +75,8 @@ export interface FormActionsDeps {
 
 export function useFormActions(deps: FormActionsDeps) {
   const navigate = useNavigate();
+  const session = useSession();
+  const runner = useActionRunner();
 
   const [childMeta, setChildMeta] = createSignal<Record<string, unknown | null>>({});
   const childMetaPending = new Set<string>();
@@ -314,6 +323,106 @@ export function useFormActions(deps: FormActionsDeps) {
 
   const fieldsJson = createMemo(() => JSON.stringify(deps.view()?.fields ?? []));
 
+  /* -------------------------------------------------------------- actions */
+
+  /**
+   * The synthetic facts a declared action's rules may name.
+   *
+   * The form has no `can_write`/`can_create` permission probe of its own; the
+   * core's `FormActions` is the closest signal it carries, so `canWrite` and
+   * `canCreate` follow `can_save`. The server still authorizes the call and a
+   * hidden control is only an affordance.
+   */
+  const customPermissions = useCustomPermissions(() => deps.view()?.doctype);
+
+  const actionFacts = (): ActionFacts => {
+    const view = deps.view();
+    const user = session.user();
+    return {
+      roles: user === null ? "" : user.roles.join(","),
+      customPermissions: customPermissions(),
+      canWrite: view?.actions.can_save ?? false,
+      canCreate: view?.actions.can_save ?? false,
+      canDelete: view?.actions.can_delete ?? false,
+      canSubmit: view?.actions.can_submit ?? false,
+      canCancel: view?.actions.can_cancel ?? false,
+      canAmend: view?.actions.can_amend ?? false,
+      isNew: view?.is_new ?? true,
+      isDirty: view?.dirty ?? false,
+      selectionCount: 0,
+      page: "form",
+      user: user?.id,
+      doc: (deps.doc() ?? {}) as Record<string, unknown>,
+    };
+  };
+
+  /** The document's fields plus the synthetic facts, in the core's shape. */
+  const actionFieldsJson = createMemo(() =>
+    JSON.stringify([...actionFactsFields(actionFacts()), ...(deps.view()?.fields ?? [])]),
+  );
+
+  /**
+   * The form's surface for the shared action runner.
+   *
+   * Everything the runner may need is here: the document, the identity-backed
+   * facts, the core's rule engine and the one real refresh. A form lists no
+   * collection, so `selection` is empty and `onRefreshList` is omitted.
+   */
+  const surface = (): ActionSurface => {
+    const view = deps.view();
+    const facts = actionFacts();
+    return {
+      kind: "form",
+      doctype: view?.doctype ?? deps.doctype(),
+      name: view?.name ?? "",
+      doc: facts.doc,
+      selection: [],
+      facts,
+      evaluate: (expression) => evaluateRule(deps.artifact(), expression, actionFieldsJson()),
+      onRefreshDocument: () => deps.reload(),
+      navigate: (href) => void navigate(href),
+    };
+  };
+
+  /** The declared actions the form's metadata offers, hidden rows excluded. */
+  const declaredActions = createMemo<DeclaredAction[]>(() => visibleActions(deps.metaState()));
+
+  /** Whether a `Button` field names an action this form may run right now. */
+  const canRunAction = (name: string): boolean => {
+    const action = declaredActions().find((candidate) => candidate.name === name);
+    return action !== undefined && runner.available(action, surface());
+  };
+
+  /**
+   * Run one declared action from a `Button` field.
+   *
+   * The field names a `DocType Action` row; the form resolves it against the
+   * metadata, checks availability and hands it to the runner, which owns
+   * confirm/params/result/refresh.
+   */
+  const runAction = (name: string): void => {
+    const action = declaredActions().find((candidate) => candidate.name === name);
+    if (action === undefined) {
+      return;
+    }
+    const current = surface();
+    if (!runner.available(action, current)) {
+      return;
+    }
+    void runner.run(action, current);
+  };
+
+  /**
+   * Run one declared `DocType Action` from the "⋯" menu or the sidebar.
+   *
+   * The row is resolved server-side by the runner; the client never posts a
+   * method name. A route navigates, a widget opens its app world, and a server
+   * action applies its own confirm/params/refresh/result policy.
+   */
+  const runDeclaredAction = (action: DeclaredAction) => {
+    void runner.run(action, surface());
+  };
+
   const evalRule = (expression: string | null | undefined): boolean =>
     evaluateRule(deps.artifact(), expression, fieldsJson());
 
@@ -346,50 +455,6 @@ export function useFormActions(deps: FormActionsDeps) {
     field.reqd || (field.mandatory_depends_on !== null && evalRule(field.mandatory_depends_on));
 
   /* ------------------------------------------------------------ interactions */
-
-  const invokeMethod = async (method: string, label: string) => {
-    const current = deps.view();
-    if (method === "" || current === null || current.name === "" || current.is_new) {
-      return;
-    }
-    const outcome = await apiRequest({
-      method: "POST",
-      path: `/api/method/${encodeURIComponent(method)}`,
-      body: {
-        doctype: current.doctype,
-        name: current.name,
-        doc: deps.doc(),
-      },
-    });
-    if (!isOk(outcome) || !outcome.ok) {
-      pushToast(
-        "error",
-        t("components.form.action.failed", [
-          ["label", label],
-          ["message", errorText(outcome)],
-        ]),
-      );
-      return;
-    }
-    pushToast("success", t("components.form.action.ran", [["label", label]]));
-    await deps.reload();
-  };
-
-  /**
-   * Run one declared `DocType Action` from the "⋯" menu.
-   *
-   * Mirrors `topbar/form_top_bar.rs::run_declared_action`: a route navigates, a
-   * widget opens its app world, and a method posts to `/api/method/{name}` with
-   * `{}` (the top-bar action has no document in its kwargs, so it must not
-   * assume one). A method never reloads: it may only read, and reloading would
-   * throw away unsaved field edits.
-   */
-  const runDeclaredAction = async (action: DocTypeAction) => {
-    await runDocTypeAction(action, {
-      module: deps.moduleName(),
-      navigate: (href) => void navigate(href),
-    });
-  };
 
   const doExport = () => {
     const current = deps.view();
@@ -452,7 +517,10 @@ export function useFormActions(deps: FormActionsDeps) {
     isReadOnly,
     isRequired,
     evalRuleChecked,
-    invokeMethod,
+    runner,
+    surface,
+    canRunAction,
+    runAction,
     runDeclaredAction,
     doExport,
     doCopy,
