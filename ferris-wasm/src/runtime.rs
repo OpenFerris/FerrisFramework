@@ -28,6 +28,26 @@ pub struct RuntimeConfig {
     /// Ceiling for a single plugin instance's linear memory. Guards against a
     /// plugin (or a malicious bytecode slice) exhausting the host.
     pub max_memory_bytes: usize,
+    /// Ceiling for one response body drained out of a guest's `stream<u8>`, in
+    /// bytes.
+    ///
+    /// The host buffers the guest's reply at the boundary (see
+    /// [`crate::plugin::drain_response`]), so an unbounded stream would let a
+    /// guest grow host memory until the process dies. The default is 8 MiB,
+    /// deliberately below [`Self::max_memory_bytes`] (64 MiB): a reply larger
+    /// than that is a plugin fault or an abusive artifact, not a normal
+    /// document payload. A body over the cap is refused with a typed error and
+    /// a truncated `200` is never returned.
+    pub max_response_bytes: usize,
+    /// Wall-clock ceiling for draining one guest response stream, in
+    /// milliseconds.
+    ///
+    /// wasmtime does not advance the epoch while a guest is suspended on a
+    /// stream, so the per-call epoch budget cannot interrupt a writer that
+    /// never completes. This wall-clock timeout is the only bound on the
+    /// drain; on expiry the call fails as a timeout and the poisoned instance
+    /// is replaced by the pool.
+    pub response_stream_timeout_ms: u64,
     /// Maximum native stack a plugin may consume; keeps traps from taking down
     /// the host.
     pub max_wasm_stack_bytes: usize,
@@ -159,10 +179,53 @@ pub struct RuntimeConfig {
     pub max_instances_per_app: usize,
 }
 
+/// The bounded drain policy for a guest response stream.
+///
+/// [`RuntimeConfig::stream_limits`] derives it once per instance, so the
+/// boundary ([`crate::plugin::drain_response`]) receives the same cap and
+/// timeout as the configuration that produced the runtime.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StreamLimits {
+    /// Maximum bytes accepted from one response stream.
+    pub max_bytes: usize,
+    /// Maximum wall-clock time spent draining one response stream.
+    pub timeout_ms: u64,
+}
+
+impl StreamLimits {
+    /// Default cap: 8 MiB, below the default 64 MiB guest linear memory.
+    pub const DEFAULT_MAX_BYTES: usize = 8 * 1024 * 1024;
+    /// Default drain deadline: 30 seconds.
+    pub const DEFAULT_TIMEOUT_MS: u64 = 30_000;
+
+    /// Resolve the limits from the operator's runtime configuration.
+    #[must_use]
+    pub const fn new(max_bytes: usize, timeout_ms: u64) -> Self {
+        Self {
+            max_bytes,
+            timeout_ms,
+        }
+    }
+
+    /// The drain deadline as a [`Duration`].
+    #[must_use]
+    pub const fn timeout(&self) -> Duration {
+        Duration::from_millis(self.timeout_ms)
+    }
+}
+
+impl Default for StreamLimits {
+    fn default() -> Self {
+        Self::new(Self::DEFAULT_MAX_BYTES, Self::DEFAULT_TIMEOUT_MS)
+    }
+}
+
 impl Default for RuntimeConfig {
     fn default() -> Self {
         Self {
             max_memory_bytes: 64 * 1024 * 1024,
+            max_response_bytes: StreamLimits::DEFAULT_MAX_BYTES,
+            response_stream_timeout_ms: StreamLimits::DEFAULT_TIMEOUT_MS,
             max_wasm_stack_bytes: 1024 * 1024,
             enable_epoch_interrupts: true,
             epoch_increment_ms: 10,
@@ -209,6 +272,16 @@ impl RuntimeConfig {
         if self.epoch_increment_ms == 0 {
             return Err(WasmError::InvalidConfig {
                 message: "epoch_increment_ms must be greater than zero".to_string(),
+            });
+        }
+        if self.max_response_bytes == 0 {
+            return Err(WasmError::InvalidConfig {
+                message: "max_response_bytes must be greater than zero".to_string(),
+            });
+        }
+        if self.response_stream_timeout_ms == 0 {
+            return Err(WasmError::InvalidConfig {
+                message: "response_stream_timeout_ms must be greater than zero".to_string(),
             });
         }
         for kind in [
@@ -300,6 +373,12 @@ impl RuntimeConfig {
     #[must_use]
     pub const fn call_budgets(&self) -> crate::budget::CallBudgets {
         crate::budget::CallBudgets::from_config(self)
+    }
+
+    /// This config's response-drain policy.
+    #[must_use]
+    pub const fn stream_limits(&self) -> StreamLimits {
+        StreamLimits::new(self.max_response_bytes, self.response_stream_timeout_ms)
     }
 
     /// Apply the settings both engines share.
@@ -484,6 +563,11 @@ impl SharedRuntime {
         // Budgets are the operator's contract with every guest: a request for
         // more than the ceiling stops the boot here, before an engine exists.
         config.validate()?;
+        if !config.enable_epoch_interrupts {
+            warn!(
+                "epoch interrupts are disabled: guest calls have no CPU deadline and a runaway guest can hang the runtime"
+            );
+        }
         // One cache instance for both engines: `wasmtime::Cache` is `Clone`, and
         // the cache key hashes the engine's feature set, so the same bytes
         // compiled with and without threads never collide.

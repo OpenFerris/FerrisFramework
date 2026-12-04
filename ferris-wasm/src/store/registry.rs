@@ -420,6 +420,7 @@ impl PluginStore {
                 prepared.instance_pre(),
                 requires_threads,
                 self.runtime.config().call_budgets(),
+                self.runtime.config().stream_limits(),
                 Arc::clone(&metrics),
             )
             .await?;
@@ -466,6 +467,7 @@ impl PluginStore {
             prepared.instance_pre(),
             requires_threads,
             self.runtime.config().call_budgets(),
+            self.runtime.config().stream_limits(),
             metrics,
         )
         .await?;
