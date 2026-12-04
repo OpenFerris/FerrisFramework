@@ -1,10 +1,67 @@
 import { describe, expect, it } from "vitest";
 
-import { missingExports, readFormView } from "./wasm";
-import type { FormArtifact } from "./wasm";
+import { evaluateRule, evaluateRuleStrict, missingExports, readFormView } from "./wasm";
+import type { FormArtifact, RulesArtifact } from "./wasm";
 
 const noop = (): void => {};
 const text = (): string => "";
+
+function rules(overrides: Partial<RulesArtifact> = {}): RulesArtifact {
+  return {
+    default: async () => undefined,
+    eval_rule: () => true,
+    version: text,
+    ...overrides,
+  };
+}
+
+describe("evaluateRule", () => {
+  it("treats an empty expression, no module and a stale artifact as visible", () => {
+    expect(evaluateRule(null, "doc.a == 1", "[]")).toBe(true);
+    expect(evaluateRule(rules(), "", "[]")).toBe(true);
+    expect(evaluateRule(rules(), null, "[]")).toBe(true);
+    expect(evaluateRule(rules(), undefined, "[]")).toBe(true);
+  });
+
+  it("hands the expression and the serialized fields to the core unchanged", () => {
+    const calls: Array<[string, string]> = [];
+    const module = rules({
+      eval_rule: (expression, fields) => {
+        calls.push([expression, fields]);
+        return false;
+      },
+    });
+    expect(evaluateRule(module, "enabled && (doc.mode == 'advanced' || !doc.locked)", '[{"a":1}]')).toBe(false);
+    expect(calls).toEqual([
+      ["enabled && (doc.mode == 'advanced' || !doc.locked)", '[{"a":1}]'],
+    ]);
+  });
+
+  it("fails open when the artifact throws", () => {
+    const module = rules({
+      eval_rule: () => {
+        throw new Error("boom");
+      },
+    });
+    expect(evaluateRule(module, "doc.a == 1", "[]")).toBe(true);
+  });
+
+  it("keeps the parse failure apart in the strict variant", () => {
+    const module = rules({ eval_rule_strict: () => undefined });
+    expect(evaluateRuleStrict(module, "doc.a ==", "[]")).toBeNull();
+
+    const broken = rules({
+      eval_rule_strict: () => {
+        throw new Error("boom");
+      },
+    });
+    expect(evaluateRuleStrict(broken, "doc.a ==", "[]")).toBeNull();
+  });
+
+  it("falls back to eval_rule when the artifact predates the strict export", () => {
+    expect(evaluateRuleStrict(rules({ eval_rule: () => false }), "doc.a == 1", "[]")).toBe(false);
+  });
+});
 
 function formView(json: string): FormArtifact {
   return { form_view: () => json } as unknown as FormArtifact;
