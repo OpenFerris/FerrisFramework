@@ -542,6 +542,28 @@ impl PluginPool {
         self.select_internal().grants().await
     }
 
+    /// The grant actually in force on one instance: manifest ∩ approval.
+    pub async fn effective_grants(&self) -> GrantSet {
+        self.select_internal().effective_grants().await
+    }
+
+    /// Whether this app may use `capability` under the same gate the host
+    /// imports apply (manifest request plus operator approval).
+    pub async fn allows_capability(&self, capability: crate::host::Capability) -> bool {
+        self.select_internal().allows_capability(capability).await
+    }
+
+    /// Trust every capability the app declared, for `ferris dev` only.
+    ///
+    /// Replaces each instance's operator approval with its manifest request, so
+    /// a dev app does not need a `grants.toml` it would never ship. Never call
+    /// this from `serve`/`run`.
+    pub async fn approve_declared_grants(&self) {
+        for plugin in self.instances() {
+            plugin.approve_declared_grants().await;
+        }
+    }
+
     // ---------------------------------------------------------------------
     // Requests, exports and lifecycle
     // ---------------------------------------------------------------------

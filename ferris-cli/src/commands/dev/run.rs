@@ -70,6 +70,10 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
         ServerRole::Api.as_str().to_string(),
         ServerRole::Web.as_str().to_string(),
         ServerRole::Realtime.as_str().to_string(),
+        // A dev app demonstrates `handle_job` and cron, so the process that
+        // serves it must also run the worker and the scheduler.
+        ServerRole::Worker.as_str().to_string(),
+        ServerRole::Scheduler.as_str().to_string(),
     ])?;
     let mut settings = serve::settings_for(args.host.clone(), args.port, roles, &config)?;
 
@@ -138,7 +142,9 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
                     &reload_apps,
                     verbose,
                 ) {
-                    error!("Hot-reload failed: {}", e);
+                    // Preserve the anyhow chain (`{e:#}`): `{}` prints only the
+                    // outermost context and hides why the build or load failed.
+                    error!("Hot-reload failed: {e:#}; the previous plugin keeps serving");
                 } else {
                     info!("Hot-reload successful");
                 }
