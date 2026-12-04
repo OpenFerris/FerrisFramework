@@ -722,7 +722,33 @@ pub(super) fn check_redis(config: &CliConfig) -> HealthCheck {
     }
 }
 
-pub(super) fn check_wasm_target() -> HealthCheck {
+/// The component target this app will build for, when `cwd` is an app.
+///
+/// A bench root, a site and an uninitialised directory have no component of
+/// their own: there the check stays the generic "some WASM target is
+/// installed". Inside an app the resolved triple is the contract (`ferris dev`
+/// and `ferris build` pass it to `cargo build --target`), so a missing target
+/// is a critical failure: the build would fail, not fall back.
+fn app_component_target(cwd: &Path, bench_root: &Path) -> Option<String> {
+    if cwd == bench_root
+        || is_site_dir(cwd)
+        || !cwd.join("Cargo.toml").is_file()
+        || !cwd.join("src").is_dir()
+    {
+        return None;
+    }
+    // The package name only selects the artifact to probe; when it cannot be
+    // read the declaration (or the default) still resolves the triple.
+    let package = crate::commands::build::package_name(cwd).unwrap_or_default();
+    Some(crate::wasm_target::resolve_component_target(
+        cwd,
+        &crate::commands::dev::target_dir(cwd),
+        &package,
+    ))
+}
+
+pub(super) fn check_wasm_target(cwd: &Path, bench_root: &Path) -> HealthCheck {
+    let expected = app_component_target(cwd, bench_root);
     let Ok(out) = Command::new("rustup")
         .args(["target", "list", "--installed"])
         .output()
@@ -732,7 +758,7 @@ pub(super) fn check_wasm_target() -> HealthCheck {
             passed: false,
             message: "rustup not found; install Rust via rustup for WASM component builds"
                 .to_string(),
-            critical: false,
+            critical: expected.is_some(),
         };
     };
     if !out.status.success() {
@@ -740,10 +766,35 @@ pub(super) fn check_wasm_target() -> HealthCheck {
             name: "WASM target".to_string(),
             passed: false,
             message: "rustup target list failed".to_string(),
-            critical: false,
+            critical: expected.is_some(),
         };
     }
     let installed = String::from_utf8_lossy(&out.stdout).to_string();
+
+    // An app has one target that matters: the one its build resolves. Saying
+    // "some target is installed" while the app needs another is the bug this
+    // check exists to catch.
+    if let Some(expected) = expected {
+        return if installed.lines().any(|line| line.trim() == expected) {
+            HealthCheck {
+                name: "WASM target".to_string(),
+                passed: true,
+                message: format!("app component target installed ({expected})"),
+                critical: true,
+            }
+        } else {
+            HealthCheck {
+                name: "WASM target".to_string(),
+                passed: false,
+                message: format!(
+                    "the app builds for {expected}, which is not installed; \
+                     run `rustup target add {expected}`"
+                ),
+                critical: true,
+            }
+        };
+    }
+
     // Which target is installed is worth saying: the message used to claim
     // `wasm32-wasip2` whatever matched, and `wasm32-unknown-unknown` is a
     // different target with a different loader. `wasm32-wasip3` comes first

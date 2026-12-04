@@ -265,21 +265,18 @@ async fn dispatch(
             plugin_response(reply)
         }
         Err(error) => {
-            let status = error
-                .downcast_ref::<ferris_wasm::WasmError>()
-                .and_then(ferris_wasm::WasmError::status)
-                .and_then(|code| StatusCode::from_u16(code).ok())
-                .unwrap_or(StatusCode::BAD_REQUEST);
+            let response = super::plugin_error::plugin_error_response(&error);
             tracing::warn!(
                 app = %name,
                 export = "handle-request",
                 route = %route,
                 request_id = request_id.as_deref().unwrap_or("-"),
                 duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                status = response.status().as_u16(),
                 %error,
                 "app namespace request failed"
             );
-            status.into_response()
+            response
         }
     }
 }

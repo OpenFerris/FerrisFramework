@@ -8,6 +8,13 @@ use crate::host::{
 };
 use anyhow::Result;
 
+/// Bytes a guest may leave as unconsumed carry-over state for one stream.
+///
+/// `streams.set-state` is the contract for an HTTP-framed stream: the guest
+/// returns the bytes it did not consume and receives them on the next call.
+/// Without a cap a guest controls an unbounded host allocation per stream.
+pub(super) const MAX_STREAM_STATE_BYTES: usize = 1024 * 1024;
+
 impl RealHostApi {
     // -- streams ------------------------------------------------------------
 
@@ -205,6 +212,12 @@ impl RealHostApi {
     pub(super) async fn streams_set_state(&self, stream_id: &str, pending: &[u8]) -> Result<()> {
         if !self.streams.lock().contains_key(stream_id) {
             anyhow::bail!("unknown or closed stream `{stream_id}`");
+        }
+        if pending.len() > MAX_STREAM_STATE_BYTES {
+            anyhow::bail!(
+                "stream `{stream_id}` left {} bytes of carry-over state; the limit is {MAX_STREAM_STATE_BYTES}",
+                pending.len()
+            );
         }
         let mut buffers = self.stream_buffers.lock();
         if pending.is_empty() {

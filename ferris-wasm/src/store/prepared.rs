@@ -13,9 +13,11 @@
 //! the bytes, the linker shape (a world that appears or disappears changes the
 //! WASI surface), the engine the artifact belongs to, and whether that engine
 //! is the threaded one. Anything else replaces the entry, so the cache holds at
-//! most one component per app. The bytes are not retained here —
-//! [`PluginStore::sources`] already keeps the one copy trap recovery rebuilds
-//! from.
+//! most one component per app. The digest is computed once per load and passed
+//! into compilation, and the load-time scan is cached alongside it, so a reload
+//! or a recovery with unchanged bytes neither hashes nor rescans the artifact.
+//! The bytes are not retained here — [`PluginStore::sources`] already keeps the
+//! one copy trap recovery rebuilds from.
 
 use std::sync::Arc;
 
@@ -25,13 +27,29 @@ use wasmtime::component::{Component, InstancePre};
 use crate::error::{Result as FResult, WasmError};
 use crate::host_impl::RealHostState;
 use crate::runtime::SharedRuntime;
+use crate::sandbox::ComponentThreads;
 
 use super::registry::PluginStore;
+
+/// The digest and the load-time scan of one component.
+///
+/// A reload and a trap recovery need both before they can choose an engine, and
+/// both are properties of the bytes. They travel together so the digest is
+/// computed once and the scan can be reused from the cached [`PreparedApp`].
+pub(super) struct ScannedArtifact {
+    pub(super) sha256: [u8; 32],
+    pub(super) threads: ComponentThreads,
+}
 
 /// One app's component, compiled and link-checked.
 pub struct PreparedApp {
     /// SHA-256 of the component bytes this entry was built from.
     sha256: [u8; 32],
+    /// What the artifact declared about threads/shared memory.
+    ///
+    /// Cached here so a reload or a trap recovery with unchanged bytes does not
+    /// parse the whole component again just to choose an engine.
+    scan: ComponentThreads,
     /// Whether the imports were resolved with the world-mounted linker (the
     /// one that includes `wasi:filesystem`).
     mounted_world: bool,
@@ -56,8 +74,9 @@ impl PreparedApp {
         name: &str,
         mounted_world: bool,
         threaded: bool,
+        sha256: [u8; 32],
+        scan: ComponentThreads,
     ) -> FResult<Self> {
-        let sha256: [u8; 32] = Sha256::digest(bytes).into();
         let engine = runtime.engine_for(threaded)?;
         let component = Component::from_binary(engine, bytes).map_err(|e| {
             tracing::warn!(plugin = %name, error = %e, "component parse/compile failed");
@@ -75,10 +94,21 @@ impl PreparedApp {
             })?;
         Ok(Self {
             sha256,
+            scan,
             mounted_world,
             threaded,
             instance_pre,
         })
+    }
+
+    /// The digest of the bytes this entry was built from.
+    pub(super) const fn sha256(&self) -> &[u8; 32] {
+        &self.sha256
+    }
+
+    /// What the artifact declared about threads and shared memory.
+    pub(super) const fn scan(&self) -> &ComponentThreads {
+        &self.scan
     }
 
     /// The compiled form, ready to instantiate into a fresh store.
@@ -123,8 +153,9 @@ impl PluginStore {
         name: &str,
         mounted_world: bool,
         threaded: bool,
+        sha256: [u8; 32],
+        scan: ComponentThreads,
     ) -> FResult<Arc<PreparedApp>> {
-        let sha256: [u8; 32] = Sha256::digest(bytes).into();
         let engine = self.runtime.engine_for(threaded)?;
         if let Some(entry) = self.prepared_entry(name)
             && entry.matches(&sha256, mounted_world, threaded, engine)
@@ -137,6 +168,8 @@ impl PluginStore {
             name,
             mounted_world,
             threaded,
+            sha256,
+            scan,
         )?);
         self.compilations
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -145,6 +178,37 @@ impl PluginStore {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(name.to_string(), entry.clone());
         Ok(entry)
+    }
+
+    /// The digest of `bytes` and the artifact scan for `name`.
+    ///
+    /// The digest is computed once here and passed through compilation, so a
+    /// load no longer hashes the artifact twice. The scan is read from the
+    /// cached [`PreparedApp`] when the bytes are unchanged, so a reload or a
+    /// trap recovery does not parse the component again; new bytes are scanned
+    /// before anything is compiled, exactly as before.
+    ///
+    /// # Errors
+    ///
+    /// The bytes are not a valid component or declare an unbounded/oversized
+    /// shared memory (the typed [`crate::WasmError::SharedMemoryScan`]).
+    pub(super) fn scan_artifact(&self, bytes: &[u8], name: &str) -> FResult<ScannedArtifact> {
+        let sha256: [u8; 32] = Sha256::digest(bytes).into();
+        if let Some(entry) = self.prepared_entry(name)
+            && entry.sha256() == &sha256
+        {
+            return Ok(ScannedArtifact {
+                sha256,
+                threads: entry.scan().clone(),
+            });
+        }
+        let threads = crate::sandbox::scan_component(bytes).map_err(|source| {
+            crate::WasmError::SharedMemoryScan {
+                name: name.to_string(),
+                source,
+            }
+        })?;
+        Ok(ScannedArtifact { sha256, threads })
     }
 
     /// The cached entry for `name`, if any (without validating it).

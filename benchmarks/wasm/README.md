@@ -142,13 +142,14 @@ else. It is a reference, not a gate: a run on different hardware may only be
 compared through **ratios measured in the same process** (`warm.second_over_first`,
 64 KiB vs 1 KiB stream, `conc` apps vs single thread).
 
-The committed file has `"git_dirty": true`: it was taken at commit `c0dcaef`
-plus the uncommitted runtime changes present at the time (so it is not
-reproducible from a commit tree — the fixture SHA-256 values identify the guest
-artifacts, not the host source), and it records the observed range when the same
-case was run more than once. Re-run the recipe below on a
-clean tree before treating any number as a regression baseline, and note that
-the load/trap numbers move when other builds share the machine.
+The committed file has `"git_dirty": false` and was regenerated at `08c36e8`.
+That run had a concurrent `ferris dev` process on the same host, so its
+absolute per-call numbers are higher than an idle-host run; the file records
+that caveat in `measurement_note`. Compare **in-process ratios** and RSS, and
+re-run the recipe below on a quiet tree before treating any absolute number as
+a regression baseline. The fixture SHA-256 values identify the guest artifacts,
+not the host source, and the load/trap numbers move when other builds share the
+machine.
 
 ### Pristine baseline (HEAD without local changes)
 

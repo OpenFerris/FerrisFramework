@@ -290,7 +290,10 @@ fn bridge_error(doctype: &str, name: Option<&str>, op: &str, error: WasmError) -
         PluginErrorKind::Timeout => Error::Document(DocumentError::VirtualDoctypeProviderTimeout {
             doctype: doctype.to_string(),
         }),
-        PluginErrorKind::RateLimited(_) | PluginErrorKind::Internal => failed(doctype, message),
+        PluginErrorKind::RateLimited(_)
+        | PluginErrorKind::Unsupported
+        | PluginErrorKind::Unimplemented
+        | PluginErrorKind::Internal => failed(doctype, message),
     }
 }
 
@@ -335,6 +338,8 @@ fn bridge_field_error(doctype: &str, field: &str, error: WasmError) -> Error {
         PluginErrorKind::Conflict
         | PluginErrorKind::RateLimited(_)
         | PluginErrorKind::Timeout
+        | PluginErrorKind::Unsupported
+        | PluginErrorKind::Unimplemented
         | PluginErrorKind::Internal => field_failed(doctype, field, message),
     }
 }

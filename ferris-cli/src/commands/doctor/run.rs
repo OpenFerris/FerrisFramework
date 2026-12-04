@@ -39,7 +39,7 @@ pub fn run(config: &CliConfig) -> Result<()> {
         check_redis(config),
         check_secret_fields(config),
         check_migrations(&cwd),
-        check_wasm_target(),
+        check_wasm_target(&cwd, bench_root),
     ];
 
     print_results(&checks, &cwd);

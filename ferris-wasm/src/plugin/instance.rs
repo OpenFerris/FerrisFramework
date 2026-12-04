@@ -4,7 +4,7 @@ use crate::budget::CallBudgets;
 use crate::error::{Result as FResult, WasmError};
 use crate::host_impl::RealHostState;
 use crate::metrics::AppMetrics;
-use crate::runtime::SharedRuntime;
+use crate::runtime::{SharedRuntime, StreamLimits};
 use crate::{FerrisApp, FerrisAppPre, StreamInfo};
 use ferris_auth::User;
 use std::sync::Arc;
@@ -58,6 +58,8 @@ pub struct Plugin {
     /// Immutable for the instance's lifetime: changing a budget requires a new
     /// runtime, hence a new instance.
     pub(super) budgets: CallBudgets,
+    /// The bounded response-drain policy resolved from the same config.
+    pub(super) stream_limits: StreamLimits,
     /// The artifact declared shared memory, so `describe()` must declare
     /// `threads` and the operator must approve it. Decided by the scan, never
     /// by the descriptor ([`crate::sandbox::scan_component`]).
@@ -251,6 +253,7 @@ impl Plugin {
             &instance_pre,
             is_threaded,
             runtime.config().call_budgets(),
+            runtime.config().stream_limits(),
             metrics,
         )
         .await?;
@@ -281,6 +284,7 @@ impl Plugin {
         instance_pre: &component::InstancePre<RealHostState>,
         requires_threads: bool,
         budgets: CallBudgets,
+        stream_limits: StreamLimits,
         metrics: Arc<AppMetrics>,
     ) -> FResult<Self> {
         let pre = FerrisAppPre::new(instance_pre.clone()).map_err(|e| WasmError::Instantiate {
@@ -311,6 +315,7 @@ impl Plugin {
             instance,
             store: Mutex::new(store),
             budgets,
+            stream_limits,
             requires_threads,
             network: parking_lot::RwLock::new(None),
             described: parking_lot::RwLock::new(None),
@@ -415,6 +420,49 @@ impl Plugin {
     /// reports it.
     pub async fn grants(&self) -> crate::host::GrantSet {
         self.store.lock().await.data().grant_set().clone()
+    }
+
+    /// The grant actually in force: the manifest request intersected with the
+    /// operator approval for every specific capability.
+    pub async fn effective_grants(&self) -> crate::host::GrantSet {
+        self.store.lock().await.data().effective_grants()
+    }
+
+    /// Whether `capability` passes the same gate every host import uses:
+    /// declared in the manifest **and**, when specific, approved by the
+    /// operator in `grants.toml`.
+    pub async fn allows_capability(&self, capability: crate::host::Capability) -> bool {
+        self.store.lock().await.data().require(capability).is_ok()
+    }
+
+    /// Trust every capability the app declared, for `ferris dev` only.
+    ///
+    /// Development has no `grants.toml`, so the operator approval is replaced
+    /// with the manifest request. This must never be called by `serve`/`run`:
+    /// it deliberately collapses the two halves of a grant. The caller logs the
+    /// warning that makes the widening visible.
+    pub async fn approve_declared_grants(&self) {
+        self.approve_declared_grants_with_hosts(Vec::new()).await;
+    }
+
+    /// [`Self::approve_declared_grants`] with the outbound hosts the app
+    /// declared, so `ferris dev` can reach them without a `grants.toml` too.
+    pub async fn approve_declared_grants_with_hosts(&self, http_hosts: Vec<String>) {
+        let mut store = self.store.lock().await;
+        let capabilities = store
+            .data()
+            .grant_set()
+            .iter()
+            .map(|capability| capability.name().to_string())
+            .collect();
+        store
+            .data_mut()
+            .set_approved_grants(Some(crate::trust::GrantSet::new(
+                capabilities,
+                http_hosts,
+                Vec::new(),
+                Vec::new(),
+            )));
     }
 
     /// Announce a live stream to the plugin's host so the `streams::info`

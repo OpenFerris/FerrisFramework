@@ -25,6 +25,7 @@ use crate::metrics::CallOutcome;
 
 use super::errors::plugin_error;
 use super::instance::Plugin;
+use super::stream::{ResponseStreamTimeout, ResponseTooLarge};
 
 /// How long a host-side Virtual `DocType` call waits for an instance that is
 /// busy serving another request before it answers a typed timeout.
@@ -305,26 +306,64 @@ impl Plugin {
         result
     }
 
-    /// Classify a wasmtime failure: an expired epoch deadline is the typed
-    /// [`WasmError::Timeout`] (HTTP 504, retryable), anything else is a trap.
+    /// Classify a wasmtime failure: a response-drain timeout (or an expired
+    /// epoch deadline) is the typed [`WasmError::Timeout`] (HTTP 504,
+    /// retryable); an oversized response is a clear internal plugin error; and
+    /// anything else is a trap.
+    ///
+    /// The drain markers are downcast from the wasmtime error instead of
+    /// matching on message text, so a guest that writes a lookalike message
+    /// cannot spoof a timeout.
     fn trap_or_timeout(
         &self,
         call: &'static str,
         budget: EpochBudget,
         source: wasmtime::Error,
     ) -> WasmError {
-        if crate::error::is_epoch_interrupt(&source) {
-            return WasmError::Timeout {
-                name: self.name.clone(),
-                call,
-                budget_ms: budget.millis,
-            };
-        }
-        WasmError::Trap {
-            name: self.name.clone(),
+        classify_failure(&self.name, call, budget, source)
+    }
+}
+
+/// The one classification point for a wasmtime failure raised while driving an
+/// export.
+///
+/// Kept free so the marker downcasts can be unit-tested without building an
+/// instance.
+fn classify_failure(
+    name: &str,
+    call: &'static str,
+    budget: EpochBudget,
+    source: wasmtime::Error,
+) -> WasmError {
+    if let Some(timeout) = source.downcast_ref::<ResponseStreamTimeout>() {
+        return WasmError::Timeout {
+            name: name.to_string(),
+            call,
+            budget_ms: timeout.timeout_ms,
+        };
+    }
+    if source.downcast_ref::<ResponseTooLarge>().is_some() {
+        // The store is poisoned (the sink dropped the stream before its end),
+        // so this is a trap-shaped failure: `guard_trap` replaces the instance,
+        // and the source carries the size reason. A typed plugin error would
+        // leave a pool slot marked poisoned but unrecovered.
+        return WasmError::Trap {
+            name: name.to_string(),
             call,
             source,
-        }
+        };
+    }
+    if crate::error::is_epoch_interrupt(&source) {
+        return WasmError::Timeout {
+            name: name.to_string(),
+            call,
+            budget_ms: budget.millis,
+        };
+    }
+    WasmError::Trap {
+        name: name.to_string(),
+        call,
+        source,
     }
 }
 
@@ -333,6 +372,54 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{Duration, Instant};
+
+    /// A response-drain timeout marker becomes the typed 504, carrying the
+    /// configured wall-clock budget (not the epoch budget).
+    #[test]
+    fn a_response_stream_timeout_marker_becomes_a_typed_504() {
+        let marker = super::super::stream::ResponseStreamTimeout { timeout_ms: 42 };
+        let error = wasmtime::Error::new(marker);
+        let classified = super::classify_failure(
+            "app",
+            "handle-request",
+            super::EpochBudget {
+                ticks: 10,
+                millis: 100,
+            },
+            error,
+        );
+        match classified {
+            crate::WasmError::Timeout { budget_ms, .. } => assert_eq!(budget_ms, 42),
+            other => panic!("expected WasmError::Timeout, got {other:?}"),
+        }
+    }
+
+    /// An oversized response becomes a trap-shaped 500 whose source names the
+    /// cap, so recovery replaces the poisoned instance instead of leaving a
+    /// dead slot.
+    #[test]
+    fn an_oversized_response_marker_becomes_a_trap() {
+        let marker = super::super::stream::ResponseTooLarge {
+            max_bytes: 16,
+            received: 17,
+        };
+        let error = wasmtime::Error::new(marker);
+        let classified = super::classify_failure(
+            "app",
+            "handle-request",
+            super::EpochBudget {
+                ticks: 10,
+                millis: 100,
+            },
+            error,
+        );
+        match classified {
+            crate::WasmError::Trap { source, .. } => {
+                assert!(source.to_string().contains("16-byte limit"));
+            }
+            other => panic!("expected WasmError::Trap, got {other:?}"),
+        }
+    }
 
     /// A guest call is a plain future: a sibling task keeps ticking while it is
     /// pending, because nothing parks a worker thread. This is the host-side

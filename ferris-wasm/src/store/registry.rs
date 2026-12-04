@@ -1,7 +1,7 @@
 //! The store itself: the app registry, its atomic swap and the shared runtime.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, AtomicU64};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 
 use anyhow::Result;
@@ -9,12 +9,13 @@ use parking_lot::RwLock;
 use tracing::{info, warn};
 
 use crate::Plugin;
-use crate::host_impl::RealHostState;
+use crate::host_impl::{HostServices, RealHostState};
 use crate::metrics::AppMetrics;
 use crate::plugin::PluginPool;
 use crate::runtime::SharedRuntime;
 use ferris_auth::User;
 use ferris_db::Db;
+use ferris_document::naming::NamingSeriesStore;
 
 /// The app plugins the host serves, keyed by name and atomically swappable.
 ///
@@ -51,6 +52,25 @@ pub struct PluginStore {
     /// durable outbox (`app_event_outbox`) instead of an in-memory queue; this
     /// flag says the table and its indexes were already ensured.
     pub(super) outbox_ready: AtomicBool,
+    /// Whether `tab_series` was already prepared ([`Self::new`] does it once).
+    ///
+    /// Registration must not run its `ensure_table` while the event drainer is
+    /// querying: SQLite has a single effective connection, so two setup DDLs
+    /// racing for it surface as `pool exhausted`. Preparing it before any
+    /// drainer can start removes the race from the request path; this flag is
+    /// what lets the registration skip the round-trip, and a store whose
+    /// construction failed keeps it `false` so the first registration retries
+    /// and still fails closed.
+    pub(super) naming_ready: AtomicBool,
+    /// Whether a registration pass already completed.
+    ///
+    /// The load paths start the event drainer as soon as the component is
+    /// swapped, but the caller registers the app's `DocTypes` right after that.
+    /// A drainer started while this is `false` waits for the caller instead of
+    /// competing for the database connection (bounded by a short grace period).
+    pub(super) registration_complete: AtomicBool,
+    /// Wakes the drainer once the post-swap registration finished.
+    pub(super) drainer_gate: OnceLock<mpsc::Sender<()>>,
     /// Wakes the drainer the moment an event is enqueued (set once).
     pub(super) wake: OnceLock<mpsc::Sender<()>>,
     /// Process-local delivery counters, exposed by
@@ -90,6 +110,15 @@ pub struct PluginStore {
     /// once per document. Cleared on a swap: a reload can give the surface an
     /// owner, and the new situation deserves its own line.
     pub(super) noticed: parking_lot::Mutex<HashSet<String>>,
+    /// Process-wide host services (job queue, database engine, config DDL and
+    /// HTTP policy) opened lazily once and shared by every instance of every
+    /// app, and by trap recovery. `None` until the first instance needs it, so
+    /// a store that hosts no app never opens Redis or migrates a table.
+    pub(super) host_services: OnceLock<Arc<HostServices>>,
+    /// `ferris dev` only: a rebuilt instance must keep trusting the manifest
+    /// after a trap, because the dev approval lives in memory and has no
+    /// `grants.toml` to re-read.
+    pub(super) dev_trust_declared: AtomicBool,
 }
 
 impl PluginStore {
@@ -100,9 +129,52 @@ impl PluginStore {
     /// every app before the server exists, and without a live clock the epoch
     /// deadline those calls arm never fires. The call is idempotent, so the
     /// server's boot seam is a no-op for a store that already started one.
+    ///
+    /// The naming-series table is prepared here too, **before any event drainer
+    /// can start**. SQLite only affords one connection
+    /// (`ferris_db::pool::SQLITE_SINGLE_WRITER_CONNECTIONS`), so letting the
+    /// first `register_app_doctypes` create the table while the drainer is
+    /// already querying the outbox exhausted the pool deterministically. A
+    /// failure is not fatal here: the flag stays `false`, so the first
+    /// registration retries the DDL and still fails closed.
+    ///
+    /// A **current-thread** tokio runtime cannot drive this: the pool's
+    /// connection-return tasks live on that runtime and are parked while this
+    /// synchronous constructor blocks on the setup runtime, so the acquire
+    /// would only time out. There the flag stays `false` and the first
+    /// registration (which runs after an await) prepares the table instead,
+    /// still before the drainer gate opens.
     #[must_use]
     pub fn new(runtime: Arc<SharedRuntime>, pool: Db) -> Self {
-        let _ = runtime.ensure_epoch_clock();
+        if runtime.config().enable_epoch_interrupts && runtime.ensure_epoch_clock().is_none() {
+            // `ensure_epoch_clock` returns `None` when there is no tokio
+            // context to spawn on (the caller can retry later) or when a clock
+            // is already running for this runtime. Either way this store did not
+            // start the clock: without one, a guest that loops forever is never
+            // interrupted and every call deadline is inert.
+            tracing::warn!(
+                "the wasm epoch clock is not running for this store (no tokio \
+                 context or an existing clock); guest call deadlines will not \
+                 fire unless another boot path starts it"
+            );
+        }
+        let on_current_thread = tokio::runtime::Handle::try_current().is_ok_and(|handle| {
+            handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::CurrentThread
+        });
+        let naming_ready = if on_current_thread {
+            false
+        } else {
+            match crate::setup::block_on(NamingSeriesStore::ensure_table(&pool)) {
+                Ok(()) => true,
+                Err(error) => {
+                    warn!(
+                        error = %error,
+                        "naming series table not prepared; the first registration retries it"
+                    );
+                    false
+                }
+            }
+        };
         Self {
             runtime,
             pool,
@@ -111,6 +183,9 @@ impl PluginStore {
             current: RwLock::new(None),
             synced: Mutex::new(HashMap::new()),
             outbox_ready: AtomicBool::new(false),
+            naming_ready: AtomicBool::new(naming_ready),
+            registration_complete: AtomicBool::new(false),
+            drainer_gate: OnceLock::new(),
             wake: OnceLock::new(),
             events_enqueued: AtomicU64::new(0),
             events_delivered: AtomicU64::new(0),
@@ -123,7 +198,37 @@ impl PluginStore {
             worlds: None,
             service_users: RwLock::new(HashMap::new()),
             noticed: parking_lot::Mutex::new(HashSet::new()),
+            host_services: OnceLock::new(),
+            dev_trust_declared: AtomicBool::new(false),
         }
+    }
+
+    /// Make this store trust each app's declared capabilities, for
+    /// `ferris dev` only.
+    ///
+    /// A real deployment writes `grants.toml`; development has no install step,
+    /// so the dev loop sets this flag and approves the current instances. A
+    /// trap recovery re-applies the same dev approval to the rebuilt instance.
+    pub fn set_dev_trust_declared(&self, trusted: bool) {
+        self.dev_trust_declared.store(trusted, Ordering::Release);
+    }
+
+    /// Whether this store trusts declared capabilities (dev only).
+    #[must_use]
+    pub fn dev_trust_declared(&self) -> bool {
+        self.dev_trust_declared.load(Ordering::Acquire)
+    }
+
+    /// The process-wide host services, opened on first use.
+    ///
+    /// One instance per store: every app pool and every trap recovery calls
+    /// this, so the Redis handshake, `plugin_config` DDL and reqwest client
+    /// happen once for the whole install rather than once per live instance.
+    pub(super) fn host_services(&self) -> Arc<HostServices> {
+        Arc::clone(
+            self.host_services
+                .get_or_init(|| HostServices::new(self.pool.clone())),
+        )
     }
 
     /// Point the store at the directory that holds every app world
@@ -384,32 +489,36 @@ impl PluginStore {
         name: &str,
         force_threaded: bool,
     ) -> Result<Arc<PluginPool>> {
-        let scan = crate::sandbox::scan_component(bytes).map_err(|source| {
-            crate::WasmError::SharedMemoryScan {
-                name: name.to_string(),
-                source,
-            }
-        })?;
-        let threaded = crate::plugin::threads::select_engine(self.runtime.config(), &scan, name)?;
+        let scanned = self.scan_artifact(bytes, name)?;
+        let threaded =
+            crate::plugin::threads::select_engine(self.runtime.config(), &scanned.threads, name)?;
         let threaded = threaded || force_threaded;
         // Atomics alone need the engine but not the `threads` capability; the
         // descriptor gate is about sharable memory. A forced test artifact
         // behaves as if it had declared shared memory.
-        let requires_threads = scan.requires_threads_grant() || force_threaded;
+        let requires_threads = scanned.threads.requires_threads_grant() || force_threaded;
 
         let count = self.instances_of(name);
         let metrics = AppMetrics::new(name.to_string());
+        let services = self.host_services();
         let mut instances = Vec::with_capacity(count);
         let mut prepared_cache: Option<Arc<super::prepared::PreparedApp>> = None;
         for _ in 0..count {
-            let mut state = RealHostState::for_pool(self.pool.clone());
+            let mut state = RealHostState::for_services(Arc::clone(&services));
             state.set_worlds_root(self.worlds.clone());
             let (store, mounted_world) =
                 crate::plugin::prepare_store(&self.runtime, state, name, threaded)?;
             let prepared = match &prepared_cache {
                 Some(prepared) => Arc::clone(prepared),
                 None => {
-                    let fresh = self.prepared(bytes, name, mounted_world, threaded)?;
+                    let fresh = self.prepared(
+                        bytes,
+                        name,
+                        mounted_world,
+                        threaded,
+                        scanned.sha256,
+                        scanned.threads.clone(),
+                    )?;
                     prepared_cache = Some(Arc::clone(&fresh));
                     fresh
                 }
@@ -420,6 +529,7 @@ impl PluginStore {
                 prepared.instance_pre(),
                 requires_threads,
                 self.runtime.config().call_budgets(),
+                self.runtime.config().stream_limits(),
                 Arc::clone(&metrics),
             )
             .await?;
@@ -447,25 +557,29 @@ impl PluginStore {
         name: &str,
         metrics: Arc<AppMetrics>,
     ) -> Result<Arc<Plugin>> {
-        let scan = crate::sandbox::scan_component(bytes).map_err(|source| {
-            crate::WasmError::SharedMemoryScan {
-                name: name.to_string(),
-                source,
-            }
-        })?;
-        let threaded = crate::plugin::threads::select_engine(self.runtime.config(), &scan, name)?;
-        let requires_threads = scan.requires_threads_grant();
-        let mut state = RealHostState::for_pool(self.pool.clone());
+        let scanned = self.scan_artifact(bytes, name)?;
+        let threaded =
+            crate::plugin::threads::select_engine(self.runtime.config(), &scanned.threads, name)?;
+        let requires_threads = scanned.threads.requires_threads_grant();
+        let mut state = RealHostState::for_services(self.host_services());
         state.set_worlds_root(self.worlds.clone());
         let (store, mounted_world) =
             crate::plugin::prepare_store(&self.runtime, state, name, threaded)?;
-        let prepared = self.prepared(bytes, name, mounted_world, threaded)?;
+        let prepared = self.prepared(
+            bytes,
+            name,
+            mounted_world,
+            threaded,
+            scanned.sha256,
+            scanned.threads,
+        )?;
         let plugin = Plugin::from_instance_pre(
             store,
             name.to_string(),
             prepared.instance_pre(),
             requires_threads,
             self.runtime.config().call_budgets(),
+            self.runtime.config().stream_limits(),
             metrics,
         )
         .await?;
@@ -682,6 +796,17 @@ mod tests {
         assert!(store.owner_plugin("Invoice").is_none());
     }
 
+    /// The process-wide backends are opened once per store: every app pool and
+    /// every trap recovery receives the same `Arc`, so a reload does not create
+    /// another Redis queue, DDL pass or reqwest client.
+    #[tokio::test]
+    async fn perf_host_services_are_opened_once_per_store() {
+        let store = store().await;
+        let first = store.host_services();
+        let second = store.host_services();
+        assert!(Arc::ptr_eq(&first, &second));
+    }
+
     /// A store with no app owns nothing: dispatch must not invent an owner.
     #[tokio::test]
     async fn an_empty_install_owns_no_surface() {
@@ -689,5 +814,28 @@ mod tests {
         assert_eq!(store.owner_of_doctype("Invoice"), None);
         assert_eq!(store.owner_of_job("a.nightly"), None);
         assert_eq!(store.owner_of_job("task_nightly"), None);
+    }
+
+    /// A9/SQLite: construction prepares the naming-series table *before* any
+    /// drainer can start, so the first `register_app_doctypes` has no setup DDL
+    /// to run while the outbox drainer queries the same single connection.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn new_prepares_the_naming_series_table() {
+        let store = store().await;
+        assert!(
+            store
+                .naming_ready
+                .load(std::sync::atomic::Ordering::Acquire),
+            "construction prepared `tab_series`"
+        );
+        let row = store
+            .pool
+            .fetch_one(&ferris_db::Stmt::new(
+                "SELECT COUNT(*) AS series_rows FROM tab_series",
+                vec![],
+            ))
+            .await
+            .expect("tab_series exists");
+        assert_eq!(row.i64("series_rows").expect("count"), 0);
     }
 }

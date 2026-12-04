@@ -134,9 +134,19 @@ impl CallBudgets {
     }
 
     /// Convert milliseconds to ticks, rounding up and never yielding zero.
+    ///
+    /// `from_config` is public and `const`, so it can be called with an
+    /// unvalidated `RuntimeConfig`. Treat a zero increment as one tick instead
+    /// of dividing by zero; the boot path still rejects it in
+    /// [`RuntimeConfig::validate`](crate::RuntimeConfig::validate).
     const fn resolve(&self, millis: u64) -> EpochBudget {
         let millis = if millis == 0 { 1 } else { millis };
-        let ticks = millis.div_ceil(self.epoch_increment_ms);
+        let increment = if self.epoch_increment_ms == 0 {
+            1
+        } else {
+            self.epoch_increment_ms
+        };
+        let ticks = millis.div_ceil(increment);
         EpochBudget {
             // `div_ceil` is at least 1 for a non-zero dividend; the max is a
             // belt-and-braces against a future ticks calculation.
@@ -169,6 +179,17 @@ mod tests {
         // elapsed" in wasmtime).
         assert_eq!(budgets.resolve(1).ticks, 1);
         assert_eq!(budgets.resolve(11).ticks, 2);
+    }
+
+    /// `from_config` is public and `const`; an unvalidated zero increment must
+    /// not divide by zero even though the normal boot path rejects it.
+    #[test]
+    fn a_zero_increment_does_not_panic() {
+        let budgets = CallBudgets::from_config(&RuntimeConfig {
+            epoch_increment_ms: 0,
+            ..config()
+        });
+        assert_eq!(budgets.resolve(10).ticks, 10);
     }
 
     #[test]

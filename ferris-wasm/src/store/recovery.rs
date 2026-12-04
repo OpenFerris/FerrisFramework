@@ -105,6 +105,14 @@ impl PluginStore {
                 recovered = false;
                 continue;
             }
+            // `ferris dev` has no `grants.toml` to re-read: re-apply the same
+            // manifest approval to the rebuilt instance, or the next call after
+            // a trap would deny every specific capability.
+            if self.dev_trust_declared() {
+                candidate
+                    .approve_declared_grants_with_hosts(pool.declared_http_hosts())
+                    .await;
+            }
             candidate.adopt_host_state_from(&previous).await;
             if pool.replace_instance(index, &previous, candidate) {
                 warn!(

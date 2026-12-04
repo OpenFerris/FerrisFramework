@@ -44,9 +44,11 @@ pub(super) fn render_lib_rs(name: &str) -> String {
 //! (routes, workspaces, methods, locales, subscriptions, …), so a thing that is
 //! not declared does not exist. The primordial capabilities (routes, the
 //! document store, config, scheduler, notifications, pubsub, filesystem) are
-//! always granted; the specific ones (streams, UDP, TLS, process, …) are
-//! granted by declaring them. A call outside the resulting set fails with
-//! `permission-denied`.
+//! always granted; declaring a specific one (streams, UDP, TLS, process, …) is
+//! a request, not a grant: the operator must also approve it in the world's
+//! `grants.toml`. `ferris dev` trusts the component's declarations for local
+//! development; `ferris serve` does not. A call outside the resulting set
+//! fails with `permission-denied`.
 //!
 //! DocTypes are **files**, not declarations: the host reads
 //! `plugins/{name}/doctypes/*.json` (plus fixtures, hooks, reports and

@@ -1,4 +1,4 @@
-//! The plugin → host HTTP response boundary (P1, WIT 2.0.0).
+//! The plugin → host HTTP response boundary (`ferris:framework@0.4.0`).
 //!
 //! [`Plugin::handle_request_as`] now returns a typed `http.response` instead
 //! of a bare `String`; these helpers decide which of its headers reach the

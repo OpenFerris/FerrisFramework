@@ -31,7 +31,7 @@ use std::sync::Arc;
 use ferris_wasm::plugin::{add_selective_wasi_p3, drain_response, lower_request};
 use ferris_wasm::{
     Capability, FerrisApp, GrantSet, HostState, NullHost, PluginStore, Request, Response,
-    RuntimeConfig, SharedRuntime,
+    RuntimeConfig, SharedRuntime, StreamLimits,
 };
 use wasmtime::component::{Component, HasSelf, Linker};
 
@@ -190,7 +190,7 @@ async fn a_mounted_world_instantiates_and_an_async_export_reads_it() {
             let response = instance
                 .call_handle_request(accessor, "probe-p3".to_string(), request)
                 .await??;
-            drain_response(accessor, response).await
+            drain_response(accessor, response, StreamLimits::default()).await
         })
         .await
         .expect("the concurrent event loop runs")

@@ -411,8 +411,12 @@ async fn a_reentrant_hook_uses_a_free_instance_or_fails_busy() {
 
         let mut request = get("/write-eq");
         request.method = "POST".to_string();
+        // Loading two debug components plus the nested dispatch fits well
+        // under this on a quiet host; CI runs the same test beside the rest of
+        // the workspace, so 10 s was a flaky threshold rather than a product
+        // deadline.
         let outer = tokio::time::timeout(
-            Duration::from_secs(10),
+            Duration::from_secs(30),
             store.handle_request_as_owned("probe", request, Some(admin.clone())),
         )
         .await

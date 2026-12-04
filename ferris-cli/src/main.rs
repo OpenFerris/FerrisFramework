@@ -56,11 +56,13 @@ fn main() -> Result<()> {
         return Err(color_eyre::eyre::eyre!("{error}"));
     }
 
-    // Setup logging
+    // Setup logging. `RUST_LOG` is the escape hatch for a one-off session
+    // (`RUST_LOG=ferris_wasm=debug,ferris=trace`); without it, `-v` keeps the
+    // historical `ferris=debug,warn` split.
     let log_level = if cli.verbose { "debug" } else { "info" };
-    let subscriber = tracing_subscriber::fmt()
-        .with_env_filter(format!("ferris={},{}", log_level, "warn"))
-        .finish();
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(format!("ferris={log_level},warn")));
+    let subscriber = tracing_subscriber::fmt().with_env_filter(filter).finish();
 
     subscriber.try_init()?;
 

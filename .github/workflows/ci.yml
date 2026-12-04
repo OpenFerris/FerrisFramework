@@ -216,6 +216,9 @@ jobs:
         ports: ["6379:6379"]
     env:
       CARGO_PROFILE_TEST_DEBUG: "0"
+      # The fixture build step above must produce every probe; a missing
+      # artifact is a CI failure, never a silent green skip.
+      FERRIS_TEST_REQUIRE_FIXTURES: "1"
       # The Postgres service below is the production engine; point the live
       # dialect test at it so `?` → `$n` is exercised on every run.
       FERRIS_TEST_PG_HOST: 127.0.0.1
@@ -258,9 +261,24 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.0
+          targets: wasm32-wasip2,wasm32-wasip3
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: framework
+      # The host integration suites load real guest components; without these
+      # artifacts they skip and a green run proves only the host stub. Build
+      # every probe the suites resolve before running the workspace tests.
+      - name: Build WASM test fixtures
+        working-directory: framework
+        run: |
+          for fixture in \
+            probe-ok probe-trap probe-describe probe-describe-trap \
+            probe-fs probe-virtual probe-events; do
+            cargo build --target wasm32-wasip2 -j 2 \
+              --manifest-path "ferris-wasm/tests/fixtures/$fixture/Cargo.toml"
+          done
+          cargo build --target wasm32-wasip3 -j 2 \
+            --manifest-path ferris-wasm/tests/fixtures/probe-p3/Cargo.toml
       - run: cargo test --workspace -j 2
         working-directory: framework
       # `ferris-db` lives in the sibling Core workspace, so the framework

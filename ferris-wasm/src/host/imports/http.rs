@@ -41,6 +41,13 @@ where
             // may widen the declaration, so a call asking to widen it is refused.
             state.require(Capability::Http)?;
             let unrestricted = state.grant_set().contains(Capability::HttpUnrestricted);
+            // The manifest declaration is the request; the operator approval is
+            // the grant. Check it here so an app that declares
+            // `http-unrestricted` without an approving `grants.toml` cannot skip
+            // the host allow-list or disable TLS verification.
+            if unrestricted {
+                state.require(Capability::HttpUnrestricted)?;
+            }
             if request.policy.as_ref().is_some_and(|p| p.allow_credentials) {
                 // Forwarding `Authorization`/`Cookie` needs `http-unrestricted`,
                 // exactly as `http-policy.allow-credentials` documents. The header
@@ -98,10 +105,10 @@ impl HostState {
         let Some(declared) = declared else {
             return Ok(None);
         };
-        if !declared.verify && !self.grant_set().contains(Capability::HttpUnrestricted) {
-            return Err(wit_types::Error::PermissionDenied(
-                "tls-client `verify: false` needs the `http-unrestricted` capability".to_string(),
-            ));
+        if !declared.verify {
+            // Disabling verification is a deliberate widening: the manifest
+            // must declare it *and* the operator must approve it.
+            self.require(Capability::HttpUnrestricted)?;
         }
         let cert = declared
             .cert

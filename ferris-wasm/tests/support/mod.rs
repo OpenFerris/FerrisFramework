@@ -61,7 +61,19 @@ pub fn resolve(local_rel: &str) -> PathBuf {
         .iter()
         .find(|path| path.exists())
         .cloned()
-        .unwrap_or_else(|| paths[0].clone())
+        .unwrap_or_else(|| {
+            // CI builds every probe and sets this variable so a missing
+            // artifact fails the suite instead of silently skipping every
+            // end-to-end test. A local checkout without the fixtures keeps the
+            // documented loud-skip behavior.
+            if std::env::var("FERRIS_TEST_REQUIRE_FIXTURES").as_deref() == Ok("1") {
+                panic!(
+                    "required test fixture is missing: {} (build it with the command in the test's SKIPPED message)",
+                    paths[0].display()
+                );
+            }
+            paths[0].clone()
+        })
 }
 
 /// The historical local path only. Used for the `test/` reference guest, which

@@ -47,7 +47,9 @@ fn plugin_error_to_core(err: &crate::WasmError) -> ferris_core::Error {
             crate::PluginErrorKind::Timeout => ferris_core::Error::Validation(
                 ValidationError::Invalid(format!("plugin timed out: {message}")),
             ),
-            crate::PluginErrorKind::Internal => {
+            crate::PluginErrorKind::Unsupported
+            | crate::PluginErrorKind::Unimplemented
+            | crate::PluginErrorKind::Internal => {
                 ferris_core::Error::Job(ferris_core::JobError::Failed(message.clone()))
             }
         },

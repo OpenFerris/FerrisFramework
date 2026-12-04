@@ -139,7 +139,21 @@ pub(super) fn load_plugin(
             name: package_name.to_string(),
             path: core_wasm,
         },
-    ))
+    ))?;
+
+    // Development has no `grants.toml`: trust what the component declares so a
+    // dev app can exercise its optional surfaces without an install step. This
+    // is deliberately dev-only and never runs in `serve`/`run`. The store flag
+    // makes a trap recovery re-apply the same approval to the rebuilt instance.
+    plugins.set_dev_trust_declared(true);
+    if let Some(pool) = plugins.get(package_name) {
+        rt.block_on(pool.approve_declared_grants());
+        tracing::warn!(
+            app = %package_name,
+            "development mode trusts every capability and declared HTTP host; no grants.toml is required"
+        );
+    }
+    Ok(())
 }
 
 pub(super) fn rebuild_and_reload(
@@ -152,5 +166,11 @@ pub(super) fn rebuild_and_reload(
 ) -> Result<()> {
     let target = build_app_wasm(project_dir, package_name, !verbose)?;
     load_plugin(rt, plugins, project_dir, package_name, apps, &target)?;
+    // The router table is built once at boot, so a route the new component
+    // declares is not mounted until `ferris dev` restarts.
+    tracing::warn!(
+        app = %package_name,
+        "hot reload replaced the component; routes declared only by the new component are not mounted until restart"
+    );
     Ok(())
 }

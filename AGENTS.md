@@ -249,15 +249,15 @@ preopen is the sandbox. `ferris migrate` applies every enabled world's
 ### WIT contract and extensibility
 
 The contract is `ferris-wasm/wit/ferris.wit` (`ferris:framework@0.4.0`;
-eighteen interfaces: `types`, `data`, `schema`, `http`, `streams`, `datagrams`,
-`dns`, `platform`, `config`, `cache`, `jobs`, `pki`, `process`, `events` and
-`descriptor`, which composes `descriptor-data`, `descriptor-ui` and
-`descriptor-network`). The `ferris-app` world imports fifteen of them and exports
+sixteen interfaces: `types`, `data`, `http`, `streams`, `datagrams`,
+`dns`, `platform`, `config`, `cache`, `jobs`, `pki`, `process`, `events`,
+`descriptor-ui`, `descriptor-network` and `descriptor`, which composes the
+previous two). The `ferris-app` world imports fourteen of them and exports
 nine (`describe`, `handle-request`, `doctype-event`, `handle-stream`,
 `handle-stream-event`, `handle-datagram`, `handle-job`, `ui-asset`,
 `ui-widget`). `describe()` returns `descriptor { capabilities, declarations,
-version }`: one flat list of `declaration` variants (route, doctype, theme,
-folder, workspace, method, form-view, widget, dashboard, website, config, locale,
+version }`: one flat list of `declaration` variants (route, theme, folder,
+workspace, method, form-view, widget, dashboard, website, config, locale,
 asset, subscription, auth-mode, http-policy, tls-client, tls-server,
 requires-app). **The WIT package version and the workspace version are the same
 number** in both `Cargo.toml` files, both WIT copies and
@@ -271,9 +271,10 @@ embedded catalogues. Metadata labels are resolved server-side through the
 convention, never by translating identifiers.
 
 Capabilities are primordial (always granted: world, routes, outbound HTTP,
-document store, config, schema, scheduler, notifications, pubsub) or specific
-(granted by declaring them). The host owns every descriptor. API methods are
-inheritable via `method.overrides` + `data.call`, resolved by
+document store, config, scheduler, notifications, pubsub) or specific
+(declared by the app and approved by the operator in `grants.toml`; a
+declaration alone is only the request). The host owns every descriptor. API
+methods are inheritable via `method.overrides` + `data.call`, resolved by
 `ferris_api::MethodRegistry` (Core).
 
 **Threads are opt-in and artifact-driven.** `RuntimeConfig::wasm_threads`

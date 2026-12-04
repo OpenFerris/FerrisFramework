@@ -1,5 +1,12 @@
-//! WASM plugin plumbing: the concurrency guard rail and the RPC method
-//! handlers registered from each app's descriptor.
+//! WASM plugin plumbing: the RPC method handlers registered from each app's
+//! descriptor.
+//!
+//! The primary concurrency bound is per app, inside the plugin pool's permit
+//! gate, so a slow app waits behind its own calls and never consumes another
+//! app's capacity. [`run_plugin`] keeps only a deliberately loose process-wide
+//! disaster cap so a pathological install cannot pin memory for an unbounded
+//! number of bodies; it is sized far above any realistic sum of pool permits and
+//! therefore does not reintroduce cross-app head-of-line blocking.
 
 use std::sync::{Arc, LazyLock};
 
@@ -17,26 +24,22 @@ use crate::request_context::current_request_headers;
 /// stretching that window.
 pub(super) const PLUGIN_BODY_LIMIT_BYTES: usize = 1024 * 1024;
 
-/// Ceiling on concurrent guest calls (SRV6).
+/// Process-wide disaster cap on concurrent plugin operations (SRV6).
 ///
-/// A guest call is a future now, so a slow or hostile app never parks a
-/// worker; what it does hold is its own instance, one per app. This ceiling
-/// keeps a burst of requests from queueing unboundedly in front of those
-/// per-app locks (and bounds the memory each in-flight request body pins), so
-/// one slow app degrades to itself instead of to the API's whole queue.
-static PLUGIN_CALLS: LazyLock<tokio::sync::Semaphore> = LazyLock::new(|| {
-    let permits = std::thread::available_parallelism()
-        .map(std::num::NonZeroUsize::get)
-        .unwrap_or(4);
-    tokio::sync::Semaphore::new(permits)
-});
+/// This is **not** the backpressure that protects one app from another: each
+/// pool owns a permit per instance and enforces that itself. The cap here only
+/// bounds the total memory a pathological install can pin in in-flight bodies.
+/// It is deliberately far above `max_instances_per_app` times a realistic app
+/// count (1024 = 32 fully sized apps), so a healthy install reaches its per-app
+/// gates first and never queues behind another app here.
+static PLUGIN_CALLS: LazyLock<tokio::sync::Semaphore> =
+    LazyLock::new(|| tokio::sync::Semaphore::new(1024));
 
-/// Run one plugin call from an async handler within [`PLUGIN_CALLS`].
+/// Run one plugin operation under the loose process-wide disaster cap.
 ///
-/// The semaphore is process-static and never closed, so `acquire` cannot fail;
-/// were it ever to, the call still runs (unbounded) rather than panicking the
-/// request path. The future is only polled after the permit is granted, so the
-/// guest itself never starts ahead of the backpressure.
+/// The future is only polled after the permit is granted. The semaphore is
+/// process-static and never closed, so `acquire` cannot fail; if it ever did,
+/// the operation still runs rather than panicking the request path.
 pub(super) async fn run_plugin<T>(operation: impl std::future::Future<Output = T>) -> T {
     let _permit = PLUGIN_CALLS.acquire().await;
     operation.await
@@ -56,11 +59,11 @@ pub(super) async fn run_plugin<T>(operation: impl std::future::Future<Output = T
 pub(super) async fn register_plugin_methods(api: &ApiState, plugins: &Arc<PluginStore>) {
     for plugin in plugins.plugins() {
         let name = plugin.name().to_string();
-        let Ok(methods) = plugins.methods_for(&name).await else {
+        let Ok(methods) = plugins.method_specs_for(&name).await else {
             // This app's `describe()` failed: skip it, keep the others.
             continue;
         };
-        for method in methods {
+        for method in methods.iter() {
             // An override must have something to shadow: a typo would otherwise
             // publish a method that only looks like it replaces a framework API.
             if method.overrides && !api.methods.contains(&method.name) {
@@ -140,7 +143,9 @@ impl MethodHandler for PluginMethodHandler {
         // Re-verify the descriptor on every call: after a hot reload the plugin
         // may have dropped/renamed the method, and a stale registration must
         // answer `not-found` instead of dispatching blindly.
-        let declared = run_plugin(self.plugins.methods_for(&self.plugin))
+        let declared = self
+            .plugins
+            .method_specs_for(&self.plugin)
             .await
             .map_err(|e| map_plugin_error(&e))?;
         if declared.iter().all(|spec| spec.name != self.method) {
@@ -170,13 +175,11 @@ impl MethodHandler for PluginMethodHandler {
         // every declared method an `unknown route`).
         let plugin = self.plugin.clone();
         let method = self.method.clone();
-        let resp = run_plugin(async {
-            self.plugins
-                .handle_method_owned(&plugin, &method, request, user)
-                .await
-                .map_err(|e| map_plugin_error(&e))
-        })
-        .await?;
+        let resp = self
+            .plugins
+            .handle_method_owned(&plugin, &method, request, user)
+            .await
+            .map_err(|e| map_plugin_error(&e))?;
 
         // 1.0 had no status to honour (the body was the whole reply). A 4xx/5xx
         // from the guest is now a failure of the method call, not a JSON result
@@ -242,6 +245,13 @@ fn map_plugin_error(err: &anyhow::Error) -> ferris_core::Error {
                 // variant, which `ferris-api` renders as `504 Gateway Timeout`
                 // instead of the generic 500 a plain internal error gets.
                 PluginErrorKind::Timeout => ferris_core::Error::Job(ferris_core::JobError::Timeout),
+                // 501 on the direct routes. `/api/method/*` goes through the
+                // Core error taxonomy, which has no 501 variant today; keep the
+                // message and degrade to 500 instead of inventing a status the
+                // REST mapper cannot render.
+                PluginErrorKind::Unsupported | PluginErrorKind::Unimplemented => {
+                    ferris_core::Error::Job(ferris_core::JobError::Failed(message.clone()))
+                }
                 PluginErrorKind::Internal => {
                     ferris_core::Error::Job(ferris_core::JobError::Failed(message.clone()))
                 }

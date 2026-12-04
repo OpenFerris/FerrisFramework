@@ -256,17 +256,18 @@ async fn declared_route_handler(
     match outcome {
         Ok(reply) => Ok(plugin_response(reply)),
         Err(e) => {
-            let status = e
-                .downcast_ref::<ferris_wasm::WasmError>()
-                .and_then(ferris_wasm::WasmError::status)
-                .or_else(|| {
-                    let msg = e.to_string();
-                    (msg.contains("not loaded") || msg.contains("mismatch"))
-                        .then_some(StatusCode::NOT_FOUND.as_u16())
-                })
-                .and_then(|code| StatusCode::from_u16(code).ok())
-                .unwrap_or(StatusCode::BAD_REQUEST);
-            Err(status)
+            // Same status and JSON body as the `/plugins` and `/api/plugins`
+            // dispatch paths; this handler's `Err` side stays `StatusCode` for
+            // the edge checks above (`authorize`, the body cap).
+            let response = crate::router::plugin_error::plugin_error_response(&e);
+            warn!(
+                app = %app,
+                route = %route_id,
+                status = response.status().as_u16(),
+                error = %e,
+                "declared route request failed"
+            );
+            Ok(response)
         }
     }
 }

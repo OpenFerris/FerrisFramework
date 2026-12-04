@@ -205,14 +205,47 @@ app, and `handle-stream` needs session affinity.
   host support is ready for trusted out-of-band artifacts; `atomic.wait` without
   a timeout remains a trusted-app-only DoS risk.
 
+## Hardening pass (2026-12-04)
+
+A strict audit of the merged runtime found and closed:
+
+- capability approval was bypassed for `http-unrestricted`, `tls-client
+  verify:false` and declared `%stream` listeners; the two-gate rule now applies
+  to all of them and `platform.grants` reports the effective set;
+- response streams had no byte cap and no wall-clock deadline (host OOM and a
+  permanently parked instance); the drain is capped at 8 MiB / 30 s, the
+  instance is replaced on either failure, and a partial 200 is never returned;
+- a SQLite pool of one connection deadlocked `Virtual DocType` registration
+  against the event drainer; naming-series preparation and a registration gate
+  serialize the two;
+- `workspace.items` recursion could overflow the host stack from a guest
+  descriptor; it is now iterative with bounded depth;
+- the global plugin semaphore serialized unrelated apps; each pool gates its own
+  calls, and one-instance pools keep the store lock as their only queue so the
+  lock-wait metric stays honest;
+- every instance rebuilt Redis, the job queue, the config DDL and the HTTP
+  client; a store-level `HostServices` shares them, and the SHA-256/scan are
+  cached per load;
+- `unsupported`/`unimplemented` now map to 501 on direct routes, and the WIT
+  prose no longer claims that declaring a specific capability is the grant;
+- `ferris dev` now trusts declared capabilities and hosts (including after a
+  trap), runs worker/scheduler, watches metadata, honours `RUST_LOG`, exposes
+  backtraces, returns JSON error bodies and supports `--no-desk`;
+- CI builds every probe and sets `FERRIS_TEST_REQUIRE_FIXTURES=1`, so the
+  end-to-end suites cannot silently skip.
+
 ## Verification status
 
 - Every P0/P1 item above has a regression test in the cited commit, except the
   items explicitly listed as future phases.
 - The benchmark harness is `ferris-wasm/tests/bench_runtime.rs` and the measured
   baseline is `benchmarks/wasm/baseline.json`.
-- Numbers are single-session observations unless stated; a final median-of-three
-  run is still required.
+- The 2026-12-04 baseline was regenerated at `08c36e8`; a concurrent
+  `ferris dev` process was active, so its absolute call numbers are noted in
+  `measurement_note` and are not directly comparable to the earlier idle-host
+  baseline. The in-process ratios and the separately measured RSS are the
+  useful signal; a quiet median-of-three run is still required before quoting
+  absolute latency.
 - FerrisCore and FerrisFramework both remain at 0.4.0 during development. The
   shared-version policy fixes the number at release time; this branch does not
   edit the Core checkout.

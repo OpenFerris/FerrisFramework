@@ -70,15 +70,24 @@ where
         // The host service answers with the rows that exist, in `names`
         // order; the wire contract is *positional*, so a missing name
         // becomes `none` instead of shifting every later entry.
-        let by_name: std::collections::HashMap<String, DocRecord> = found
-            .into_iter()
-            .map(|doc| (doc.name.clone(), doc))
+        //
+        // Index the rows by borrowed name and clone the row only when the
+        // wire value needs an owner. The previous map owned a second copy of
+        // every name and document even when each name was requested once.
+        let by_name: std::collections::HashMap<&str, usize> = found
+            .iter()
+            .enumerate()
+            .map(|(index, doc)| (doc.name.as_str(), index))
             .collect();
         // A repeated name answers the same row every time: the map is read,
         // never drained.
         Ok(names
             .into_iter()
-            .map(|name| by_name.get(&name).cloned().map(DocRecord::into_wit))
+            .map(|name| {
+                by_name
+                    .get(name.as_str())
+                    .map(|&index| found[index].clone().into_wit())
+            })
             .collect())
     }
 
