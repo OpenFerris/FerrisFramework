@@ -10,6 +10,11 @@
  *
  * The tab list and the section rule live in `components/settings/tabs.ts`
  * (pure, tested).
+ *
+ * This screen has no DocType, so it publishes no `DocType Action` rows: there
+ * is no metadata to declare them. The WIT contract has no top-bar slot, and a
+ * native settings page does not invent one; an app that needs an action there
+ * publishes a dashboard or a page of its own.
  */
 
 import { useLocation, useNavigate } from "@solidjs/router";

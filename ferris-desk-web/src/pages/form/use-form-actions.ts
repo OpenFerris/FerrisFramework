@@ -33,11 +33,8 @@ import {
   type ClientScriptEventResult,
   type FieldProperties,
 } from "@/lib/client-scripts";
-import {
-  actionKind,
-  actionLabel,
-  type DocTypeAction,
-} from "@/lib/form-doctype";
+import { runDocTypeAction } from "@/lib/doctype-actions";
+import type { DocTypeAction } from "@/lib/form-doctype";
 import { exportPayload, isRecord, linkTarget } from "@/lib/form-layout";
 import type { HandleLease } from "@/lib/handle-lease";
 import { loadMeta } from "@/lib/meta-cache";
@@ -409,44 +406,10 @@ export function useFormActions(deps: FormActionsDeps) {
    * throw away unsaved field edits.
    */
   const runDeclaredAction = async (action: DocTypeAction) => {
-    const kind = actionKind(action);
-    if (kind === null) {
-      return;
-    }
-    if (kind.kind === "route") {
-      if (/^https?:\/\//i.test(kind.href)) {
-        window.location.assign(kind.href);
-      } else {
-        void navigate(kind.href);
-      }
-      return;
-    }
-    if (kind.kind === "widget") {
-      const app = kind.app !== null && kind.app !== "" ? kind.app : deps.moduleName();
-      void navigate(
-        `/plugins/${encodeURIComponent(app)}/widget/${encodeURIComponent(kind.widget)}`,
-      );
-      return;
-    }
-    const outcome = await apiRequest({
-      method: "POST",
-      path: `/api/method/${encodeURIComponent(kind.name)}`,
-      body: {},
+    await runDocTypeAction(action, {
+      module: deps.moduleName(),
+      navigate: (href) => void navigate(href),
     });
-    if (!outcome.ok || outcome.status < 200 || outcome.status >= 300) {
-      pushToast(
-        "error",
-        t("components.form.action.failed", [
-          ["label", actionLabel(action)],
-          ["message", errorText(outcome)],
-        ]),
-      );
-      return;
-    }
-    pushToast(
-      "success",
-      t("components.form.action.ran", [["label", actionLabel(action)]]),
-    );
   };
 
   const doExport = () => {

@@ -8,6 +8,10 @@
  * The feed is live: before it lands the page shows the same skeleton as every
  * other feed-driven surface; a failed feed is a real error with Retry, never a
  * skeleton that never ends; a successfully empty feed is a genuine 404.
+ *
+ * An app page has no DocType of its own, so it publishes no `DocType Action`
+ * rows. The WIT contract has no top-bar slot and none is invented here; an app
+ * that needs an action ships it inside its own dashboard or page.
  */
 
 import { createMemo } from "solid-js";
