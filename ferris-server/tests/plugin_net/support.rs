@@ -61,6 +61,13 @@ pub async fn store() -> Option<Arc<PluginStore>> {
         .describe_of("probe")
         .await
         .expect("probe describes itself");
+    // These tests exercise the transport with a probe that declares its
+    // capabilities, not the approval policy. The store has no world (and
+    // therefore no grants.toml), so approve the declaration explicitly; the
+    // security tests in `host/state.rs` cover the unapproved case.
+    if let Some(pool) = store.get("probe") {
+        pool.approve_declared_grants().await;
+    }
     Some(store)
 }
 
