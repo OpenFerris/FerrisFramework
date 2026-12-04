@@ -190,6 +190,18 @@ describe("collectionActionGroups", () => {
     ).toBe("Reconocer 3 alertas");
   });
 
+  it("paints a showDisabled row as disabled when enabled_if is false", () => {
+    const groups = collectionActionGroups({
+      actions: [
+        action({ target: "query", showDisabled: true, enabledIf: "doc.status == 'open'" }),
+      ],
+      surface: { ...surface(), evaluate: () => false },
+      runner: runner(),
+    });
+    const item = groups[0]?.items[0];
+    expect(item?.disabled).toBe(true);
+  });
+
   it("always offers a query action, with or without a selection", () => {
     for (const checked of [[], ["A"]]) {
       const groups = collectionActionGroups({

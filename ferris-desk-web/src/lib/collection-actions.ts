@@ -212,6 +212,21 @@ export function collectionActionGroups(
     )
     .sort(compareActions);
 
+/** A false `enabled_if` hides the row unless the metadata opts into disabled. */
+function collectionActionEnabled(
+  action: DeclaredAction,
+  surface: ActionSurface,
+): boolean {
+  if (action.enabledIf.trim() === "") {
+    return true;
+  }
+  try {
+    return surface.evaluate(action.enabledIf) !== false;
+  } catch {
+    return true;
+  }
+}
+
   const groups: FormBarMenuGroup[] = [];
   let current: FormBarMenuGroup | null = null;
   let currentGroup: string | null = null;
@@ -228,6 +243,7 @@ export function collectionActionGroups(
         action.description.trim() !== "" ? action.description : undefined,
       destructive: action.variant === "danger" ? true : undefined,
       busy: runner.isBusy(action.name),
+      disabled: !collectionActionEnabled(action, surface),
       run: () => runner.run(action, surface),
     };
     current.items.push(item);

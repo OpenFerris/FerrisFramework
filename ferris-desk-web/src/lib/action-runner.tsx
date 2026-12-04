@@ -111,6 +111,9 @@ export function actionRequestBody(
     context: "document",
     name: surface.name ?? "",
     args,
+    ...(surface.expectedVersion === undefined
+      ? {}
+      : { expected_version: surface.expectedVersion }),
   };
 }
 

@@ -77,6 +77,11 @@ export interface ActionSurface {
   doc?: Record<string, unknown>;
   selection?: string[];
   filters?: unknown[];
+  /**
+   * The `modified` value the caller loaded, when it has one. The endpoint
+   * compares it with the stored row and answers 409 on a stale document.
+   */
+  expectedVersion?: string | number;
   facts: ActionFacts;
   /** Evaluate a rule expression with the surface artifact + merged facts. */
   evaluate: (expression: string) => boolean;
@@ -248,6 +253,14 @@ export function actionFactsFields(facts: ActionFacts): FieldState[] {
  * copy them would evaluate `requires` against empty strings. Existing values
  * win; this only completes what is missing.
  */
+/** The optimistic-lock token a raw document carries, when it has one. */
+export function documentVersion(
+  doc: Record<string, unknown> | null | undefined,
+): string | number | undefined {
+  const value = doc?.["modified"];
+  return typeof value === "string" || typeof value === "number" ? value : undefined;
+}
+
 export function sessionFacts(
   facts: ActionFacts,
   user: { id: string; roles: readonly string[] } | null,

@@ -173,6 +173,25 @@ describe("run: server actions", () => {
     expect(machine.dialog()).toBeNull();
   });
 
+  it("sends the loaded document version as expected_version", async () => {
+    const machine = runner();
+    const target = { ...surface(), expectedVersion: 7 };
+    request.mockResolvedValue({ ok: true, status: 200, body: { ok: true } });
+
+    await machine.run(action(), target);
+
+    expect(request).toHaveBeenCalledWith({
+      method: "POST",
+      path: "/api/action/Alerta/ack",
+      body: {
+        context: "document",
+        name: "ALERTA-0001",
+        args: {},
+        expected_version: 7,
+      },
+    });
+  });
+
   it("uses the global endpoint with only args", async () => {
     const machine = runner();
     const target = surface({ kind: "global", doctype: undefined, name: undefined });
