@@ -1,6 +1,8 @@
 //! Reading what the loaded apps declare: `describe`, its JSON projection and
 //! the API method list.
 
+use std::sync::Arc;
+
 use anyhow::Result;
 
 use super::registry::PluginStore;
@@ -130,14 +132,28 @@ impl PluginStore {
     /// Returns an error when no app is registered under `name` or the guest's
     /// `describe()` call fails.
     pub async fn methods_for(&self, name: &str) -> Result<Vec<MethodSpec>> {
+        Ok(self.method_specs_for(name).await?.to_vec())
+    }
+
+    /// The app's declared API methods as the cached `Arc` slice, without the
+    /// per-call deep clone [`Self::methods_for`] performs.
+    ///
+    /// The `/api/method` handler runs this on every call just to confirm the
+    /// method is still declared; both it and boot registration only need to
+    /// read the specs, so they borrow the pool's cache instead of rebuilding a
+    /// vector of every method.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when no app is registered under `name` or the guest's
+    /// `describe()` call fails.
+    pub async fn method_specs_for(&self, name: &str) -> Result<Arc<[MethodSpec]>> {
         let Some(plugin) = self.get(name) else {
             anyhow::bail!("plugin `{name}` is not loaded");
         };
         let res = plugin.methods_cached().await;
-        let methods = self
-            .guard_trap(res, name)
+        self.guard_trap(res, name)
             .await
-            .map_err(anyhow::Error::from)?;
-        Ok(methods.iter().cloned().collect())
+            .map_err(anyhow::Error::from)
     }
 }

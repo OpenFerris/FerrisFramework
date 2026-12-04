@@ -136,6 +136,7 @@ mod tests {
     use ferris_schema::{DoctypeMeta, FieldMeta};
     use parking_lot::Mutex;
     use std::collections::HashMap;
+    use std::sync::Arc;
 
     fn register_sms_log() {
         ferris_schema::register_doctype(
@@ -155,7 +156,7 @@ mod tests {
             engine: DocumentEngine::new(pool.clone()),
             pool,
             job_queue: None,
-            scheduler: Mutex::new(None),
+            scheduler: Arc::new(Mutex::new(None)),
             streams: Mutex::new(HashMap::new()),
             stream_buffers: Mutex::new(HashMap::new()),
             current_user: Mutex::new(None),

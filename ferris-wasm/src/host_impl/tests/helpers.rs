@@ -7,6 +7,7 @@ use ferris_document::engine::DocumentEngine;
 use ferris_schema::{DoctypeMeta, FieldMeta};
 use parking_lot::Mutex;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// The ad-hoc `Probe` and `Notification` metadata these tests use.
 ///
@@ -83,7 +84,7 @@ pub(super) fn test_host(pool: ferris_db::Db) -> RealHostApi {
         engine: DocumentEngine::new(pool.clone()),
         pool,
         job_queue: None,
-        scheduler: Mutex::new(None),
+        scheduler: Arc::new(Mutex::new(None)),
         streams: Mutex::new(HashMap::new()),
         stream_buffers: Mutex::new(HashMap::new()),
         current_user: Mutex::new(Some(admin())),

@@ -1,6 +1,6 @@
 //! The runtime's store type for the real host.
 
-use super::RealHostApi;
+use super::{HostServices, RealHostApi};
 use crate::host::HostState;
 use ferris_db::Db;
 use std::sync::Arc;
@@ -15,9 +15,21 @@ pub type RealHostState = HostState;
 
 impl HostState {
     /// A real host wired to the framework services over a database pool.
+    ///
+    /// Opens fresh process-wide services, so a caller that builds several
+    /// instances of the same app should share one [`HostServices`] instead (the
+    /// store does, through this type's crate-internal sibling).
     #[must_use]
     pub fn for_pool(pool: Db) -> Self {
         Self::new(Arc::new(RealHostApi::new(pool)))
+    }
+
+    /// A real host over services the store already opened, so every instance of
+    /// an app and its trap recovery share one job queue, one HTTP client and one
+    /// config-table migration.
+    #[must_use]
+    pub(crate) fn for_services(services: Arc<HostServices>) -> Self {
+        Self::new(Arc::new(RealHostApi::with_shared(services)))
     }
 }
 
