@@ -23,22 +23,27 @@
 // Every imported function is `async func`, and so is every world export: the
 // host drives each call as a concurrent guest task, so an import may suspend on
 // a WASI p3 filesystem, stream or socket operation instead of parking a host
-// worker. The bodies of the app's own HTTP request and response are
-// `stream<u8>` (`types.request.body` / `types.response.body`), so a route
-// streams its upload and its reply without buffering the whole payload in one
-// guest allocation. Outbound HTTP (`http.request.body` / `http.response.body`)
-// is not streamed and stays `list<u8>` inside the host policy caps.
+// worker. The app's HTTP bodies cross the boundary as `stream<u8>`:
+// `types.request.body` / `types.response.body`. The host buffers the request
+// before it lowers it into the guest and drains the returned response before it
+// releases the instance, so the stream is the guest-side shape of the body, not
+// end-to-end streaming. Outbound HTTP (`http.request.body` /
+// `http.response.body`) is not streamed at all and stays `list<u8>` inside the
+// host policy caps.
 //
 // Capabilities are either primordial or specific. The primordial set is always
 // granted and never configured: the app's own world (its files, blobs and
 // `secrets/.env`), its routes including HTTPS, outbound HTTP under policy, the
 // document store, config, the scheduler, notifications and pubsub. The
-// specific set is granted by declaring it — the egress privileges that widen a
-// host boundary (`http-unrestricted`, `tls-client`, `tls-server`, `streams`,
+// specific set is declared by the app — the egress privileges that widen a host
+// boundary (`http-unrestricted`, `tls-client`, `tls-server`, `streams`,
 // `streams-listen`, `udp`, `raw-sockets`, `dns-server`, `process`, `threads`,
-// `pki`) plus `overrides`. There is no operator grant table and no
-// `trust-profile`: declaring a capability is the request and the grant, and any
-// call outside the resulting set fails with `permission-denied`.
+// `pki`) plus `overrides` — but declaring it is only the request. The host
+// checks two gates on every specific capability: the manifest declaration here
+// and the operator's approval in `grants.toml` (written by `ferris app
+// install`). Primordial capabilities skip the capability-approval gate, but an
+// outbound HTTP host is still named in `grants.toml`. A call outside the
+// resulting set fails with `permission-denied`, naming the capability.
 // The host owns every socket, certificate, child process and SQL statement: an
 // app may ask for its own listeners, TLS material, datagram sockets, DNS zone
 // and programs and get them, but the guest never performs a handshake, resolves
@@ -104,11 +109,12 @@ interface types {
     /// Ordered header pairs; the host lowercases names on the way in.
     type headers = list<tuple<string, string>>;
 
-    /// An inbound HTTP request. `path` is what follows the app prefix (`/` for the prefix
-    /// itself), handed over verbatim once a route prefix matched; parsing the rest is the
-    /// plugin's job. `query` arrives without `?`. `body` is the request byte stream: the host
-    /// enforces the route's `body-limit` as the guest reads it, so a large upload is never
-    /// buffered whole inside the guest.
+    /// An inbound HTTP request. `path` is what follows the matched route prefix (`/` for the
+    /// prefix itself), handed over verbatim; parsing the rest is the plugin's job. `query`
+    /// arrives without `?`. `body` is the request byte stream, but the host buffers the request
+    /// before it lowers it into the guest and enforces the route's `body-limit` while doing so:
+    /// an oversized upload fails before the guest is called, so the guest never sees a partial
+    /// body.
     record request {
         method: string,
         path: string,
@@ -120,8 +126,10 @@ interface types {
 
     /// The app's HTTP response. `status` is the status code, `headers` the ordered pairs the
     /// host forwards (hop-by-hop and framework-owned headers are filtered) and `body` the byte
-    /// stream the host relays to the client. This is the **app** response; the outbound
-    /// `http.response` keeps a `list<u8>` body under the host's policy caps.
+    /// stream the guest writes. The host drains that stream into one buffer before it releases
+    /// the instance and relays the buffer to the client, so the reply is not streamed
+    /// end-to-end. This is the **app** response; the outbound `http.response` keeps a
+    /// `list<u8>` body under the host's policy caps.
     record response {
         status: u16,
         headers: headers,
@@ -130,17 +138,20 @@ interface types {
 
     /// What an app may reach. Capabilities are either **primordial** (always granted:
     /// `routes`, `http`, `docstore-read`, `docstore-write`, `filesystem`, `config`,
-    /// `scheduler`, `notifications`, `pubsub`) or **specific** (granted when
-    /// the app declares them). A capability is a grant on the app, not a check on a
-    /// user; `platform.grants` reports the effective set and everything outside it
-    /// fails with `permission-denied`.
+    /// `scheduler`, `notifications`, `pubsub`) or **specific** (requested by declaring
+    /// them, and also approved by the operator in `grants.toml`). A capability is a
+    /// grant on the app, not a check on a user; `platform.grants` reports the effective
+    /// set the host computed (primordial plus the declared specific capabilities). The operator
+    /// approval is a second gate, so a specific capability can be listed there and still fail
+    /// with `permission-denied` until `grants.toml` names it.
     enum capability {
         /// Declare routes and receive them in `handle-request`.
         routes,
         /// Outbound HTTP under `http-policy` and the host's caps.
         http,
         /// Outbound HTTP ignoring `allowed-hosts`/`allow-private`, keeping the size, timeout
-        /// and redirect caps. Specific: declare it to widen the host's policy.
+        /// and redirect caps. Specific: declare it and have the operator approve it to widen
+        /// the host's policy.
         http-unrestricted,
         /// Outbound TLS with client certificate, custom CA, SNI and ALPN.
         tls-client,
@@ -204,10 +215,14 @@ interface types {
     }
 
     /// The effective grant the host computed for this app: the primordial set plus the specific
-    /// capabilities it declared. Declaring a capability is the request and the grant, and
-    /// `platform.grants` reports the result so a guest can branch instead of probing for
-    /// failures. A capability the running binary cannot honour still fails at the call with
-    /// `unsupported`, never by widening or narrowing the set silently.
+    /// capabilities it declared (`threads` only when the engine enables the proposal). This is
+    /// not the raw `capabilities` declaration list. A specific capability also needs the
+    /// operator's approval in `grants.toml`: it can appear here and still fail the call with
+    /// `permission-denied` when the operator did not approve it. `platform.grants` reports this
+    /// set so a guest can branch instead of probing for failures. A capability the running
+    /// binary cannot honour still fails at the call with `unsupported`, never by widening or
+    /// narrowing the set silently. Outbound HTTP hosts are approved separately in `grants.toml`
+    /// even though `http` itself is primordial.
     record grant-set {
         capabilities: list<capability>,
     }
@@ -241,6 +256,9 @@ interface types {
         allow-credentials: bool,
     }
 
+    /// What an outbound HTTP call does with a `3xx`. `limited(n)` follows at most `n` hops
+    /// (clamped to the host's hard cap); `follow` uses the host's cap; `none` returns the
+    /// redirect as the response.
     variant redirect-policy {
         /// Return the 3xx as-is.
         none,
@@ -249,8 +267,12 @@ interface types {
         follow,
     }
 
+    /// The TLS protocol floor for a connection. There is no "any version" case: the host
+    /// never negotiates below the declared floor.
     enum tls-version {
+        /// TLS 1.2.
         tls12,
+        /// TLS 1.3.
         tls13,
     }
 
@@ -265,7 +287,10 @@ interface types {
         secret(string),
     }
 
+    /// How a TLS server treats a client certificate. `ca` on the containing `tls-server`
+    /// is required for `optional` and `required`.
     enum client-auth {
+        /// Do not ask for a client certificate.
         none,
         /// Ask for a certificate but accept without one.
         optional,
@@ -331,9 +356,10 @@ interface types {
     /// for `tcp`/`tls`, `address` is the host to bind and `port` the port (an `"host:port"`
     /// inside `address` is still honoured). `none` means the host infers it — the app prefix
     /// for a path, its bind policy for a host — and `port` `none`/`0` lets the host pick one,
-    /// which `streams.describe` reports. `tls` needs `tls-server`; `auth` gates the handshake
-    /// (`none` = the app authenticates frames); `max-frame` caps one chunk. Datagram
-    /// transports are refused here: use `datagrams.udp-listen`/`raw-open`.
+    /// which `streams.describe` reports. `tls` needs `tls-server`; `auth` is enforced on a
+    /// WebSocket upgrade (`none` = the app authenticates frames) and is refused for a raw
+    /// `tcp`/`tls` listener, which has no HTTP request to gate; `max-frame` caps one chunk.
+    /// Datagram transports are refused here: use `datagrams.udp-listen`/`raw-open`.
     record stream-listen {
         transport: stream-transport,
         address: option<string>,
@@ -349,6 +375,11 @@ interface types {
 /// invoking user: a read the user may not make fails with `permission-denied` whatever the
 /// app's capabilities say. Capabilities decide whether the app may call at all; the engine
 /// decides what the user sees.
+///
+/// Requires `docstore-read` for `list`, `list-json`, `get`, `count`, `aggregate`, `meta`,
+/// `field-types` and `doctypes`; requires `docstore-write` for `write`, `apply`, `next-name`,
+/// `rename` and `set-status`. `call` has no capability of its own: it resolves only a method
+/// the calling app already overrides.
 interface data {
     use types.{error};
 
@@ -378,6 +409,8 @@ interface data {
         value: string,
     }
 
+    /// One comparison operator. `in` and `between` take comma-separated values from
+    /// `filter.value`; `like` is a case-insensitive substring match.
     enum op {
         eq,
         ne,
@@ -390,6 +423,7 @@ interface data {
         between,
     }
 
+    /// One ordering term: `field` ascending, or descending when `desc`.
     record sort {
         field: string,
         desc: bool,
@@ -453,6 +487,7 @@ interface data {
         disposition: write-disposition,
     }
 
+    /// The kind of write in a `write-op`.
     enum op-kind {
         /// Insert; an existing name is `conflict`.
         create,
@@ -473,6 +508,7 @@ interface data {
         cancel,
     }
 
+    /// Whether a write re-enters the app's own document handlers.
     enum write-disposition {
         /// Run the normal `before-*` validation and queue the `after-*` events.
         emit-events,
@@ -490,6 +526,7 @@ interface data {
         alias: option<string>,
     }
 
+    /// The aggregate function applied to one column of the selected set.
     enum aggregate-fn {
         count,
         sum,
@@ -617,9 +654,14 @@ interface data {
 
 /// One outbound HTTP call. The host owns the socket and enforces the policy; the guest controls
 /// method, URL, headers and body, not the connection.
+///
+/// Requires `http`. Forwarding `Authorization`/`Cookie` or setting `verify: false` requires
+/// `http-unrestricted`; a call that presents TLS material requires `tls-client`.
 interface http {
     use types.{error, headers, http-policy, redirect-policy, tls-client};
 
+    /// One outbound response: the status, the response headers and the fully buffered body
+    /// (bounded by the host's policy cap).
     record response {
         status: u16,
         headers: headers,
@@ -648,6 +690,10 @@ interface http {
 
 /// Byte streams the app owns or opens: WebSocket upgrades, TCP and TLS. The host performs the
 /// connect, bind, handshake and read/write; the guest owns framing and protocol.
+///
+/// Requires `streams`. `listen` additionally requires `streams-listen`; a stream that presents
+/// client TLS material requires `tls-client` and a listener that terminates TLS requires
+/// `tls-server`.
 interface streams {
     use types.{
         error, client-identity, http-policy, tls-client, stream-transport, stream-listen,
@@ -724,6 +770,9 @@ interface streams {
 
 /// Datagram sockets the host holds: connected UDP sockets, UDP listeners and raw/ICMP sockets.
 /// Every inbound datagram reaches `handle-datagram`; the guest never sees a socket descriptor.
+///
+/// Requires `udp` for `udp-connect`, `udp-listen`, `udp-send` and `udp-close`; requires
+/// `raw-sockets` for `raw-open`, `raw-send` and `raw-close`.
 interface datagrams {
     use types.{error, stream-transport};
 
@@ -809,6 +858,8 @@ interface datagrams {
 
 /// One authoritative DNS zone the host binds and answers from the records the guest supplies.
 /// The app never sees a query, a socket or a resolver.
+///
+/// Requires `dns-server`.
 interface dns {
     use types.{error};
 
@@ -887,9 +938,16 @@ interface dns {
 
 /// Who is calling and what the running host compiled. Config, cache, jobs, PKI and process have
 /// their own focused interfaces.
+///
+/// `current-user`, `can`, `grants`, `features`, `context` and `log` require no capability:
+/// reading the caller's own identity, asking a permission question, learning the grant and the
+/// compiled set, reading the execution context and writing a log line reveal no tenant data.
 interface platform {
     use types.{error, grant-set};
 
+    /// The signed-in user: `name` is the row name, `email` the address and `roles` the
+    /// effective role names. With no session it is the framework's guest user (`name`
+    /// `guest`, email `guest@local`, role `Guest`), never a fabricated administrator.
     record user {
         name: string,
         email: string,
@@ -935,17 +993,21 @@ interface platform {
     /// question is a list of one.
     can: async func(checks: list<permission-check>) -> result<list<bool>, error>;
 
-    /// The effective grant: the primordial set plus the specific capabilities the app
-    /// declared. An app branches on this instead of probing for failures.
+    /// The effective grant the host computed: the primordial set plus the specific capabilities
+    /// the app declared. A specific capability still needs the operator's `grants.toml` approval,
+    /// so a name here is not a promise that the call succeeds. An app branches on this instead of
+    /// probing for failures.
     grants: async func() -> result<grant-set, error>;
 
     /// The host features compiled into the running binary, sorted by name: `api`, `web`,
-    /// `realtime`, `jobs`, `scheduler`, `email`, `files`, `print`, `report`, `integrations`,
-    /// `wasm`, `full`. Names are open — an entry a guest does not know is a feature
-    /// added later, not an error. The engine also reports the surfaces a capability depends on
-    /// as their own entries: `threads` when the wasm threads proposal is supported, and
-    /// `udp`, `raw-sockets`, `dns-server` or `process` when the host can honour that
-    /// capability at all. A host that cannot serve one omits the entry and answers
+    /// `cms`, `realtime`, `jobs`, `scheduler`, `email`, `files`, `print`, `report`,
+    /// `integrations`, `wasm`, `full`. Names are open — an entry a guest does not know is a
+    /// feature added later, not an error.
+    ///
+    /// The runtime adds the engine surfaces it can honour as their own entries: `threads` when
+    /// the wasm threads proposal is enabled. The capability surfaces `udp`, `raw-sockets`,
+    /// `dns-server` and `process` are usable only when both the grant and the host surface
+    /// exist; a host that cannot serve one omits any corresponding entry and answers
     /// `unsupported`.
     ///
     /// This is feature **detection**, not a grant: it says which surfaces exist at all, while
@@ -978,6 +1040,8 @@ interface platform {
 
 /// The app's own non-secret configuration keys. The host owns storage and resolves declared
 /// `secret` keys itself (TLS material); the guest never reads or writes one.
+///
+/// Requires `config`.
 interface config {
     use types.{error};
 
@@ -997,6 +1061,9 @@ interface config {
 
 /// The calling app's process-local, ephemeral cache. The namespace is the app and the host
 /// never returns another app's value.
+///
+/// Requires no capability: the cache is scoped to the app and is not part of the `capability`
+/// set.
 interface cache {
     use types.{error};
 
@@ -1018,9 +1085,13 @@ interface cache {
 
 /// The app's cron schedules and one-shot jobs. The worker re-enters the app through
 /// `handle-job`.
+///
+/// Requires `scheduler`.
 interface jobs {
     use types.{error};
 
+    /// One registered cron schedule: its id, the job type it runs, the cron expression and
+    /// whether it is currently enabled.
     record schedule-info {
         id: string,
         job-name: string,
@@ -1070,6 +1141,8 @@ interface jobs {
 }
 
 /// The host CA: sign, read and revoke the certificates the app itself requested.
+///
+/// Requires `pki`. `sign` with `usage: server` additionally requires `tls-server`.
 interface pki {
     use types.{error};
 
@@ -1099,6 +1172,8 @@ interface pki {
 
 /// Programs the host runs on the app's behalf. The host owns the fork, pipes, deadline and
 /// cleanup.
+///
+/// Requires `process`.
 interface process {
     use types.{error};
 
@@ -1154,6 +1229,8 @@ interface process {
 
 /// Publish to the app's declared pubsub channels and notify users through the host's delivery
 /// infrastructure.
+///
+/// `publish` requires `pubsub`; `notify` requires `notifications`.
 interface events {
     use types.{error};
 
@@ -1419,14 +1496,18 @@ interface descriptor-network {
         %stream,
     }
 
-    /// One endpoint the app owns. `path` is a **prefix** matched segment-wise under the app
-    /// prefix (`/plugins/{app}`); the longest match wins and `"/"` claims the whole namespace.
-    /// The host interprets no placeholders: it dispatches with `route-id` and the guest parses
-    /// `request.path`. `method` is `GET`, `POST`, … or `*` (ignored for `%stream`); `auth`
-    /// inherits the declared `auth-mode` when `none`; `body-limit` is clamped to the host's
-    /// maximum; `tls-server` serves the app's certificate for an `http` route; `listener` is
-    /// present exactly when `kind` is `%stream`. A route declared without the `routes`
-    /// capability is a descriptor validation error, not a silently unmounted endpoint.
+    /// One endpoint the app owns. `path` is a literal **prefix** mounted at the server root
+    /// (not under `/plugins/{app}`): `/x` claims `/x` and `/x/…`, the longest declared match
+    /// wins, and `"/"` is refused because it would claim the whole namespace. A first segment
+    /// the framework owns (`/api`, `/desk`, `/plugins`, `/assets`, …) is refused at load, as is
+    /// a path with placeholders or `..`. The host interprets no placeholders: it dispatches
+    /// with `route-id` and the guest parses `request.path`. `method` is `GET`, `POST`, … or `*`
+    /// (ignored for `%stream`, which only upgrades `GET`); `auth` inherits the declared
+    /// `auth-mode` when `none`; `body-limit` is bounded by the host's global body limit;
+    /// `tls-server` serves the app's certificate for an `http` route; `listener` is required
+    /// for a `%stream` route (without one it has no address and is never mounted) and ignored
+    /// for `http`. A route declared without the `routes` capability is a descriptor validation
+    /// error, not a silently unmounted endpoint.
     record route {
         id: string,
         method: string,
@@ -1550,13 +1631,13 @@ world ferris-app {
 
     /// Typed descriptor: capabilities and the flat list of declarations.
     ///
-    /// The host calls this **once per instance**: at load, and again on the
-    /// replacement instance after a trap. It caches the answer (descriptor and
-    /// methods) and serves every later read from that cache, so an app must not
-    /// expect the host to re-describe itself per request. A reload is a new
-    /// instance and describes itself again; an app that needs a changed
-    /// declaration must be reloaded. DocTypes and the rest of the durable
-    /// metadata are files under the app's world, not declarations here.
+    /// The host calls this **once per pool** (one app's instance group), not once
+    /// per instance: the first instance that is asked describes the app, the
+    /// answer is cached on the pool, and every other instance is updated from it.
+    /// A reload after a trap describes itself again on the replacement instance
+    /// and republishes the pool cache; an app that needs a changed declaration
+    /// must be reloaded. DocTypes and the rest of the durable metadata are files
+    /// under the app's world, not declarations here.
     ///
     /// Runs under `describe_budget_ms` (default 30 s): a large declaration is
     /// not clipped by the request budget. An expired deadline is the typed
@@ -1567,8 +1648,10 @@ world ferris-app {
     /// `method:<name>` for a declared API method), so one export serves every endpoint without
     /// the guest re-deriving which route the host picked. The response status and headers go
     /// back after filtering hop-by-hop headers, the framework-owned `Content-Length`/`Set-Cookie`
-    /// and a conflicting session cookie; the body is relayed from the returned `stream<u8>`, so
-    /// a large reply is streamed instead of materialised in one guest buffer.
+    /// and a conflicting session cookie. The body crosses the boundary as a `stream<u8>`, but
+    /// the host drains it into one buffer before releasing the instance and then relays that
+    /// buffer to the client: this is not end-to-end streaming, and a large reply still costs
+    /// one host-side allocation.
     ///
     /// The host also reserves **`virtual-call`** for the data source of a virtual
     /// `DocType` the app registers from `plugins/<app>/doctypes/*.json` with
@@ -1639,10 +1722,14 @@ world ferris-app {
     ///
     /// The host also reserves **`app-install`**, **`app-migrate`** and **`app-uninstall`** for
     /// an app's own lifecycle: the one place an app prepares durable data or
-    /// migrations when it is installed, upgraded or removed. They ride on this export, so an
-    /// app built against an older contract keeps loading and simply answers `404` (or the
-    /// typed `not-found`) for the ids it does not implement; the host treats that as "no hook"
-    /// and continues. The synthetic request is `POST /<id>` with a JSON body:
+    /// migrations when it is installed, upgraded or removed. They ride on this export and are
+    /// optional at runtime: a component that handles this id answers `404` (or the typed
+    /// `not-found`), which the host treats as "no hook" and continues. A component must be built
+    /// against this exact `ferris:framework@0.4.0` contract, though: the host links these
+    /// interfaces, so a component built against another package version fails to instantiate at
+    /// install/load instead of running with a different wire shape. `ferris app install`
+    /// validates the component before it touches the catalogue. The synthetic request is
+    /// `POST /<id>` with a JSON body:
     ///
     /// ```json
     /// {"app": "mi-app", "from_version": "0.1.0", "to_version": "0.2.0"}

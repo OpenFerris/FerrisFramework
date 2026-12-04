@@ -17,6 +17,12 @@ pub enum PluginErrorKind {
     RateLimited(u32),
     /// 504 — the operation did not complete in time.
     Timeout,
+    /// 501 — the host understands the request but cannot honour this shape, or
+    /// lacks the subsystem it needs.
+    Unsupported,
+    /// 501 — the host has no implementation of the surface at all. Distinct
+    /// from [`Self::Unsupported`]: nothing exists to widen or configure.
+    Unimplemented,
     /// 500 — the plugin failed internally.
     Internal,
 }
@@ -32,6 +38,7 @@ impl PluginErrorKind {
             Self::Conflict => 409,
             Self::RateLimited(_) => 429,
             Self::Timeout => 504,
+            Self::Unsupported | Self::Unimplemented => 501,
             Self::Internal => 500,
         }
     }
@@ -45,9 +52,6 @@ pub enum WasmError {
 
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
-
-    #[error("wasmtime compile cache unavailable: {0}")]
-    CompileCache(#[source] anyhow::Error),
 
     #[error("plugin `{0}` was not found in the plugins directory")]
     PluginNotFound(String),
@@ -154,7 +158,8 @@ pub enum WasmError {
 
 impl WasmError {
     /// The HTTP status backing this error, when one is known: plugin rejects
-    /// map to their typed kind, traps to a server error. `None` for host-side
+    /// map to their typed kind (including the `501` of `unsupported` /
+    /// `unimplemented`), traps to a server error. `None` for host-side
     /// failures the caller should keep treating as "the plugin could not serve
     /// this request" (e.g. no plugin loaded / name mismatch).
     #[must_use]
@@ -211,7 +216,7 @@ pub type Result<T> = std::result::Result<T, WasmError>;
 
 #[cfg(test)]
 mod tests {
-    use super::WasmError;
+    use super::{PluginErrorKind, WasmError};
 
     /// An expired epoch budget is the typed timeout (504), not the generic
     /// trap (500): the HTTP caller may retry it, and the virtual-provider
@@ -244,5 +249,27 @@ mod tests {
             seconds: 5,
         };
         assert_eq!(busy.status(), Some(503));
+    }
+
+    /// `types.error` declares `unsupported`/`unimplemented` as `501`, not as a
+    /// variant of the plugin's own internal failure. The status comes from the
+    /// typed kind, and the message the guest sent is preserved.
+    #[test]
+    fn unsupported_and_unimplemented_are_typed_501() {
+        for kind in [PluginErrorKind::Unsupported, PluginErrorKind::Unimplemented] {
+            assert_eq!(kind.status(), 501);
+            let error = WasmError::PluginError {
+                name: "app".to_string(),
+                call: "handle-request",
+                kind,
+                message: "the host cannot honour this surface".to_string(),
+            };
+            assert_eq!(error.status(), Some(501));
+            assert!(
+                error
+                    .to_string()
+                    .contains("the host cannot honour this surface")
+            );
+        }
     }
 }
