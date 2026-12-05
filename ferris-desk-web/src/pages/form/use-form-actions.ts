@@ -369,11 +369,11 @@ export function useFormActions(deps: FormActionsDeps) {
    * facts, the core's rule engine and the one real refresh. A form lists no
    * collection, so `selection` is empty and `onRefreshList` is omitted.
    */
-  const surface = (): ActionSurface => {
+  const surface = (kind: ActionSurface["kind"] = "form"): ActionSurface => {
     const view = deps.view();
     const facts = actionFacts();
     return {
-      kind: "form",
+      kind,
       doctype: view?.doctype ?? deps.doctype(),
       name: view?.name ?? "",
       doc: facts.doc,
@@ -389,10 +389,15 @@ export function useFormActions(deps: FormActionsDeps) {
   /** The declared actions the form's metadata offers, hidden rows excluded. */
   const declaredActions = createMemo<DeclaredAction[]>(() => visibleActions(deps.metaState()));
 
-  /** Whether a `Button` field names an action this form may run right now. */
+  /**
+   * Whether a `Button` field names an action this form may run right now.
+   *
+   * The surface is `button`, not `form`: `placement = Button` is only legal in
+   * that slot, and the runner rejects a button row on a form surface.
+   */
   const canRunAction = (name: string): boolean => {
     const action = declaredActions().find((candidate) => candidate.name === name);
-    return action !== undefined && runner.available(action, surface());
+    return action !== undefined && runner.available(action, surface("button"));
   };
 
   /**
@@ -407,7 +412,7 @@ export function useFormActions(deps: FormActionsDeps) {
     if (action === undefined) {
       return;
     }
-    const current = surface();
+    const current = surface("button");
     if (!runner.available(action, current)) {
       return;
     }
