@@ -132,29 +132,35 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
     // decision: a reload must re-apply the operator's `[apps]` policy, not the
     // one that happened to be around when the thread was spawned.
     let reload_apps = config.apps.clone();
-    thread::spawn(move || {
-        watch_and_reload(
-            &rx,
-            |event| info!("Change detected: {event:?}"),
-            || {
-                if let Err(e) = rebuild_and_reload(
-                    &reload_runtime,
-                    &plugins,
-                    &project_dir,
-                    &package_name,
-                    &reload_apps,
-                    verbose,
-                ) {
-                    // Preserve the anyhow chain (`{e:#}`): `{}` prints only the
-                    // outermost context and hides why the build or load failed.
-                    error!("Hot-reload failed: {e:#}; the previous plugin keeps serving");
-                } else {
-                    info!("Hot-reload successful");
-                }
-            },
-            || artifact_is_current(&project_dir, &package_name),
-        );
-    });
+    // The reload runs a wasm load (describe + metadata) outside the server
+    // runtime. A plain `thread::spawn` gets the 2 MiB default and overflows in
+    // a debug build; use the same stack the runtime workers get.
+    thread::Builder::new()
+        .name("ferris-reload".to_string())
+        .stack_size(crate::runtime::worker_stack_bytes())
+        .spawn(move || {
+            watch_and_reload(
+                &rx,
+                |event| info!("Change detected: {event:?}"),
+                || {
+                    if let Err(e) = rebuild_and_reload(
+                        &reload_runtime,
+                        &plugins,
+                        &project_dir,
+                        &package_name,
+                        &reload_apps,
+                        verbose,
+                    ) {
+                        // Preserve the anyhow chain (`{e:#}`): `{}` prints only the
+                        // outermost context and hides why the build or load failed.
+                        error!("Hot-reload failed: {e:#}; the previous plugin keeps serving");
+                    } else {
+                        info!("Hot-reload successful");
+                    }
+                },
+                || artifact_is_current(&project_dir, &package_name),
+            );
+        })?;
 
     // 9. Open browser if requested
     if args.open {
