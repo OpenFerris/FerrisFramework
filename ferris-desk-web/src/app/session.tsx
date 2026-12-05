@@ -33,6 +33,7 @@ import {
 } from "@/app/types";
 import { currentTarget, loginRedirect, LOGIN_PATH } from "@/app/routing";
 import { setUnauthorizedHandler } from "@/lib/effects";
+import { invalidateMeta } from "@/lib/meta-cache";
 import { invalidateNavigation } from "@/lib/modules";
 import {
   fetchSiteSettings,
@@ -236,6 +237,9 @@ export function SessionProvider(props: { children?: JSX.Element }): JSX.Element 
     setStatus("anonymous");
     setExpired(false);
     invalidateNavigation();
+    // Metadata now carries per-caller lifecycle affordances; never hand the
+    // previous identity's copy to the next session in the same tab.
+    invalidateMeta();
     navigate(LOGIN_PATH, { replace: true });
   };
 
@@ -244,6 +248,7 @@ export function SessionProvider(props: { children?: JSX.Element }): JSX.Element 
     setExpired(false);
     setUser(null);
     setStatus("anonymous");
+    invalidateMeta();
     navigate(loginRedirect(target), { replace: true });
   };
 
