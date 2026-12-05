@@ -50,13 +50,18 @@ export function FormTour(props: FormTourProps) {
     const right = Math.min(window.innerWidth, b.right + pad);
     return { top, bottom, left, right, height: bottom - top };
   });
-  // Reactive style tokens: Solid updates these when `hole()` changes, so the
-  // spotlight hole follows the target between steps instead of freezing.
-  const holeTop = createMemo(() => (hole() ? `${hole()!.top}px` : "0px"));
-  const holeBottom = createMemo(() => (hole() ? `${hole()!.bottom}px` : "0px"));
-  const holeLeft = createMemo(() => (hole() ? `${hole()!.left}px` : "0px"));
-  const holeRight = createMemo(() => (hole() ? `${hole()!.right}px` : "0px"));
-  const holeHeight = createMemo(() => (hole() ? `${hole()!.height}px` : "0px"));
+  // A single backdrop clipped to a rounded hole: the hole's radius is the
+  // same as the target's outline, so the two line up exactly.
+  const clipPath = createMemo(() => {
+    const b = hole();
+    if (b === null) {
+      return "none";
+    }
+    const r = 12;
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    return `path(evenodd, "M 0 0 H ${w} V ${h} H 0 Z M ${b.left + r} ${b.top} H ${b.right - r} A ${r} ${r} 0 0 1 ${b.right} ${b.top + r} V ${b.bottom - r} A ${r} ${r} 0 0 1 ${b.right - r} ${b.bottom} H ${b.left + r} A ${r} ${r} 0 0 1 ${b.left} ${b.bottom - r} V ${b.top + r} A ${r} ${r} 0 0 1 ${b.left + r} ${b.top} Z")`;
+  });
   const [warning, setWarning] = createSignal<string | null>(null);
   let panel: HTMLDivElement | undefined;
   let highlighted: HTMLElement | null = null;
@@ -264,35 +269,11 @@ export function FormTour(props: FormTourProps) {
   return (
     <Portal>
       <div class="fixed inset-0 z-[90]" aria-hidden="true">
-        <Show
-          when={hole()}
-          fallback={<div class="absolute inset-0 bg-foreground/40" onClick={close} />}
-        >
-          {(box) => (
-            <>
-              <div
-                class="absolute inset-x-0 top-0 bg-foreground/40 transition-all duration-200 ease-out"
-                style={{ height: holeTop() }}
-                onClick={close}
-              />
-              <div
-                class="absolute inset-x-0 bottom-0 bg-foreground/40 transition-all duration-200 ease-out"
-                style={{ top: holeBottom() }}
-                onClick={close}
-              />
-              <div
-                class="absolute left-0 bg-foreground/40 transition-all duration-200 ease-out"
-                style={{ top: holeTop(), width: holeLeft(), height: holeHeight() }}
-                onClick={close}
-              />
-              <div
-                class="absolute right-0 bg-foreground/40 transition-all duration-200 ease-out"
-                style={{ top: holeTop(), left: holeRight(), height: holeHeight() }}
-                onClick={close}
-              />
-            </>
-          )}
-        </Show>
+        <div
+          class="absolute inset-0 bg-foreground/40 transition-all duration-200 ease-out"
+          style={{ "clip-path": clipPath() }}
+          onClick={close}
+        />
       </div>
 
       <div
