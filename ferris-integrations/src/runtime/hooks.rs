@@ -143,14 +143,32 @@ fn remember_no_config(key: NoConfigKey) {
     cache.insert(key, Instant::now());
 }
 
-/// Test hook: drop the negative cache so a test can observe a new row
-/// immediately instead of waiting for [`NO_CONFIG_TTL`].
-#[cfg(test)]
+/// Drop the negative cache.
+///
+/// A write to an integration configuration DocType changes the answer the cache
+/// holds, so [`run_point`] calls this as soon as it observes one. It is also the
+/// test hook that lets a test observe a new row immediately instead of waiting
+/// for [`NO_CONFIG_TTL`].
 pub(super) fn clear_no_config_cache() {
     no_config_cache()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .clear();
+}
+
+/// Whether `doctype` holds rows that [`has_integration_config`] probes.
+///
+/// A create/update/delete on one of these DocTypes invalidates the cached
+/// "nothing configured" answer; the TTL alone would delay a newly configured
+/// webhook, automation, assignment or milestone by up to 30 seconds.
+fn is_integration_config(doctype: &str) -> bool {
+    matches!(
+        doctype,
+        crate::runtime::names::WEBHOOK
+            | crate::runtime::names::AUTOMATION_FLOW
+            | crate::runtime::names::ASSIGNMENT_RULE
+            | crate::runtime::names::MILESTONE
+    )
 }
 
 /// Install the document-event hooks for every registered DocType.
@@ -267,10 +285,7 @@ async fn webhook_configured(state: &IntegrationsContext, doctype: &str, event: &
     has_config_row(
         state,
         crate::runtime::names::WEBHOOK,
-        &[
-            ("webhook_doctype", doctype),
-            ("webhook_docevent", event),
-        ],
+        &[("webhook_doctype", doctype), ("webhook_docevent", event)],
     )
     .await
 }
@@ -396,6 +411,14 @@ async fn run_point(
     let Some(event) = point_event(point) else {
         return Ok(());
     };
+
+    // A configuration write changes what the negative cache would answer; drop
+    // it so the next document event sees the new row without waiting out the
+    // TTL. The hook fires after the row is committed, so the probe that follows
+    // reads the new state.
+    if is_integration_config(doctype) {
+        clear_no_config_cache();
+    }
 
     // Nothing is configured for this doctype/point: skip the four lookups (the
     // negative answer is cached for [`NO_CONFIG_TTL`]).
@@ -540,10 +563,10 @@ mod tests {
 
     /// A doctype/point with no webhook, automation, assignment or milestone is
     /// remembered as empty, so the next write does not repeat the four lookups.
-    /// The answer is short-lived: dropping the entry (the TTL) makes a new row
-    /// visible again.
+    /// The answer is short-lived: invalidating it (or the TTL expiring) makes a
+    /// new row visible again.
     #[tokio::test]
-    async fn an_unconfigured_doctype_skips_the_lookups_until_the_entry_expires() {
+    async fn an_unconfigured_doctype_skips_the_lookups_until_the_entry_is_invalidated() {
         use crate::runtime::names::{GOOGLE_CONTACTS, WEBHOOK};
         use crate::runtime::store;
         use crate::runtime::testing::{exclusive, test_context};
@@ -555,10 +578,17 @@ mod tests {
         let ctx = test_context().await;
         super::clear_no_config_cache();
 
+        let key = (
+            ctx.db.id(),
+            GOOGLE_CONTACTS.to_string(),
+            HookPoint::AfterInsert.as_str(),
+        );
+        assert!(!super::cached_no_config(&key));
         assert!(
             !super::has_integration_config(&ctx, GOOGLE_CONTACTS, HookPoint::AfterInsert).await,
             "a fresh context has no integration configuration"
         );
+        assert!(super::cached_no_config(&key), "the empty answer is cached");
 
         store::create(
             &ctx,
@@ -574,15 +604,72 @@ mod tests {
         .await
         .expect("webhook row");
 
+        // Whether the create above ran through an installed hook (and therefore
+        // already invalidated the cache) depends on test order; force the warm
+        // entry so the cache behaviour is asserted deterministically.
+        super::remember_no_config(key.clone());
         assert!(
             !super::has_integration_config(&ctx, GOOGLE_CONTACTS, HookPoint::AfterInsert).await,
-            "the negative answer is cached for NO_CONFIG_TTL"
+            "the negative answer is served until it is invalidated"
         );
 
         super::clear_no_config_cache();
+        assert!(!super::cached_no_config(&key));
         assert!(
             super::has_integration_config(&ctx, GOOGLE_CONTACTS, HookPoint::AfterInsert).await,
             "once the entry is gone the configured row is visible"
+        );
+    }
+
+    /// A write to an integration configuration DocType drops the negative
+    /// cache, so a webhook/automation/assignment/milestone created while an
+    /// empty answer is warm takes effect on the next document event instead of
+    /// after [`NO_CONFIG_TTL`].
+    #[tokio::test]
+    async fn a_config_write_invalidates_the_negative_cache() {
+        use crate::runtime::names::{GOOGLE_CONTACTS, WEBHOOK};
+        use crate::runtime::store;
+        use crate::runtime::testing::{exclusive, test_context};
+        use ferris_core::Value;
+        use ferris_core::hooks::HookPoint;
+        use serde_json::json;
+
+        let _guard = exclusive().await;
+        let ctx = test_context().await;
+        super::clear_no_config_cache();
+
+        let key = (
+            ctx.db.id(),
+            GOOGLE_CONTACTS.to_string(),
+            HookPoint::AfterInsert.as_str(),
+        );
+        assert!(
+            !super::has_integration_config(&ctx, GOOGLE_CONTACTS, HookPoint::AfterInsert).await
+        );
+        assert!(super::cached_no_config(&key));
+
+        super::install(ctx.clone());
+        store::create(
+            &ctx,
+            WEBHOOK,
+            Value::from_json(json!({
+                "webhook_doctype": GOOGLE_CONTACTS,
+                "webhook_docevent": "after_insert",
+                "request_url": "https://example.test/hook",
+                "request_method": "POST",
+                "enabled": true,
+            })),
+        )
+        .await
+        .expect("webhook row");
+
+        assert!(
+            !super::cached_no_config(&key),
+            "creating a webhook must invalidate the empty answer"
+        );
+        assert!(
+            super::has_integration_config(&ctx, GOOGLE_CONTACTS, HookPoint::AfterInsert).await,
+            "the configured row is visible immediately"
         );
     }
 
