@@ -29,6 +29,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   LOCKED` y la autenticación por API key resuelve la clave con un `SELECT`
   indexado. Añadido `ferris-document/tests/bench_db.rs` como benchmark
   reproducible.
+- **Memoria del servidor**: `I18n` comparte el mapa de catálogos con `Arc`, así
+  que clonar el estado del router es O(1) (RSS de 435 MB a 48,5 MB en la API
+  mínima; de 740,8 MB a 116,2 MB con una app). El hilo de hot-reload de `ferris
+  dev` usa el stack configurado del worker (16 MiB) en vez del default de 2 MiB,
+  y el cap de arenas glibc se aplica antes de arrancar el runtime.
 
 ### Añadido
 
