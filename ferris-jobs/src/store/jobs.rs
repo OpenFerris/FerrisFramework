@@ -555,10 +555,7 @@ mod tests {
             claim_lock_clause(Dialect::Postgres),
             " FOR UPDATE SKIP LOCKED"
         );
-        assert_eq!(
-            claim_lock_clause(Dialect::MySQL),
-            " FOR UPDATE SKIP LOCKED"
-        );
+        assert_eq!(claim_lock_clause(Dialect::MySQL), " FOR UPDATE SKIP LOCKED");
         assert_eq!(
             claim_lock_clause(Dialect::SQLite),
             "",

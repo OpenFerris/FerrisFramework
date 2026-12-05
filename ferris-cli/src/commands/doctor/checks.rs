@@ -498,13 +498,11 @@ pub(super) fn check_sqlite_single_writer(config: &CliConfig) -> HealthCheck {
     // The driver, not this check, decides the real size (the pool module may
     // clamp SQLite). `check_database` already reports an unparseable type, so
     // fall back to the configured value instead of failing this check twice.
-    let effective = crate::commands::db_map::core_database(
-        &config.database,
-        config.database.name.clone(),
-    )
-    .map_or(configured, |database| {
-        ferris_db::effective_max_connections(&database).max(1)
-    });
+    let effective =
+        crate::commands::db_map::core_database(&config.database, config.database.name.clone())
+            .map_or(configured, |database| {
+                ferris_db::effective_max_connections(&database).max(1)
+            });
     // `serve` clamps its desired minimum to the pool's real ceiling; reporting
     // both numbers is what makes the old `min_connections=5` regression
     // visible instead of hiding behind a green single-writer line.

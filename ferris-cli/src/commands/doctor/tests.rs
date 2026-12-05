@@ -242,11 +242,9 @@ fn worker_plus_scheduler_over_sqlite_reports_the_effective_pool() {
 
     let check = check_sqlite_single_writer(&config);
     assert!(!check.critical, "a warning must not block the boot");
-    let database = crate::commands::db_map::core_database(
-        &config.database,
-        config.database.name.clone(),
-    )
-    .expect("the default SQLite config maps");
+    let database =
+        crate::commands::db_map::core_database(&config.database, config.database.name.clone())
+            .expect("the default SQLite config maps");
     let effective = ferris_db::effective_max_connections(&database).max(1);
     let server_min = SERVER_MIN_CONNECTIONS.min(effective);
     assert!(
@@ -266,7 +264,9 @@ fn worker_plus_scheduler_over_sqlite_reports_the_effective_pool() {
     if effective < 20 {
         assert!(!check.passed, "{}", check.message);
         assert!(
-            check.message.contains(&format!("effective size of {effective}")),
+            check
+                .message
+                .contains(&format!("effective size of {effective}")),
             "{}",
             check.message
         );

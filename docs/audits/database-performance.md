@@ -51,8 +51,10 @@ esos puntos y deja una línea base reproducible.
   `tab_version`; los DocTypes de negocio sí.
 - **Escritura menos amplificada.** `Audit Event` sale de los hooks de
   integración; las integraciones cachean 30 s la respuesta “no hay
-  webhook/automation/assignment/milestone”; el tag sync no toca la base si el
-  documento no trae tags.
+  webhook/automation/assignment/milestone”, y una escritura a uno de esos
+  DocTypes de configuración invalida la caché al instante (el TTL solo cubre
+  cambios hechos fuera de proceso); el tag sync no toca la base si el documento
+  no trae tags.
 - **Lecturas por lote.** Engagement resuelve permisos en lotes de 8; versiones
   pagina (100 por defecto, 500 máximo) y restaura una sola; workspace consulta
   por nombre; `mark-all-read` es un único `UPDATE`; la importación `insert` usa
