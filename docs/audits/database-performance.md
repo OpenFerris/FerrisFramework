@@ -17,12 +17,14 @@ esos puntos y deja una línea base reproducible.
 
 ### Concurrencia y corrección
 
-- **Naming atómico.** `NamingSeriesStore::bump_via` abre una transacción cuando
-  el sink es el pool; el `UPDATE`/`SELECT` ya no puede intercalarse entre dos
-  creates. El contador de `Document Naming Rule` se incrementa en SQL
-  (`UPDATE … RETURNING` en SQLite/PostgreSQL, `LAST_INSERT_ID` en MySQL), no en
-  Rust. Regresión: 32 creates concurrentes con `max_connections = 4`, todos
-  únicos.
+- **Naming atómico en una sentencia.** `NamingSeriesStore::bump_row` hace todo el
+  read-modify-write en SQL: `INSERT … ON CONFLICT DO UPDATE … RETURNING current`
+  en SQLite/PostgreSQL y `INSERT … ON DUPLICATE KEY UPDATE current =
+  LAST_INSERT_ID(current + 1)` en MySQL (la lectura de `LAST_INSERT_ID()` cae en
+  la misma conexión porque el sink es una transacción). El contador de
+  `Document Naming Rule` usa el mismo patrón. Regresión: 32 creates concurrentes
+  con `max_connections = 4`, todos únicos; el benchmark de 32 tareas termina sin
+  deadlocks en MariaDB.
 - **Una sola conexión por transacción.** `authorize_via`/`share_allows_via`
   leen `tab_share` por el `WriteSink` de la transacción; `apply` resuelve el
   `DocShape` antes de abrirla; `update` reautoriza por el mismo sink. El
@@ -61,8 +63,12 @@ esos puntos y deja una línea base reproducible.
   `create_bulk` con fallback por fila para reportar errores.
 - **Sesiones de servidor.** PostgreSQL recibe `statement_timeout`,
   `idle_in_transaction_session_timeout` y `search_path`; MySQL/MariaDB recibe
-  `max_execution_time`/`max_statement_time`. `[server] workers` ya se aplica al
-  runtime; el doctor reporta el pool efectivo.
+  `max_execution_time`/`max_statement_time` y `READ COMMITTED`. MariaDB 11.8
+  activa `innodb_snapshot_isolation` por defecto y, bajo `REPEATABLE READ`, un
+  `UPDATE` sobre una fila leída antes falla con el error 1020; las transacciones
+  del motor son unidades CRUD cortas, así que `READ COMMITTED` evita el aborto y
+  deja que el escritor concurrente espere el row lock. `[server] workers` ya se
+  aplica al runtime; el doctor reporta el pool efectivo.
 - **Jobs.** El claim usa `FOR UPDATE SKIP LOCKED` en PostgreSQL/MySQL.
 - **API keys.** La autenticación por token resuelve la clave con un `SELECT`
   indexado y luego lee el documento por el motor, en vez de una lista + count.
@@ -81,6 +87,21 @@ esos puntos y deja una línea base reproducible.
   doctor, workers.
 - Benchmark `ferris-document/tests/bench_db.rs` (ignorado por defecto):
   create/list/get/update con 1/8/32 tareas.
+
+## Resultados del benchmark
+
+`ferris-document/tests/bench_db.rs`, `--release`, 1/8/32 tareas; p50 por
+operación (ms), 0 errores en los tres motores.
+
+| Motor | create | list | get | update |
+|---|---|---|---|---|
+| SQLite (8 conexiones) | 0,90 / 1,15 / 19,9 | 0,80 / 3,62 / 14,6 | 0,24 / 0,25 / 0,92 | 0,98 / 1,22 / 17,8 |
+| PostgreSQL 17 (32) | 10,9 / 16,1 / 62,1 | 2,33 / 3,24 / 8,14 | 1,32 / 1,36 / 3,57 | 8,67 / 7,77 / 15,4 |
+| MariaDB 11.8 (32) | 11,2 / 58,2 / 42,6 | 2,83 / 3,18 / 10,2 | 0,83 / 1,15 / 4,31 | 8,32 / 11,5 / 24,2 |
+
+Línea base SQLite previa a la pasada: create 2,74 / 18,0 / 82,5; list 1,45 /
+10,2 / 34,8; get 0,25 / 2,4 / 8,9; update 1,2 / 9,2 / 45,5, con 2 errores de
+naming en el caso concurrente.
 
 ## Límites declarados
 
