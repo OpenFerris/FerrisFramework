@@ -108,7 +108,11 @@ export function FormTour(props: FormTourProps) {
     },
   );
 
+  let previousOverflow = "";
   onSettled(() => {
+    // The tour owns the screen: the page behind the overlay must not scroll.
+    previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     window.addEventListener("resize", measure);
     window.addEventListener("scroll", measure, true);
   });
@@ -116,6 +120,7 @@ export function FormTour(props: FormTourProps) {
     syncToken += 1;
     window.removeEventListener("resize", measure);
     window.removeEventListener("scroll", measure, true);
+    document.body.style.overflow = previousOverflow;
     clearHighlight();
   });
 
@@ -234,30 +239,39 @@ export function FormTour(props: FormTourProps) {
           when={rect()}
           fallback={<div class="absolute inset-0 bg-foreground/40" onClick={close} />}
         >
-          {(box) => (
-            <>
-              <div class="absolute inset-x-0 top-0 bg-foreground/40" style={{ height: `${box().top}px` }} onClick={close} />
-              <div
-                class="absolute inset-x-0 bottom-0 bg-foreground/40"
-                style={{ top: `${box().bottom}px` }}
-                onClick={close}
-              />
-              <div
-                class="absolute left-0 bg-foreground/40"
-                style={{ top: `${box().top}px`, width: `${box().left}px`, height: `${box().height}px` }}
-                onClick={close}
-              />
-              <div
-                class="absolute right-0 bg-foreground/40"
-                style={{
-                  top: `${box().top}px`,
-                  left: `${box().right}px`,
-                  height: `${box().height}px`,
-                }}
-                onClick={close}
-              />
-            </>
-          )}
+          {(box) => {
+            // A little air around the field keeps its focus ring and label visible.
+            const pad = 8;
+            const top = Math.max(0, box().top - pad);
+            const bottom = Math.min(window.innerHeight, box().bottom + pad);
+            const left = Math.max(0, box().left - pad);
+            const right = Math.min(window.innerWidth, box().right + pad);
+            const height = bottom - top;
+            return (
+              <>
+                <div
+                  class="absolute inset-x-0 top-0 bg-foreground/40 transition-all duration-200 ease-out"
+                  style={{ height: `${top}px` }}
+                  onClick={close}
+                />
+                <div
+                  class="absolute inset-x-0 bottom-0 bg-foreground/40 transition-all duration-200 ease-out"
+                  style={{ top: `${bottom}px` }}
+                  onClick={close}
+                />
+                <div
+                  class="absolute left-0 bg-foreground/40 transition-all duration-200 ease-out"
+                  style={{ top: `${top}px`, width: `${left}px`, height: `${height}px` }}
+                  onClick={close}
+                />
+                <div
+                  class="absolute right-0 bg-foreground/40 transition-all duration-200 ease-out"
+                  style={{ top: `${top}px`, left: `${right}px`, height: `${height}px` }}
+                  onClick={close}
+                />
+              </>
+            );
+          }}
         </Show>
       </div>
 
@@ -267,7 +281,7 @@ export function FormTour(props: FormTourProps) {
         aria-modal="true"
         aria-labelledby={titleId}
         tabindex="-1"
-        class="fixed z-[100] rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-2xl outline-none"
+        class="fixed z-[100] rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-2xl outline-none transition-all duration-200 ease-out"
         style={cardStyle()}
         onKeyDown={onKeyDown}
       >
