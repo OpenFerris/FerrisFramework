@@ -37,7 +37,39 @@ struct Cli {
     dir: Option<String>,
 }
 
+/// Cap glibc's per-thread arenas before the runtime spawns workers.
+///
+/// glibc creates up to `8 × cores` arenas, each able to grow to 64 MiB. A
+/// server with 12+ tokio workers and large transient JSON/`Value` buffers
+/// keeps freed memory in those arenas: an idle debug `ferris dev` with one app
+/// reached ~1 GiB while the guest itself used 3.3 MiB. Two arenas keep the same
+/// workload at ~50 MiB. An explicit `MALLOC_ARENA_MAX` still wins.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn cap_malloc_arenas() {
+    const M_ARENA_MAX: i32 = -8;
+    unsafe extern "C" {
+        fn mallopt(param: i32, value: i32) -> i32;
+    }
+    let arenas = std::env::var("MALLOC_ARENA_MAX")
+        .ok()
+        .and_then(|value| value.parse::<i32>().ok())
+        .filter(|value| *value > 0)
+        .unwrap_or(2);
+    // SAFETY: `mallopt` is glibc's documented allocator tunable and
+    // `M_ARENA_MAX` takes a positive int. The call runs before this process
+    // creates a runtime, a pool or a worker thread.
+    unsafe {
+        mallopt(M_ARENA_MAX, arenas);
+    }
+}
+
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+fn cap_malloc_arenas() {}
+
 fn main() -> Result<()> {
+    // First statement on purpose: everything below allocates, and the arena
+    // cap only helps if it is set before the first worker thread starts.
+    cap_malloc_arenas();
     color_eyre::install()?;
 
     // The zone decides which commands exist here: `ferris --help` inside a
