@@ -10,7 +10,7 @@
  */
 
 import { Portal } from "@solidjs/web";
-import { createEffect, createSignal, createUniqueId, For, onCleanup, onSettled, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, onSettled, Show } from "solid-js";
 
 import { Icon } from "@/app/icons";
 import { t, tOr } from "@/app/text";
@@ -36,6 +36,27 @@ export function FormTour(props: FormTourProps) {
   const titleId = createUniqueId();
   const [index, setIndex] = createSignal(0);
   const [rect, setRect] = createSignal<DOMRect | null>(null);
+  // The uncovered hole is the target plus a little air; computed reactively so
+  // the four backdrop panels follow the target when the step changes.
+  const hole = createMemo(() => {
+    const b = rect();
+    if (b === null) {
+      return null;
+    }
+    const pad = 12;
+    const top = Math.max(0, b.top - pad);
+    const bottom = Math.min(window.innerHeight, b.bottom + pad);
+    const left = Math.max(0, b.left - pad);
+    const right = Math.min(window.innerWidth, b.right + pad);
+    return { top, bottom, left, right, height: bottom - top };
+  });
+  // Reactive style tokens: Solid updates these when `hole()` changes, so the
+  // spotlight hole follows the target between steps instead of freezing.
+  const holeTop = createMemo(() => (hole() ? `${hole()!.top}px` : "0px"));
+  const holeBottom = createMemo(() => (hole() ? `${hole()!.bottom}px` : "0px"));
+  const holeLeft = createMemo(() => (hole() ? `${hole()!.left}px` : "0px"));
+  const holeRight = createMemo(() => (hole() ? `${hole()!.right}px` : "0px"));
+  const holeHeight = createMemo(() => (hole() ? `${hole()!.height}px` : "0px"));
   const [warning, setWarning] = createSignal<string | null>(null);
   let panel: HTMLDivElement | undefined;
   let highlighted: HTMLElement | null = null;
@@ -244,42 +265,33 @@ export function FormTour(props: FormTourProps) {
     <Portal>
       <div class="fixed inset-0 z-[90]" aria-hidden="true">
         <Show
-          when={rect()}
+          when={hole()}
           fallback={<div class="absolute inset-0 bg-foreground/40" onClick={close} />}
         >
-          {(box) => {
-            // A little air around the field keeps its focus ring and label visible.
-            const pad = 12;
-            const top = Math.max(0, box().top - pad);
-            const bottom = Math.min(window.innerHeight, box().bottom + pad);
-            const left = Math.max(0, box().left - pad);
-            const right = Math.min(window.innerWidth, box().right + pad);
-            const height = bottom - top;
-            return (
-              <>
-                <div
-                  class="absolute inset-x-0 top-0 bg-foreground/40 transition-all duration-200 ease-out"
-                  style={{ height: `${top}px` }}
-                  onClick={close}
-                />
-                <div
-                  class="absolute inset-x-0 bottom-0 bg-foreground/40 transition-all duration-200 ease-out"
-                  style={{ top: `${bottom}px` }}
-                  onClick={close}
-                />
-                <div
-                  class="absolute left-0 bg-foreground/40 transition-all duration-200 ease-out"
-                  style={{ top: `${top}px`, width: `${left}px`, height: `${height}px` }}
-                  onClick={close}
-                />
-                <div
-                  class="absolute right-0 bg-foreground/40 transition-all duration-200 ease-out"
-                  style={{ top: `${top}px`, left: `${right}px`, height: `${height}px` }}
-                  onClick={close}
-                />
-              </>
-            );
-          }}
+          {(box) => (
+            <>
+              <div
+                class="absolute inset-x-0 top-0 bg-foreground/40 transition-all duration-200 ease-out"
+                style={{ height: holeTop() }}
+                onClick={close}
+              />
+              <div
+                class="absolute inset-x-0 bottom-0 bg-foreground/40 transition-all duration-200 ease-out"
+                style={{ top: holeBottom() }}
+                onClick={close}
+              />
+              <div
+                class="absolute left-0 bg-foreground/40 transition-all duration-200 ease-out"
+                style={{ top: holeTop(), width: holeLeft(), height: holeHeight() }}
+                onClick={close}
+              />
+              <div
+                class="absolute right-0 bg-foreground/40 transition-all duration-200 ease-out"
+                style={{ top: holeTop(), left: holeRight(), height: holeHeight() }}
+                onClick={close}
+              />
+            </>
+          )}
         </Show>
       </div>
 
