@@ -170,27 +170,30 @@ function canSave(view: FormView): boolean {
   return (view.docstatus === 0 || view.dirty) && available(view.actions.can_save, view);
 }
 
-/** A dirty draft must be saved before it can be submitted. */
+/**
+ * A dirty draft must be saved before it can be submitted.
+ *
+ * The lifecycle flags are not retrained with `available()`: that helper keeps
+ * Save visible while its own request is in flight, but a caller without the
+ * `Submit`/`Cancel`/`Amend` DocPerm must not see the button at all, not even
+ * for the duration of a save.
+ */
 function canSubmit(view: FormView): boolean {
   return (
     !view.is_new &&
     !view.is_single &&
     view.docstatus === 0 &&
     !view.dirty &&
-    available(view.actions.can_submit, view)
+    view.actions.can_submit
   );
 }
 
 function canCancel(view: FormView): boolean {
-  return (
-    !view.is_new &&
-    view.docstatus === 1 &&
-    available(view.actions.can_cancel, view)
-  );
+  return !view.is_new && view.docstatus === 1 && view.actions.can_cancel;
 }
 
 function canAmend(view: FormView): boolean {
-  return view.docstatus === 2 && available(view.actions.can_amend, view);
+  return view.docstatus === 2 && view.actions.can_amend;
 }
 
 function canDuplicate(view: FormView): boolean {

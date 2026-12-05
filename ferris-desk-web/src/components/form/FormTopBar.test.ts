@@ -281,6 +281,24 @@ describe("formBarState", () => {
     expect(save?.disabled).toBe(true);
   });
 
+  it("does not retain Submit while busy when the caller cannot submit", () => {
+    // `available()` keeps Save alive during its own request. The lifecycle
+    // actions are stricter: without the DocPerm the button must not appear,
+    // even while another request is in flight.
+    const state = formBarState(
+      props({
+        view: view({
+          saving: true,
+          actions: { can_save: false, can_submit: false },
+        }),
+      }),
+      navigate,
+      null,
+    );
+
+    expect(labels(state)).not.toContain("components.form.action.submit");
+  });
+
   it("does not publish an empty group", () => {
     const state = formBarState(
       props({
