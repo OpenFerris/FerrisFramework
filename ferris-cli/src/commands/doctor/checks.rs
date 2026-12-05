@@ -461,14 +461,15 @@ pub(super) fn check_database(config: &CliConfig) -> HealthCheck {
 /// Whether SQLite is configured with the worker and scheduler in a shape that
 /// can stall the API.
 ///
-/// SQLite serializes writers at the file level. A worker or scheduler writing
+/// SQLite serializes writers at the file level: a worker or scheduler writing
 /// through a second pool makes every API write wait on the file lock (the
-/// five-second `INSERT INTO job_workers` stalls in the audit). The framework
-/// caps a SQLite pool at one connection and the server hands that same pool to
-/// the API, the worker and the scheduler, so this check flags the remaining
-/// misconfiguration: a `max_connections` the driver silently reduces, or a
-/// second `ferris` process pointed at the same file. It is a warning, not a
-/// boot failure: a small dev install is still usable, only slower.
+/// five-second `INSERT INTO job_workers` stalls in the audit). The server hands
+/// one pool to the API, the worker and the scheduler, so this check reports the
+/// pool's effective size (which the driver may clamp below
+/// `database.max_connections`) and flags the remaining misconfiguration: a
+/// `max_connections` the driver reduces, or a second `ferris` process pointed at
+/// the same file. It is a warning, not a boot failure: a small dev install is
+/// still usable, only slower.
 pub(super) fn check_sqlite_single_writer(config: &CliConfig) -> HealthCheck {
     const NAME: &str = "SQLite single writer";
 
@@ -494,7 +495,14 @@ pub(super) fn check_sqlite_single_writer(config: &CliConfig) -> HealthCheck {
             .iter()
             .any(|role| role.eq_ignore_ascii_case("scheduler"));
     let configured = config.database.max_connections.max(1);
-    let effective = configured.min(ferris_db::SQLITE_SINGLE_WRITER_CONNECTIONS);
+    // The driver, not this check, decides the real size (the pool module may
+    // clamp SQLite). `check_database` already reports an unparseable type, so
+    // fall back to the configured value instead of failing this check twice.
+    let effective =
+        crate::commands::db_map::core_database(&config.database, config.database.name.clone())
+            .map_or(configured, |database| {
+                ferris_db::effective_max_connections(&database).max(1)
+            });
     // `serve` clamps its desired minimum to the pool's real ceiling; reporting
     // both numbers is what makes the old `min_connections=5` regression
     // visible instead of hiding behind a green single-writer line.
@@ -509,7 +517,7 @@ pub(super) fn check_sqlite_single_writer(config: &CliConfig) -> HealthCheck {
             name: NAME.to_string(),
             passed: true,
             message: format!(
-                "single-writer pool: {effective} connection(s); {budget}; \
+                "SQLite pool: {effective} connection(s); {budget}; \
                  no worker+scheduler pair runs in this process"
             ),
             critical: false,
@@ -522,11 +530,11 @@ pub(super) fn check_sqlite_single_writer(config: &CliConfig) -> HealthCheck {
             passed: false,
             message: format!(
                 "worker and scheduler share a SQLite database, but \
-                 database.max_connections={configured} exceeds the single-writer cap of \
-                 {effective}; the value is ignored at runtime ({budget}). Set it to 1 to \
-                 match, keep worker and scheduler in the same `ferris serve` process (they \
-                 share its pool), and never start a second process against the same file. \
-                 Use PostgreSQL to run the worker or scheduler separately."
+                 database.max_connections={configured} exceeds the pool's effective size of \
+                 {effective}; the driver clamps the value at runtime ({budget}). Keep worker \
+                 and scheduler in the same `ferris serve` process (they share its pool) and \
+                 never start a second process against the same file. Use PostgreSQL to run \
+                 the worker or scheduler separately."
             ),
             critical: false,
         };
@@ -536,8 +544,9 @@ pub(super) fn check_sqlite_single_writer(config: &CliConfig) -> HealthCheck {
         name: NAME.to_string(),
         passed: true,
         message: format!(
-            "single-writer pool: 1 connection; {budget}; worker and scheduler share the API \
-             pool, so do not run a second `ferris` process against the same SQLite file"
+            "SQLite pool: {effective} connection(s); {budget}; worker and scheduler share the \
+             API pool, so do not run a second `ferris` process against the same SQLite file \
+             (SQLite still serializes writers at the file level)"
         ),
         critical: false,
     }

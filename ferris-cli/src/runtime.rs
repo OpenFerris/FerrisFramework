@@ -69,10 +69,31 @@ pub fn server_runtime() -> Result<tokio::runtime::Runtime> {
 ///
 /// Returns an error when the stack is zero or tokio cannot create the runtime.
 pub fn server_runtime_with_stack(stack_bytes: usize) -> Result<tokio::runtime::Runtime> {
+    server_runtime_with_stack_and_workers(stack_bytes, 0)
+}
+
+/// [`server_runtime_with_stack`] with `[server] workers` applied.
+///
+/// `workers` is the configured async worker count: `0` means "not configured"
+/// (tokio's own default, one worker per core), anything else is passed to the
+/// builder. The value is clamped to at least one so a hand-edited `0` never
+/// panics inside tokio.
+///
+/// # Errors
+///
+/// Returns an error when the stack is zero or tokio cannot create the runtime.
+pub fn server_runtime_with_stack_and_workers(
+    stack_bytes: usize,
+    workers: usize,
+) -> Result<tokio::runtime::Runtime> {
     if stack_bytes == 0 {
         anyhow::bail!("the worker stack must be positive");
     }
-    tokio::runtime::Builder::new_multi_thread()
+    let mut builder = tokio::runtime::Builder::new_multi_thread();
+    if workers > 0 {
+        builder.worker_threads(workers);
+    }
+    builder
         .thread_stack_size(stack_bytes)
         .thread_name("ferris-server")
         .enable_all()
@@ -141,6 +162,20 @@ mod tests {
         // is not the only thing that can produce a zero.
         let rt = block_on_runtime(Some(0)).expect("zero workers must not panic");
         assert_eq!(rt.block_on(async { 7 }), 7);
+    }
+
+    /// `[server] workers` is applied to the server runtime: a configured count
+    /// must build (and run tasks) just like the tokio default does.
+    #[test]
+    fn the_server_runtime_honours_a_configured_worker_count() {
+        let rt = server_runtime_with_stack_and_workers(8 * 1024 * 1024, 2)
+            .expect("a two-worker server runtime must build");
+        let answer = rt.block_on(async { tokio::spawn(async { 3 + 4 }).await.unwrap() });
+        assert_eq!(answer, 7);
+        // `0` is the "not configured" sentinel and must not panic either.
+        let rt = server_runtime_with_stack_and_workers(8 * 1024 * 1024, 0)
+            .expect("zero means tokio's default worker count");
+        assert_eq!(rt.block_on(async { 1 }), 1);
     }
 
     #[test]

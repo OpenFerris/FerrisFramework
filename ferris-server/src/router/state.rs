@@ -21,7 +21,11 @@ pub struct AppState {
     /// without `web`, or when the deployment did not build the SPA.
     #[cfg(feature = "web")]
     pub(crate) desk: Option<super::desk::DeskAssets>,
-    pub api: ApiState,
+    /// Shared by every handler. Stored behind an `Arc` so extracting
+    /// `State<Arc<ApiState>>` on the hot path (the native modules and the
+    /// print/report routes) hands back the same allocation instead of building
+    /// a fresh one per request.
+    pub api: Arc<ApiState>,
     /// Enabled `Server Script`/`Client Script` rows. The server-script hooks and
     /// the `/api/method/script.*` handlers read this shared catalogue; a save or
     /// delete of a `Server Script` replaces its snapshot.
@@ -60,7 +64,7 @@ pub struct AppState {
 
 impl FromRef<AppState> for ApiState {
     fn from_ref(state: &AppState) -> ApiState {
-        state.api.clone()
+        (*state.api).clone()
     }
 }
 
@@ -97,11 +101,10 @@ impl FromRef<AppState> for I18n {
     }
 }
 
-// NOTE: this allocates a fresh `Arc` on every extraction. If any handler relies
-// on `Arc<ApiState>` being extracted on the hot path, consider changing
-// `AppState::api` to `Arc<ApiState>` and returning `state.api.clone()` here.
+/// The extracted `Arc<ApiState>` is the state's own allocation, not a fresh
+/// one per request: the print, report and email routes extract it directly.
 impl FromRef<AppState> for Arc<ApiState> {
     fn from_ref(state: &AppState) -> Self {
-        Arc::new(ApiState::from_ref(state))
+        state.api.clone()
     }
 }
