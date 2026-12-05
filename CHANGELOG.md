@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Corregido
+
+- **Concurrencia y rendimiento de la base de datos**: el contador de naming
+  series y el de `Document Naming Rule` se incrementan de forma atómica; un
+  create concurrente ya no puede repetir nombre ni fallar con `AlreadyExists`.
+  SQLite deja de estar capado a una conexión (WAL + `BEGIN IMMEDIATE` +
+  `busy_timeout`), y el pool usa `max_connections` (8 por defecto). Las
+  transacciones dejan de abrir una segunda conexión para shares, metadata o
+  `fetch_from`. El fallback de listas se acota a 50 000 filas y devuelve un
+  error tipado en vez de materializar la tabla; el caso `owner + shares` se
+  empuja a SQL. `tab_series` se crea una vez por base, `table_exists` se cachea
+  y el lock DDL es por base. `dyn_meta` cachea el payload y filtra por DocType
+  en SQL. Los DocTypes de log no escriben historial; las integraciones cachean
+  “sin configuración” 30 s; el tag sync no consulta si no hay tags. PostgreSQL
+  recibe `statement_timeout`, `idle_in_transaction_session_timeout` y
+  `search_path`; MySQL/MariaDB recibe su timeout de sentencia. `[server] workers`
+  se aplica al runtime, el claim de jobs usa `FOR UPDATE SKIP LOCKED`
+  y la autenticación por API key resuelve la clave con un `SELECT` indexado.
+  Añadido `ferris-document/tests/bench_db.rs` como benchmark reproducible.
+
 ### Añadido
 
 - **Outbox duradero de eventos `after-*` (P0.5)**: los eventos de documento que
