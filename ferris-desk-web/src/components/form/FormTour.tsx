@@ -22,6 +22,8 @@ export interface FormTourProps {
   onClose: () => void;
   /** The last step was completed (the parent may save the document). */
   onFinish: () => void;
+  /** Reveal a field before measuring: the parent switches to its tab. */
+  onReveal?: (fieldname: string) => void;
   /**
    * Evaluate a step's `next_condition` against the current document.
    * `null` means the expression is not a valid rule; the tour then stays on
@@ -37,6 +39,7 @@ export function FormTour(props: FormTourProps) {
   const [warning, setWarning] = createSignal<string | null>(null);
   let panel: HTMLDivElement | undefined;
   let highlighted: HTMLElement | null = null;
+  let syncToken = 0;
 
   const steps = () => props.tour.steps;
   const current = () => steps()[index()];
@@ -49,21 +52,41 @@ export function FormTour(props: FormTourProps) {
 
   const sync = (): void => {
     const step = current();
+    const token = (syncToken += 1);
     if (step === undefined) {
       setRect(null);
       return;
     }
-    const target = tourTarget(step);
-    if (highlighted !== target) {
-      clearHighlight();
-      highlighted = target;
-      target?.classList.add("ferris-tour-target");
-    }
-    if (target !== null) {
-      target.scrollIntoView({ block: "center", behavior: "smooth" });
-      setRect(target.getBoundingClientRect());
+    // A child-table step points at the table field so the parent can switch to
+    // the tab that owns it; the target lookup then runs inside that container.
+    const reveal =
+      step.isTableField && step.parentField !== "" ? step.parentField : step.fieldname;
+    props.onReveal?.(reveal);
+
+    const apply = (): void => {
+      if (token !== syncToken) {
+        return;
+      }
+      const target = tourTarget(step);
+      if (highlighted !== target) {
+        clearHighlight();
+        highlighted = target;
+        target?.classList.add("ferris-tour-target");
+      }
+      if (target !== null) {
+        target.scrollIntoView({ block: "center", behavior: "smooth" });
+        setRect(target.getBoundingClientRect());
+      } else {
+        setRect(null);
+      }
+    };
+
+    // Let a tab switch paint before measuring. Without a frame scheduler (a
+    // bare test environment) measure immediately.
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(apply);
     } else {
-      setRect(null);
+      apply();
     }
   };
 
@@ -78,7 +101,10 @@ export function FormTour(props: FormTourProps) {
     () => {
       setWarning(null);
       sync();
-      queueMicrotask(() => panel?.querySelector<HTMLElement>("button:not([disabled])")?.focus());
+      queueMicrotask(() => {
+        const first = panel?.querySelector<HTMLElement>("button:not([disabled])");
+        (first ?? panel)?.focus();
+      });
     },
   );
 
@@ -87,6 +113,7 @@ export function FormTour(props: FormTourProps) {
     window.addEventListener("scroll", measure, true);
   });
   onCleanup(() => {
+    syncToken += 1;
     window.removeEventListener("resize", measure);
     window.removeEventListener("scroll", measure, true);
     clearHighlight();
@@ -169,10 +196,35 @@ export function FormTour(props: FormTourProps) {
       return { left: "50%", top: "50%", transform: "translate(-50%, -50%)", width: "min(22rem, calc(100vw - 2rem))" };
     }
     const width = Math.min(360, window.innerWidth - 16);
-    const left = Math.min(Math.max(8, box.left), window.innerWidth - width - 8);
-    const below = box.bottom + 12;
-    const top = below + 240 > window.innerHeight ? Math.max(8, box.top - 240) : below;
-    return { left: `${left}px`, top: `${top}px`, width: `${width}px` };
+    const height = panel?.offsetHeight || 240;
+    const gap = 12;
+    const clampX = (value: number): number =>
+      Math.min(Math.max(8, value), Math.max(8, window.innerWidth - width - 8));
+    const clampY = (value: number): number =>
+      Math.min(Math.max(8, value), Math.max(8, window.innerHeight - height - 8));
+    const centeredX = clampX(box.left + box.width / 2 - width / 2);
+    const centeredY = clampY(box.top + box.height / 2 - height / 2);
+    const position = (current()?.position ?? "bottom").trim().toLowerCase();
+
+    if (position === "top") {
+      const fits = box.top - gap - height >= 8;
+      const top = fits ? box.top - gap - height : clampY(box.bottom + gap);
+      return { left: `${centeredX}px`, top: `${top}px`, width: `${width}px` };
+    }
+    if (position === "left") {
+      const fits = box.left - gap - width >= 8;
+      const left = fits ? box.left - gap - width : clampX(box.right + gap);
+      return { left: `${left}px`, top: `${centeredY}px`, width: `${width}px` };
+    }
+    if (position === "right") {
+      const fits = box.right + gap + width <= window.innerWidth - 8;
+      const left = fits ? box.right + gap : clampX(box.left - gap - width);
+      return { left: `${left}px`, top: `${centeredY}px`, width: `${width}px` };
+    }
+    // Default: below the target, flipped above when the viewport is short.
+    const fits = box.bottom + gap + height <= window.innerHeight - 8;
+    const top = fits ? box.bottom + gap : clampY(box.top - gap - height);
+    return { left: `${centeredX}px`, top: `${top}px`, width: `${width}px` };
   };
 
   return (
@@ -214,6 +266,7 @@ export function FormTour(props: FormTourProps) {
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
+        tabindex="-1"
         class="fixed z-[100] rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-2xl outline-none"
         style={cardStyle()}
         onKeyDown={onKeyDown}
@@ -230,9 +283,11 @@ export function FormTour(props: FormTourProps) {
               {current()?.title ?? props.tour.title}
             </h2>
           </div>
-          <Button variant="ghost" size="icon-sm" aria-label={t("components.form.tour.close")} onClick={close}>
-            <Icon name="x" class="size-4" />
-          </Button>
+          <Show when={!current()?.hideButtons}>
+            <Button variant="ghost" size="icon-sm" aria-label={t("components.form.tour.close")} onClick={close}>
+              <Icon name="x" class="size-4" />
+            </Button>
+          </Show>
         </div>
 
         <Show when={current()?.description}>
@@ -251,34 +306,36 @@ export function FormTour(props: FormTourProps) {
           )}
         </Show>
 
-        <div class="mt-4 flex items-center justify-between gap-2">
-          <div class="flex items-center gap-1" aria-hidden="true">
-            <For each={steps()}>
-              {(_, stepIndex) => (
-                <span
-                  class={
-                    stepIndex() === index()
-                      ? "size-1.5 rounded-full bg-primary"
-                      : "size-1.5 rounded-full bg-muted-foreground/30"
-                  }
-                />
-              )}
-            </For>
-          </div>
-          <div class="flex items-center gap-2">
-            <Button variant="ghost" size="sm" onClick={close}>
-              {t("components.form.tour.skip")}
-            </Button>
-            <Show when={index() > 0}>
-              <Button variant="outline" size="sm" onClick={previous}>
-                {t("components.form.tour.back")}
+        <Show when={!current()?.hideButtons}>
+          <div class="mt-4 flex items-center justify-between gap-2">
+            <div class="flex items-center gap-1" aria-hidden="true">
+              <For each={steps()}>
+                {(_, stepIndex) => (
+                  <span
+                    class={
+                      stepIndex() === index()
+                        ? "size-1.5 rounded-full bg-primary"
+                        : "size-1.5 rounded-full bg-muted-foreground/30"
+                    }
+                  />
+                )}
+              </For>
+            </div>
+            <div class="flex items-center gap-2">
+              <Button variant="ghost" size="sm" onClick={close}>
+                {t("components.form.tour.skip")}
               </Button>
-            </Show>
-            <Button variant="default" size="sm" onClick={next}>
-              {last() ? t("components.form.tour.finish") : t("components.form.tour.next")}
-            </Button>
+              <Show when={index() > 0}>
+                <Button variant="outline" size="sm" onClick={previous}>
+                  {t("components.form.tour.back")}
+                </Button>
+              </Show>
+              <Button variant="default" size="sm" onClick={next}>
+                {last() ? t("components.form.tour.finish") : t("components.form.tour.next")}
+              </Button>
+            </div>
           </div>
-        </div>
+        </Show>
       </div>
     </Portal>
   );

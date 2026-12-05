@@ -19,7 +19,7 @@
  * resolves it (`POST /api/action/global/{action}`).
  */
 
-import { createEffect, createMemo, createSignal, Show, type Accessor } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show, type Accessor } from "solid-js";
 import { useNavigate } from "@solidjs/router";
 
 import { useSession } from "@/app/session";
@@ -28,6 +28,9 @@ import { Button } from "@/components/ui/button";
 import {
   DropdownMenuItem,
   DropdownMenuShortcut,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
 } from "@/components/ui/dropdown";
 import { Spinner } from "@/components/ui/spinner";
 import { useActionRunner } from "@/lib/action-runner";
@@ -341,6 +344,13 @@ export interface BarMenuRow {
   href?: string;
   newTab?: boolean;
   run?: () => void;
+  /**
+   * When non-empty the row is a submenu: its children are painted in a nested
+   * menu instead of the row running `run`. The parent's own `label`/`icon`/
+   * `description` name the submenu; disabled/busy only disable the trigger,
+   * while each child keeps its own flags.
+   */
+  items?: BarMenuRow[];
 }
 
 /** A labelled action in the bar (a route button or a global one). */
@@ -387,38 +397,65 @@ export function BarMenuRowView(props: { item: BarMenuRow }) {
     </>
   );
 
+  const submenu = (): BarMenuRow[] | null =>
+    props.item.items !== undefined && props.item.items.length > 0
+      ? props.item.items
+      : null;
+
   return (
     <Show
-      when={props.item.href}
+      when={submenu()}
       fallback={
-        <DropdownMenuItem
-          disabled={props.item.disabled === true || props.item.busy === true}
-          aria-busy={ariaBool(props.item.busy)}
-          title={props.item.description}
-          class={props.item.destructive === true ? "text-destructive" : undefined}
-          onSelect={() => props.item.run?.()}
-        >
-          {content()}
-        </DropdownMenuItem>
-      }
-    >
-      {(href) => (
-        <DropdownMenuItem
-          disabled={props.item.disabled === true || props.item.busy === true}
-          title={props.item.description}
-          class={props.item.destructive === true ? "text-destructive" : undefined}
-          render={(partProps) => (
-            <a
-              {...partProps}
-              href={href()}
+        <Show
+          when={props.item.href}
+          fallback={
+            <DropdownMenuItem
+              disabled={props.item.disabled === true || props.item.busy === true}
+              aria-busy={ariaBool(props.item.busy)}
               title={props.item.description}
-              target={props.item.newTab === false ? undefined : "_blank"}
-              rel={props.item.newTab === false ? undefined : "noopener noreferrer"}
+              class={props.item.destructive === true ? "text-destructive" : undefined}
+              onSelect={() => props.item.run?.()}
             >
               {content()}
-            </a>
+            </DropdownMenuItem>
+          }
+        >
+          {(href) => (
+            <DropdownMenuItem
+              disabled={props.item.disabled === true || props.item.busy === true}
+              title={props.item.description}
+              class={props.item.destructive === true ? "text-destructive" : undefined}
+              render={(partProps) => (
+                <a
+                  {...partProps}
+                  href={href()}
+                  title={props.item.description}
+                  target={props.item.newTab === false ? undefined : "_blank"}
+                  rel={props.item.newTab === false ? undefined : "noopener noreferrer"}
+                >
+                  {content()}
+                </a>
+              )}
+            />
           )}
-        />
+        </Show>
+      }
+    >
+      {(children) => (
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger
+            disabled={props.item.disabled === true || props.item.busy === true}
+            aria-busy={ariaBool(props.item.busy)}
+            title={props.item.description}
+          >
+            {content()}
+          </DropdownMenuSubTrigger>
+          <DropdownMenuSubContent>
+            <For each={children()}>
+              {(child) => <BarMenuRowView item={child} />}
+            </For>
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
       )}
     </Show>
   );

@@ -323,6 +323,7 @@ impl Server {
         // The document-write observer is a second, synchronous producer: it
         // must run inside the write's task to read the ambient user/app/job.
         crate::observability::install_document_audit(&pool);
+        crate::form_tour_hooks::install(&pool);
         let audit_pool = pool.clone();
         let installed = ferris_core::audit::set_sink(std::sync::Arc::new(move |event| {
             let pool = audit_pool.clone();

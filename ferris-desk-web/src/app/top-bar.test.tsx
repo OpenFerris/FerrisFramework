@@ -287,4 +287,21 @@ describe("TopBar global actions", () => {
     expect(nightly.getAttribute("aria-busy")).toBe("true");
     expect(nightly.querySelector('[data-slot="spinner"]')).toBeTruthy();
   });
+
+  it("paints the actions menu to the left of the primary action", () => {
+    mocks.form.current = {
+      status: null,
+      saving: false,
+      primary: { label: "Submit", disabled: false, run: vi.fn() },
+      groups: [{ items: [{ label: "Tools", run: vi.fn() }] }],
+    };
+
+    renderBar("/desk/Users/User");
+
+    const primary = screen.getByRole("button", { name: "Submit" });
+    const menu = screen.getByRole("button", { name: "More actions" });
+    expect(
+      menu.compareDocumentPosition(primary) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
 });

@@ -120,6 +120,8 @@ export interface ListTableProps {
   /** Whether "only my favourites" is the active filter (header heart). */
   onlyLiked: boolean;
   canCreate: boolean;
+  /** `is_submittable`: paint the status track and badge only when true. */
+  submittable: boolean;
   /** Called when the user asks for another page by number (zero-based). */
   onPage: (page: number) => void;
   /** Called when the user picks a new page size. */
@@ -226,7 +228,10 @@ export function ListTable(props: ListTableProps) {
     for (const width of columnWidths()) {
       widths.push(`minmax(${width}px, 1fr)`);
     }
-    widths.push(STATUS_COLUMN, META_COLUMN);
+    if (props.submittable) {
+      widths.push(STATUS_COLUMN);
+    }
+    widths.push(META_COLUMN);
     // The row-action track is appended to the same template, so the header and
     // every row keep matching tracks when the column is present.
     if (hasRowActions()) {
@@ -240,17 +245,18 @@ export function ListTable(props: ListTableProps) {
    * Virtual rows are absolutely positioned, so their width has to be set
    * explicitly or a phone would squeeze every column to a few pixels.
    *
-   * The floor is computed from the same pieces the grid uses (the select,
-   * status and meta tracks, the measured metadata floors, the row's padding
-   * and gaps) and then clamped to the Desk's `min-w-[720px]`; it is not a
-   * single hardcoded number that stops matching when a column is hidden.
+   * The floor is computed from the same pieces the grid uses (the select and
+   * meta tracks, the status track when the DocType is submittable, the measured
+   * metadata floors, the row's padding and gaps) and then clamped to the Desk's
+   * `min-w-[720px]`; it is not a single hardcoded number that stops matching
+   * when a column is hidden.
    */
   const minWidth = createMemo(() => {
-    const extra = hasRowActions() ? 1 : 0;
-    const gaps = (columns().length + 2 + extra) * 12;
+    const extra = (props.submittable ? 1 : 0) + (hasRowActions() ? 1 : 0);
+    const gaps = (columns().length + 1 + extra) * 12;
     const tracks =
       SELECT_COLUMN_PX +
-      STATUS_COLUMN_PX +
+      (props.submittable ? STATUS_COLUMN_PX : 0) +
       META_COLUMN_PX +
       (hasRowActions() ? ROW_ACTIONS_COLUMN_PX : 0) +
       columnWidths().reduce((sum, width) => sum + width, 0);
@@ -317,9 +323,11 @@ export function ListTable(props: ListTableProps) {
               </div>
             )}
           </For>
-          <div role="cell" class="ferris-table__cell">
-            <Skeleton class="h-5 w-16" />
-          </div>
+          <Show when={props.submittable}>
+            <div role="cell" class="ferris-table__cell">
+              <Skeleton class="h-5 w-16" />
+            </div>
+          </Show>
           <div role="cell" class="ferris-table__cell">
             <Skeleton class="ms-auto h-3 w-24" />
           </div>
@@ -348,7 +356,12 @@ export function ListTable(props: ListTableProps) {
           ])}
           aria-busy={ariaBool(props.view.loading || props.view.loading_more)}
           aria-rowcount={props.view.total + 1}
-          aria-colcount={columns().length + 3 + (hasRowActions() ? 1 : 0)}
+          aria-colcount={
+            columns().length +
+            2 +
+            (props.submittable ? 1 : 0) +
+            (hasRowActions() ? 1 : 0)
+          }
         >
           <TableViewport
             elementRef={(element) => {
@@ -390,9 +403,11 @@ export function ListTable(props: ListTableProps) {
                   )}
                 </For>
 
-                <TableHeaderCell>
-                  {tOr("components.list.table.status", "Status")}
-                </TableHeaderCell>
+                <Show when={props.submittable}>
+                  <TableHeaderCell>
+                    {tOr("components.list.table.status", "Status")}
+                  </TableHeaderCell>
+                </Show>
 
                 <TableHeaderCell class="text-right">
                   <span class="flex items-center justify-end gap-2">
@@ -477,6 +492,7 @@ export function ListTable(props: ListTableProps) {
                               selected={props.selected.has(name())}
                               engagement={likeFor(name())}
                               likePending={props.likePending}
+                              submittable={props.submittable}
                               gridTemplate={gridTemplate()}
                               minWidth={minWidth()}
                               rowIndex={current().index + 2}

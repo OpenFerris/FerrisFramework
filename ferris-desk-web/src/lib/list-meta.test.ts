@@ -36,6 +36,7 @@ const metaPayload = {
   ],
   indexes: [{ fields: ["status", "custom_ref"] }],
   is_single: false,
+  is_submittable: true,
   allow_print: true,
   permissions: [{ role: "Task User", create: true }],
 };
@@ -88,6 +89,15 @@ describe("metadata mirrors", () => {
     // The Section Break carries no value and is the only declared field left out.
     expect(names).not.toContain("section");
     expect(names).toEqual(["name", "subject", "status", "done", "notes", "owner", "docstatus", "creation", "modified"]);
+  });
+
+  it("offers the status filter only for a submittable DocType", () => {
+    const plain = readListMeta({ ...metaPayload, is_submittable: false });
+    expect(plain.isSubmittable).toBe(false);
+    const names = filterFields(plain).map((field) => field.fieldname);
+    expect(names).not.toContain("docstatus");
+    // The other engine-stamped fields still seed the builder.
+    expect(names).toEqual(["name", "subject", "status", "done", "notes", "owner", "creation", "modified"]);
   });
 
   it("offers create only to a role that may create, and never for a Single", () => {

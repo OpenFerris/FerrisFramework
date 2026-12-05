@@ -170,27 +170,30 @@ function canSave(view: FormView): boolean {
   return (view.docstatus === 0 || view.dirty) && available(view.actions.can_save, view);
 }
 
-/** A dirty draft must be saved before it can be submitted. */
+/**
+ * A dirty draft must be saved before it can be submitted.
+ *
+ * The lifecycle flags are not retrained with `available()`: that helper keeps
+ * Save visible while its own request is in flight, but a caller without the
+ * `Submit`/`Cancel`/`Amend` DocPerm must not see the button at all, not even
+ * for the duration of a save.
+ */
 function canSubmit(view: FormView): boolean {
   return (
     !view.is_new &&
     !view.is_single &&
     view.docstatus === 0 &&
     !view.dirty &&
-    available(view.actions.can_submit, view)
+    view.actions.can_submit
   );
 }
 
 function canCancel(view: FormView): boolean {
-  return (
-    !view.is_new &&
-    view.docstatus === 1 &&
-    available(view.actions.can_cancel, view)
-  );
+  return !view.is_new && view.docstatus === 1 && view.actions.can_cancel;
 }
 
 function canAmend(view: FormView): boolean {
-  return view.docstatus === 2 && available(view.actions.can_amend, view);
+  return view.docstatus === 2 && view.actions.can_amend;
 }
 
 function canDuplicate(view: FormView): boolean {
@@ -316,6 +319,22 @@ function declaredMenuGroups(
     groups.set(action.group, items);
   }
   return [...groups.values()].map((items) => ({ items }));
+}
+
+/**
+ * One guided tour as a menu row.
+ *
+ * The tours arrive already sorted (standard first) from `use-form-tours`, so
+ * the bar preserves their order. A standard tour carries its marker as the
+ * row's description; the others stay unmarked.
+ */
+function tourMenuItem(tour: FormTour, props: FormTopBarProps): FormBarMenuItem {
+  return {
+    label: tour.title,
+    description:
+      tour.isStandard === true ? t("components.form.tour.standard") : undefined,
+    run: () => props.onStartTour(tour),
+  };
 }
 
 /** One labelled toolbar button. */
@@ -562,15 +581,23 @@ function menuGroups(
 
   // The DocType's own actions keep their declared groups; they are the most
   // specific rows and their number and labels arrive with the metadata.
+  // One tour stays direct; several collapse into a single "Guided tours"
+  // submenu so the "⋯" menu does not grow a row per tour.
+  const [firstTour] = props.tours;
   const guide: FormBarMenuGroup[] =
     props.tours.length === 0
       ? []
       : [
           {
-            items: props.tours.map((tour) => ({
-              label: tour.title,
-              run: () => props.onStartTour(tour),
-            })),
+            items:
+              props.tours.length === 1 && firstTour !== undefined
+                ? [tourMenuItem(firstTour, props)]
+                : [
+                    {
+                      label: t("components.form.tour.menu"),
+                      items: props.tours.map((tour) => tourMenuItem(tour, props)),
+                    },
+                  ],
           },
         ];
 

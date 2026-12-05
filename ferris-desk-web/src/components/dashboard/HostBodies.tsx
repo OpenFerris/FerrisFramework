@@ -271,19 +271,25 @@ export function HostTable(props: { doctype: string; limit: number; order: string
   // The widget declaration carries the DocType, not its module. Resolve it
   // from the (shared, cached) metadata so a row link opens the real route.
   const [module, setModule] = createSignal("");
+  const [submittable, setSubmittable] = createSignal(false);
   let token = 0;
 
   createEffect(
     () => props.doctype,
     (doctype) => {
+    setSubmittable(false);
     const cached = peekMeta(doctype);
     if (cached !== null) {
-      setModule(readListMeta(cached).module);
+      const meta = readListMeta(cached);
+      setModule(meta.module);
+      setSubmittable(meta.isSubmittable);
     }
     let active = true;
     void loadMeta(doctype).then((body) => {
       if (active && body !== null) {
-        setModule(readListMeta(body).module);
+        const meta = readListMeta(body);
+        setModule(meta.module);
+        setSubmittable(meta.isSubmittable);
       }
     });
     onCleanup(() => {
@@ -331,9 +337,11 @@ export function HostTable(props: { doctype: string; limit: number; order: string
               <th scope="col" class="py-1 pr-2 font-medium">
                 {t("views.widget.created")}
               </th>
-              <th scope="col" class="py-1 font-medium">
-                {t("views.widget.status")}
-              </th>
+              <Show when={submittable()}>
+                <th scope="col" class="py-1 font-medium">
+                  {t("views.widget.status")}
+                </th>
+              </Show>
             </tr>
           </thead>
           <tbody>
@@ -341,7 +349,7 @@ export function HostTable(props: { doctype: string; limit: number; order: string
               when={state().kind === "ready" && (state() as { value: ListResult }).value.rows.length > 0}
               fallback={
                 <tr>
-                  <td colspan={3} class="py-2 text-muted-foreground">
+                  <td colspan={submittable() ? 3 : 2} class="py-2 text-muted-foreground">
                     {state().kind === "loading"
                       ? st("common.loading")
                       : t("views.widget.no_documents")}
@@ -370,11 +378,13 @@ export function HostTable(props: { doctype: string; limit: number; order: string
                         </Show>
                       </td>
                       <td class="py-1 pr-2 text-muted-foreground">{created}</td>
-                      <td class="py-1">
-                        <Badge variant={status.variant} size="sm">
-                          {status.label}
-                        </Badge>
-                      </td>
+                      <Show when={submittable()}>
+                        <td class="py-1">
+                          <Badge variant={status.variant} size="sm">
+                            {status.label}
+                          </Badge>
+                        </td>
+                      </Show>
                     </tr>
                   );
                 }}

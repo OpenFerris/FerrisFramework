@@ -11,9 +11,9 @@
  *
  * A route can replace the middle and the right of the bar through the registry
  * in `components/form/form-bar.tsx`. It paints the Desk's own order —
- * breadcrumbs → status → secondary icons → view switcher → primary action →
- * "⋯" menu — so the list and the form share one bar and no page grows a second
- * toolbar.
+ * breadcrumbs → status → secondary icons → view switcher → "⋯" menu → primary
+ * action — so the list and the form share one bar, the primary sits at the far
+ * right, and no page grows a second toolbar.
  */
 
 import { For, Show } from "solid-js";
@@ -249,9 +249,6 @@ export function TopBar(props: TopBarProps) {
               <For each={globalBar.toolbar()}>
                 {(button) => <BarActionButton button={button} primary={false} />}
               </For>
-              <Show when={globalBar.primary()}>
-                {(button) => <BarActionButton button={button()} primary={true} />}
-              </Show>
               <Show when={globalBar.menu().length > 0}>
                 <DropdownMenu>
                   <DropdownMenuTrigger
@@ -267,6 +264,9 @@ export function TopBar(props: TopBarProps) {
                     </For>
                   </DropdownMenuContent>
                 </DropdownMenu>
+              </Show>
+              <Show when={globalBar.primary()}>
+                {(button) => <BarActionButton button={button()} primary={true} />}
               </Show>
 
               <Show when={isDeskHome(location.pathname)}>
@@ -379,6 +379,42 @@ export function TopBar(props: TopBarProps) {
                 )}
               </Show>
 
+              <Show when={state().groups.length > 0 || globalBar.menu().length > 0}>
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    class="h-8 w-8 shrink-0 px-0 max-md:h-10 max-md:w-10"
+                    aria-label={st("desk.topbar.more_actions")}
+                    title={st("desk.topbar.more_actions")}
+                  >
+                    <ListIcon name="more" class="size-4" />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <For each={state().groups}>
+                      {(group, groupIndex) => (
+                        <>
+                          <Show when={groupIndex() > 0}>
+                            <DropdownMenuSeparator />
+                          </Show>
+                          <For each={group.items}>
+                            {(item) => <BarMenuRowView item={item} />}
+                          </For>
+                        </>
+                      )}
+                    </For>
+                    {/* Global actions always come after the route's own
+                        groups: the page's actions are the more specific ones. */}
+                    <Show when={globalBar.menu().length > 0}>
+                      <Show when={state().groups.length > 0}>
+                        <DropdownMenuSeparator />
+                      </Show>
+                      <For each={globalBar.menu()}>
+                        {(item) => <BarMenuRowView item={item} />}
+                      </For>
+                    </Show>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </Show>
+
               <Show when={state().primary}>
                 {(primary) => (
                   <Show
@@ -427,42 +463,6 @@ export function TopBar(props: TopBarProps) {
                   the menu, so this never competes with the page's own action. */}
               <Show when={globalBar.primary()}>
                 {(button) => <BarActionButton button={button()} primary={true} />}
-              </Show>
-
-              <Show when={state().groups.length > 0 || globalBar.menu().length > 0}>
-                <DropdownMenu>
-                  <DropdownMenuTrigger
-                    class="h-8 w-8 shrink-0 px-0 max-md:h-10 max-md:w-10"
-                    aria-label={st("desk.topbar.more_actions")}
-                    title={st("desk.topbar.more_actions")}
-                  >
-                    <ListIcon name="more" class="size-4" />
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    <For each={state().groups}>
-                      {(group, groupIndex) => (
-                        <>
-                          <Show when={groupIndex() > 0}>
-                            <DropdownMenuSeparator />
-                          </Show>
-                          <For each={group.items}>
-                            {(item) => <BarMenuRowView item={item} />}
-                          </For>
-                        </>
-                      )}
-                    </For>
-                    {/* Global actions always come after the route's own
-                        groups: the page's actions are the more specific ones. */}
-                    <Show when={globalBar.menu().length > 0}>
-                      <Show when={state().groups.length > 0}>
-                        <DropdownMenuSeparator />
-                      </Show>
-                      <For each={globalBar.menu()}>
-                        {(item) => <BarMenuRowView item={item} />}
-                      </For>
-                    </Show>
-                  </DropdownMenuContent>
-                </DropdownMenu>
               </Show>
 
               <Show when={isDeskHome(location.pathname)}>

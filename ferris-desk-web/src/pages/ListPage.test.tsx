@@ -194,6 +194,7 @@ vi.mock("@/pages/list/use-list-view", () => ({
       name: "Task",
       module: "Projects",
       titleField: "subject",
+      isSubmittable: true,
       allowImport: false,
       allowExport: false,
     }),
@@ -294,6 +295,7 @@ describe("ListPage collection surface", () => {
     expect(state.table?.rowActions?.map((action: DeclaredAction) => action.name)).toEqual([
       "close-row",
     ]);
+    expect(state.table?.submittable).toBe(true);
   });
 
   it("shows selection actions with the checked count in the label", () => {

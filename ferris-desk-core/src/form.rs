@@ -658,9 +658,12 @@ fn set_check_value(state: &mut FormState, field: &str, checked: bool) -> bool {
 
 const fn apply_meta(state: &mut FormState, meta: &DynMeta) {
     state.is_single = meta.is_single;
-    state.allow_submit = meta.allow_submit;
-    state.allow_cancel = meta.allow_cancel;
-    state.allow_amend = meta.allow_amend;
+    // `is_submittable` is the DocType declaration: a stale or wrong wire flag
+    // must never offer a transition the doctype does not have. The engine still
+    // authorizes the actual permission on the write.
+    state.allow_submit = meta.is_submittable && meta.allow_submit;
+    state.allow_cancel = meta.is_submittable && meta.allow_cancel;
+    state.allow_amend = meta.is_submittable && meta.allow_amend;
     state.allow_delete = meta.allow_delete;
     state.allow_copy = meta.allow_copy;
     state.allow_print = meta.allow_print;

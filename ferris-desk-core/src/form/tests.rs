@@ -6,6 +6,7 @@ use serde_json::json;
 fn meta(fields: Vec<DynField>) -> DynMeta {
     DynMeta {
         name: "Task".to_owned(),
+        is_submittable: true,
         allow_submit: true,
         allow_cancel: true,
         allow_amend: true,
@@ -841,6 +842,49 @@ fn the_view_derives_the_sections_and_hides_actions_that_do_not_apply() {
     assert!(!view.actions.can_submit);
     assert!(!view.actions.can_rename, "a submitted document is locked");
     assert!(!view.dirty);
+}
+
+/// A DocType that is not submittable never offers Submit, Cancel or Amend, even
+/// when a stale wire payload says the caller may. The declaration wins in the
+/// client; the engine still authorizes the permission on the actual write.
+#[test]
+fn a_non_submittable_doctype_never_offers_the_lifecycle() {
+    for (docstatus, label) in [(0, "draft"), (1, "submitted"), (2, "cancelled")] {
+        let mut wrong = meta(vec![data_field("subject")]);
+        wrong.is_submittable = false;
+        assert!(
+            wrong.allow_submit && wrong.allow_cancel && wrong.allow_amend,
+            "the fixture carries the stale flags"
+        );
+
+        let mut state = FormState::new("Task", "desk");
+        reduce(
+            &mut state,
+            FormCommand::Loaded {
+                meta: wrong,
+                doc: json!({ "name": "TASK-1", "docstatus": docstatus, "subject": "Hola" }),
+                is_new: false,
+            },
+        );
+
+        let view = state.view();
+        assert!(
+            view.actions.can_save,
+            "saving a {label} is not a lifecycle transition"
+        );
+        assert!(
+            !view.actions.can_submit,
+            "a non-submittable {label} offers no Submit"
+        );
+        assert!(
+            !view.actions.can_cancel,
+            "a non-submittable {label} offers no Cancel"
+        );
+        assert!(
+            !view.actions.can_amend,
+            "a non-submittable {label} offers no Amend"
+        );
+    }
 }
 
 #[test]
