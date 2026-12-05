@@ -321,6 +321,22 @@ function declaredMenuGroups(
   return [...groups.values()].map((items) => ({ items }));
 }
 
+/**
+ * One guided tour as a menu row.
+ *
+ * The tours arrive already sorted (standard first) from `use-form-tours`, so
+ * the bar preserves their order. A standard tour carries its marker as the
+ * row's description; the others stay unmarked.
+ */
+function tourMenuItem(tour: FormTour, props: FormTopBarProps): FormBarMenuItem {
+  return {
+    label: tour.title,
+    description:
+      tour.isStandard === true ? t("components.form.tour.standard") : undefined,
+    run: () => props.onStartTour(tour),
+  };
+}
+
 /** One labelled toolbar button. */
 function declaredButton(action: DeclaredAction, props: FormTopBarProps): FormBarButton {
   const busy = props.runner.isBusy(action.name);
@@ -565,15 +581,23 @@ function menuGroups(
 
   // The DocType's own actions keep their declared groups; they are the most
   // specific rows and their number and labels arrive with the metadata.
+  // One tour stays direct; several collapse into a single "Guided tours"
+  // submenu so the "⋯" menu does not grow a row per tour.
+  const [firstTour] = props.tours;
   const guide: FormBarMenuGroup[] =
     props.tours.length === 0
       ? []
       : [
           {
-            items: props.tours.map((tour) => ({
-              label: tour.title,
-              run: () => props.onStartTour(tour),
-            })),
+            items:
+              props.tours.length === 1 && firstTour !== undefined
+                ? [tourMenuItem(firstTour, props)]
+                : [
+                    {
+                      label: t("components.form.tour.menu"),
+                      items: props.tours.map((tour) => tourMenuItem(tour, props)),
+                    },
+                  ],
           },
         ];
 

@@ -95,6 +95,13 @@ export interface FormBarMenuItem {
   /** Open the link in a new tab (`target="_blank"`, `rel="noopener"`). */
   newTab?: boolean;
   run?: () => void;
+  /**
+   * When non-empty the item is a submenu: the bar opens these children instead
+   * of running `run`. `label`/`icon`/`description` name the submenu, while the
+   * leaf fields (`run`, `href`, `disabled`, `busy`, `description`, `icon`) keep
+   * their meaning on each child.
+   */
+  items?: FormBarMenuItem[];
 }
 
 export interface FormBarMenuGroup {

@@ -16,6 +16,7 @@ import type {
   ActionSurface,
   DeclaredAction,
 } from "@/lib/action-model";
+import type { FormTour } from "@/lib/form-tours";
 
 import {
   formBarState,
@@ -109,6 +110,22 @@ function runner(overrides: Partial<ActionRunner> = {}): ActionRunner {
     closeDialog: () => undefined,
     available: () => true,
     ...overrides,
+  };
+}
+
+function tour(title: string, isStandard = false): FormTour {
+  return {
+    name: title.toLowerCase().replace(/\s+/g, "-"),
+    title,
+    referenceDoctype: "Task",
+    enabled: true,
+    route: "",
+    referenceName: "",
+    isStandard,
+    saveOnCompletion: false,
+    showFirstDocumentTour: false,
+    includeNameField: false,
+    steps: [],
   };
 }
 
@@ -440,5 +457,44 @@ describe("formBarState", () => {
     expect(shown).toContain("Open");
     expect(shown).not.toContain("components.form.menu.jump_to_field");
     expect(shown).not.toContain("components.form.menu.shortcuts");
+  });
+
+  it("publishes many tours under one guided tours submenu", () => {
+    const state = formBarState(
+      props({ tours: [tour("Standard", true), tour("Advanced")] }),
+      navigate,
+      null,
+    );
+    const row = item(state, "components.form.tour.menu");
+
+    expect(row).toBeDefined();
+    expect(row?.items?.map((child) => child.label)).toEqual([
+      "Standard",
+      "Advanced",
+    ]);
+    // The marker rides on the standard tour only; the others stay unmarked.
+    expect(row?.items?.[0]?.description).toBe("components.form.tour.standard");
+    expect(row?.items?.[1]?.description).toBeUndefined();
+    // The tours are not also published as direct top-level rows.
+    expect(labels(state)).not.toContain("Standard");
+    expect(labels(state)).not.toContain("Advanced");
+  });
+
+  it("publishes a single tour as a direct row", () => {
+    const single = tour("Standard", true);
+    const onStartTour = vi.fn();
+    const state = formBarState(
+      props({ tours: [single], onStartTour }),
+      navigate,
+      null,
+    );
+
+    expect(labels(state)).toContain("Standard");
+    expect(labels(state)).not.toContain("components.form.tour.menu");
+    expect(item(state, "Standard")?.description).toBe(
+      "components.form.tour.standard",
+    );
+    item(state, "Standard")?.run?.();
+    expect(onStartTour).toHaveBeenCalledWith(single);
   });
 });

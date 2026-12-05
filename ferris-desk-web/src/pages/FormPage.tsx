@@ -15,7 +15,7 @@
 
 import { on } from "@/lib/solid-compat";
 
-import { useNavigate, useParams, useSearchParams } from "@solidjs/router";
+import { useLocation, useNavigate, useParams, useSearchParams } from "@solidjs/router";
 import { createSignal, createTrackedEffect, lazy, Loading, onCleanup, Show } from "solid-js";
 
 import { MissingArtifact } from "@/components/MissingArtifact";
@@ -36,6 +36,7 @@ import { useFormViewExtension } from "@/components/ext/DocViewHost";
 import { Notice } from "@/components/ui/page";
 import { readMobilePrefs } from "@/app/mobile";
 import { pushToast } from "@/lib/effects";
+import { tourTab } from "@/lib/form-tours";
 import { t } from "@/app/text";
 import { useFormActions } from "@/pages/form/use-form-actions";
 import { useFormLoader } from "@/pages/form/use-form-loader";
@@ -60,6 +61,7 @@ const LAYOUT_SEGMENT = "layout";
 export default function FormPage() {
   const params = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const [search] = useSearchParams();
 
   const moduleName = () => params.module ?? "";
@@ -204,6 +206,7 @@ export default function FormPage() {
   const tours = useFormTours({
     view: form.view,
     doctype,
+    route: () => location.pathname,
     send: actions.send,
   });
 
@@ -363,8 +366,18 @@ export default function FormPage() {
         {(tour) => (
           <FormTour
             tour={tour()}
-            onClose={() => tours.setActiveTour(null)}
+            onClose={() => tours.closeTour()}
             onFinish={tours.finishTour}
+            onReveal={(fieldname) => {
+              const current = form.view();
+              if (current === null) {
+                return;
+              }
+              const tab = tourTab(current, fieldname);
+              if (tab !== null) {
+                form.setActiveTab(tab);
+              }
+            }}
             canAdvance={actions.evalRuleChecked}
           />
         )}

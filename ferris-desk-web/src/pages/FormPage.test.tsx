@@ -16,6 +16,7 @@ const state = vi.hoisted(() => ({
 
 vi.mock("@solidjs/router", () => ({
   useParams: () => ({ module: "Projects", doctype: "Task", name: "TASK-1" }),
+  useLocation: () => ({ pathname: "/desk/Projects/Task/TASK-1" }),
   useNavigate: () => vi.fn(),
   useSearchParams: () => [{}],
 }));
@@ -154,6 +155,7 @@ vi.mock("@/pages/form/use-form-tours", () => ({
     tours: () => [],
     activeTour: () => null,
     startTour: () => undefined,
+    closeTour: () => undefined,
     finishTour: () => undefined,
     setActiveTour: () => undefined,
   }),

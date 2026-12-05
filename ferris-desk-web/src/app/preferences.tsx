@@ -412,3 +412,19 @@ export function usePreferences(): PreferencesContextValue {
   }
   return value;
 }
+
+/**
+ * The provider's value, or `null` when the caller runs outside one.
+ *
+ * Unlike `usePreferences`, a missing provider is a supported state (a tour
+ * preview, a component test). Solid's `useContext` throws when no value exists,
+ * so the lookup is guarded here instead of in each caller.
+ */
+export function usePreferencesOptional(): PreferencesContextValue | null {
+  try {
+    return useContext(PreferencesContext) ?? null;
+  } catch {
+    // Solid throws when the context has no provider and no default value.
+    return null;
+  }
+}

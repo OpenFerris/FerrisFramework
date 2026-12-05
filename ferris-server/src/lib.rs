@@ -39,6 +39,7 @@ pub mod background;
 pub mod catalog;
 pub mod client_identity;
 pub mod doctypes;
+pub mod form_tour_hooks;
 pub mod host_features;
 pub mod observability;
 pub mod pki;
