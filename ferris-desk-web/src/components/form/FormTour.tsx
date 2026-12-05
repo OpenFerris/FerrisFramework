@@ -75,16 +75,24 @@ export function FormTour(props: FormTourProps) {
       }
       if (target !== null) {
         target.scrollIntoView({ block: "center", behavior: "smooth" });
-        setRect(target.getBoundingClientRect());
+        const next = target.getBoundingClientRect();
+        // A zero-size target (hidden/collapsed) would paint a full-screen
+        // hole; fall back to the centered card so the field is not blocked.
+        if (next.width > 0 && next.height > 0) {
+          setRect(next);
+        } else {
+          setRect(null);
+        }
       } else {
         setRect(null);
       }
     };
 
-    // Let a tab switch paint before measuring. Without a frame scheduler (a
-    // bare test environment) measure immediately.
+    // Let a tab switch (triggered by `onReveal`) paint before measuring. Two
+    // frames are needed because the first one only schedules the DOM update.
+    // Without a frame scheduler (a bare test environment) measure immediately.
     if (typeof requestAnimationFrame === "function") {
-      requestAnimationFrame(apply);
+      requestAnimationFrame(() => requestAnimationFrame(apply));
     } else {
       apply();
     }
@@ -241,7 +249,7 @@ export function FormTour(props: FormTourProps) {
         >
           {(box) => {
             // A little air around the field keeps its focus ring and label visible.
-            const pad = 8;
+            const pad = 12;
             const top = Math.max(0, box().top - pad);
             const bottom = Math.min(window.innerHeight, box().bottom + pad);
             const left = Math.max(0, box().left - pad);
