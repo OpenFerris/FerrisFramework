@@ -90,7 +90,10 @@ export interface DoctypeDraft {
   fields: DoctypeFieldDraft[];
   /** Opaque `PermissionRule[]`: edited on the Permissions tab, not here. */
   permissions: JsonValue[];
-  /** Doctype-level flags the builder does not expose (`is_submittable`, …). */
+  /**
+   * Doctype-level values the builder edits through `extra` (`is_submittable`)
+   * or preserves without exposing (…), so a save never drops them.
+   */
   extra: Record<string, JsonValue>;
 }
 

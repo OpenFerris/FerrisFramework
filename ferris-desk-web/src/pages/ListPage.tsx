@@ -418,6 +418,7 @@ export default function ListPage() {
                 module={moduleName()}
                 doctype={doctype()}
                 titleField={meta()?.titleField ?? "name"}
+                submittable={meta()?.isSubmittable ?? false}
                 selected={selection()}
                 engagement={engagement()}
                 likePending={likePending()}

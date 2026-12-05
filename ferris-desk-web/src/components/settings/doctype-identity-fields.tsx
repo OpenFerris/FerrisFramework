@@ -143,7 +143,16 @@ export function DoctypeIdentityFields(props: DoctypeIdentityFieldsProps) {
             class="mt-0.5"
             checked={props.draft.is_child_table}
             disabled={props.editing !== null}
-            onCheckedChange={(checked) => props.onDraft({ is_child_table: checked })}
+            onCheckedChange={(checked) =>
+              props.onDraft({
+                is_child_table: checked,
+                // A child table cannot be submittable: clear the lifecycle
+                // before the server rejects the combination.
+                ...(checked
+                  ? { extra: { ...props.draft.extra, is_submittable: false } }
+                  : {}),
+              })
+            }
           />
           <div class="min-w-0">
             <label for="doctype-child" class="text-sm text-foreground">
@@ -155,6 +164,41 @@ export function DoctypeIdentityFields(props: DoctypeIdentityFieldsProps) {
                 "The child-table flag cannot be changed after creation.",
               )}
             </p>
+          </div>
+        </div>
+      </div>
+
+      <div class="flex flex-col gap-1">
+        <span class="text-xs font-medium text-foreground">
+          {tOr("views.doctype_builder.submittable", "Submittable")}
+        </span>
+        <div class="flex items-start gap-2">
+          <Checkbox
+            id="doctype-submittable"
+            class="mt-0.5"
+            checked={props.draft.extra.is_submittable === true}
+            disabled={
+              props.busy || props.draft.is_child_table || props.draft.extra.is_single === true
+            }
+            onCheckedChange={(checked) =>
+              props.onDraft({ extra: { ...props.draft.extra, is_submittable: checked } })
+            }
+          />
+          <div class="min-w-0">
+            <label for="doctype-submittable" class="text-sm text-foreground">
+              {tOr(
+                "views.doctype_builder.submittable_hint",
+                "Documents move through Draft, Submitted and Cancelled. Not available for Single or Child Table DocTypes.",
+              )}
+            </label>
+            <Show when={props.draft.is_child_table || props.draft.extra.is_single === true}>
+              <p class="text-xs text-muted-foreground">
+                {tOr(
+                  "views.doctype_builder.submittable_blocked",
+                  "A Single or Child Table DocType cannot be submittable.",
+                )}
+              </p>
+            </Show>
           </div>
         </div>
       </div>

@@ -56,6 +56,8 @@ export interface ListMeta {
   /** Fieldnames covered by a declared index, in declaration order. */
   indexedFields: string[];
   isSingle: boolean;
+  /** `is_submittable`: the DocType has a document lifecycle (draft/submitted). */
+  isSubmittable: boolean;
   readOnly: boolean;
   virtualDoc: boolean;
   /** `allow_print`, the form's print affordance mirrors it too. */
@@ -150,6 +152,7 @@ export function readListMeta(value: unknown): ListMeta {
       fields: [],
       indexedFields: [],
       isSingle: false,
+      isSubmittable: false,
       readOnly: false,
       virtualDoc: false,
       allowPrint: false,
@@ -215,6 +218,7 @@ export function readListMeta(value: unknown): ListMeta {
     fields,
     indexedFields: indexes,
     isSingle: record.is_single === true,
+    isSubmittable: record.is_submittable === true,
     readOnly: record.read_only === true,
     virtualDoc: record.virtual === true || record.is_virtual === true,
     allowPrint: record.allow_print === true,
@@ -432,6 +436,11 @@ export function filterFields(meta: ListMeta | null): ListMetaField[] {
     ["modified", "Modified", "Datetime", null],
   ];
   for (const [fieldname, label, fieldtype, options] of system) {
+    // The status filter only makes sense for a DocType with a lifecycle; a
+    // non-submittable document has no draft/submitted/cancelled to filter on.
+    if (fieldname === "docstatus" && !meta.isSubmittable) {
+      continue;
+    }
     if (seen.has(fieldname)) {
       continue;
     }

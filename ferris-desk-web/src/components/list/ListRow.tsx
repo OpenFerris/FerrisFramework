@@ -49,6 +49,8 @@ export interface ListRowProps {
   selected: boolean;
   engagement: RowEngagement;
   likePending: boolean;
+  /** `is_submittable`: paint the status badge only when true. */
+  submittable: boolean;
   gridTemplate: string;
   /** The grid's floor width; below it the viewport scrolls horizontally. */
   minWidth: string;
@@ -220,19 +222,21 @@ export function ListRow(props: ListRowProps) {
         }}
       </For>
 
-      <TableCell>
-        <Badge
-          variant={
-            status() === "submitted" ? "success" : status() === "cancelled" ? "destructive" : "secondary"
-          }
-        >
-          {status() === "submitted"
-            ? tOr("components.list.status.submitted", "Submitted")
-            : status() === "cancelled"
-              ? tOr("components.list.status.cancelled", "Cancelled")
-              : tOr("components.list.status.draft", "Draft")}
-        </Badge>
-      </TableCell>
+      <Show when={props.submittable}>
+        <TableCell>
+          <Badge
+            variant={
+              status() === "submitted" ? "success" : status() === "cancelled" ? "destructive" : "secondary"
+            }
+          >
+            {status() === "submitted"
+              ? tOr("components.list.status.submitted", "Submitted")
+              : status() === "cancelled"
+                ? tOr("components.list.status.cancelled", "Cancelled")
+                : tOr("components.list.status.draft", "Draft")}
+          </Badge>
+        </TableCell>
+      </Show>
 
       <TableCell class="whitespace-nowrap">
         <div class="flex items-center justify-end gap-2 sm:gap-3">

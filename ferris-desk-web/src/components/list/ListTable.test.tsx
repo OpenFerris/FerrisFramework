@@ -124,6 +124,7 @@ function renderTable(
       filtered={filtered}
       onlyLiked={false}
       canCreate
+      submittable
       onPage={noop}
       onPageSize={noop}
       onSort={noop}
@@ -241,6 +242,31 @@ describe("ListTable", () => {
     ).toBeNull();
   });
 
+  it("omits the status track for a non-submittable DocType", () => {
+    // No metadata column called "Status" here, so the query isolates the
+    // hardcoded lifecycle header.
+    const columns = [
+      {
+        fieldname: "subject",
+        label: "Subject",
+        width: null,
+        sortable: true,
+        fieldtype: "Data",
+        options: null,
+      },
+    ];
+    renderTable(viewWithRow({ columns }));
+    const table = screen.getByRole("table", { name: "Task documents" });
+    const withStatus = Number(table.getAttribute("aria-colcount"));
+    expect(screen.getByRole("columnheader", { name: "Status" })).toBeTruthy();
+    cleanup();
+
+    renderTable(viewWithRow({ columns }), false, { submittable: false });
+    const plain = screen.getByRole("table", { name: "Task documents" });
+    expect(screen.queryByRole("columnheader", { name: "Status" })).toBeNull();
+    expect(Number(plain.getAttribute("aria-colcount"))).toBe(withStatus - 1);
+  });
+
   it("adds one shared row-action track for the header and every row", () => {
     renderTable(viewWithRow(), false, { rowActions: [rowAction()] });
 
@@ -272,6 +298,7 @@ describe("ListTable", () => {
         filtered={false}
         onlyLiked={false}
         canCreate
+        submittable
         onPage={vi.fn()}
         onPageSize={vi.fn()}
         onSort={vi.fn()}
