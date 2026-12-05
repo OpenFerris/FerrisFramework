@@ -538,6 +538,10 @@ async fn tour_list_reads_the_stored_tours() {
             Value::from_json(json!({
                 "title": "Probe tour",
                 "reference_doctype": PROBE,
+                // A tour without steps is invalid: the read path drops it
+                // before it reaches the Desk, so the fixture has to be a real
+                // one-step tour over a field the probe declares.
+                "steps": [{ "fieldname": "title", "title": "Title" }],
             })),
         )
         .await
