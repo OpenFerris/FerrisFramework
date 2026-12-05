@@ -418,7 +418,7 @@ pub async fn build_router(
     let app_state = AppState {
         #[cfg(feature = "web")]
         desk,
-        api: base_api,
+        api: Arc::new(base_api),
         scripts: Arc::clone(&scripts),
         auth: auth_state.clone(),
         session: session_handlers.clone(),

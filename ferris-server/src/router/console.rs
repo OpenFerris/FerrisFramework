@@ -363,7 +363,7 @@ mod tests {
         AppState {
             #[cfg(feature = "web")]
             desk: None,
-            api,
+            api: Arc::new(api),
             scripts,
             auth: AuthState::new(SessionConfig::default()),
             oauth: OAuthState::new(OAuthManager::default(), session.clone()),

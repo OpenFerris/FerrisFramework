@@ -3,7 +3,7 @@ use super::checks::{
 };
 use super::features::check_features;
 use super::migrations::{Migrations, check_migrations, inspect_migrations};
-use crate::config::CliConfig;
+use crate::config::{CliConfig, SERVER_MIN_CONNECTIONS};
 
 /// Scratch directory per test, since `cargo test` runs them in threads.
 fn scratch(name: &str) -> std::path::PathBuf {
@@ -229,33 +229,59 @@ fn the_sqlite_writer_check_is_not_applicable_to_postgres() {
     );
 }
 
-/// Worker + scheduler over SQLite with a larger configured pool is the exact
-/// shape the audit saw: the driver reduces it to one connection, so the config
-/// is lying and a second process against the file would block the API.
+/// Worker + scheduler over SQLite with a larger configured pool is the shape the
+/// audit saw: if the driver clamps `max_connections` below the configured value,
+/// the config is lying and a second process against the file would block the
+/// API. The check must report both numbers and flag the clamp when it happens.
 #[test]
-fn worker_plus_scheduler_over_sqlite_warns_about_the_single_writer_cap() {
+fn worker_plus_scheduler_over_sqlite_reports_the_effective_pool() {
     let mut config = CliConfig::default();
     config.database.r#type = "sqlite".into();
     config.database.max_connections = 20;
     config.server.roles = vec!["api".into(), "worker".into(), "scheduler".into()];
 
     let check = check_sqlite_single_writer(&config);
-    assert!(!check.passed, "{}", check.message);
     assert!(!check.critical, "a warning must not block the boot");
+    let database = crate::commands::db_map::core_database(
+        &config.database,
+        config.database.name.clone(),
+    )
+    .expect("the default SQLite config maps");
+    let effective = ferris_db::effective_max_connections(&database).max(1);
+    let server_min = SERVER_MIN_CONNECTIONS.min(effective);
     assert!(
-        check.message.contains("single-writer cap"),
+        check
+            .message
+            .contains(&format!("effective pool {effective}, configured 20")),
         "{}",
         check.message
     );
     assert!(
-        check.message.contains("server minimum 5 clamped to 1"),
+        check.message.contains(&format!(
+            "server minimum {SERVER_MIN_CONNECTIONS} clamped to {server_min}"
+        )),
         "{}",
         check.message
     );
-    assert!(check.message.contains("PostgreSQL"), "{}", check.message);
+    if effective < 20 {
+        assert!(!check.passed, "{}", check.message);
+        assert!(
+            check.message.contains(&format!("effective size of {effective}")),
+            "{}",
+            check.message
+        );
+        assert!(check.message.contains("PostgreSQL"), "{}", check.message);
+    } else {
+        assert!(
+            check.passed,
+            "no clamp: the pool keeps its configured size ({})",
+            check.message
+        );
+        assert!(check.message.contains("SQLite pool"), "{}", check.message);
+    }
 }
 
-/// A `1`-connection SQLite config with the background roles in the same process
+/// A one-connection SQLite config with the background roles in the same process
 /// is the supported shape and passes.
 #[test]
 fn a_single_writer_sqlite_config_passes() {
@@ -266,7 +292,11 @@ fn a_single_writer_sqlite_config_passes() {
 
     let check = check_sqlite_single_writer(&config);
     assert!(check.passed, "{}", check.message);
-    assert!(check.message.contains("single-writer"), "{}", check.message);
+    assert!(
+        check.message.contains("SQLite pool: 1 connection(s)"),
+        "{}",
+        check.message
+    );
     assert!(
         check.message.contains("server minimum 5 clamped to 1"),
         "{}",

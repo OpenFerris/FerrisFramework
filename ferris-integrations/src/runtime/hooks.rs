@@ -36,11 +36,14 @@
 //! runtime without treating concurrent writes as recursion.
 
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::future::Future;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use ferris_core::Result;
 use ferris_core::hooks::{DocumentHook, HookContext, HookFn, HookPoint, HookRegistry};
+use ferris_db::{Stmt, sql::Ident};
 use ferris_schema::list_doctypes;
 
 use super::assignment;
@@ -81,6 +84,9 @@ const OBSERVABILITY_DOCTYPES: &[&str] = &[
     "API Request Log",
     "View Log",
     "Error Log",
+    // One row per committed write: registering the integration hooks for it
+    // would run the webhook/automation lookups once per audited write.
+    "Audit Event",
     // Integration output must not re-enter the integration hooks: a
     // Notification written by an automation flow would otherwise schedule the
     // same flow again (and each nested write copies a large async state
@@ -89,6 +95,63 @@ const OBSERVABILITY_DOCTYPES: &[&str] = &[
     crate::runtime::names::AUTOMATION_TRIGGER_QUEUE,
     crate::runtime::names::PUSH_NOTIFICATION,
 ];
+
+/// How long "this `(doctype, point)` has no integration configuration" is
+/// trusted before the probes run again.
+///
+/// The probe exists because the four configuration lookups (webhook,
+/// automation, assignment, milestone) used to run on **every** document write,
+/// each one an engine list (a `SELECT` plus a `COUNT`) even on an install that
+/// never configured an integration. A write to a configured doctype still runs
+/// the real lookups; only the provably empty answer is cached. A configuration
+/// row created while an entry is warm is therefore seen by the next write after
+/// at most this delay, which is the documented cost of the short cut.
+const NO_CONFIG_TTL: Duration = Duration::from_secs(30);
+
+/// `(database id, doctype, point)` → when the empty answer was probed.
+type NoConfigKey = (u64, String, &'static str);
+
+fn no_config_cache() -> &'static Mutex<HashMap<NoConfigKey, Instant>> {
+    static CACHE: OnceLock<Mutex<HashMap<NoConfigKey, Instant>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Whether `key` has a fresh "nothing configured" answer.
+fn cached_no_config(key: &NoConfigKey) -> bool {
+    let mut cache = no_config_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    match cache.get(key) {
+        Some(at) if at.elapsed() < NO_CONFIG_TTL => true,
+        Some(_) => {
+            cache.remove(key);
+            false
+        }
+        None => false,
+    }
+}
+
+/// Remember that `key` had nothing configured at `Instant::now()`.
+fn remember_no_config(key: NoConfigKey) {
+    let mut cache = no_config_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    // Doctype/point pairs are bounded by the registry, but a hot reload can
+    // register new names; dropping expired entries keeps the map from growing
+    // across those reloads.
+    cache.retain(|_, at| at.elapsed() < NO_CONFIG_TTL);
+    cache.insert(key, Instant::now());
+}
+
+/// Test hook: drop the negative cache so a test can observe a new row
+/// immediately instead of waiting for [`NO_CONFIG_TTL`].
+#[cfg(test)]
+pub(super) fn clear_no_config_cache() {
+    no_config_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clear();
+}
 
 /// Install the document-event hooks for every registered DocType.
 ///
@@ -124,6 +187,146 @@ const POINTS: [HookPoint; 5] = [
     HookPoint::OnCancel,
     HookPoint::OnTrash,
 ];
+
+/// The `Webhook`/`Automation Flow` event a point dispatches, if any.
+const fn point_event(point: HookPoint) -> Option<&'static str> {
+    Some(match point {
+        HookPoint::AfterInsert => events::AFTER_INSERT,
+        HookPoint::OnUpdate => events::ON_UPDATE,
+        HookPoint::OnSubmit => events::ON_SUBMIT,
+        HookPoint::OnCancel => events::ON_CANCEL,
+        HookPoint::OnTrash => events::ON_TRASH,
+        _ => return None,
+    })
+}
+
+/// Whether at least one integration row exists for `(doctype, point)`.
+///
+/// Cached briefly when the answer is "no", so the common install (no webhook,
+/// automation, assignment or milestone at all) pays one cheap probe per
+/// doctype/point per [`NO_CONFIG_TTL`] instead of four engine lists per write.
+/// A positive answer is never cached: the real steps run and apply their own
+/// enabled/condition filters.
+async fn has_integration_config(
+    state: &IntegrationsContext,
+    doctype: &str,
+    point: HookPoint,
+) -> bool {
+    let Some(event) = point_event(point) else {
+        return false;
+    };
+    let key = (state.db.id(), doctype.to_string(), point.as_str());
+    if cached_no_config(&key) {
+        return false;
+    }
+    let configured = match point {
+        HookPoint::AfterInsert => {
+            webhook_configured(state, doctype, event).await
+                || automation_configured(state, doctype, event).await
+                || has_config_row(
+                    state,
+                    crate::runtime::names::ASSIGNMENT_RULE,
+                    &[("document_type", doctype)],
+                )
+                .await
+        }
+        HookPoint::OnUpdate => {
+            webhook_configured(state, doctype, event).await
+                || automation_configured(state, doctype, event).await
+                // A milestone is looked up by document name, but any milestone
+                // on this doctype means the step must run: probing only the
+                // doctype keeps the negative answer safe for every document.
+                || has_config_row(
+                    state,
+                    crate::runtime::names::MILESTONE,
+                    &[("document_type", doctype)],
+                )
+                .await
+        }
+        HookPoint::OnSubmit | HookPoint::OnCancel => {
+            webhook_configured(state, doctype, event).await
+                || automation_configured(state, doctype, event).await
+        }
+        // `Webhook` is the only configuration for a trash event today.
+        HookPoint::OnTrash => webhook_configured(state, doctype, event).await,
+        _ => false,
+    };
+    if configured {
+        return true;
+    }
+    remember_no_config(key);
+    false
+}
+
+/// A `Webhook` row for `(doctype, event)` exists.
+///
+/// The probe deliberately ignores `[features] webhooks`: a cached "nothing
+/// configured" answer must not depend on the feature switch, or turning the
+/// switch back on would leave the hook skipping the row for the TTL.
+async fn webhook_configured(state: &IntegrationsContext, doctype: &str, event: &str) -> bool {
+    has_config_row(
+        state,
+        crate::runtime::names::WEBHOOK,
+        &[
+            ("webhook_doctype", doctype),
+            ("webhook_docevent", event),
+        ],
+    )
+    .await
+}
+
+/// An `Automation Flow` row for `(doctype, event)` exists.
+async fn automation_configured(state: &IntegrationsContext, doctype: &str, event: &str) -> bool {
+    has_config_row(
+        state,
+        crate::runtime::names::AUTOMATION_FLOW,
+        &[("document_type", doctype), ("event", event)],
+    )
+    .await
+}
+
+/// Whether `config_doctype` has a row matching every `(field, value)` pair.
+///
+/// A missing table means nothing has been configured yet. Any other error is
+/// reported as `true` ("assume configured"): the real step then runs and logs
+/// the database error instead of a transient failure silently disabling an
+/// integration for the TTL window.
+async fn has_config_row(
+    state: &IntegrationsContext,
+    config_doctype: &str,
+    filters: &[(&str, &str)],
+) -> bool {
+    let Ok(table) = ferris_schema::migration::document_table(config_doctype) else {
+        return true;
+    };
+    match state.db.table_exists(&table).await {
+        Ok(false) => return false,
+        Ok(true) => {}
+        Err(_) => return true,
+    }
+    let dialect = state.db.dialect();
+    let Ok(table) = Ident::new(&table) else {
+        return true;
+    };
+    let mut clauses = Vec::with_capacity(filters.len());
+    let mut params = Vec::with_capacity(filters.len());
+    for (field, value) in filters {
+        let Ok(column) = Ident::new(field) else {
+            return true;
+        };
+        clauses.push(format!("{} = ?", column.quote(dialect)));
+        params.push(ferris_core::Value::string(*value));
+    }
+    let sql = format!(
+        "SELECT 1 AS present FROM {} WHERE {} LIMIT 1",
+        table.quote(dialect),
+        clauses.join(" AND ")
+    );
+    match state.db.fetch_optional(&Stmt::new(sql, params)).await {
+        Ok(row) => row.is_some(),
+        Err(_) => true,
+    }
+}
 
 fn document_event_hook(state: Arc<IntegrationsContext>, point: HookPoint) -> HookFn {
     Box::new(move |_ctx: &mut HookContext, doc: &mut dyn DocumentHook| {
@@ -190,14 +393,15 @@ async fn run_point(
     fields: &std::collections::HashMap<String, ferris_core::Value>,
     point: HookPoint,
 ) -> Result<()> {
-    let event = match point {
-        HookPoint::AfterInsert => events::AFTER_INSERT,
-        HookPoint::OnUpdate => events::ON_UPDATE,
-        HookPoint::OnSubmit => events::ON_SUBMIT,
-        HookPoint::OnCancel => events::ON_CANCEL,
-        HookPoint::OnTrash => events::ON_TRASH,
-        _ => return Ok(()),
+    let Some(event) = point_event(point) else {
+        return Ok(());
     };
+
+    // Nothing is configured for this doctype/point: skip the four lookups (the
+    // negative answer is cached for [`NO_CONFIG_TTL`]).
+    if !has_integration_config(state, doctype, point).await {
+        return Ok(());
+    }
 
     // `webhooks = false` removes only this step: automation, assignment,
     // milestones and push delivery are separate flags/hooks and keep running.
@@ -332,6 +536,54 @@ mod tests {
             .await
             .expect("the guard swallows the over-depth step");
         assert_eq!(seen.load(Ordering::SeqCst), MAX_DEPTH);
+    }
+
+    /// A doctype/point with no webhook, automation, assignment or milestone is
+    /// remembered as empty, so the next write does not repeat the four lookups.
+    /// The answer is short-lived: dropping the entry (the TTL) makes a new row
+    /// visible again.
+    #[tokio::test]
+    async fn an_unconfigured_doctype_skips_the_lookups_until_the_entry_expires() {
+        use crate::runtime::names::{GOOGLE_CONTACTS, WEBHOOK};
+        use crate::runtime::store;
+        use crate::runtime::testing::{exclusive, test_context};
+        use ferris_core::Value;
+        use ferris_core::hooks::HookPoint;
+        use serde_json::json;
+
+        let _guard = exclusive().await;
+        let ctx = test_context().await;
+        super::clear_no_config_cache();
+
+        assert!(
+            !super::has_integration_config(&ctx, GOOGLE_CONTACTS, HookPoint::AfterInsert).await,
+            "a fresh context has no integration configuration"
+        );
+
+        store::create(
+            &ctx,
+            WEBHOOK,
+            Value::from_json(json!({
+                "webhook_doctype": GOOGLE_CONTACTS,
+                "webhook_docevent": "after_insert",
+                "request_url": "https://example.test/hook",
+                "request_method": "POST",
+                "enabled": true,
+            })),
+        )
+        .await
+        .expect("webhook row");
+
+        assert!(
+            !super::has_integration_config(&ctx, GOOGLE_CONTACTS, HookPoint::AfterInsert).await,
+            "the negative answer is cached for NO_CONFIG_TTL"
+        );
+
+        super::clear_no_config_cache();
+        assert!(
+            super::has_integration_config(&ctx, GOOGLE_CONTACTS, HookPoint::AfterInsert).await,
+            "once the entry is gone the configured row is visible"
+        );
     }
 
     /// `[features] webhooks = false` removes only the webhook dispatch: the

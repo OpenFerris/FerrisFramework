@@ -280,8 +280,12 @@ pub(in crate::commands) fn start(settings: ServerSettings, config: &CliConfig) -
     #[cfg(feature = "wasm")]
     let mut settings = settings;
 
-    let runtime = crate::runtime::server_runtime_with_stack(
+    let runtime = crate::runtime::server_runtime_with_stack_and_workers(
         config.runtime.stack_bytes().map_err(anyhow::Error::msg)?,
+        // `[server] workers` used to be dead config: the runtime was built
+        // with tokio's default count and the value only reached
+        // `CoreConfig.server`, which nothing read. `0` keeps the default.
+        config.server.workers,
     )?;
 
     #[cfg(feature = "wasm")]

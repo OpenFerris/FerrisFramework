@@ -17,6 +17,8 @@ use ferris_jobs::{JobQueue, JobStatus};
 #[cfg(feature = "report")]
 #[cfg(feature = "scheduler")]
 use ferris_scheduler::Scheduler;
+use std::sync::RwLock;
+use std::time::{Duration, Instant};
 use tokio::task::JoinHandle;
 use tracing::warn;
 
@@ -126,8 +128,19 @@ pub(crate) async fn health_snapshot(pool: &Db) -> serde_json::Value {
 }
 
 /// The live per-table rows and sizes `GET /api/system/storage` serves.
+///
+/// The SQLite path runs `COUNT(*)` plus a `dbstat` scan per table; the Postgres
+/// and MySQL paths read a statistics view. None of it changes quickly enough to
+/// justify paying it on every page load, so a computed snapshot is served for
+/// [`STORAGE_CACHE_TTL`] before the tables are measured again.
 pub(crate) async fn storage_snapshot(pool: &Db) -> ferris_core::Result<Vec<TableUsage>> {
-    table_usage(pool).await
+    let db_id = pool.id();
+    if let Some(cached) = cached_table_usage(db_id) {
+        return Ok(cached);
+    }
+    let usage = table_usage(pool).await?;
+    remember_table_usage(db_id, &usage);
+    Ok(usage)
 }
 
 #[derive(Debug, Clone)]
@@ -135,6 +148,35 @@ pub(crate) struct TableUsage {
     pub name: String,
     pub rows: i64,
     pub size_mb: f64,
+}
+
+/// How long a computed storage snapshot is served.
+const STORAGE_CACHE_TTL: Duration = Duration::from_secs(60);
+
+/// Last computed snapshot per database: `(db id, computed at, payload)`.
+///
+/// Keyed by [`Db::id`] so a process that opens more than one pool (the tests,
+/// a multi-site host) never serves one database's table sizes for another.
+fn storage_cache() -> &'static RwLock<Option<(u64, Instant, Vec<TableUsage>)>> {
+    static CACHE: std::sync::OnceLock<RwLock<Option<(u64, Instant, Vec<TableUsage>)>>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| RwLock::new(None))
+}
+
+fn cached_table_usage(db_id: u64) -> Option<Vec<TableUsage>> {
+    let cache = storage_cache()
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    cache.as_ref().and_then(|(cached_id, at, usage)| {
+        (*cached_id == db_id && at.elapsed() < STORAGE_CACHE_TTL).then(|| usage.clone())
+    })
+}
+
+fn remember_table_usage(db_id: u64, usage: &[TableUsage]) {
+    let mut cache = storage_cache()
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    *cache = Some((db_id, Instant::now(), usage.to_vec()));
 }
 
 async fn table_usage(pool: &Db) -> ferris_core::Result<Vec<TableUsage>> {
@@ -369,5 +411,67 @@ async fn write_schedules(scheduler: &Scheduler, pool: &Db, mirrors: &mut Mirrors
         mirrors
             .schedule_runs
             .insert(definition.id, definition.run_count);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The per-table measurement is expensive; a second request inside the TTL
+    /// serves the computed payload instead of counting and scanning again.
+    #[tokio::test]
+    async fn the_storage_snapshot_is_cached_between_requests() {
+        let pool = ferris_db::memory_db().await.expect("in-memory db");
+        pool.execute_script("CREATE TABLE storage_cache_probe (name TEXT)")
+            .await
+            .expect("probe table");
+        pool.execute(&Stmt::new(
+            "INSERT INTO storage_cache_probe (name) VALUES (?)",
+            vec![Value::from("first")],
+        ))
+        .await
+        .expect("first row");
+
+        let first = storage_snapshot(&pool).await.expect("first snapshot");
+        assert_eq!(
+            first
+                .iter()
+                .find(|table| table.name == "storage_cache_probe")
+                .map(|table| table.rows),
+            Some(1),
+            "the first request measures the table"
+        );
+
+        // A write after the snapshot is not visible until the TTL elapses.
+        pool.execute(&Stmt::new(
+            "INSERT INTO storage_cache_probe (name) VALUES (?)",
+            vec![Value::from("second")],
+        ))
+        .await
+        .expect("second row");
+        let second = storage_snapshot(&pool).await.expect("cached snapshot");
+        assert_eq!(
+            second
+                .iter()
+                .find(|table| table.name == "storage_cache_probe")
+                .map(|table| table.rows),
+            Some(1),
+            "the cached count is what the endpoint serves inside the TTL"
+        );
+
+        // Dropping the entry (what the TTL does) makes the next call re-measure.
+        *storage_cache()
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+        let third = storage_snapshot(&pool).await.expect("fresh snapshot");
+        assert_eq!(
+            third
+                .iter()
+                .find(|table| table.name == "storage_cache_probe")
+                .map(|table| table.rows),
+            Some(2),
+            "after invalidation the new row is counted"
+        );
     }
 }

@@ -61,7 +61,7 @@ async fn app_state(db: Db) -> super::super::state::AppState {
     super::super::state::AppState {
         #[cfg(feature = "web")]
         desk: None,
-        api,
+        api: Arc::new(api),
         scripts,
         auth: AuthState::new(SessionConfig::default()),
         oauth: OAuthState::new(OAuthManager::default(), session.clone()),
