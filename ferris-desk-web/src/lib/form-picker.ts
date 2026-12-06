@@ -151,7 +151,7 @@ async function displayFieldFor(
   }
   // DocType is identified by its own name; showing the module as the primary
   // label hides the doctype the user is actually selecting.
-  if (target.trim() === "DocType") {
+  if (target.trim().toLowerCase() === "doctype") {
     return null;
   }
   const body = await loadMeta(target);
