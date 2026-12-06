@@ -108,8 +108,9 @@ fn dashboard_style(style: &WitDashboardStyle) -> DashboardStyle {
         background: style.background.clone(),
         background_custom: style.background_custom.clone(),
         gap_px: style.gap_px,
-        padding_px: style.padding_px,
-        border_radius: style.border_radius,
+        columns: style.columns,
+        row_height_px: style.row_height_px,
+        max_rows: style.max_rows,
         title_full_screen: style.title_full_screen,
     }
 }

@@ -1379,8 +1379,9 @@ interface descriptor-ui {
         background: option<string>,
         background-custom: option<string>,
         gap-px: option<u8>,
-        padding-px: option<u8>,
-        border-radius: option<u8>,
+        columns: option<u8>,
+        row-height-px: option<u8>,
+        max-rows: option<u8>,
         title-full-screen: option<bool>,
     }
 

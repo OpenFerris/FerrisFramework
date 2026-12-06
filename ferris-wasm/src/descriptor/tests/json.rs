@@ -167,8 +167,9 @@ fn filled_extension_fixture() -> Descriptor {
                 background: Some("muted".into()),
                 background_custom: None,
                 gap_px: Some(20),
-                padding_px: None,
-                border_radius: None,
+                columns: None,
+                row_height_px: None,
+                max_rows: None,
                 title_full_screen: None,
             }),
             widgets: vec![WidgetInstance {
