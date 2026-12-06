@@ -78,7 +78,7 @@ export function DashboardBoard(props: DashboardBoardProps) {
   const endRows = createMemo(() => {
     const boxes = props.instances().map((widget) => {
       const sizing = sizingFor(props.apps, props.owner, widget.widget);
-      const box = placementOf(widget, sizing);
+      const box = placementOf(widget, sizing, props.columns());
       return box.row + box.rows;
     });
     const inFlight = preview();
@@ -92,7 +92,7 @@ export function DashboardBoard(props: DashboardBoardProps) {
   // Commit a keyboard nudge through the same normalize path as a pointer drop.
   const nudge = (widget: WidgetInstance, dx: number, dy: number): void => {
     const sizing = sizingFor(props.apps, props.owner, widget.widget);
-    const placed = placementOf(widget, sizing);
+    const placed = placementOf(widget, sizing, props.columns());
     const col = Math.min(Math.max(placed.col + dx, 0), Math.max(props.columns() - placed.span, 0));
     const row = Math.max(placed.row + dy, 0);
     props.onPlace(widget.id, { ...placed, col, row });
@@ -181,7 +181,7 @@ function DashboardTile(props: TileProps) {
     const current = widget();
     return current === undefined
       ? { col: 0, row: 0, span: 1, rows: 1 }
-      : placementOf(current, sizing());
+      : placementOf(current, sizing(), props.columns());
   });
   const shown = createMemo(() => {
     const inFlight = props.preview();
@@ -192,7 +192,7 @@ function DashboardTile(props: TileProps) {
     return current === undefined ? {} : widgetStyle(props.apps, props.owner, current);
   });
   const boxStyle = createMemo(() => {
-    const geometry = tileStyle(shown(), props.gap());
+    const geometry = tileStyle(shown(), props.gap(), props.columns(), props.rowHeight());
     const vars = tileVars(appearance());
     const base = vars === "" ? geometry : `${geometry} ${vars}`;
     return base;
@@ -243,7 +243,7 @@ function DashboardTile(props: TileProps) {
             row: drag.start.row,
             span: Math.min(
               Math.max(drag.start.span + dCols, drag.minSpan),
-              Math.max(maxSpanFrom(drag.start.col), drag.minSpan),
+              Math.max(maxSpanFrom(drag.start.col, props.columns()), drag.minSpan),
             ),
             rows: Math.min(Math.max(drag.start.rows + dRows, drag.minRows), MAX_ROWS),
           };
@@ -270,7 +270,7 @@ function DashboardTile(props: TileProps) {
       const occupied = props.instances().some((w) => {
         if (w.id === props.id) return false;
         const otherSizing = sizingFor(props.apps, props.owner, w.widget);
-        const other = placementOf(w, otherSizing);
+        const other = placementOf(w, otherSizing, props.columns());
         const colOverlap = target.col < other.col + other.span && target.col + target.span > other.col;
         const rowOverlap = target.row < other.row + other.rows && target.row + target.rows > other.row;
         return colOverlap && rowOverlap;
@@ -321,7 +321,7 @@ function DashboardTile(props: TileProps) {
         next = event.shiftKey
           ? {
               ...currentPlacement,
-              span: Math.min(currentPlacement.span + 1, Math.max(maxSpanFrom(currentPlacement.col), min.span)),
+              span: Math.min(currentPlacement.span + 1, Math.max(maxSpanFrom(currentPlacement.col, props.columns()), min.span)),
             }
           : {
               ...currentPlacement,

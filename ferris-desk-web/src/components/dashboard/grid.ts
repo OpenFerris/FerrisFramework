@@ -98,10 +98,10 @@ export function sizingMap(
 }
 
 /** The placement an instance asks for, footprint clamped and `col` in reach. */
-export function placementOf(widget: WidgetInstance, sizing: Sizing): Placement {
-  const span = clamp(widget.span ?? sizing.size.span, sizing.min.span, COLUMN);
+export function placementOf(widget: WidgetInstance, sizing: Sizing, columns: number = COLUMN): Placement {
+  const span = clamp(widget.span ?? sizing.size.span, sizing.min.span, columns);
   const rows = clamp(widget.rows ?? sizing.size.rows, sizing.min.rows, MAX_ROWS);
-  const col = clamp(widget.col ?? 0, 0, Math.max(COLUMN - span, 0));
+  const col = clamp(widget.col ?? 0, 0, Math.max(columns - span, 0));
   return { col, row: Math.max(Math.trunc(widget.row ?? 0), 0), span, rows };
 }
 
@@ -207,15 +207,15 @@ function colGaps(gap: number): number {
 }
 
 /** Absolute tile box as inline geometry (never a colour, never a class). */
-export function tileStyle(placement: Placement, gap: number): string {
+export function tileStyle(placement: Placement, gap: number, columns: number = COLUMN, rowHeight: number = CELL_HEIGHT_PX): string {
   const { col, row, span, rows } = placement;
-  const step = rowStep(gap);
-  const gaps = colGaps(gap);
+  const step = rowHeight + gap;
+  const gaps = (columns - 1) * gap;
   const spanMinusOne = Math.max(span - 1, 0);
   return (
-    `left: calc((100% - ${gaps}px) / ${COLUMN} * ${col} + ${col} * ${gap}px); ` +
+    `left: calc((100% - ${gaps}px) / ${columns} * ${col} + ${col} * ${gap}px); ` +
     `top: calc(${row} * ${step}px); ` +
-    `width: calc((100% - ${gaps}px) / ${COLUMN} * ${span} + ${spanMinusOne} * ${gap}px); ` +
+    `width: calc((100% - ${gaps}px) / ${columns} * ${span} + ${spanMinusOne} * ${gap}px); ` +
     `height: calc(${rows} * ${step}px - ${gap}px);`
   );
 }
@@ -226,8 +226,8 @@ export function boardHeight(endRows: number, gap: number): string {
   return `height: calc(${rows} * ${rowStep(gap)}px - ${gap}px);`;
 }
 
-export function maxSpanFrom(col: number): number {
-  return Math.max(COLUMN - col, 1);
+export function maxSpanFrom(col: number, columns: number = COLUMN): number {
+  return Math.max(columns - col, 1);
 }
 
 /** A unique instance id inside the dashboard, derived from the definition. */
