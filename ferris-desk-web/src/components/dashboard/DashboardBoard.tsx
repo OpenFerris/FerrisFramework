@@ -189,11 +189,6 @@ function DashboardTile(props: TileProps) {
     const geometry = tileStyle(shown(), props.gap());
     const vars = tileVars(appearance());
     const base = vars === "" ? geometry : `${geometry} ${vars}`;
-    const drag = props.dragging();
-    if (drag !== null && drag.id === props.id) {
-      const off = props.dragOffset();
-      return `${base}; transform: translate(${off.x}px, ${off.y}px)`;
-    }
     return base;
   });
 
@@ -227,10 +222,8 @@ function DashboardTile(props: TileProps) {
     if (drag === null || drag.id !== props.id) {
       return;
     }
-    const rawCols = (event.clientX - drag.originX) / drag.cellW;
-    const rawRows = (event.clientY - drag.originY) / drag.rowStep;
-    const dCols = Math.round(rawCols);
-    const dRows = Math.round(rawRows);
+    const dCols = Math.round((event.clientX - drag.originX) / drag.cellW);
+    const dRows = Math.round((event.clientY - drag.originY) / drag.rowStep);
     const next =
       drag.gesture === "move"
         ? {
@@ -249,11 +242,6 @@ function DashboardTile(props: TileProps) {
             rows: Math.min(Math.max(drag.start.rows + dRows, drag.minRows), MAX_ROWS),
           };
     props.setPreview({ id: props.id, placement: next });
-    // Smooth fractional offset so the tile follows the pointer without snapping.
-    props.setDragOffset({
-      x: (rawCols - dCols) * drag.cellW,
-      y: (rawRows - dRows) * drag.rowStep,
-    });
   };
 
   const onUp = (event: PointerEvent): void => {
@@ -271,7 +259,19 @@ function DashboardTile(props: TileProps) {
     const inFlight = props.preview();
     props.setPreview(null);
     if (inFlight !== null && inFlight.id === props.id) {
-      props.onPlace(props.id, inFlight.placement);
+      // Check collision: if the target cell overlaps another tile, revert.
+      const target = inFlight.placement;
+      const occupied = props.instances().some((w) => {
+        if (w.id === props.id) return false;
+        const otherSizing = sizingFor(props.apps, props.owner, w.widget);
+        const other = placementOf(w, otherSizing);
+        const colOverlap = target.col < other.col + other.span && target.col + target.span > other.col;
+        const rowOverlap = target.row < other.row + other.rows && target.row + target.rows > other.row;
+        return colOverlap && rowOverlap;
+      });
+      if (!occupied) {
+        props.onPlace(props.id, inFlight.placement);
+      }
     }
   };
 
@@ -379,10 +379,8 @@ function DashboardTile(props: TileProps) {
           props.setPreview(null);
         }
       }}
-      onClick={() => {
-        if (props.editing()) {
-          props.onSelect(props.id);
-        }
+      onClick={(event) => {
+        event.stopPropagation();
       }}
     >
       <Show when={props.editing() && widget() !== undefined}>
