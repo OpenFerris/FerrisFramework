@@ -767,8 +767,6 @@
   .ferris-dashboard-tile[data-dragging] {
     transition-property: none;
     box-shadow: var(--shadow-lift);
-    opacity: 0.85;
-    transform: scale(1.02);
   }
 
   .ferris-dashboard-tile__chrome {
