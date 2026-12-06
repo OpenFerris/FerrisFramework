@@ -313,67 +313,6 @@ export function DashboardGrid(props: DashboardGridProps) {
         onRemove={removeWidget}
       />
 
-      {/* Live preview panel, shown when settings are open */}
-      <Show when={settingsOpen()}>
-        <div class="fixed left-4 top-1/2 z-[9999] -translate-y-1/2 rounded-lg border-2 border-primary bg-popover p-4 shadow-2xl">
-          <svg
-            viewBox="0 0 300 180"
-            class="h-40 w-64"
-            role="img"
-            aria-label={t("views.dashboard.configuration")}
-          >
-            <rect
-              x="0"
-              y="0"
-              width="300"
-              height="180"
-              rx={effective().border_radius ?? 0}
-              fill={effective().background_custom ?? "var(--background)"}
-              stroke="var(--border)"
-              stroke-width="1"
-            />
-            {/* Grid lines */}
-            <g stroke="var(--border)" stroke-width="0.5" opacity="0.4">
-              {Array.from({ length: 4 }, (_, i) => {
-                const gap = (effective().gap_px ?? 8) / 2;
-                const pad = (effective().padding_px ?? 8) / 2;
-                const cellW = (300 - pad * 2 - gap * 3) / 4;
-                const x = pad + i * (cellW + gap);
-                return <line x1={x} y1={pad} x2={x} y2={180 - pad} />;
-              })}
-              {Array.from({ length: 3 }, (_, i) => {
-                const gap = (effective().gap_px ?? 8) / 2;
-                const pad = (effective().padding_px ?? 8) / 2;
-                const cellH = (180 - pad * 2 - gap * 2) / 3;
-                const y = pad + i * (cellH + gap);
-                return <line x1={pad} y1={y} x2={300 - pad} y2={y} />;
-              })}
-            </g>
-            {/* Sample tiles */}
-            <rect
-              x={(effective().padding_px ?? 8) / 2}
-              y={(effective().padding_px ?? 8) / 2}
-              width={(300 - (effective().padding_px ?? 8)) / 2 - (effective().gap_px ?? 8) / 2}
-              height={(180 - (effective().padding_px ?? 8)) / 3 - (effective().gap_px ?? 8) / 2}
-              rx={effective().border_radius ?? 0}
-              fill="var(--card)"
-              stroke="var(--border)"
-              stroke-width="0.5"
-            />
-            <rect
-              x={(300 - (effective().padding_px ?? 8)) / 2 + (effective().gap_px ?? 8) / 2}
-              y={(effective().padding_px ?? 8) / 2}
-              width={(300 - (effective().padding_px ?? 8)) / 2 - (effective().gap_px ?? 8) / 2}
-              height={(180 - (effective().padding_px ?? 8)) / 3 - (effective().gap_px ?? 8) / 2}
-              rx={effective().border_radius ?? 0}
-              fill="var(--card)"
-              stroke="var(--border)"
-              stroke-width="0.5"
-            />
-          </svg>
-        </div>
-      </Show>
-
       <BoardSettings
         open={settingsOpen()}
         scope={scope()}
