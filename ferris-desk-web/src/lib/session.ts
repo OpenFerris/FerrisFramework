@@ -33,7 +33,7 @@ export type SessionProbe =
   | { kind: "anonymous" }
   | { kind: "offline"; message: string };
 
-export type LoginResult =
+type LoginResult =
   | { kind: "signed_in"; user: WebUser }
   | { kind: "mfa_required"; challenge: string }
   | { kind: "failed"; message: string; status: number };
@@ -43,7 +43,7 @@ function isSuccess(outcome: FetchOutcome): boolean {
 }
 
 /** The API's human message, falling back to the status and the raw body. */
-export function outcomeMessage(outcome: FetchOutcome): string {
+function outcomeMessage(outcome: FetchOutcome): string {
   if (!outcome.ok) {
     return outcome.message;
   }

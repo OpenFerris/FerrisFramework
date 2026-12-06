@@ -10,7 +10,7 @@
 import type { FormView } from "@/types/bridge";
 import { apiGet } from "@/lib/effects";
 
-export interface FormTourStep {
+interface FormTourStep {
   fieldname: string;
   title: string;
   description: string;

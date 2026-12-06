@@ -16,7 +16,7 @@
 
 import type { AppUi, Dashboard, WebsiteRoute } from "@/components/dashboard/model";
 
-export type PluginRoute =
+type PluginRoute =
   | { kind: "none" }
   | { kind: "dashboard"; owner: string; dashboard: Dashboard }
   | { kind: "website"; owner: string; route: WebsiteRoute };

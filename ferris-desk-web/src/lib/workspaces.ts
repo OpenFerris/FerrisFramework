@@ -42,7 +42,7 @@ export { workspacePageName, workspacePageRoute } from "./modules";
 /* -------------------------------------------------------------------------- */
 
 /** The answer of every call here: a value or the server's own message. */
-export type WorkspaceResult<T> =
+type WorkspaceResult<T> =
   | { ok: true; value: T }
   | { ok: false; message: string; status: number };
 
@@ -67,7 +67,7 @@ let pagesCache: DeskModule[] | null = null;
 let pagesInFlight: Promise<WorkspaceResult<DeskModule[]>> | null = null;
 
 /** Forget the cached page list (after a write, a delete or a reset). */
-export function invalidateWorkspacePages(): void {
+function invalidateWorkspacePages(): void {
   pagesCache = null;
   pagesInFlight = null;
 }
@@ -323,7 +323,7 @@ export function markWorkspacesWithPages(
 /* -------------------------------------------------------------------------- */
 
 /** A destination a block opens: a Desk route or an approved external URL. */
-export interface ResolvedLink {
+interface ResolvedLink {
   href: string;
   /** `true` when the browser opens a new tab instead of the router. */
   external: boolean;
@@ -368,7 +368,7 @@ export function documentHref(module: string, doctype: string, name: string): str
 }
 
 /** A configured `Dashboard` record opens its dashboard document route. */
-export function dashboardHref(module: string, name: string): string {
+function dashboardHref(module: string, name: string): string {
   return documentHref(module, "Dashboard", name);
 }
 
@@ -462,7 +462,7 @@ export function visibleBlocks(blocks: readonly WorkspaceBlock[] | undefined): Wo
 }
 
 /** One link card: a `Card Break` header and the links under it. */
-export interface WorkspaceLinkCard {
+interface WorkspaceLinkCard {
   id: string;
   label: string;
   icon: string | null;
@@ -536,7 +536,7 @@ export function numberCardOperation(fn: string | null | undefined): AggregateOpe
 }
 
 /** What a `Dashboard Chart` totals: its value field, or a plain count. */
-export interface ChartAggregate {
+interface ChartAggregate {
   operation: AggregateOperation;
   field: string | null;
 }

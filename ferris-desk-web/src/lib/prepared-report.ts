@@ -50,7 +50,7 @@ export interface PreparedReport {
 }
 
 /** One page of a prepared result, already shaped for `ReportTable`. */
-export interface PreparedReportPage {
+interface PreparedReportPage {
   page: number;
   pageSize: number;
   totalRows: number;

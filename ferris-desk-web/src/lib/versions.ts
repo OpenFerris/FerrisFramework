@@ -53,7 +53,7 @@ export type VersionChangeType =
   | "Delete"
   | "Restore";
 
-export interface VersionFieldDiff {
+interface VersionFieldDiff {
   field: string;
   old: JsonValue;
   new: JsonValue;
@@ -80,7 +80,7 @@ export interface VersionHistory {
   writeBlocked: string | null;
 }
 
-export interface RestoreResult {
+interface RestoreResult {
   restoredVersion: number;
   /** The new tip the restore itself recorded. */
   version: number;
@@ -337,7 +337,7 @@ function serverMessage(outcome: FetchOutcome): string | null {
   return null;
 }
 
-export type VersionsLoad =
+type VersionsLoad =
   | { kind: "loaded"; history: VersionHistory }
   | { kind: "missing" }
   | { kind: "failed"; status: number; message: string | null };
@@ -375,7 +375,7 @@ export async function fetchVersions(doctype: string, name: string): Promise<Vers
   return { kind: "loaded", history };
 }
 
-export type RestoreOutcome =
+type RestoreOutcome =
   | { kind: "restored"; result: RestoreResult }
   | { kind: "failed"; status: number; message: string | null };
 

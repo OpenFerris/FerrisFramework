@@ -461,7 +461,7 @@ export function LayoutSettings(props: LayoutSettingsProps) {
             <Show
               when={!unsupported(tab() as ViewKind)}
               fallback={
-                <p class="rounded-lg border border-dashed bg-muted/40 p-3 text-xs text-muted-foreground">
+                <p class="rounded-lg bg-muted/40 p-3 text-xs text-muted-foreground">
                   {t("components.form.view.report_detail")}
                 </p>
               }

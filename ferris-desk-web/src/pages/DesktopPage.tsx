@@ -390,7 +390,7 @@ export default function DesktopPage() {
             }
           >
             <div class="grid gap-5 lg:grid-cols-[minmax(0,1fr)_18rem]">
-              <section class="rounded-3xl border border-border bg-card p-4 shadow-[var(--shadow-soft)] sm:p-6">
+              <section class="rounded-lg border border-border bg-background p-4 sm:p-6">
                 <div class="mb-5 flex flex-wrap items-end justify-between gap-2">
                   <div class="flex flex-col gap-0.5">
                     <h2 class="text-sm font-semibold text-foreground">
@@ -421,7 +421,7 @@ export default function DesktopPage() {
                 />
               </section>
 
-              <aside class="flex h-fit flex-col gap-4 rounded-3xl border border-border bg-card p-5 shadow-[var(--shadow-soft)]">
+              <aside class="flex h-fit flex-col gap-4 rounded-lg border border-border bg-background p-5">
                 <div class="flex flex-col gap-1">
                   <h2 class="text-sm font-semibold text-foreground">
                     {tOr("desk.desktop.tools", "Desk tools")}

@@ -9,7 +9,7 @@
 
 import type { SessionProbe } from "./session";
 
-export type ExpiryDecision =
+type ExpiryDecision =
   /** The probe still knows a user: the 401 was transient, keep the page. */
   | "ignore"
   /** A signed-in user whose session is gone: raise the relogin dialog. */

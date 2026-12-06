@@ -38,7 +38,7 @@ export function FieldEditor(props: FieldEditorProps) {
   };
 
   return (
-    <div class="flex flex-col gap-3 rounded-lg border border-border bg-background p-3">
+    <div class="flex flex-col gap-3 rounded-lg bg-background p-3">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h3 class="text-sm font-medium text-foreground">
           {tOr("views.doctype_builder.field_heading", "Field {index}", [

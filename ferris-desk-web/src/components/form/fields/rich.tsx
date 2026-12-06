@@ -268,7 +268,7 @@ export function MarkdownControl(props: ControlProps) {
           />
         }
       >
-        <div class="min-h-24 rounded-md border bg-card p-3 text-sm leading-relaxed text-card-foreground">
+        <div class="min-h-24 rounded-md border bg-background p-3 text-sm leading-relaxed">
           <Show
             when={!loading()}
             fallback={<p class="text-sm text-muted-foreground">{t("components.form.field.preview_loading")}</p>}

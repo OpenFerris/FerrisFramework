@@ -86,7 +86,7 @@ const CAPTION =
 
 /** The arrange-mode controls, a small pill in the tile's top-right corner. */
 const OVERLAY =
-  "absolute top-0 right-0 z-10 flex items-center gap-0.5 rounded-full border border-border bg-background/95 p-0.5 shadow-xs";
+  "absolute top-0 right-0 z-10 flex items-center gap-0.5 rounded-full border border-border bg-background/95 p-0.5 ";
 
 /** The translated name of a folder icon key (the persisted value stays ASCII). */
 export function folderIconLabel(value: string): string {
@@ -273,7 +273,7 @@ function WorkspaceTile(props: {
 
           <DropdownMenu>
             <DropdownMenuTrigger
-              class="size-6 shrink-0 rounded-full border-0 bg-transparent px-0 py-0 text-muted-foreground shadow-none hover:bg-muted hover:text-foreground"
+              class="size-6 shrink-0 rounded-full border-0 bg-transparent px-0 py-0 text-muted-foreground hover:bg-muted hover:text-foreground"
               aria-label={t("desk.desktop.arrange_actions")}
               title={t("desk.desktop.arrange_actions")}
             >

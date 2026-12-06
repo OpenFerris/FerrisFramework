@@ -26,10 +26,10 @@ import { prettify, readString } from "./collection-meta";
 export type StatusCounts = [draft: number, submitted: number, cancelled: number];
 
 /** The rank `docstatus` has in the three counters. */
-export type StatusRank = 0 | 1 | 2;
+type StatusRank = 0 | 1 | 2;
 
 /** The word the document stores for each rank, in rank order. */
-export const DOCSTATUS_WORDS: readonly [string, string, string] = [
+const DOCSTATUS_WORDS: readonly [string, string, string] = [
   "draft",
   "submitted",
   "cancelled",
@@ -47,7 +47,7 @@ export function docstatusWord(rank: StatusRank): string {
 /* -------------------------------------------------------------------------- */
 
 /** One filter as `filter_fields` in the engine expects it: a 4-tuple row. */
-export function filterTuple(filter: ListFilter): [string, string, string, boolean] {
+function filterTuple(filter: ListFilter): [string, string, string, boolean] {
   return [filter.field, filter.op, filter.value, filter.or];
 }
 
@@ -62,7 +62,7 @@ export function filtersJson(filters: readonly ListFilter[]): string {
 }
 
 /** The operator's form state, one selector per line in the filter card. */
-export interface ReportFilterState {
+interface ReportFilterState {
   /** `"" | "today" | "7d" | "30d" | "90d"`. */
   period: string;
   /** `"" | "draft" | "submitted" | "cancelled"`. */
@@ -114,7 +114,7 @@ export function withStatus(base: readonly ListFilter[], rank: StatusRank): ListF
 /* -------------------------------------------------------------------------- */
 
 /** One counter's answer: the rank it was asked for and the server's `total`. */
-export interface StatusCountResult {
+interface StatusCountResult {
   rank: StatusRank;
   total: number;
 }

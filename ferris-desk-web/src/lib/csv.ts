@@ -7,7 +7,7 @@
  * strings; the dialog maps them to fieldnames and casts the known fieldtypes.
  */
 
-export interface CsvTable {
+interface CsvTable {
   headers: string[];
   rows: string[][];
 }

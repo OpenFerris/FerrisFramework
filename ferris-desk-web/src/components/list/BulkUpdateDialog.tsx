@@ -238,7 +238,7 @@ export function BulkUpdateDialog(props: BulkUpdateDialogProps) {
         <Show
           when={fields().length > 0}
           fallback={
-            <p class="rounded-lg border border-dashed px-3 py-5 text-center text-xs text-muted-foreground">
+            <p class="rounded-lg px-3 py-5 text-center text-xs text-muted-foreground">
               {tOr("views.list.bulk_no_fields", "This DocType has no editable field.")}
             </p>
           }

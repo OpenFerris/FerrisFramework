@@ -18,7 +18,7 @@ import { t } from "@/app/text";
 import { apiGet, apiRequest, errorText } from "./effects";
 
 /** The icon a folder gets until the user picks another one. */
-export const DEFAULT_FOLDER_ICON = "Folder";
+const DEFAULT_FOLDER_ICON = "Folder";
 const DEFAULT_WORKSPACE_ICON = "grid";
 
 /** The short folder icon list the picker offers, as (stored value, glyph name). */
@@ -44,7 +44,7 @@ export const FOLDER_COLORS: ReadonlyArray<readonly [string, string]> = [
 ];
 
 /** One entry of the user's saved arrangement (`DeskIconPlacement`). */
-export interface DeskIconPlacement {
+interface DeskIconPlacement {
   workspace: string;
   folder: string;
   label: string;
@@ -61,11 +61,11 @@ export interface IconDrop {
   after: boolean;
 }
 
-export function dropOnto(target: string | undefined, after: boolean): IconDrop {
+function dropOnto(target: string | undefined, after: boolean): IconDrop {
   return { target, after };
 }
 
-export function dropWithin(folder: string, target: string | undefined, after: boolean): IconDrop {
+function dropWithin(folder: string, target: string | undefined, after: boolean): IconDrop {
   return { inside: folder, target, after };
 }
 
@@ -263,7 +263,7 @@ export function hideIcon(icons: DeskIcon[], id: string, hidden: boolean): DeskIc
 }
 
 /** An id no icon is using, for a new folder. */
-export function newFolderId(icons: DeskIcon[]): string {
+function newFolderId(icons: DeskIcon[]): string {
   let n = icons.length + 1;
   while (icons.some((icon) => icon.id === `folder-${n}`)) {
     n += 1;

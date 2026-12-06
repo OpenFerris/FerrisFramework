@@ -103,7 +103,7 @@ describe("ButtonControl", () => {
 
   it("treats the option text as the row name and trims it", () => {
     const ctx = context();
-    control(ctx, field({ options: "  archive  " }));
+    control(ctx, field({ options: " archive " }));
 
     fireEvent.click(screen.getByRole("button", { name: "Archive" }));
 

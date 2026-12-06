@@ -50,7 +50,7 @@ export function ImageControl(props: ControlProps) {
       <Show
         when={source() !== ""}
         fallback={
-          <p class="rounded-lg border border-dashed px-3 py-4 text-center text-xs text-muted-foreground">
+          <p class="rounded-lg px-3 py-4 text-center text-xs text-muted-foreground">
             {t("components.form.image.no_source")}
           </p>
         }
@@ -58,7 +58,7 @@ export function ImageControl(props: ControlProps) {
         <Show
           when={value() !== ""}
           fallback={
-            <p class="rounded-lg border border-dashed px-3 py-4 text-center text-xs text-muted-foreground">
+            <p class="rounded-lg px-3 py-4 text-center text-xs text-muted-foreground">
               {t("components.form.image.empty")}
             </p>
           }
@@ -121,7 +121,7 @@ export function AttachControl(props: ControlProps) {
   return (
     <div class="flex min-w-0 flex-col gap-2" data-name="__AttachField">
       <Show when={props.field.value.text.trim() !== ""}>
-        <div class="flex items-center gap-3 rounded-xl border bg-card p-2 text-card-foreground">
+        <div class="flex items-center gap-3 rounded-xl bg-background p-2">
           <span class="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-muted text-muted-foreground">
             <Show
               when={image()}
@@ -311,7 +311,7 @@ export function AttachmentGalleryControl(props: ControlProps) {
       data-name="__AttachmentGalleryField"
     >
       <Show when={props.ctx.isNew}>
-        <p class="rounded-lg border border-dashed px-3 py-4 text-center text-xs text-muted-foreground">
+        <p class="rounded-lg px-3 py-4 text-center text-xs text-muted-foreground">
           {t("components.form.gallery.save_first")}
         </p>
       </Show>
@@ -335,7 +335,7 @@ export function AttachmentGalleryControl(props: ControlProps) {
         </Show>
 
         <Show when={!loading() && items().length === 0}>
-          <p class="rounded-lg border border-dashed px-3 py-4 text-center text-xs text-muted-foreground">
+          <p class="rounded-lg px-3 py-4 text-center text-xs text-muted-foreground">
             {t("components.form.gallery.empty")}
           </p>
         </Show>
@@ -343,7 +343,7 @@ export function AttachmentGalleryControl(props: ControlProps) {
         <div class="grid grid-cols-2 gap-2 sm:grid-cols-3">
           <For each={items()}>
             {(item) => (
-              <figure class="flex min-w-0 flex-col gap-1 rounded-lg border bg-card p-2">
+              <figure class="flex min-w-0 flex-col gap-1 rounded-lg bg-background p-2">
                 <a href={item.file_url} target="_blank" rel="noreferrer noopener" class="block">
                   <Show
                     when={/\.(png|jpe?g|gif|webp|svg)(\?|$)/i.test(item.file_name) || item.file_url.startsWith("data:image/")}

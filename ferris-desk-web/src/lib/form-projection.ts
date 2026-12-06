@@ -20,7 +20,7 @@ export interface FormNeighbors {
   next: string | null;
 }
 
-export interface FormProjection {
+interface FormProjection {
   neighbors: FormNeighbors | null;
   liked: boolean | null;
   likeCount: number | null;
@@ -102,7 +102,7 @@ export function readAllowPrint(meta: unknown): boolean | null {
     : null;
 }
 
-export interface FormEngagementState {
+interface FormEngagementState {
   liked: boolean;
   likeCount: number;
 }

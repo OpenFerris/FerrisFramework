@@ -16,7 +16,7 @@ const DAY = 24 * HOUR;
 const MONTH = 30 * DAY;
 
 /** Compact age of an RFC 3339 stamp, plus the readable date for a tooltip. */
-export interface StampAge {
+interface StampAge {
   /** `now`, `4m`, `3h`, `2d`, `5mo`, or an em dash when the stamp is unusable. */
   age: string;
   /** `dd/mm/yyyy hh:mm` in local time, empty when the stamp is unusable. */
@@ -64,7 +64,7 @@ function formatExact(stamp: Date): string {
 }
 
 /** `docstatus` as the row badge reads it: draft, submitted or cancelled. */
-export type DocStatus = "draft" | "submitted" | "cancelled";
+type DocStatus = "draft" | "submitted" | "cancelled";
 
 /** Normalise the stamped value (the engine stores words; legacy rows used 0/1/2). */
 export function docStatus(value: JsonValue | undefined): DocStatus {

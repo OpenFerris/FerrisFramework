@@ -231,7 +231,7 @@ export function SavedReportResult(props: SavedReportResultProps) {
       <Show when={props.prepared}>
         {(run) => (
           <div
-            class="flex flex-col gap-2 rounded-xl border bg-card p-4 text-card-foreground"
+            class="flex flex-col gap-2 rounded-xl bg-background p-4"
             role="status"
             aria-live="polite"
             data-print-hide
@@ -305,7 +305,7 @@ export function SavedReportResult(props: SavedReportResultProps) {
       <Show when={executable()}>
         <Show when={filtered()}>
           <div
-            class="flex flex-col gap-3 rounded-xl border bg-card p-4 text-card-foreground"
+            class="flex flex-col gap-3 rounded-xl bg-background p-4"
             data-print-hide
           >
             <div class="flex flex-wrap items-start justify-between gap-2">
@@ -403,7 +403,7 @@ export function SavedReportResult(props: SavedReportResultProps) {
 
         <Show when={props.loading}>
           <div
-            class="flex flex-col gap-2 rounded-xl border border-border p-4"
+            class="flex flex-col gap-2 rounded-xl p-4"
             role="status"
             aria-live="polite"
           >
@@ -424,7 +424,7 @@ export function SavedReportResult(props: SavedReportResultProps) {
             !props.queryHasRun
           }
         >
-          <p class="rounded-lg border border-dashed px-3 py-5 text-center text-sm text-muted-foreground">
+          <p class="rounded-lg px-3 py-5 text-center text-sm text-muted-foreground">
             {tOr(
               "views.report.builder.query_run_hint",
               "Set the report filters and run it to see rows.",

@@ -239,8 +239,8 @@ export function VersionHistory(props: VersionHistoryProps) {
               return (
                 <li
                   class={[
-                    "overflow-hidden rounded-xl border bg-card transition-colors",
-                    open() ? "border-ring/60 shadow-xs" : "border-border",
+                    "overflow-hidden rounded-xl bg-background transition-colors",
+                    open() ? "border-ring/60 " : "border-border",
                   ]}
                 >
                   <button
@@ -326,7 +326,7 @@ export function VersionHistory(props: VersionHistoryProps) {
                       </div>
 
                       <Show when={entry.comment !== null && entry.comment.trim() !== ""}>
-                        <p class="mb-3 rounded-lg border bg-background px-3 py-2 text-xs text-muted-foreground">
+                        <p class="mb-3 rounded-lg bg-background px-3 py-2 text-xs text-muted-foreground">
                           {entry.comment}
                         </p>
                       </Show>
@@ -334,12 +334,12 @@ export function VersionHistory(props: VersionHistoryProps) {
                       <Show
                         when={entry.changes.length > 0}
                         fallback={
-                          <p class="rounded-lg border border-dashed px-3 py-4 text-center text-xs text-muted-foreground">
+                          <p class="rounded-lg px-3 py-4 text-center text-xs text-muted-foreground">
                             {tOr("views.versions.no_changes", "No visible field changes.")}
                           </p>
                         }
                       >
-                        <div class="min-w-0 overflow-x-auto rounded-lg border bg-card">
+                        <div class="min-w-0 overflow-x-auto rounded-lg bg-background">
                           <table class="w-full min-w-[420px] border-collapse text-sm">
                             <caption class="sr-only">
                               {tOr(

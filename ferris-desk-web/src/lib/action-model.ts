@@ -25,15 +25,15 @@ export type ActionContext = "document" | "collection" | "both" | "global";
 export type ActionTarget = "document" | "selection" | "query" | "none";
 
 /** Where the bar paints the row. `button` is reserved for a `Button` field. */
-export type ActionPlacement = "menu" | "toolbar" | "primary" | "button";
+type ActionPlacement = "menu" | "toolbar" | "primary" | "button";
 
-export type ActionVariant = "default" | "primary" | "danger";
+type ActionVariant = "default" | "primary" | "danger";
 
 /** What the success handler reloads. `auto` means "the surface decides". */
 export type ActionRefresh = "auto" | "document" | "list" | "none";
 
 /** How the outcome is painted. */
-export type ActionResultView = "toast" | "dialog" | "none";
+type ActionResultView = "toast" | "dialog" | "none";
 
 /**
  * The synthetic facts a rule expression may name, plus the document itself.

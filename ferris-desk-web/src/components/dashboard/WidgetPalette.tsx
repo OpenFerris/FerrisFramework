@@ -155,7 +155,7 @@ function ShelfCard(props: {
   return (
     <button
       type="button"
-      class="flex w-full flex-col overflow-hidden rounded-lg border border-border bg-card text-left transition-colors hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+      class="flex w-full flex-col overflow-hidden rounded-lg bg-background text-left transition-colors hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
       onClick={props.onClick}
     >
       <span class="flex items-center gap-3 border-b border-border px-3 py-2">
@@ -188,7 +188,7 @@ function WidgetCard(props: { entry: CatalogEntry; onAdd: () => void }) {
   return (
     <button
       type="button"
-      class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-border bg-card text-left transition-colors hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+      class="flex h-full w-full flex-col overflow-hidden rounded-lg bg-background text-left transition-colors hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
       onClick={props.onAdd}
     >
       <span class="flex items-start justify-between gap-2 border-b border-border px-3 py-2">
@@ -247,7 +247,7 @@ function WidgetPreview(props: { def: WidgetDef; owner: string }) {
       ["title", props.def.label === "" ? `${props.owner}.${props.def.name}` : props.def.label],
     ]);
   return (
-    <span class="flex aspect-[4/3] w-full items-center justify-center overflow-hidden rounded border border-border bg-card">
+    <span class="flex aspect-[4/3] w-full items-center justify-center overflow-hidden rounded border border-border bg-background">
       <Show
         when={src() !== null && !failed()}
         fallback={<KindPreview kind={props.def.type} />}

@@ -146,7 +146,7 @@ export function WebsitePage(props: WebsitePageProps): JSX.Element {
         {(message) => (
           <div class="p-4">
             <div
-              class="rounded-md border border-dashed p-3 text-xs text-destructive"
+              class="rounded-md p-3 text-xs text-destructive"
               role="alert"
               data-route={props.route.path}
             >

@@ -22,7 +22,7 @@ import type {
 } from "../types/bridge";
 import { parseEnvelope } from "../types/bridge";
 
-export type DeskFeature = "form" | "list";
+type DeskFeature = "form" | "list";
 
 /** Exports `ferris-desk-wasm` provides under every feature. */
 export interface RulesArtifact {
@@ -64,7 +64,7 @@ export interface ListArtifact extends RulesArtifact {
   list_close: (handle: number) => void;
 }
 
-export type DeskArtifact = FormArtifact | ListArtifact;
+type DeskArtifact = FormArtifact | ListArtifact;
 
 /** Why an artifact could not be loaded. Both cases render instructions. */
 export interface WasmFailure {
@@ -76,7 +76,7 @@ export interface WasmFailure {
   detail: string;
 }
 
-export type WasmLoad<M> =
+type WasmLoad<M> =
   | { ok: true; module: M; url: string; version: string }
   | WasmFailure;
 
@@ -186,7 +186,7 @@ async function load(feature: DeskFeature): Promise<WasmLoad<DeskArtifact>> {
  * The URL the browser fetches. `/pkg/` is served by the Vite plugin in
  * development and copied into `dist/pkg/` by the build.
  */
-export function artifactUrl(feature: DeskFeature): string {
+function artifactUrl(feature: DeskFeature): string {
   const base = import.meta.env.BASE_URL || "/";
   const prefix = base.endsWith("/") ? base : `${base}/`;
   return `${prefix}pkg/desk_${feature}.js`;

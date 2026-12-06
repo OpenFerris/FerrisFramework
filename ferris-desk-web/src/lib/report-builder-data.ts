@@ -184,7 +184,7 @@ export async function createListReport(
   return { ok: true, value: saved };
 }
 
-export interface UpdateListReportInput {
+interface UpdateListReportInput {
   /** The `Report` document name. */
   name: string;
   /** The user-visible `report_name`. */
@@ -250,7 +250,7 @@ export async function deleteSavedReport(name: string): Promise<ReportLoad<null>>
 }
 
 /** One page of rows for a saved definition. */
-export interface ReportRows {
+interface ReportRows {
   data: JsonValue[];
   total: number;
 }

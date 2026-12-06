@@ -151,7 +151,7 @@ export function GeolocationControl(props: ControlProps) {
       <div
         ref={(node) => (mapNode = node)}
         id={mapId()}
-        class="ferris-geo-map h-64 w-full overflow-hidden rounded-md border bg-card"
+        class="ferris-geo-map h-64 w-full overflow-hidden rounded-md border bg-background"
         role="region"
         aria-label={t("components.form.field.map_aria", [["label", label()]])}
         aria-busy={ariaBool(!ready() && !unavailable())}

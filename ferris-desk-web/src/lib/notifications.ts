@@ -241,12 +241,12 @@ export function formatEventStart(rfc3339: string): string {
   return `${pad(date.getUTCDate())}/${pad(date.getUTCMonth() + 1)}/${date.getUTCFullYear()} · ${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}`;
 }
 
-export interface NotificationStreamHandlers {
+interface NotificationStreamHandlers {
   onNotification: (item: Notification) => void;
   onStatus: (status: "open" | "error") => void;
 }
 
-export interface NotificationStream {
+interface NotificationStream {
   close: () => void;
 }
 

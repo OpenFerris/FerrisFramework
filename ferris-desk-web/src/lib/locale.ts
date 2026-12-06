@@ -14,7 +14,7 @@
 
 import { apiGet } from "./effects";
 
-export interface LocalePolicy {
+interface LocalePolicy {
   default: string;
   supported: string[];
 }

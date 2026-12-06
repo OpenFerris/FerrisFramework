@@ -41,13 +41,4 @@ export function documentPath(module: string, doctype: string, name: string): str
   return `/desk/${encodeURIComponent(module)}/${encodeURIComponent(doctype)}/${encodeURIComponent(name)}`;
 }
 
-/**
- * A metadata column width (`120px`, `20%`, `8rem`, `10ch`) or a safe default.
- * Widths come from server metadata, so they are validated before becoming CSS.
- */
-export function safeWidth(width: string | null): string {
-  if (width !== null && /^\d+(\.\d+)?(px|rem|em|%|ch)$/.test(width)) {
-    return width;
-  }
-  return "minmax(8rem, 1fr)";
-}
+

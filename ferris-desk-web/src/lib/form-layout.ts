@@ -21,14 +21,14 @@ import type { FieldState, FormSection, JsonValue } from "@/types/bridge";
 import { isRecord, stringOf } from "./form-values";
 
 /** The three layout markers: they carry no value and never render a control. */
-export const LAYOUT_BREAKS: ReadonlySet<string> = new Set([
+const LAYOUT_BREAKS: ReadonlySet<string> = new Set([
   "Tab Break",
   "Section Break",
   "Column Break",
 ]);
 
 /** Child-row bookkeeping columns: never shown, never edited. */
-export const CHILD_BOOKKEEPING: ReadonlySet<string> = new Set([
+const CHILD_BOOKKEEPING: ReadonlySet<string> = new Set([
   "name",
   "owner",
   "creation",
@@ -50,7 +50,7 @@ export function fieldOptions(field: FieldState): string[] {
   return splitOptions(field.options);
 }
 
-export function splitOptions(raw: string | null | undefined): string[] {
+function splitOptions(raw: string | null | undefined): string[] {
   if (raw === null || raw === undefined) {
     return [];
   }
@@ -60,7 +60,7 @@ export function splitOptions(raw: string | null | undefined): string[] {
     .filter((option) => option !== "");
 }
 
-export interface ProjectedEntry {
+interface ProjectedEntry {
   kind: "field" | "table";
   /** Index into `fields`. */
   index: number;
@@ -76,7 +76,7 @@ export function itemIndex(item: FormSection["items"][number]): number {
   return "Field" in item ? item.Field : item.Table;
 }
 
-export function itemKind(item: FormSection["items"][number]): "field" | "table" {
+function itemKind(item: FormSection["items"][number]): "field" | "table" {
   return "Field" in item ? "field" : "table";
 }
 

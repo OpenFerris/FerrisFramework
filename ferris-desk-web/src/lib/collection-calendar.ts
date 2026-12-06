@@ -133,7 +133,7 @@ export function addDays(day: string, offset: number): string {
 }
 
 /** The first day of `day`'s month. */
-export function monthStart(day: string): string {
+function monthStart(day: string): string {
   const parts = dayParts(day);
   return parts === null ? day : `${pad(parts.year, 4)}-${pad(parts.month)}-01`;
 }
@@ -223,7 +223,7 @@ export interface CalendarEntry {
   multiDay: boolean;
 }
 
-export interface CalendarQuery {
+interface CalendarQuery {
   startField: string;
   endField: string | null;
   titleField: string;
@@ -430,7 +430,7 @@ export function readCalendarMeta(value: unknown, override?: string | null): Cale
 }
 
 /** One configured calendar field the metadata no longer declares. */
-export interface StaleCalendarField {
+interface StaleCalendarField {
   /** Catalogue key of the setting's label (`views.calendar.date_field`, …). */
   labelKey: string;
   field: string;

@@ -21,7 +21,7 @@ import {
 import type { Row } from "./rows";
 import type { ListColumn } from "@/types/bridge";
 
-export type ExportOutcome =
+type ExportOutcome =
   | { ok: true; count: number }
   | { ok: false; reason: "empty" | "download" };
 
@@ -41,12 +41,12 @@ export function exportDocuments(
   return { ok: true, count: rows.length };
 }
 
-export type FilteredExportOutcome =
+type FilteredExportOutcome =
   | { ok: true }
   | { ok: false; message: string; unavailable?: boolean };
 
 /** The progress a bulk export job reports. */
-export interface ExportJobProgress {
+interface ExportJobProgress {
   state: "queued" | "running" | "completed" | "failed" | "cancelled";
   processed: number;
   failed: number;

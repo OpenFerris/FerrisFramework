@@ -34,7 +34,7 @@ export interface LayoutInspectorProps {
 export function LayoutInspector(props: LayoutInspectorProps) {
   return (
     <aside
-      class="flex min-w-0 flex-col gap-2 rounded-xl border bg-card p-3"
+      class="flex min-w-0 flex-col gap-2 rounded-xl bg-background p-3"
       aria-label={t("components.form.edit_mode.field_properties")}
     >
       <h2 class="text-sm font-semibold">

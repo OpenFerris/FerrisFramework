@@ -178,7 +178,7 @@ export function CodeWidget(props: CodeWidgetProps): JSX.Element {
     <div class="flex min-h-0 min-w-0 flex-1 flex-col">
       <Show when={phase() === "error"}>
         <div
-          class="m-3 rounded-md border border-dashed p-3 text-xs text-muted-foreground"
+          class="m-3 rounded-md p-3 text-xs text-muted-foreground"
           role="alert"
           data-name="WidgetPlaceholder"
           data-widget-mount={componentTag(props.component)}

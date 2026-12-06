@@ -25,7 +25,7 @@ import { displayValue } from "./list-meta";
 type Row = Record<string, JsonValue>;
 
 /** The formats the server's `/api/data/export/{doctype}` understands. */
-export type ExportFormat = "csv" | "json";
+type ExportFormat = "csv" | "json";
 
 /** The server export inputs; the same query the visible list runs. */
 export interface FilteredExportInput {

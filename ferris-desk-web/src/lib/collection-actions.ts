@@ -64,7 +64,7 @@ import { documentPath } from "@/lib/rows";
 import { loadDesk, type RulesArtifact } from "@/lib/wasm";
 
 /** Where a collection's documents live: module, DocType and the create URL. */
-export interface CollectionTarget {
+interface CollectionTarget {
   module: string;
   doctype: string;
   /** `/desk/<module>/<doctype>/new`, both segments path-encoded. */
@@ -94,7 +94,7 @@ export function resolveCollectionTarget(
 /* -------------------------------------------------------------------------- */
 
 /** The runner calls the bar needs; `ActionRunner` satisfies it. */
-export type CollectionActionRunner = Pick<
+type CollectionActionRunner = Pick<
   ActionRunner,
   "available" | "run" | "isBusy"
 >;
@@ -111,7 +111,7 @@ export type CollectionActionRunner = Pick<
  * - `target = selection` needs a checked row, `query` always applies, and
  *   `document`/`none` cannot be answered by a collection request.
  */
-export function collectionActionOffered(
+function collectionActionOffered(
   action: DeclaredAction,
   surface: ActionSurface,
 ): boolean {
@@ -186,7 +186,7 @@ function compareActions(left: DeclaredAction, right: DeclaredAction): number {
   return actionLabel(left).localeCompare(actionLabel(right));
 }
 
-export interface CollectionActionMenuOptions {
+interface CollectionActionMenuOptions {
   /** The DocType's declared rows (hidden ones included; filtered here). */
   actions: readonly DeclaredAction[];
   surface: ActionSurface;
@@ -272,12 +272,12 @@ export function collectionActionGroups(
   );
 }
 
-export interface CollectionActionBarOptions extends CollectionActionMenuOptions {
+interface CollectionActionBarOptions extends CollectionActionMenuOptions {
   /** The bar already owns a primary (New, the selection menu). */
   hasPrimary: boolean;
 }
 
-export interface CollectionActionBar {
+interface CollectionActionBar {
   groups: FormBarMenuGroup[];
   buttons: FormBarButton[];
   primary: FormBarPrimary | null;
@@ -338,7 +338,7 @@ export function collectionActionBar(
 /* -------------------------------------------------------------------------- */
 
 /** The state a collection route publishes into the shell bar. */
-export interface CollectionBarOptions {
+interface CollectionBarOptions {
   meta: ListMeta;
   /** The mode this page renders, so the switcher can name it. */
   view: CollectionView;
@@ -427,7 +427,7 @@ export function collectionBarState(options: CollectionBarOptions): FormBarState 
 }
 
 /** The optional surface inputs a collection page can supply. */
-export interface CollectionActionOptions {
+interface CollectionActionOptions {
   /**
    * The runner to use. Omitted in product code: the shell's
    * `ActionRunnerProvider` is mounted once beside the session.

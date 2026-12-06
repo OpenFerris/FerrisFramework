@@ -24,7 +24,7 @@
 :root {
   color-scheme: light;
 
-  --radius: 0.75rem;
+  --radius: 0.5rem;
 
   /* Structural (not part of a theme palette): the Desk's chrome metrics.
      Components read these instead of repeating a width/height literal. */
@@ -62,8 +62,8 @@
   --info-foreground: oklch(0.99 0.004 245);
 
   /* Surfaces */
-  --surface: oklch(0.965 0.006 85);
-  --surface-foreground: oklch(0.215 0.015 260);
+  --surface: var(--muted);
+  --surface-foreground: var(--foreground);
   --overlay: oklch(0.16 0.02 260 / 55%);
 
   /* Desk chrome — the rail is the room's dark timber, the paper is the work. */
@@ -81,8 +81,8 @@
 
   /* Soft embossed paper: one shadow family reads the same in both themes. */
   --shadow-ink: oklch(0.215 0.015 260 / 9%);
-  --shadow-soft: 0 1px 2px var(--shadow-ink), 0 10px 30px -18px var(--shadow-ink);
-  --shadow-lift: 0 2px 4px var(--shadow-ink), 0 18px 40px -22px var(--shadow-ink);
+  --shadow-soft: none;
+  --shadow-lift: none;
 
   /* Desk folder accents (user-chosen, fixed hues). Each one paints a folder
      tile and its picker swatch through `.ferris-desk-folder--*`. */
@@ -126,8 +126,8 @@
   --info-foreground: oklch(0.16 0.02 240);
 
   /* Surfaces */
-  --surface: oklch(0.19 0.014 260);
-  --surface-foreground: oklch(0.96 0.005 85);
+  --surface: var(--muted);
+  --surface-foreground: var(--foreground);
   --overlay: oklch(0 0 0 / 65%);
 
   /* Desk chrome */
@@ -144,8 +144,8 @@
   --topbar-border: oklch(1 0 0 / 10%);
 
   --shadow-ink: oklch(0 0 0 / 45%);
-  --shadow-soft: 0 1px 2px var(--shadow-ink), 0 10px 30px -18px var(--shadow-ink);
-  --shadow-lift: 0 2px 4px var(--shadow-ink), 0 18px 40px -22px var(--shadow-ink);
+  --shadow-soft: none;
+  --shadow-lift: none;
 
   /* Desk folder accents (lighter shades for contrast on dark surfaces). */
   --folder-slate: oklch(0.869 0.022 252.894);

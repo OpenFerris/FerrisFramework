@@ -234,7 +234,7 @@ export function FormEngagement(props: FormEngagementProps) {
 
   return (
     <section
-      class="flex flex-col gap-6 rounded-2xl border border-border/80 bg-card p-4 shadow-[var(--shadow-soft)] sm:p-5"
+      class="flex flex-col gap-6 rounded-2xl bg-background p-4 sm:p-5"
       data-name="FormEngagement"
     >
       <Show when={error()}>
@@ -271,7 +271,7 @@ export function FormEngagement(props: FormEngagementProps) {
         </div>
 
         <Show when={!loading() && thread().roots.length === 0}>
-          <p class="rounded-lg border border-dashed px-3 py-4 text-center text-xs text-muted-foreground">
+          <p class="rounded-lg px-3 py-4 text-center text-xs text-muted-foreground">
             {t("components.form.comments.empty")}
           </p>
         </Show>
@@ -312,7 +312,7 @@ export function FormEngagement(props: FormEngagementProps) {
                     </Button>
                   }
                 >
-                  <div class="flex flex-col gap-2 rounded-lg border bg-card p-2">
+                  <div class="flex flex-col gap-2 rounded-lg bg-background p-2">
                     <Textarea
                       rows={2}
                       value={replyDraft()}
@@ -348,7 +348,7 @@ export function FormEngagement(props: FormEngagementProps) {
         </For>
 
         {/* ---- New comment ---- */}
-        <div class="flex flex-col gap-2 rounded-xl border bg-card p-3">
+        <div class="flex flex-col gap-2 rounded-xl bg-background p-3">
           <Textarea
             rows={2}
             value={draft()}
@@ -408,7 +408,7 @@ export function FormEngagement(props: FormEngagementProps) {
 
         <TabsContent value="activity">
           <Show when={!loading() && history().length === 0}>
-            <p class="rounded-lg border border-dashed px-3 py-4 text-center text-xs text-muted-foreground">
+            <p class="rounded-lg px-3 py-4 text-center text-xs text-muted-foreground">
               {t("components.form.history.empty")}
             </p>
           </Show>
@@ -449,7 +449,7 @@ function ActivityRow(props: { entry: ActivityEntry }) {
   const detail = () => props.entry.detail?.trim() ?? "";
   return (
     <li class="relative flex gap-3" data-name="ActivityEntry">
-      <span class="relative z-10 mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full border bg-card text-muted-foreground shadow-xs">
+      <span class="relative z-10 mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full border bg-background text-muted-foreground">
         <FormIcon name={KIND_ICONS[props.entry.kind]} class="size-3.5" />
       </span>
       <div class="flex min-w-0 flex-1 flex-col gap-1 pb-1">
@@ -493,7 +493,7 @@ function CommentRow(props: { comment: DocComment; compact?: boolean }) {
   const now = Date.now();
   const bubble = () =>
     props.compact === true
-      ? "rounded-lg border bg-card px-3 py-2"
+      ? "rounded-lg bg-background px-3 py-2"
       : "rounded-lg bg-muted/40 px-3 py-2";
   return (
     <div class="flex gap-2.5" data-name="CommentRow">

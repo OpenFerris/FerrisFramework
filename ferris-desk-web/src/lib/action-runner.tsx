@@ -56,13 +56,13 @@ export type {
 } from "@/lib/action-model";
 
 /** The identity the runner uses when a surface did not complete its facts. */
-export interface ActionSessionUser {
+interface ActionSessionUser {
   id: string;
   roles: readonly string[];
 }
 
 /** What `createActionRunner` needs from its owner (`ActionRunnerProvider`). */
-export interface ActionRunnerDeps {
+interface ActionRunnerDeps {
   navigate: (href: string) => void;
   user: () => ActionSessionUser | null;
 }
@@ -91,7 +91,7 @@ function go(href: string, navigate: (href: string) => void): void {
 }
 
 /** The request body the endpoint documents, one shape per context. */
-export function actionRequestBody(
+function actionRequestBody(
   action: DeclaredAction,
   surface: ActionSurface,
   args: Record<string, string>,
@@ -118,7 +118,7 @@ export function actionRequestBody(
 }
 
 /** The endpoint: the row name is the path segment, never the method. */
-export function actionPath(action: DeclaredAction, surface: ActionSurface): string {
+function actionPath(action: DeclaredAction, surface: ActionSurface): string {
   const name = encodeURIComponent(action.name);
   if (action.context === "global" || surface.kind === "global") {
     return `/api/action/global/${name}`;

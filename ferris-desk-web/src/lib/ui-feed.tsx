@@ -122,7 +122,7 @@ export function formViewIn(
   return null;
 }
 
-export interface UiFeedContextValue {
+interface UiFeedContextValue {
   /** Payload fingerprint: the remount gate for the `form.view` host and widgets. */
   revision: Accessor<string>;
   apps: Accessor<AppUi[]>;

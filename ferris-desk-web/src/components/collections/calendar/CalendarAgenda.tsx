@@ -44,7 +44,7 @@ export function CalendarAgenda(props: CalendarAgendaProps) {
       <Show
         when={groups().length > 0}
         fallback={
-          <div class="flex flex-col items-center gap-3 rounded-lg border border-dashed border-border p-4 text-center">
+          <div class="flex flex-col items-center gap-3 rounded-lg p-4 text-center">
             <p class="text-sm text-muted-foreground" role="status">
               {tOr("views.calendar.no_events", "No document falls in the shown period.")}
             </p>
@@ -64,7 +64,7 @@ export function CalendarAgenda(props: CalendarAgendaProps) {
       >
         <For each={groups()}>
           {(group) => (
-            <section class="overflow-hidden rounded-lg border border-border bg-card" aria-labelledby={`agenda-${group.day}`}>
+            <section class="overflow-hidden rounded-lg bg-background" aria-labelledby={`agenda-${group.day}`}>
               <header class="flex items-center justify-between gap-2 border-b border-border px-3 py-2">
                 <h3
                   class="min-w-0 truncate text-sm font-medium text-foreground"

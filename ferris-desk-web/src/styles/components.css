@@ -244,7 +244,7 @@
   .ferris-card {
     background-color: var(--card);
     color: var(--card-foreground);
-    border-color: var(--border);
+    border-color: transparent;
   }
   .ferris-card__description {
     color: var(--muted-foreground);
@@ -303,16 +303,16 @@
    * Surfaces — bento grid, card carousel, drag & drop
    * ------------------------------------------------------------------ */
   .ferris-bento__cell {
-    background-color: var(--muted);
+    background-color: transparent;
   }
   .ferris-card-carousel {
-    background-color: var(--muted);
+    background-color: transparent;
   }
   .ferris-card-carousel__indicator {
-    background-color: var(--background);
+    background-color: var(--muted);
   }
   .ferris-draggable__zone {
-    background-color: var(--muted);
+    background-color: transparent;
   }
 
   /* ------------------------------------------------------------------ *

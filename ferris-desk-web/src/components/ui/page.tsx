@@ -148,7 +148,7 @@ export function PageLoading(props: PageLoadingProps) {
   return (
     <div
       class={cn(
-        "flex flex-col gap-2 rounded-xl border border-border p-4",
+        "flex flex-col gap-2 rounded-xl p-4",
         props.class,
       )}
       role="status"

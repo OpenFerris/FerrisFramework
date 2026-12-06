@@ -16,11 +16,7 @@
 import type { WidgetParam } from "@/components/dashboard/types";
 import type {
   ActionContext,
-  ActionPlacement,
-  ActionRefresh,
-  ActionResultView,
   ActionTarget,
-  ActionVariant,
   DeclaredAction,
 } from "@/lib/action-model";
 
@@ -42,7 +38,7 @@ export interface DocTypeAction {
   hidden: boolean;
 }
 
-export type ActionKind =
+type ActionKind =
   | { kind: "route"; href: string }
   | { kind: "method"; name: string }
   | { kind: "widget"; app: string | null; widget: string };
@@ -253,7 +249,7 @@ export function actionLabel(action: DocTypeAction): string {
   return label !== "" ? label : action.action;
 }
 
-export interface ConnectionDocument {
+interface ConnectionDocument {
   name: string;
   title: string | null;
 }
@@ -308,7 +304,7 @@ export function readConnections(body: unknown): ConnectionGroup[] {
 }
 
 /** One raw field of the effective metadata, when the endpoint sent it. */
-export function readMetaField(
+function readMetaField(
   meta: unknown,
   fieldname: string,
 ): Record<string, unknown> | null {

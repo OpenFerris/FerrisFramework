@@ -18,7 +18,7 @@
  */
 
 /** Closes one handle in the wasm module; the Rust side is idempotent. */
-export type HandleRelease<M> = (module: M, handle: number) => void;
+type HandleRelease<M> = (module: M, handle: number) => void;
 
 export interface HandleLease<M> {
   /** The handle the page owns right now, or `null` between loads. */

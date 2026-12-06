@@ -151,7 +151,7 @@ export interface ListTableProps {
 export function ListSkeleton() {
   return (
     <div
-      class="flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card"
+      class="flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden rounded-xl bg-background"
       aria-busy="true"
     >
       <div class="flex flex-col gap-2 p-3">

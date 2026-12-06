@@ -19,8 +19,6 @@
  * JsBarcode ship no CSS.
  */
 
-import { on } from "@/lib/solid-compat";
-
 /** The subset of the Quill instance this form drives. */
 export interface QuillInstance {
   root: HTMLElement;
@@ -30,7 +28,7 @@ export interface QuillInstance {
   enable(enabled: boolean): void;
 }
 
-export type QuillConstructor = new (
+type QuillConstructor = new (
   container: HTMLElement,
   options: Record<string, unknown>,
 ) => QuillInstance;
@@ -42,7 +40,7 @@ export interface MarkedNamespace {
 /** Leaflet has no bundled types; the surface is reached through this alias. */
 export type LeafletNamespace = Record<string, any>;
 
-export type JsBarcodeRenderer = (
+type JsBarcodeRenderer = (
   element: Element,
   value: string,
   options?: Record<string, unknown>,
@@ -85,7 +83,7 @@ export function loadMarked(): Promise<MarkedNamespace | null> {
 }
 
 /** `leaflet` + its base stylesheet. */
-export function loadLeaflet(): Promise<LeafletNamespace | null> {
+function loadLeaflet(): Promise<LeafletNamespace | null> {
   return cached("Leaflet", async () => {
     const [module] = await Promise.all([
       import("leaflet"),

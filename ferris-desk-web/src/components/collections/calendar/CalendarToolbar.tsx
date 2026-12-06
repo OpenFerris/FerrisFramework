@@ -51,7 +51,7 @@ export function CalendarToolbar(props: CalendarToolbarProps) {
           <Icon name="chevron-right" class="size-4" />
         </Button>
         <div
-          class="ms-1 flex items-center rounded-md border border-border p-0.5"
+          class="ms-1 flex items-center rounded-md p-0.5"
           role="group"
           aria-label={tOr("views.calendar.scale_aria", "Calendar scale")}
         >

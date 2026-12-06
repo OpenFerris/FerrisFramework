@@ -207,7 +207,7 @@ export function DocViewHost(props: DocViewHostProps): JSX.Element {
     <div class="flex min-h-0 flex-col">
       <Show when={phase() === "error"}>
         <div
-          class="rounded-md border border-dashed p-3 text-xs text-destructive"
+          class="rounded-md p-3 text-xs text-destructive"
           role="alert"
         >
           <p>{message() ?? t("components.ext.feed_format_error")}</p>

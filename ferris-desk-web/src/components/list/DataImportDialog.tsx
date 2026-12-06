@@ -383,7 +383,7 @@ export function DataImportDialog(props: DataImportDialogProps) {
           <Show
             when={rows().length > 0}
             fallback={
-              <p class="rounded-lg border border-dashed px-3 py-5 text-center text-xs text-muted-foreground">
+              <p class="rounded-lg px-3 py-5 text-center text-xs text-muted-foreground">
                 {tOr("views.list.import_empty", "Choose a CSV or JSON file to preview.")}
               </p>
             }

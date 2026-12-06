@@ -81,7 +81,7 @@ function WidgetHeader(props: {
 function Placeholder(props: { reference: string; element?: string }) {
   return (
     <div
-      class="m-3 rounded-md border border-dashed p-3 text-xs text-muted-foreground"
+      class="m-3 rounded-md p-3 text-xs text-muted-foreground"
       data-name="WidgetPlaceholder"
       data-widget-mount={props.element}
     >
@@ -184,7 +184,7 @@ function HostBody(props: { def: WidgetDef; params: Array<[string, string]>; refr
     <Show
       when={available()}
       fallback={
-        <div class="m-3 rounded-md border border-dashed p-3 text-xs text-muted-foreground">
+        <div class="m-3 rounded-md p-3 text-xs text-muted-foreground">
           {tOr("views.widget.missing_param", "Missing parameter {param} of {widget}", [
             ["param", "doctype"],
             ["widget", `host.${props.def.name}`],
@@ -215,7 +215,7 @@ function HostBody(props: { def: WidgetDef; params: Array<[string, string]>; refr
         />
       </Show>
       <Show when={!["stat", "trend", "table"].includes(props.def.name)}>
-        <div class="m-3 rounded-md border border-dashed p-3 text-xs text-muted-foreground">
+        <div class="m-3 rounded-md p-3 text-xs text-muted-foreground">
           {tOr("views.widget.unknown_renderer", "Unknown native renderer for {widget}", [
             ["widget", `host.${props.def.name}`],
           ])}

@@ -29,12 +29,12 @@ export function canUseConsole(roles: readonly string[]): boolean {
 }
 
 /** The answer of every console call: a value or the server's own message. */
-export type ConsoleResult<T> =
+type ConsoleResult<T> =
   | { ok: true; value: T }
   | { ok: false; message: string; status: number };
 
 /** One result column, as the report engine serializes it. */
-export interface ConsoleColumn {
+interface ConsoleColumn {
   fieldname: string;
   label: string;
   fieldtype: string;

@@ -64,19 +64,19 @@ export interface KanbanColumn {
  * fallback board labels its columns with them; `lib/report.ts` owns the same
  * tuple for the report's status split.
  */
-export const DOCSTATUS_COLUMNS: readonly [string, string, string] = [
+const DOCSTATUS_COLUMNS: readonly [string, string, string] = [
   "draft",
   "submitted",
   "cancelled",
 ];
 
 /** The read-only `docstatus` board a doctype without a group field gets. */
-export function defaultGroup(): KanbanGroupSpec {
+function defaultGroup(): KanbanGroupSpec {
   return { field: "docstatus", options: [...DOCSTATUS_COLUMNS], movable: false };
 }
 
 /** A `Select` with one option cannot produce a board; a `Link` can. */
-export function groupCandidate(field: MetaField): boolean {
+function groupCandidate(field: MetaField): boolean {
   if (field.fieldtype === "Link") {
     return true;
   }
@@ -97,7 +97,7 @@ function specFor(field: MetaField): KanbanGroupSpec {
  * the read-only `docstatus` board. An explicit `override` (the `group_by` the
  * URL carries) wins when it still names a field.
  */
-export function groupSpec(
+function groupSpec(
   meta: MetaView,
   override?: string | null,
   declaredField?: string | null,
@@ -181,7 +181,7 @@ function docstatusColumn(value: unknown): string | null {
  * the legacy `0`/`1`/`2` onto `draft`/`submitted`/`cancelled`. An object or
  * array has no column of its own and is empty.
  */
-export function columnKey(row: Row, field: string): string {
+function columnKey(row: Row, field: string): string {
   const value = row[field];
   if (field === "docstatus") {
     const word = docstatusColumn(value);

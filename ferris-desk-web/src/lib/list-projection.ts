@@ -18,7 +18,7 @@ import { t } from "@/app/text";
 /** The rows fetched by one request when the core does not say (the Desk: 20). */
 export const DEFAULT_PAGE_SIZE = 20;
 
-export interface ListProjection {
+interface ListProjection {
   /** Rows per request. */
   pageSize: number;
   /** The checked document names. */

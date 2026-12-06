@@ -73,7 +73,7 @@ export function FormBody(props: FormBodyProps) {
     // The document surface is the white card the Desk paints; the banner strip
     // is always mounted (height 0 while empty), which is what keeps the same
     // gap above the fields as the tour row in `form_view/mod.rs`.
-    <div class="flex min-h-full min-w-0 flex-col gap-4 bg-card px-5 py-4 lg:h-full lg:min-h-0 lg:overflow-hidden">
+    <div class="flex min-h-full min-w-0 flex-col gap-4 bg-background px-5 py-4 lg:h-full lg:min-h-0 lg:overflow-hidden">
       <FormBanners view={props.view} />
 
       <form
@@ -213,7 +213,7 @@ export function FormBody(props: FormBodyProps) {
           <div
             class={
               props.columnOccupied
-                ? "order-2 flex min-h-0 w-full min-w-0 flex-col gap-6 rounded-2xl border border-border/80 bg-card p-4 shadow-[var(--shadow-soft)] lg:col-start-2 lg:row-start-1 lg:h-full lg:overflow-y-auto"
+                ? "order-2 flex min-h-0 w-full min-w-0 flex-col gap-6 rounded-2xl bg-background p-4 lg:col-start-2 lg:row-start-1 lg:h-full lg:overflow-y-auto"
                 : "hidden"
             }
           >

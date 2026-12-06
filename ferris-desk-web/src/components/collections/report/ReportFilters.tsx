@@ -50,7 +50,7 @@ export function ReportFilters(props: ReportFiltersProps) {
 
   return (
     <form
-      class="flex flex-col gap-3 rounded-xl border bg-card p-4 text-card-foreground"
+      class="flex flex-col gap-3 rounded-xl bg-background p-4"
       data-print-hide
       onSubmit={(event) => {
         event.preventDefault();

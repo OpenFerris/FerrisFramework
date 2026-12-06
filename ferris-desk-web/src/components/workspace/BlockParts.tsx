@@ -46,7 +46,7 @@ export function ConfigureButton(props: { href: string | null; label?: string }) 
 
 export function Unconfigured(props: { message: string; href: string | null }) {
   return (
-    <div class="flex flex-col gap-2 rounded-lg border border-dashed p-4">
+    <div class="flex flex-col gap-2 rounded-lg p-4">
       <p class="text-sm text-muted-foreground">{props.message}</p>
       <ConfigureButton href={props.href} />
     </div>

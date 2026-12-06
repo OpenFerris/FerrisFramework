@@ -122,7 +122,7 @@ function setWhenPresent(element: Element, name: string, value: string | null | u
 /* The form.view element                                                      */
 /* -------------------------------------------------------------------------- */
 
-export interface ExtensionElementOptions {
+interface ExtensionElementOptions {
   /** Doctype the element is mounted for; stamped as `data-doctype`. */
   doctype?: string;
   /** Document whose fields a `$field` prop projects. */
@@ -144,21 +144,6 @@ export function createExtensionElement(
   return extension.component === "iframe"
     ? createIframeElement(extension, options)
     : createCustomElement(extension, options);
-}
-
-/** Upgrade a subtree, including elements already inside a shadow root. */
-export function upgradeTree(root: Element): void {
-  if (typeof customElements === "undefined") {
-    return;
-  }
-  for (const element of [root, ...root.querySelectorAll("*")]) {
-    try {
-      customElements.upgrade(element);
-    } catch {
-      // A tag the app never defined stays an inert element; the caller keeps
-      // the rest of its surface.
-    }
-  }
 }
 
 function createCustomElement(

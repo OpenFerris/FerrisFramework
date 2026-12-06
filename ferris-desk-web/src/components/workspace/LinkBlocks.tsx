@@ -26,7 +26,7 @@ export function ShortcutTile(props: { page: DeskModule; block: WorkspaceBlock })
   const link = () => blockHref(props.page, props.block, "shortcut");
   const icon = (): string => props.block.icon || "file";
   const tileClass =
-    "flex min-w-0 items-center gap-3 rounded-xl border border-border bg-card p-3 text-left text-sm font-medium text-foreground transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50";
+    "flex min-w-0 items-center gap-3 rounded-xl bg-background p-3 text-left text-sm font-medium text-foreground transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50";
 
   return (
     <Show

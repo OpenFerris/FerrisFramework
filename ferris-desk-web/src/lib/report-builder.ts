@@ -68,7 +68,7 @@ export const LIST_REPORT_TYPE = "List Report";
  * definition and the declared filters come from `GET /api/report/{name}`
  * (`lib/query-report.ts`).
  */
-export const QUERY_REPORT_TYPE = "Query Report";
+const QUERY_REPORT_TYPE = "Query Report";
 
 /**
  * The `Report.report_type` whose Rhai `script` runs on the server.
@@ -77,7 +77,7 @@ export const QUERY_REPORT_TYPE = "Query Report";
  * to `POST /api/report/{name}/run` and paints the columns and rows the engine
  * answers, exactly like a Query Report without declared filters.
  */
-export const SCRIPT_REPORT_TYPE = "Script Report";
+const SCRIPT_REPORT_TYPE = "Script Report";
 
 export const REPORT_DEFINITION_VERSION = 1;
 
@@ -88,7 +88,7 @@ export type ReportSortDirection = "asc" | "desc";
 /** The two export formats the saved-report view offers. */
 export type ReportExportFormat = "csv" | "json";
 
-export interface ReportSort {
+interface ReportSort {
   field: string;
   direction: ReportSortDirection;
 }
@@ -166,7 +166,7 @@ export type ReportDefinitionError =
   | { code: "aggregate_alias"; index: number; alias: string }
   | { code: "unknown_group_fields"; fields: string[] };
 
-export type ReportDefinitionResult =
+type ReportDefinitionResult =
   | { ok: true; definition: ReportDefinition }
   | { ok: false; error: ReportDefinitionError };
 
@@ -187,7 +187,7 @@ function isDirection(value: unknown): value is ReportSortDirection {
 }
 
 /** Field types `sum`/`avg`/`min`/`max` accept, matching the server. */
-export const NUMERIC_REPORT_FIELDTYPES: readonly string[] = [
+const NUMERIC_REPORT_FIELDTYPES: readonly string[] = [
   "Int",
   "Float",
   "Currency",

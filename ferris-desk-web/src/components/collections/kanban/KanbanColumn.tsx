@@ -173,7 +173,7 @@ export function KanbanColumn(props: KanbanColumnProps) {
             }}
           </For>
           <Show when={props.column.cards.length === 0}>
-            <li class="rounded-md border border-dashed border-border px-2 py-3 text-center text-xs text-muted-foreground">
+            <li class="rounded-md px-2 py-3 text-center text-xs text-muted-foreground">
               {tOr("views.common.no_documents", "No documents")}
             </li>
           </Show>

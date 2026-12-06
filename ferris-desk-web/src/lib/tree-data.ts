@@ -20,12 +20,12 @@ export const TREE_PAGE = 500;
 /** Stop after this many pages: a tree over more rows is a report. */
 export const TREE_MAX_PAGES = 5;
 
-export interface TreeListBody {
+interface TreeListBody {
   data: JsonValue[];
   total: number;
 }
 
-export function isTreeListBody(body: unknown): body is TreeListBody {
+function isTreeListBody(body: unknown): body is TreeListBody {
   if (body === null || typeof body !== "object") {
     return false;
   }

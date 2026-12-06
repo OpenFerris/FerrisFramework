@@ -12,7 +12,7 @@
  * testable without a browser.
  */
 
-export type GeoValue =
+type GeoValue =
   | { kind: "none" }
   | { kind: "latlon"; lat: number; lon: number }
   | { kind: "geojson"; value: Record<string, unknown>; text: string };

@@ -62,7 +62,7 @@ export function SectionCard(props: SectionCardProps) {
       class={
         plain()
           ? "min-w-0"
-          : "min-w-0 rounded-2xl border border-border/80 bg-card p-4 shadow-[var(--shadow-soft)] sm:p-5"
+          : "min-w-0 rounded-2xl bg-background p-4 sm:p-5"
       }
       aria-label={heading()}
     >

@@ -34,7 +34,7 @@
 import type { AppUi } from "@/components/dashboard/model";
 import { rawRequest } from "./effects";
 
-export type AssetKind = "script" | "stylesheet";
+type AssetKind = "script" | "stylesheet";
 
 /** `/plugins/{owner}/asset/{path}` — where the host relays an app's UI asset. */
 export function assetUrl(owner: string, path: string): string {
@@ -302,7 +302,7 @@ export function releaseShadowStyles(root: ShadowRoot): void {
  * Start fetching a manifest stylesheet once. A failed fetch is not retried on
  * every mount; a new feed revision produces a new URL and therefore a retry.
  */
-export function ensureStylesheet(url: string, revision = ""): void {
+function ensureStylesheet(url: string, revision = ""): void {
   ensureStylesheetVersioned(withRevision(url, revision));
 }
 

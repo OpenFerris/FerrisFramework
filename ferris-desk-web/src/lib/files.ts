@@ -17,7 +17,7 @@
 
 import { rawRequest } from "./effects";
 
-export interface FileItem {
+interface FileItem {
   id: string;
   name: string;
   content_type: string;

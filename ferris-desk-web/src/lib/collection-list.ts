@@ -23,7 +23,7 @@ import { listCommand, type ListHooks } from "./effects";
 import { openList, type ListArtifact } from "./wasm";
 
 /** The order both collection views read in (the Desk's `creation asc`). */
-export const COLLECTION_ORDER = "creation asc";
+const COLLECTION_ORDER = "creation asc";
 
 /** The view ids, which are also the persisted view keys' last segment. */
 export const KANBAN_VIEW = "kanban";
@@ -36,7 +36,7 @@ export const KANBAN_PAGE = 100;
 export const CALENDAR_PAGE = 500;
 
 /** The saved view a collection opens with: its filters and its order. */
-export function savedView(filters: ListFilter[], orderBy = COLLECTION_ORDER): SavedViewState {
+function savedView(filters: ListFilter[], orderBy = COLLECTION_ORDER): SavedViewState {
   return {
     filters,
     search: "",
@@ -44,7 +44,7 @@ export function savedView(filters: ListFilter[], orderBy = COLLECTION_ORDER): Sa
   };
 }
 
-export interface OpenCollectionOptions {
+interface OpenCollectionOptions {
   artifact: ListArtifact;
   doctype: string;
   /** The DocType's module, for the persisted view key. */
@@ -58,7 +58,7 @@ export interface OpenCollectionOptions {
   hooks: ListHooks;
 }
 
-export type OpenCollectionResult =
+type OpenCollectionResult =
   | { ok: true; handle: number }
   | { ok: false; message: string };
 

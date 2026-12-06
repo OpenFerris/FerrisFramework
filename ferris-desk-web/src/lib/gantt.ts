@@ -53,7 +53,7 @@ export interface GanttConfig {
 }
 
 /** One configured field the metadata no longer declares. */
-export interface StaleGanttField {
+interface StaleGanttField {
   /** Catalogue key of the setting's label (`views.gantt.start_field`, …). */
   labelKey: string;
   field: string;
@@ -310,16 +310,6 @@ export function barsAndTimeline(
   return { bars, timeline: { origin: min, days, truncated: span > GANTT_MAX_DAYS } };
 }
 
-/** The day range a bar covers, clipped to the window; `null` when outside. */
-export function coveredDays(
-  bar: Pick<GanttBar, "start" | "end">,
-  days: number,
-): { start: number; end: number } | null {
-  const start = Math.max(0, bar.start);
-  const end = Math.min(days - 1, bar.end);
-  return end < start ? null : { start, end };
-}
-
 /* -------------------------------------------------------------------------- */
 /* Editing dates                                                              */
 /* -------------------------------------------------------------------------- */
@@ -375,7 +365,7 @@ export function sameRange(left: GanttRange, right: GanttRange): boolean {
  * offset, because replacing the whole value with a day would silently discard
  * them. Anything that does not look like an ISO day keeps the plain date.
  */
-export function dateValueFor(previous: unknown, day: DayNumber): string {
+function dateValueFor(previous: unknown, day: DayNumber): string {
   const iso = formatDay(day);
   if (typeof previous !== "string" || previous.length <= 10) {
     return iso;
@@ -420,7 +410,7 @@ export type GanttZoom = "day" | "week" | "month";
 export const GANTT_ZOOMS: readonly GanttZoom[] = ["day", "week", "month"];
 
 /** One column of the timeline; `startDay`/`endDay` are window offsets. */
-export interface GanttScaleCell {
+interface GanttScaleCell {
   index: number;
   startDay: number;
   endDay: number;
@@ -483,7 +473,7 @@ export function ganttScale(timeline: GanttTimeline, zoom: GanttZoom): GanttScale
 }
 
 /** The index of the column holding `day`, or `null` outside the window. */
-export function cellAt(scale: GanttScale, day: number): number | null {
+function cellAt(scale: GanttScale, day: number): number | null {
   for (const cell of scale.cells) {
     if (day >= cell.startDay && day <= cell.endDay) {
       return cell.index;

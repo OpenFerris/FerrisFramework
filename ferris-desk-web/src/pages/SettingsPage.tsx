@@ -51,7 +51,7 @@ export default function SettingsPage() {
       />
 
       <nav
-        class="flex flex-wrap items-center gap-1 rounded-lg border border-border bg-surface p-1"
+        class="flex flex-wrap items-center gap-1 rounded-lg border border-border bg-background p-1"
         aria-label={tOr("views.settings.sections_aria", "Settings sections")}
       >
         <For each={SETTINGS_TABS}>
@@ -66,7 +66,7 @@ export default function SettingsPage() {
                 href={definition.path}
                 aria-current={active() ? "page" : "false"}
                 class={["inline-flex h-8 items-center rounded-md px-3 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 max-md:h-10", {
-                  "bg-background text-foreground shadow-xs": active(),
+                  "bg-muted text-foreground": active(),
                   "text-muted-foreground hover:bg-accent hover:text-accent-foreground": !active(),
                 }]}
                 onClick={(event) => {

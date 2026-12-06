@@ -168,7 +168,7 @@ export function toDrafts(filters: readonly ListFilter[]): FilterDraft[] {
   }));
 }
 
-export interface SavedViewInput {
+interface SavedViewInput {
   filters: readonly ListFilter[];
   quickFilters: readonly ListFilter[];
   search: string;

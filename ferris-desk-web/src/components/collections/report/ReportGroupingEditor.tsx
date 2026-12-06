@@ -57,7 +57,7 @@ export function ReportGroupingEditor(props: ReportGroupingEditorProps) {
           "Rows sharing these values are combined; the result shows one row per group with the totals below.",
         )}
       </p>
-      <div class="max-h-40 overflow-y-auto rounded-lg border border-border p-2">
+      <div class="max-h-40 overflow-y-auto rounded-lg p-2">
         <ul class="flex flex-col">
           <For each={props.fields}>
             {(field) => (
@@ -82,7 +82,7 @@ export function ReportGroupingEditor(props: ReportGroupingEditorProps) {
       <Show
         when={props.groupBy.length > 0}
         fallback={
-          <p class="rounded-lg border border-dashed px-3 py-3 text-xs text-muted-foreground">
+          <p class="rounded-lg px-3 py-3 text-xs text-muted-foreground">
             {tOr(
               "views.report.builder.no_grouping",
               "No grouping: the report lists individual documents.",
@@ -115,7 +115,7 @@ export function ReportGroupingEditor(props: ReportGroupingEditorProps) {
           </div>
 
           <Show when={numericFields().length === 0}>
-            <p class="rounded-lg border border-dashed px-3 py-2 text-xs text-muted-foreground">
+            <p class="rounded-lg px-3 py-2 text-xs text-muted-foreground">
               {tOr(
                 "views.report.builder.no_numeric_fields",
                 "This DocType has no numeric field for sum, avg, min or max.",

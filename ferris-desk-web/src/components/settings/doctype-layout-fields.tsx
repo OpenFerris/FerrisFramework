@@ -41,7 +41,7 @@ export function DocTypeLayoutFields(props: DocTypeLayoutFieldsProps) {
   );
 
   return (
-    <div class="flex flex-col gap-3 rounded-lg border border-border bg-background p-3">
+    <div class="flex flex-col gap-3 rounded-lg bg-background p-3">
       <div>
         <h3 class="text-sm font-semibold text-foreground">
           {tOr("views.doctype_builder.layout", "Layout and placement")}

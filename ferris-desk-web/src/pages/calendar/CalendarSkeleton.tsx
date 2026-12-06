@@ -29,7 +29,7 @@ export function CalendarSkeleton() {
         </For>
         <For each={Array.from({ length: 42 }, (_, index) => index)}>
           {(index) => (
-            <div class="min-h-16 bg-card p-2 sm:min-h-20">
+            <div class="min-h-16 bg-background p-2 sm:min-h-20">
               <Skeleton class="mb-2 h-3 w-6" />
               <Show when={index % 4 === 1}>
                 <Skeleton class="h-4 w-full" />

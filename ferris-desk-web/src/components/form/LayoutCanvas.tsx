@@ -68,7 +68,7 @@ export function LayoutCanvas(props: LayoutCanvasProps) {
                 const breakField = () =>
                   sectionBreakFor(props.view.sections, props.fields, section.tab, section.heading);
                 return (
-                  <section class="rounded-xl border bg-card p-3">
+                  <section class="rounded-xl bg-background p-3">
                     <div class="mb-2 flex flex-wrap items-center gap-2">
                       <h3 class="text-sm font-medium">
                         {section.heading === ""

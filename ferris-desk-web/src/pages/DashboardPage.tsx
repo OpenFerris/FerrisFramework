@@ -147,7 +147,7 @@ function DashboardIndex(props: { boards: Array<{ owner: string; dashboard: Dashb
             {(entry) => (
               <a
                 href={entry.dashboard.route}
-                class="group flex flex-col gap-3 rounded-xl border border-border bg-card p-4 shadow-sm transition-colors hover:border-ring/60 hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:p-6"
+                class="group flex flex-col gap-3 rounded-lg border border-border bg-background p-4 transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:p-6"
               >
                 <span class="flex items-start justify-between gap-3">
                   <span class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">

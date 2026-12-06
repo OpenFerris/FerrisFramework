@@ -43,7 +43,7 @@ export function CalendarGrid(props: CalendarGridProps) {
   });
 
   return (
-    <div class="hidden overflow-hidden rounded-lg border border-border bg-card sm:block">
+    <div class="hidden overflow-hidden rounded-lg bg-background sm:block">
       <table class="w-full table-fixed border-collapse" aria-label={props.heading}>
         <caption class="sr-only">{props.heading}</caption>
         <thead>

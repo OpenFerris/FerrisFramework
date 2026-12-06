@@ -13,7 +13,7 @@ import type { JsonValue } from "@/types/bridge";
 import { DOCTYPE_LAYOUT_FIELDS, DOCTYPE_LAYOUT_FLAGS } from "./field-types";
 import { fieldToWire, type DoctypeDraft, type DoctypeFieldDraft } from "./doctype-draft";
 
-export interface DoctypeDraftDiff {
+interface DoctypeDraftDiff {
   /** The Save button's state: at least one thing would change. */
   dirty: boolean;
   renamed: boolean;

@@ -237,7 +237,7 @@ export function readListMeta(value: unknown): ListMeta {
 }
 
 /** Fieldtypes that carry no value (the columns a form uses as breaks). */
-export function isLayoutFieldtype(fieldtype: string): boolean {
+function isLayoutFieldtype(fieldtype: string): boolean {
   return (
     fieldtype === "Tab Break" ||
     fieldtype === "Section Break" ||
@@ -524,7 +524,7 @@ export function canWrite(meta: ListMeta | null, roles: readonly string[]): boole
  * `components.list.filter.yes`/`no` (the list, the kanban card and the CSV
  * export all do). Returning a hardcoded `Sí`/`No` ignored the locale.
  */
-export function displayValue(fieldtype: string, value: JsonValue | undefined): string {
+export function displayValue(_fieldtype: string, value: JsonValue | undefined): string {
   if (value === undefined || value === null) {
     return "";
   }

@@ -25,7 +25,7 @@ import { useTopBar, type FormBarState } from "@/components/form/form-bar";
 import { ListIcon } from "@/components/list/icons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+// Card wrappers removed: console sections are flat.
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Notice, PageHeader } from "@/components/ui/page";
@@ -259,12 +259,12 @@ export default function ConsolePage() {
       <Show when={admin()}>
         <div class="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
           <div class="flex min-w-0 flex-col gap-4">
-            <Card>
-              <CardHeader>
-                <CardTitle>{t("views.console.editor_title")}</CardTitle>
-                <CardDescription>{t("views.console.schema_hint")}</CardDescription>
-              </CardHeader>
-              <CardContent class="flex flex-col gap-3">
+            <section class="flex flex-col gap-3">
+              <header class="flex flex-col gap-1">
+                <h2 class="text-base font-medium text-foreground">{t("views.console.editor_title")}</h2>
+                <p class="text-sm text-muted-foreground">{t("views.console.schema_hint")}</p>
+              </header>
+              <div class="flex flex-col gap-3">
                 <div class="flex flex-col gap-2">
                   <div class="flex flex-wrap items-baseline justify-between gap-2">
                     <Label for="console-sql">{t("views.console.sql_label")}</Label>
@@ -318,18 +318,18 @@ export default function ConsolePage() {
                       : t("views.console.limit_hint")}
                   </p>
                 </div>
-              </CardContent>
-            </Card>
+              </div>
+            </section>
 
-            <Card>
-              <CardHeader>
+            <section class="flex flex-col gap-3">
+              <header class="flex flex-col gap-3">
                 <div class="flex flex-wrap items-center justify-between gap-2">
-                  <CardTitle>{t("views.console.results_title")}</CardTitle>
+                  <h2 class="text-base font-medium text-foreground">{t("views.console.results_title")}</h2>
                   <Show when={result()?.truncated === true}>
                     <Badge variant="warning">{t("views.console.truncated")}</Badge>
                   </Show>
                 </div>
-                <CardDescription>
+                <p class="text-sm text-muted-foreground">
                   {result()
                     ? t("views.console.results_total", [
                         ["count", String(result()?.total ?? 0)],
@@ -337,9 +337,9 @@ export default function ConsolePage() {
                     : running()
                       ? t("views.console.running")
                       : t("views.console.results_idle")}
-                </CardDescription>
-              </CardHeader>
-              <CardContent class="flex flex-col gap-3">
+                </p>
+              </header>
+              <div class="flex flex-col gap-3">
                 <Show when={running()}>
                   <div
                     class="flex items-center gap-2 text-sm text-muted-foreground"
@@ -371,7 +371,7 @@ export default function ConsolePage() {
                         }
                       >
                         <div
-                          class="overflow-x-auto rounded-xl border bg-card text-card-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                          class="overflow-x-auto rounded-lg border bg-background text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
                           tabindex={0}
                           role="region"
                           aria-label={t("views.console.results_caption")}
@@ -438,16 +438,16 @@ export default function ConsolePage() {
                     </>
                   )}
                 </Show>
-              </CardContent>
-            </Card>
+              </div>
+            </section>
           </div>
 
-          <Card class="h-fit">
-            <CardHeader>
-              <CardTitle>{t("views.console.methods_title")}</CardTitle>
-              <CardDescription>{t("views.console.methods_description")}</CardDescription>
-            </CardHeader>
-            <CardContent class="flex min-w-0 flex-col gap-3">
+          <section class="flex h-fit min-w-0 flex-col gap-3">
+            <header class="flex flex-col gap-1">
+              <h2 class="text-base font-medium text-foreground">{t("views.console.methods_title")}</h2>
+              <p class="text-sm text-muted-foreground">{t("views.console.methods_description")}</p>
+            </header>
+            <div class="flex min-w-0 flex-col gap-3">
               <Show when={methods().kind === "loading"}>
                 <p class="text-sm text-muted-foreground" role="status" aria-live="polite">
                   {t("views.console.methods_loading")}
@@ -510,8 +510,8 @@ export default function ConsolePage() {
                   </ul>
                 </Show>
               </Show>
-            </CardContent>
-          </Card>
+            </div>
+          </section>
         </div>
       </Show>
     </div>

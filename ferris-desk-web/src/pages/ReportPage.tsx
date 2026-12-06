@@ -420,7 +420,7 @@ export default function ReportPage() {
           loading={loading()}
         />
 
-        <div class="flex flex-col gap-1 rounded-xl border bg-card p-4 text-card-foreground">
+        <div class="flex flex-col gap-1 p-4">
           <h2 class="text-base font-semibold tracking-tight text-foreground">
             {tOr("views.report.summary_title", "Summary")}
           </h2>

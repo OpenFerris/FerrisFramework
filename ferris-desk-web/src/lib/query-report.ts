@@ -41,7 +41,7 @@ import type { ReportLoad } from "./report-builder-data";
 /* -------------------------------------------------------------------------- */
 
 /** One `:placeholder` the stored SQL declares, as the server publishes it. */
-export interface QueryReportFilter {
+interface QueryReportFilter {
   fieldname: string;
   label: string;
   /** `Data` for every declared placeholder; the DocType may refine it. */
@@ -71,7 +71,7 @@ export interface QueryReportField extends ListMetaField {
 }
 
 /** A run result, already shaped for `ReportTable`. */
-export interface QueryReportResult {
+interface QueryReportResult {
   columns: ReportColumn[];
   rows: Record<string, JsonValue>[];
 }

@@ -29,7 +29,7 @@ import {
 } from "@/lib/report-builder";
 import { reportResultJson } from "@/lib/report-aggregate";
 
-export interface SavedReportExportInput {
+interface SavedReportExportInput {
   report: SavedReport;
   format: ReportExportFormat;
   columns: readonly ReportColumn[];

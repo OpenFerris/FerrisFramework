@@ -42,7 +42,7 @@ export interface Workspace {
   hasPage?: boolean;
 }
 
-export interface DeskNavigation {
+interface DeskNavigation {
   workspaces: Workspace[];
   icons: DeskIcon[];
 }
@@ -183,7 +183,7 @@ export function firstRoute(workspace: Workspace): string | null {
  * arrangement decides the order and folders, and any workspace the arrangement
  * does not mention is appended so it can never become unreachable.
  */
-export interface WorkspaceGroup {
+interface WorkspaceGroup {
   folder: DeskIcon | null;
   workspaces: Workspace[];
 }
@@ -227,7 +227,7 @@ export function workspaceGroups(icons: DeskIcon[], workspaces: Workspace[]): Wor
  * A `/workspace/{name}` page names its workspace outright: the page is the
  * workspace, not one of its links, so the sidebar keeps highlighting it.
  */
-export function workspaceMatches(workspace: Workspace, route: string): boolean {
+function workspaceMatches(workspace: Workspace, route: string): boolean {
   const pageName = workspacePageName(route);
   if (pageName !== null) {
     return pageName === workspace.name;

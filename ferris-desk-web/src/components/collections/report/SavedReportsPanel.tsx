@@ -56,7 +56,7 @@ export function SavedReportsPanel(props: SavedReportsPanelProps) {
 
   return (
     <section
-      class="flex flex-col gap-3 rounded-xl border bg-card p-4 text-card-foreground"
+      class="flex flex-col gap-3 rounded-xl bg-background p-4"
       aria-labelledby="saved-reports-title"
       data-print-hide
     >
@@ -126,7 +126,7 @@ export function SavedReportsPanel(props: SavedReportsPanelProps) {
       </Show>
 
       <Show when={!props.loading && !props.failure && props.reports.length === 0}>
-        <p class="rounded-lg border border-dashed px-3 py-5 text-center text-sm text-muted-foreground">
+        <p class="rounded-lg px-3 py-5 text-center text-sm text-muted-foreground">
           {tOr(
             "views.report.builder.empty",
             "No saved reports for this DocType yet. Create one with New report.",
@@ -141,7 +141,7 @@ export function SavedReportsPanel(props: SavedReportsPanelProps) {
               const executable = isExecutableReport(report.reportType);
               const selected = () => props.selectedName === report.name;
               return (
-                <li class="flex items-center gap-1 rounded-lg border border-border/70 bg-background p-1">
+                <li class="flex items-center gap-1 rounded-lg bg-background p-1">
                   <button
                     type="button"
                     class="flex min-w-0 flex-1 flex-wrap items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm hover:bg-accent hover:text-accent-foreground"

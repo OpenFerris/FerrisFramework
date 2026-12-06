@@ -490,7 +490,7 @@ export function ReportBuilderDialog(props: ReportBuilderDialogProps) {
         <Show
           when={props.fields.length > 0}
           fallback={
-            <p class="rounded-lg border border-dashed px-3 py-5 text-center text-sm text-muted-foreground">
+            <p class="rounded-lg px-3 py-5 text-center text-sm text-muted-foreground">
               {tOr(
                 "views.report.builder.fields_loading",
                 "The DocType fields are still loading; try again in a moment.",
@@ -523,7 +523,7 @@ export function ReportBuilderDialog(props: ReportBuilderDialogProps) {
                 "The table shows these fields in the order you pick them; name is the default. A grouped report shows its group keys and aggregates instead.",
               )}
             </p>
-            <div class="max-h-40 overflow-y-auto rounded-lg border border-border p-2">
+            <div class="max-h-40 overflow-y-auto rounded-lg p-2">
               <ul class="flex flex-col">
                 <For each={props.fields}>
                   {(field) => (

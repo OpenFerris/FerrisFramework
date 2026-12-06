@@ -42,7 +42,7 @@ export interface FlatTreeRow {
 }
 
 /** The expansion the user left open, persisted per module/doctype. */
-export interface TreeExpansionState {
+interface TreeExpansionState {
   expanded: string[];
   /**
    * Whether the declared default expansion was applied. Kept in the stored
@@ -75,7 +75,7 @@ export interface TreeConfig {
 }
 
 /** One configured field the metadata no longer declares. */
-export interface StaleTreeField {
+interface StaleTreeField {
   /** Catalogue key of the setting's label (`views.tree.parent_field`, …). */
   labelKey: string;
   field: string;
@@ -241,10 +241,10 @@ export function countNodes(nodes: readonly TreeNode[]): number {
 /* -------------------------------------------------------------------------- */
 
 /** Why a move is refused. `null` means the target is legal. */
-export type ReparentRefusal = "unknown" | "self" | "descendant";
+type ReparentRefusal = "unknown" | "self" | "descendant";
 
 /** The node named `name`, or `null` when the tree does not carry it. */
-export function findNode(nodes: readonly TreeNode[], name: string): TreeNode | null {
+function findNode(nodes: readonly TreeNode[], name: string): TreeNode | null {
   for (const node of nodes) {
     if (node.name === name) {
       return node;

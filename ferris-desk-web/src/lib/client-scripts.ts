@@ -63,7 +63,6 @@ export type {
 } from "./client-scripts/events";
 import {
   type ClientScriptEvent,
-  type ClientScriptEventRegistry,
   type ClientScriptHandler,
   type FieldChangeHandler,
   type FieldProperties,
@@ -71,14 +70,14 @@ import {
 } from "./client-scripts/events";
 
 /** One enabled `Client Script` row, as the server publishes it. */
-export interface ClientScript {
+interface ClientScript {
   /** Document name, used to identify the script in logs. */
   name: string;
   /** The source the Desk wraps and imports. */
   script: string;
 }
 
-export type ClientScriptLoad =
+type ClientScriptLoad =
   | { ok: true; value: ClientScript[] }
   | { ok: false; message: string };
 

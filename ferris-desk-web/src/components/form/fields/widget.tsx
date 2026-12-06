@@ -16,7 +16,7 @@ export function WidgetControl(props: ControlProps) {
   return (
     <div
       id={props.id}
-      class="flex min-h-24 flex-col items-center justify-center gap-1 rounded-lg border border-dashed bg-muted/40 px-3 py-4 text-center"
+      class="flex min-h-24 flex-col items-center justify-center gap-1 rounded-lg bg-muted/40 px-3 py-4 text-center"
       role="note"
       aria-label={t("components.form.widget.placeholder")}
     >

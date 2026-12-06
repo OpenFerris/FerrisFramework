@@ -439,7 +439,7 @@ export function PrintDialog(props: PrintDialogProps) {
             </Show>
 
             <Show when={previewLoading() && previewUrl() !== null}>
-              <p class="absolute right-2 top-2 flex items-center gap-1.5 rounded-md border border-border bg-background/90 px-2 py-1 text-xs text-muted-foreground">
+              <p class="absolute right-2 top-2 flex items-center gap-1.5 rounded-md bg-background/90 px-2 py-1 text-xs text-muted-foreground">
                 <Spinner class="size-3" />
                 {t("components.print.dialog.preview_loading")}
               </p>

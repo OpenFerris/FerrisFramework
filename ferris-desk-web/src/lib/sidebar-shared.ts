@@ -26,7 +26,7 @@ export interface SidebarSharedEntry {
 }
 
 /** The sibling workspaces of the active page's module, in declared order. */
-export interface SidebarSharedSection {
+interface SidebarSharedSection {
   /** The module the entries belong to (`Workspace.module`), as declared. */
   module: string;
   entries: SidebarSharedEntry[];

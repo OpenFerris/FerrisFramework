@@ -304,7 +304,7 @@ export function ListRow(props: ListRowProps) {
           <Show when={menuActions().length > 0}>
             <DropdownMenu>
               <DropdownMenuTrigger
-                class="inline-flex size-8 items-center justify-center rounded-md border-0 bg-transparent text-muted-foreground shadow-none hover:bg-muted hover:text-foreground max-md:size-10"
+                class="inline-flex size-8 items-center justify-center rounded-md border-0 bg-transparent text-muted-foreground hover:bg-muted hover:text-foreground max-md:size-10"
                 data-row-action=""
                 aria-label={tOr(
                   "views.tree.actions_aria",

@@ -54,7 +54,7 @@ export function ReportFilterEditor(props: ReportFilterEditorProps) {
       <Show
         when={props.rows.length > 0}
         fallback={
-          <p class="rounded-lg border border-dashed px-3 py-3 text-xs text-muted-foreground">
+          <p class="rounded-lg px-3 py-3 text-xs text-muted-foreground">
             {tOr(
               "views.report.builder.no_filters",
               "No filters: the report covers the whole DocType.",

@@ -12,7 +12,7 @@
  * mistyped key seeds an empty input rather than throwing.
  */
 
-export const DOC_SETTING_KEYS = [
+const DOC_SETTING_KEYS = [
   "title_field",
   "naming_series",
   "description",
@@ -72,7 +72,7 @@ export function readDocSettings(meta: unknown): DocSettings {
   return Object.fromEntries(DOC_SETTING_KEYS.map((key) => [key, read(key)])) as DocSettings;
 }
 
-export interface DocSettingChange {
+interface DocSettingChange {
   property: DocSettingKey;
   value: string;
   /** Empty means "delete the setter", not "write an empty value". */

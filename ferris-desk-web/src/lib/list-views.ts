@@ -77,7 +77,7 @@ export function collectionRoute(
 }
 
 /** The label the Desk paints for a mode. */
-export function collectionLabel(view: CollectionView): string {
+function collectionLabel(view: CollectionView): string {
   return st(LABEL_KEYS[view]);
 }
 

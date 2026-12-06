@@ -104,7 +104,7 @@ export default function PasswordResetPage() {
 
   return (
     <main class="flex min-h-dvh w-full items-center justify-center bg-muted p-4">
-      <div class="w-full max-w-sm rounded-xl border border-border bg-card p-6 text-card-foreground shadow-sm">
+      <div class="w-full max-w-sm rounded-lg border border-border bg-background p-6">
         <div class="mb-6 flex items-center gap-3">
           <div class="ferris-login__logo flex size-10 items-center justify-center rounded-lg">
             <span class="text-xl font-bold" aria-hidden="true">F</span>

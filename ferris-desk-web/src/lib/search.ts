@@ -11,12 +11,12 @@
 import { parseSearchHits, type DeskSearchHit, type DeskSearchKind } from "@/app/types";
 import { apiRequest } from "./effects";
 
-export type SearchResult =
+type SearchResult =
   | { kind: "hits"; hits: DeskSearchHit[] }
   | { kind: "unavailable"; message: string };
 
 /** A static Desk action the palette offers beside the server hits. */
-export interface DeskSearchCommand {
+interface DeskSearchCommand {
   /** Stable id, also matched as a keyword. */
   id: string;
   /** Catalogue key resolved by the palette. */
@@ -33,7 +33,7 @@ export interface DeskSearchCommand {
  * reauthorizes. `console` is hidden from a non-superuser because the surface
  * would only answer a 403.
  */
-export const DESK_COMMANDS: readonly DeskSearchCommand[] = [
+const DESK_COMMANDS: readonly DeskSearchCommand[] = [
   {
     id: "desk",
     labelKey: "desk.search.command.desk",

@@ -29,7 +29,7 @@ export interface LayoutCustomFieldsProps {
 
 export function LayoutCustomFields(props: LayoutCustomFieldsProps) {
   return (
-    <section class="rounded-xl border bg-card p-3">
+    <section class="rounded-xl bg-background p-3">
       <div class="flex items-center justify-between gap-2">
         <h2 class="text-sm font-semibold">
           {t("components.form.export.custom_fields")}
@@ -71,7 +71,7 @@ export function LayoutCustomFields(props: LayoutCustomFieldsProps) {
 
       <Show when={props.creating}>
         {(spec) => (
-          <div class="mt-3 flex flex-col gap-2 rounded-lg border border-dashed p-3">
+          <div class="mt-3 flex flex-col gap-2 rounded-lg p-3">
             <div class="grid gap-2 sm:grid-cols-2">
               <label class="flex flex-col gap-1 text-xs font-medium">
                 {t("components.form.edit_mode.field_name")}

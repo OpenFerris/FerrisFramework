@@ -56,7 +56,7 @@ function cellText(column: ReportColumn, value: JsonValue): string {
 export function ReportTable(props: ReportTableProps) {
   return (
     <div
-      class="overflow-x-auto rounded-xl border bg-card text-card-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+      class="overflow-x-auto rounded-xl bg-background focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
       tabindex={0}
       role="region"
       aria-label={tOr("views.report.table_region", "{doctype}: scrollable table", [

@@ -22,7 +22,7 @@ import {
 } from "@/lib/form-doctype";
 import type { FormBarMenuGroup } from "@/components/form/form-bar";
 
-export interface DocTypeActionContext {
+interface DocTypeActionContext {
   /** The module the view belongs to; a bare widget name falls back to it. */
   module: string;
   /** Desk navigation. Routes are already path-encoded by the caller. */
@@ -111,12 +111,4 @@ export function declaredActionGroup(
   };
 }
 
-/** `declaredActionGroup` in the array shape `FormBarState.groups` wants. */
-export function declaredActionGroups(
-  actions: readonly DocTypeAction[],
-  onAction: (action: DocTypeAction) => void,
-  busy = false,
-): FormBarMenuGroup[] {
-  const group = declaredActionGroup(actions, onAction, busy);
-  return group === null ? [] : [group];
-}
+

@@ -66,7 +66,7 @@ export function KanbanCard(props: KanbanCardProps) {
 
   return (
     <li
-      class="flex flex-col gap-1 rounded-md border border-border bg-card p-2 text-card-foreground shadow-xs transition-[opacity,box-shadow] duration-150 hover:shadow-sm focus-within:ring-[3px] focus-within:ring-ring/50 motion-reduce:transition-none"
+      class="flex flex-col gap-1 rounded-md bg-background p-2 transition-[opacity,box-shadow] duration-150 focus-within:ring-[3px] focus-within:ring-ring/50 motion-reduce:transition-none"
       draggable={boolAttr(props.movable && !props.busy)}
       aria-labelledby={`${titleId} ${columnId}`}
       aria-describedby={props.movable ? hintId : undefined}

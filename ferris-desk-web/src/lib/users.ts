@@ -14,7 +14,7 @@
 
 import { apiGet, apiRequest } from "./effects";
 
-export interface UserProfile {
+interface UserProfile {
   /** `full_name`, or the email when it is empty. */
   label: string;
   email: string;

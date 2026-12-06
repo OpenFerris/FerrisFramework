@@ -15,18 +15,17 @@
 import {
   createMemo,
   createSignal,
-  onCleanup,
   onSettled,
 } from "solid-js";
 
-export interface VirtualItem {
+interface VirtualItem {
   index: number;
   start: number;
   size: number;
   end: number;
 }
 
-export interface VirtualizerOptions {
+interface VirtualizerOptions {
   get count(): number;
   getScrollElement: () => HTMLElement | null;
   estimateSize: () => number;

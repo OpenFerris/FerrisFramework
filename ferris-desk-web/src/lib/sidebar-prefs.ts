@@ -19,7 +19,7 @@
 
 import type { WorkspaceItem } from "./modules";
 
-export const SIDEBAR_PREFS_STORAGE_KEY = "ferris.sidebar.preferences";
+const SIDEBAR_PREFS_STORAGE_KEY = "ferris.sidebar.preferences";
 export const SIDEBAR_PREFS_VERSION = 1;
 
 /** One workspace's overlay. Order and hidden are flat id lists; see `sidebarItemId`. */
@@ -318,14 +318,6 @@ export function sidebarRows(
   };
 
   return walk(items, "", 0);
-}
-
-/** The flat applied order of every known entry, hidden ones included. */
-export function sidebarDisplayOrder(
-  items: readonly WorkspaceItem[],
-  prefs: SidebarWorkspacePrefs | undefined,
-): string[] {
-  return sidebarRows(items, prefs).map((row) => row.id);
 }
 
 /**

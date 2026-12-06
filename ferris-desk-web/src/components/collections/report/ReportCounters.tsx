@@ -24,7 +24,7 @@ export interface ReportCountersProps {
 
 function Stat(props: { label: string; value: string; busy: boolean }) {
   return (
-    <div class="flex min-w-0 flex-col gap-1 rounded-xl border bg-card p-4 text-card-foreground">
+    <div class="flex min-w-0 flex-col gap-1 rounded-xl bg-background p-4">
       <dt class="text-xs font-medium text-muted-foreground">{props.label}</dt>
       <dd
         class="text-2xl font-semibold tabular-nums text-foreground"

@@ -216,7 +216,7 @@ function ScopeButton(props: { active: boolean; label: string; onClick: () => voi
       type="button"
       aria-pressed={ariaBool(props.active)}
       class={["h-8 rounded-sm px-3 text-xs font-medium focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none", {
-        "bg-card text-foreground shadow-xs": props.active,
+        "bg-background text-foreground ": props.active,
         "text-muted-foreground": !props.active,
       }]}
       onClick={props.onClick}

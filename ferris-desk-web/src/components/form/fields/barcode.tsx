@@ -91,7 +91,7 @@ export function BarcodeControl(props: ControlProps) {
       {/* Always in the DOM (hidden while empty) so the effect finds the SVG
           the moment a value appears, exactly like the reference. */}
       <div
-        class={["flex justify-center rounded-md border bg-card p-3", { hidden: props.field.value.text.trim() === "" }]}
+        class={["flex justify-center rounded-md border bg-background p-3", { hidden: props.field.value.text.trim() === "" }]}
       >
         <svg
           ref={(node) => (svg = node)}

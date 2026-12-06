@@ -33,7 +33,7 @@ export interface PickerHit {
 }
 
 /** One search: the rows, or the server's message when it refused. */
-export interface PickerSearch {
+interface PickerSearch {
   hits: PickerHit[];
   /** The server's own message for a failed search; `null` on success. */
   error: string | null;

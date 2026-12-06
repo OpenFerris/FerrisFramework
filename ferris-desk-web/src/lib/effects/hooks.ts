@@ -33,7 +33,7 @@ export interface DeskHooks {
 }
 
 /** The answer to one write the form started, after the reducer folded it in. */
-export interface FormWriteResult {
+interface FormWriteResult {
   verb: WriteVerb;
   ok: boolean;
   /** The stored document the server answered, or `null` on failure. */

@@ -28,7 +28,7 @@ import { t, tOr } from "@/app/text";
 import { pinWorkspace } from "@/app/workspace-selection";
 import { useTopBar, type FormBarButton, type FormBarState } from "@/components/form/form-bar";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+// Card wrapper removed: link groups are flat surfaces.
 import { AppDialog as Dialog } from "@/components/ui/dialog";
 import {
   Empty,
@@ -243,7 +243,7 @@ export default function WorkspacePage() {
                   />
                 }
               >
-                <Empty role="alert" class="border border-dashed p-8">
+                <Empty role="alert" class="p-8">
                   <EmptyMedia variant="icon">
                     <Icon name="grid" class="size-5" />
                   </EmptyMedia>
@@ -277,7 +277,7 @@ export default function WorkspacePage() {
               <Show
                 when={hasContent()}
                 fallback={
-                  <Empty class="border border-dashed p-8">
+                  <Empty class="p-8">
                     <EmptyMedia variant="icon">
                       <Icon name="grid" class="size-5" />
                     </EmptyMedia>
@@ -323,21 +323,17 @@ export default function WorkspacePage() {
                     <div class="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
                       <For each={linkCards()}>
                         {(card) => (
-                          <Card size="sm">
-                            <CardHeader>
-                              <CardTitle class="flex items-center gap-2">
-                                <Show when={card.icon}>
-                                  <Icon name={card.icon ?? "link"} class="size-4" />
-                                </Show>
-                                {card.label !== "" ? card.label : t("desk.workspace.links")}
-                              </CardTitle>
-                            </CardHeader>
-                            <CardContent class="flex flex-col gap-0.5">
-                              <For each={card.links}>
-                                {(block) => <LinkRow page={current()} block={block} />}
-                              </For>
-                            </CardContent>
-                          </Card>
+                          <div class="flex flex-col gap-0.5">
+                            <h3 class="flex items-center gap-2 text-sm font-medium text-foreground">
+                              <Show when={card.icon}>
+                                <Icon name={card.icon ?? "link"} class="size-4" />
+                              </Show>
+                              {card.label !== "" ? card.label : t("desk.workspace.links")}
+                            </h3>
+                            <For each={card.links}>
+                              {(block) => <LinkRow page={current()} block={block} />}
+                            </For>
+                          </div>
                         )}
                       </For>
                     </div>

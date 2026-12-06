@@ -24,7 +24,7 @@ import { evaluateRule, type RulesArtifact } from "@/lib/wasm";
 import type { ListColumn } from "@/types/bridge";
 
 /** What a collection page knows when it mounts the shared actions. */
-export interface CollectionActionInput {
+interface CollectionActionInput {
   doctype: string;
   facts: ActionFacts;
   /** The `list` artifact, the one that carries `eval_rule`. May be absent. */

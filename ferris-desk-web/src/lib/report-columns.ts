@@ -14,11 +14,11 @@ import {
   type ReportDefinitionError,
 } from "./report-builder";
 
-export type ReportColumnResult =
+type ReportColumnResult =
   | { ok: true; columns: ReportColumn[] }
   | { ok: false; error: ReportDefinitionError };
 
-export type ReportGroupFieldsResult =
+type ReportGroupFieldsResult =
   | { ok: true }
   | { ok: false; error: ReportDefinitionError };
 
