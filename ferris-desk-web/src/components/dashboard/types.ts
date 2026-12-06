@@ -91,6 +91,9 @@ export interface DashboardStyle {
   gap_px?: number;
   padding_px?: number;
   border_radius?: number;
+  columns?: number;
+  row_height_px?: number;
+  max_rows?: number;
   border_color?: string;
   border_width?: number;
   shadow?: string;

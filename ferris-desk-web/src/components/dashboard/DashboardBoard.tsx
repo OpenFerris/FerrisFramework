@@ -57,6 +57,8 @@ export interface DashboardBoardProps {
   owner: string;
   instances: Accessor<WidgetInstance[]>;
   gap: Accessor<number>;
+  columns: Accessor<number>;
+  rowHeight: Accessor<number>;
   editing: Accessor<boolean>;
   boardVars: Accessor<string>;
   selectedId: Accessor<string | null>;
@@ -91,7 +93,7 @@ export function DashboardBoard(props: DashboardBoardProps) {
   const nudge = (widget: WidgetInstance, dx: number, dy: number): void => {
     const sizing = sizingFor(props.apps, props.owner, widget.widget);
     const placed = placementOf(widget, sizing);
-    const col = Math.min(Math.max(placed.col + dx, 0), Math.max(COLUMN - placed.span, 0));
+    const col = Math.min(Math.max(placed.col + dx, 0), Math.max(props.columns() - placed.span, 0));
     const row = Math.max(placed.row + dy, 0);
     props.onPlace(widget.id, { ...placed, col, row });
   };
@@ -119,6 +121,8 @@ export function DashboardBoard(props: DashboardBoardProps) {
               owner={props.owner}
               instances={props.instances}
               gap={props.gap}
+              columns={props.columns}
+              rowHeight={props.rowHeight}
               editing={props.editing}
               selectedId={props.selectedId}
               refresh={props.refresh}
@@ -146,6 +150,8 @@ interface TileProps {
   owner: string;
   instances: Accessor<WidgetInstance[]>;
   gap: Accessor<number>;
+  columns: Accessor<number>;
+  rowHeight: Accessor<number>;
   editing: Accessor<boolean>;
   selectedId: Accessor<string | null>;
   refresh: Accessor<number>;
@@ -209,7 +215,7 @@ function DashboardTile(props: TileProps) {
       originY: event.clientY,
       start,
       cellW: rect.width / Math.max(start.span, 1) || 64,
-      rowStep: CELL_HEIGHT_PX + props.gap(),
+      rowStep: props.rowHeight() + props.gap(),
       minSpan: min.span,
       minRows: min.rows,
     });
@@ -227,7 +233,7 @@ function DashboardTile(props: TileProps) {
     const next =
       drag.gesture === "move"
         ? {
-            col: Math.min(Math.max(drag.start.col + dCols, 0), Math.max(COLUMN - drag.start.span, 0)),
+            col: Math.min(Math.max(drag.start.col + dCols, 0), Math.max(props.columns() - drag.start.span, 0)),
             row: Math.max(drag.start.row + dRows, 0),
             span: drag.start.span,
             rows: drag.start.rows,
@@ -319,7 +325,7 @@ function DashboardTile(props: TileProps) {
             }
           : {
               ...currentPlacement,
-              col: Math.min(currentPlacement.col + 1, Math.max(COLUMN - currentPlacement.span, 0)),
+              col: Math.min(currentPlacement.col + 1, Math.max(props.columns() - currentPlacement.span, 0)),
             };
         break;
       case "ArrowUp":

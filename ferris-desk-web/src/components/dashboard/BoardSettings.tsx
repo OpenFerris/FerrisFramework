@@ -229,6 +229,33 @@ export function BoardSettings(props: BoardSettingsProps) {
 
       <section class="flex flex-col gap-3">
         <h3 class="text-[0.65rem] font-medium tracking-wide text-muted-foreground uppercase">
+          {t("views.dashboard.section_grid")}
+        </h3>
+        <NumberField
+          label={t("views.dashboard.style.columns")}
+          hint={t("views.dashboard.style.columns_hint")}
+          value={style().columns}
+          max={24}
+          onChange={(value) => change({ columns: value })}
+        />
+        <NumberField
+          label={t("views.dashboard.style.row_height")}
+          hint={t("views.dashboard.style.row_height_hint")}
+          value={style().row_height_px}
+          max={200}
+          onChange={(value) => change({ row_height_px: value })}
+        />
+        <NumberField
+          label={t("views.dashboard.style.max_rows")}
+          hint={t("views.dashboard.style.max_rows_hint")}
+          value={style().max_rows}
+          max={200}
+          onChange={(value) => change({ max_rows: value })}
+        />
+      </section>
+
+      <section class="flex flex-col gap-3">
+        <h3 class="text-[0.65rem] font-medium tracking-wide text-muted-foreground uppercase">
           {t("views.dashboard.section_border")}
         </h3>
         <label class="flex flex-col gap-1.5">

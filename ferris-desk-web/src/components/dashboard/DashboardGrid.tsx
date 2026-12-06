@@ -108,6 +108,8 @@ export function DashboardGrid(props: DashboardGridProps) {
     });
   };
   const gap = () => boardGap(effective());
+  const columns = () => effective().columns ?? 12;
+  const rowHeight = () => effective().row_height_px ?? 72;
   const variables = () => boardVars(effective());
 
   const title = () => (props.label.trim() === "" ? props.dashboardId : props.label);
@@ -282,6 +284,8 @@ export function DashboardGrid(props: DashboardGridProps) {
             owner={props.owner}
             instances={instances}
             gap={gap}
+            columns={columns}
+            rowHeight={rowHeight}
             editing={editing}
             boardVars={variables}
             selectedId={selected}
