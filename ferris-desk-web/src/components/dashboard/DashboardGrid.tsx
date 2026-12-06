@@ -13,6 +13,7 @@
  */
 
 import { createTrackedEffect, createSignal, onCleanup, onSettled, Show } from "solid-js";
+import { useBeforeLeave, type BeforeLeaveEventArgs } from "@solidjs/router";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -29,6 +30,7 @@ import { t, tOr } from "@/app/text";
 import { useFormBar, type FormBarButton, type FormBarPrimary } from "@/components/form/form-bar";
 import { boardGap, boardStyle, boardVars, type DashboardStyle } from "@/lib/dashboard";
 import { DashboardBoard } from "./DashboardBoard";
+import { LeaveDialog } from "@/components/form/FormDialogs";
 import { WidgetPalette } from "./WidgetPalette";
 import { WidgetSettings } from "./WidgetSettings";
 import { BoardSettings } from "./BoardSettings";
@@ -215,6 +217,49 @@ export function DashboardGrid(props: DashboardGridProps) {
     });
   });
 
+  // Unsaved-changes guard: warn before leaving while editing.
+  let bypassLeave = false;
+  let pendingLeave: BeforeLeaveEventArgs | null = null;
+  const [leaveOpen, setLeaveOpen] = createSignal(false);
+
+  const onUnload = (event: BeforeUnloadEvent) => {
+    if (editing()) {
+      event.preventDefault();
+      event.returnValue = "";
+    }
+  };
+
+  onSettled(() => {
+    window.addEventListener("beforeunload", onUnload);
+    return () => window.removeEventListener("beforeunload", onUnload);
+  });
+
+  useBeforeLeave((event) => {
+    if (bypassLeave || event.defaultPrevented) {
+      return;
+    }
+    if (!editing()) {
+      return;
+    }
+    event.preventDefault();
+    pendingLeave = event;
+    setLeaveOpen(true);
+  });
+
+  const confirmLeave = () => {
+    setLeaveOpen(false);
+    const event = pendingLeave;
+    pendingLeave = null;
+    if (event !== null) {
+      event.retry(true);
+    }
+  };
+
+  const stay = () => {
+    pendingLeave = null;
+    setLeaveOpen(false);
+  };
+
   onCleanup(() => {
     bar?.publish(null);
   });
@@ -318,6 +363,8 @@ export function DashboardGrid(props: DashboardGridProps) {
         onApply={applyWidget}
         onRemove={removeWidget}
       />
+
+      <LeaveDialog open={leaveOpen()} onStay={stay} onLeave={confirmLeave} />
 
       <BoardSettings
         open={settingsOpen()}
