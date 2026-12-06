@@ -286,13 +286,6 @@ function DashboardTile(props: TileProps) {
     }
   };
 
-  const moveBy = (dx: number, dy: number): void => {
-    const current = widget();
-    if (current !== undefined) {
-      props.onNudge(current, dx, dy);
-    }
-  };
-
   /**
    * Arrow keys move the tile; Shift+arrows resize it. Only the tile itself
    * receives them, so the chrome's own controls keep their native keyboard
@@ -410,44 +403,7 @@ function DashboardTile(props: TileProps) {
           <span class="min-w-0 flex-1 truncate px-1 text-[0.7rem] text-muted-foreground">
             <code>{widget()?.widget ?? ""}</code>
           </span>
-          <span class="flex items-center" role="group" aria-label={t("views.dashboard.edit")}>
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              aria-label={tOr("views.dashboard.move_left", "Move widget left")}
-              title={tOr("views.dashboard.move_left", "Move widget left")}
-              onClick={() => moveBy(-1, 0)}
-            >
-              <span aria-hidden="true">←</span>
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              aria-label={tOr("views.dashboard.move_up", "Move widget up")}
-              title={tOr("views.dashboard.move_up", "Move widget up")}
-              onClick={() => moveBy(0, -1)}
-            >
-              <span aria-hidden="true">↑</span>
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              aria-label={tOr("views.dashboard.move_down", "Move widget down")}
-              title={tOr("views.dashboard.move_down", "Move widget down")}
-              onClick={() => moveBy(0, 1)}
-            >
-              <span aria-hidden="true">↓</span>
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              aria-label={tOr("views.dashboard.move_right", "Move widget right")}
-              title={tOr("views.dashboard.move_right", "Move widget right")}
-              onClick={() => moveBy(1, 0)}
-            >
-              <span aria-hidden="true">→</span>
-            </Button>
-          </span>
+
           <Button
             variant="ghost"
             size="icon-xs"
