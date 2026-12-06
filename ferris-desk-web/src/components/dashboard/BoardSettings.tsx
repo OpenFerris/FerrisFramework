@@ -104,6 +104,17 @@ export function BoardSettings(props: BoardSettingsProps) {
             stroke="var(--border)"
             stroke-width="1"
           />
+          {style().title_full_screen !== false && (
+            <rect
+              x={(style().padding_px ?? 8) / 2}
+              y={(style().padding_px ?? 8) / 4}
+              width={600 - (style().padding_px ?? 8)}
+              height="20"
+              rx={(style().border_radius ?? 0) / 2}
+              fill="var(--muted)"
+              opacity="0.6"
+            />
+          )}
           <g stroke="var(--border)" stroke-width="0.5" opacity="0.4">
             {Array.from({ length: 4 }, (_, i) => {
               const gap = (style().gap_px ?? 8) / 2;
