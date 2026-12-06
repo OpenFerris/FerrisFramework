@@ -218,7 +218,7 @@ function DashboardTile(props: TileProps) {
       originX: event.clientX,
       originY: event.clientY,
       start,
-      cellW: rect.width / Math.max(start.span, 1) || 64,
+      cellW: (rect.width - (Math.max(start.span, 1) - 1) * props.gap()) / Math.max(start.span, 1) || 64,
       rowStep: props.rowHeight() + props.gap(),
       minSpan: min.span,
       minRows: min.rows,
