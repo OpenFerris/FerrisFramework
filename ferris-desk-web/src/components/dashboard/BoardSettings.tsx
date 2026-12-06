@@ -87,7 +87,7 @@ export function BoardSettings(props: BoardSettingsProps) {
       }
     >
       {/* Live preview */}
-      <div class="flex justify-center rounded-md border border-border/60 bg-muted/30 p-3">
+      <div class="absolute -left-80 top-1/2 -translate-y-1/2 rounded-lg border border-border/60 bg-popover p-4 shadow-lg">
         <svg
           viewBox="0 0 300 180"
           class="h-40 w-64"
