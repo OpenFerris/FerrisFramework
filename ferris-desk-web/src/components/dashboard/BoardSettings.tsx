@@ -19,9 +19,12 @@ import { Input, Select } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { t } from "@/app/text";
 import {
+  MAX_BORDER_WIDTH,
   MAX_GAP,
   MAX_PADDING,
   MAX_RADIUS,
+  BORDER_TOKENS,
+  SHADOW_TOKENS,
   SURFACE_TOKENS,
   type DashboardStyle,
 } from "@/lib/dashboard";
@@ -88,6 +91,11 @@ export function BoardSettings(props: BoardSettingsProps) {
     >
       {/* Live preview */}
       <div class="fixed left-[calc(50%-20rem)] top-1/2 z-[9999] -translate-y-1/2 rounded-lg border border-border/60 bg-popover p-4 shadow-lg">
+        {style().title_full_screen !== false && (
+          <div class="mb-2 rounded bg-muted/60 px-2 py-1 text-center text-xs text-muted-foreground">
+            Title bar
+          </div>
+        )}
         <svg
           viewBox="0 0 800 480"
           class="h-[360px] w-[640px]"
@@ -104,17 +112,7 @@ export function BoardSettings(props: BoardSettingsProps) {
             stroke="var(--border)"
             stroke-width="1"
           />
-          {style().title_full_screen !== false && (
-            <rect
-              x={(style().padding_px ?? 8) / 2}
-              y="2"
-              width={600 - (style().padding_px ?? 8)}
-              height="14"
-              rx={(style().border_radius ?? 0) / 2}
-              fill="var(--muted)"
-              opacity="0.6"
-            />
-          )}
+
           <g stroke="var(--border)" stroke-width="0.5" opacity="0.4">
             {Array.from({ length: 4 }, (_, i) => {
               const gap = (style().gap_px ?? 8) / 2;
@@ -226,6 +224,53 @@ export function BoardSettings(props: BoardSettingsProps) {
           <span class="text-[0.65rem] text-muted-foreground">
             {t("views.dashboard.style.custom_hint")}
           </span>
+        </label>
+      </section>
+
+      <section class="flex flex-col gap-3">
+        <h3 class="text-[0.65rem] font-medium tracking-wide text-muted-foreground uppercase">
+          {t("views.dashboard.section_border")}
+        </h3>
+        <label class="flex flex-col gap-1.5">
+          <span class="text-xs font-medium">{t("views.dashboard.style.border_color")}</span>
+          <Select
+            value={style().border_color ?? ""}
+            onChange={(event) => {
+              const value = event.currentTarget.value;
+              change({
+                border_color: value === "" ? undefined : value,
+              });
+            }}
+          >
+            <option value="">{t("views.dashboard.style.default")}</option>
+            <For each={BORDER_TOKENS}>
+              {([token, key]) => <option value={token}>{t(key)}</option>}
+            </For>
+          </Select>
+        </label>
+        <NumberField
+          label={t("views.dashboard.style.border_width")}
+          hint={t("views.dashboard.style.border_width_hint")}
+          value={style().border_width}
+          max={MAX_BORDER_WIDTH}
+          onChange={(value) => change({ border_width: value })}
+        />
+        <label class="flex flex-col gap-1.5">
+          <span class="text-xs font-medium">{t("views.dashboard.style.shadow")}</span>
+          <Select
+            value={style().shadow ?? ""}
+            onChange={(event) => {
+              const value = event.currentTarget.value;
+              change({
+                shadow: value === "" ? undefined : value,
+              });
+            }}
+          >
+            <option value="">{t("views.dashboard.style.default")}</option>
+            <For each={SHADOW_TOKENS}>
+              {([token, key]) => <option value={token}>{t(key)}</option>}
+            </For>
+          </Select>
         </label>
       </section>
 

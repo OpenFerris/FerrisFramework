@@ -734,6 +734,10 @@
     background-color: var(--ferris-board-bg, transparent);
     border-radius: var(--ferris-board-radius, 0);
     padding: var(--ferris-board-padding, 0);
+    border-style: solid;
+    border-width: var(--ferris-board-border-width, 0);
+    border-color: var(--ferris-board-border-color, transparent);
+    box-shadow: var(--ferris-board-shadow, none);
   }
 
   .ferris-dashboard-tile {

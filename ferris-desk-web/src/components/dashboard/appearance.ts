@@ -68,6 +68,9 @@ export function boardStyle(
     gap_px: local.gap_px ?? global.gap_px,
     padding_px: local.padding_px ?? global.padding_px,
     border_radius: local.border_radius ?? global.border_radius,
+    border_color: local.border_color ?? global.border_color,
+    border_width: local.border_width ?? global.border_width,
+    shadow: local.shadow ?? global.shadow,
     title_full_screen: local.title_full_screen ?? global.title_full_screen,
   };
   const override = config.style;
@@ -77,6 +80,9 @@ export function boardStyle(
     gap_px: override.gap_px ?? base.gap_px,
     padding_px: override.padding_px ?? base.padding_px,
     border_radius: override.border_radius ?? base.border_radius,
+    border_color: override.border_color ?? base.border_color,
+    border_width: override.border_width ?? base.border_width,
+    shadow: override.shadow ?? base.shadow,
     title_full_screen: override.title_full_screen ?? base.title_full_screen,
   };
 }
@@ -216,6 +222,14 @@ export function boardVars(style: DashboardStyle): string {
   if (style.padding_px !== undefined) {
     pushVar(vars, "--ferris-board-padding", `${Math.min(style.padding_px, MAX_PADDING)}px`);
   }
+  if (style.border_color !== undefined) {
+    const border = style.border_color.toLowerCase() === "none" ? "transparent" : tokenRef(style.border_color);
+    pushVar(vars, "--ferris-board-border-color", border);
+  }
+  if (style.border_width !== undefined) {
+    pushVar(vars, "--ferris-board-border-width", `${Math.min(style.border_width, MAX_BORDER_WIDTH)}px`);
+  }
+  pushVar(vars, "--ferris-board-shadow", shadow(style.shadow));
   return vars.join(" ");
 }
 
