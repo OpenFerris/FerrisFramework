@@ -4,7 +4,7 @@ import { cn } from "@/lib/utils"
 
 type InputProps = ComponentProps<"input">
 
-const Input = (props: InputProps) => (
+const Input = (props: InputProps) => { console.log("[INPUT] readonly=", props.readonly, "readOnly=", (props as any).readOnly); return (
   <input
     data-slot="input"
     {...props}
@@ -14,7 +14,8 @@ const Input = (props: InputProps) => (
       props.class
     )}
   />
-)
+  )
+}
 
 export { Input, type InputProps }
 

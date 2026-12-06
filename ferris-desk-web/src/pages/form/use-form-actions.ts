@@ -449,12 +449,30 @@ export function useFormActions(deps: FormActionsDeps) {
     return evalRule(field.depends_on);
   };
   const isReadOnly = (field: FieldState) => {
+    const m = deps.metaState();
+    const fs = (m && typeof m === "object" && !Array.isArray(m) && Array.isArray((m as Record<string,unknown>)["fields"])) ? (m as Record<string,unknown>)["fields"] as unknown[] : [];
+    const f = fs.find((x) => (x as Record<string,unknown>)["fieldname"] === field.fieldname) as Record<string,unknown> | undefined;
     const override = readOnlyOverride(fieldProperties(), field.fieldname);
     if (override !== undefined) {
       return override;
     }
+    // The wasm core does not always carry read_only through from the server
+    // meta, so also check the raw metadata we loaded.
+    const rawMeta = deps.metaState();
+    const rawFields =
+      rawMeta !== null &&
+      typeof rawMeta === "object" &&
+      !Array.isArray(rawMeta) &&
+      Array.isArray((rawMeta as Record<string, unknown>)["fields"])
+        ? ((rawMeta as Record<string, unknown>)["fields"] as unknown[])
+        : [];
+    const rawField = rawFields.find(
+      (f) => (f as Record<string, unknown>)["fieldname"] === field.fieldname,
+    ) as Record<string, unknown> | undefined;
+    const metaReadOnly = rawField?.["read_only"] === true;
     return (
       field.read_only ||
+      metaReadOnly ||
       (field.read_only_depends_on !== null && evalRule(field.read_only_depends_on))
     );
   };
