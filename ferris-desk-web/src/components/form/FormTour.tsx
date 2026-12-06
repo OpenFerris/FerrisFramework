@@ -36,31 +36,21 @@ export function FormTour(props: FormTourProps) {
   const titleId = createUniqueId();
   const [index, setIndex] = createSignal(0);
   const [rect, setRect] = createSignal<DOMRect | null>(null);
-  // The uncovered hole is the target plus a little air; computed reactively so
-  // the four backdrop panels follow the target when the step changes.
-  const hole = createMemo(() => {
-    const b = rect();
-    if (b === null) {
-      return null;
-    }
-    const pad = 12;
-    const top = Math.max(0, b.top - pad);
-    const bottom = Math.min(window.innerHeight, b.bottom + pad);
-    const left = Math.max(0, b.left - pad);
-    const right = Math.min(window.innerWidth, b.right + pad);
-    return { top, bottom, left, right, height: bottom - top };
-  });
   // A single backdrop clipped to a rounded hole: the hole's radius is the
   // same as the target's outline, so the two line up exactly.
   const clipPath = createMemo(() => {
-    const b = hole();
+    const b = rect();
     if (b === null) {
       return "none";
     }
     const r = 12;
     const w = window.innerWidth;
     const h = window.innerHeight;
-    return `path(evenodd, "M 0 0 H ${w} V ${h} H 0 Z M ${b.left + r} ${b.top} H ${b.right - r} A ${r} ${r} 0 0 1 ${b.right} ${b.top + r} V ${b.bottom - r} A ${r} ${r} 0 0 1 ${b.right - r} ${b.bottom} H ${b.left + r} A ${r} ${r} 0 0 1 ${b.left} ${b.bottom - r} V ${b.top + r} A ${r} ${r} 0 0 1 ${b.left + r} ${b.top} Z")`;
+    const top = Math.max(0, b.top - r);
+    const bottom = Math.min(h, b.bottom + r);
+    const left = Math.max(0, b.left - r);
+    const right = Math.min(w, b.right + r);
+    return `path(evenodd, "M 0 0 H ${w} V ${h} H 0 Z M ${left + r} ${top} H ${right - r} A ${r} ${r} 0 0 1 ${right} ${top + r} V ${bottom - r} A ${r} ${r} 0 0 1 ${right - r} ${bottom} H ${left + r} A ${r} ${r} 0 0 1 ${left} ${bottom - r} V ${top + r} A ${r} ${r} 0 0 1 ${left + r} ${top} Z")`;
   });
   const [warning, setWarning] = createSignal<string | null>(null);
   let panel: HTMLDivElement | undefined;
@@ -89,6 +79,9 @@ export function FormTour(props: FormTourProps) {
       step.isTableField && step.parentField !== "" ? step.parentField : step.fieldname;
     props.onReveal?.(reveal);
 
+    // Clear the hole immediately so a stale rectangle never survives a step
+    // change while the next measurement is pending.
+    setRect(null);
     const apply = (): void => {
       if (token !== syncToken) {
         return;
@@ -98,6 +91,31 @@ export function FormTour(props: FormTourProps) {
         clearHighlight();
         highlighted = target;
         target?.classList.add("ferris-tour-target");
+        // Make the target focusable so Tab can reach it.
+        if (target !== null) {
+          (target as HTMLElement).tabIndex = 1;
+        }
+        // Disable tabbing on every other focusable element so Tab cycles
+        // between the target and the panel buttons.
+        const allowed = new Set<HTMLElement>();
+        if (target !== null) {
+          allowed.add(target);
+          for (const el of target.querySelectorAll<HTMLElement>("input, button, select, textarea, a, [tabindex]:not([tabindex=\"-1\"])") ) {
+            allowed.add(el);
+          }
+        }
+        if (panel !== undefined) {
+          for (const el of panel.querySelectorAll<HTMLElement>("button:not([disabled]), [href], [tabindex]:not([tabindex=\"-1\"])") ) {
+            allowed.add(el);
+          }
+        }
+        for (const el of document.querySelectorAll<HTMLElement>("a, button, input, select, textarea, [tabindex]:not([tabindex=\"-1\"])") ) {
+          if (!allowed.has(el) && el.tabIndex >= 0) {
+            el.setAttribute("data-tour-tabindex", String(el.tabIndex));
+            el.tabIndex = -1;
+            inerted.push(el);
+          }
+        }
       }
       if (target !== null) {
         target.scrollIntoView({ block: "center", behavior: "smooth" });
@@ -135,29 +153,126 @@ export function FormTour(props: FormTourProps) {
     () => {
       setWarning(null);
       sync();
-      queueMicrotask(() => {
-        const first = panel?.querySelector<HTMLElement>("button:not([disabled])");
-        (first ?? panel)?.focus();
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          const first = panel?.querySelector<HTMLElement>("button");
+          if (first) {
+            first.focus();
+          } else {
+            panel?.focus();
+          }
+        });
       });
     },
   );
 
   let previousOverflow = "";
-  onSettled(() => {
-    // The tour owns the screen: the page behind the overlay must not scroll.
+  let inerted: HTMLElement[] = [];
+  let closeHandler: ((event: MouseEvent) => void) | null = null;
+  let keydownHandler: ((event: KeyboardEvent) => void) | null = null;
+  // Defer setup to the next macrotask so the DOM (including overlayRoot ref)
+  // is fully painted before we apply inert and register listeners.
+  setTimeout(() => {
+    // The tour owns the screen: the page behind the overlay must not scroll,
+    // and its focusable elements must not be reachable, so Tab stays inside.
     previousOverflow = document.body.style.overflow;
+    document.body.setAttribute("tabindex", "-1");
     document.body.style.overflow = "hidden";
+    // Block interaction with everything except the portal (which holds the
+    // card) and, after measurement, the path to the highlighted field.
+    // (tabIndex manipulation moved to apply())
     window.addEventListener("resize", measure);
     window.addEventListener("scroll", measure, true);
-  });
+
+    // Close when the user clicks outside the highlighted field. The backdrop's
+    // clip-path may not clip hit-testing in every browser, so the check is
+    // coordinate-based and does not rely on it.
+    const handler = (event: MouseEvent): void => {
+      const target = event.target as Element | null;
+      if (target !== null && panel?.contains(target)) {
+        return;
+      }
+      // External clicks are ignored: only Skip/Back/Next/Finish/Escape close
+      // the tour. Clicking the highlighted field is allowed (the hole is
+      // uncovered); everything else is a no-op so the user cannot lose the
+      // tour by clicking around.
+      const box = rect();
+      if (box === null) {
+        return;
+      }
+      const pad = 12;
+      const inHole =
+        event.clientX >= box.left - pad &&
+        event.clientX <= box.right + pad &&
+        event.clientY >= box.top - pad &&
+        event.clientY <= box.bottom + pad;
+      if (!inHole && target !== null && !panel?.contains(target)) {
+        // Click landed on the backdrop outside the hole: swallow it.
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+    closeHandler = handler;
+    document.addEventListener("mousedown", handler, true);
+
+    // Trap Tab: cycle between the highlighted field and the tour card buttons.
+    const keyHandler = (event: KeyboardEvent): void => {
+      if (event.key !== "Tab") {
+        return;
+      }
+      const focusable: HTMLElement[] = [];
+      if (highlighted !== null) {
+        focusable.push(highlighted);
+      }
+      if (panel !== undefined) {
+        for (const btn of Array.from(panel.querySelectorAll<HTMLElement>("button:not([disabled])"))) {
+          if (btn.offsetParent !== null) {
+            focusable.push(btn);
+          }
+        }
+      }
+      if (focusable.length === 0) {
+        return;
+      }
+      const currentIndex = focusable.indexOf(document.activeElement as HTMLElement);
+      let nextIndex: number;
+      if (event.shiftKey) {
+        nextIndex = currentIndex <= 0 ? focusable.length - 1 : currentIndex - 1;
+      } else {
+        nextIndex = currentIndex >= focusable.length - 1 ? 0 : currentIndex + 1;
+      }
+      event.preventDefault();
+      focusable[nextIndex]?.focus();
+    };
+    keydownHandler = keyHandler;
+    document.addEventListener("keydown", keyHandler as EventListener, true);
+  }, 0);
   onCleanup(() => {
     syncToken += 1;
     window.removeEventListener("resize", measure);
     window.removeEventListener("scroll", measure, true);
     document.body.style.overflow = previousOverflow;
+    document.body.removeAttribute("tabindex");
+    for (const child of inerted) {
+      const saved = child.getAttribute("data-tour-tabindex");
+      if (saved !== null) {
+        child.tabIndex = Number(saved);
+        child.removeAttribute("data-tour-tabindex");
+      } else {
+        child.removeAttribute("inert");
+      }
+    }
+    inerted = [];
+    if (keydownHandler !== null) {
+      document.removeEventListener("keydown", keydownHandler as EventListener, true);
+      keydownHandler = null;
+    }
+    if (closeHandler !== null) {
+      document.removeEventListener("mousedown", closeHandler, true);
+      closeHandler = null;
+    }
     clearHighlight();
   });
-
   const close = (): void => {
     clearHighlight();
     props.onClose();
@@ -266,13 +381,18 @@ export function FormTour(props: FormTourProps) {
     return { left: `${centeredX}px`, top: `${top}px`, width: `${width}px` };
   };
 
+  let overlayRoot: HTMLDivElement | undefined;
+
   return (
     <Portal>
-      <div class="fixed inset-0 z-[90]" aria-hidden="true">
+      <div
+        ref={(element) => (overlayRoot = element)}
+        class="fixed inset-0 z-[89] pointer-events-none"
+        aria-hidden="true"
+      >
         <div
           class="absolute inset-0 bg-foreground/40 transition-all duration-200 ease-out"
           style={{ "clip-path": clipPath() }}
-          onClick={close}
         />
       </div>
 

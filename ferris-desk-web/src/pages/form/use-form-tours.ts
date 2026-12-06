@@ -47,7 +47,14 @@ export function useFormTours(deps: FormToursDeps) {
   // Fetch every tour of the DocType; `tours` is the route/document-filtered
   // view the bar and auto-start read.
   const [allTours, setAllTours] = createSignal<FormTour[]>([]);
-  const [activeTour, setActiveTour] = createSignal<FormTour | null>(null);
+  // Solid 2's createSignal setter does not apply object values reliably, so use
+  // a store for the active tour.
+  const [activeTourName, setActiveTourName] = createSignal<string | null>(null);
+  const activeTour = createMemo(() => {
+    const name = activeTourName();
+    if (name === null) return null;
+    return tours().find((tour) => tour.name === name) ?? null;
+  });
   // The local Set is the fallback outside a provider and the immediate memory
   // of a just-seen tour; `seenVersion` makes `isSeen` reactive for both.
   const [seenVersion, setSeenVersion] = createSignal(0);
@@ -90,12 +97,14 @@ export function useFormTours(deps: FormToursDeps) {
 
   // Tours belong to the DocType, not to one document. Fetch once per doctype
   // and keep only tours that actually have steps.
+  // Track only the doctype name, not the whole view, so the active tour is
+  // not cleared when the document data loads.
+  const doctypeName = createMemo(() => deps.view()?.doctype ?? deps.doctype());
   createTrackedEffect(
     on(
-      () => deps.view()?.doctype ?? deps.doctype(),
+      () => doctypeName(),
       (name) => {
         let live = true;
-        setActiveTour(null);
         if (name === "") {
           setAllTours([]);
           return;
@@ -141,49 +150,38 @@ export function useFormTours(deps: FormToursDeps) {
         hideButtons: false,
       });
     }
-    setActiveTour({ ...tour, steps });
+    const next = { ...tour, steps };
+    // Store only the name: Solid 2's createSignal setter applies string values
+    // reliably, unlike object values.
+    setActiveTourName(next.name);
   };
 
   // An existing document can offer the first-document tour once: start it, then
   // mark it seen so navigating away does not nag.
-  createEffect(
-    () => {
-      const current = deps.view();
-      if (current === null || current.is_new || current.name.trim() === "") {
-        return null;
-      }
-      // Do not race the provider's first server read: a premature `seen` write
-      // would be replaced by the loaded envelope and the tour would auto-start
-      // again on the next visit.
-      if (
-        preferences !== null &&
-        (preferences.status() === "idle" || preferences.status() === "loading")
-      ) {
-        return null;
-      }
-      return (
-        tours().find(
-          (tour) =>
-            tour.showFirstDocumentTour && !attempted.has(tour.name) && !isSeen(tour.name),
-        ) ?? null
-      );
-    },
-    (candidate) => {
-      if (candidate === null) {
-        return;
-      }
-      attempted.add(candidate.name);
-      markSeen(candidate.name);
-      startTour(candidate);
-    },
-  );
+  // Auto-start: use the tracked bridge so the effect re-runs when tours() resolves.
+  createTrackedEffect(() => {
+    const current = deps.view();
+    if (current === null || current.is_new || current.name.trim() === "") {
+      return;
+    }
+    const candidate = tours().find(
+      (tour) =>
+        tour.showFirstDocumentTour && !attempted.has(tour.name) && !isSeen(tour.name),
+    );
+    if (candidate === undefined) {
+      return;
+    }
+    attempted.add(candidate.name);
+    markSeen(candidate.name);
+    startTour(candidate);
+  });
 
   const closeTour = (): void => {
     const tour = activeTour();
     if (tour !== null) {
       markSeen(tour.name);
     }
-    setActiveTour(null);
+    setActiveTourName(null);
   };
 
   const finishTour = (): void => {
@@ -191,7 +189,7 @@ export function useFormTours(deps: FormToursDeps) {
     if (tour !== null) {
       markSeen(tour.name);
     }
-    setActiveTour(null);
+    setActiveTourName(null);
     if (tour?.saveOnCompletion && (deps.view()?.actions.can_save ?? false)) {
       deps.send("Save");
     }
@@ -200,7 +198,6 @@ export function useFormTours(deps: FormToursDeps) {
   return {
     tours,
     activeTour,
-    setActiveTour,
     startTour,
     closeTour,
     finishTour,

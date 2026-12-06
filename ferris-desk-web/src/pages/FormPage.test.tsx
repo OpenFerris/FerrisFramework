@@ -157,7 +157,6 @@ vi.mock("@/pages/form/use-form-tours", () => ({
     startTour: () => undefined,
     closeTour: () => undefined,
     finishTour: () => undefined,
-    setActiveTour: () => undefined,
   }),
 }));
 
