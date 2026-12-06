@@ -87,18 +87,18 @@ export function BoardSettings(props: BoardSettingsProps) {
       }
     >
       {/* Live preview */}
-      <div class="absolute left-[calc(50%-12rem-14rem)] top-1/2 -translate-y-1/2 rounded-lg border border-border/60 bg-popover p-4 shadow-lg">
+      <div class="fixed left-[calc(50%-20rem)] top-1/2 z-[9999] -translate-y-1/2 rounded-lg border border-border/60 bg-popover p-4 shadow-lg">
         <svg
-          viewBox="0 0 400 240"
-          class="h-60 w-96"
+          viewBox="0 0 600 360"
+          class="h-80 w-[480px]"
           role="img"
           aria-label={t("views.dashboard.configuration")}
         >
           <rect
             x="0"
             y="0"
-            width="400"
-            height="240"
+            width="600"
+            height="360"
             rx={style().border_radius ?? 0}
             fill={style().background_custom ?? "var(--background)"}
             stroke="var(--border)"
@@ -108,23 +108,23 @@ export function BoardSettings(props: BoardSettingsProps) {
             {Array.from({ length: 4 }, (_, i) => {
               const gap = (style().gap_px ?? 8) / 2;
               const pad = (style().padding_px ?? 8) / 2;
-              const cellW = (400 - pad * 2 - gap * 3) / 4;
+              const cellW = (600 - pad * 2 - gap * 3) / 4;
               const x = pad + i * (cellW + gap);
-              return <line x1={x} y1={pad} x2={x} y2={240 - pad} />;
+              return <line x1={x} y1={pad} x2={x} y2={360 - pad} />;
             })}
             {Array.from({ length: 3 }, (_, i) => {
               const gap = (style().gap_px ?? 8) / 2;
               const pad = (style().padding_px ?? 8) / 2;
-              const cellH = (240 - pad * 2 - gap * 2) / 3;
+              const cellH = (360 - pad * 2 - gap * 2) / 3;
               const y = pad + i * (cellH + gap);
-              return <line x1={pad} y1={y} x2={400 - pad} y2={y} />;
+              return <line x1={pad} y1={y} x2={600 - pad} y2={y} />;
             })}
           </g>
           <rect
             x={(style().padding_px ?? 8) / 2}
             y={(style().padding_px ?? 8) / 2}
-            width={(400 - (style().padding_px ?? 8)) / 2 - (style().gap_px ?? 8) / 2}
-            height={(240 - (style().padding_px ?? 8)) / 3 - (style().gap_px ?? 8) / 2}
+            width={(600 - (style().padding_px ?? 8)) / 2 - (style().gap_px ?? 8) / 2}
+            height={(360 - (style().padding_px ?? 8)) / 3 - (style().gap_px ?? 8) / 2}
             rx={style().border_radius ?? 0}
             fill="var(--card)"
             stroke="var(--border)"
