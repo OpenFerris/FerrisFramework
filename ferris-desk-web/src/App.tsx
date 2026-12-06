@@ -38,6 +38,7 @@ import { PreferencesProvider } from "@/app/preferences";
 import { AppFrame } from "@/app/shell";
 import { ThemeProvider } from "@/app/theme";
 import { resolveDocSegment } from "@/app/routing";
+import { prefetchMeta, prefetchDesk, prefetchDocument } from "@/lib/prefetch";
 import { st } from "@/app/text";
 import { Toaster } from "@/components/ui/toast";
 import { UiFeedProvider } from "@/lib/ui-feed";
@@ -171,9 +172,9 @@ const Router = createRouter({
     { path: "/", component: DeskRedirect },
     { path: "/desk", component: DesktopPage },
     { path: "/desk/console", component: ConsolePage },
-    { path: "/desk/:module/:doctype", component: ListPage },
-    { path: "/desk/:module/:doctype/new", component: FormPage },
-    { path: "/desk/:module/:doctype/:name", component: DocRoute },
+    { path: "/desk/:module/:doctype", component: ListPage, preload: ({ params }) => { void prefetchMeta(params.doctype ?? ""); void prefetchDesk("list"); } },
+    { path: "/desk/:module/:doctype/new", component: FormPage, preload: ({ params }) => { void prefetchMeta(params.doctype ?? ""); void prefetchDesk("form"); } },
+    { path: "/desk/:module/:doctype/:name", component: DocRoute, preload: ({ params }) => { void prefetchMeta(params.doctype ?? ""); void prefetchDesk("form"); if (params.name && params.name !== "new") { void prefetchDocument(params.doctype ?? "", params.name ?? "", false); } } },
     { path: "/report/:name", component: ReportPage },
     { path: "/workspace/:name", component: WorkspacePage },
     { path: "/kanban/:doctype", component: KanbanPage },

@@ -372,6 +372,13 @@ export function HostTable(props: { doctype: string; limit: number; order: string
                           <a
                             class="text-primary underline-offset-2 hover:underline"
                             href={documentPath(module() || props.doctype, props.doctype, name)}
+                            onMouseEnter={() => {
+                              if (name !== "") {
+                                void import("@/lib/prefetch").then((m) =>
+                                  m.prefetchDocument(props.doctype, name, false),
+                                );
+                              }
+                            }}
                           >
                             {name}
                           </a>

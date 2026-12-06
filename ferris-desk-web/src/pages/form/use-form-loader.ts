@@ -37,6 +37,7 @@ import { createHandleLease } from "@/lib/handle-lease";
 import { readPrefill, shouldPrefill } from "@/lib/form-query";
 import { isSingle } from "@/lib/meta";
 import { invalidateMeta, loadMeta } from "@/lib/meta-cache";
+import { loadDoc } from "@/lib/doc-cache";
 import { translate } from "@/lib/translate";
 import {
   loadDesk,
@@ -120,10 +121,13 @@ export function useFormLoader(deps: FormLoaderDeps) {
       return null;
     }
     if (isSingle(metaValue) || !deps.isNew()) {
-      const path = isSingle(metaValue)
-        ? `/api/single/${encodeURIComponent(deps.doctype())}`
-        : `/api/resource/${encodeURIComponent(deps.doctype())}/${encodeURIComponent(deps.documentName())}`;
-      return apiGet(path);
+      const single = isSingle(metaValue);
+      const name = single ? "" : deps.documentName();
+      const body = await loadDoc(deps.doctype(), name, single);
+      if (body === null) {
+        return null;
+      }
+      return { ok: true as const, status: 200, body };
     }
     return null;
   };

@@ -37,6 +37,7 @@ import { actionLabel, type DeclaredAction } from "@/lib/form-doctype";
 import { docStatus, stampAge } from "@/lib/list-format";
 import { displayValue, isUserField } from "@/lib/list-meta";
 import { documentPath, rowName, type Row } from "@/lib/rows";
+import { prefetchDocument } from "@/lib/prefetch";
 import type { ListColumn } from "@/types/bridge";
 
 export interface ListRowProps {
@@ -204,6 +205,12 @@ export function ListRow(props: ListRowProps) {
                             class="ferris-table__link"
                             href={href()}
                             title={cellTitle(column())}
+                            onMouseEnter={() => {
+                              const n = name();
+                              if (n !== "") {
+                                prefetchDocument(props.doctype, n, false);
+                              }
+                            }}
                           >
                             {cellTextFor(column())}
                           </a>

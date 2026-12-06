@@ -90,6 +90,13 @@ export function KanbanCard(props: KanbanCardProps) {
           class="min-w-0 truncate text-sm font-medium text-foreground underline-offset-2 hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
           href={href()}
           title={props.title}
+          onMouseEnter={() => {
+            if (props.name !== "") {
+              void import("@/lib/prefetch").then((m) =>
+                m.prefetchDocument(props.doctype, props.name, false),
+              );
+            }
+          }}
         >
           {props.title}
         </a>
