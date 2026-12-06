@@ -314,8 +314,8 @@ export function DashboardGrid(props: DashboardGridProps) {
       />
 
       {/* Live preview panel, shown when settings are open */}
-      <Show when={editing()}>
-        <div class="fixed left-4 top-1/2 z-50 -translate-y-1/2 rounded-lg border border-border/60 bg-popover p-4 shadow-lg">
+      <Show when={settingsOpen()}>
+        <div class="fixed left-4 top-1/2 z-[9999] -translate-y-1/2 rounded-lg border-2 border-primary bg-popover p-4 shadow-2xl">
           <svg
             viewBox="0 0 300 180"
             class="h-40 w-64"
