@@ -19,12 +19,7 @@ import { Input, Select } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { t } from "@/app/text";
 import {
-  MAX_BORDER_WIDTH,
   MAX_GAP,
-  MAX_PADDING,
-  MAX_RADIUS,
-  BORDER_TOKENS,
-  SHADOW_TOKENS,
   SURFACE_TOKENS,
   type DashboardStyle,
 } from "@/lib/dashboard";
@@ -107,7 +102,7 @@ export function BoardSettings(props: BoardSettingsProps) {
             y="0"
             width="800"
             height="480"
-            rx={style().border_radius ?? 0}
+            rx="0"
             fill={style().background_custom ?? (style().background ? `var(--${style().background})` : "var(--background)")}
             stroke="var(--border)"
             stroke-width="1"
@@ -117,7 +112,7 @@ export function BoardSettings(props: BoardSettingsProps) {
             {(() => {
               const cols = Math.min(style().columns ?? 12, 12);
               const gap = (style().gap_px ?? 8) / 2;
-              const pad = (style().padding_px ?? 8) / 2;
+              const pad = 4;
               const cellW = (800 - pad * 2 - gap * (cols - 1)) / cols;
               const lines = [];
               for (let i = 0; i <= cols; i++) {
@@ -134,11 +129,11 @@ export function BoardSettings(props: BoardSettingsProps) {
             })()}
           </g>
           <rect
-            x={(style().padding_px ?? 8) / 2}
-            y={(style().padding_px ?? 8) / 2}
-            width={(800 - (style().padding_px ?? 8)) / 2 - (style().gap_px ?? 8) / 2}
-            height={(480 - (style().padding_px ?? 8)) / 3 - (style().gap_px ?? 8) / 2}
-            rx={style().border_radius ?? 0}
+            x={4}
+            y={4}
+            width={396 - (style().gap_px ?? 8) / 2}
+            height={156 - (style().gap_px ?? 8) / 2}
+            rx="0"
             fill="var(--card)"
             stroke="var(--border)"
             stroke-width="0.5"
@@ -176,22 +171,6 @@ export function BoardSettings(props: BoardSettingsProps) {
           max={MAX_GAP}
           placeholder={String(props.scope === "global" ? 12 : (props.globalDraft.gap_px ?? 12))}
           onChange={(value) => change({ gap_px: value })}
-        />
-        <NumberField
-          label={t("views.dashboard.style.padding")}
-          hint={t("views.dashboard.style.padding_hint")}
-          value={style().padding_px}
-          max={MAX_PADDING}
-          placeholder={String(props.scope === "global" ? 0 : (props.globalDraft.padding_px ?? 0))}
-          onChange={(value) => change({ padding_px: value })}
-        />
-        <NumberField
-          label={t("views.dashboard.style.radius")}
-          hint={t("views.dashboard.style.radius_hint")}
-          value={style().border_radius}
-          max={MAX_RADIUS}
-          placeholder={String(props.scope === "global" ? 0 : (props.globalDraft.border_radius ?? 0))}
-          onChange={(value) => change({ border_radius: value })}
         />
       </section>
 
@@ -262,54 +241,6 @@ export function BoardSettings(props: BoardSettingsProps) {
           placeholder={String(props.scope === "global" ? 64 : (props.globalDraft.max_rows ?? 64))}
           onChange={(value) => change({ max_rows: value })}
         />
-      </section>
-
-      <section class="flex flex-col gap-3">
-        <h3 class="text-[0.65rem] font-medium tracking-wide text-muted-foreground uppercase">
-          {t("views.dashboard.section_border")}
-        </h3>
-        <label class="flex flex-col gap-1.5">
-          <span class="text-xs font-medium">{t("views.dashboard.style.border_color")}</span>
-          <Select
-            value={style().border_color ?? ""}
-            onChange={(event) => {
-              const value = event.currentTarget.value;
-              change({
-                border_color: value === "" ? undefined : value,
-              });
-            }}
-          >
-            <option value="">{t("views.dashboard.style.default")}</option>
-            <For each={BORDER_TOKENS}>
-              {([token, key]) => <option value={token}>{t(key)}</option>}
-            </For>
-          </Select>
-        </label>
-        <NumberField
-          label={t("views.dashboard.style.border_width")}
-          hint={t("views.dashboard.style.border_width_hint")}
-          value={style().border_width}
-          max={MAX_BORDER_WIDTH}
-          placeholder={String(props.scope === "global" ? 0 : (props.globalDraft.border_width ?? 0))}
-          onChange={(value) => change({ border_width: value })}
-        />
-        <label class="flex flex-col gap-1.5">
-          <span class="text-xs font-medium">{t("views.dashboard.style.shadow")}</span>
-          <Select
-            value={style().shadow ?? ""}
-            onChange={(event) => {
-              const value = event.currentTarget.value;
-              change({
-                shadow: value === "" ? undefined : value,
-              });
-            }}
-          >
-            <option value="">{t("views.dashboard.style.default")}</option>
-            <For each={SHADOW_TOKENS}>
-              {([token, key]) => <option value={token}>{t(key)}</option>}
-            </For>
-          </Select>
-        </label>
       </section>
 
       <section class="flex flex-col gap-3">

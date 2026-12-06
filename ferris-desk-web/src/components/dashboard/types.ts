@@ -89,14 +89,9 @@ export interface DashboardStyle {
   background?: string;
   background_custom?: string;
   gap_px?: number;
-  padding_px?: number;
-  border_radius?: number;
   columns?: number;
   row_height_px?: number;
   max_rows?: number;
-  border_color?: string;
-  border_width?: number;
-  shadow?: string;
   title_full_screen?: boolean;
 }
 

@@ -99,8 +99,6 @@ export function parseDashboardStyle(value: unknown): DashboardStyle {
     background: optionalText(value.background),
     background_custom: optionalText(value.background_custom),
     gap_px: optionalNumber(value.gap_px),
-    padding_px: optionalNumber(value.padding_px),
-    border_radius: optionalNumber(value.border_radius),
     title_full_screen: optionalBool(value.title_full_screen),
   };
 }
