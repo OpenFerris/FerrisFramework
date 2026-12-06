@@ -170,6 +170,7 @@ export function BoardSettings(props: BoardSettingsProps) {
           hint={t("views.dashboard.style.gap_hint")}
           value={style().gap_px}
           max={MAX_GAP}
+          placeholder={String(props.scope === "global" ? 12 : (props.globalDraft.gap_px ?? 12))}
           onChange={(value) => change({ gap_px: value })}
         />
         <NumberField
@@ -177,6 +178,7 @@ export function BoardSettings(props: BoardSettingsProps) {
           hint={t("views.dashboard.style.padding_hint")}
           value={style().padding_px}
           max={MAX_PADDING}
+          placeholder={String(props.scope === "global" ? 0 : (props.globalDraft.padding_px ?? 0))}
           onChange={(value) => change({ padding_px: value })}
         />
         <NumberField
@@ -184,6 +186,7 @@ export function BoardSettings(props: BoardSettingsProps) {
           hint={t("views.dashboard.style.radius_hint")}
           value={style().border_radius}
           max={MAX_RADIUS}
+          placeholder={String(props.scope === "global" ? 0 : (props.globalDraft.border_radius ?? 0))}
           onChange={(value) => change({ border_radius: value })}
         />
       </section>
@@ -236,6 +239,7 @@ export function BoardSettings(props: BoardSettingsProps) {
           hint={t("views.dashboard.style.columns_hint")}
           value={style().columns}
           max={24}
+          placeholder={String(props.scope === "global" ? 12 : (props.globalDraft.columns ?? 12))}
           onChange={(value) => change({ columns: value })}
         />
         <NumberField
@@ -243,6 +247,7 @@ export function BoardSettings(props: BoardSettingsProps) {
           hint={t("views.dashboard.style.row_height_hint")}
           value={style().row_height_px}
           max={200}
+          placeholder={String(props.scope === "global" ? 72 : (props.globalDraft.row_height_px ?? 72))}
           onChange={(value) => change({ row_height_px: value })}
         />
         <NumberField
@@ -250,6 +255,7 @@ export function BoardSettings(props: BoardSettingsProps) {
           hint={t("views.dashboard.style.max_rows_hint")}
           value={style().max_rows}
           max={200}
+          placeholder={String(props.scope === "global" ? 64 : (props.globalDraft.max_rows ?? 64))}
           onChange={(value) => change({ max_rows: value })}
         />
       </section>
@@ -280,6 +286,7 @@ export function BoardSettings(props: BoardSettingsProps) {
           hint={t("views.dashboard.style.border_width_hint")}
           value={style().border_width}
           max={MAX_BORDER_WIDTH}
+          placeholder={String(props.scope === "global" ? 0 : (props.globalDraft.border_width ?? 0))}
           onChange={(value) => change({ border_width: value })}
         />
         <label class="flex flex-col gap-1.5">
@@ -361,6 +368,7 @@ function NumberField(props: {
   hint?: string;
   value: number | undefined;
   max: number;
+  placeholder?: string;
   onChange: (value: number | undefined) => void;
 }) {
   return (
@@ -371,6 +379,7 @@ function NumberField(props: {
         min="0"
         max={String(props.max)}
         value={props.value === undefined ? "" : String(props.value)}
+        placeholder={props.placeholder}
         onInput={(event) => {
           const raw = event.currentTarget.value.trim();
           if (raw === "") {
