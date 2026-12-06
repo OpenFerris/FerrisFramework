@@ -50,7 +50,6 @@ interface ActiveDrag {
   rowStep: number;
   minSpan: number;
   minRows: number;
-  maxRow: number;
 }
 
 export interface DashboardBoardProps {
@@ -88,7 +87,7 @@ export function DashboardBoard(props: DashboardBoardProps) {
     return Math.max(0, ...boxes, previewEnd);
   });
 
-  const frameStyle = createMemo(() => `height: 100%; min-height: ${boardHeight(endRows(), props.gap()).replace("height: ", "")}`);
+  const frameStyle = createMemo(() => boardHeight(endRows(), props.gap()));
 
   // Commit a keyboard nudge through the same normalize path as a pointer drop.
   const nudge = (widget: WidgetInstance, dx: number, dy: number): void => {
@@ -209,9 +208,6 @@ function DashboardTile(props: TileProps) {
     const start = placed();
     const rect = tileRef.getBoundingClientRect();
     const min = sizing().min;
-    const boardRect = tileRef.parentElement?.getBoundingClientRect();
-    const boardH = boardRect?.height ?? window.innerHeight;
-    const maxRow = Math.max(0, Math.floor(boardH / (props.rowHeight() + props.gap())) - start.rows);
     props.setDragging({
       id: props.id,
       gesture,
@@ -219,10 +215,9 @@ function DashboardTile(props: TileProps) {
       originY: event.clientY,
       start,
       cellW: rect.width / Math.max(start.span, 1) || 64,
-      rowStep: rect.height + props.gap(),
+      rowStep: props.rowHeight() + props.gap(),
       minSpan: min.span,
       minRows: min.rows,
-      maxRow,
     });
     props.setPreview(null);
     props.setDragOffset({ x: 0, y: 0 });
@@ -239,7 +234,7 @@ function DashboardTile(props: TileProps) {
       drag.gesture === "move"
         ? {
             col: Math.min(Math.max(drag.start.col + dCols, 0), Math.max(props.columns() - drag.start.span, 0)),
-            row: Math.min(Math.max(drag.start.row + dRows, 0), drag.maxRow),
+            row: Math.max(drag.start.row + dRows, 0),
             span: drag.start.span,
             rows: drag.start.rows,
           }
