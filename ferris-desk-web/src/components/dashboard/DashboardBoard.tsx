@@ -98,6 +98,18 @@ export function DashboardBoard(props: DashboardBoardProps) {
   return (
     <div class="ferris-dashboard-board min-h-0 flex-1" style={props.boardVars()}>
       <div class="relative min-w-0" style={frameStyle()}>
+        {/* Grid backdrop shown while dragging for visual feedback. */}
+        <Show when={dragging() !== null}>
+          <div
+            class="pointer-events-none absolute inset-0 z-0 opacity-30"
+            style={{
+              "background-image":
+                "linear-gradient(to right, var(--border) 1px, transparent 1px), linear-gradient(to bottom, var(--border) 1px, transparent 1px)",
+              "background-size": "calc(100% / 12) 40px",
+            }}
+            aria-hidden="true"
+          />
+        </Show>
         <For each={ids()}>
           {(id) => (
             <DashboardTile
