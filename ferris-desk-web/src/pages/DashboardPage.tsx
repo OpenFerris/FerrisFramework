@@ -69,7 +69,7 @@ export default function DashboardPage() {
   });
 
   return (
-    <div class="flex h-full min-h-0 flex-col overflow-auto">
+    <div class="flex h-full min-h-0 flex-col overflow-hidden">
       <Show when={state().kind === "loading"}>
         <div class="flex flex-col gap-3 p-4" role="status" aria-live="polite">
           <span class="sr-only">{t("common.loading")}</span>

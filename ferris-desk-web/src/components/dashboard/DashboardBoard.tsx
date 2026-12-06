@@ -87,7 +87,7 @@ export function DashboardBoard(props: DashboardBoardProps) {
     return Math.max(0, ...boxes, previewEnd);
   });
 
-  const frameStyle = createMemo(() => boardHeight(endRows(), props.gap()));
+  const frameStyle = createMemo(() => `height: 100%; min-height: ${boardHeight(endRows(), props.gap()).replace("height: ", "")}`);
 
   // Commit a keyboard nudge through the same normalize path as a pointer drop.
   const nudge = (widget: WidgetInstance, dx: number, dy: number): void => {
