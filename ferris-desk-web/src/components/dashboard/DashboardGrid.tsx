@@ -26,7 +26,7 @@ import { Notice } from "@/components/ui/page";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Icon } from "@/app/icons";
 import { t, tOr } from "@/app/text";
-import { useFormBar, type FormBarButton } from "@/components/form/form-bar";
+import { useFormBar, type FormBarButton, type FormBarPrimary } from "@/components/form/form-bar";
 import { boardGap, boardStyle, boardVars, type DashboardStyle } from "@/lib/dashboard";
 import { DashboardBoard } from "./DashboardBoard";
 import { WidgetPalette } from "./WidgetPalette";
@@ -140,15 +140,16 @@ export function DashboardGrid(props: DashboardGridProps) {
       return;
     }
     const buttons: FormBarButton[] = [];
+    let primary: FormBarPrimary | null = null;
     if (editable()) {
       if (editing()) {
-        buttons.push({
+        primary = {
           label: t("common.save"),
           icon: "check",
           variant: "default",
           disabled: saving(),
           run: () => void save(),
-        });
+        } as FormBarPrimary;
         buttons.push({
           label: t("common.cancel"),
           icon: "x",
@@ -177,12 +178,13 @@ export function DashboardGrid(props: DashboardGridProps) {
           });
         }
       } else {
-        buttons.push({
+        primary = {
           label: t("views.dashboard.edit"),
           icon: "pencil",
           variant: "outline",
+          disabled: false,
           run: startEdit,
-        });
+        } as FormBarPrimary;
       }
     }
     const showTitle = effective().title_full_screen ?? true;
@@ -203,7 +205,7 @@ export function DashboardGrid(props: DashboardGridProps) {
         : null,
       title: title(),
       saving: saving(),
-      primary: null,
+      primary,
       groups: [],
       buttons,
       chrome: {
