@@ -105,6 +105,55 @@ export function BoardSettings(props: BoardSettingsProps) {
         </div>
       </Show>
 
+      {/* Live preview */}
+      <div class="flex justify-center rounded-md border border-border/60 bg-muted/30 p-3">
+        <svg
+          viewBox="0 0 200 120"
+          class="h-24 w-40"
+          role="img"
+          aria-label={t("views.dashboard.configuration")}
+        >
+          <rect
+            x="0"
+            y="0"
+            width="200"
+            height="120"
+            rx={style().border_radius ?? 0}
+            fill={style().background_custom ?? "var(--background)"}
+            stroke="var(--border)"
+            stroke-width="1"
+          />
+          {/* Grid lines */}
+          <g stroke="var(--border)" stroke-width="0.5" opacity="0.4">
+            {Array.from({ length: 4 }, (_, i) => {
+              const gap = (style().gap_px ?? 8) / 2;
+              const pad = (style().padding_px ?? 8) / 2;
+              const cellW = (200 - pad * 2 - gap * 3) / 4;
+              const x = pad + i * (cellW + gap);
+              return <line x1={x} y1={pad} x2={x} y2={120 - pad} />;
+            })}
+            {Array.from({ length: 3 }, (_, i) => {
+              const gap = (style().gap_px ?? 8) / 2;
+              const pad = (style().padding_px ?? 8) / 2;
+              const cellH = (120 - pad * 2 - gap * 2) / 3;
+              const y = pad + i * (cellH + gap);
+              return <line x1={pad} y1={y} x2={200 - pad} y2={y} />;
+            })}
+          </g>
+          {/* Sample tile */}
+          <rect
+            x={(style().padding_px ?? 8) / 2}
+            y={(style().padding_px ?? 8) / 2}
+            width={(200 - (style().padding_px ?? 8)) / 2 - (style().gap_px ?? 8) / 2}
+            height={(120 - (style().padding_px ?? 8)) / 3 - (style().gap_px ?? 8) / 2}
+            rx={style().border_radius ?? 0}
+            fill="var(--card)"
+            stroke="var(--border)"
+            stroke-width="0.5"
+          />
+        </svg>
+      </div>
+
       <section class="flex flex-col gap-3">
         <h3 class="text-[0.65rem] font-medium tracking-wide text-muted-foreground uppercase">
           {t("views.dashboard.section_layout")}
