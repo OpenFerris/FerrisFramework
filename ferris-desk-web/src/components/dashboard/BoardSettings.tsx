@@ -114,20 +114,24 @@ export function BoardSettings(props: BoardSettingsProps) {
           />
 
           <g stroke="var(--border)" stroke-width="0.5" opacity="0.4">
-            {Array.from({ length: 4 }, (_, i) => {
+            {(() => {
+              const cols = Math.min(style().columns ?? 12, 12);
               const gap = (style().gap_px ?? 8) / 2;
               const pad = (style().padding_px ?? 8) / 2;
-              const cellW = (800 - pad * 2 - gap * 3) / 4;
-              const x = pad + i * (cellW + gap);
-              return <line x1={x} y1={pad} x2={x} y2={480 - pad} />;
-            })}
-            {Array.from({ length: 3 }, (_, i) => {
-              const gap = (style().gap_px ?? 8) / 2;
-              const pad = (style().padding_px ?? 8) / 2;
-              const cellH = (480 - pad * 2 - gap * 2) / 3;
-              const y = pad + i * (cellH + gap);
-              return <line x1={pad} y1={y} x2={800 - pad} y2={y} />;
-            })}
+              const cellW = (800 - pad * 2 - gap * (cols - 1)) / cols;
+              const lines = [];
+              for (let i = 0; i <= cols; i++) {
+                const x = pad + i * (cellW + gap);
+                lines.push(<line x1={x} y1={pad} x2={x} y2={480 - pad} />);
+              }
+              const rowH = (style().row_height_px ?? 72) / 2;
+              const rows = Math.min(Math.floor((480 - pad * 2) / (rowH + gap)), 8);
+              for (let i = 0; i <= rows; i++) {
+                const y = pad + i * (rowH + gap);
+                lines.push(<line x1={pad} y1={y} x2={800 - pad} y2={y} />);
+              }
+              return lines;
+            })()}
           </g>
           <rect
             x={(style().padding_px ?? 8) / 2}
