@@ -212,9 +212,6 @@ function pushVar(out: string[], name: string, value: string | undefined): void {
 export function boardVars(style: DashboardStyle): string {
   const vars: string[] = [];
   pushVar(vars, "--ferris-board-bg", background(style.background, style.background_custom));
-  if (style.gap_px !== undefined) {
-    pushVar(vars, "--ferris-board-gap", `${style.gap_px}px`);
-  }
   if (style.columns !== undefined) {
     pushVar(vars, "--ferris-board-columns", String(Math.min(Math.max(style.columns, 1), 24)));
   }

@@ -732,11 +732,12 @@
    * ------------------------------------------------------------------ */
   .ferris-dashboard-board {
     background-color: var(--ferris-board-bg, transparent);
-    background-image:
-      linear-gradient(to right, color-mix(in oklab, var(--border) 30%, transparent) 1px, transparent 1px),
-      linear-gradient(to bottom, color-mix(in oklab, var(--border) 30%, transparent) 1px, transparent 1px);
-    background-size: calc(100% / var(--ferris-board-columns, 12)) var(--ferris-board-row-height, 72px);
-    background-position: 0 0;
+    border-radius: var(--ferris-board-radius, 0);
+    padding: var(--ferris-board-padding, 0);
+    border-style: solid;
+    border-width: var(--ferris-board-border-width, 0);
+    border-color: var(--ferris-board-border-color, transparent);
+    box-shadow: var(--ferris-board-shadow, none);
   }
 
   .ferris-dashboard-tile {
