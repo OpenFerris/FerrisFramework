@@ -69,6 +69,7 @@ export interface DashboardBoardProps {
 export function DashboardBoard(props: DashboardBoardProps) {
   const [preview, setPreview] = createSignal<{ id: string; placement: Placement } | null>(null);
   const [dragging, setDragging] = createSignal<ActiveDrag | null>(null);
+  const [dragOffset, setDragOffset] = createSignal<{ x: number; y: number }>({ x: 0, y: 0 });
 
   const ids = createMemo(() => props.instances().map((widget) => widget.id));
 
@@ -125,6 +126,8 @@ export function DashboardBoard(props: DashboardBoardProps) {
               setPreview={setPreview}
               dragging={dragging}
               setDragging={setDragging}
+              dragOffset={dragOffset}
+              setDragOffset={setDragOffset}
               onSelect={props.onSelect}
               onRemove={props.onRemove}
               onPlace={props.onPlace}
@@ -150,6 +153,8 @@ interface TileProps {
   setPreview: (value: { id: string; placement: Placement } | null) => void;
   dragging: Accessor<ActiveDrag | null>;
   setDragging: (value: ActiveDrag | null) => void;
+  dragOffset: Accessor<{ x: number; y: number }>;
+  setDragOffset: (value: { x: number; y: number }) => void;
   onSelect: (id: string | null) => void;
   onRemove: (id: string) => void;
   onPlace: (id: string, placement: Placement) => void;
@@ -183,7 +188,13 @@ function DashboardTile(props: TileProps) {
   const boxStyle = createMemo(() => {
     const geometry = tileStyle(shown(), props.gap());
     const vars = tileVars(appearance());
-    return vars === "" ? geometry : `${geometry} ${vars}`;
+    const base = vars === "" ? geometry : `${geometry} ${vars}`;
+    const drag = props.dragging();
+    if (drag !== null && drag.id === props.id) {
+      const off = props.dragOffset();
+      return `${base}; transform: translate(${off.x}px, ${off.y}px)`;
+    }
+    return base;
   });
 
   const begin = (gesture: "move" | "resize", event: PointerEvent): void => {
@@ -208,6 +219,7 @@ function DashboardTile(props: TileProps) {
       minRows: min.rows,
     });
     props.setPreview(null);
+    props.setDragOffset({ x: 0, y: 0 });
   };
 
   const onMove = (event: PointerEvent): void => {
@@ -215,8 +227,10 @@ function DashboardTile(props: TileProps) {
     if (drag === null || drag.id !== props.id) {
       return;
     }
-    const dCols = Math.round((event.clientX - drag.originX) / drag.cellW);
-    const dRows = Math.round((event.clientY - drag.originY) / drag.rowStep);
+    const rawCols = (event.clientX - drag.originX) / drag.cellW;
+    const rawRows = (event.clientY - drag.originY) / drag.rowStep;
+    const dCols = Math.round(rawCols);
+    const dRows = Math.round(rawRows);
     const next =
       drag.gesture === "move"
         ? {
@@ -235,6 +249,11 @@ function DashboardTile(props: TileProps) {
             rows: Math.min(Math.max(drag.start.rows + dRows, drag.minRows), MAX_ROWS),
           };
     props.setPreview({ id: props.id, placement: next });
+    // Smooth fractional offset so the tile follows the pointer without snapping.
+    props.setDragOffset({
+      x: (rawCols - dCols) * drag.cellW,
+      y: (rawRows - dRows) * drag.rowStep,
+    });
   };
 
   const onUp = (event: PointerEvent): void => {
@@ -248,6 +267,7 @@ function DashboardTile(props: TileProps) {
       // A lost capture already released it; the drop below is still valid.
     }
     props.setDragging(null);
+    props.setDragOffset({ x: 0, y: 0 });
     const inFlight = props.preview();
     props.setPreview(null);
     if (inFlight !== null && inFlight.id === props.id) {
