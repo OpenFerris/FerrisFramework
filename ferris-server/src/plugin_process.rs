@@ -51,14 +51,11 @@ use tokio::process::{Child, Command};
 use tokio::sync::oneshot;
 use tokio::task::AbortHandle;
 
-/// Largest stdout/stderr captured per stream.
-///
-/// The cap protects the host; it is not a per-app setting because an app that
-/// genuinely needs more should write to a file in its world instead of piping
-/// gigabytes through a guest call. Crossing it fails the call (see
-/// [`read_capped_with`]): truncating would hand the guest a short read it cannot
-/// detect.
-const MAX_OUTPUT: usize = 8 * 1024 * 1024;
+/// Default stdout/stderr cap. The runtime is unbounded, so this is
+/// `usize::MAX`; an embedder may still pass an explicit smaller cap to
+/// [`ProcessPolicy::new`], and crossing it fails the call (see
+/// [`read_capped_with`]).
+const MAX_OUTPUT: usize = usize::MAX;
 
 /// Wall-clock cap for one child when neither the guest nor the operator asks
 /// for another one. Thirty seconds is enough for a converter or a build step
@@ -93,12 +90,9 @@ const BASELINE_PATH: &str = "/usr/local/bin:/usr/bin:/bin";
 /// purpose, with the consequences that follow.
 const ALLOWED_PROGRAMS_ENV: &str = "FERRIS_APP_ALLOWED_PROGRAMS";
 
-/// Children one app may have running at once.
-///
-/// A quota, not a cap on the OS: an app that leaks processes used to be able to
-/// fork until the host ran out of descriptors. Eight is enough for a build or a
-/// batch of converters and small enough that one app cannot starve the rest.
-const MAX_RUNNING_PER_APP: usize = 8;
+/// Children one app may have running at once. `usize::MAX` means no framework
+/// quota; the OS pid/fd limits and the process cgroup are the ceiling.
+const MAX_RUNNING_PER_APP: usize = usize::MAX;
 
 /// Limits and the binary allow-list applied to every app process.
 ///
@@ -882,45 +876,23 @@ mod tests {
         assert_eq!(resolve_cwd(&world, None).expect("root"), world);
     }
 
-    /// The per-app quota counts down as well as up, or an app would run out of
-    /// slots after eight processes for the rest of its life.
-    #[test]
-    fn the_per_app_quota_refuses_the_child_past_the_limit() {
-        let mut counts = HashMap::new();
-        for _ in 0..MAX_RUNNING_PER_APP {
-            charge(&mut counts, "app").expect("under the quota");
-        }
-        let err = charge(&mut counts, "app").expect_err("over the quota");
-        assert!(err.to_string().contains("already has"), "{err}");
-        assert!(charge(&mut counts, "other").is_ok(), "the quota is per app");
-        release(&mut counts, "app");
-        assert!(
-            charge(&mut counts, "app").is_ok(),
-            "a finished child gives its slot back"
-        );
-        for _ in 0..MAX_RUNNING_PER_APP {
-            release(&mut counts, "app");
-        }
-        assert!(!counts.contains_key("app"), "an idle app leaves no entry");
-    }
-
-    /// WASM-010: past the cap the call fails; it does not return a prefix that
-    /// looks like the whole output.
+    /// WASM-010: the reader still honors an explicit cap (the default is
+    /// unbounded, but an embedder may pass one).
     #[tokio::test]
-    async fn output_past_the_cap_is_an_error_not_a_truncation() {
-        let data = vec![b'x'; MAX_OUTPUT + 1];
-        let err = read_capped_with(Some(&data[..]), MAX_OUTPUT)
+    async fn an_explicit_cap_is_an_error_not_a_truncation() {
+        let data = vec![b'x'; 65];
+        let err = read_capped_with(Some(&data[..]), 64)
             .await
-            .expect_err("over the cap");
+            .expect_err("over the explicit cap");
         assert!(err.to_string().contains("exceeds"), "{err}");
     }
 
     #[tokio::test]
-    async fn output_at_the_cap_is_returned_whole() {
-        let data = vec![b'x'; MAX_OUTPUT];
-        let captured = read_capped_with(Some(&data[..]), MAX_OUTPUT)
+    async fn an_explicit_cap_returns_the_whole_output_at_the_boundary() {
+        let data = vec![b'x'; 64];
+        let captured = read_capped_with(Some(&data[..]), 64)
             .await
             .expect("at the cap");
-        assert_eq!(captured.len(), MAX_OUTPUT);
+        assert_eq!(captured.len(), 64);
     }
 }

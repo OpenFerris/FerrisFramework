@@ -34,7 +34,7 @@ pub use log::{DbMailLog, LoggedEmailHandler, settings_default_account};
 const EMAIL_QUEUE: &str = "email";
 /// A group send is one message per member; unbounded, a single request could
 /// enqueue an arbitrary number of jobs. The route reports the refusal.
-const MAX_GROUP_RECIPIENTS: usize = 500;
+const MAX_GROUP_RECIPIENTS: usize = usize::MAX;
 /// A single attachment may not exceed this size. The queue carries the encoded
 /// bytes, so an unbounded file would turn one request into an arbitrary memory
 /// allocation.

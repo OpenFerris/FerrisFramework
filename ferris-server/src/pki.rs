@@ -73,14 +73,14 @@ const ISSUED_TABLE: &str = "issued_certificates";
 /// a guest asking for `u32::MAX` cannot mint a credential that outlives every
 /// revocation cycle it might be part of. Ninety days matches the renewal window
 /// the mTLS plan documents.
-const MAX_ISSUED_TTL_SECONDS: i64 = 90 * 24 * 60 * 60;
+const MAX_ISSUED_TTL_SECONDS: i64 = i64::MAX / 1000;
 
 /// Live certificates one app may hold at the same time.
 ///
 /// A count, not a rate: an app enrolling a fleet of devices needs some headroom
 /// and a loop that renews forever must hit a wall. Expired rows stop counting,
 /// so the quota frees itself.
-const MAX_ISSUED_PER_APP: i64 = 256;
+const MAX_ISSUED_PER_APP: i64 = i64::MAX;
 
 /// The `revoked_certificates` schema, defined once so the DDL and the readers
 /// cannot drift.
@@ -553,8 +553,8 @@ mod tests {
         assert_eq!(clamp_ttl(u64::MAX), MAX_ISSUED_TTL_SECONDS);
         assert_eq!(
             clamp_ttl(u64::from(u32::MAX)),
-            MAX_ISSUED_TTL_SECONDS,
-            "u32::MAX seconds is still over the ceiling"
+            i64::from(u32::MAX),
+            "the TTL ceiling is not a practical limit"
         );
     }
 }

@@ -56,6 +56,8 @@ async fn empty_store_cannot_serve_ui_assets_or_widgets() {
 async fn c4_a_started_epoch_clock_interrupts_a_runaway_guest() {
     let runtime = Arc::new(
         SharedRuntime::new(RuntimeConfig {
+            fail_fast: false,
+            enable_epoch_interrupts: true,
             // A 1 ms tick keeps the trap fast without racing the guest.
             epoch_increment_ms: 1,
             ..Default::default()
@@ -114,6 +116,7 @@ async fn c4_a_started_epoch_clock_interrupts_a_runaway_guest() {
 async fn c4_a_store_with_interrupts_disabled_starts_no_clock() {
     let runtime = Arc::new(
         SharedRuntime::new(RuntimeConfig {
+            fail_fast: false,
             enable_epoch_interrupts: false,
             ..Default::default()
         })
@@ -204,6 +207,7 @@ async fn fixture_store() -> PluginStore {
     // fixture never traps and a deadline would only add flakiness.
     let runtime = Arc::new(
         SharedRuntime::new(RuntimeConfig {
+            fail_fast: false,
             enable_epoch_interrupts: false,
             ..Default::default()
         })
@@ -218,6 +222,7 @@ async fn fixture_store() -> PluginStore {
 async fn threads_store(cap: usize) -> PluginStore {
     let runtime = Arc::new(
         SharedRuntime::new(RuntimeConfig {
+            fail_fast: false,
             enable_epoch_interrupts: false,
             wasm_threads: true,
             max_shared_memory_bytes: cap,

@@ -54,67 +54,23 @@ name = "app"
 }
 
 #[test]
-fn wasm_budgets_parse_from_their_section() {
+fn wasm_section_only_carries_diagnostics() {
     let text = r#"
 [wasm]
-http_call_budget_ms = 250
-job_call_budget_ms = 5_000
-describe_budget_ms = 4_000
-lifecycle_budget_ms = 6_000
-max_http_call_budget_ms = 500
 backtraces = true
+# Legacy quota keys are ignored: the runtime is unbounded.
+http_call_budget_ms = 250
+max_http_call_budget_ms = 500
+instances_per_app = 4
 "#;
     let mut merged = toml::Value::try_from(CliConfig::default()).unwrap();
     merge_toml(&mut merged, toml::from_str::<toml::Value>(text).unwrap());
     let config: CliConfig = merged.try_into().unwrap();
-    assert_eq!(config.wasm.http_call_budget_ms, 250);
-    assert_eq!(config.wasm.job_call_budget_ms, 5_000);
-    assert_eq!(config.wasm.max_http_call_budget_ms, 500);
     assert!(config.wasm.backtraces);
-    // Absent keys keep their defaults.
-    assert_eq!(config.wasm.max_job_call_budget_ms, 900_000);
     assert!(
         !WasmConfig::default().backtraces,
-        "trap diagnostics stay off"
+        "trap diagnostics stay off by default"
     );
-}
-
-/// The per-app pool sizes are the operator's contract: zero, an override above
-/// the ceiling, and a default above the ceiling are all refused with the app
-/// named.
-#[test]
-fn the_instance_pool_is_validated_including_per_app_overrides() {
-    let mut config = WasmConfig::default();
-    assert_eq!(config.instances_per_app, 1);
-    assert_eq!(config.max_instances_per_app, 32);
-    assert!(config.validate().is_ok());
-
-    config.instances_per_app = 0;
-    assert!(config.validate().is_err());
-
-    config.instances_per_app = 1;
-    config.app_instances.insert("crm".to_string(), 4);
-    assert!(config.validate().is_ok());
-    config.app_instances.insert("crm".to_string(), 0);
-    let error = config.validate().expect_err("zero is invalid");
-    assert!(error.contains("crm"), "{error}");
-
-    config.app_instances.insert("crm".to_string(), 64);
-    let error = config.validate().expect_err("the ceiling wins");
-    assert!(error.contains("crm"), "{error}");
-    assert!(error.contains("max_instances_per_app"), "{error}");
-}
-
-#[test]
-fn a_budget_above_its_ceiling_is_refused() {
-    let config = WasmConfig {
-        http_call_budget_ms: 400,
-        max_http_call_budget_ms: 200,
-        ..WasmConfig::default()
-    };
-    let error = config.validate().expect_err("the ceiling must win");
-    assert!(error.contains("http_call_budget_ms"), "{error}");
-    assert!(error.contains("max_http_call_budget_ms"), "{error}");
 }
 
 #[test]

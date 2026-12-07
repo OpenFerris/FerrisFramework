@@ -35,6 +35,21 @@ impl PluginStore {
             &res,
             Err(crate::WasmError::Trap { .. } | crate::WasmError::Timeout { .. })
         ) {
+            if self.runtime.config().fail_fast {
+                // All-or-nothing: a poisoned instance is not replaced. The
+                // process is the unit of failure, so the external supervisor
+                // (systemd/k8s) restarts the whole deployment. This is the
+                // price of running with no resource quotas: a guest bug is a
+                // process bug, never a silently degraded app.
+                if let Err(error) = &res {
+                    error!(
+                        plugin = %plugin,
+                        error = %error,
+                        "guest trap under fail-fast: aborting the process"
+                    );
+                }
+                std::process::abort();
+            }
             self.recover_after_trap(plugin).await;
         }
         res

@@ -68,7 +68,7 @@ fn a_site_rewrites_the_database_files_redis_and_apps() {
 /// deployment default; a non-numeric value becomes `0`, which the boot
 /// validation rejects instead of silently sizing the pool to zero.
 #[test]
-fn a_site_sizes_the_pool_of_one_app() {
+fn a_site_ignores_legacy_pool_overrides() {
     let mut cli = site_cli();
     let site = SiteConfig::from_json(
         r#"{
@@ -84,17 +84,9 @@ fn a_site_sizes_the_pool_of_one_app() {
 
     apply_site(&mut cli, &site, &PathBuf::from("/plugins"));
 
-    assert_eq!(cli.wasm.instances_per_app, 1, "the default is untouched");
-    assert_eq!(cli.wasm.app_instances.get("crm"), Some(&4));
-    assert_eq!(
-        cli.wasm.app_instances.get("reports"),
-        Some(&0),
-        "a malformed override is refused at boot, not guessed"
-    );
-    assert!(
-        cli.wasm.validate().is_err(),
-        "zero instances is a configuration error"
-    );
+    // The runtime is unbounded and the pool derives its size; a legacy
+    // `instances` key must not reintroduce a resource knob.
+    assert!(!cli.wasm.backtraces);
 }
 
 #[test]

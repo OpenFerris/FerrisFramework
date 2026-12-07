@@ -22,6 +22,7 @@ mod support;
 async fn store_with(instances: usize) -> PluginStore {
     let runtime = Arc::new(
         SharedRuntime::new(RuntimeConfig {
+            fail_fast: false,
             enable_epoch_interrupts: false,
             instances_per_app: instances,
             ..Default::default()

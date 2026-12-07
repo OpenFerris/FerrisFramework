@@ -10,23 +10,21 @@ use ferris_schema::contract::ListRequest;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
-/// Host-side range rows the engine would otherwise cap: the window pulled when
-/// a plugin list needs post-processing (`ne`/`between` predicates or composite
-/// ordering).
-pub(super) const MAX_RANGE_ROWS: u32 = 10_000;
-
-/// Refuse a post-processed query whose candidate set hit the scan cap.
+/// Host-side range rows the engine pulls when a plugin list needs
+/// post-processing (`ne`/`between` predicates or composite ordering).
 ///
-/// The engine was asked for `MAX_RANGE_ROWS + 1` rows; more than the cap means
-/// the set was truncated. Returning the partial count would make `count` and
-/// the `list` total disagree with the data, which is exactly the silent failure
-/// this host is not allowed to produce.
+/// The runtime is unbounded: `u32::MAX` is the wire limit of the query, not a
+/// resource quota. A set that large is the guest's problem (and the process
+/// dies with it under `fail_fast`), never a truncated answer.
+pub(super) const MAX_RANGE_ROWS: u32 = u32::MAX;
+
+/// The scan cap is gone; the helper stays so the call sites do not need a
+/// second shape, and it can only fail at the `u32` wire limit.
 pub(super) fn ensure_scan_within_cap(rows: usize, cap: u32) -> Result<()> {
     if rows > cap as usize {
         return Err(anyhow::Error::new(ferris_core::Error::Validation(
             ferris_core::ValidationError::Constraint(format!(
-                "query matches more than {cap} rows; add an equality filter, \
-                 narrow the range, or use aggregate"
+                "the query result exceeds the u32 row counter ({cap})"
             )),
         )));
     }
@@ -314,13 +312,12 @@ impl RealHostApi {
         let in_memory = force_scan || !serial_predicates.is_empty() || query.order_by.len() > 1;
         if in_memory {
             engine_query.order_by = None;
-            // One past the cap is the sentinel that tells us the candidate set
-            // did not fit: a truncated set would make `total` (and therefore
-            // `count`) silently wrong, so it is refused instead.
+            // Unbounded policy: one past the wire limit is the sentinel; the
+            // result is never truncated, so `total` and `count` agree.
             engine_query.limit = Some(MAX_RANGE_ROWS.saturating_add(1));
             engine_query.offset = Some(0);
         } else {
-            // Missing `limit` is capped by the host, honest and bounded.
+            // Missing `limit` uses the default page; the caller may raise it.
             engine_query.limit = query.limit.or(Some(DEFAULT_LIMIT));
             engine_query.offset = query.offset;
             // A single sort key is delegated so the engine can push it down.
@@ -348,9 +345,9 @@ impl RealHostApi {
         }
 
         // Host-side predicates the engine cannot answer (`ne`, `between`),
-        // evaluated over the full candidate set before paginating. The check
-        // runs *before* them: the cap bounds the scan, and a set larger than it
-        // was truncated, so any total derived from it would lie.
+        // evaluated over the full candidate set before paginating. There is no
+        // resource cap: a set larger than the wire counter is an error, never a
+        // truncated total.
         let mut documents = documents;
         ensure_scan_within_cap(documents.len(), MAX_RANGE_ROWS)?;
         for predicate in &serial_predicates {

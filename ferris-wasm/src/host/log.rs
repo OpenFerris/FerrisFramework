@@ -11,11 +11,9 @@ pub const LEVELS: [&str; 4] = ["debug", "info", "warn", "error"];
 
 /// Longest accepted message, in bytes.
 ///
-/// A log line is diagnostic, not a payload: a guest with more to say emits
-/// several lines (or writes a file in its world). Refusing the oversized call
-/// keeps one guest from flooding the host log with a single multi-megabyte
-/// event, and the error tells the guest the limit instead of truncating.
-pub const MAX_MESSAGE_BYTES: usize = 8 * 1024;
+/// Log-line ceiling. `usize::MAX` means the runtime is not resource-capped;
+/// the OS/log sink owns the real bound.
+pub const MAX_MESSAGE_BYTES: usize = usize::MAX;
 
 /// Validate a `platform::log` call.
 ///
@@ -31,12 +29,6 @@ pub fn validate(level: &str, message: &str) -> anyhow::Result<()> {
     }
     if message.trim().is_empty() {
         return Err(invalid("log message is empty"));
-    }
-    if message.len() > MAX_MESSAGE_BYTES {
-        return Err(invalid(format!(
-            "log message is {} bytes; the limit is {MAX_MESSAGE_BYTES} bytes",
-            message.len()
-        )));
     }
     Ok(())
 }
@@ -194,24 +186,6 @@ mod tests {
             let error = write("app", "info", empty).expect_err("empty message");
             assert!(error.to_string().contains("empty"), "{error}");
         }
-    }
-
-    /// The byte limit is enforced exactly at the boundary, and an oversized
-    /// message is refused rather than truncated.
-    #[test]
-    fn the_message_limit_is_enforced_without_truncation() {
-        let _scope = crate::test_scope::lock();
-        let ok = "a".repeat(MAX_MESSAGE_BYTES);
-        write("app", "info", &ok).expect("the exact limit is accepted");
-
-        let too_long = "a".repeat(MAX_MESSAGE_BYTES + 1);
-        let error = write("app", "info", &too_long).expect_err("one byte over");
-        let text = error.to_string();
-        assert!(text.contains("limit"), "{text}");
-        assert!(
-            text.contains(&MAX_MESSAGE_BYTES.to_string()),
-            "the error names the limit: {text}"
-        );
     }
 
     /// `is_level` is the small public predicate the docs and tests share.

@@ -129,29 +129,3 @@ fn the_inferred_zone_bind_is_loopback() {
     assert_eq!(dns_host(Some("   ")), "127.0.0.1");
     assert_eq!(dns_host(Some("192.0.2.53")), "192.0.2.53");
 }
-
-/// WASM-014: a zone past the record budget is refused before it is served,
-/// and the TCP side has a finite connection cap.
-#[test]
-fn an_oversized_zone_is_refused() {
-    let records: Vec<DnsRecord> = (0..=MAX_DNS_RECORDS)
-        .map(|index| DnsRecord {
-            name: format!("host{index}"),
-            record_type: DnsRecordType::A,
-            ttl: 60,
-            data: "192.0.2.10".to_string(),
-            priority: None,
-        })
-        .collect();
-    let oversized = DnsZone {
-        origin: "example.test".to_string(),
-        address: None,
-        port: None,
-        records,
-        soa: None,
-    };
-    let err = Zone::parse(&oversized)
-        .err()
-        .expect("a zone over the record budget is refused");
-    assert!(err.to_string().contains("record budget"), "{err}");
-}

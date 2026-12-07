@@ -253,10 +253,8 @@ pub fn new_store(
         compile_cache_dir: cache_directory(project_dir),
         ..Default::default()
     };
-    // The `[wasm]` budgets are the operator's contract: a value above its
-    // ceiling stops the boot here instead of running with a silent clamp.
-    wasm.apply_to(&mut runtime_config)
-        .map_err(|message| anyhow::anyhow!(message))?;
+    // The runtime is unbounded by default; `[wasm]` only carries diagnostics.
+    wasm.apply_to(&mut runtime_config);
     let runtime = Arc::new(SharedRuntime::new(runtime_config)?);
     // Entering the ambient handle is what lets `PluginStore::new` start the
     // epoch clock from a synchronous boot path; without it the clock would only
@@ -265,13 +263,6 @@ pub fn new_store(
     let handle = tokio::runtime::Handle::try_current().ok();
     let _guard = handle.as_ref().map(tokio::runtime::Handle::enter);
     let store = PluginStore::new(runtime, pool);
-    // Per-app pool sizes are the operator's choice for one app; the runtime
-    // already validated them against the ceiling (`apply_to`). Applying them
-    // here, before any component is preloaded, is what makes the pool size
-    // effective on the first load.
-    for (app, instances) in &wasm.app_instances {
-        store.set_instances_for_app(app, *instances)?;
-    }
     Ok(Arc::new(match worlds {
         Some(dir) => store.with_worlds(dir),
         None => store,

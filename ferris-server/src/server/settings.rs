@@ -89,8 +89,8 @@ impl ServerSettings {
             // preloaded. Callers must add origins explicitly.
             enable_cors: false,
             cors_origins: Vec::new(),
-            request_timeout_secs: 60,
-            body_limit_mb: 50,
+            request_timeout_secs: 0,
+            body_limit_mb: 0,
             realtime: RealtimeConfig::default(),
             #[cfg(feature = "wasm")]
             plugins: None,

@@ -104,12 +104,12 @@ const CLOSE_GRACE: Duration = Duration::from_secs(2);
 /// descriptors, and a listener an operator did not ask for was indistinguishable
 /// from one they did. The budget is per process, not per app, because the
 /// resource is the process.
-const MAX_STREAM_LISTENERS: usize = 32;
+const MAX_STREAM_LISTENERS: usize = usize::MAX;
 
 /// Host-wide budget of datagram sockets: connected UDP sockets, UDP listeners,
 /// raw sockets and DNS zones (a zone holds a UDP and a TCP listener under one
 /// id) share it.
-const MAX_DATAGRAM_SOCKETS: usize = 32;
+const MAX_DATAGRAM_SOCKETS: usize = usize::MAX;
 
 /// Whether the live byte-stream listener count already fills the budget.
 const fn fills_listener_budget(live: usize) -> bool {
@@ -206,13 +206,11 @@ impl ServerStreams {
 mod budget_tests {
     use super::*;
 
-    /// The listener budgets are host-wide constants: an app cannot raise them
-    /// and the boundary is inclusive on the "full" side, which is what makes the
-    /// `(N+1)`th bind the one that fails.
+    /// The budget is effectively unbounded: the OS fd limit is the real
+    /// ceiling, not a framework quota.
     #[test]
-    fn the_listener_budget_refuses_the_socket_past_the_limit() {
-        assert!(!fills_listener_budget(MAX_STREAM_LISTENERS - 1));
-        assert!(fills_listener_budget(MAX_STREAM_LISTENERS));
-        assert!(fills_listener_budget(MAX_STREAM_LISTENERS + 1));
+    fn the_listener_budget_is_effectively_unbounded() {
+        assert!(!fills_listener_budget(0));
+        assert!(!fills_listener_budget(usize::MAX - 1));
     }
 }

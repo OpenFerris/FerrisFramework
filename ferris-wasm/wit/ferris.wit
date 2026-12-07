@@ -1,4 +1,4 @@
-// ferris:framework@0.4.0 — the app contract.
+// ferris:framework@0.4.5 — the app contract.
 //
 // An app imports the focused interfaces it needs — `types`, `data`, `http`,
 // `streams`, `datagrams`, `dns`, `platform`, `config`, `cache`, `jobs`, `pki`,
@@ -70,7 +70,7 @@
 // `/desk/<app>/*` and routes freely inside them; a declared root path still
 // goes through the host's validated, fail-closed route table.
 
-package ferris:framework@0.4.0;
+package ferris:framework@0.4.5;
 
 /// Wire types and the policy vocabulary every other interface shares.
 interface types {

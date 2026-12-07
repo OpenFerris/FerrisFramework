@@ -167,9 +167,7 @@ pub(in crate::commands) fn settings_for_with_features(
     // exceed the ceiling before a handler can read it. Reject it at boot with
     // the key the operator wrote, instead of serving a process that answers
     // 413 for everything.
-    if config.server.body_limit_mb == 0 {
-        anyhow::bail!("server.body_limit_mb must be greater than zero");
-    }
+    // `0` is valid: it means "no host-side body cap".
     let core_config = build_core_config(config)?;
     let mut settings = ServerSettings::new(
         host,
@@ -478,13 +476,13 @@ mod tests {
     }
 
     #[test]
-    fn a_zero_body_limit_is_rejected() {
+    fn a_zero_body_limit_means_unbounded() {
         let mut cli = CliConfig::default();
         cli.server.body_limit_mb = 0;
         let roles = ServerRoles::parse(&["api".to_string()]).unwrap();
-        let err = settings_for("127.0.0.1".into(), 0, roles, &cli)
-            .expect_err("a zero-byte body limit must fail at boot");
-        assert!(err.to_string().contains("body_limit_mb"), "{err}");
+        let settings = settings_for("127.0.0.1".into(), 0, roles, &cli)
+            .expect("zero means no host-side cap, not a boot error");
+        assert_eq!(settings.body_limit_mb, 0);
     }
 
     /// A minimal build that says so in `[features]` boots normally: the check

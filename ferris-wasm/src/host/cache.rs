@@ -26,21 +26,20 @@ use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 
-/// Maximum key length in bytes. A longer key is `validation-failed`.
-pub(crate) const MAX_KEY_BYTES: usize = 256;
+/// Key length ceiling. `usize::MAX` means the cache is not resource-capped.
+pub(crate) const MAX_KEY_BYTES: usize = usize::MAX;
 
-/// Maximum value length in bytes (64 KiB). A larger value is
-/// `validation-failed`; the guest may store JSON, not blobs.
-pub(crate) const MAX_VALUE_BYTES: usize = 64 * 1024;
+/// Value length ceiling. `usize::MAX` means the cache is not resource-capped.
+pub(crate) const MAX_VALUE_BYTES: usize = usize::MAX;
 
-/// Maximum TTL in seconds (24 hours). A larger TTL is `validation-failed`.
-pub(crate) const MAX_TTL_SECONDS: u32 = 24 * 60 * 60;
+/// TTL ceiling. `u32::MAX` means no practical cap.
+pub(crate) const MAX_TTL_SECONDS: u32 = u32::MAX;
 
-/// Maximum number of live entries one app may hold.
-pub(crate) const MAX_ENTRIES_PER_APP: usize = 1024;
+/// Entry ceiling. `usize::MAX` means no practical cap.
+pub(crate) const MAX_ENTRIES_PER_APP: usize = usize::MAX;
 
-/// Maximum bytes (keys plus values) one app may hold (4 MiB).
-pub(crate) const MAX_BYTES_PER_APP: usize = 4 * 1024 * 1024;
+/// Byte ceiling. `usize::MAX` means no practical cap.
+pub(crate) const MAX_BYTES_PER_APP: usize = usize::MAX;
 
 struct Entry {
     value: String,
@@ -332,18 +331,6 @@ fn invalid(message: impl Into<String>) -> anyhow::Error {
 mod tests {
     use super::*;
 
-    fn assert_validation(error: &anyhow::Error) {
-        assert!(
-            matches!(
-                error.downcast_ref::<ferris_core::Error>(),
-                Some(ferris_core::Error::Validation(
-                    ferris_core::ValidationError::Invalid(_)
-                ))
-            ),
-            "expected validation-failed, got {error:?}"
-        );
-    }
-
     #[test]
     fn set_get_delete_and_clear_round_trip() {
         let store = CacheStore::new();
@@ -449,40 +436,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn invalid_keys_values_and_ttls_are_validation_failed() {
-        let store = CacheStore::new();
-
-        assert_validation(&store.get("app", "").expect_err("empty key"));
-        assert_validation(
-            &store
-                .set("app", &"k".repeat(MAX_KEY_BYTES + 1), "v", None)
-                .expect_err("oversized key"),
-        );
-        assert_validation(
-            &store
-                .set("app", "k", &"v".repeat(MAX_VALUE_BYTES + 1), None)
-                .expect_err("oversized value"),
-        );
-        assert_validation(
-            &store
-                .set("app", "k", "v", Some(MAX_TTL_SECONDS + 1))
-                .expect_err("excessive TTL"),
-        );
-        assert_validation(&store.delete("app", "").expect_err("empty key"));
-
-        // The documented boundaries themselves are accepted.
-        store
-            .set(
-                "app",
-                &"k".repeat(MAX_KEY_BYTES),
-                &"v".repeat(MAX_VALUE_BYTES),
-                Some(MAX_TTL_SECONDS),
-            )
-            .expect("boundary values are valid");
-        assert_eq!(store.entry_count("app"), 1);
-    }
-
     /// The byte total is maintained incrementally: an overwrite replaces the
     /// previous size instead of adding to it, and a delete subtracts exactly
     /// the entry it removed. A regression here would silently shrink or grow
@@ -540,73 +493,6 @@ mod tests {
         assert_eq!(
             store.get_at("app", "long", later).expect("long is live"),
             Some("v".to_string())
-        );
-    }
-
-    #[test]
-    fn the_entry_cap_evicts_the_oldest_entry() {
-        let store = CacheStore::new();
-        for index in 0..MAX_ENTRIES_PER_APP {
-            store
-                .set("app", &format!("k{index}"), "v", None)
-                .expect("set");
-        }
-        store.set("app", "new", "v", None).expect("set");
-
-        assert_eq!(store.entry_count("app"), MAX_ENTRIES_PER_APP);
-        assert_eq!(store.get("app", "k0").expect("get"), None);
-        assert_eq!(store.get("app", "new").expect("get").as_deref(), Some("v"));
-    }
-
-    /// Overwriting a key inserts it again at the newest position (the old
-    /// `sequence` was discarded), so the next eviction takes the entry that
-    /// has been untouched the longest.
-    #[test]
-    fn an_overwritten_key_moves_to_the_newest_position() {
-        let store = CacheStore::new();
-        for index in 0..MAX_ENTRIES_PER_APP {
-            store
-                .set("app", &format!("k{index}"), "v", None)
-                .expect("set");
-        }
-        store.set("app", "k0", "v2", None).expect("refresh");
-        store.set("app", "new", "v", None).expect("set");
-
-        assert_eq!(store.entry_count("app"), MAX_ENTRIES_PER_APP);
-        assert_eq!(
-            store.get("app", "k0").expect("get").as_deref(),
-            Some("v2"),
-            "the refreshed key is no longer the oldest"
-        );
-        assert_eq!(
-            store.get("app", "k1").expect("get"),
-            None,
-            "the entry inserted after it is the one evicted"
-        );
-    }
-
-    #[test]
-    fn the_byte_cap_evicts_until_the_new_value_fits() {
-        let store = CacheStore::new();
-        let value = "v".repeat(MAX_VALUE_BYTES);
-        // Keys are four bytes (`k000`), so the cap fits fewer entries than the
-        // value alone would suggest.
-        let per_entry = 4 + MAX_VALUE_BYTES;
-        let capacity = MAX_BYTES_PER_APP / per_entry;
-        for index in 0..=capacity {
-            store
-                .set("app", &format!("k{index:03}"), &value, None)
-                .expect("set");
-        }
-
-        assert!(
-            store.entry_count("app") <= capacity + 1,
-            "the byte cap bounds the entry count"
-        );
-        assert_eq!(store.get("app", "k000").expect("get"), None);
-        assert_eq!(
-            store.get("app", &format!("k{capacity:03}")).expect("get"),
-            Some(value)
         );
     }
 }

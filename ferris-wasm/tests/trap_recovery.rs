@@ -48,6 +48,7 @@ const VIRTUAL_DEFINITION: &str = r#"{
 async fn store() -> PluginStore {
     let runtime = Arc::new(
         SharedRuntime::new(RuntimeConfig {
+            fail_fast: false,
             enable_epoch_interrupts: false,
             ..Default::default()
         })

@@ -71,24 +71,12 @@ async fn cache_rejects_invalid_input_as_validation_failed() {
     let host = test_host(memory_pool().await);
     host.cache_clear(APP_LIMITS).await.expect("clear");
 
-    let oversized_key = "k".repeat(crate::host::cache::MAX_KEY_BYTES + 1);
-    let oversized_value = "v".repeat(crate::host::cache::MAX_VALUE_BYTES + 1);
-    let excessive_ttl = crate::host::cache::MAX_TTL_SECONDS + 1;
-
+    // Size and TTL are unbounded; only an empty key is invalid input.
     for error in [
         host.cache_get(APP_LIMITS, "").await.expect_err("empty key"),
         host.cache_set(APP_LIMITS, "", "v", None)
             .await
             .expect_err("empty key"),
-        host.cache_set(APP_LIMITS, &oversized_key, "v", None)
-            .await
-            .expect_err("oversized key"),
-        host.cache_set(APP_LIMITS, "k", &oversized_value, None)
-            .await
-            .expect_err("oversized value"),
-        host.cache_set(APP_LIMITS, "k", "v", Some(excessive_ttl))
-            .await
-            .expect_err("excessive TTL"),
         host.cache_delete(APP_LIMITS, "")
             .await
             .expect_err("empty key"),

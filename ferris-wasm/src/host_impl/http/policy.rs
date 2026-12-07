@@ -173,7 +173,7 @@ pub(super) fn ip_is_private(addr: IpAddr) -> bool {
 /// covering the common case, and operators who need more (or less) set the
 /// variable. The cap is enforced while the response streams, so raising it does
 /// not mean buffering an unbounded body first.
-pub const DEFAULT_HTTP_MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
+pub const DEFAULT_HTTP_MAX_BODY_BYTES: usize = usize::MAX;
 
 /// Hard ceiling for one outbound HTTP call, milliseconds.
 ///
@@ -181,7 +181,7 @@ pub const DEFAULT_HTTP_MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
 /// `u32::MAX` (≈49 days) pins a runtime worker far past any request deadline.
 /// The operator's default is clamped by the same value, so
 /// `FERRIS_HTTP_TIMEOUT_MS` cannot raise the ceiling either.
-pub const MAX_HTTP_TIMEOUT_MS: u64 = 60_000;
+pub const MAX_HTTP_TIMEOUT_MS: u64 = u64::MAX;
 
 /// Resolve the effective per-call timeout.
 ///

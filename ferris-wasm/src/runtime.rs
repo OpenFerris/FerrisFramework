@@ -17,16 +17,35 @@ pub const CACHE_DIR_ENV: &str = "FERRIS_WASM_CACHE_DIR";
 
 /// Tunables applied to the shared runtime's engines.
 ///
-/// Every option is a deliberate trade-off for a shared, multi-plugin runtime:
-/// safety ceiling first (epoch interrupts, stack + memory caps, backtraces
-/// off), then raw speed within that ceiling (`CraneliftOptLevel::SpeedAndSize`).
-/// Most settings go to both engines; [`Self::wasm_threads`] decides whether the
-/// threaded engine exists at all.
+/// **The default policy is unbounded.** A guest owns the machine's resources:
+/// no linear-memory ceiling, no response cap, no epoch budget per call. The
+/// process is the unit of failure (`fail_fast`): a trap or a watchdog abort
+/// takes the whole server down and the external supervisor (systemd, k8s)
+/// restarts it. The remaining knobs are the compiler/cache settings and the
+/// security surface, not resource quotas.
+///
+/// The per-call budgets and the `max_*` memory fields are kept for the
+/// **internal sandbox profile** (tests and embedders that opt into it) but are
+/// not reachable from `ferris.toml`: the CLI builds [`Self::default`] and never
+/// overrides them. `sandboxed == true` is the only way to re-enable them, and
+/// no product config sets it.
 #[derive(Debug, Clone)]
 #[allow(clippy::struct_excessive_bools)] // one field per independent engine tunable
 pub struct RuntimeConfig {
-    /// Ceiling for a single plugin instance's linear memory. Guards against a
-    /// plugin (or a malicious bytecode slice) exhausting the host.
+    /// Fail-fast policy: a trap or a watchdog expiration aborts the
+    /// process instead of rebuilding one instance and serving a degraded app.
+    ///
+    /// This is the "all or nothing" contract: the process is the unit of
+    /// failure. Tests set it to `false` so they can exercise the recovery path
+    /// without killing the test runner.
+    pub fail_fast: bool,
+    /// Internal sandbox profile switch. `false` (the default) means unbounded:
+    /// [`Self::max_memory_bytes`], the epoch budgets and [`Self::max_response_bytes`]
+    /// are ignored. `true` restores the historical per-call caps for tests and
+    /// embedders that want a quota.
+    pub sandboxed: bool,
+    /// Ceiling for a single plugin instance's linear memory. Ignored when
+    /// [`Self::sandboxed`] is false (the default).
     pub max_memory_bytes: usize,
     /// Ceiling for one response body drained out of a guest's `stream<u8>`, in
     /// bytes.
@@ -223,11 +242,19 @@ impl Default for StreamLimits {
 impl Default for RuntimeConfig {
     fn default() -> Self {
         Self {
-            max_memory_bytes: 64 * 1024 * 1024,
-            max_response_bytes: StreamLimits::DEFAULT_MAX_BYTES,
-            response_stream_timeout_ms: StreamLimits::DEFAULT_TIMEOUT_MS,
-            max_wasm_stack_bytes: 1024 * 1024,
-            enable_epoch_interrupts: true,
+            // Unbounded policy: the host does not quota the guest. The OS
+            // (cgroup) and the external supervisor own the real ceiling.
+            fail_fast: true,
+            sandboxed: false,
+            max_memory_bytes: usize::MAX,
+            max_response_bytes: usize::MAX,
+            response_stream_timeout_ms: u64::MAX,
+            // 0 = let wasmtime use its own default stack; do not impose one.
+            max_wasm_stack_bytes: 0,
+            // No epoch per call: a guest is not preempted by a budget. A hang
+            // is handled by the external supervisor (systemd/k8s) or by an
+            // optional watchdog in the deployment.
+            enable_epoch_interrupts: false,
             epoch_increment_ms: 10,
             collect_backtraces: false,
             opt_level: wasmtime::OptLevel::SpeedAndSize,
@@ -235,15 +262,16 @@ impl Default for RuntimeConfig {
             compile_cache: false,
             compile_cache_dir: None,
             wasm_threads: false,
-            max_shared_memory_bytes: 64 * 1024 * 1024,
-            http_call_budget_ms: 10_000,
-            job_call_budget_ms: 60_000,
-            describe_budget_ms: 30_000,
-            lifecycle_budget_ms: 60_000,
-            max_http_call_budget_ms: 120_000,
-            max_job_call_budget_ms: 900_000,
-            max_describe_budget_ms: 300_000,
-            max_lifecycle_budget_ms: 900_000,
+            max_shared_memory_bytes: usize::MAX,
+            // The per-call limits exist only for the internal sandbox profile.
+            http_call_budget_ms: u64::MAX,
+            job_call_budget_ms: u64::MAX,
+            describe_budget_ms: u64::MAX,
+            lifecycle_budget_ms: u64::MAX,
+            max_http_call_budget_ms: u64::MAX,
+            max_job_call_budget_ms: u64::MAX,
+            max_describe_budget_ms: u64::MAX,
+            max_lifecycle_budget_ms: u64::MAX,
             event_outbox_batch_per_app: 16,
             event_outbox_inflight_per_app: 64,
             event_outbox_max_attempts: 6,
@@ -387,8 +415,11 @@ impl RuntimeConfig {
     /// to "no cache" with a warning, so a read-only home cannot stop a boot.
     /// `Engine::new` is still the place a config the engine rejects surfaces.
     fn apply_common(&self, config: &mut wasmtime::Config, cache: Option<&wasmtime::Cache>) {
+        // `0` means "do not impose a stack cap": leave wasmtime's own default.
+        if self.max_wasm_stack_bytes > 0 {
+            config.max_wasm_stack(self.max_wasm_stack_bytes);
+        }
         config
-            .max_wasm_stack(self.max_wasm_stack_bytes)
             .cranelift_opt_level(self.opt_level)
             .cranelift_nan_canonicalization(self.nan_canonicalization);
 
@@ -739,34 +770,30 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     #[test]
-    fn default_config_is_accountable() {
+    fn default_config_is_unbounded() {
         let config = RuntimeConfig::default();
-        assert!(config.enable_epoch_interrupts);
+        assert!(config.fail_fast, "the process is the unit of failure");
+        assert!(!config.sandboxed, "resource quotas are opt-in only");
+        assert!(!config.enable_epoch_interrupts, "no per-call CPU budget");
+        assert_eq!(config.max_memory_bytes, usize::MAX);
+        assert_eq!(config.max_response_bytes, usize::MAX);
+        assert_eq!(config.max_wasm_stack_bytes, 0, "wasmtime's own default");
+        assert_eq!(config.max_shared_memory_bytes, usize::MAX);
+        assert_eq!(config.http_call_budget_ms, u64::MAX);
+        assert_eq!(config.job_call_budget_ms, u64::MAX);
+        assert_eq!(config.describe_budget_ms, u64::MAX);
+        assert_eq!(config.lifecycle_budget_ms, u64::MAX);
+        assert_eq!(config.instances_per_app, 1);
+        assert_eq!(config.max_instances_per_app, 32);
         assert!(!config.collect_backtraces);
-        assert!(config.max_memory_bytes > 0);
-        assert!(config.max_wasm_stack_bytes > 0);
         assert!(config.epoch_increment_ms > 0);
         assert!(
             !config.wasm_threads,
             "threads are opt-in: a deployment must ask for the threaded engine"
         );
-        assert_eq!(
-            config.max_shared_memory_bytes,
-            64 * 1024 * 1024,
-            "the default shared-memory cap is 64 MiB"
-        );
-        assert_eq!(config.http_call_budget_ms, 10_000);
-        assert_eq!(config.job_call_budget_ms, 60_000);
-        assert_eq!(config.describe_budget_ms, 30_000);
-        assert_eq!(config.lifecycle_budget_ms, 60_000);
-        assert_eq!(
-            config.instances_per_app, 1,
-            "one instance is the historical behaviour"
-        );
-        assert_eq!(config.max_instances_per_app, 32);
         assert!(
             config.validate().is_ok(),
-            "the default budgets must fit their own ceilings"
+            "unbounded defaults must pass validation"
         );
     }
 
@@ -874,6 +901,7 @@ mod tests {
             .build()
             .unwrap();
         let runtime = SharedRuntime::new(RuntimeConfig {
+            enable_epoch_interrupts: true,
             epoch_increment_ms: 1,
             wasm_threads: true,
             ..Default::default()
@@ -982,7 +1010,11 @@ mod tests {
             .enable_time()
             .build()
             .unwrap();
-        let runtime = SharedRuntime::new(RuntimeConfig::default()).unwrap();
+        let runtime = SharedRuntime::new(RuntimeConfig {
+            enable_epoch_interrupts: true,
+            ..Default::default()
+        })
+        .unwrap();
         rt.block_on(async {
             assert!(
                 runtime.ensure_epoch_clock().is_some(),
@@ -1003,7 +1035,11 @@ mod tests {
     /// chance: the clock starts on the later in-runtime call.
     #[test]
     fn a_call_outside_a_runtime_leaves_the_clock_available() {
-        let runtime = SharedRuntime::new(RuntimeConfig::default()).unwrap();
+        let runtime = SharedRuntime::new(RuntimeConfig {
+            enable_epoch_interrupts: true,
+            ..Default::default()
+        })
+        .unwrap();
         assert!(
             runtime.ensure_epoch_clock().is_none(),
             "there is no reactor to spawn on"

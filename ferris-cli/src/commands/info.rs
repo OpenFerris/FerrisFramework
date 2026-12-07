@@ -63,19 +63,15 @@ fn print_features(config: &CliConfig) {
     }
 }
 
-/// The per-export epoch budgets from `[wasm]`, value and ceiling.
+/// The guest resource policy from `[wasm]`.
 ///
-/// Cheap to print and the first thing to check when a guest export times out:
-/// `ferris info` answers it without booting the server.
+/// There are no budgets, ceilings or pool sizes to print: the runtime is
+/// unbounded and the process is the failure unit. The line is still useful
+/// because it tells the operator what the deployment chose.
 fn print_wasm_budgets(config: &CliConfig) {
-    info!("=== WASM budgets (ms, value/ceiling) ===");
-    for (name, value, cap) in config.wasm.budgets() {
-        info!("  {name}: {value}/{cap}");
-    }
-    info!("  instances_per_app: {}", config.wasm.pool_summary());
-    if let Err(message) = config.wasm.validate() {
-        info!("  invalid: {message}");
-    }
+    info!("=== WASM resources ===");
+    info!("  {}", config.wasm.policy_summary());
+    info!("  backtraces: {}", config.wasm.backtraces);
 }
 
 fn print_version_info() {

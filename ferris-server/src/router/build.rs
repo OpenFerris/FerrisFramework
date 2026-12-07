@@ -871,15 +871,20 @@ pub async fn build_router(
 
     // Global layers. Applied while the state is still `AppState` so we can
     // keep building; `.layer` preserves the state type.
-    let mut router = router
-        .layer(TraceLayer::new_for_http())
-        .layer(TimeoutLayer::with_status_code(
+    let mut router = router.layer(TraceLayer::new_for_http());
+    // `0` means "no host-side cap": the app owns its CPU time and its body.
+    // The process/OS supervisor is the ceiling.
+    if settings.request_timeout_secs > 0 {
+        router = router.layer(TimeoutLayer::with_status_code(
             StatusCode::GATEWAY_TIMEOUT,
             Duration::from_secs(settings.request_timeout_secs),
-        ))
-        .layer(RequestBodyLimitLayer::new(
+        ));
+    }
+    if settings.body_limit_mb > 0 {
+        router = router.layer(RequestBodyLimitLayer::new(
             settings.body_limit_mb * 1024 * 1024,
         ));
+    }
 
     // 404 for unmatched routes (JSON for API clients, small HTML otherwise).
     router = router.fallback(not_found_fallback);

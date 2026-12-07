@@ -144,15 +144,20 @@ pub fn prepare_store(
     // `table.grow`) is otherwise bounded only by memory. The values match the
     // instance/memory counts and leave room for a normal Rust component's
     // `call_indirect` dispatch table.
-    state.set_limits(
-        wasmtime::StoreLimitsBuilder::new()
-            .memory_size(runtime.config().max_memory_bytes)
-            .instances(8)
-            .memories(8)
-            .tables(8)
-            .table_elements(10_000)
-            .build(),
-    );
+    // Unbounded policy: no StoreLimits at all. The guest owns the machine's
+    // memory; the OS cgroup is the real ceiling and the process is the unit of
+    // failure. The sandbox profile (tests/embedders) keeps the historical caps.
+    if runtime.config().sandboxed {
+        state.set_limits(
+            wasmtime::StoreLimitsBuilder::new()
+                .memory_size(runtime.config().max_memory_bytes)
+                .instances(8)
+                .memories(8)
+                .tables(8)
+                .table_elements(10_000)
+                .build(),
+        );
+    }
     // Namespace host-owned per-app settings (`config` keys) under this
     // plugin's identity before the component can call any import.
     state.set_plugin_name(name.to_string());
@@ -185,7 +190,12 @@ pub fn prepare_store(
         })?;
     let mounted_world = state.has_world();
     let mut store = wasmtime::Store::new(&engine, state);
-    store.limiter(|host| host.limits_mut());
+    // Unbounded policy: no limiter at all. `StoreLimits` has its own default
+    // caps (instances/tables), so installing an empty one would still be a
+    // quota; only the sandbox profile gets a limiter.
+    if runtime.config().sandboxed {
+        store.limiter(|host| host.limits_mut());
+    }
 
     // The instantiation deadline is armed by `from_instance_pre`, immediately
     // before `instantiate_async`, not here. A store may be created before a

@@ -8,7 +8,7 @@ use ferris_db::Db;
 fn test_store_config() {
     let config = StoreConfig::default();
     assert_eq!(config.backend, StorageBackend::Local);
-    assert_eq!(config.max_file_size_mb, 50);
+    assert_eq!(config.max_file_size_mb, 0, "zero means unbounded");
 }
 
 #[test]

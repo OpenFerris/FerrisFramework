@@ -3,12 +3,10 @@
 //!
 //! The primary concurrency bound is per app, inside the plugin pool's permit
 //! gate, so a slow app waits behind its own calls and never consumes another
-//! app's capacity. [`run_plugin`] keeps only a deliberately loose process-wide
-//! disaster cap so a pathological install cannot pin memory for an unbounded
-//! number of bodies; it is sized far above any realistic sum of pool permits and
-//! therefore does not reintroduce cross-app head-of-line blocking.
+//! app's capacity. There is no process-wide quota: the runtime is unbounded and
+//! the process is the unit of failure.
 
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use ferris_api::{ApiState, MethodHandler};
@@ -18,30 +16,17 @@ use ferris_wasm::{PluginErrorKind, PluginStore, Request as PluginRequest, WasmEr
 use crate::client_identity::current_client_identity;
 use crate::request_context::current_request_headers;
 
-/// Hard cap on the request body we hand to a WASM plugin. Kept below the
-/// global `body_limit_mb` on purpose: a plugin handler holds its app's store
-/// lock for the duration of the call, and we don't want a giant request
-/// stretching that window.
-pub(super) const PLUGIN_BODY_LIMIT_BYTES: usize = 1024 * 1024;
+/// Request body handed to a WASM plugin. The runtime is unbounded, so this is
+/// no longer a quota; it keeps the name for the call sites that pass an
+/// explicit limit to `to_bytes`.
+pub(super) const PLUGIN_BODY_LIMIT_BYTES: usize = usize::MAX;
 
-/// Process-wide disaster cap on concurrent plugin operations (SRV6).
+/// Run one plugin operation.
 ///
-/// This is **not** the backpressure that protects one app from another: each
-/// pool owns a permit per instance and enforces that itself. The cap here only
-/// bounds the total memory a pathological install can pin in in-flight bodies.
-/// It is deliberately far above `max_instances_per_app` times a realistic app
-/// count (1024 = 32 fully sized apps), so a healthy install reaches its per-app
-/// gates first and never queues behind another app here.
-static PLUGIN_CALLS: LazyLock<tokio::sync::Semaphore> =
-    LazyLock::new(|| tokio::sync::Semaphore::new(1024));
-
-/// Run one plugin operation under the loose process-wide disaster cap.
-///
-/// The future is only polled after the permit is granted. The semaphore is
-/// process-static and never closed, so `acquire` cannot fail; if it ever did,
-/// the operation still runs rather than panicking the request path.
+/// There is no process-wide semaphore: the per-app pool still serializes calls
+/// on one instance, but the framework does not cap how many apps or requests
+/// are in flight. The OS cgroup is the ceiling.
 pub(super) async fn run_plugin<T>(operation: impl std::future::Future<Output = T>) -> T {
-    let _permit = PLUGIN_CALLS.acquire().await;
     operation.await
 }
 

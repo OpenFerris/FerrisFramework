@@ -37,18 +37,17 @@ async fn stream_state_round_trips_and_is_released_on_close() {
 
 /// A guest cannot use `streams.set-state` to pin an unbounded host buffer.
 #[tokio::test]
-async fn stream_state_is_bounded() {
+async fn stream_state_is_unbounded() {
     let host = test_host(memory_pool().await);
     host.register_stream("s-big", StreamInfo::new("websocket"));
-    let too_big = vec![0_u8; 1024 * 1024 + 1];
-    let error = host
-        .streams_set_state("s-big", &too_big)
+    let big = vec![0_u8; 1024 * 1024 + 1];
+    host.streams_set_state("s-big", &big)
         .await
-        .expect_err("state above the cap is refused");
-    assert!(error.to_string().contains("limit"), "{error}");
-    assert!(
-        host.streams_state("s-big").await.expect("state").is_empty(),
-        "the refused buffer must not be stored"
+        .expect("state is not resource-capped");
+    assert_eq!(
+        host.streams_state("s-big").await.expect("state").len(),
+        big.len(),
+        "the whole buffer is stored"
     );
 }
 

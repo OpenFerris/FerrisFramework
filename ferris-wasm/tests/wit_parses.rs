@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 use wit_parser::{Resolve, Type, TypeDefKind, TypeOwner, WorldItem, WorldKey};
 
 /// Package version every copy of the contract must declare.
-const PACKAGE: &str = "package ferris:framework@0.4.0;";
+const PACKAGE: &str = "package ferris:framework@0.4.5;";
 
 /// The interfaces the contract declares, in declaration order.
 const SERVICES: [&str; 16] = [
@@ -1555,8 +1555,9 @@ fn descriptor_shapes_are_pinned() {
             ("background", "option<string>".to_string()),
             ("background-custom", "option<string>".to_string()),
             ("gap-px", "option<u8>".to_string()),
-            ("padding-px", "option<u8>".to_string()),
-            ("border-radius", "option<u8>".to_string()),
+            ("columns", "option<u8>".to_string()),
+            ("row-height-px", "option<u8>".to_string()),
+            ("max-rows", "option<u8>".to_string()),
             ("title-full-screen", "option<bool>".to_string()),
         ]
     );

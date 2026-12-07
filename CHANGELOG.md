@@ -5,6 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.5] — 2026-12-07
+
+### Cambiado
+
+- **El runtime WASM deja de presupuestar recursos.** Una app usa la CPU y la
+  memoria de la máquina: sin `StoreLimits`, sin epoch por llamada, sin cap de
+  respuesta y sin el límite de 1 MiB de `/plugins`. El proceso es la unidad de
+  fallo (`fail_fast`): un trap, un timeout o un fallo de memoria tumba el
+  servidor entero y el supervisor externo (systemd/k8s/cgroup) lo reinicia.
+- **`[wasm]` se reduce a diagnóstico.** Desaparecen los presupuestos por export,
+  sus techos, el pool configurable y los overrides por app; solo queda
+  `backtraces`. `plugins.<app>.instances` se ignora. La política de recursos se
+  reporta como `unbounded` en `ferris info`/`ferris doctor`.
+- **Los caps de las APIs del host dejan de ser cuotas.** Escaneo del docstore,
+  cache, log, streams, DNS, procesos, PKI, email, subida de ficheros y body HTTP
+  pasan a valores efectivamente ilimitados; los límites de protocolo (datagrama
+  de 65 535 B, DNS UDP 1 232 B, wasm32 4 GiB) y todo el sandbox de seguridad
+  (grants, mundos, permisos, allowlists, escaneo de artefactos) se mantienen.
+- **Prueba de extremo a extremo**: `ferris-wasm/tests/unbounded.rs` carga una
+  app de prueba que asigna 128 MiB y ejecuta 11 s de CPU (por encima de los
+  antiguos 64 MiB y 10 s) y comprueba que un import sin capability sigue
+  devolviendo `permission-denied`.
+
 ## [Unreleased]
 
 ### Corregido

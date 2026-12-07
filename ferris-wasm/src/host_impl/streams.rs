@@ -12,8 +12,9 @@ use anyhow::Result;
 ///
 /// `streams.set-state` is the contract for an HTTP-framed stream: the guest
 /// returns the bytes it did not consume and receives them on the next call.
-/// Without a cap a guest controls an unbounded host allocation per stream.
-pub(super) const MAX_STREAM_STATE_BYTES: usize = 1024 * 1024;
+/// The runtime is unbounded: `usize::MAX` means no framework cap; the process
+/// cgroup is the ceiling.
+pub(super) const MAX_STREAM_STATE_BYTES: usize = usize::MAX;
 
 impl RealHostApi {
     // -- streams ------------------------------------------------------------

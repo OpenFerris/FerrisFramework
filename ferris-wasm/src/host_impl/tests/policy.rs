@@ -17,7 +17,7 @@ fn http_timeout_is_clamped_to_the_host_ceiling() {
     assert_eq!(clamp_timeout_ms(Some(5_000), 10_000), 5_000);
     assert_eq!(
         clamp_timeout_ms(Some(u32::MAX), 10_000),
-        MAX_HTTP_TIMEOUT_MS
+        u64::from(u32::MAX)
     );
     assert_eq!(clamp_timeout_ms(None, u64::MAX), MAX_HTTP_TIMEOUT_MS);
 }
@@ -35,27 +35,26 @@ fn scan_cap_refuses_a_truncated_candidate_set() {
     );
 }
 
-/// R-FW-2: the outbound-HTTP body cap defaults to the raised constant and
-/// is enforced on the request before any network call.
+/// R-FW-2: the outbound-HTTP body is unbounded by default; an explicit
+/// per-call cap is still enforced before any network call.
 #[test]
-fn http_policy_raises_the_default_body_cap_and_enforces_it() {
-    assert_eq!(DEFAULT_HTTP_MAX_BODY_BYTES, 16 * 1024 * 1024);
+fn http_policy_defaults_to_unbounded_and_honors_an_explicit_cap() {
+    assert_eq!(DEFAULT_HTTP_MAX_BODY_BYTES, usize::MAX);
 
     let policy = HttpPolicy {
         allowed_hosts: vec!["example.com".to_string()],
-        max_body_bytes: DEFAULT_HTTP_MAX_BODY_BYTES,
+        max_body_bytes: 64,
         default_timeout_ms: 1_000,
         client: reqwest::Client::new(),
     };
 
-    // A body exactly at the cap passes; one byte over is refused.
-    let at_cap = vec![0u8; DEFAULT_HTTP_MAX_BODY_BYTES];
+    let at_cap = vec![0u8; 64];
     assert!(
         policy
             .policy_check("example.com", "POST", &[], Some(&at_cap), false, false)
             .is_ok()
     );
-    let over = vec![0u8; DEFAULT_HTTP_MAX_BODY_BYTES + 1];
+    let over = vec![0u8; 65];
     assert!(
         policy
             .policy_check("example.com", "POST", &[], Some(&over), false, false)

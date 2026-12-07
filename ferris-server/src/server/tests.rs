@@ -173,6 +173,7 @@ async fn c4_the_boot_clock_interrupts_runaway_guests_and_is_not_started_twice() 
     let (pool, _guard) = isolated().await;
     let runtime = Arc::new(
         SharedRuntime::new(RuntimeConfig {
+            enable_epoch_interrupts: true,
             // A 1 ms tick keeps the trap fast without racing the guest.
             epoch_increment_ms: 1,
             ..Default::default()

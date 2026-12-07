@@ -37,7 +37,7 @@ impl Default for StoreConfig {
             s3: None,
             azure: None,
             gcs: None,
-            max_file_size_mb: 50,
+            max_file_size_mb: 0,
             allowed_extensions: Vec::new(),
             image_optimization: true,
             image_quality: 85,

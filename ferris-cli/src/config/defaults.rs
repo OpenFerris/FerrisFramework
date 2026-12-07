@@ -53,7 +53,7 @@ impl Default for CliConfig {
                 workers: std::thread::available_parallelism()
                     .map(|n| n.get())
                     .unwrap_or(1),
-                request_timeout_secs: 60,
+                request_timeout_secs: 0,
                 body_limit_mb: default_body_limit_mb(),
                 roles: vec!["all".to_string()],
                 enable_cors: false,
