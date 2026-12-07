@@ -8,7 +8,7 @@
 //! first.
 
 use anyhow::{Context, Result, bail};
-use ferris_wasm::{Request, Response};
+use ferris_wasm::{Request, Response, UserContext};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -99,6 +99,7 @@ impl From<Response> for WorkerToHost {
 ///
 /// The value cannot be serialized, is larger than [`MAX_FRAME_BYTES`], or the
 /// socket fails.
+#[allow(clippy::future_not_send)]
 pub async fn write_frame<W, T>(writer: &mut W, value: &T) -> Result<()>
 where
     W: AsyncWrite + Unpin,
@@ -144,4 +145,40 @@ where
         .await
         .context("read IPC frame body")?;
     serde_json::from_slice(&bytes).context("decode IPC frame")
+}
+
+/// One host-import call from the worker to the host.
+///
+/// The method name is the `HostApi` method (`docstore_get`, `session_can`, …)
+/// and `params` is its JSON-encoded argument object. The host owns the
+/// dispatch table and the real database/network; the worker never touches
+/// either.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RpcRequest {
+    pub method: String,
+    pub params: serde_json::Value,
+    /// The ambient user of the current guest call, if any. The host binds it
+    /// before dispatching so `session`/docstore authorization sees the caller.
+    pub user: Option<UserContext>,
+}
+
+/// The host's answer to one [`RpcRequest`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum RpcReply {
+    Ok(serde_json::Value),
+    Err(String),
+}
+
+impl RpcReply {
+    /// Convert the reply into the typed result the proxy method returns.
+    ///
+    /// # Errors
+    ///
+    /// The host rejected the call, or the value cannot be decoded into `T`.
+    pub fn into_result<T: DeserializeOwned>(self) -> Result<T> {
+        match self {
+            Self::Ok(value) => serde_json::from_value(value).context("decode RPC result"),
+            Self::Err(message) => Err(anyhow::anyhow!(message)),
+        }
+    }
 }

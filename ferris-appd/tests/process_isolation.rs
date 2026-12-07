@@ -12,6 +12,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use ferris_appd::host_rpc::host_api;
 use ferris_appd::supervisor::{AppQueue, Worker};
 use ferris_wasm::Request;
 
@@ -60,7 +61,8 @@ async fn host_stays_responsive_and_a_trapped_app_restarts_alone() {
         return;
     }
     let binary = env!("CARGO_BIN_EXE_ferris-appd");
-    let mut worker = Worker::spawn(binary, &component, "probe")
+    let api = host_api(ferris_db::memory_db().await.expect("memory db")).expect("host api");
+    let mut worker = Worker::spawn(binary, &component, "probe", api)
         .await
         .expect("spawn the app process");
     assert!(
@@ -89,6 +91,19 @@ async fn host_stays_responsive_and_a_trapped_app_restarts_alone() {
     assert!(
         host_elapsed < Duration::from_secs(1),
         "the host task must not wait for the guest: {host_elapsed:?}"
+    );
+
+    // The host is the only one with the network and the grant table: the
+    // worker's `http.send` goes over RPC and the host answers permission-denied.
+    assert_eq!(
+        body(
+            worker
+                .call("probe", get("/http-denied"))
+                .await
+                .expect("rpc")
+        ),
+        "denied",
+        "the host must enforce capabilities over RPC"
     );
 
     // A trap kills only the app process; the supervisor replaces it and the
@@ -125,7 +140,8 @@ async fn the_queue_serves_requests_in_order() {
         return;
     }
     let binary = env!("CARGO_BIN_EXE_ferris-appd");
-    let queue = AppQueue::start(binary, &component, "probe")
+    let api = host_api(ferris_db::memory_db().await.expect("memory db")).expect("host api");
+    let queue = AppQueue::start(binary, &component, "probe", api)
         .await
         .expect("start the app queue");
 
@@ -139,4 +155,82 @@ async fn the_queue_serves_requests_in_order() {
         .await
         .expect("second queued request");
     assert_eq!(body(second), "pong");
+}
+
+/// Phase 2: the app runs at a lower OS priority than the host, and a liveness
+/// deadline turns a hung call into a restart of **this** app.
+#[tokio::test(flavor = "current_thread")]
+async fn app_runs_at_lower_priority_and_a_hung_call_restarts_it() {
+    let component = fixture();
+    if !component.exists() {
+        eprintln!(
+            "SKIPPED: cargo build --target wasm32-wasip2 \
+             --manifest-path ferris-wasm/tests/fixtures/probe-unbounded/Cargo.toml"
+        );
+        return;
+    }
+    let binary = env!("CARGO_BIN_EXE_ferris-appd");
+    let api = host_api(ferris_db::memory_db().await.expect("memory db")).expect("host api");
+    let mut worker = Worker::spawn_with(
+        binary,
+        &component,
+        "probe",
+        api,
+        ferris_appd::supervisor::DEFAULT_APP_NICE,
+        Some(Duration::from_millis(500)),
+    )
+    .await
+    .expect("spawn the app process");
+
+    if let Some(pid) = worker.pid() {
+        let app_nice = nice_of(&format!("/proc/{pid}/stat"));
+        let host_nice = nice_of("/proc/self/stat");
+        assert!(
+            app_nice > host_nice,
+            "the app must run below the host: app={app_nice}, host={host_nice}"
+        );
+    }
+
+    // The app is paused and resumed between calls; the host process is never
+    // stopped.
+    worker.pause().await.expect("pause the app");
+    worker.resume().await.expect("resume the app");
+    assert_eq!(
+        body(worker.call("probe", get("/ping")).await.expect("ping")),
+        "pong"
+    );
+
+    // A call that never returns is the liveness deadline: the supervisor kills
+    // and replaces this app, and the host keeps running.
+    let error = worker
+        .call("probe", get("/spin/2000"))
+        .await
+        .expect_err("the liveness deadline must fire");
+    assert!(
+        error.to_string().contains("did not answer"),
+        "the timeout must name the liveness deadline: {error}"
+    );
+    assert_eq!(
+        body(
+            worker
+                .call("probe", get("/ping"))
+                .await
+                .expect("ping after liveness restart")
+        ),
+        "pong"
+    );
+
+    worker.shutdown().await.expect("shutdown");
+}
+
+/// The `nice` field (19) of a `/proc/<pid>/stat` line.
+fn nice_of(path: &str) -> i32 {
+    let stat = std::fs::read_to_string(path).expect("read proc stat");
+    let after_comm = stat.rsplit_once(')').expect("comm").1;
+    after_comm
+        .split_whitespace()
+        .nth(16)
+        .expect("nice field")
+        .parse()
+        .expect("numeric nice")
 }

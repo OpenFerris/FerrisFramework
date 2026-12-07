@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use ferris_wasm::{
-    Plugin, RealHostApi, RealHostState, Request, Response, RuntimeConfig, SharedRuntime, WasmError,
+    Plugin, RealHostState, Request, Response, RuntimeConfig, SharedRuntime, WasmError,
 };
 use tokio::net::UnixStream;
 
@@ -21,23 +21,20 @@ use crate::protocol::{HostToWorker, WorkerToHost, read_frame, write_frame};
 /// # Errors
 ///
 /// The socket, the component, the runtime, or the guest load/describe fails.
-pub async fn run(control: &Path, component: &Path, app: &str) -> Result<()> {
+#[allow(clippy::large_futures)]
+pub async fn run(control: &Path, rpc: &Path, component: &Path, app: &str) -> Result<()> {
     let mut stream = UnixStream::connect(control)
         .await
         .with_context(|| format!("connect to supervisor at {}", control.display()))?;
     let runtime =
         Arc::new(SharedRuntime::new(RuntimeConfig::default()).context("build the wasm runtime")?);
-    let api = Arc::new(RealHostApi::new(
-        ferris_db::memory_db()
-            .await
-            .context("open the worker's in-memory database")?,
-    ));
+    let api = Arc::new(crate::remote::RemoteHostApi::connect(rpc).await?);
     let state = RealHostState::new(api);
     let plugin = Plugin::from_file(&runtime, state, app.to_string(), component)
         .await
         .with_context(|| format!("load component {}", component.display()))?;
     let descriptor = plugin.describe().await.context("describe the app")?;
-    let routes = declared_routes(&descriptor)?;
+    let routes = declared_routes(&descriptor);
     write_frame(
         &mut stream,
         &WorkerToHost::Ready {
@@ -56,7 +53,7 @@ pub async fn run(control: &Path, component: &Path, app: &str) -> Result<()> {
         match message {
             HostToWorker::Describe => {
                 let descriptor = plugin.describe().await.context("describe the app")?;
-                let routes = declared_routes(&descriptor)?;
+                let routes = declared_routes(&descriptor);
                 write_frame(
                     &mut stream,
                     &WorkerToHost::Ready {
@@ -99,14 +96,14 @@ pub async fn run(control: &Path, component: &Path, app: &str) -> Result<()> {
 }
 
 /// Route ids a descriptor declares, for the supervisor's dispatch table.
-fn declared_routes(descriptor: &ferris_wasm::Descriptor) -> Result<Vec<String>> {
+fn declared_routes(descriptor: &ferris_wasm::Descriptor) -> Vec<String> {
     let mut routes = Vec::new();
     for declaration in &descriptor.declarations {
         if let ferris_wasm::ferris::framework::descriptor::Declaration::Route(route) = declaration {
             routes.push(route.id.clone());
         }
     }
-    Ok(routes)
+    routes
 }
 
 /// The default fixture path used by the spike test, resolved from the

@@ -10,6 +10,8 @@
 //! replaces that with the RPC proxy to the host so authorization stays
 //! centralized.
 
+pub mod host_rpc;
 pub mod protocol;
+pub mod remote;
 pub mod supervisor;
 pub mod worker;

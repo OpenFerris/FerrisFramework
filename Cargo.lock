@@ -1825,8 +1825,12 @@ name = "ferris-appd"
 version = "0.4.5"
 dependencies = [
  "anyhow",
+ "async-trait",
+ "ferris-auth",
  "ferris-core",
  "ferris-db",
+ "ferris-document",
+ "ferris-schema",
  "ferris-wasm",
  "serde",
  "serde_json",

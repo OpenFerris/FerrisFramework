@@ -58,6 +58,12 @@ impl Guest for ProbeUnbounded {
         if path == "/ping" {
             return Ok(text("pong"));
         }
+        if path == "/whoami" {
+            let user = ferris::framework::platform::current_user()
+                .await
+                .map_err(|error| Error::Internal(format!("current-user: {error}")))?;
+            return Ok(text(user.name));
+        }
         if path == "/trap" {
             core::arch::wasm32::unreachable();
         }

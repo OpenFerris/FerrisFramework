@@ -10,18 +10,21 @@ use anyhow::{Context, Result};
 
 struct Args {
     control: PathBuf,
+    rpc: PathBuf,
     component: PathBuf,
     app: String,
 }
 
 fn parse_args() -> Result<Args> {
     let mut control = None;
+    let mut rpc = None;
     let mut component = None;
     let mut app = None;
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
         match flag.as_str() {
             "--control" => control = args.next().map(PathBuf::from),
+            "--rpc" => rpc = args.next().map(PathBuf::from),
             "--component" => component = args.next().map(PathBuf::from),
             "--app" => app = args.next(),
             other => anyhow::bail!("unknown argument `{other}`"),
@@ -29,6 +32,7 @@ fn parse_args() -> Result<Args> {
     }
     Ok(Args {
         control: control.context("--control is required")?,
+        rpc: rpc.context("--rpc is required")?,
         component: component.context("--component is required")?,
         app: app.context("--app is required")?,
     })
@@ -37,7 +41,12 @@ fn parse_args() -> Result<Args> {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
     let args = parse_args()?;
-    ferris_appd::worker::run(&args.control, &args.component, &args.app)
-        .await
-        .with_context(|| format!("app `{}` worker failed", args.app))
+    Box::pin(ferris_appd::worker::run(
+        &args.control,
+        &args.rpc,
+        &args.component,
+        &args.app,
+    ))
+    .await
+    .with_context(|| format!("app `{}` worker failed", args.app))
 }

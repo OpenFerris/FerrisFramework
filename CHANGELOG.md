@@ -39,6 +39,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   host sobrevive. `ferris-appd/tests/process_isolation.rs` lo prueba en un
   runtime current-thread. La app de prueba (`probe-unbounded`) añade `/ping` y
   `/trap`.
+- **RPC del `HostApi` (fase 1)**: el worker no tiene BD ni red; cada import
+  (`docstore`, `session`, `config`, `cache`, `schema`, `naming`, `http`,
+  `scheduler`, `process`, `pki`, `streams` sin fds) viaja por un segundo socket
+  al host, que ejecuta el `RealHostApi` con el usuario del request y los
+  grants. Los métodos async del trait tienen un default `unsupported` para que
+  un host parcial no tenga que rellenar los 73. `platform.current-user` y el
+  `http` denegado se prueban a través del RPC.
+- **Prioridad y liveness (fase 2)**: el worker arranca con `nice` (el host
+  conserva su prioridad), `Worker::pause/resume` expone `SIGSTOP`/`SIGCONT`
+  entre llamadas, y `Worker::spawn_with` acepta un deadline de liveness que
+  mata y reinicia solo esa app. La prueba verifica el `nice` relativo, la
+  pausa/reanudación y el reinicio por cuelgue.
 
 ### Corregido
 

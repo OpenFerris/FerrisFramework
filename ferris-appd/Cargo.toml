@@ -16,8 +16,12 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow = { workspace = true }
+async-trait = { workspace = true }
+ferris-auth = { path = "../../FerrisCore/ferris-auth" }
+ferris-schema = { path = "../../FerrisCore/ferris-schema", features = ["native"] }
 ferris-core = { path = "../../FerrisCore/ferris-core" }
 ferris-db = { path = "../../FerrisCore/ferris-db" }
+ferris-document = { path = "../../FerrisCore/ferris-document" }
 ferris-wasm = { path = "../ferris-wasm" }
 serde = { workspace = true }
 serde_json = { workspace = true }
