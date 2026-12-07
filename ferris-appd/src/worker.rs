@@ -14,7 +14,10 @@ use ferris_wasm::{
 };
 use tokio::net::UnixStream;
 
-use crate::protocol::{HostToWorker, WorkerToHost, read_frame, write_frame};
+use crate::protocol::{
+    HostToWorker, ProcessDescriptor, ProcessMethod, ProcessRoute, WorkerToHost, read_frame,
+    write_frame,
+};
 
 /// Connect to the supervisor and serve the app until `Shutdown` or failure.
 ///
@@ -22,24 +25,30 @@ use crate::protocol::{HostToWorker, WorkerToHost, read_frame, write_frame};
 ///
 /// The socket, the component, the runtime, or the guest load/describe fails.
 #[allow(clippy::large_futures)]
-pub async fn run(control: &Path, rpc: &Path, component: &Path, app: &str) -> Result<()> {
+pub async fn run(
+    control: &Path,
+    rpc: &Path,
+    worlds: Option<&Path>,
+    component: &Path,
+    app: &str,
+) -> Result<()> {
     let mut stream = UnixStream::connect(control)
         .await
         .with_context(|| format!("connect to supervisor at {}", control.display()))?;
     let runtime =
         Arc::new(SharedRuntime::new(RuntimeConfig::default()).context("build the wasm runtime")?);
     let api = Arc::new(crate::remote::RemoteHostApi::connect(rpc).await?);
-    let state = RealHostState::new(api);
+    let mut state = RealHostState::new(api);
+    state.set_worlds_root(worlds.map(Path::to_path_buf));
     let plugin = Plugin::from_file(&runtime, state, app.to_string(), component)
         .await
         .with_context(|| format!("load component {}", component.display()))?;
-    let descriptor = plugin.describe().await.context("describe the app")?;
-    let routes = declared_routes(&descriptor);
+    let described = plugin.describe().await.context("describe the app")?;
     write_frame(
         &mut stream,
         &WorkerToHost::Ready {
             app: app.to_string(),
-            routes,
+            descriptor: process_descriptor(&described),
         },
     )
     .await?;
@@ -52,21 +61,29 @@ pub async fn run(control: &Path, rpc: &Path, component: &Path, app: &str) -> Res
         };
         match message {
             HostToWorker::Describe => {
-                let descriptor = plugin.describe().await.context("describe the app")?;
-                let routes = declared_routes(&descriptor);
+                let described = plugin.describe().await.context("describe the app")?;
                 write_frame(
                     &mut stream,
                     &WorkerToHost::Ready {
                         app: app.to_string(),
-                        routes,
+                        descriptor: process_descriptor(&described),
                     },
                 )
                 .await?;
             }
-            HostToWorker::Request { route_id, request } => {
+            HostToWorker::Request {
+                route_id,
+                request,
+                user,
+            } => {
                 let request: Request = request.into();
+                let user = user.map(|context| {
+                    let mut user = ferris_auth::User::system_user(context.name, context.email);
+                    user.roles = context.roles;
+                    user
+                });
                 match plugin
-                    .handle_request_for_route_owned(&route_id, request, None)
+                    .handle_request_for_route_owned(&route_id, request, user)
                     .await
                 {
                     Ok(response) => {
@@ -96,14 +113,50 @@ pub async fn run(control: &Path, rpc: &Path, component: &Path, app: &str) -> Res
 }
 
 /// Route ids a descriptor declares, for the supervisor's dispatch table.
-fn declared_routes(descriptor: &ferris_wasm::Descriptor) -> Vec<String> {
-    let mut routes = Vec::new();
-    for declaration in &descriptor.declarations {
-        if let ferris_wasm::ferris::framework::descriptor::Declaration::Route(route) = declaration {
-            routes.push(route.id.clone());
+fn process_descriptor(descriptor: &ferris_wasm::Descriptor) -> ProcessDescriptor {
+    let routes = descriptor
+        .routes()
+        .into_iter()
+        .map(|route| ProcessRoute {
+            id: route.id.clone(),
+            method: route.method.clone(),
+            path: route.path.clone(),
+            kind: match route.kind {
+                ferris_wasm::ferris::framework::descriptor_network::RouteKind::Http => "http",
+                ferris_wasm::ferris::framework::descriptor_network::RouteKind::Stream => "stream",
+            }
+            .to_string(),
+            auth: auth_name(route.auth.as_ref()),
+            body_limit: route.body_limit,
+        })
+        .collect();
+    let methods = descriptor
+        .methods()
+        .into_iter()
+        .map(|method| ProcessMethod {
+            name: method.name.clone(),
+            params: method.params.clone(),
+            returns: method.returns.clone(),
+            description: method.description.clone(),
+            overrides: method.overrides,
+        })
+        .collect();
+    ProcessDescriptor {
+        routes,
+        methods,
+        auth_mode: auth_name(Some(&descriptor.auth_mode())),
+    }
+}
+
+fn auth_name(auth: Option<&ferris_wasm::RouteAuth>) -> String {
+    match auth {
+        None => "inherit".to_string(),
+        Some(ferris_wasm::RouteAuth::None) => "none".to_string(),
+        Some(ferris_wasm::RouteAuth::Session) => "session".to_string(),
+        Some(ferris_wasm::RouteAuth::Capability(capability)) => {
+            format!("capability:{capability}")
         }
     }
-    routes
 }
 
 /// The default fixture path used by the spike test, resolved from the

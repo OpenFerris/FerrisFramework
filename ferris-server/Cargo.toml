@@ -52,6 +52,7 @@ report = ["dep:ferris-report"]
 integrations = ["dep:ferris-integrations", "ferris-integrations/ldap"]
 wasm = [
     "dep:ferris-wasm",
+    "dep:ferris-appd",
     "dep:socket2",
     "dep:futures-util",
     "dep:parking_lot",
@@ -94,6 +95,7 @@ ferris-print = { path = "../ferris-print", features = ["http"], optional = true 
 ferris-report = { path = "../ferris-report", features = ["http"], optional = true }
 ferris-integrations = { path = "../ferris-integrations", features = ["runtime", "module"], optional = true }
 ferris-wasm = { path = "../ferris-wasm", optional = true }
+ferris-appd = { path = "../ferris-appd", optional = true }
 # Server Script and Script Report. Always compiled: the `Server Script` and
 # `Report` DocTypes exist in every build, and the client endpoint is part of the
 # API base. Rhai is pure Rust, so this costs no native stack.

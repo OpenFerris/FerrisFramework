@@ -22,10 +22,11 @@ pub const MAX_FRAME_BYTES: usize = 64 * 1024 * 1024;
 pub enum HostToWorker {
     /// Run `describe()` again and answer [`WorkerToHost::Ready`].
     Describe,
-    /// Run one inbound HTTP request.
+    /// Run one inbound HTTP request as `user` (the supervisor's caller).
     Request {
         route_id: String,
         request: WireRequest,
+        user: Option<UserContext>,
     },
     /// Stop the worker cleanly.
     Shutdown,
@@ -34,9 +35,11 @@ pub enum HostToWorker {
 /// What the worker answers.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum WorkerToHost {
-    /// The component loaded and described itself. `routes` are the declared
-    /// route ids the supervisor can dispatch to.
-    Ready { app: String, routes: Vec<String> },
+    /// The component loaded and described itself.
+    Ready {
+        app: String,
+        descriptor: ProcessDescriptor,
+    },
     /// A completed request.
     Response {
         status: u16,
@@ -45,6 +48,38 @@ pub enum WorkerToHost {
     },
     /// The guest rejected the call or trapped.
     Error { message: String },
+}
+
+/// One declared HTTP route, projected from the typed WIT record.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProcessRoute {
+    pub id: String,
+    pub method: String,
+    pub path: String,
+    /// `http` or `stream`.
+    pub kind: String,
+    /// `none`, `session`, `capability:<name>` or `custom`.
+    pub auth: String,
+    pub body_limit: Option<u32>,
+}
+
+/// One declared API method.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProcessMethod {
+    pub name: String,
+    pub params: Vec<(String, String)>,
+    pub returns: String,
+    pub description: String,
+    pub overrides: bool,
+}
+
+/// The host-facing descriptor a process app sends on `Ready`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProcessDescriptor {
+    pub routes: Vec<ProcessRoute>,
+    pub methods: Vec<ProcessMethod>,
+    /// The default auth of routes that declare none.
+    pub auth_mode: String,
 }
 
 /// The wire form of [`Request`]; the in-process type carries a client

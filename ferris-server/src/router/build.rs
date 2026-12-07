@@ -428,6 +428,7 @@ pub async fn build_router(
         api_log_base_origin,
         #[cfg(feature = "wasm")]
         plugins: settings.plugins.clone(),
+        process_apps: settings.process_apps.clone(),
         i18n: settings.i18n.clone(),
         #[cfg(feature = "report")]
         console_limiter: Arc::new(super::console::ConsoleRateLimiter::new()),
@@ -854,6 +855,22 @@ pub async fn build_router(
                 .layer(from_fn(bind_client_identity));
             router = router.merge(declared_router);
         }
+    }
+
+    // Process-isolated apps: their methods are registered in the same API
+    // registry and their declared routes are mounted at the root with the same
+    // session/identity layers the in-process declared routes use.
+    #[cfg(feature = "wasm")]
+    if let Some(process_apps) = &settings.process_apps {
+        super::process_app::register_process_methods(&app_state.api, process_apps);
+        let process_router = super::process_routes::build(process_apps)
+            .layer(from_fn_with_state(auth_state.clone(), bind_plugin_user))
+            .layer(from_fn(bind_client_identity));
+        router = router.merge(process_router);
+        info!(
+            apps = process_apps.apps().len(),
+            "process-isolated app routes mounted"
+        );
     }
 
     // / H7: OAuth2 login. Mounted only when the operator declared

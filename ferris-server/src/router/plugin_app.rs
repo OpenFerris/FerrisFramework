@@ -105,7 +105,7 @@ fn path_prefix(declared: &str, path: &str) -> bool {
 /// CSRF for cookie-authenticated mutations, mirroring the API middleware:
 /// safe methods and a caller with no session cookie are exempt. The token is
 /// read from the same `tower-sessions` record the REST gate uses.
-async fn csrf_ok(app: &AppState, headers: &axum::http::HeaderMap) -> bool {
+pub(super) async fn csrf_ok(app: &AppState, headers: &axum::http::HeaderMap) -> bool {
     let cookie_name = &app.auth.config.cookie_name;
     let Some(sid) = headers
         .get(axum::http::header::COOKIE)

@@ -318,3 +318,22 @@ fn rejects_unsupported_database_url_scheme() {
     // Nothing was mutated.
     assert_eq!(db.r#type, "sqlite");
 }
+
+#[test]
+fn a_wasm_app_can_opt_into_process_isolation() {
+    let text = r#"
+[wasm.apps.probe]
+isolation = "process"
+nice = 12
+call_timeout_ms = 60000
+sandbox = true
+"#;
+    let mut merged = toml::Value::try_from(CliConfig::default()).unwrap();
+    merge_toml(&mut merged, toml::from_str::<toml::Value>(text).unwrap());
+    let config: CliConfig = merged.try_into().unwrap();
+    let probe = config.wasm.apps.get("probe").expect("probe config");
+    assert!(probe.is_process());
+    assert_eq!(probe.nice, Some(12));
+    assert_eq!(probe.call_timeout_ms, Some(60_000));
+    assert!(probe.sandbox);
+}

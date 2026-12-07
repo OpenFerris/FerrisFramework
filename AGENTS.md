@@ -124,7 +124,7 @@ FerrisCore by relative path**.
 | `ferris-script` | Sandboxed Rhai (`sync`, `serde`): document-event mutations, Script Report `query(sql)` and value scripts. No network, files or runtime. |
 | `ferris-integrations` | OAuth/Google/LDAP/webhook DocTypes and runtime adapters. |
 | `ferris-wasm` | Native wasmtime **host** + `wit/ferris.wit` component contract. |
-| `ferris-appd` | Process-per-app spike: one app per OS process, a FIFO supervisor and the host↔worker IPC. Phase 0 tunnels `describe`/`handle-request`. |
+| `ferris-appd` | Process-per-app runtime: one app per OS process, FIFO supervisor, RPC `HostApi`, nice/cgroups/sandbox/liveness, and the descriptor used by `ferris serve` to mount process methods/routes. |
 | `ferris-server` | axum router, server roles, module composition root, feature gate. The `web` role serves the Solid Desk SPA (static files) and the CMS. |
 | `ferris-cli` | `ferris init/new/dev/serve/run/build/app/migrate/generate/deploy/tenant/shell/benchmark/info/doctor/config/role-permissions`, with the available commands selected by the working directory (bench root, site, app or none). |
 

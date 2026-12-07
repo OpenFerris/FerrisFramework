@@ -74,12 +74,13 @@ fn bootstrap_publishes_every_component_in_the_directory() {
 
     let rt = runtime();
     let pool = rt.block_on(ferris_db::memory_db()).unwrap();
-    let store = rt
+    let (store, _process_apps) = rt
         .block_on(plugin_boot::bootstrap(
             pool,
             &AppsConfig::default(),
             &root,
             &WasmConfig::default(),
+            None,
         ))
         .expect("a readable directory of components must boot")
         .expect("two components were found");
@@ -125,6 +126,7 @@ fn a_missing_enabled_app_fails_before_the_server_starts() {
             &apps,
             &root,
             &WasmConfig::default(),
+            None,
         ))
         .expect_err("an enabled app with no component must abort the boot");
     let message = err.to_string();
@@ -150,7 +152,8 @@ fn an_install_without_a_plugin_directory_boots_without_apps() {
             pool,
             &AppsConfig::default(),
             &root,
-            &WasmConfig::default()
+            &WasmConfig::default(),
+            None,
         ))
         .unwrap()
         .is_none(),
@@ -169,6 +172,7 @@ fn an_install_without_a_plugin_directory_boots_without_apps() {
             &apps,
             &root,
             &WasmConfig::default(),
+            None,
         ))
         .expect_err("an explicit app list with no directory is an operator error");
     assert!(err.to_string().contains("not a directory"), "{err}");
@@ -240,6 +244,7 @@ fn a_valid_bundle_registers_its_doctypes_at_boot() {
         &AppsConfig::default(),
         &root,
         &WasmConfig::default(),
+        None,
     ))
     .expect("a valid bundle boots");
 
@@ -279,6 +284,7 @@ fn an_invalid_metadata_bundle_fails_the_boot() {
             &AppsConfig::default(),
             &root,
             &WasmConfig::default(),
+            None,
         ))
         .expect_err("a malformed metadata file must stop the boot");
     let message = format!("{err:#}");
@@ -313,6 +319,7 @@ fn a_hook_handler_must_be_a_method_the_app_publishes() {
             &AppsConfig::default(),
             &root,
             &WasmConfig::default(),
+            None,
         ))
         .expect_err("the app does not declare the method");
     let message = format!("{err:#}");

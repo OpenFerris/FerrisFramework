@@ -14,6 +14,7 @@ pub mod cgroup;
 pub mod host_rpc;
 pub mod metrics;
 pub mod protocol;
+pub mod registry;
 pub mod remote;
 pub mod sandbox;
 pub mod supervisor;

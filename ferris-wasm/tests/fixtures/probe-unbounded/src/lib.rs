@@ -34,12 +34,21 @@ impl Guest for ProbeUnbounded {
                     ferris::framework::descriptor_network::Route {
                         id: "probe".to_string(),
                         method: "*".to_string(),
-                        path: "/".to_string(),
+                        path: "/probe".to_string(),
                         kind: ferris::framework::descriptor_network::RouteKind::Http,
                         auth: None,
                         body_limit: None,
                         tls_server: None,
                         listener: None,
+                    },
+                ),
+                ferris::framework::descriptor::Declaration::Method(
+                    ferris::framework::descriptor_ui::Method {
+                        name: "probe.echo".to_string(),
+                        params: Vec::new(),
+                        returns: "json".to_string(),
+                        description: "Echo the probe marker".to_string(),
+                        overrides: false,
                     },
                 ),
             ],
@@ -57,6 +66,9 @@ impl Guest for ProbeUnbounded {
 
         if path == "/ping" {
             return Ok(text("pong"));
+        }
+        if path == "/api/method/probe.echo" {
+            return Ok(text(r#"{"ok":true}"#));
         }
         if path == "/whoami" {
             let user = ferris::framework::platform::current_user()

@@ -373,6 +373,7 @@ mod tests {
             api_log_base_origin: None,
             #[cfg(feature = "wasm")]
             plugins: None,
+            process_apps: None,
             i18n: I18n::default(),
             console_limiter: Arc::new(ConsoleRateLimiter::new()),
         }

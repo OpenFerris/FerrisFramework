@@ -14,6 +14,10 @@
 
 use crate::config::WasmConfig;
 use anyhow::{Context, Result};
+use ferris_appd::cgroup::{Cgroup, CgroupLimits};
+use ferris_appd::registry::{ProcessApp, ProcessApps};
+use ferris_appd::sandbox::Sandbox;
+use ferris_appd::supervisor::{AppQueue, DEFAULT_APP_NICE};
 use ferris_core::{AppsConfig, Value};
 use ferris_db::{Column, Db, UpsertBuilder, UpsertSet};
 use ferris_wasm::{PluginStore, RuntimeConfig, SharedRuntime, load_component};
@@ -267,6 +271,93 @@ pub fn new_store(
         Some(dir) => store.with_worlds(dir),
         None => store,
     }))
+}
+
+/// Spawn one process per app configured with `isolation = "process"`.
+///
+/// The host keeps the database and the RPC dispatcher; the worker only owns the
+/// component. `worlds` is the plugins directory, so the worker can load its
+/// `grants.toml` and mount `/world`.
+async fn spawn_process_apps(
+    pool: Db,
+    worlds: &Path,
+    components: &[AppComponent],
+    wasm: &WasmConfig,
+    appd_binary: Option<&Path>,
+) -> Result<Option<Arc<ProcessApps>>> {
+    let process_configs: Vec<_> = wasm.process_apps().collect();
+    if process_configs.is_empty() {
+        return Ok(None);
+    }
+    let appd = match appd_binary {
+        Some(path) => path.to_path_buf(),
+        None => default_appd_binary()?,
+    };
+    let host_api = ferris_appd::host_rpc::host_api(pool)?;
+    let mut apps = Vec::with_capacity(process_configs.len());
+    for (name, app_config) in process_configs {
+        let Some(component) = components.iter().find(|component| component.name == name) else {
+            anyhow::bail!(
+                "app `{name}` is configured with isolation = \"process\" but {}/{} has no component",
+                worlds.display(),
+                name
+            );
+        };
+        let sandbox = if app_config.sandbox {
+            Sandbox::Bubblewrap {
+                world: worlds.join(name),
+                ro_binds: Vec::new(),
+                unshare_net: true,
+            }
+        } else {
+            Sandbox::None
+        };
+        let cgroup = app_config.cgroup_root.as_deref().and_then(|root| {
+            Cgroup::new(Path::new(root), name)
+                .map_err(|error| {
+                    warn!(app = %name, %error, "process cgroup unavailable; using nice only");
+                })
+                .ok()
+        });
+        let queue = AppQueue::start_with(
+            &appd,
+            &component.path,
+            name,
+            Arc::clone(&host_api),
+            app_config.nice.unwrap_or(DEFAULT_APP_NICE),
+            app_config
+                .call_timeout_ms
+                .map(std::time::Duration::from_millis),
+            sandbox,
+            cgroup,
+            CgroupLimits::default(),
+            Some(worlds.to_path_buf()),
+        )
+        .await
+        .with_context(|| format!("spawn process app `{name}`"))?;
+        info!(app = %name, "process-isolated app started");
+        apps.push(ProcessApp {
+            name: name.to_string(),
+            caller: Arc::new(queue),
+        });
+    }
+    Ok(Some(ProcessApps::new(apps)))
+}
+
+/// The `ferris-appd` binary: `FERRIS_APPD_BIN` or a sibling of this executable.
+fn default_appd_binary() -> Result<PathBuf> {
+    if let Some(path) = std::env::var_os("FERRIS_APPD_BIN") {
+        return Ok(PathBuf::from(path));
+    }
+    let current = std::env::current_exe().context("resolve the current executable")?;
+    let sibling = current.with_file_name("ferris-appd");
+    if sibling.is_file() {
+        return Ok(sibling);
+    }
+    anyhow::bail!(
+        "ferris-appd is not next to {}; install it or set FERRIS_APPD_BIN",
+        current.display()
+    );
 }
 
 /// Compile-cache directory for a project: `<project>/.cache/wasmtime`.
@@ -591,7 +682,8 @@ pub async fn bootstrap(
     apps: &AppsConfig,
     project_dir: &Path,
     wasm: &WasmConfig,
-) -> Result<Option<Arc<PluginStore>>> {
+    appd_binary: Option<&Path>,
+) -> Result<Option<(Arc<PluginStore>, Option<Arc<ProcessApps>>)>> {
     let dir = plugins_dir(project_dir, apps);
 
     if !dir.is_dir() {
@@ -609,8 +701,8 @@ pub async fn bootstrap(
         );
     }
 
-    let discovered = discover(&dir, &apps.enabled)?;
-    if discovered.is_empty() {
+    let all_discovered = discover(&dir, &apps.enabled)?;
+    if all_discovered.is_empty() {
         warn!(
             dir = %dir.display(),
             "the app plugin directory is empty; the Desk will run without app modules"
@@ -618,11 +710,25 @@ pub async fn bootstrap(
         return Ok(None);
     }
 
+    let process_names: std::collections::BTreeSet<String> = wasm
+        .process_apps()
+        .map(|(name, _)| name.to_string())
+        .collect();
+    let discovered: Vec<AppComponent> = all_discovered
+        .iter()
+        .filter(|component| !process_names.contains(&component.name))
+        .cloned()
+        .collect();
+    let process_components: Vec<AppComponent> = all_discovered
+        .iter()
+        .filter(|component| process_names.contains(&component.name))
+        .cloned()
+        .collect();
     let store = new_store(pool.clone(), Some(&dir), Some(project_dir), wasm)?;
     // Prepare every world and config before any component is published. The
     // preload reads each app's `requires-apps`; nothing is registered or
     // swapped yet, so a published app can never outrun its dependency.
-    let worlds = prepare_worlds(&store, &pool, &dir, &discovered).await?;
+    let worlds = prepare_worlds(&store, &pool, &dir, &all_discovered).await?;
     // The service identity is resolved from the world's `plugin.toml` request
     // and `grants.toml` approval before any job can run as it. A requested role
     // the operator did not approve stops the boot naming app and role.
@@ -640,13 +746,19 @@ pub async fn bootstrap(
     // `DoctypeStore::load_into_registry`, which would register these names as
     // framework-origin rows and make every later bundle look reserved.
     let mut definitions = apply_metadata_files(&store, &pool, &ordered, &worlds).await?;
+    // Process apps are not published in this store, but their DocTypes and
+    // file metadata still belong to the host database the worker calls.
+    let _process_definitions =
+        apply_metadata_files(&store, &pool, &process_components, &worlds).await?;
     publish_ordered(&store, &ordered, &mut preloaded, &mut definitions).await?;
     info!(
         count = ordered.len(),
         dir = %dir.display(),
         "app plugins loaded"
     );
-    Ok(Some(store))
+    let process_apps =
+        spawn_process_apps(pool.clone(), &dir, &all_discovered, wasm, appd_binary).await?;
+    Ok(Some((store, process_apps)))
 }
 
 /// Ensure the world of every discovered app exists and seed its `[config]`.

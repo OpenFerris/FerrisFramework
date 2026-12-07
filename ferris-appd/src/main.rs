@@ -11,6 +11,7 @@ use anyhow::{Context, Result};
 struct Args {
     control: PathBuf,
     rpc: PathBuf,
+    worlds: Option<PathBuf>,
     component: PathBuf,
     app: String,
 }
@@ -18,6 +19,7 @@ struct Args {
 fn parse_args() -> Result<Args> {
     let mut control = None;
     let mut rpc = None;
+    let mut worlds = None;
     let mut component = None;
     let mut app = None;
     let mut args = std::env::args().skip(1);
@@ -25,6 +27,7 @@ fn parse_args() -> Result<Args> {
         match flag.as_str() {
             "--control" => control = args.next().map(PathBuf::from),
             "--rpc" => rpc = args.next().map(PathBuf::from),
+            "--worlds" => worlds = args.next().map(PathBuf::from),
             "--component" => component = args.next().map(PathBuf::from),
             "--app" => app = args.next(),
             other => anyhow::bail!("unknown argument `{other}`"),
@@ -33,6 +36,7 @@ fn parse_args() -> Result<Args> {
     Ok(Args {
         control: control.context("--control is required")?,
         rpc: rpc.context("--rpc is required")?,
+        worlds,
         component: component.context("--component is required")?,
         app: app.context("--app is required")?,
     })
@@ -44,6 +48,7 @@ async fn main() -> Result<()> {
     Box::pin(ferris_appd::worker::run(
         &args.control,
         &args.rpc,
+        args.worlds.as_deref(),
         &args.component,
         &args.app,
     ))

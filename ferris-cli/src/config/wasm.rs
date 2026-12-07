@@ -9,7 +9,46 @@
 //! The only remaining key is `backtraces`, a debugging switch for traps. It
 //! changes diagnostics, not semantics.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
+
+/// One app's process-isolation policy.
+///
+/// `isolation = "process"` moves the app to its own OS process; the other
+/// fields only matter then. The resource policy is still unbounded; these are
+/// supervisor controls (nice, liveness, cgroup, sandbox).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AppRuntimeConfig {
+    /// `in-process` (default) or `process`.
+    #[serde(default)]
+    pub isolation: String,
+    /// Component path relative to the plugins directory; absent means discover
+    /// `<app>.wasm` / `<app>/<app>.wasm`.
+    #[serde(default)]
+    pub component: Option<String>,
+    /// `nice` level for the app process; absent uses `DEFAULT_APP_NICE`.
+    #[serde(default)]
+    pub nice: Option<i32>,
+    /// Liveness deadline for one call, in milliseconds; absent disables it.
+    #[serde(default)]
+    pub call_timeout_ms: Option<u64>,
+    /// cgroup v2 root (e.g. `/sys/fs/cgroup/ferris`); absent disables cgroups.
+    #[serde(default)]
+    pub cgroup_root: Option<String>,
+    /// Wrap the worker in bubblewrap (requires `bwrap`).
+    #[serde(default)]
+    pub sandbox: bool,
+}
+
+impl AppRuntimeConfig {
+    /// Whether this app runs in its own process.
+    #[must_use]
+    #[allow(clippy::missing_const_for_fn)]
+    pub fn is_process(&self) -> bool {
+        self.isolation.eq_ignore_ascii_case("process")
+    }
+}
 
 /// Guest-runtime diagnostics (`[wasm]`).
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -20,6 +59,9 @@ pub struct WasmConfig {
     /// operator is actively debugging an app.
     #[serde(default)]
     pub backtraces: bool,
+    /// Per-app process-isolation policy, keyed by app name.
+    #[serde(default)]
+    pub apps: BTreeMap<String, AppRuntimeConfig>,
 }
 
 impl WasmConfig {
@@ -35,7 +77,17 @@ impl WasmConfig {
 
     /// A one-line summary for `ferris info`/`ferris doctor`.
     #[must_use]
-    pub fn policy_summary(&self) -> &'static str {
+    pub const fn policy_summary(&self) -> &'static str {
         "unbounded (no CPU/memory quotas; the process is the failure unit)"
+    }
+
+    /// The apps configured to run in their own process.
+    #[allow(clippy::missing_const_for_fn)]
+    #[must_use]
+    pub fn process_apps(&self) -> impl Iterator<Item = (&str, &AppRuntimeConfig)> {
+        self.apps
+            .iter()
+            .filter(|(_, config)| config.is_process())
+            .map(|(name, config)| (name.as_str(), config))
     }
 }

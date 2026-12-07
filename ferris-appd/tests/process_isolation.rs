@@ -66,12 +66,30 @@ async fn host_stays_responsive_and_a_trapped_app_restarts_alone() {
         .await
         .expect("spawn the app process");
     assert!(
-        worker.routes().iter().any(|route| route == "probe"),
+        worker
+            .descriptor()
+            .routes
+            .iter()
+            .any(|route| route.id == "probe" && route.path == "/probe"),
         "the app must declare its route: {:?}",
-        worker.routes()
+        worker.descriptor().routes
+    );
+    assert!(
+        worker
+            .descriptor()
+            .methods
+            .iter()
+            .any(|method| method.name == "probe.echo"),
+        "the app must declare its method: {:?}",
+        worker.descriptor().methods
     );
     assert_eq!(
-        body(worker.call("probe", get("/ping")).await.expect("ping")),
+        body(
+            worker
+                .call("probe", get("/ping"), None)
+                .await
+                .expect("ping")
+        ),
         "pong"
     );
 
@@ -83,7 +101,7 @@ async fn host_stays_responsive_and_a_trapped_app_restarts_alone() {
         started.elapsed()
     });
     let spun = worker
-        .call("probe", get("/spin/2000"))
+        .call("probe", get("/spin/2000"), None)
         .await
         .expect("the app must finish its own CPU work");
     assert_eq!(body(spun), "spun|2000");
@@ -98,7 +116,7 @@ async fn host_stays_responsive_and_a_trapped_app_restarts_alone() {
     assert_eq!(
         body(
             worker
-                .call("probe", get("/http-denied"))
+                .call("probe", get("/http-denied"), None)
                 .await
                 .expect("rpc")
         ),
@@ -109,7 +127,7 @@ async fn host_stays_responsive_and_a_trapped_app_restarts_alone() {
     // A trap kills only the app process; the supervisor replaces it and the
     // host (this test) keeps running.
     let error = worker
-        .call("probe", get("/trap"))
+        .call("probe", get("/trap"), None)
         .await
         .expect_err("the guest must trap");
     assert!(
@@ -120,7 +138,7 @@ async fn host_stays_responsive_and_a_trapped_app_restarts_alone() {
     assert_eq!(
         body(
             worker
-                .call("probe", get("/ping"))
+                .call("probe", get("/ping"), None)
                 .await
                 .expect("ping after restart")
         ),
@@ -146,12 +164,12 @@ async fn the_queue_serves_requests_in_order() {
         .expect("start the app queue");
 
     let first = queue
-        .call("probe", get("/spin/200"))
+        .call("probe", get("/spin/200"), None)
         .await
         .expect("first queued request");
     assert_eq!(body(first), "spun|200");
     let second = queue
-        .call("probe", get("/ping"))
+        .call("probe", get("/ping"), None)
         .await
         .expect("second queued request");
     assert_eq!(body(second), "pong");
@@ -196,14 +214,19 @@ async fn app_runs_at_lower_priority_and_a_hung_call_restarts_it() {
     worker.pause().await.expect("pause the app");
     worker.resume().await.expect("resume the app");
     assert_eq!(
-        body(worker.call("probe", get("/ping")).await.expect("ping")),
+        body(
+            worker
+                .call("probe", get("/ping"), None)
+                .await
+                .expect("ping")
+        ),
         "pong"
     );
 
     // A call that never returns is the liveness deadline: the supervisor kills
     // and replaces this app, and the host keeps running.
     let error = worker
-        .call("probe", get("/spin/2000"))
+        .call("probe", get("/spin/2000"), None)
         .await
         .expect_err("the liveness deadline must fire");
     assert!(
@@ -213,7 +236,7 @@ async fn app_runs_at_lower_priority_and_a_hung_call_restarts_it() {
     assert_eq!(
         body(
             worker
-                .call("probe", get("/ping"))
+                .call("probe", get("/ping"), None)
                 .await
                 .expect("ping after liveness restart")
         ),

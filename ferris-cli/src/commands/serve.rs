@@ -296,13 +296,15 @@ pub(in crate::commands) fn start(settings: ServerSettings, config: &CliConfig) -
                 pool
             }
         };
-        if let Some(store) = runtime.block_on(super::plugin_boot::bootstrap(
+        if let Some((store, process_apps)) = runtime.block_on(super::plugin_boot::bootstrap(
             pool,
             &config.apps,
             &config.source.project_dir,
             &config.wasm,
+            None,
         ))? {
             settings.plugins = Some(store);
+            settings.process_apps = process_apps;
         }
     }
 

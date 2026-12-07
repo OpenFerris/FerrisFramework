@@ -51,6 +51,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   entre llamadas, y `Worker::spawn_with` acepta un deadline de liveness que
   mata y reinicia solo esa app. La prueba verifica el `nice` relativo, la
   pausa/reanudación y el reinicio por cuelgue.
+- **Proceso por app en `ferris serve` (fase 3)**: `[wasm.apps.<app>]
+  isolation = "process"` saca la app del `PluginStore` in-process y la arranca
+  con `ferris-appd` en el boot. El servidor registra sus métodos en
+  `/api/method/<name>` y monta sus rutas declaradas con auth `none`/`session`/
+  `capability`, reutilizando las capas de sesión, CSRF e identidad. El worker
+  recibe el usuario del request y llama al `RealHostApi` del host por RPC; sus
+  DocTypes/metadatos se aplican a la base del host. Los streams de proceso
+  quedan fuera de esta fase.
 - **cgroups, sandbox y métricas (fase 2 completa)**: `Cgroup` crea el cgroup
   v2 por app y escribe `cpu.weight`/`cpu.max`/`memory.max`/`pids.max`;
   `Sandbox::Bubblewrap` envuelve el worker con rootfs de solo lectura,

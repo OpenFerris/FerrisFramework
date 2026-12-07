@@ -36,6 +36,8 @@ pub mod plugin_routes;
 mod plugin_stream;
 #[cfg(feature = "wasm")]
 mod plugins;
+pub(crate) mod process_app;
+mod process_routes;
 #[cfg(feature = "realtime")]
 mod realtime;
 mod scripts;

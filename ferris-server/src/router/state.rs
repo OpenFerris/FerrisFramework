@@ -54,6 +54,10 @@ pub struct AppState {
     /// its app without a second router-wide state type. Absent without `wasm`.
     #[cfg(feature = "wasm")]
     pub plugins: Option<Arc<ferris_wasm::PluginStore>>,
+    /// Process-isolated apps (one OS process each). Absent when the deployment
+    /// runs every app in-process.
+    #[cfg(feature = "wasm")]
+    pub process_apps: Option<Arc<super::process_app::ProcessApps>>,
     /// Locale policy and embedded catalogues.
     pub i18n: I18n,
     /// Per-user window for `/api/console/query`. One instance so the budget is

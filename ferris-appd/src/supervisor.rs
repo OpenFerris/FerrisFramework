@@ -11,13 +11,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use ferris_wasm::{HostApi, Request, Response};
+use async_trait::async_trait;
+use ferris_wasm::{HostApi, Request, Response, UserContext};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::process::{Child, Command};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::cgroup::{Cgroup, CgroupLimits};
-use crate::protocol::{HostToWorker, WireRequest, WorkerToHost, read_frame, write_frame};
+use crate::protocol::{
+    HostToWorker, ProcessDescriptor, WireRequest, WorkerToHost, read_frame, write_frame,
+};
 use crate::sandbox::Sandbox;
 
 /// How long the supervisor waits for a spawned worker to bind and describe.
@@ -42,13 +45,14 @@ pub struct Worker {
     rpc: PathBuf,
     child: Child,
     stream: UnixStream,
-    routes: Vec<String>,
+    descriptor: ProcessDescriptor,
     api: Arc<dyn HostApi>,
     priority: i32,
     call_timeout: Option<Duration>,
     sandbox: Sandbox,
     cgroup: Option<Cgroup>,
     cgroup_limits: CgroupLimits,
+    worlds: Option<PathBuf>,
 }
 
 impl Worker {
@@ -97,6 +101,7 @@ impl Worker {
             Sandbox::None,
             None,
             CgroupLimits::default(),
+            None,
         )
         .await
     }
@@ -118,12 +123,13 @@ impl Worker {
         sandbox: Sandbox,
         cgroup: Option<Cgroup>,
         cgroup_limits: CgroupLimits,
+        worlds: Option<PathBuf>,
     ) -> Result<Self> {
         let binary = binary.into();
         let component = component.into();
         let control = control_path(app);
         let rpc = rpc_path(&control);
-        let (mut child, stream, routes) = spawn_parts(
+        let (mut child, stream, descriptor) = spawn_parts(
             &binary,
             &component,
             app,
@@ -132,6 +138,7 @@ impl Worker {
             api.clone(),
             priority,
             &sandbox,
+            worlds.as_deref(),
         )
         .await?;
         if let Some(cgroup) = &cgroup {
@@ -149,13 +156,14 @@ impl Worker {
             rpc,
             child,
             stream,
-            routes,
+            descriptor,
             api,
             priority,
             call_timeout,
             sandbox,
             cgroup,
             cgroup_limits,
+            worlds,
         })
     }
 
@@ -214,10 +222,10 @@ impl Worker {
         Ok(())
     }
 
-    /// The route ids the component declared.
+    /// The descriptor the component declared.
     #[must_use]
-    pub fn routes(&self) -> &[String] {
-        &self.routes
+    pub fn descriptor(&self) -> &ProcessDescriptor {
+        &self.descriptor
     }
 
     /// The app name.
@@ -234,8 +242,8 @@ impl Worker {
     pub async fn describe(&mut self) -> Result<()> {
         write_frame(&mut self.stream, &HostToWorker::Describe).await?;
         match read_frame::<_, WorkerToHost>(&mut self.stream).await? {
-            WorkerToHost::Ready { routes, .. } => {
-                self.routes = routes;
+            WorkerToHost::Ready { descriptor, .. } => {
+                self.descriptor = descriptor;
                 Ok(())
             }
             other => bail!("unexpected worker answer to describe: {other:?}"),
@@ -249,12 +257,18 @@ impl Worker {
     ///
     /// The guest rejected the request, trapped, or the worker died.
     #[allow(clippy::single_match_else)]
-    pub async fn call(&mut self, route_id: &str, request: Request) -> Result<Response> {
+    pub async fn call(
+        &mut self,
+        route_id: &str,
+        request: Request,
+        user: Option<UserContext>,
+    ) -> Result<Response> {
         write_frame(
             &mut self.stream,
             &HostToWorker::Request {
                 route_id: route_id.to_string(),
                 request: WireRequest::from(request),
+                user,
             },
         )
         .await?;
@@ -301,7 +315,7 @@ impl Worker {
         let _ = self.child.wait().await;
         let _ = std::fs::remove_file(&self.control);
         let _ = std::fs::remove_file(&self.rpc);
-        let (child, stream, routes) = spawn_parts(
+        let (child, stream, descriptor) = spawn_parts(
             &self.binary,
             &self.component,
             &self.app,
@@ -310,6 +324,7 @@ impl Worker {
             self.api.clone(),
             self.priority,
             &self.sandbox,
+            self.worlds.as_deref(),
         )
         .await?;
         if let Some(cgroup) = &self.cgroup {
@@ -318,7 +333,7 @@ impl Worker {
         }
         self.child = child;
         self.stream = stream;
-        self.routes = routes;
+        self.descriptor = descriptor;
         Ok(())
     }
 
@@ -347,6 +362,7 @@ impl Drop for Worker {
 struct Queued {
     route_id: String,
     request: Request,
+    user: Option<UserContext>,
     reply: oneshot::Sender<Result<Response>>,
 }
 
@@ -355,8 +371,42 @@ struct Queued {
 /// The host clone-shares the sender; a background task owns the [`Worker`] and
 /// processes one request at a time in send order. The host never runs guest
 /// code, so its own workers stay free while the queue drains.
+/// What the server needs from a process app: run a request and report its
+/// descriptor. A trait so the router can be tested without spawning a process.
+#[async_trait]
+pub trait AppCaller: Send + Sync {
+    /// Run one request as `user` and return the guest response.
+    async fn call(
+        &self,
+        route_id: &str,
+        request: Request,
+        user: Option<UserContext>,
+    ) -> Result<Response>;
+
+    /// The descriptor the app declared at boot.
+    fn descriptor(&self) -> &ProcessDescriptor;
+}
+
+#[derive(Clone)]
 pub struct AppQueue {
     sender: mpsc::Sender<Queued>,
+    descriptor: ProcessDescriptor,
+}
+
+#[async_trait]
+impl AppCaller for AppQueue {
+    async fn call(
+        &self,
+        route_id: &str,
+        request: Request,
+        user: Option<UserContext>,
+    ) -> Result<Response> {
+        AppQueue::call(self, route_id, request, user).await
+    }
+
+    fn descriptor(&self) -> &ProcessDescriptor {
+        &self.descriptor
+    }
 }
 
 impl AppQueue {
@@ -371,16 +421,69 @@ impl AppQueue {
         app: &str,
         api: Arc<dyn HostApi>,
     ) -> Result<Self> {
+        Self::start_with(
+            binary,
+            component,
+            app,
+            api,
+            DEFAULT_APP_NICE,
+            None,
+            Sandbox::None,
+            None,
+            CgroupLimits::default(),
+            None,
+        )
+        .await
+    }
+
+    /// Start with the full OS policy and the app's world root (for grants and
+    /// filesystem). [`Self::start`] uses the in-process defaults.
+    ///
+    /// # Errors
+    ///
+    /// The worker cannot be spawned.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn start_with(
+        binary: impl Into<PathBuf>,
+        component: impl Into<PathBuf>,
+        app: &str,
+        api: Arc<dyn HostApi>,
+        priority: i32,
+        call_timeout: Option<Duration>,
+        sandbox: Sandbox,
+        cgroup: Option<Cgroup>,
+        cgroup_limits: CgroupLimits,
+        worlds: Option<PathBuf>,
+    ) -> Result<Self> {
         let (sender, mut receiver) = mpsc::channel::<Queued>(256);
-        let mut worker = Worker::spawn(binary, component, app, api).await?;
+        let mut worker = Worker::spawn_in(
+            binary,
+            component,
+            app,
+            api,
+            priority,
+            call_timeout,
+            sandbox,
+            cgroup,
+            cgroup_limits,
+            worlds,
+        )
+        .await?;
+        let descriptor = worker.descriptor().clone();
         tokio::spawn(async move {
             while let Some(job) = receiver.recv().await {
-                let result = worker.call(&job.route_id, job.request).await;
+                let result = worker.call(&job.route_id, job.request, job.user).await;
                 let _ = job.reply.send(result);
             }
             let _ = worker.shutdown().await;
         });
-        Ok(Self { sender })
+        Ok(Self { sender, descriptor })
+    }
+
+    /// The descriptor the app declared at boot.
+    #[must_use]
+    pub fn descriptor(&self) -> &ProcessDescriptor {
+        &self.descriptor
     }
 
     /// Enqueue one request; the queue answers when its turn arrives.
@@ -388,12 +491,18 @@ impl AppQueue {
     /// # Errors
     ///
     /// The queue is closed, the worker died, or the guest rejected the call.
-    pub async fn call(&self, route_id: &str, request: Request) -> Result<Response> {
+    pub async fn call(
+        &self,
+        route_id: &str,
+        request: Request,
+        user: Option<UserContext>,
+    ) -> Result<Response> {
         let (reply, answer) = oneshot::channel();
         self.sender
             .send(Queued {
                 route_id: route_id.to_string(),
                 request,
+                user,
                 reply,
             })
             .await
@@ -414,7 +523,8 @@ async fn spawn_parts(
     api: Arc<dyn HostApi>,
     priority: i32,
     sandbox: &Sandbox,
-) -> Result<(Child, UnixStream, Vec<String>)> {
+    worlds: Option<&Path>,
+) -> Result<(Child, UnixStream, ProcessDescriptor)> {
     let _ = std::fs::remove_file(control);
     let _ = std::fs::remove_file(rpc);
     let control_listener = UnixListener::bind(control)
@@ -434,6 +544,9 @@ async fn spawn_parts(
         .arg(component)
         .arg("--app")
         .arg(app);
+    if let Some(worlds) = worlds {
+        command.arg("--worlds").arg(worlds);
+    }
     let command = sandbox.wrap(command)?;
     let mut command = tokio::process::Command::from(command);
     let mut child = command
@@ -456,11 +569,11 @@ async fn spawn_parts(
     let ready = tokio::time::timeout(START_TIMEOUT, read_frame::<_, WorkerToHost>(&mut stream))
         .await
         .context("worker did not describe itself in time")??;
-    let routes = match ready {
+    let descriptor = match ready {
         WorkerToHost::Ready {
             app: ready_app,
-            routes,
-        } if ready_app == app => routes,
+            descriptor,
+        } if ready_app == app => descriptor,
         WorkerToHost::Ready { .. } => {
             let _ = child.start_kill();
             bail!("worker identified as another app, expected `{app}`");
@@ -470,7 +583,7 @@ async fn spawn_parts(
             bail!("unexpected worker handshake: expected `Ready`");
         }
     };
-    Ok((child, stream, routes))
+    Ok((child, stream, descriptor))
 }
 
 fn control_path(app: &str) -> PathBuf {

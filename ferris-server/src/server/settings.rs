@@ -40,6 +40,9 @@ pub struct ServerSettings {
     /// and silently get nothing).
     #[cfg(feature = "wasm")]
     pub plugins: Option<Arc<PluginStore>>,
+    /// Process-isolated apps, booted by the CLI before the router is built.
+    #[cfg(feature = "wasm")]
+    pub process_apps: Option<Arc<crate::router::process_app::ProcessApps>>,
     /// Shared database pool to reuse across the API and dev plugins. When unset
     /// the server opens its own pool from `database`.
     pub pool: Option<Db>,
@@ -94,6 +97,8 @@ impl ServerSettings {
             realtime: RealtimeConfig::default(),
             #[cfg(feature = "wasm")]
             plugins: None,
+            #[cfg(feature = "wasm")]
+            process_apps: None,
             pool: None,
             dev: false,
             policy_path: None,

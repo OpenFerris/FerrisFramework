@@ -71,6 +71,7 @@ async fn app_state(db: Db) -> super::super::state::AppState {
         api_log_base_origin: None,
         #[cfg(feature = "wasm")]
         plugins: None,
+        process_apps: None,
         i18n: I18n::default(),
         #[cfg(feature = "report")]
         console_limiter: Arc::new(super::super::console::ConsoleRateLimiter::new()),

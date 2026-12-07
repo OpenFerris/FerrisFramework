@@ -47,7 +47,7 @@ report = ["ferris-server/report"]
 integrations = ["ferris-server/integrations"]
 # The plugin host: the CLI publishes apps and hands the store to the server, so
 # `ferris-wasm` is a direct dependency of this crate too.
-wasm = ["dep:ferris-wasm", "ferris-server/wasm", "dep:notify", "dep:open"]
+wasm = ["dep:ferris-wasm", "dep:ferris-appd", "ferris-server/wasm", "dep:notify", "dep:open"]
 full = [
     "api",
     "web",
@@ -83,6 +83,7 @@ ferris-jobs = { path = "../ferris-jobs" }
 ferris-server = { path = "../ferris-server", default-features = false }
 ferris-print = { path = "../ferris-print", optional = true }
 ferris-wasm = { path = "../ferris-wasm", optional = true }
+ferris-appd = { path = "../ferris-appd", optional = true }
 redis = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

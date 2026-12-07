@@ -29,7 +29,7 @@ pub use redis::{RedisConfig, redact_url};
 pub use runtime::{DEFAULT_WORKER_STACK_MB, MIN_WORKER_STACK_MB, RuntimeConfig};
 pub use server::ServerConfig;
 pub use types::{CliConfig, ConfigSource, EnvOverrides};
-pub use wasm::WasmConfig;
+pub use wasm::{AppRuntimeConfig, WasmConfig};
 
 pub(crate) use load::merge_toml;
 
