@@ -12,6 +12,7 @@ use std::sync::Arc;
 use axum::{
     Extension, Router,
     body::Body,
+    extract::ws::{Message, WebSocket, WebSocketUpgrade},
     extract::{Request, State},
     http::StatusCode,
     response::{IntoResponse, Response},
@@ -56,7 +57,7 @@ struct ProcessRouteContext {
 }
 
 /// Build the root router for every process app's declared HTTP routes.
-pub fn build(apps: &Arc<ProcessApps>) -> Router<AppState> {
+pub fn build(apps: &Arc<ProcessApps>, reserved: &HashSet<String>) -> Router<AppState> {
     let mut router = Router::new();
     let mut seen = HashSet::new();
     for app in apps.apps() {
@@ -67,6 +68,10 @@ pub fn build(apps: &Arc<ProcessApps>) -> Router<AppState> {
             }
             if let Some(reason) = refused_path(&route.path) {
                 error!(app = %app.name, route = %route.id, path = %route.path, %reason, "process route not mounted");
+                continue;
+            }
+            if reserved.contains(&route.path) {
+                error!(app = %app.name, route = %route.id, path = %route.path, "process route collides with an in-process route; not mounted");
                 continue;
             }
             let key = format!("{} {}", route.path, route.method);
@@ -130,6 +135,105 @@ fn refused_path(path: &str) -> Option<&'static str> {
     None
 }
 
+async fn authorize_route(
+    app: &AppState,
+    context: &ProcessRouteContext,
+    session_user: Option<ferris_auth::User>,
+    headers: &axum::http::HeaderMap,
+    mutating: bool,
+) -> Result<Option<ferris_auth::User>, StatusCode> {
+    match context.auth.as_str() {
+        "none" => Ok(None),
+        "session" => {
+            let Some(user) = session_user else {
+                return Err(StatusCode::UNAUTHORIZED);
+            };
+            if mutating && !super::plugin_app::csrf_ok(app, headers).await {
+                return Err(StatusCode::FORBIDDEN);
+            }
+            Ok(Some(user))
+        }
+        auth if auth.starts_with("capability:") => {
+            let capability = auth.trim_start_matches("capability:");
+            if !capability_ok(&app.api.pool, &context.app, capability, headers).await {
+                return Err(StatusCode::UNAUTHORIZED);
+            }
+            Ok(None)
+        }
+        other => {
+            warn!(app = %context.app, auth = other, "unknown process route auth; refusing");
+            Err(StatusCode::FORBIDDEN)
+        }
+    }
+}
+
+async fn process_stream_handler(
+    State(app): State<AppState>,
+    Extension(context): Extension<ProcessRouteContext>,
+    Extension(PluginUser(session_user)): Extension<PluginUser>,
+    headers: axum::http::HeaderMap,
+    ws: WebSocketUpgrade,
+) -> Response {
+    let Some(apps) = app.process_apps.as_ref() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Some(process) = apps.get(&context.app) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let user = match authorize_route(&app, &context, session_user, &headers, false).await {
+        Ok(user) => user,
+        Err(status) => return status.into_response(),
+    };
+    let user_context = user.as_ref().map(|user| ferris_wasm::UserContext {
+        name: user.id.clone(),
+        email: user.email.clone(),
+        roles: user.roles.clone(),
+    });
+    let caller = Arc::clone(&process.caller);
+    let route_id = context.route_id.clone();
+    let app_name = context.app.clone();
+    ws.on_upgrade(move |socket| {
+        run_process_stream(socket, caller, app_name, route_id, user_context)
+    })
+}
+
+async fn run_process_stream(
+    mut socket: WebSocket,
+    caller: Arc<dyn ferris_appd::supervisor::AppCaller>,
+    app: String,
+    route_id: String,
+    user: Option<ferris_wasm::UserContext>,
+) {
+    let stream_id = format!(
+        "process:{app}:{route_id}:{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_nanos())
+    );
+    if caller.stream_event(&stream_id, "opened").await.is_err() {
+        return;
+    }
+    while let Some(message) = socket.recv().await {
+        let chunk = match message {
+            Ok(Message::Binary(bytes)) => bytes,
+            Ok(Message::Text(text)) => axum::body::Bytes::from(text.to_string().into_bytes()),
+            Ok(Message::Close(_)) | Err(_) => break,
+            Ok(Message::Ping(_) | Message::Pong(_)) => continue,
+        };
+        match caller.stream_chunk(&stream_id, &chunk).await {
+            Ok(reply) if !reply.is_empty() => {
+                if socket.send(Message::Binary(reply.into())).await.is_err() {
+                    break;
+                }
+            }
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    let _ = user;
+    let _ = caller.stream_event(&stream_id, "closed").await;
+}
+
 async fn process_route_handler(
     State(app): State<AppState>,
     Extension(context): Extension<ProcessRouteContext>,
@@ -148,28 +252,9 @@ async fn process_route_handler(
         *req.method(),
         axum::http::Method::GET | axum::http::Method::HEAD | axum::http::Method::OPTIONS
     );
-    let user = match context.auth.as_str() {
-        "none" => None,
-        "session" => {
-            let Some(user) = session_user else {
-                return StatusCode::UNAUTHORIZED.into_response();
-            };
-            if mutating && !super::plugin_app::csrf_ok(&app, req.headers()).await {
-                return StatusCode::FORBIDDEN.into_response();
-            }
-            Some(user)
-        }
-        auth if auth.starts_with("capability:") => {
-            let capability = auth.trim_start_matches("capability:");
-            if !capability_ok(&app.api.pool, &context.app, capability, req.headers()).await {
-                return StatusCode::UNAUTHORIZED.into_response();
-            }
-            None
-        }
-        other => {
-            warn!(app = %context.app, auth = other, "unknown process route auth; refusing");
-            return StatusCode::FORBIDDEN.into_response();
-        }
+    let user = match authorize_route(&app, &context, session_user, req.headers(), mutating).await {
+        Ok(user) => user,
+        Err(status) => return status.into_response(),
     };
     let user_context = user.as_ref().map(|user| ferris_wasm::UserContext {
         name: user.id.clone(),

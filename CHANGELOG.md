@@ -66,6 +66,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   RSS/CPU de `/proc/<pid>`. `Sandbox::None` y `Cgroup::none` son los fallbacks
   para hosts sin privilegios o sin `bwrap`.
 
+- **Diagnóstico y flujo de desarrollo para apps de proceso**: `ferris doctor` verifica
+  que haya `ferris-appd` resoluble (junto al binario o por `FERRIS_APPD_BIN`), avisa si
+  `sandbox = true` sin `bwrap` en PATH y si `cgroup_root` no es escribible; `ferris dev`
+  avisa y no publica in-process las apps con `isolation = "process"`.
+
 ### Corregido
 
 - **Concurrencia y rendimiento de la base de datos**: el contador de naming

@@ -1,6 +1,6 @@
 //! One check per concern: toolchain, project layout, hub services, secrets.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::config::{CliConfig, SERVER_MIN_CONNECTIONS};
@@ -811,5 +811,114 @@ pub(super) fn check_wasm_target(cwd: &Path, bench_root: &Path) -> HealthCheck {
             None => "no WASM target installed; run `rustup target add wasm32-wasip3`".to_string(),
         },
         critical: false,
+    }
+}
+
+/// Process-isolated apps: `ferris-appd` resolution, `bwrap` for sandbox and
+/// writable `cgroup_root`.
+pub(super) fn check_process_apps(config: &CliConfig) -> HealthCheck {
+    const NAME: &str = "Process-isolated apps";
+
+    let process: Vec<(&str, &crate::config::AppRuntimeConfig)> =
+        config.wasm.process_apps().collect();
+    if process.is_empty() {
+        return HealthCheck {
+            name: NAME.to_string(),
+            passed: true,
+            message: "none configured".to_string(),
+            critical: false,
+        };
+    }
+
+    let names: Vec<&str> = process.iter().map(|(name, _)| *name).collect();
+
+    let (appd_display, appd_ok) = if let Some(path) = std::env::var_os("FERRIS_APPD_BIN") {
+        let path = PathBuf::from(path);
+        (path.display().to_string(), path.is_file())
+    } else {
+        match std::env::current_exe() {
+            Ok(current) => {
+                let sibling = current.with_file_name("ferris-appd");
+                (sibling.display().to_string(), sibling.is_file())
+            }
+            Err(_) => ("<unresolved>".to_string(), false),
+        }
+    };
+
+    let needs_bwrap = process.iter().any(|(_, cfg)| cfg.sandbox);
+    let bwrap_ok = if needs_bwrap {
+        Command::new("bwrap")
+            .arg("--version")
+            .output()
+            .map(|out| out.status.success())
+            .unwrap_or(false)
+    } else {
+        true
+    };
+
+    let mut bad_cgroups: Vec<String> = Vec::new();
+    for (name, cfg) in &process {
+        if let Some(root) = &cfg.cgroup_root {
+            let path = Path::new(root);
+            let writable = std::fs::metadata(path)
+                .ok()
+                .map(|meta| {
+                    meta.is_dir()
+                        && !meta.permissions().readonly()
+                        && std::fs::OpenOptions::new().read(true).open(path).is_ok()
+                })
+                .unwrap_or(false);
+            if !writable {
+                bad_cgroups.push(format!("{name}={root}"));
+            }
+        }
+    }
+
+    let sandbox_missing: Vec<&str> = if needs_bwrap && !bwrap_ok {
+        process
+            .iter()
+            .filter(|(_, cfg)| cfg.sandbox)
+            .map(|(name, _)| *name)
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    let passed = appd_ok && sandbox_missing.is_empty() && bad_cgroups.is_empty();
+    let critical = !appd_ok;
+
+    let mut parts = Vec::new();
+    parts.push(format!("apps: {}", names.join(", ")));
+    parts.push(format!(
+        "ferris-appd: {} ({})",
+        if appd_ok { "resolved" } else { "MISSING" },
+        appd_display
+    ));
+    if needs_bwrap {
+        parts.push(format!(
+            "bwrap: {}",
+            if bwrap_ok {
+                "available"
+            } else {
+                "MISSING (sandbox requested)"
+            }
+        ));
+    } else {
+        parts.push("bwrap: not needed".to_string());
+    }
+    if bad_cgroups.is_empty() {
+        parts.push("cgroup_root: ok".to_string());
+    } else {
+        parts.push(format!(
+            "cgroup_root not writable: {}",
+            bad_cgroups.join(", ")
+        ));
+    }
+
+    HealthCheck {
+        name: NAME.to_string(),
+        passed,
+        message: parts.join("; "),
+        critical,
     }
 }

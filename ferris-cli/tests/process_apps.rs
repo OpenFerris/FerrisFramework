@@ -90,8 +90,12 @@ async fn bootstrap_spawns_a_process_app_and_calls_it_over_rpc() {
             .expect("a component was found");
     assert_eq!(
         store.plugins().len(),
-        0,
-        "the process app is not in-process"
+        1,
+        "the process app keeps its metadata/UI projection in the host store"
+    );
+    assert!(
+        store.is_process_only("probe"),
+        "the request path must not dispatch in-process"
     );
     let apps = process_apps.expect("process registry");
     let app = apps.get("probe").expect("probe process app");

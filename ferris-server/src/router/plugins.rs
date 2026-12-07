@@ -44,6 +44,9 @@ pub(super) async fn run_plugin<T>(operation: impl std::future::Future<Output = T
 pub(super) async fn register_plugin_methods(api: &ApiState, plugins: &Arc<PluginStore>) {
     for plugin in plugins.plugins() {
         let name = plugin.name().to_string();
+        if plugins.is_process_only(&name) {
+            continue;
+        }
         let Ok(methods) = plugins.method_specs_for(&name).await else {
             // This app's `describe()` failed: skip it, keep the others.
             continue;

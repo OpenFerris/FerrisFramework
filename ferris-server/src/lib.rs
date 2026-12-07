@@ -47,6 +47,7 @@ pub mod pki;
 pub mod plugin_net;
 #[cfg(feature = "wasm")]
 pub mod plugin_process;
+pub mod process_hooks;
 pub mod request_context;
 pub mod roles;
 pub mod router;

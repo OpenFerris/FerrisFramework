@@ -835,6 +835,9 @@ pub async fn build_router(
         // fails closed at write time.
         for plugin in plugins.plugins() {
             let name = plugin.name().to_string();
+            if plugins.is_process_only(&name) {
+                continue;
+            }
             let Some(world) = plugins.world_of(&name) else {
                 continue;
             };
@@ -862,8 +865,21 @@ pub async fn build_router(
     // session/identity layers the in-process declared routes use.
     #[cfg(feature = "wasm")]
     if let Some(process_apps) = &settings.process_apps {
+        if let Some(plugins) = &settings.plugins {
+            crate::process_hooks::install_process_hooks(plugins, process_apps);
+        }
         super::process_app::register_process_methods(&app_state.api, process_apps);
-        let process_router = super::process_routes::build(process_apps)
+        let reserved_paths: std::collections::HashSet<String> = settings
+            .plugins
+            .as_ref()
+            .map(|plugins| {
+                plugin_routes::collect(plugins)
+                    .into_iter()
+                    .flat_map(|(_, network)| network.routes.into_iter().map(|route| route.path))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let process_router = super::process_routes::build(process_apps, &reserved_paths)
             .layer(from_fn_with_state(auth_state.clone(), bind_plugin_user))
             .layer(from_fn(bind_client_identity));
         router = router.merge(process_router);

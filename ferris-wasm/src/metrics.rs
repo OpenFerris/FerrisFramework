@@ -249,10 +249,22 @@ pub struct MetricsTotals {
     pub memory_bytes: u64,
 }
 
+/// OS-level metrics of one process-isolated app.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct ProcessAppMetrics {
+    pub app: String,
+    pub rss_bytes: u64,
+    pub cpu_user_ms: u64,
+    pub cpu_system_ms: u64,
+}
+
 /// The complete snapshot served by `GET /api/console/metrics`.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct MetricsSnapshot {
     pub apps: Vec<AppMetricsSnapshot>,
+    /// Process-isolated apps: RSS/CPU from `/proc`, separate from the
+    /// in-process wasm counters.
+    pub process: Vec<ProcessAppMetrics>,
     pub totals: MetricsTotals,
     /// The durable event queue this process shares with the desk.
     pub outbox: EventOutboxSnapshot,
@@ -278,6 +290,7 @@ impl MetricsSnapshot {
         }
         Self {
             apps,
+            process: Vec::new(),
             totals,
             outbox,
         }

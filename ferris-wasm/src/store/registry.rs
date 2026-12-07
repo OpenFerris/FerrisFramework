@@ -34,6 +34,11 @@ pub struct PluginStore {
     /// which is the historical behaviour: every call is serialized on the app's
     /// single store.
     pub(super) plugins: RwLock<HashMap<String, Arc<PluginPool>>>,
+    /// Apps that are only registered for metadata/UI here: their component is
+    /// loaded in the host store so themes/workspaces/widgets/config/assets are
+    /// applied, but the request path runs in the app's own process. The router
+    /// must not dispatch in-process methods/routes/events for them.
+    pub(super) process_only: RwLock<std::collections::HashSet<String>>,
     /// Per-app pool sizes, overriding `RuntimeConfig::instances_per_app`.
     ///
     /// Cleared by nothing on purpose: a reload keeps the operator's choice for
@@ -179,6 +184,7 @@ impl PluginStore {
             runtime,
             pool,
             plugins: RwLock::new(HashMap::new()),
+            process_only: RwLock::new(std::collections::HashSet::new()),
             app_instances: RwLock::new(HashMap::new()),
             current: RwLock::new(None),
             synced: Mutex::new(HashMap::new()),
@@ -209,6 +215,17 @@ impl PluginStore {
     /// A real deployment writes `grants.toml`; development has no install step,
     /// so the dev loop sets this flag and approves the current instances. A
     /// trap recovery re-applies the same dev approval to the rebuilt instance.
+    /// Mark `name` as a process-only app (metadata/UI here, execution there).
+    pub fn mark_process_only(&self, name: &str) {
+        self.process_only.write().insert(name.to_string());
+    }
+
+    /// Whether `name` executes in its own process.
+    #[must_use]
+    pub fn is_process_only(&self, name: &str) -> bool {
+        self.process_only.read().contains(name)
+    }
+
     pub fn set_dev_trust_declared(&self, trusted: bool) {
         self.dev_trust_declared.store(trusted, Ordering::Release);
     }

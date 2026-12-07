@@ -224,6 +224,7 @@ impl Worker {
 
     /// The descriptor the component declared.
     #[must_use]
+    #[allow(clippy::missing_const_for_fn)]
     pub fn descriptor(&self) -> &ProcessDescriptor {
         &self.descriptor
     }
@@ -299,8 +300,135 @@ impl Worker {
                 body,
             }),
             WorkerToHost::Error { message } => bail!("{message}"),
+            WorkerToHost::Ack => bail!("unexpected `Ack` answer to a request"),
+            WorkerToHost::StreamReply { .. } => {
+                bail!("unexpected `StreamReply` answer to a request")
+            }
             WorkerToHost::Ready { .. } => {
                 bail!("unexpected `Ready` answer to a request")
+            }
+        }
+    }
+
+    /// Forward one stream chunk to `handle-stream`.
+    ///
+    /// # Errors
+    ///
+    /// The worker closed, trapped, or returned an invalid frame.
+    pub async fn stream_chunk(&mut self, stream_id: &str, chunk: &[u8]) -> Result<Vec<u8>> {
+        write_frame(
+            &mut self.stream,
+            &HostToWorker::StreamChunk {
+                stream_id: stream_id.to_string(),
+                chunk: chunk.to_vec(),
+            },
+        )
+        .await?;
+        match read_frame::<_, WorkerToHost>(&mut self.stream).await? {
+            WorkerToHost::StreamReply {
+                stream_id: got,
+                bytes,
+            } if got == stream_id => Ok(bytes),
+            WorkerToHost::Error { message } => bail!("{message}"),
+            other => bail!("unexpected worker answer to stream chunk: {other:?}"),
+        }
+    }
+
+    /// Forward a stream lifecycle event.
+    ///
+    /// # Errors
+    ///
+    /// The worker closed or rejected the event.
+    pub async fn stream_event(&mut self, stream_id: &str, event: &str) -> Result<()> {
+        write_frame(
+            &mut self.stream,
+            &HostToWorker::StreamEvent {
+                stream_id: stream_id.to_string(),
+                event: event.to_string(),
+            },
+        )
+        .await?;
+        match read_frame::<_, WorkerToHost>(&mut self.stream).await? {
+            WorkerToHost::Ack => Ok(()),
+            WorkerToHost::StreamReply { .. } => {
+                bail!("unexpected `StreamReply` answer to a doctype event")
+            }
+            WorkerToHost::Error { message } => bail!("{message}"),
+            other => bail!("unexpected worker answer to stream event: {other:?}"),
+        }
+    }
+
+    /// Forward one datagram to `handle-datagram`.
+    ///
+    /// # Errors
+    ///
+    /// The worker closed or rejected the datagram.
+    pub async fn datagram(&mut self, stream_id: &str, data: &[u8], peer: &str) -> Result<Vec<u8>> {
+        write_frame(
+            &mut self.stream,
+            &HostToWorker::Datagram {
+                stream_id: stream_id.to_string(),
+                data: data.to_vec(),
+                peer: peer.to_string(),
+            },
+        )
+        .await?;
+        match read_frame::<_, WorkerToHost>(&mut self.stream).await? {
+            WorkerToHost::StreamReply { bytes, .. } => Ok(bytes),
+            WorkerToHost::Error { message } => bail!("{message}"),
+            other => bail!("unexpected worker answer to datagram: {other:?}"),
+        }
+    }
+
+    /// Forward one `DocType` lifecycle event to the worker.
+    ///
+    /// # Errors
+    ///
+    /// The guest rejected the event, trapped, or the worker died.
+    #[allow(clippy::single_match_else)]
+    pub async fn doctype_event(
+        &mut self,
+        event: &str,
+        doctype: &str,
+        name: &str,
+        data: &str,
+        user: Option<UserContext>,
+    ) -> Result<()> {
+        write_frame(
+            &mut self.stream,
+            &HostToWorker::DoctypeEvent {
+                event: event.to_string(),
+                doctype: doctype.to_string(),
+                name: name.to_string(),
+                data: data.to_string(),
+                user,
+            },
+        )
+        .await?;
+        let reply = if let Some(timeout) = self.call_timeout {
+            match tokio::time::timeout(timeout, read_frame::<_, WorkerToHost>(&mut self.stream))
+                .await
+            {
+                Ok(reply) => reply?,
+                Err(_) => {
+                    let _ = self.restart().await;
+                    bail!(
+                        "app `{}` did not answer within {timeout:?}; its process was restarted",
+                        self.app
+                    );
+                }
+            }
+        } else {
+            read_frame::<_, WorkerToHost>(&mut self.stream).await?
+        };
+        match reply {
+            WorkerToHost::Ack => Ok(()),
+            WorkerToHost::StreamReply { .. } => {
+                bail!("unexpected `StreamReply` answer to a doctype event")
+            }
+            WorkerToHost::Error { message } => bail!("{message}"),
+            WorkerToHost::Response { .. } | WorkerToHost::Ready { .. } => {
+                bail!("unexpected worker answer to a doctype event")
             }
         }
     }
@@ -359,11 +487,37 @@ impl Drop for Worker {
     }
 }
 
-struct Queued {
-    route_id: String,
-    request: Request,
-    user: Option<UserContext>,
-    reply: oneshot::Sender<Result<Response>>,
+enum Queued {
+    Request {
+        route_id: String,
+        request: Request,
+        user: Option<UserContext>,
+        reply: oneshot::Sender<Result<Response>>,
+    },
+    DoctypeEvent {
+        event: String,
+        doctype: String,
+        name: String,
+        data: String,
+        user: Option<UserContext>,
+        reply: oneshot::Sender<Result<()>>,
+    },
+    StreamChunk {
+        stream_id: String,
+        chunk: Vec<u8>,
+        reply: oneshot::Sender<Result<Vec<u8>>>,
+    },
+    StreamEvent {
+        stream_id: String,
+        event: String,
+        reply: oneshot::Sender<Result<()>>,
+    },
+    Datagram {
+        stream_id: String,
+        data: Vec<u8>,
+        peer: String,
+        reply: oneshot::Sender<Result<Vec<u8>>>,
+    },
 }
 
 /// A FIFO queue in front of one app process.
@@ -385,12 +539,48 @@ pub trait AppCaller: Send + Sync {
 
     /// The descriptor the app declared at boot.
     fn descriptor(&self) -> &ProcessDescriptor;
+
+    /// The latest `/proc` metrics, when the caller keeps them.
+    fn metrics(&self) -> Option<crate::metrics::ProcessMetrics> {
+        None
+    }
+
+    /// Forward one `DocType` lifecycle event to the app process.
+    ///
+    /// Defaults to a no-op so mock callers (tests) keep working.
+    async fn doctype_event(
+        &self,
+        event: &str,
+        doctype: &str,
+        name: &str,
+        data: &str,
+        user: Option<UserContext>,
+    ) -> Result<()> {
+        let _ = (event, doctype, name, data, user);
+        Ok(())
+    }
+
+    async fn stream_chunk(&self, stream_id: &str, chunk: &[u8]) -> Result<Vec<u8>> {
+        let _ = (stream_id, chunk);
+        anyhow::bail!("process streams are not supported by this caller")
+    }
+
+    async fn stream_event(&self, stream_id: &str, event: &str) -> Result<()> {
+        let _ = (stream_id, event);
+        Ok(())
+    }
+
+    async fn datagram(&self, stream_id: &str, data: &[u8], peer: &str) -> Result<Vec<u8>> {
+        let _ = (stream_id, data, peer);
+        anyhow::bail!("process datagrams are not supported by this caller")
+    }
 }
 
 #[derive(Clone)]
 pub struct AppQueue {
     sender: mpsc::Sender<Queued>,
     descriptor: ProcessDescriptor,
+    metrics: Arc<std::sync::Mutex<Option<crate::metrics::ProcessMetrics>>>,
 }
 
 #[async_trait]
@@ -401,11 +591,41 @@ impl AppCaller for AppQueue {
         request: Request,
         user: Option<UserContext>,
     ) -> Result<Response> {
-        AppQueue::call(self, route_id, request, user).await
+        Self::call(self, route_id, request, user).await
     }
 
     fn descriptor(&self) -> &ProcessDescriptor {
         &self.descriptor
+    }
+
+    fn metrics(&self) -> Option<crate::metrics::ProcessMetrics> {
+        *self
+            .metrics
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    async fn doctype_event(
+        &self,
+        event: &str,
+        doctype: &str,
+        name: &str,
+        data: &str,
+        user: Option<UserContext>,
+    ) -> Result<()> {
+        Self::doctype_event(self, event, doctype, name, data, user).await
+    }
+
+    async fn stream_chunk(&self, stream_id: &str, chunk: &[u8]) -> Result<Vec<u8>> {
+        Self::stream_chunk(self, stream_id, chunk).await
+    }
+
+    async fn stream_event(&self, stream_id: &str, event: &str) -> Result<()> {
+        Self::stream_event(self, stream_id, event).await
+    }
+
+    async fn datagram(&self, stream_id: &str, data: &[u8], peer: &str) -> Result<Vec<u8>> {
+        Self::datagram(self, stream_id, data, peer).await
     }
 }
 
@@ -470,18 +690,77 @@ impl AppQueue {
         )
         .await?;
         let descriptor = worker.descriptor().clone();
+        let metrics = Arc::new(std::sync::Mutex::new(worker.metrics().ok()));
+        let metrics_task = Arc::clone(&metrics);
         tokio::spawn(async move {
             while let Some(job) = receiver.recv().await {
-                let result = worker.call(&job.route_id, job.request, job.user).await;
-                let _ = job.reply.send(result);
+                match job {
+                    Queued::Request {
+                        route_id,
+                        request,
+                        user,
+                        reply,
+                    } => {
+                        let result = worker.call(&route_id, request, user).await;
+                        let _ = reply.send(result);
+                    }
+                    Queued::DoctypeEvent {
+                        event,
+                        doctype,
+                        name,
+                        data,
+                        user,
+                        reply,
+                    } => {
+                        let result = worker
+                            .doctype_event(&event, &doctype, &name, &data, user)
+                            .await;
+                        let _ = reply.send(result);
+                    }
+                    Queued::StreamChunk {
+                        stream_id,
+                        chunk,
+                        reply,
+                    } => {
+                        let result = worker.stream_chunk(&stream_id, &chunk).await;
+                        let _ = reply.send(result);
+                    }
+                    Queued::StreamEvent {
+                        stream_id,
+                        event,
+                        reply,
+                    } => {
+                        let result = worker.stream_event(&stream_id, &event).await;
+                        let _ = reply.send(result);
+                    }
+                    Queued::Datagram {
+                        stream_id,
+                        data,
+                        peer,
+                        reply,
+                    } => {
+                        let result = worker.datagram(&stream_id, &data, &peer).await;
+                        let _ = reply.send(result);
+                    }
+                }
+                if let Ok(snapshot) = worker.metrics() {
+                    *metrics_task
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(snapshot);
+                }
             }
             let _ = worker.shutdown().await;
         });
-        Ok(Self { sender, descriptor })
+        Ok(Self {
+            sender,
+            descriptor,
+            metrics,
+        })
     }
 
     /// The descriptor the app declared at boot.
     #[must_use]
+    #[allow(clippy::missing_const_for_fn)]
     pub fn descriptor(&self) -> &ProcessDescriptor {
         &self.descriptor
     }
@@ -499,7 +778,7 @@ impl AppQueue {
     ) -> Result<Response> {
         let (reply, answer) = oneshot::channel();
         self.sender
-            .send(Queued {
+            .send(Queued::Request {
                 route_id: route_id.to_string(),
                 request,
                 user,
@@ -510,6 +789,98 @@ impl AppQueue {
         answer
             .await
             .map_err(|_| anyhow::anyhow!("the app queue dropped the request"))?
+    }
+
+    /// Enqueue one `DocType` lifecycle event; the queue answers when its turn
+    /// arrives.
+    ///
+    /// # Errors
+    ///
+    /// The queue is closed, the worker died, or the guest rejected the event.
+    pub async fn doctype_event(
+        &self,
+        event: &str,
+        doctype: &str,
+        name: &str,
+        data: &str,
+        user: Option<UserContext>,
+    ) -> Result<()> {
+        let (reply, answer) = oneshot::channel();
+        self.sender
+            .send(Queued::DoctypeEvent {
+                event: event.to_string(),
+                doctype: doctype.to_string(),
+                name: name.to_string(),
+                data: data.to_string(),
+                user,
+                reply,
+            })
+            .await
+            .map_err(|_| anyhow::anyhow!("the app queue is closed"))?;
+        answer
+            .await
+            .map_err(|_| anyhow::anyhow!("the app queue dropped the doctype event"))?
+    }
+
+    /// Enqueue one stream chunk.
+    ///
+    /// # Errors
+    ///
+    /// The queue is closed or the worker rejected the chunk.
+    pub async fn stream_chunk(&self, stream_id: &str, chunk: &[u8]) -> Result<Vec<u8>> {
+        let (reply, answer) = oneshot::channel();
+        self.sender
+            .send(Queued::StreamChunk {
+                stream_id: stream_id.to_string(),
+                chunk: chunk.to_vec(),
+                reply,
+            })
+            .await
+            .map_err(|_| anyhow::anyhow!("the app queue is closed"))?;
+        answer
+            .await
+            .map_err(|_| anyhow::anyhow!("the app queue dropped the stream chunk"))?
+    }
+
+    /// Enqueue a stream lifecycle event.
+    ///
+    /// # Errors
+    ///
+    /// The queue is closed or the worker rejected the event.
+    pub async fn stream_event(&self, stream_id: &str, event: &str) -> Result<()> {
+        let (reply, answer) = oneshot::channel();
+        self.sender
+            .send(Queued::StreamEvent {
+                stream_id: stream_id.to_string(),
+                event: event.to_string(),
+                reply,
+            })
+            .await
+            .map_err(|_| anyhow::anyhow!("the app queue is closed"))?;
+        answer
+            .await
+            .map_err(|_| anyhow::anyhow!("the app queue dropped the stream event"))?
+    }
+
+    /// Enqueue one datagram.
+    ///
+    /// # Errors
+    ///
+    /// The queue is closed or the worker rejected the datagram.
+    pub async fn datagram(&self, stream_id: &str, data: &[u8], peer: &str) -> Result<Vec<u8>> {
+        let (reply, answer) = oneshot::channel();
+        self.sender
+            .send(Queued::Datagram {
+                stream_id: stream_id.to_string(),
+                data: data.to_vec(),
+                peer: peer.to_string(),
+                reply,
+            })
+            .await
+            .map_err(|_| anyhow::anyhow!("the app queue is closed"))?;
+        answer
+            .await
+            .map_err(|_| anyhow::anyhow!("the app queue dropped the datagram"))?
     }
 }
 
@@ -578,7 +949,10 @@ async fn spawn_parts(
             let _ = child.start_kill();
             bail!("worker identified as another app, expected `{app}`");
         }
-        WorkerToHost::Response { .. } | WorkerToHost::Error { .. } => {
+        WorkerToHost::Response { .. }
+        | WorkerToHost::Error { .. }
+        | WorkerToHost::StreamReply { .. }
+        | WorkerToHost::Ack => {
             let _ = child.start_kill();
             bail!("unexpected worker handshake: expected `Ready`");
         }

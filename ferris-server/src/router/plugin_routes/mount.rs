@@ -156,6 +156,9 @@ pub fn collect(plugins: &PluginStore) -> Vec<(String, NetworkSpec)> {
     let mut declarations = Vec::new();
     for plugin in plugins.plugins() {
         let name = plugin.name().to_string();
+        if plugins.is_process_only(&name) {
+            continue;
+        }
         match plugins.network_for(&name) {
             Ok(network) => declarations.push((name, network)),
             Err(e) => warn!(app = %name, error = %e, "app has no network declaration"),

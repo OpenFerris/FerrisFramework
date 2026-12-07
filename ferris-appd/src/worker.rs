@@ -24,7 +24,7 @@ use crate::protocol::{
 /// # Errors
 ///
 /// The socket, the component, the runtime, or the guest load/describe fails.
-#[allow(clippy::large_futures)]
+#[allow(clippy::large_futures, clippy::too_many_lines)]
 pub async fn run(
     control: &Path,
     rpc: &Path,
@@ -106,6 +106,95 @@ pub async fn run(
                     }
                 }
             }
+            HostToWorker::DoctypeEvent {
+                event,
+                doctype,
+                name,
+                data,
+                user,
+            } => {
+                let user = user.map(|context| {
+                    let mut user = ferris_auth::User::system_user(context.name, context.email);
+                    user.roles = context.roles;
+                    user
+                });
+                match plugin
+                    .on_doctype_event(&event, &doctype, &name, &data, user)
+                    .await
+                {
+                    Ok(()) => {
+                        write_frame(&mut stream, &WorkerToHost::Ack).await?;
+                    }
+                    Err(error) => {
+                        let trap = matches!(error, WasmError::Trap { .. });
+                        write_frame(
+                            &mut stream,
+                            &WorkerToHost::Error {
+                                message: error.to_string(),
+                            },
+                        )
+                        .await?;
+                        if trap {
+                            std::process::exit(101);
+                        }
+                    }
+                }
+            }
+            HostToWorker::StreamChunk { stream_id, chunk } => {
+                match plugin.handle_stream(&stream_id, &chunk).await {
+                    Ok(bytes) => {
+                        write_frame(&mut stream, &WorkerToHost::StreamReply { stream_id, bytes })
+                            .await?;
+                    }
+                    Err(error) => {
+                        write_frame(
+                            &mut stream,
+                            &WorkerToHost::Error {
+                                message: error.to_string(),
+                            },
+                        )
+                        .await?;
+                    }
+                }
+            }
+            HostToWorker::StreamEvent { stream_id, event } => {
+                let event = match event.as_str() {
+                    "opened" => ferris_wasm::StreamEvent::Opened,
+                    "closed" => ferris_wasm::StreamEvent::Closed,
+                    other => ferris_wasm::StreamEvent::Error(other.to_string()),
+                };
+                match plugin.on_stream_event(&stream_id, event).await {
+                    Ok(()) => write_frame(&mut stream, &WorkerToHost::Ack).await?,
+                    Err(error) => {
+                        write_frame(
+                            &mut stream,
+                            &WorkerToHost::Error {
+                                message: error.to_string(),
+                            },
+                        )
+                        .await?;
+                    }
+                }
+            }
+            HostToWorker::Datagram {
+                stream_id,
+                data,
+                peer,
+            } => match plugin.handle_datagram(&stream_id, &data, &peer).await {
+                Ok(bytes) => {
+                    write_frame(&mut stream, &WorkerToHost::StreamReply { stream_id, bytes })
+                        .await?;
+                }
+                Err(error) => {
+                    write_frame(
+                        &mut stream,
+                        &WorkerToHost::Error {
+                            message: error.to_string(),
+                        },
+                    )
+                    .await?;
+                }
+            },
             HostToWorker::Shutdown => break,
         }
     }

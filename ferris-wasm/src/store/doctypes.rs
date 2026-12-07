@@ -219,6 +219,11 @@ impl PluginStore {
     /// this after it has registered the bundle (hooks themselves will come from
     /// `plugins/<app>/hooks.json` in that phase).
     pub fn wire_app_doctypes(self: &Arc<Self>, app: &str) {
+        if self.is_process_only(app) {
+            // The process worker owns its lifecycle hooks; the host store only
+            // keeps the metadata/UI projection.
+            return;
+        }
         let names: Vec<String> = self
             .synced
             .lock()

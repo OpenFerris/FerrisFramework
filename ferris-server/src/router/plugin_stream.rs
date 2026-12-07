@@ -35,7 +35,7 @@ pub(super) async fn plugin_stream_ws(
     Extension(PluginClientIdentity(client_identity)): Extension<PluginClientIdentity>,
     ws: WebSocketUpgrade,
 ) -> Response {
-    if plugins.get(&name).is_none() {
+    if plugins.get(&name).is_none() || plugins.is_process_only(&name) {
         return StatusCode::NOT_FOUND.into_response();
     }
     let auth_required = plugin_stream_auth_required();

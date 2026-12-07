@@ -187,6 +187,9 @@ async fn dispatch(
         tracing::warn!(app = %name, "app namespace request for an app that is not loaded");
         return StatusCode::NOT_FOUND.into_response();
     };
+    if plugins.is_process_only(name) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
 
     let user: Option<User> = req
         .extensions()

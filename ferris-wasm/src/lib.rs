@@ -73,7 +73,10 @@ pub use host_impl::{
     RealHostApi, RealHostState, SmsWebhookConfig, WebhookSms, install_sms_from_env,
 };
 pub use http::sanitize_response_headers;
-pub use metrics::{AppMetrics, AppMetricsSnapshot, ExportMetrics, MetricsSnapshot, MetricsTotals};
+pub use metrics::{
+    AppMetrics, AppMetricsSnapshot, ExportMetrics, MetricsSnapshot, MetricsTotals,
+    ProcessAppMetrics,
+};
 pub use plugin::{
     APP_INSTALL_ROUTE_ID, APP_MIGRATE_ROUTE_ID, APP_UNINSTALL_ROUTE_ID, InstanceLease,
     LifecycleHook, PLUGIN_ROUTE_ID, Plugin, PluginPool, VIRTUAL_FIELD_ROUTE_ID, VIRTUAL_ROUTE_ID,

@@ -296,7 +296,7 @@ async fn spawn_process_apps(
     let host_api = ferris_appd::host_rpc::host_api(pool)?;
     let mut apps = Vec::with_capacity(process_configs.len());
     for (name, app_config) in process_configs {
-        let Some(component) = components.iter().find(|component| component.name == name) else {
+        let Some(found) = components.iter().find(|candidate| candidate.name == name) else {
             anyhow::bail!(
                 "app `{name}` is configured with isolation = \"process\" but {}/{} has no component",
                 worlds.display(),
@@ -321,7 +321,7 @@ async fn spawn_process_apps(
         });
         let queue = AppQueue::start_with(
             &appd,
-            &component.path,
+            &found.path,
             name,
             Arc::clone(&host_api),
             app_config.nice.unwrap_or(DEFAULT_APP_NICE),
@@ -714,17 +714,11 @@ pub async fn bootstrap(
         .process_apps()
         .map(|(name, _)| name.to_string())
         .collect();
-    let discovered: Vec<AppComponent> = all_discovered
-        .iter()
-        .filter(|component| !process_names.contains(&component.name))
-        .cloned()
-        .collect();
-    let process_components: Vec<AppComponent> = all_discovered
-        .iter()
-        .filter(|component| process_names.contains(&component.name))
-        .cloned()
-        .collect();
+    let discovered = all_discovered.clone();
     let store = new_store(pool.clone(), Some(&dir), Some(project_dir), wasm)?;
+    for name in &process_names {
+        store.mark_process_only(name);
+    }
     // Prepare every world and config before any component is published. The
     // preload reads each app's `requires-apps`; nothing is registered or
     // swapped yet, so a published app can never outrun its dependency.
@@ -746,10 +740,6 @@ pub async fn bootstrap(
     // `DoctypeStore::load_into_registry`, which would register these names as
     // framework-origin rows and make every later bundle look reserved.
     let mut definitions = apply_metadata_files(&store, &pool, &ordered, &worlds).await?;
-    // Process apps are not published in this store, but their DocTypes and
-    // file metadata still belong to the host database the worker calls.
-    let _process_definitions =
-        apply_metadata_files(&store, &pool, &process_components, &worlds).await?;
     publish_ordered(&store, &ordered, &mut preloaded, &mut definitions).await?;
     info!(
         count = ordered.len(),

@@ -7,7 +7,7 @@ use crate::config::CliConfig;
 
 use super::checks::{
     check_cargo, check_cargo_toml, check_config_files, check_database, check_locales,
-    check_logs_dir, check_project_structure, check_redis, check_rust_toolchain,
+    check_logs_dir, check_process_apps, check_project_structure, check_redis, check_rust_toolchain,
     check_secret_fields, check_sqlite_single_writer, check_wasm_budgets, check_wasm_target,
     check_wit_version, check_worker_stack,
 };
@@ -33,6 +33,7 @@ pub fn run(config: &CliConfig) -> Result<()> {
         // binary does not contain can never boot, whatever the database says.
         check_features(config),
         check_wasm_budgets(config),
+        check_process_apps(config),
         check_worker_stack(config),
         check_sqlite_single_writer(config),
         check_database(config),

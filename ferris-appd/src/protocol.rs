@@ -30,6 +30,24 @@ pub enum HostToWorker {
     },
     /// Stop the worker cleanly.
     Shutdown,
+    /// One stream chunk for `handle-stream`.
+    StreamChunk { stream_id: String, chunk: Vec<u8> },
+    /// Stream lifecycle (`opened`/`closed`/`error`).
+    StreamEvent { stream_id: String, event: String },
+    /// One datagram for `handle-datagram`.
+    Datagram {
+        stream_id: String,
+        data: Vec<u8>,
+        peer: String,
+    },
+    /// Forward one `DocType` lifecycle event to the guest.
+    DoctypeEvent {
+        event: String,
+        doctype: String,
+        name: String,
+        data: String,
+        user: Option<UserContext>,
+    },
 }
 
 /// What the worker answers.
@@ -48,6 +66,11 @@ pub enum WorkerToHost {
     },
     /// The guest rejected the call or trapped.
     Error { message: String },
+    /// Bytes returned by `handle-stream`/`handle-datagram`.
+    StreamReply { stream_id: String, bytes: Vec<u8> },
+    /// Acknowledgement of a host request that returns no value (e.g. a
+    /// `DocType` lifecycle event).
+    Ack,
 }
 
 /// One declared HTTP route, projected from the typed WIT record.

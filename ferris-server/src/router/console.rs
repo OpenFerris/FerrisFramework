@@ -182,7 +182,21 @@ pub(super) async fn metrics(
             None => Ok(ferris_wasm::MetricsSnapshot::default()),
         };
         match snapshot {
-            Ok(snapshot) => Json(snapshot).into_response(),
+            Ok(mut snapshot) => {
+                if let Some(process_apps) = &state.process_apps {
+                    snapshot.process = process_apps
+                        .metrics()
+                        .into_iter()
+                        .map(|(app, metrics)| ferris_wasm::ProcessAppMetrics {
+                            app: app.to_string(),
+                            rss_bytes: metrics.rss_bytes,
+                            cpu_user_ms: metrics.cpu_user_ms,
+                            cpu_system_ms: metrics.cpu_system_ms,
+                        })
+                        .collect();
+                }
+                Json(snapshot).into_response()
+            }
             Err(cause) => error(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 format!("metrics snapshot unavailable: {cause}"),
@@ -194,6 +208,7 @@ pub(super) async fn metrics(
         let _ = state;
         Json(serde_json::json!({
             "apps": [],
+            "process": [],
             "totals": {
                 "apps": 0, "calls": 0, "errors": 0, "timeouts": 0, "traps": 0,
                 "pool_size": 0, "in_flight": 0, "memory_bytes": 0

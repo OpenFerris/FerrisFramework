@@ -47,8 +47,22 @@ impl ProcessApps {
 
     /// Whether any process app is registered.
     #[must_use]
+    #[allow(clippy::missing_const_for_fn)]
     pub fn is_empty(&self) -> bool {
         self.apps.is_empty()
+    }
+
+    /// The latest `/proc` metrics of every app that has reported them.
+    #[must_use]
+    pub fn metrics(&self) -> Vec<(&str, crate::metrics::ProcessMetrics)> {
+        self.apps
+            .iter()
+            .filter_map(|app| {
+                app.caller
+                    .metrics()
+                    .map(|metrics| (app.name.as_str(), metrics))
+            })
+            .collect()
     }
 }
 

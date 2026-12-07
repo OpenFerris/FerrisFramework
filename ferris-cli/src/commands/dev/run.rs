@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
-use tracing::{error, info};
+use tracing::{error, info, warn};
 
 use crate::commands::plugin_boot;
 use crate::commands::{DevArgs, serve};
@@ -55,6 +55,27 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
     // 2. Read package name from Cargo.toml
     let package_name = crate::commands::build::package_name(&project_dir)?;
     info!("Detected app: {}", package_name);
+
+    // Process-isolated apps are booted only by `ferris serve`: `dev` runs the
+    // current app in-process and cannot publish a process-isolated one that way.
+    let process_app_names: Vec<String> = config
+        .wasm
+        .process_apps()
+        .map(|(name, _)| name.to_string())
+        .collect();
+    if !process_app_names.is_empty() {
+        warn!(
+            "process-isolated apps are only booted by `ferris serve`; use serve or set \
+             isolation = in-process for dev: {}",
+            process_app_names.join(", ")
+        );
+    }
+    if process_app_names.iter().any(|name| name == &package_name) {
+        return Err(anyhow::anyhow!(
+            "process-isolated apps are only booted by `ferris serve`; use serve or set \
+             isolation = in-process for dev"
+        ));
+    }
 
     // 3. Build the app to a wasm component. The target it declared decides
     // both the `cargo build --target` and where the artifact is read from.
