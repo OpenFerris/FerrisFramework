@@ -16,7 +16,9 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::process::{Child, Command};
 use tokio::sync::{mpsc, oneshot};
 
+use crate::cgroup::{Cgroup, CgroupLimits};
 use crate::protocol::{HostToWorker, WireRequest, WorkerToHost, read_frame, write_frame};
+use crate::sandbox::Sandbox;
 
 /// How long the supervisor waits for a spawned worker to bind and describe.
 ///
@@ -44,6 +46,9 @@ pub struct Worker {
     api: Arc<dyn HostApi>,
     priority: i32,
     call_timeout: Option<Duration>,
+    sandbox: Sandbox,
+    cgroup: Option<Cgroup>,
+    cgroup_limits: CgroupLimits,
 }
 
 impl Worker {
@@ -82,11 +87,43 @@ impl Worker {
         priority: i32,
         call_timeout: Option<Duration>,
     ) -> Result<Self> {
+        Self::spawn_in(
+            binary,
+            component,
+            app,
+            api,
+            priority,
+            call_timeout,
+            Sandbox::None,
+            None,
+            CgroupLimits::default(),
+        )
+        .await
+    }
+
+    /// Spawn with the full OS policy: nice, liveness, sandbox and cgroup.
+    ///
+    /// # Errors
+    ///
+    /// The socket/child fails, the worker does not describe itself, the
+    /// sandbox launcher is missing, or the cgroup cannot be attached.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn spawn_in(
+        binary: impl Into<PathBuf>,
+        component: impl Into<PathBuf>,
+        app: &str,
+        api: Arc<dyn HostApi>,
+        priority: i32,
+        call_timeout: Option<Duration>,
+        sandbox: Sandbox,
+        cgroup: Option<Cgroup>,
+        cgroup_limits: CgroupLimits,
+    ) -> Result<Self> {
         let binary = binary.into();
         let component = component.into();
         let control = control_path(app);
         let rpc = rpc_path(&control);
-        let (child, stream, routes) = spawn_parts(
+        let (mut child, stream, routes) = spawn_parts(
             &binary,
             &component,
             app,
@@ -94,8 +131,16 @@ impl Worker {
             &rpc,
             api.clone(),
             priority,
+            &sandbox,
         )
         .await?;
+        if let Some(cgroup) = &cgroup {
+            let pid = child.id().context("the worker has no pid")?;
+            if let Err(error) = cgroup.attach(pid, &cgroup_limits) {
+                let _ = child.start_kill();
+                bail!("attach app `{app}` to its cgroup: {error:#}");
+            }
+        }
         Ok(Self {
             app: app.to_string(),
             component,
@@ -108,6 +153,9 @@ impl Worker {
             api,
             priority,
             call_timeout,
+            sandbox,
+            cgroup,
+            cgroup_limits,
         })
     }
 
@@ -115,6 +163,16 @@ impl Worker {
     #[must_use]
     pub fn pid(&self) -> Option<u32> {
         self.child.id()
+    }
+
+    /// RSS and CPU time of the app process, read from `/proc`.
+    ///
+    /// # Errors
+    ///
+    /// The pid is unknown or `/proc` cannot be read.
+    pub fn metrics(&self) -> Result<crate::metrics::ProcessMetrics> {
+        let pid = self.pid().context("the worker has no pid")?;
+        crate::metrics::read(pid)
     }
 
     /// Stop the app process without killing it (`SIGSTOP`).
@@ -251,8 +309,13 @@ impl Worker {
             &self.rpc,
             self.api.clone(),
             self.priority,
+            &self.sandbox,
         )
         .await?;
+        if let Some(cgroup) = &self.cgroup {
+            let pid = child.id().context("the worker has no pid")?;
+            cgroup.attach(pid, &self.cgroup_limits)?;
+        }
         self.child = child;
         self.stream = stream;
         self.routes = routes;
@@ -341,7 +404,7 @@ impl AppQueue {
     }
 }
 
-#[allow(clippy::wildcard_enum_match_arm)]
+#[allow(clippy::wildcard_enum_match_arm, clippy::too_many_arguments)]
 async fn spawn_parts(
     binary: &Path,
     component: &Path,
@@ -350,6 +413,7 @@ async fn spawn_parts(
     rpc: &Path,
     api: Arc<dyn HostApi>,
     priority: i32,
+    sandbox: &Sandbox,
 ) -> Result<(Child, UnixStream, Vec<String>)> {
     let _ = std::fs::remove_file(control);
     let _ = std::fs::remove_file(rpc);
@@ -357,7 +421,8 @@ async fn spawn_parts(
         .with_context(|| format!("bind supervisor socket {}", control.display()))?;
     let rpc_listener = UnixListener::bind(rpc)
         .with_context(|| format!("bind host RPC socket {}", rpc.display()))?;
-    let mut child = Command::new("nice")
+    let mut command = std::process::Command::new("nice");
+    command
         .arg("-n")
         .arg(priority.to_string())
         .arg(binary)
@@ -368,7 +433,10 @@ async fn spawn_parts(
         .arg("--component")
         .arg(component)
         .arg("--app")
-        .arg(app)
+        .arg(app);
+    let command = sandbox.wrap(command)?;
+    let mut command = tokio::process::Command::from(command);
+    let mut child = command
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit())
         .kill_on_drop(true)

@@ -51,6 +51,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   entre llamadas, y `Worker::spawn_with` acepta un deadline de liveness que
   mata y reinicia solo esa app. La prueba verifica el `nice` relativo, la
   pausa/reanudación y el reinicio por cuelgue.
+- **cgroups, sandbox y métricas (fase 2 completa)**: `Cgroup` crea el cgroup
+  v2 por app y escribe `cpu.weight`/`cpu.max`/`memory.max`/`pids.max`;
+  `Sandbox::Bubblewrap` envuelve el worker con rootfs de solo lectura,
+  `/world` rw, `/proc`/`/dev` privados y sin red; `Worker::metrics` lee
+  RSS/CPU de `/proc/<pid>`. `Sandbox::None` y `Cgroup::none` son los fallbacks
+  para hosts sin privilegios o sin `bwrap`.
 
 ### Corregido
 
