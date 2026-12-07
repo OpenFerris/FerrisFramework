@@ -9,6 +9,8 @@
 //! a checkout that only built the CLI skips loudly.
 
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
 
 use ferris_cli::commands::plugin_boot;
 use ferris_cli::config::{AppRuntimeConfig, WasmConfig};
@@ -111,6 +113,96 @@ async fn bootstrap_spawns_a_process_app_and_calls_it_over_rpc() {
         .await
         .expect("RPC request");
     assert_eq!(String::from_utf8(response.body).expect("utf8"), "pong");
+
+    let _ = std::fs::remove_dir_all(&project);
+}
+
+/// A hot reload swaps the queue behind the registry name: the next request
+/// reaches the new worker, and the old process is reaped.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn replacing_a_worker_serves_the_next_request() {
+    let Some(probe) = probe() else {
+        eprintln!("SKIPPED: build ferris-wasm/tests/fixtures/probe-unbounded for wasm32-wasip2");
+        return;
+    };
+    let Some(appd) = appd_binary() else {
+        eprintln!("SKIPPED: ferris-appd binary not built");
+        return;
+    };
+
+    let project =
+        std::env::temp_dir().join(format!("ferris-process-reload-{}", std::process::id()));
+    let plugins = project.join("plugins");
+    let _ = std::fs::remove_dir_all(&project);
+    std::fs::create_dir_all(&plugins).expect("plugins dir");
+    std::fs::copy(&probe, plugins.join("probe.wasm")).expect("copy probe");
+
+    let mut wasm = WasmConfig::default();
+    wasm.apps.insert(
+        "probe".to_string(),
+        AppRuntimeConfig {
+            isolation: "process".to_string(),
+            call_timeout_ms: Some(5_000),
+            ..AppRuntimeConfig::default()
+        },
+    );
+    let pool = ferris_db::memory_db().await.expect("memory db");
+    let (store, process_apps) =
+        plugin_boot::bootstrap(pool, &AppsConfig::default(), &project, &wasm, Some(&appd))
+            .await
+            .expect("bootstrap")
+            .expect("a component was found");
+    let registry = process_apps.expect("process registry");
+    assert_eq!(
+        registry
+            .get("probe")
+            .expect("probe registered")
+            .caller
+            .call("probe", request("/ping"), None)
+            .await
+            .expect("first worker answers")
+            .body,
+        b"pong"
+    );
+
+    let api = ferris_appd::host_rpc::host_api(ferris_db::memory_db().await.expect("memory db"))
+        .expect("host api");
+    let queue = ferris_appd::supervisor::AppQueue::start_with(
+        &appd,
+        plugins.join("probe.wasm"),
+        "probe",
+        api,
+        ferris_appd::supervisor::DEFAULT_APP_NICE,
+        Some(Duration::from_secs(5)),
+        ferris_appd::sandbox::Sandbox::None,
+        None,
+        ferris_appd::cgroup::CgroupLimits::default(),
+        None,
+    )
+    .await
+    .expect("the replacement worker starts");
+    registry.replace(ferris_appd::registry::ProcessApp {
+        name: "probe".to_string(),
+        caller: Arc::new(queue),
+    });
+
+    assert_eq!(
+        registry
+            .get("probe")
+            .expect("still registered")
+            .caller
+            .call("probe", request("/ping"), None)
+            .await
+            .expect("the replaced worker answers")
+            .body,
+        b"pong"
+    );
+    assert_eq!(
+        registry.apps().len(),
+        1,
+        "replace must not duplicate the app"
+    );
+    let _ = store;
 
     let _ = std::fs::remove_dir_all(&project);
 }

@@ -20,6 +20,7 @@
 mod datagram;
 mod declared;
 mod process;
+mod rpc_connectors;
 mod streams;
 mod support;
 mod tls;

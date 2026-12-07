@@ -35,8 +35,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Conectores salientes y `ferris dev` de proceso**: `streams.connect/listen/
   send/close`, `udp_*`, `raw_*` y `dns_*` viajan por RPC al host; el transporte
   del host entrega chunks/eventos/datagramas al worker de la app. `ferris dev`
-  arranca una app `isolation = "process"` en su worker (sin hot reload del
-  componente) y mantiene el store solo para metadata/UI.
+  arranca una app `isolation = "process"` en su worker, mantiene el store solo
+  para metadata/UI y, al cambiar el componente, recompila y sustituye el worker
+  sin reiniciar el host (los métodos/rutas nuevos siguen necesitando reinicio).
 - **Proceso por app (fase 0)**: `ferris-appd` ejecuta una app en su propio
   proceso y el host la supervisa por un socket Unix con cola FIFO. El host
   mantiene sus workers para HTTP/auth/BD y solo espera IPC, así que una app con

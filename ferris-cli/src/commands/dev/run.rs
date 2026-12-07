@@ -19,10 +19,14 @@ use ferris_appd::supervisor::{AppQueue, DEFAULT_APP_NICE};
 
 use super::artifact::artifact_is_current;
 use super::desk::ensure_desk_bundle;
-use super::project::{build_app_wasm, check_ferris_project, load_plugin, rebuild_and_reload};
+use super::project::{
+    app_core_wasm_path, build_app_wasm, check_ferris_project, load_plugin, rebuild_and_reload,
+    resolve_wasm_target,
+};
 use super::seed::seed_dev_admin;
 use super::watch::{start_watcher, watch_and_reload};
 
+#[allow(clippy::too_many_lines)]
 pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
     // Development shares `serve`/`run` auth settings; `dev_config` only
     // clones them and the dev profile relaxes the cookie to the plain name.
@@ -45,7 +49,7 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
     if invocation != app_dir {
         std::env::set_current_dir(&app_dir)?;
     }
-    config.source.project_dir = app_dir.clone();
+    config.source.project_dir.clone_from(&app_dir);
     // The catalogue is a bench-level path; pin it before `plugins_dir` joins a
     // relative `wasm_dir` inside the app. A `--site` already set an absolute
     // instance root, which must win.
@@ -156,40 +160,17 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
             .cloned()
             .unwrap_or_default();
         let appd = default_appd_binary()?;
-        let host_api = ferris_appd::host_rpc::host_api(pool.clone())?;
         let worlds_dir = plugin_boot::plugins_dir(&project_dir, &config.apps);
-        let core_wasm =
-            super::project::app_core_wasm_path(&project_dir, &target, &package_name, "dev");
-        let sandbox = if app_config.sandbox {
-            Sandbox::Bubblewrap {
-                world: worlds_dir.join(&package_name),
-                ro_binds: Vec::new(),
-                unshare_net: true,
-            }
-        } else {
-            Sandbox::None
-        };
-        let cgroup = app_config.cgroup_root.as_deref().and_then(|root| {
-            Cgroup::new(std::path::Path::new(root), &package_name)
-                .map_err(|error| {
-                    warn!(app = %package_name, %error, "process cgroup unavailable; using nice only");
-                })
-                .ok()
-        });
-        let queue = runtime_handle.block_on(AppQueue::start_with(
+        let queue = start_process_queue(
+            &runtime_handle,
+            &pool,
             &appd,
-            &core_wasm,
+            &project_dir,
+            &target,
             &package_name,
-            host_api,
-            app_config.nice.unwrap_or(DEFAULT_APP_NICE),
-            app_config
-                .call_timeout_ms
-                .map(std::time::Duration::from_millis),
-            sandbox,
-            cgroup,
-            CgroupLimits::default(),
-            Some(worlds_dir.clone()),
-        ))?;
+            &app_config,
+            &worlds_dir,
+        )?;
         info!(app = %package_name, "process-isolated app started");
         Some(ProcessApps::new(vec![ProcessApp {
             name: package_name.clone(),
@@ -208,19 +189,22 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
     let port = args.port;
 
     settings.plugins = Some(plugins.clone());
+    let reload_process_apps = process_apps.clone();
     settings.process_apps = process_apps;
-    settings.pool = Some(pool);
+    settings.pool = Some(pool.clone());
 
     // The desk bundle is rewritten in place while this server runs, so `/pkg`
     // must not be cached by the browser (see `ServerSettings::dev`).
     settings.dev = true;
 
     // 8. Spawn hot-reload task (std thread, since we're not in tokio runtime yet)
-    let reload_runtime = runtime_handle.clone();
+    let reload_runtime = runtime_handle;
     // The watcher outlives `run`, so it needs its own copy of the grant
     // decision: a reload must re-apply the operator's `[apps]` policy, not the
     // one that happened to be around when the thread was spawned.
-    let reload_apps = config.apps.clone();
+    let reload_config = config.clone();
+    let reload_pool = pool;
+    let reload_binary = default_appd_binary().ok();
     // The reload runs a wasm load (describe + metadata) outside the server
     // runtime. A plain `thread::spawn` gets the 2 MiB default and overflows in
     // a debug build; use the same stack the runtime workers get.
@@ -233,15 +217,53 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
                 |event| info!("Change detected: {event:?}"),
                 || {
                     if is_process_app {
-                        // The worker is a separate OS process: the in-process store
-                        // only carries its metadata/UI projection, so rebuilding here
-                        // would not reach it. Restart `ferris dev` to pick up
-                        // changes to a process-isolated app.
-                        warn!(
-                            "process-isolated app `{}` is not hot-reloaded; restart \
-                             `ferris dev` to apply the change",
-                            package_name
-                        );
+                        if let Err(e) = rebuild_and_reload(
+                            &reload_runtime,
+                            &plugins,
+                            &project_dir,
+                            &package_name,
+                            &reload_config.apps,
+                            verbose,
+                        ) {
+                            error!("Hot-reload failed: {e:#}; the previous worker keeps serving");
+                            return;
+                        }
+                        let app_config = reload_config
+                            .wasm
+                            .apps
+                            .get(&package_name)
+                            .cloned()
+                            .unwrap_or_default();
+                        let worlds_dir =
+                            plugin_boot::plugins_dir(&project_dir, &reload_config.apps);
+                        let Some(appd) = reload_binary.as_deref() else {
+                            error!(
+                                "ferris-appd is not available; the previous worker keeps serving"
+                            );
+                            return;
+                        };
+                        let reload_target = resolve_wasm_target(&project_dir, &package_name);
+                        match start_process_queue(
+                            &reload_runtime,
+                            &reload_pool,
+                            appd,
+                            &project_dir,
+                            &reload_target,
+                            &package_name,
+                            &app_config,
+                            &worlds_dir,
+                        ) {
+                            Ok(queue) => {
+                                if let Some(apps) = &reload_process_apps {
+                                    apps.replace(ProcessApp {
+                                        name: package_name.clone(),
+                                        caller: Arc::new(queue),
+                                    });
+                                    info!(app = %package_name, "process worker hot-reloaded");
+                                }
+                            }
+                            Err(e) => error!("Process worker reload failed: {e:#}"),
+                        }
                         return;
                     }
                     if let Err(e) = rebuild_and_reload(
@@ -249,7 +271,7 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
                         &plugins,
                         &project_dir,
                         &package_name,
-                        &reload_apps,
+                        &reload_config.apps,
                         verbose,
                     ) {
                         // Preserve the anyhow chain (`{e:#}`): `{}` prints only the
@@ -284,6 +306,52 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
     info!("Starting development server on {}:{}", host, port);
     info!(database = %settings.database.name, "using shared project database");
     serve::start(settings, &config)
+}
+
+/// Start (or restart) one process app's queue from a built component.
+#[allow(clippy::too_many_arguments)]
+fn start_process_queue(
+    runtime: &tokio::runtime::Runtime,
+    pool: &ferris_db::Db,
+    appd: &std::path::Path,
+    project_dir: &std::path::Path,
+    target: &str,
+    package_name: &str,
+    app_config: &crate::config::AppRuntimeConfig,
+    worlds_dir: &std::path::Path,
+) -> anyhow::Result<AppQueue> {
+    let host_api = ferris_appd::host_rpc::host_api(pool.clone())?;
+    let core_wasm = app_core_wasm_path(project_dir, target, package_name, "dev");
+    let sandbox = if app_config.sandbox {
+        Sandbox::Bubblewrap {
+            world: worlds_dir.join(package_name),
+            ro_binds: Vec::new(),
+            unshare_net: true,
+        }
+    } else {
+        Sandbox::None
+    };
+    let cgroup = app_config.cgroup_root.as_deref().and_then(|root| {
+        Cgroup::new(std::path::Path::new(root), package_name)
+            .map_err(|error| {
+                warn!(app = %package_name, %error, "process cgroup unavailable; using nice only");
+            })
+            .ok()
+    });
+    runtime.block_on(AppQueue::start_with(
+        appd,
+        core_wasm,
+        package_name,
+        host_api,
+        app_config.nice.unwrap_or(DEFAULT_APP_NICE),
+        app_config
+            .call_timeout_ms
+            .map(std::time::Duration::from_millis),
+        sandbox,
+        cgroup,
+        CgroupLimits::default(),
+        Some(worlds_dir.to_path_buf()),
+    ))
 }
 
 /// The `ferris-appd` binary: `FERRIS_APPD_BIN` or a sibling of this executable.

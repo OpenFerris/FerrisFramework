@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use ferris_wasm::{
     CertUsage, ClientAuth, DnsRecord, DnsRecordType, DnsSoa, DnsZone, DocAggregateSpec, DocOp,
     HostApi, ListDocsQuery, ListenerTransport, OutboundHttpRequest, OutboundPolicy,
@@ -284,13 +284,19 @@ fn value_to_dns_record(v: Value) -> Result<DnsRecord> {
         record_type: str_to_dns_record_type(
             o.get("record_type").and_then(Value::as_str).unwrap_or("a"),
         )?,
-        ttl: o.get("ttl").and_then(Value::as_u64).unwrap_or(0) as u32,
+        ttl: u32::try_from(o.get("ttl").and_then(Value::as_u64).unwrap_or(0))
+            .context("dns record ttl is out of range")?,
         data: o
             .get("data")
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string(),
-        priority: o.get("priority").and_then(Value::as_u64).map(|x| x as u16),
+        priority: o
+            .get("priority")
+            .and_then(Value::as_u64)
+            .map(u16::try_from)
+            .transpose()
+            .context("dns record priority is out of range")?,
     })
 }
 
@@ -309,11 +315,16 @@ fn value_to_dns_soa(v: Value) -> Result<DnsSoa> {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string(),
-        serial: o.get("serial").and_then(Value::as_u64).unwrap_or(0) as u32,
-        refresh: o.get("refresh").and_then(Value::as_u64).unwrap_or(0) as u32,
-        retry: o.get("retry").and_then(Value::as_u64).unwrap_or(0) as u32,
-        expire: o.get("expire").and_then(Value::as_u64).unwrap_or(0) as u32,
-        minimum_ttl: o.get("minimum_ttl").and_then(Value::as_u64).unwrap_or(0) as u32,
+        serial: u32::try_from(o.get("serial").and_then(Value::as_u64).unwrap_or(0))
+            .context("dns soa serial is out of range")?,
+        refresh: u32::try_from(o.get("refresh").and_then(Value::as_u64).unwrap_or(0))
+            .context("dns soa refresh is out of range")?,
+        retry: u32::try_from(o.get("retry").and_then(Value::as_u64).unwrap_or(0))
+            .context("dns soa retry is out of range")?,
+        expire: u32::try_from(o.get("expire").and_then(Value::as_u64).unwrap_or(0))
+            .context("dns soa expire is out of range")?,
+        minimum_ttl: u32::try_from(o.get("minimum_ttl").and_then(Value::as_u64).unwrap_or(0))
+            .context("dns soa minimum_ttl is out of range")?,
     })
 }
 
