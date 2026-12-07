@@ -1,0 +1,147 @@
+//! Length-prefixed JSON frames between the host supervisor and one app
+//! process.
+//!
+//! The spike keeps the protocol deliberately small: the supervisor asks the
+//! worker to describe itself and to run one request at a time. Host imports
+//! (data/docstore, http, streams, jobs) are the next phase; the process
+//! boundary and the scheduling/restart behaviour are what this crate proves
+//! first.
+
+use anyhow::{Context, Result, bail};
+use ferris_wasm::{Request, Response};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+
+/// One frame is bounded so a buggy peer cannot make the other side allocate an
+/// arbitrary buffer. This is a transport limit, not a guest resource quota.
+pub const MAX_FRAME_BYTES: usize = 64 * 1024 * 1024;
+
+/// What the supervisor asks the worker to do.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum HostToWorker {
+    /// Run `describe()` again and answer [`WorkerToHost::Ready`].
+    Describe,
+    /// Run one inbound HTTP request.
+    Request {
+        route_id: String,
+        request: WireRequest,
+    },
+    /// Stop the worker cleanly.
+    Shutdown,
+}
+
+/// What the worker answers.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum WorkerToHost {
+    /// The component loaded and described itself. `routes` are the declared
+    /// route ids the supervisor can dispatch to.
+    Ready { app: String, routes: Vec<String> },
+    /// A completed request.
+    Response {
+        status: u16,
+        headers: Vec<(String, String)>,
+        body: Vec<u8>,
+    },
+    /// The guest rejected the call or trapped.
+    Error { message: String },
+}
+
+/// The wire form of [`Request`]; the in-process type carries a client
+/// certificate that the spike does not tunnel yet.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WireRequest {
+    pub method: String,
+    pub path: String,
+    pub query: String,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+impl From<Request> for WireRequest {
+    fn from(request: Request) -> Self {
+        Self {
+            method: request.method,
+            path: request.path,
+            query: request.query,
+            headers: request.headers,
+            body: request.body,
+        }
+    }
+}
+
+impl From<WireRequest> for Request {
+    fn from(request: WireRequest) -> Self {
+        Self {
+            method: request.method,
+            path: request.path,
+            query: request.query,
+            headers: request.headers,
+            body: request.body,
+            client_identity: None,
+        }
+    }
+}
+
+impl From<Response> for WorkerToHost {
+    fn from(response: Response) -> Self {
+        Self::Response {
+            status: response.status,
+            headers: response.headers,
+            body: response.body,
+        }
+    }
+}
+
+/// Write one length-prefixed JSON frame.
+///
+/// # Errors
+///
+/// The value cannot be serialized, is larger than [`MAX_FRAME_BYTES`], or the
+/// socket fails.
+pub async fn write_frame<W, T>(writer: &mut W, value: &T) -> Result<()>
+where
+    W: AsyncWrite + Unpin,
+    T: Serialize,
+{
+    let bytes = serde_json::to_vec(value).context("serialize IPC frame")?;
+    if bytes.len() > MAX_FRAME_BYTES {
+        bail!(
+            "IPC frame is {} bytes; the transport limit is {MAX_FRAME_BYTES}",
+            bytes.len()
+        );
+    }
+    let len = u32::try_from(bytes.len()).context("IPC frame length does not fit in u32")?;
+    writer.write_all(&len.to_le_bytes()).await?;
+    writer.write_all(&bytes).await?;
+    writer.flush().await?;
+    Ok(())
+}
+
+/// Read one length-prefixed JSON frame.
+///
+/// # Errors
+///
+/// The peer closed, the frame is larger than [`MAX_FRAME_BYTES`], or the JSON
+/// does not match `T`.
+pub async fn read_frame<R, T>(reader: &mut R) -> Result<T>
+where
+    R: AsyncRead + Unpin,
+    T: DeserializeOwned,
+{
+    let mut len = [0_u8; 4];
+    reader
+        .read_exact(&mut len)
+        .await
+        .context("read IPC frame length")?;
+    let len = u32::from_le_bytes(len) as usize;
+    if len > MAX_FRAME_BYTES {
+        bail!("IPC frame is {len} bytes; the transport limit is {MAX_FRAME_BYTES}");
+    }
+    let mut bytes = vec![0_u8; len];
+    reader
+        .read_exact(&mut bytes)
+        .await
+        .context("read IPC frame body")?;
+    serde_json::from_slice(&bytes).context("decode IPC frame")
+}

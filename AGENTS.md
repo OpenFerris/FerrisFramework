@@ -105,7 +105,7 @@ what you did not verify. Keep it small but lossless.
 
 ## 2. What this repository is
 
-FerrisFramework is the product layer. It contains 16 crates and **depends on
+FerrisFramework is the product layer. It contains 17 crates and **depends on
 FerrisCore by relative path**.
 
 | Crate | Responsibility |
@@ -124,6 +124,7 @@ FerrisCore by relative path**.
 | `ferris-script` | Sandboxed Rhai (`sync`, `serde`): document-event mutations, Script Report `query(sql)` and value scripts. No network, files or runtime. |
 | `ferris-integrations` | OAuth/Google/LDAP/webhook DocTypes and runtime adapters. |
 | `ferris-wasm` | Native wasmtime **host** + `wit/ferris.wit` component contract. |
+| `ferris-appd` | Process-per-app spike: one app per OS process, a FIFO supervisor and the host↔worker IPC. Phase 0 tunnels `describe`/`handle-request`. |
 | `ferris-server` | axum router, server roles, module composition root, feature gate. The `web` role serves the Solid Desk SPA (static files) and the CMS. |
 | `ferris-cli` | `ferris init/new/dev/serve/run/build/app/migrate/generate/deploy/tenant/shell/benchmark/info/doctor/config/role-permissions`, with the available commands selected by the working directory (bench root, site, app or none). |
 
@@ -190,7 +191,7 @@ ferris-core = { path = "../../FerrisCore/ferris-core" }
 `default-members` is deliberately cheap and includes **6 crates**:
 `ferris-desk-core`, `ferris-desk-ports`, `ferris-realtime`, `ferris-jobs`,
 `ferris-scheduler`, `ferris-integrations`. It excludes `ferris-files`, `ferris-email`,
-`ferris-print`, `ferris-report`, `ferris-script`, `ferris-wasm`,
+`ferris-print`, `ferris-report`, `ferris-script`, `ferris-wasm`, `ferris-appd`,
 `ferris-server` and `ferris-cli`, because the script engine and
 wasmtime/cranelift make the build expensive.
 
@@ -436,7 +437,7 @@ All commands run inside the dev container via `dx '…'`.
 | Format | `cargo fmt --all -- --check` | always |
 | Lint | `cargo clippy --all-targets` | always (default members) |
 | Typecheck | `cargo check --all-targets` | always |
-| Heavy crates | `cargo check-cli` | if you touched `ferris-cli`, `ferris-server` or `ferris-wasm` |
+| Heavy crates | `cargo check-cli` | if you touched `ferris-cli`, `ferris-server`, `ferris-wasm` or `ferris-appd` |
 | Feature matrix | `cargo check -p ferris-cli --no-default-features --features api` and `--features full` | if you touched `features.rs` or a `[features]` table |
 | Desk SPA | `cd ferris-desk-web && bun run typecheck && bun run test && bun run build` | if you touched the product UI |
 | Desk i18n | `bun ferris-desk-web/scripts/i18n-audit.mjs` | always when a UI string or a Core catalogue changed |

@@ -22,6 +22,7 @@ members = [
     "ferris-script",
     "ferris-integrations",
     "ferris-wasm",
+    "ferris-appd",
     "ferris-server",
     "ferris-cli",
 ]

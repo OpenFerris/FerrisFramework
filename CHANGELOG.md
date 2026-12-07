@@ -30,6 +30,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Añadido
+
+- **Proceso por app (fase 0)**: `ferris-appd` ejecuta una app en su propio
+  proceso y el host la supervisa por un socket Unix con cola FIFO. El host
+  mantiene sus workers para HTTP/auth/BD y solo espera IPC, así que una app con
+  CPU no bloquea al host. Un trap reinicia **solo** el proceso de la app; el
+  host sobrevive. `ferris-appd/tests/process_isolation.rs` lo prueba en un
+  runtime current-thread. La app de prueba (`probe-unbounded`) añade `/ping` y
+  `/trap`.
+
 ### Corregido
 
 - **Concurrencia y rendimiento de la base de datos**: el contador de naming

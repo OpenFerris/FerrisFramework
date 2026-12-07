@@ -55,6 +55,13 @@ impl Guest for ProbeUnbounded {
         // the request stream until the guest reads it.
         let _ = inbound.collect().await;
 
+        if path == "/ping" {
+            return Ok(text("pong"));
+        }
+        if path == "/trap" {
+            core::arch::wasm32::unreachable();
+        }
+
         if let Some(rest) = path.strip_prefix("/big") {
             let mib = rest
                 .trim_start_matches('/')

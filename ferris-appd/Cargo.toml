@@ -1,0 +1,28 @@
+[package]
+name = "ferris-appd"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "ferris_appd"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ferris-appd"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = { workspace = true }
+ferris-core = { path = "../../FerrisCore/ferris-core" }
+ferris-db = { path = "../../FerrisCore/ferris-db" }
+ferris-wasm = { path = "../ferris-wasm" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+
+[lints]
+workspace = true
