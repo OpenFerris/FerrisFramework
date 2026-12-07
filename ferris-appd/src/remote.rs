@@ -13,9 +13,12 @@ use async_trait::async_trait;
 use ferris_document::AppCommandScope;
 use ferris_wasm::host::HostApi;
 use ferris_wasm::{
-    CertUsage, DocAggregateRow, DocAggregateSpec, DocOp, DocRecord, ExecutionContext, JobState,
-    ListDocsQuery, OutboundHttpRequest, OutboundHttpResponse, ProcessOutput, ProcessSpec,
-    ScheduleInfo, SchemaDoctypeMeta, StreamInfo, UserContext,
+    CertUsage, ClientAuth, DnsRecord, DnsRecordType, DnsSoa, DnsZone, DocAggregateRow,
+    DocAggregateSpec, DocOp, DocRecord, ExecutionContext, JobState, ListDocsQuery,
+    OutboundHttpRequest, OutboundHttpResponse, OutboundPolicy, OutboundStreamSpec, ProcessOutput,
+    ProcessSpec, RawSpec, RouteAuth, ScheduleInfo, SchemaDoctypeMeta, StreamInfo,
+    StreamListenerSpec, TlsClient, TlsMaterial, TlsServer, TlsVersion, UdpListenerSpec, UdpSpec,
+    UserContext,
 };
 use serde_json::{Value, json};
 use tokio::net::UnixStream;
@@ -40,6 +43,95 @@ impl From<ProcessOutputDto> for ProcessOutput {
             timed_out: dto.timed_out,
         }
     }
+}
+
+fn tls_material_to_value(m: &TlsMaterial) -> Value {
+    match m {
+        TlsMaterial::Pem(p) => json!({ "kind": "pem", "value": p.as_str() }),
+        TlsMaterial::Secret(p) => json!({ "kind": "secret", "value": p.as_str() }),
+    }
+}
+
+fn tls_version_to_str(v: TlsVersion) -> &'static str {
+    match v {
+        TlsVersion::Tls12 => "tls12",
+        TlsVersion::Tls13 => "tls13",
+    }
+}
+
+fn client_auth_to_str(a: ClientAuth) -> &'static str {
+    match a {
+        ClientAuth::None => "none",
+        ClientAuth::Optional => "optional",
+        ClientAuth::Required => "required",
+    }
+}
+
+fn route_auth_to_value(r: &RouteAuth) -> Value {
+    match r {
+        RouteAuth::None => json!({ "kind": "none" }),
+        RouteAuth::Session => json!({ "kind": "session" }),
+        RouteAuth::Capability(c) => json!({ "kind": "capability", "name": c }),
+    }
+}
+
+fn tls_client_to_value(t: &TlsClient) -> Value {
+    json!({
+        "cert": t.cert.as_ref().map(tls_material_to_value),
+        "key": t.key.as_ref().map(tls_material_to_value),
+        "ca": t.ca.as_ref().map(tls_material_to_value),
+        "server_name": t.server_name,
+        "alpn": t.alpn,
+        "min_version": tls_version_to_str(t.min_version),
+        "verify": t.verify,
+    })
+}
+
+fn tls_server_to_value(t: &TlsServer) -> Value {
+    json!({
+        "cert": tls_material_to_value(&t.cert),
+        "key": tls_material_to_value(&t.key),
+        "ca": t.ca.as_ref().map(tls_material_to_value),
+        "client_auth": client_auth_to_str(t.client_auth),
+        "sni": t.sni,
+        "alpn": t.alpn,
+        "min_version": tls_version_to_str(t.min_version),
+    })
+}
+
+fn outbound_policy_to_value(p: &OutboundPolicy) -> Value {
+    json!({
+        "allowed_hosts": p.allowed_hosts,
+        "allow_private": p.allow_private,
+        "max_body": p.max_body,
+        "unrestricted": p.unrestricted,
+    })
+}
+
+fn dns_record_type_to_str(t: DnsRecordType) -> &'static str {
+    t.name()
+}
+
+fn dns_record_to_value(r: &DnsRecord) -> Value {
+    json!({
+        "name": r.name,
+        "record_type": dns_record_type_to_str(r.record_type),
+        "ttl": r.ttl,
+        "data": r.data,
+        "priority": r.priority,
+    })
+}
+
+fn dns_soa_to_value(s: &DnsSoa) -> Value {
+    json!({
+        "primary_ns": s.primary_ns,
+        "admin": s.admin,
+        "serial": s.serial,
+        "refresh": s.refresh,
+        "retry": s.retry,
+        "expire": s.expire,
+        "minimum_ttl": s.minimum_ttl,
+    })
 }
 
 /// A `HostApi` whose methods are calls to the host process.
@@ -587,6 +679,178 @@ impl HostApi for RemoteHostApi {
         self.call(
             "streams_set_state",
             json!({ "stream_id": stream_id, "pending": pending }),
+        )
+        .await
+    }
+
+    async fn streams_connect(&self, app: &str, spec: &OutboundStreamSpec) -> Result<String> {
+        self.call(
+            "streams_connect",
+            json!({
+                "app": app,
+                "transport": spec.transport.to_string(),
+                "uri": spec.uri,
+                "address": spec.address,
+                "port": spec.port,
+                "tls": spec.tls.as_ref().map(tls_client_to_value),
+                "policy": spec.policy.as_ref().map(outbound_policy_to_value),
+                "max_frame": spec.max_frame,
+                "idle_timeout_seconds": spec.idle_timeout_seconds,
+            }),
+        )
+        .await
+    }
+
+    async fn streams_listen(&self, app: &str, spec: &StreamListenerSpec) -> Result<String> {
+        self.call(
+            "streams_listen",
+            json!({
+                "app": app,
+                "transport": spec.transport.to_string(),
+                "address": spec.address,
+                "port": spec.port,
+                "tls": spec.tls.as_ref().map(tls_server_to_value),
+                "auth": spec.auth.as_ref().map(route_auth_to_value),
+                "max_frame": spec.max_frame,
+                "idle_timeout_seconds": spec.idle_timeout_seconds,
+            }),
+        )
+        .await
+    }
+
+    async fn streams_send(&self, app: &str, stream_id: &str, bytes: &[u8]) -> Result<()> {
+        self.call(
+            "streams_send",
+            json!({ "app": app, "stream_id": stream_id, "bytes": bytes }),
+        )
+        .await
+    }
+
+    async fn streams_close(&self, app: &str, stream_id: &str) -> Result<()> {
+        self.call(
+            "streams_close",
+            json!({ "app": app, "stream_id": stream_id }),
+        )
+        .await
+    }
+
+    async fn udp_connect(&self, app: &str, spec: &UdpSpec) -> Result<String> {
+        self.call(
+            "udp_connect",
+            json!({
+                "app": app,
+                "address": spec.address,
+                "port": spec.port,
+                "local_address": spec.local_address,
+                "local_port": spec.local_port,
+                "broadcast": spec.broadcast,
+                "ttl": spec.ttl,
+            }),
+        )
+        .await
+    }
+
+    async fn udp_listen(&self, app: &str, spec: &UdpListenerSpec) -> Result<String> {
+        self.call(
+            "udp_listen",
+            json!({
+                "app": app,
+                "address": spec.address,
+                "port": spec.port,
+                "broadcast": spec.broadcast,
+                "max_datagram": spec.max_datagram,
+            }),
+        )
+        .await
+    }
+
+    async fn udp_send(
+        &self,
+        app: &str,
+        stream_id: &str,
+        datagram: &[u8],
+        peer: Option<&str>,
+    ) -> Result<()> {
+        self.call(
+            "udp_send",
+            json!({ "app": app, "stream_id": stream_id, "datagram": datagram, "peer": peer }),
+        )
+        .await
+    }
+
+    async fn udp_close(&self, app: &str, stream_id: &str) -> Result<()> {
+        self.call("udp_close", json!({ "app": app, "stream_id": stream_id }))
+            .await
+    }
+
+    async fn raw_open(&self, app: &str, spec: &RawSpec) -> Result<String> {
+        self.call(
+            "raw_open",
+            json!({
+                "app": app,
+                "transport": spec.transport.to_string(),
+                "address": spec.address,
+                "port": spec.port,
+                "ip_protocol": spec.ip_protocol,
+            }),
+        )
+        .await
+    }
+
+    async fn raw_send(
+        &self,
+        app: &str,
+        stream_id: &str,
+        packet: &[u8],
+        destination: Option<&str>,
+    ) -> Result<()> {
+        self.call(
+            "raw_send",
+            json!({ "app": app, "stream_id": stream_id, "packet": packet, "destination": destination }),
+        )
+        .await
+    }
+
+    async fn raw_close(&self, app: &str, stream_id: &str) -> Result<()> {
+        self.call("raw_close", json!({ "app": app, "stream_id": stream_id }))
+            .await
+    }
+
+    async fn dns_serve(&self, app: &str, zone: &DnsZone) -> Result<String> {
+        self.call(
+            "dns_serve",
+            json!({
+                "app": app,
+                "origin": zone.origin,
+                "address": zone.address,
+                "port": zone.port,
+                "records": zone.records.iter().map(dns_record_to_value).collect::<Vec<_>>(),
+                "soa": zone.soa.as_ref().map(dns_soa_to_value),
+            }),
+        )
+        .await
+    }
+
+    async fn dns_update(&self, app: &str, listener_id: &str, zone: &DnsZone) -> Result<()> {
+        self.call(
+            "dns_update",
+            json!({
+                "app": app,
+                "listener_id": listener_id,
+                "origin": zone.origin,
+                "address": zone.address,
+                "port": zone.port,
+                "records": zone.records.iter().map(dns_record_to_value).collect::<Vec<_>>(),
+                "soa": zone.soa.as_ref().map(dns_soa_to_value),
+            }),
+        )
+        .await
+    }
+
+    async fn dns_stop(&self, app: &str, listener_id: &str) -> Result<()> {
+        self.call(
+            "dns_stop",
+            json!({ "app": app, "listener_id": listener_id }),
         )
         .await
     }

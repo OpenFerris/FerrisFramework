@@ -15,6 +15,7 @@ use tokio::task::AbortHandle;
 
 use super::io::{ChunkSink, ChunkSource};
 use super::{CLOSE_GRACE, Limits, WRITE_QUEUE};
+use crate::router::process_app::ProcessApps;
 
 /// One stream or listener registered under its id.
 pub(super) struct Entry {
@@ -53,12 +54,21 @@ pub(super) fn inbound_frames(chunk: &[u8], max_frame: usize) -> impl Iterator<It
 /// same store, without a self-referential struct.
 pub(super) struct TransportCore {
     pub(super) store: Arc<PluginStore>,
+    pub(super) process_apps: Option<Arc<ProcessApps>>,
     pub(super) entries: Mutex<HashMap<String, Entry>>,
 }
 
 impl TransportCore {
     /// Tell the guest one stream exists.
     async fn announce(&self, app: &str, id: &str, info: StreamInfo) {
+        if let Some(apps) = &self.process_apps {
+            if let Some(process) = apps.get(app) {
+                if let Some(api) = process.caller.host_api() {
+                    api.register_stream(id, info);
+                }
+                return;
+            }
+        }
         if let Err(e) = self.store.register_stream(app, id, info).await {
             tracing::warn!(app = %app, stream = %id, error = %e, "stream registration failed");
         }
@@ -67,6 +77,20 @@ impl TransportCore {
     /// Emit one lifecycle event (fire-and-await: `opened` must be ordered before
     /// the first chunk, so this is awaited).
     async fn event(&self, app: &str, id: &str, event: StreamEvent) -> Result<()> {
+        if let Some(apps) = &self.process_apps {
+            if let Some(process) = apps.get(app) {
+                let event_str = match event {
+                    StreamEvent::Opened => "opened",
+                    StreamEvent::Closed => "closed",
+                    StreamEvent::Error(_) => "error",
+                };
+                return process
+                    .caller
+                    .stream_event(id, event_str)
+                    .await
+                    .map_err(|e| anyhow::anyhow!("{e}"));
+            }
+        }
         self.store
             .handle_stream_event(app, id, event)
             .await
@@ -76,6 +100,15 @@ impl TransportCore {
     /// Forward one chunk and return the reply. The chunk is borrowed from the
     /// pump's scratch buffer, so a frame is not copied to make the call.
     async fn chunk(&self, app: &str, id: &str, bytes: &[u8]) -> Result<Vec<u8>> {
+        if let Some(apps) = &self.process_apps {
+            if let Some(process) = apps.get(app) {
+                return process
+                    .caller
+                    .stream_chunk(id, bytes)
+                    .await
+                    .map_err(|e| anyhow::anyhow!("{e}"));
+            }
+        }
         self.store
             .handle_stream(app, id, bytes)
             .await
@@ -92,10 +125,28 @@ impl TransportCore {
         if self.entries.lock().remove(id).is_none() {
             return;
         }
-        let _ = self.store.unregister_stream(app, id).await;
-        let event = failure.map_or(StreamEvent::Closed, StreamEvent::Error);
-        if let Err(e) = self.event(app, id, event).await {
-            tracing::debug!(app = %app, stream = %id, error = %e, "terminal stream event failed");
+        let is_process = self
+            .process_apps
+            .as_ref()
+            .and_then(|apps| apps.get(app))
+            .is_some();
+        if is_process {
+            let process = self.process_apps.as_ref().unwrap().get(app).unwrap();
+            let event = failure.map_or(StreamEvent::Closed, StreamEvent::Error);
+            // Emit the terminal event first, then drop the host-side registration,
+            // mirroring the process transport contract.
+            if let Err(e) = self.event(app, id, event).await {
+                tracing::debug!(app = %app, stream = %id, error = %e, "terminal stream event failed");
+            }
+            if let Some(api) = process.caller.host_api() {
+                api.unregister_stream(id);
+            }
+        } else {
+            let _ = self.store.unregister_stream(app, id).await;
+            let event = failure.map_or(StreamEvent::Closed, StreamEvent::Error);
+            if let Err(e) = self.event(app, id, event).await {
+                tracing::debug!(app = %app, stream = %id, error = %e, "terminal stream event failed");
+            }
         }
     }
 
@@ -274,8 +325,21 @@ impl TransportCore {
             abort.abort();
         }
         if announced {
-            let _ = self.store.unregister_stream(&app, &id).await;
-            let _ = self.event(&app, &id, StreamEvent::Closed).await;
+            let is_process = self
+                .process_apps
+                .as_ref()
+                .and_then(|apps| apps.get(&app))
+                .is_some();
+            if is_process {
+                let process = self.process_apps.as_ref().unwrap().get(&app).unwrap();
+                let _ = process.caller.stream_event(&id, "closed").await;
+                if let Some(api) = process.caller.host_api() {
+                    api.unregister_stream(&id);
+                }
+            } else {
+                let _ = self.store.unregister_stream(&app, &id).await;
+                let _ = self.event(&app, &id, StreamEvent::Closed).await;
+            }
         }
     }
 }

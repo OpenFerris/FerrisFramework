@@ -545,6 +545,11 @@ pub trait AppCaller: Send + Sync {
         None
     }
 
+    /// The host API backing this caller, for stream registration.
+    fn host_api(&self) -> Option<Arc<dyn HostApi>> {
+        None
+    }
+
     /// Forward one `DocType` lifecycle event to the app process.
     ///
     /// Defaults to a no-op so mock callers (tests) keep working.
@@ -581,6 +586,7 @@ pub struct AppQueue {
     sender: mpsc::Sender<Queued>,
     descriptor: ProcessDescriptor,
     metrics: Arc<std::sync::Mutex<Option<crate::metrics::ProcessMetrics>>>,
+    api: Arc<dyn HostApi>,
 }
 
 #[async_trait]
@@ -603,6 +609,10 @@ impl AppCaller for AppQueue {
             .metrics
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn host_api(&self) -> Option<Arc<dyn HostApi>> {
+        Some(Arc::clone(&self.api))
     }
 
     async fn doctype_event(
@@ -676,6 +686,7 @@ impl AppQueue {
         worlds: Option<PathBuf>,
     ) -> Result<Self> {
         let (sender, mut receiver) = mpsc::channel::<Queued>(256);
+        let queue_api = Arc::clone(&api);
         let mut worker = Worker::spawn_in(
             binary,
             component,
@@ -755,6 +766,7 @@ impl AppQueue {
             sender,
             descriptor,
             metrics,
+            api: queue_api,
         })
     }
 

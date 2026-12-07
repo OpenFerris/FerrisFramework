@@ -74,7 +74,7 @@ pub async fn store() -> Option<Arc<PluginStore>> {
 /// The stream transport over the shared probe, for the datagram and DNS tests.
 pub async fn transport() -> Option<ServerStreams> {
     let store = store().await?;
-    Some(ServerStreams::new(store))
+    Some(ServerStreams::new(store, None))
 }
 
 /// A store whose apps live under `root` (for the process supervisor tests).

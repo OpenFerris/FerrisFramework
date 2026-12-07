@@ -9,8 +9,10 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use ferris_wasm::{
-    CertUsage, DocAggregateSpec, DocOp, HostApi, ListDocsQuery, OutboundHttpRequest, ProcessSpec,
-    UserContext,
+    CertUsage, ClientAuth, DnsRecord, DnsRecordType, DnsSoa, DnsZone, DocAggregateSpec, DocOp,
+    HostApi, ListDocsQuery, ListenerTransport, OutboundHttpRequest, OutboundPolicy,
+    OutboundStreamSpec, ProcessSpec, RawSpec, RawTransport, RouteAuth, StreamListenerSpec,
+    TlsClient, TlsMaterial, TlsServer, TlsVersion, UdpListenerSpec, UdpSpec, UserContext,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -48,6 +50,271 @@ fn bind_user(api: &dyn HostApi, user: Option<UserContext>) {
         user
     });
     api.set_current_user(user);
+}
+
+fn value_to_tls_material(v: Value) -> Result<TlsMaterial> {
+    let obj = v
+        .as_object()
+        .ok_or_else(|| anyhow::anyhow!("expected tls-material object"))?;
+    match obj.get("kind").and_then(Value::as_str) {
+        Some("pem") => Ok(TlsMaterial::Pem(
+            obj.get("value")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+        )),
+        Some("secret") => Ok(TlsMaterial::Secret(
+            obj.get("value")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+        )),
+        other => Err(anyhow::anyhow!("unknown tls-material kind `{other:?}`")),
+    }
+}
+
+fn str_to_tls_version(s: &str) -> Result<TlsVersion> {
+    match s {
+        "tls12" => Ok(TlsVersion::Tls12),
+        "tls13" => Ok(TlsVersion::Tls13),
+        other => Err(anyhow::anyhow!("unknown tls-version `{other}`")),
+    }
+}
+
+fn str_to_client_auth(s: &str) -> Result<ClientAuth> {
+    match s {
+        "none" => Ok(ClientAuth::None),
+        "optional" => Ok(ClientAuth::Optional),
+        "required" => Ok(ClientAuth::Required),
+        other => Err(anyhow::anyhow!("unknown client-auth `{other}`")),
+    }
+}
+
+fn value_to_route_auth(v: Value) -> Result<RouteAuth> {
+    let obj = v
+        .as_object()
+        .ok_or_else(|| anyhow::anyhow!("expected route-auth object"))?;
+    match obj.get("kind").and_then(Value::as_str) {
+        Some("none") => Ok(RouteAuth::None),
+        Some("session") => Ok(RouteAuth::Session),
+        Some("capability") => Ok(RouteAuth::Capability(
+            obj.get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+        )),
+        other => Err(anyhow::anyhow!("unknown route-auth kind `{other:?}`")),
+    }
+}
+
+fn value_to_tls_client(v: Value) -> Result<TlsClient> {
+    let o = v
+        .as_object()
+        .ok_or_else(|| anyhow::anyhow!("expected tls-client object"))?;
+    let cert = match o.get("cert") {
+        Some(Value::Null) | None => None,
+        Some(x) => Some(value_to_tls_material(x.clone())?),
+    };
+    let key = match o.get("key") {
+        Some(Value::Null) | None => None,
+        Some(x) => Some(value_to_tls_material(x.clone())?),
+    };
+    let ca = match o.get("ca") {
+        Some(Value::Null) | None => None,
+        Some(x) => Some(value_to_tls_material(x.clone())?),
+    };
+    let server_name = o
+        .get("server_name")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let alpn = o
+        .get("alpn")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    let min_version = str_to_tls_version(
+        o.get("min_version")
+            .and_then(Value::as_str)
+            .unwrap_or("tls12"),
+    )?;
+    let verify = o.get("verify").and_then(Value::as_bool).unwrap_or(true);
+    Ok(TlsClient {
+        cert,
+        key,
+        ca,
+        server_name,
+        alpn,
+        min_version,
+        verify,
+    })
+}
+
+fn value_to_tls_server(v: Value) -> Result<TlsServer> {
+    let o = v
+        .as_object()
+        .ok_or_else(|| anyhow::anyhow!("expected tls-server object"))?;
+    let cert = value_to_tls_material(o.get("cert").cloned().unwrap_or(Value::Null))?;
+    let key = value_to_tls_material(o.get("key").cloned().unwrap_or(Value::Null))?;
+    let ca = match o.get("ca") {
+        Some(Value::Null) | None => None,
+        Some(x) => Some(value_to_tls_material(x.clone())?),
+    };
+    let client_auth = str_to_client_auth(
+        o.get("client_auth")
+            .and_then(Value::as_str)
+            .unwrap_or("none"),
+    )?;
+    let sni = o
+        .get("sni")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    let alpn = o
+        .get("alpn")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    let min_version = str_to_tls_version(
+        o.get("min_version")
+            .and_then(Value::as_str)
+            .unwrap_or("tls12"),
+    )?;
+    Ok(TlsServer {
+        cert,
+        key,
+        ca,
+        client_auth,
+        sni,
+        alpn,
+        min_version,
+    })
+}
+
+fn value_to_outbound_policy(v: Value) -> Result<OutboundPolicy> {
+    let o = v
+        .as_object()
+        .ok_or_else(|| anyhow::anyhow!("expected outbound-policy object"))?;
+    let allowed_hosts = o
+        .get("allowed_hosts")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    let allow_private = o
+        .get("allow_private")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let max_body = o.get("max_body").and_then(Value::as_u64);
+    let unrestricted = o
+        .get("unrestricted")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    Ok(OutboundPolicy {
+        allowed_hosts,
+        allow_private,
+        max_body,
+        unrestricted,
+    })
+}
+
+fn str_to_listener_transport(s: &str) -> Result<ListenerTransport> {
+    match s {
+        "websocket" => Ok(ListenerTransport::Websocket),
+        "tcp" => Ok(ListenerTransport::Tcp),
+        "tls" => Ok(ListenerTransport::Tls),
+        "udp" => Ok(ListenerTransport::Udp),
+        "raw" => Ok(ListenerTransport::Raw),
+        "icmp" => Ok(ListenerTransport::Icmp),
+        other => Err(anyhow::anyhow!("unknown listener-transport `{other}`")),
+    }
+}
+
+fn str_to_raw_transport(s: &str) -> Result<RawTransport> {
+    match s {
+        "raw" => Ok(RawTransport::Raw),
+        "icmp" => Ok(RawTransport::Icmp),
+        other => Err(anyhow::anyhow!("unknown raw-transport `{other}`")),
+    }
+}
+
+fn str_to_dns_record_type(s: &str) -> Result<DnsRecordType> {
+    match s {
+        "a" => Ok(DnsRecordType::A),
+        "aaaa" => Ok(DnsRecordType::Aaaa),
+        "cname" => Ok(DnsRecordType::Cname),
+        "mx" => Ok(DnsRecordType::Mx),
+        "txt" => Ok(DnsRecordType::Txt),
+        "srv" => Ok(DnsRecordType::Srv),
+        "ptr" => Ok(DnsRecordType::Ptr),
+        "ns" => Ok(DnsRecordType::Ns),
+        "soa" => Ok(DnsRecordType::Soa),
+        other => Err(anyhow::anyhow!("unknown dns-record-type `{other}`")),
+    }
+}
+
+fn value_to_dns_record(v: Value) -> Result<DnsRecord> {
+    let o = v
+        .as_object()
+        .ok_or_else(|| anyhow::anyhow!("expected dns-record object"))?;
+    Ok(DnsRecord {
+        name: o
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        record_type: str_to_dns_record_type(
+            o.get("record_type").and_then(Value::as_str).unwrap_or("a"),
+        )?,
+        ttl: o.get("ttl").and_then(Value::as_u64).unwrap_or(0) as u32,
+        data: o
+            .get("data")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        priority: o.get("priority").and_then(Value::as_u64).map(|x| x as u16),
+    })
+}
+
+fn value_to_dns_soa(v: Value) -> Result<DnsSoa> {
+    let o = v
+        .as_object()
+        .ok_or_else(|| anyhow::anyhow!("expected dns-soa object"))?;
+    Ok(DnsSoa {
+        primary_ns: o
+            .get("primary_ns")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        admin: o
+            .get("admin")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        serial: o.get("serial").and_then(Value::as_u64).unwrap_or(0) as u32,
+        refresh: o.get("refresh").and_then(Value::as_u64).unwrap_or(0) as u32,
+        retry: o.get("retry").and_then(Value::as_u64).unwrap_or(0) as u32,
+        expire: o.get("expire").and_then(Value::as_u64).unwrap_or(0) as u32,
+        minimum_ttl: o.get("minimum_ttl").and_then(Value::as_u64).unwrap_or(0) as u32,
+    })
 }
 
 #[allow(clippy::too_many_lines)]
@@ -704,6 +971,263 @@ async fn dispatch(api: &dyn HostApi, method: &str, params: Value) -> Result<Valu
             let args: Args = serde_json::from_value(params)?;
             api.streams_set_state(&args.stream_id, &args.pending)
                 .await?;
+            Ok(Value::Null)
+        }
+        "streams_connect" => {
+            #[derive(Deserialize)]
+            struct Args {
+                app: String,
+                transport: String,
+                uri: String,
+                address: Option<String>,
+                port: Option<u16>,
+                tls: Option<Value>,
+                policy: Option<Value>,
+                max_frame: Option<u32>,
+                idle_timeout_seconds: Option<u32>,
+            }
+            let args: Args = serde_json::from_value(params)?;
+            let transport = str_to_listener_transport(&args.transport)?;
+            let tls = args.tls.map(value_to_tls_client).transpose()?;
+            let policy = args.policy.map(value_to_outbound_policy).transpose()?;
+            let spec = OutboundStreamSpec {
+                transport,
+                uri: args.uri,
+                address: args.address,
+                port: args.port,
+                tls,
+                policy,
+                max_frame: args.max_frame,
+                idle_timeout_seconds: args.idle_timeout_seconds,
+            };
+            Ok(Value::String(api.streams_connect(&args.app, &spec).await?))
+        }
+        "streams_listen" => {
+            #[derive(Deserialize)]
+            struct Args {
+                app: String,
+                transport: String,
+                address: Option<String>,
+                port: Option<u16>,
+                tls: Option<Value>,
+                auth: Option<Value>,
+                max_frame: Option<u32>,
+                idle_timeout_seconds: Option<u32>,
+            }
+            let args: Args = serde_json::from_value(params)?;
+            let transport = str_to_listener_transport(&args.transport)?;
+            let tls = args.tls.map(value_to_tls_server).transpose()?;
+            let auth = args.auth.map(value_to_route_auth).transpose()?;
+            let spec = StreamListenerSpec {
+                transport,
+                address: args.address,
+                port: args.port,
+                tls,
+                auth,
+                max_frame: args.max_frame,
+                idle_timeout_seconds: args.idle_timeout_seconds,
+            };
+            Ok(Value::String(api.streams_listen(&args.app, &spec).await?))
+        }
+        "streams_send" => {
+            #[derive(Deserialize)]
+            struct Args {
+                app: String,
+                stream_id: String,
+                bytes: Vec<u8>,
+            }
+            let args: Args = serde_json::from_value(params)?;
+            api.streams_send(&args.app, &args.stream_id, &args.bytes)
+                .await?;
+            Ok(Value::Null)
+        }
+        "streams_close" => {
+            #[derive(Deserialize)]
+            struct Args {
+                app: String,
+                stream_id: String,
+            }
+            let args: Args = serde_json::from_value(params)?;
+            api.streams_close(&args.app, &args.stream_id).await?;
+            Ok(Value::Null)
+        }
+        "udp_connect" => {
+            #[derive(Deserialize)]
+            struct Args {
+                app: String,
+                address: String,
+                port: Option<u16>,
+                local_address: Option<String>,
+                local_port: Option<u16>,
+                broadcast: bool,
+                ttl: Option<u8>,
+            }
+            let args: Args = serde_json::from_value(params)?;
+            let spec = UdpSpec {
+                address: args.address,
+                port: args.port,
+                local_address: args.local_address,
+                local_port: args.local_port,
+                broadcast: args.broadcast,
+                ttl: args.ttl,
+            };
+            Ok(Value::String(api.udp_connect(&args.app, &spec).await?))
+        }
+        "udp_listen" => {
+            #[derive(Deserialize)]
+            struct Args {
+                app: String,
+                address: Option<String>,
+                port: Option<u16>,
+                broadcast: bool,
+                max_datagram: Option<u32>,
+            }
+            let args: Args = serde_json::from_value(params)?;
+            let spec = UdpListenerSpec {
+                address: args.address,
+                port: args.port,
+                broadcast: args.broadcast,
+                max_datagram: args.max_datagram,
+            };
+            Ok(Value::String(api.udp_listen(&args.app, &spec).await?))
+        }
+        "udp_send" => {
+            #[derive(Deserialize)]
+            struct Args {
+                app: String,
+                stream_id: String,
+                datagram: Vec<u8>,
+                peer: Option<String>,
+            }
+            let args: Args = serde_json::from_value(params)?;
+            api.udp_send(
+                &args.app,
+                &args.stream_id,
+                &args.datagram,
+                args.peer.as_deref(),
+            )
+            .await?;
+            Ok(Value::Null)
+        }
+        "udp_close" => {
+            #[derive(Deserialize)]
+            struct Args {
+                app: String,
+                stream_id: String,
+            }
+            let args: Args = serde_json::from_value(params)?;
+            api.udp_close(&args.app, &args.stream_id).await?;
+            Ok(Value::Null)
+        }
+        "raw_open" => {
+            #[derive(Deserialize)]
+            struct Args {
+                app: String,
+                transport: String,
+                address: Option<String>,
+                port: Option<u16>,
+                ip_protocol: Option<u8>,
+            }
+            let args: Args = serde_json::from_value(params)?;
+            let transport = str_to_raw_transport(&args.transport)?;
+            let spec = RawSpec {
+                transport,
+                address: args.address,
+                port: args.port,
+                ip_protocol: args.ip_protocol,
+            };
+            Ok(Value::String(api.raw_open(&args.app, &spec).await?))
+        }
+        "raw_send" => {
+            #[derive(Deserialize)]
+            struct Args {
+                app: String,
+                stream_id: String,
+                packet: Vec<u8>,
+                destination: Option<String>,
+            }
+            let args: Args = serde_json::from_value(params)?;
+            api.raw_send(
+                &args.app,
+                &args.stream_id,
+                &args.packet,
+                args.destination.as_deref(),
+            )
+            .await?;
+            Ok(Value::Null)
+        }
+        "raw_close" => {
+            #[derive(Deserialize)]
+            struct Args {
+                app: String,
+                stream_id: String,
+            }
+            let args: Args = serde_json::from_value(params)?;
+            api.raw_close(&args.app, &args.stream_id).await?;
+            Ok(Value::Null)
+        }
+        "dns_serve" => {
+            #[derive(Deserialize)]
+            struct Args {
+                app: String,
+                origin: String,
+                address: Option<String>,
+                port: Option<u16>,
+                records: Vec<Value>,
+                soa: Option<Value>,
+            }
+            let args: Args = serde_json::from_value(params)?;
+            let records = args
+                .records
+                .into_iter()
+                .map(value_to_dns_record)
+                .collect::<Result<Vec<_>>>()?;
+            let soa = args.soa.map(value_to_dns_soa).transpose()?;
+            let zone = DnsZone {
+                origin: args.origin,
+                address: args.address,
+                port: args.port,
+                records,
+                soa,
+            };
+            Ok(Value::String(api.dns_serve(&args.app, &zone).await?))
+        }
+        "dns_update" => {
+            #[derive(Deserialize)]
+            struct Args {
+                app: String,
+                listener_id: String,
+                origin: String,
+                address: Option<String>,
+                port: Option<u16>,
+                records: Vec<Value>,
+                soa: Option<Value>,
+            }
+            let args: Args = serde_json::from_value(params)?;
+            let records = args
+                .records
+                .into_iter()
+                .map(value_to_dns_record)
+                .collect::<Result<Vec<_>>>()?;
+            let soa = args.soa.map(value_to_dns_soa).transpose()?;
+            let zone = DnsZone {
+                origin: args.origin,
+                address: args.address,
+                port: args.port,
+                records,
+                soa,
+            };
+            api.dns_update(&args.app, &args.listener_id, &zone).await?;
+            Ok(Value::Null)
+        }
+        "dns_stop" => {
+            #[derive(Deserialize)]
+            struct Args {
+                app: String,
+                listener_id: String,
+            }
+            let args: Args = serde_json::from_value(params)?;
+            api.dns_stop(&args.app, &args.listener_id).await?;
             Ok(Value::Null)
         }
         other => anyhow::bail!("RPC method `{other}` is not implemented by the host"),

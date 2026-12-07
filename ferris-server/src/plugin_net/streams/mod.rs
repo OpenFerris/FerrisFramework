@@ -72,6 +72,8 @@ use std::time::Duration;
 use ferris_wasm::{Capability, PluginStore};
 use parking_lot::Mutex;
 
+use crate::router::process_app::ProcessApps;
+
 use core::TransportCore;
 use datagram::DatagramTable;
 
@@ -141,10 +143,11 @@ impl std::fmt::Debug for ServerStreams {
 impl ServerStreams {
     /// A transport over the loaded apps.
     #[must_use]
-    pub fn new(store: Arc<PluginStore>) -> Self {
+    pub fn new(store: Arc<PluginStore>, process_apps: Option<Arc<ProcessApps>>) -> Self {
         Self {
             core: Arc::new(TransportCore {
                 store,
+                process_apps,
                 entries: Mutex::new(HashMap::new()),
             }),
             datagrams: Arc::new(DatagramTable::default()),

@@ -53,7 +53,7 @@ async fn transport() -> ServerStreams {
         .expect("SharedRuntime"),
     );
     let pool = ferris_db::memory_db().await.expect("in-memory sqlite pool");
-    ServerStreams::new(Arc::new(PluginStore::new(runtime, pool)))
+    ServerStreams::new(Arc::new(PluginStore::new(runtime, pool)), None)
 }
 
 /// A declared WebSocket listener is an HTTP upgrade: the router mounts it, so

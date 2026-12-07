@@ -68,7 +68,10 @@ impl PluginNetwork {
         plugins: &Arc<PluginStore>,
         auth: &AuthState,
     ) -> Self {
-        let transport = Arc::new(ServerStreams::new(Arc::clone(plugins)));
+        let transport = Arc::new(ServerStreams::new(
+            Arc::clone(plugins),
+            settings.process_apps.clone(),
+        ));
         if !ferris_wasm::set_stream_service(transport.clone() as Arc<dyn ferris_wasm::StreamService>)
         {
             warn!(

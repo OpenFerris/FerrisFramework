@@ -12,6 +12,11 @@ use crate::commands::plugin_boot;
 use crate::commands::{DevArgs, serve};
 use crate::config::CliConfig;
 
+use ferris_appd::cgroup::{Cgroup, CgroupLimits};
+use ferris_appd::registry::{ProcessApp, ProcessApps};
+use ferris_appd::sandbox::Sandbox;
+use ferris_appd::supervisor::{AppQueue, DEFAULT_APP_NICE};
+
 use super::artifact::artifact_is_current;
 use super::desk::ensure_desk_bundle;
 use super::project::{build_app_wasm, check_ferris_project, load_plugin, rebuild_and_reload};
@@ -56,25 +61,27 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
     let package_name = crate::commands::build::package_name(&project_dir)?;
     info!("Detected app: {}", package_name);
 
-    // Process-isolated apps are booted only by `ferris serve`: `dev` runs the
-    // current app in-process and cannot publish a process-isolated one that way.
+    // `ferris dev` now boots a process-isolated app in its own worker instead of
+    // refusing it. Other apps configured as `isolation = "process"` that are not
+    // the one being developed are still a `serve` concern: dev builds and
+    // publishes a single artifact, so it cannot start their workers here.
     let process_app_names: Vec<String> = config
         .wasm
         .process_apps()
         .map(|(name, _)| name.to_string())
         .collect();
-    if !process_app_names.is_empty() {
+    let is_process_app = process_app_names.iter().any(|name| name == &package_name);
+    let other_process_apps: Vec<String> = process_app_names
+        .iter()
+        .filter(|name| name.as_str() != package_name)
+        .cloned()
+        .collect();
+    if !other_process_apps.is_empty() {
         warn!(
-            "process-isolated apps are only booted by `ferris serve`; use serve or set \
-             isolation = in-process for dev: {}",
-            process_app_names.join(", ")
+            "process-isolated apps other than the current one are only booted by \
+             `ferris serve`; use serve or set isolation = in-process for dev: {}",
+            other_process_apps.join(", ")
         );
-    }
-    if process_app_names.iter().any(|name| name == &package_name) {
-        return Err(anyhow::anyhow!(
-            "process-isolated apps are only booted by `ferris serve`; use serve or set \
-             isolation = in-process for dev"
-        ));
     }
 
     // 3. Build the app to a wasm component. The target it declared decides
@@ -122,7 +129,13 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
     )?;
 
     // 6. Load the initial component, registering its DocTypes + lifecycle
-    // events as part of publishing it.
+    // events as part of publishing it. A process-isolated app keeps the store
+    // metadata-only (UI/assets/DocTypes) and must be marked before `load_plugin`
+    // so its in-process lifecycle hooks are not installed; execution lives in
+    // the worker spawned below.
+    if is_process_app {
+        plugins.mark_process_only(&package_name);
+    }
     load_plugin(
         &runtime_handle,
         &plugins,
@@ -131,6 +144,60 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
         &config.apps,
         &target,
     )?;
+
+    // 6b. For a process-isolated app, spawn its worker now that the store carries
+    // its metadata/UI projection. The router picks it up through
+    // `settings.process_apps` and mounts its methods/routes at boot.
+    let process_apps = if is_process_app {
+        let app_config = config
+            .wasm
+            .apps
+            .get(&package_name)
+            .cloned()
+            .unwrap_or_default();
+        let appd = default_appd_binary()?;
+        let host_api = ferris_appd::host_rpc::host_api(pool.clone())?;
+        let worlds_dir = plugin_boot::plugins_dir(&project_dir, &config.apps);
+        let core_wasm =
+            super::project::app_core_wasm_path(&project_dir, &target, &package_name, "dev");
+        let sandbox = if app_config.sandbox {
+            Sandbox::Bubblewrap {
+                world: worlds_dir.join(&package_name),
+                ro_binds: Vec::new(),
+                unshare_net: true,
+            }
+        } else {
+            Sandbox::None
+        };
+        let cgroup = app_config.cgroup_root.as_deref().and_then(|root| {
+            Cgroup::new(std::path::Path::new(root), &package_name)
+                .map_err(|error| {
+                    warn!(app = %package_name, %error, "process cgroup unavailable; using nice only");
+                })
+                .ok()
+        });
+        let queue = runtime_handle.block_on(AppQueue::start_with(
+            &appd,
+            &core_wasm,
+            &package_name,
+            host_api,
+            app_config.nice.unwrap_or(DEFAULT_APP_NICE),
+            app_config
+                .call_timeout_ms
+                .map(std::time::Duration::from_millis),
+            sandbox,
+            cgroup,
+            CgroupLimits::default(),
+            Some(worlds_dir.clone()),
+        ))?;
+        info!(app = %package_name, "process-isolated app started");
+        Some(ProcessApps::new(vec![ProcessApp {
+            name: package_name.clone(),
+            caller: Arc::new(queue),
+        }]))
+    } else {
+        None
+    };
 
     // 7. Set up file watcher for hot-reload
     let (tx, rx) = mpsc::channel();
@@ -141,6 +208,7 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
     let port = args.port;
 
     settings.plugins = Some(plugins.clone());
+    settings.process_apps = process_apps;
     settings.pool = Some(pool);
 
     // The desk bundle is rewritten in place while this server runs, so `/pkg`
@@ -164,6 +232,18 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
                 &rx,
                 |event| info!("Change detected: {event:?}"),
                 || {
+                    if is_process_app {
+                        // The worker is a separate OS process: the in-process store
+                        // only carries its metadata/UI projection, so rebuilding here
+                        // would not reach it. Restart `ferris dev` to pick up
+                        // changes to a process-isolated app.
+                        warn!(
+                            "process-isolated app `{}` is not hot-reloaded; restart \
+                             `ferris dev` to apply the change",
+                            package_name
+                        );
+                        return;
+                    }
                     if let Err(e) = rebuild_and_reload(
                         &reload_runtime,
                         &plugins,
@@ -179,7 +259,15 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
                         info!("Hot-reload successful");
                     }
                 },
-                || artifact_is_current(&project_dir, &package_name),
+                || {
+                    if is_process_app {
+                        // Claim the artifact is current so the watcher does not
+                        // schedule a second, redundant rebuild for the same burst.
+                        true
+                    } else {
+                        artifact_is_current(&project_dir, &package_name)
+                    }
+                },
             );
         })?;
 
@@ -196,4 +284,21 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
     info!("Starting development server on {}:{}", host, port);
     info!(database = %settings.database.name, "using shared project database");
     serve::start(settings, &config)
+}
+
+/// The `ferris-appd` binary: `FERRIS_APPD_BIN` or a sibling of this executable.
+fn default_appd_binary() -> anyhow::Result<std::path::PathBuf> {
+    use anyhow::Context;
+    if let Some(path) = std::env::var_os("FERRIS_APPD_BIN") {
+        return Ok(std::path::PathBuf::from(path));
+    }
+    let current = std::env::current_exe().context("resolve the current executable")?;
+    let sibling = current.with_file_name("ferris-appd");
+    if sibling.is_file() {
+        return Ok(sibling);
+    }
+    anyhow::bail!(
+        "ferris-appd is not next to {}; install it or set FERRIS_APPD_BIN",
+        current.display()
+    )
 }
