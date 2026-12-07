@@ -39,7 +39,12 @@ impl Sandbox {
     ///
     /// The original command has no program (it cannot happen for a command the
     /// supervisor built).
-    pub fn wrap(&self, program: Command) -> std::io::Result<Command> {
+    pub fn wrap(
+        &self,
+        program: Command,
+        extra_ro_binds: &[PathBuf],
+        rw_binds: &[PathBuf],
+    ) -> std::io::Result<Command> {
         match self {
             Self::None => Ok(program),
             Self::Bubblewrap {
@@ -48,14 +53,22 @@ impl Sandbox {
                 unshare_net,
             } => {
                 let mut command = Command::new("bwrap");
-                let binds = if ro_binds.is_empty() {
+                let mut binds = if ro_binds.is_empty() {
                     default_ro_binds()
                 } else {
                     ro_binds.clone()
                 };
+                binds.extend(extra_ro_binds.iter().cloned());
+                binds.sort();
+                binds.dedup();
                 for path in binds {
                     if path.exists() {
                         command.arg("--ro-bind").arg(&path).arg(&path);
+                    }
+                }
+                for path in rw_binds {
+                    if path.exists() {
+                        command.arg("--bind").arg(path).arg(path);
                     }
                 }
                 command
@@ -105,7 +118,9 @@ mod tests {
             ro_binds: vec![PathBuf::from("/usr")],
             unshare_net: true,
         };
-        let command = sandbox.wrap(Command::new("ferris-appd")).expect("wrap");
+        let command = sandbox
+            .wrap(Command::new("ferris-appd"), &[], &[])
+            .expect("wrap");
         assert_eq!(command.get_program(), "bwrap");
         let args: Vec<_> = command
             .get_args()

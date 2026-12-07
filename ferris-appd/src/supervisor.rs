@@ -918,7 +918,18 @@ async fn spawn_parts(
     if let Some(worlds) = worlds {
         command.arg("--worlds").arg(worlds);
     }
-    let command = sandbox.wrap(command)?;
+    let mut ro_binds = vec![binary.to_path_buf(), component.to_path_buf()];
+    if let Some(worlds) = worlds {
+        ro_binds.push(worlds.to_path_buf());
+    }
+    let mut rw_binds = Vec::new();
+    if let Some(parent) = control.parent() {
+        rw_binds.push(parent.to_path_buf());
+    }
+    if let Some(parent) = rpc.parent() {
+        rw_binds.push(parent.to_path_buf());
+    }
+    let command = sandbox.wrap(command, &ro_binds, &rw_binds)?;
     let mut command = tokio::process::Command::from(command);
     let mut child = command
         .stdout(Stdio::inherit())

@@ -257,3 +257,123 @@ fn nice_of(path: &str) -> i32 {
         .parse()
         .expect("numeric nice")
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_bubblewrap_worker_still_serves_requests() {
+    let component = fixture();
+    if !component.exists() {
+        eprintln!("SKIPPED: build the probe for wasm32-wasip2");
+        return;
+    }
+    if std::process::Command::new("bwrap")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("SKIPPED: bwrap is not installed");
+        return;
+    }
+    let binary = env!("CARGO_BIN_EXE_ferris-appd");
+    let api = host_api(ferris_db::memory_db().await.expect("memory db")).expect("host api");
+    let root = std::env::temp_dir().join(format!("ferris-bwrap-{}", std::process::id()));
+    let worlds = root.join("plugins");
+    let world = worlds.join("probe");
+    std::fs::create_dir_all(&world).expect("world");
+    let sandbox = ferris_appd::sandbox::Sandbox::Bubblewrap {
+        world: world.clone(),
+        ro_binds: Vec::new(),
+        unshare_net: true,
+    };
+    let mut worker = Worker::spawn_in(
+        binary,
+        &component,
+        "probe",
+        api,
+        ferris_appd::supervisor::DEFAULT_APP_NICE,
+        Some(Duration::from_secs(10)),
+        sandbox,
+        None,
+        ferris_appd::cgroup::CgroupLimits::default(),
+        Some(worlds),
+    )
+    .await
+    .expect("spawn under bwrap");
+    assert_eq!(
+        body(
+            worker
+                .call("probe", get("/ping"), None)
+                .await
+                .expect("ping")
+        ),
+        "pong"
+    );
+    worker.shutdown().await.expect("shutdown");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_worker_is_attached_to_its_cgroup() {
+    let component = fixture();
+    if !component.exists() {
+        eprintln!("SKIPPED: build the probe for wasm32-wasip2");
+        return;
+    }
+    let binary = env!("CARGO_BIN_EXE_ferris-appd");
+    let api = host_api(ferris_db::memory_db().await.expect("memory db")).expect("host api");
+    let root = std::env::temp_dir().join(format!("ferris-cgroup-worker-{}", std::process::id()));
+    let cgroup = ferris_appd::cgroup::Cgroup::new(&root, "probe").expect("cgroup");
+    let worker = Worker::spawn_in(
+        binary,
+        &component,
+        "probe",
+        api,
+        ferris_appd::supervisor::DEFAULT_APP_NICE,
+        Some(Duration::from_secs(10)),
+        ferris_appd::sandbox::Sandbox::None,
+        Some(cgroup.clone()),
+        ferris_appd::cgroup::CgroupLimits {
+            cpu_weight: 50,
+            cpu_max: Some("50000 100000".to_string()),
+            memory_max: Some("268435456".to_string()),
+            pids_max: Some("64".to_string()),
+        },
+        None,
+    )
+    .await
+    .expect("spawn with cgroup");
+    let pid = worker.pid().expect("pid").to_string();
+    assert_eq!(
+        std::fs::read_to_string(cgroup.path().join("cgroup.procs")).expect("procs"),
+        pid
+    );
+    assert_eq!(
+        std::fs::read_to_string(cgroup.path().join("cpu.weight")).expect("weight"),
+        "50"
+    );
+    worker.shutdown().await.expect("shutdown");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn stream_chunks_cross_the_worker_boundary() {
+    let component = fixture();
+    if !component.exists() {
+        eprintln!("SKIPPED: build the probe for wasm32-wasip2");
+        return;
+    }
+    let binary = env!("CARGO_BIN_EXE_ferris-appd");
+    let api = host_api(ferris_db::memory_db().await.expect("memory db")).expect("host api");
+    let mut worker = Worker::spawn(binary, &component, "probe", api)
+        .await
+        .expect("spawn");
+    worker.stream_event("s-1", "opened").await.expect("opened");
+    assert_eq!(
+        worker.stream_chunk("s-1", b"hello").await.expect("chunk"),
+        b"hello"
+    );
+    // Datagrams need an operator-approved `udp`/`raw-sockets` grant, which
+    // this fixture's world does not carry; the tunnel is compiled but covered
+    // by the capability tests, not this one.
+    worker.stream_event("s-1", "closed").await.expect("closed");
+    worker.shutdown().await.expect("shutdown");
+}

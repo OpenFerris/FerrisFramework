@@ -62,8 +62,20 @@ pub fn build(apps: &Arc<ProcessApps>, reserved: &HashSet<String>) -> Router<AppS
     let mut seen = HashSet::new();
     for app in apps.apps() {
         for route in &app.descriptor().routes {
+            if route.kind == "stream" {
+                let context = ProcessRouteContext {
+                    app: app.name.clone(),
+                    route_id: route.id.clone(),
+                    path: route.path.clone(),
+                    auth: resolve_auth(&route.auth, &app.descriptor().auth_mode),
+                    body_limit: usize::MAX,
+                };
+                let handler = get(process_stream_handler).layer(Extension(context));
+                router = router.route(&route.path, handler);
+                continue;
+            }
             if route.kind != "http" {
-                warn!(app = %app.name, route = %route.id, "process stream route not mounted in phase 3");
+                warn!(app = %app.name, route = %route.id, "unknown process route kind");
                 continue;
             }
             if let Some(reason) = refused_path(&route.path) {

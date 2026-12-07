@@ -42,6 +42,18 @@ impl Guest for ProbeUnbounded {
                         listener: None,
                     },
                 ),
+                ferris::framework::descriptor::Declaration::Route(
+                    ferris::framework::descriptor_network::Route {
+                        id: "probe-stream".to_string(),
+                        method: "GET".to_string(),
+                        path: "/probe-stream".to_string(),
+                        kind: ferris::framework::descriptor_network::RouteKind::Stream,
+                        auth: None,
+                        body_limit: None,
+                        tls_server: None,
+                        listener: None,
+                    },
+                ),
                 ferris::framework::descriptor::Declaration::Method(
                     ferris::framework::descriptor_ui::Method {
                         name: "probe.echo".to_string(),
@@ -144,8 +156,8 @@ impl Guest for ProbeUnbounded {
         Ok(())
     }
 
-    async fn handle_stream(_stream_id: String, _chunk: Vec<u8>) -> Result<Vec<u8>, Error> {
-        Ok(Vec::new())
+    async fn handle_stream(_stream_id: String, chunk: Vec<u8>) -> Result<Vec<u8>, Error> {
+        Ok(chunk)
     }
 
     async fn handle_stream_event(
@@ -157,10 +169,10 @@ impl Guest for ProbeUnbounded {
 
     async fn handle_datagram(
         _stream_id: String,
-        _data: Vec<u8>,
+        data: Vec<u8>,
         _peer: String,
     ) -> Result<Vec<u8>, Error> {
-        Ok(Vec::new())
+        Ok(data)
     }
 
     async fn handle_job(_job_type: String, _payload: String) -> Result<String, Error> {
