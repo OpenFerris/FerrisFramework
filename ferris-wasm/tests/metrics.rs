@@ -87,7 +87,9 @@ async fn a_call_is_reflected_in_the_snapshot() {
         .find(|app| app.app == "crm")
         .expect("crm is in the snapshot");
     assert_eq!(app.pool_size, 1);
-    assert!(app.memory_bytes > 0, "the linear memory has a size");
+    // The unbounded runtime installs no `StoreLimits` limiter, so there is no
+    // in-process memory gauge; the process supervisor reads the OS RSS instead.
+    assert_eq!(app.memory_bytes, 0);
 
     let request = app
         .exports
