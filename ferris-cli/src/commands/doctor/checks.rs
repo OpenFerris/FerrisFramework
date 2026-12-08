@@ -814,23 +814,21 @@ pub(super) fn check_wasm_target(cwd: &Path, bench_root: &Path) -> HealthCheck {
     }
 }
 
-/// Process-isolated apps: `ferris-appd` resolution, `bwrap` for sandbox and
-/// writable `cgroup_root`.
+/// Process-isolated apps: `ferris-appd` resolution and writable `cgroup_root`.
 pub(super) fn check_process_apps(config: &CliConfig) -> HealthCheck {
     const NAME: &str = "Process-isolated apps";
 
-    let process: Vec<(&str, &crate::config::AppRuntimeConfig)> =
-        config.wasm.process_apps().collect();
-    if process.is_empty() {
-        return HealthCheck {
-            name: NAME.to_string(),
-            passed: true,
-            message: "none configured".to_string(),
-            critical: false,
-        };
-    }
-
-    let names: Vec<&str> = process.iter().map(|(name, _)| *name).collect();
+    // Process isolation is automatic: every app whose descriptor or world
+    // declares handlers runs in `ferris-appd`. `[wasm.apps]` only carries
+    // supervisor overrides, so the binary must resolve regardless of whether
+    // the operator wrote one.
+    let configured: Vec<(&str, &crate::config::AppRuntimeConfig)> = config
+        .wasm
+        .apps
+        .iter()
+        .map(|(name, cfg)| (name.as_str(), cfg))
+        .collect();
+    let names: Vec<&str> = configured.iter().map(|(name, _)| *name).collect();
 
     let (appd_display, appd_ok) = if let Some(path) = std::env::var_os("FERRIS_APPD_BIN") {
         let path = PathBuf::from(path);
@@ -845,19 +843,8 @@ pub(super) fn check_process_apps(config: &CliConfig) -> HealthCheck {
         }
     };
 
-    let needs_bwrap = process.iter().any(|(_, cfg)| cfg.sandbox);
-    let bwrap_ok = if needs_bwrap {
-        Command::new("bwrap")
-            .arg("--version")
-            .output()
-            .map(|out| out.status.success())
-            .unwrap_or(false)
-    } else {
-        true
-    };
-
     let mut bad_cgroups: Vec<String> = Vec::new();
-    for (name, cfg) in &process {
+    for (name, cfg) in &configured {
         if let Some(root) = &cfg.cgroup_root {
             let path = Path::new(root);
             let writable = std::fs::metadata(path)
@@ -874,38 +861,23 @@ pub(super) fn check_process_apps(config: &CliConfig) -> HealthCheck {
         }
     }
 
-    let sandbox_missing: Vec<&str> = if needs_bwrap && !bwrap_ok {
-        process
-            .iter()
-            .filter(|(_, cfg)| cfg.sandbox)
-            .map(|(name, _)| *name)
-            .collect()
-    } else {
-        Vec::new()
-    };
-
-    let passed = appd_ok && sandbox_missing.is_empty() && bad_cgroups.is_empty();
+    let passed = appd_ok && bad_cgroups.is_empty();
     let critical = !appd_ok;
 
     let mut parts = Vec::new();
-    parts.push(format!("apps: {}", names.join(", ")));
+    if names.is_empty() {
+        parts.push("apps: auto-detected from handlers; no overrides".to_string());
+    } else {
+        parts.push(format!(
+            "apps: auto-detected from handlers; overrides: {}",
+            names.join(", ")
+        ));
+    }
     parts.push(format!(
         "ferris-appd: {} ({})",
         if appd_ok { "resolved" } else { "MISSING" },
         appd_display
     ));
-    if needs_bwrap {
-        parts.push(format!(
-            "bwrap: {}",
-            if bwrap_ok {
-                "available"
-            } else {
-                "MISSING (sandbox requested)"
-            }
-        ));
-    } else {
-        parts.push("bwrap: not needed".to_string());
-    }
     if bad_cgroups.is_empty() {
         parts.push("cgroup_root: ok".to_string());
     } else {

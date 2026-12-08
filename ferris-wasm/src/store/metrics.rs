@@ -22,12 +22,7 @@ impl PluginStore {
     pub async fn metrics_snapshot(&self) -> Result<MetricsSnapshot> {
         // `0` means "unbounded": the metrics surface must not report a quota
         // the runtime does not enforce.
-        let config = self.runtime.config();
-        let max_memory_bytes = if config.sandboxed {
-            u64::try_from(config.max_memory_bytes).unwrap_or(u64::MAX)
-        } else {
-            0
-        };
+        let max_memory_bytes = 0;
         let mut apps = Vec::new();
         for pool in self.plugins() {
             apps.push(pool.metrics_snapshot(max_memory_bytes));

@@ -14,7 +14,6 @@ use crate::config::CliConfig;
 
 use ferris_appd::cgroup::{Cgroup, CgroupLimits};
 use ferris_appd::registry::{ProcessApp, ProcessApps};
-use ferris_appd::sandbox::Sandbox;
 use ferris_appd::supervisor::{AppQueue, DEFAULT_APP_NICE};
 
 use super::artifact::artifact_is_current;
@@ -65,29 +64,6 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
     let package_name = crate::commands::build::package_name(&project_dir)?;
     info!("Detected app: {}", package_name);
 
-    // `ferris dev` now boots a process-isolated app in its own worker instead of
-    // refusing it. Other apps configured as `isolation = "process"` that are not
-    // the one being developed are still a `serve` concern: dev builds and
-    // publishes a single artifact, so it cannot start their workers here.
-    let process_app_names: Vec<String> = config
-        .wasm
-        .process_apps()
-        .map(|(name, _)| name.to_string())
-        .collect();
-    let is_process_app = process_app_names.iter().any(|name| name == &package_name);
-    let other_process_apps: Vec<String> = process_app_names
-        .iter()
-        .filter(|name| name.as_str() != package_name)
-        .cloned()
-        .collect();
-    if !other_process_apps.is_empty() {
-        warn!(
-            "process-isolated apps other than the current one are only booted by \
-             `ferris serve`; use serve or set isolation = in-process for dev: {}",
-            other_process_apps.join(", ")
-        );
-    }
-
     // 3. Build the app to a wasm component. The target it declared decides
     // both the `cargo build --target` and where the artifact is read from.
     let target = build_app_wasm(&project_dir, &package_name, !verbose)?;
@@ -133,14 +109,10 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
     )?;
 
     // 6. Load the initial component, registering its DocTypes + lifecycle
-    // events as part of publishing it. A process-isolated app keeps the store
-    // metadata-only (UI/assets/DocTypes) and must be marked before `load_plugin`
-    // so its in-process lifecycle hooks are not installed; execution lives in
-    // the worker spawned below.
-    if is_process_app {
-        plugins.mark_process_only(&package_name);
-    }
-    load_plugin(
+    // events as part of publishing it. The load decides from `describe()` and
+    // the world's files whether the app needs a worker; a metadata-only app is
+    // projected and released instead.
+    let is_process_app = load_plugin(
         &runtime_handle,
         &plugins,
         &project_dir,
@@ -149,8 +121,8 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
         &target,
     )?;
 
-    // 6b. For a process-isolated app, spawn its worker now that the store carries
-    // its metadata/UI projection. The router picks it up through
+    // 6b. For a handler app, spawn its worker now that the store carries its
+    // metadata/UI projection. The router picks it up through
     // `settings.process_apps` and mounts its methods/routes at boot.
     let process_apps = if is_process_app {
         let app_config = config
@@ -171,7 +143,7 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
             &app_config,
             &worlds_dir,
         )?;
-        info!(app = %package_name, "process-isolated app started");
+        info!(app = %package_name, "process app started (handlers detected)");
         Some(ProcessApps::new(vec![ProcessApp {
             name: package_name.clone(),
             caller: Arc::new(queue),
@@ -216,18 +188,21 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
                 &rx,
                 |event| info!("Change detected: {event:?}"),
                 || {
-                    if is_process_app {
-                        if let Err(e) = rebuild_and_reload(
-                            &reload_runtime,
-                            &plugins,
-                            &project_dir,
-                            &package_name,
-                            &reload_config.apps,
-                            verbose,
-                        ) {
-                            error!("Hot-reload failed: {e:#}; the previous worker keeps serving");
+                    let needs_process = match rebuild_and_reload(
+                        &reload_runtime,
+                        &plugins,
+                        &project_dir,
+                        &package_name,
+                        &reload_config.apps,
+                        verbose,
+                    ) {
+                        Ok(needs_process) => needs_process,
+                        Err(e) => {
+                            error!("Hot-reload failed: {e:#}; the previous plugin keeps serving");
                             return;
                         }
+                    };
+                    if needs_process {
                         let app_config = reload_config
                             .wasm
                             .apps
@@ -243,6 +218,13 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
                             return;
                         };
                         let reload_target = resolve_wasm_target(&project_dir, &package_name);
+                        let Some(apps) = &reload_process_apps else {
+                            warn!(
+                                app = %package_name,
+                                "the app now declares handlers; restart `ferris dev` so the router mounts its methods/routes and starts its worker"
+                            );
+                            return;
+                        };
                         match start_process_queue(
                             &reload_runtime,
                             &reload_pool,
@@ -254,32 +236,25 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
                             &worlds_dir,
                         ) {
                             Ok(queue) => {
-                                if let Some(apps) = &reload_process_apps {
-                                    apps.replace(ProcessApp {
-                                        name: package_name.clone(),
-                                        caller: Arc::new(queue),
-                                    });
-                                    info!(app = %package_name, "process worker hot-reloaded");
-                                }
+                                apps.replace(ProcessApp {
+                                    name: package_name.clone(),
+                                    caller: Arc::new(queue),
+                                });
+                                info!(app = %package_name, "process worker hot-reloaded");
                             }
                             Err(e) => error!("Process worker reload failed: {e:#}"),
                         }
                         return;
                     }
-                    if let Err(e) = rebuild_and_reload(
-                        &reload_runtime,
-                        &plugins,
-                        &project_dir,
-                        &package_name,
-                        &reload_config.apps,
-                        verbose,
-                    ) {
-                        // Preserve the anyhow chain (`{e:#}`): `{}` prints only the
-                        // outermost context and hides why the build or load failed.
-                        error!("Hot-reload failed: {e:#}; the previous plugin keeps serving");
-                    } else {
-                        info!("Hot-reload successful");
+                    if let Some(apps) = &reload_process_apps
+                        && apps.remove(&package_name)
+                    {
+                        warn!(
+                            app = %package_name,
+                            "the app is now metadata-only; its worker was stopped — restart `ferris dev` to unmount its old routes"
+                        );
                     }
+                    info!("Hot-reload successful (metadata-only)");
                 },
                 || {
                     if is_process_app {
@@ -292,7 +267,6 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
                 },
             );
         })?;
-
     // 9. Open browser if requested
     if args.open {
         let url = format!("http://{}:{}", host, port);
@@ -322,15 +296,6 @@ fn start_process_queue(
 ) -> anyhow::Result<AppQueue> {
     let host_api = ferris_appd::host_rpc::host_api(pool.clone())?;
     let core_wasm = app_core_wasm_path(project_dir, target, package_name, "dev");
-    let sandbox = if app_config.sandbox {
-        Sandbox::Bubblewrap {
-            world: worlds_dir.join(package_name),
-            ro_binds: Vec::new(),
-            unshare_net: true,
-        }
-    } else {
-        Sandbox::None
-    };
     let cgroup = app_config.cgroup_root.as_deref().and_then(|root| {
         Cgroup::new(std::path::Path::new(root), package_name)
             .map_err(|error| {
@@ -347,7 +312,6 @@ fn start_process_queue(
         app_config
             .call_timeout_ms
             .map(std::time::Duration::from_millis),
-        sandbox,
         cgroup,
         CgroupLimits::default(),
         Some(worlds_dir.to_path_buf()),

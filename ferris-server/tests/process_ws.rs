@@ -65,7 +65,6 @@ async fn a_process_stream_echoes_over_a_real_websocket() {
         host_api,
         DEFAULT_APP_NICE,
         Some(Duration::from_secs(10)),
-        ferris_appd::sandbox::Sandbox::None,
         None,
         ferris_appd::cgroup::CgroupLimits::default(),
         None,

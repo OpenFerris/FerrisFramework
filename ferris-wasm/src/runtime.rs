@@ -24,11 +24,8 @@ pub const CACHE_DIR_ENV: &str = "FERRIS_WASM_CACHE_DIR";
 /// restarts it. The remaining knobs are the compiler/cache settings and the
 /// security surface, not resource quotas.
 ///
-/// The per-call budgets and the `max_*` memory fields are kept for the
-/// **internal sandbox profile** (tests and embedders that opt into it) but are
-/// not reachable from `ferris.toml`: the CLI builds [`Self::default`] and never
-/// overrides them. `sandboxed == true` is the only way to re-enable them, and
-/// no product config sets it.
+/// The per-call budget fields are historical and default to "unbounded"; no
+/// product config enables a deadline.
 #[derive(Debug, Clone)]
 #[allow(clippy::struct_excessive_bools)] // one field per independent engine tunable
 pub struct RuntimeConfig {
@@ -39,13 +36,8 @@ pub struct RuntimeConfig {
     /// failure. Tests set it to `false` so they can exercise the recovery path
     /// without killing the test runner.
     pub fail_fast: bool,
-    /// Internal sandbox profile switch. `false` (the default) means unbounded:
-    /// [`Self::max_memory_bytes`], the epoch budgets and [`Self::max_response_bytes`]
-    /// are ignored. `true` restores the historical per-call caps for tests and
-    /// embedders that want a quota.
-    pub sandboxed: bool,
-    /// Ceiling for a single plugin instance's linear memory. Ignored when
-    /// [`Self::sandboxed`] is false (the default).
+    /// Historical ceiling field. The runtime is unbounded and never installs
+    /// a `StoreLimits`; the process/OS cgroup is the real ceiling.
     pub max_memory_bytes: usize,
     /// Ceiling for one response body drained out of a guest's `stream<u8>`, in
     /// bytes.
@@ -245,7 +237,6 @@ impl Default for RuntimeConfig {
             // Unbounded policy: the host does not quota the guest. The OS
             // (cgroup) and the external supervisor own the real ceiling.
             fail_fast: true,
-            sandboxed: false,
             max_memory_bytes: usize::MAX,
             max_response_bytes: usize::MAX,
             response_stream_timeout_ms: u64::MAX,
@@ -773,7 +764,6 @@ mod tests {
     fn default_config_is_unbounded() {
         let config = RuntimeConfig::default();
         assert!(config.fail_fast, "the process is the unit of failure");
-        assert!(!config.sandboxed, "resource quotas are opt-in only");
         assert!(!config.enable_epoch_interrupts, "no per-call CPU budget");
         assert_eq!(config.max_memory_bytes, usize::MAX);
         assert_eq!(config.max_response_bytes, usize::MAX);

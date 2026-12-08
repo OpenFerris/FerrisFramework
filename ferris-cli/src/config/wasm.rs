@@ -6,23 +6,24 @@
 //! budget/ceiling/instance matrix this module used to expose and the learning
 //! curve that came with it.
 //!
-//! The only remaining key is `backtraces`, a debugging switch for traps. It
-//! changes diagnostics, not semantics.
+//! The remaining keys are `backtraces` (a debugging switch for traps, which
+//! changes diagnostics only) and `[wasm.apps]` (optional supervisor overrides
+//! for the apps the host detects as handlers).
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-/// One app's process-isolation policy.
+/// One app's process supervisor policy.
 ///
-/// `isolation = "process"` moves the app to its own OS process; the other
-/// fields only matter then. The resource policy is still unbounded; these are
-/// supervisor controls (nice, liveness, cgroup, sandbox).
+/// The host decides automatically whether an app needs its own process: an app
+/// that declares routes, methods, assets, widgets, websites, an inbound TLS
+/// listener, document hooks or virtual `DocType`s runs in `ferris-appd`; an app
+/// that only declares metadata/fixtures is projected and released. These are
+/// optional overrides for the apps that do get a process (nice, liveness,
+/// cgroup), plus the component path.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AppRuntimeConfig {
-    /// `in-process` (default) or `process`.
-    #[serde(default)]
-    pub isolation: String,
     /// Component path relative to the plugins directory; absent means discover
     /// `<app>.wasm` / `<app>/<app>.wasm`.
     #[serde(default)]
@@ -36,18 +37,6 @@ pub struct AppRuntimeConfig {
     /// cgroup v2 root (e.g. `/sys/fs/cgroup/ferris`); absent disables cgroups.
     #[serde(default)]
     pub cgroup_root: Option<String>,
-    /// Wrap the worker in bubblewrap (requires `bwrap`).
-    #[serde(default)]
-    pub sandbox: bool,
-}
-
-impl AppRuntimeConfig {
-    /// Whether this app runs in its own process.
-    #[must_use]
-    #[allow(clippy::missing_const_for_fn)]
-    pub fn is_process(&self) -> bool {
-        self.isolation.eq_ignore_ascii_case("process")
-    }
 }
 
 /// Guest-runtime diagnostics (`[wasm]`).
@@ -59,7 +48,8 @@ pub struct WasmConfig {
     /// operator is actively debugging an app.
     #[serde(default)]
     pub backtraces: bool,
-    /// Per-app process-isolation policy, keyed by app name.
+    /// Per-app supervisor overrides, keyed by app name. The host still decides
+    /// which apps need a process; this table tunes those that do.
     #[serde(default)]
     pub apps: BTreeMap<String, AppRuntimeConfig>,
 }
@@ -79,15 +69,5 @@ impl WasmConfig {
     #[must_use]
     pub const fn policy_summary(&self) -> &'static str {
         "unbounded (no CPU/memory quotas; the process is the failure unit)"
-    }
-
-    /// The apps configured to run in their own process.
-    #[allow(clippy::missing_const_for_fn)]
-    #[must_use]
-    pub fn process_apps(&self) -> impl Iterator<Item = (&str, &AppRuntimeConfig)> {
-        self.apps
-            .iter()
-            .filter(|(_, config)| config.is_process())
-            .map(|(name, config)| (name.as_str(), config))
     }
 }

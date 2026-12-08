@@ -38,15 +38,23 @@ impl PluginStore {
     /// `describe()` call fails.
     pub async fn describe_of(&self, name: &str) -> Result<Descriptor> {
         let Some(plugin) = self.get(name) else {
-            anyhow::bail!("plugin `{name}` is not loaded");
+            return self
+                .descriptors
+                .read()
+                .get(name)
+                .cloned()
+                .ok_or_else(|| anyhow::anyhow!("plugin `{name}` is not loaded"));
         };
         let res = plugin
             .descriptor()
             .await
             .map(|descriptor| (*descriptor).clone());
-        self.guard_trap(res, name)
+        let described = self
+            .guard_trap(res, name)
             .await
-            .map_err(anyhow::Error::from)
+            .map_err(anyhow::Error::from)?;
+        self.cache_descriptor(name, described.clone());
+        Ok(described)
     }
 
     /// The `describe` descriptor projected onto the stable JSON surface the

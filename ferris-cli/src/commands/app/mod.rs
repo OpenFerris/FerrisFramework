@@ -665,7 +665,7 @@ pub(super) fn validate_component(path: &Path, name: &str) -> Result<serde_json::
                 path.display()
             )
         });
-    let described = result.and_then(|()| rt.block_on(store.describe_json_for(name)));
+    let described = result.and_then(|_| rt.block_on(store.describe_json_for(name)));
     let _ = fs::remove_dir_all(&worlds);
     described
         .with_context(|| format!("`{}` did not describe itself", path.display()))

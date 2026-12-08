@@ -75,6 +75,18 @@ impl ProcessApps {
         }
     }
 
+    /// Drop one app's caller (a hot reload that turned it metadata-only).
+    /// Returns whether it was registered.
+    pub fn remove(&self, name: &str) -> bool {
+        let mut apps = self
+            .apps
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let before = apps.len();
+        apps.retain(|app| app.name != name);
+        apps.len() != before
+    }
+
     /// Whether any process app is registered.
     #[must_use]
     #[allow(clippy::missing_const_for_fn)]

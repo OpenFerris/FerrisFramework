@@ -58,10 +58,8 @@ async fn store_with(config: RuntimeConfig) -> PluginStore {
 
 fn budgets(http: u64, job: u64, describe: u64, lifecycle: u64) -> RuntimeConfig {
     RuntimeConfig {
-        // The budget suite opts into the sandbox profile: production is
-        // unbounded and does not arm an epoch deadline at all. It also needs
-        // the recovery path, because every case here intentionally times out.
-        sandboxed: true,
+        // Every case here intentionally times out, so it needs the recovery
+        // path instead of the process-wide fail-fast abort.
         fail_fast: false,
         enable_epoch_interrupts: true,
         epoch_increment_ms: 1,

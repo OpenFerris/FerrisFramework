@@ -259,59 +259,6 @@ fn nice_of(path: &str) -> i32 {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn a_bubblewrap_worker_still_serves_requests() {
-    let component = fixture();
-    if !component.exists() {
-        eprintln!("SKIPPED: build the probe for wasm32-wasip2");
-        return;
-    }
-    if std::process::Command::new("bwrap")
-        .arg("--version")
-        .output()
-        .is_err()
-    {
-        eprintln!("SKIPPED: bwrap is not installed");
-        return;
-    }
-    let binary = env!("CARGO_BIN_EXE_ferris-appd");
-    let api = host_api(ferris_db::memory_db().await.expect("memory db")).expect("host api");
-    let root = std::env::temp_dir().join(format!("ferris-bwrap-{}", std::process::id()));
-    let worlds = root.join("plugins");
-    let world = worlds.join("probe");
-    std::fs::create_dir_all(&world).expect("world");
-    let sandbox = ferris_appd::sandbox::Sandbox::Bubblewrap {
-        world: world.clone(),
-        ro_binds: Vec::new(),
-        unshare_net: true,
-    };
-    let mut worker = Worker::spawn_in(
-        binary,
-        &component,
-        "probe",
-        api,
-        ferris_appd::supervisor::DEFAULT_APP_NICE,
-        Some(Duration::from_secs(10)),
-        sandbox,
-        None,
-        ferris_appd::cgroup::CgroupLimits::default(),
-        Some(worlds),
-    )
-    .await
-    .expect("spawn under bwrap");
-    assert_eq!(
-        body(
-            worker
-                .call("probe", get("/ping"), None)
-                .await
-                .expect("ping")
-        ),
-        "pong"
-    );
-    worker.shutdown().await.expect("shutdown");
-    let _ = std::fs::remove_dir_all(&root);
-}
-
-#[tokio::test(flavor = "current_thread")]
 async fn a_worker_is_attached_to_its_cgroup() {
     let component = fixture();
     if !component.exists() {
@@ -329,7 +276,6 @@ async fn a_worker_is_attached_to_its_cgroup() {
         api,
         ferris_appd::supervisor::DEFAULT_APP_NICE,
         Some(Duration::from_secs(10)),
-        ferris_appd::sandbox::Sandbox::None,
         Some(cgroup.clone()),
         ferris_appd::cgroup::CgroupLimits {
             cpu_weight: 50,

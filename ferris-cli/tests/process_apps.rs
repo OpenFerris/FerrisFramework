@@ -79,7 +79,6 @@ async fn bootstrap_spawns_a_process_app_and_calls_it_over_rpc() {
     wasm.apps.insert(
         "probe".to_string(),
         AppRuntimeConfig {
-            isolation: "process".to_string(),
             call_timeout_ms: Some(5_000),
             ..AppRuntimeConfig::default()
         },
@@ -141,7 +140,6 @@ async fn replacing_a_worker_serves_the_next_request() {
     wasm.apps.insert(
         "probe".to_string(),
         AppRuntimeConfig {
-            isolation: "process".to_string(),
             call_timeout_ms: Some(5_000),
             ..AppRuntimeConfig::default()
         },
@@ -174,7 +172,6 @@ async fn replacing_a_worker_serves_the_next_request() {
         api,
         ferris_appd::supervisor::DEFAULT_APP_NICE,
         Some(Duration::from_secs(5)),
-        ferris_appd::sandbox::Sandbox::None,
         None,
         ferris_appd::cgroup::CgroupLimits::default(),
         None,

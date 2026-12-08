@@ -266,6 +266,25 @@ impl wit::Descriptor {
                 _ => None,
             })
     }
+
+    /// Whether the host must keep a live instance to run this app.
+    ///
+    /// Metadata-only apps (themes, folders, workspaces, form views, config,
+    /// locales, outbound policy) are projected from `describe()` and can be
+    /// dropped. Every declaration the host answers by calling a guest export
+    /// needs a worker: routes and methods (`handle-request`), assets
+    /// (`ui-asset`), widgets/dashboards (`ui-widget`), websites and inbound
+    /// TLS listeners.
+    #[must_use]
+    pub fn needs_process(&self) -> bool {
+        !self.routes().is_empty()
+            || !self.methods().is_empty()
+            || !self.assets().is_empty()
+            || !self.widgets().is_empty()
+            || !self.dashboards().is_empty()
+            || !self.website().is_empty()
+            || self.tls_server().is_some()
+    }
 }
 
 #[cfg(test)]

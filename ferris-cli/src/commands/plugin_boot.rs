@@ -14,13 +14,13 @@
 
 use crate::config::WasmConfig;
 use anyhow::{Context, Result};
+use ferris_api::app_metadata::MetadataBundle;
 use ferris_appd::cgroup::{Cgroup, CgroupLimits};
 use ferris_appd::registry::{ProcessApp, ProcessApps};
-use ferris_appd::sandbox::Sandbox;
 use ferris_appd::supervisor::{AppQueue, DEFAULT_APP_NICE};
 use ferris_core::{AppsConfig, Value};
 use ferris_db::{Column, Db, UpsertBuilder, UpsertSet};
-use ferris_wasm::{PluginStore, RuntimeConfig, SharedRuntime, load_component};
+use ferris_wasm::{Descriptor, PluginStore, RuntimeConfig, SharedRuntime};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -273,20 +273,21 @@ pub fn new_store(
     }))
 }
 
-/// Spawn one process per app configured with `isolation = "process"`.
+/// Spawn one process per app whose descriptor or world declares handlers.
 ///
 /// The host keeps the database and the RPC dispatcher; the worker only owns the
 /// component. `worlds` is the plugins directory, so the worker can load its
-/// `grants.toml` and mount `/world`.
+/// `grants.toml` and mount `/world`. Metadata-only apps never reach this
+/// function: they are projected from `describe()` and released.
 async fn spawn_process_apps(
     pool: Db,
     worlds: &Path,
     components: &[AppComponent],
+    process_names: &BTreeSet<String>,
     wasm: &WasmConfig,
     appd_binary: Option<&Path>,
 ) -> Result<Option<Arc<ProcessApps>>> {
-    let process_configs: Vec<_> = wasm.process_apps().collect();
-    if process_configs.is_empty() {
+    if process_names.is_empty() {
         return Ok(None);
     }
     let appd = match appd_binary {
@@ -294,24 +295,16 @@ async fn spawn_process_apps(
         None => default_appd_binary()?,
     };
     let host_api = ferris_appd::host_rpc::host_api(pool)?;
-    let mut apps = Vec::with_capacity(process_configs.len());
-    for (name, app_config) in process_configs {
-        let Some(found) = components.iter().find(|candidate| candidate.name == name) else {
+    let mut apps = Vec::with_capacity(process_names.len());
+    for name in process_names {
+        let Some(found) = components.iter().find(|candidate| &candidate.name == name) else {
             anyhow::bail!(
-                "app `{name}` is configured with isolation = \"process\" but {}/{} has no component",
+                "app `{name}` needs a process for its handlers but {}/{} has no component",
                 worlds.display(),
                 name
             );
         };
-        let sandbox = if app_config.sandbox {
-            Sandbox::Bubblewrap {
-                world: worlds.join(name),
-                ro_binds: Vec::new(),
-                unshare_net: true,
-            }
-        } else {
-            Sandbox::None
-        };
+        let app_config = wasm.apps.get(name).cloned().unwrap_or_default();
         let cgroup = app_config.cgroup_root.as_deref().and_then(|root| {
             Cgroup::new(Path::new(root), name)
                 .map_err(|error| {
@@ -328,16 +321,15 @@ async fn spawn_process_apps(
             app_config
                 .call_timeout_ms
                 .map(std::time::Duration::from_millis),
-            sandbox,
             cgroup,
             CgroupLimits::default(),
             Some(worlds.to_path_buf()),
         )
         .await
         .with_context(|| format!("spawn process app `{name}`"))?;
-        info!(app = %name, "process-isolated app started");
+        info!(app = %name, "process app started (handlers detected)");
         apps.push(ProcessApp {
-            name: name.to_string(),
+            name: name.clone(),
             caller: Arc::new(queue),
         });
     }
@@ -397,8 +389,8 @@ fn cache_directory(project_dir: Option<&Path>) -> Option<PathBuf> {
 /// The file cannot be read, is not a valid component, its metadata bundle is
 /// invalid (the error names the file and field), a `hooks.json` handler is not
 /// a method the app declares, or its `describe()` registration fails.
-pub async fn load(store: &Arc<PluginStore>, app: &AppComponent) -> Result<()> {
-    let component = load_component(&app.path)
+pub async fn load(store: &Arc<PluginStore>, app: &AppComponent) -> Result<bool> {
+    let bytes = std::fs::read(&app.path)
         .with_context(|| format!("cannot read app component {}", app.path.display()))?;
     let files = apply_files(store, app).await?;
     store.bind_service_user(&app.name).with_context(|| {
@@ -407,8 +399,8 @@ pub async fn load(store: &Arc<PluginStore>, app: &AppComponent) -> Result<()> {
             app.name
         )
     })?;
-    store
-        .swap_load_and_wire_owned(component, &app.name)
+    let plugin = store
+        .preload_component_owned(bytes, &app.name)
         .await
         .with_context(|| {
             format!(
@@ -417,6 +409,29 @@ pub async fn load(store: &Arc<PluginStore>, app: &AppComponent) -> Result<()> {
                 app.path.display()
             )
         })?;
+    let described = plugin
+        .describe()
+        .await
+        .with_context(|| format!("app `{}` failed to describe itself", app.name))?;
+    store.cache_descriptor(&app.name, described.clone());
+    // The host decides from `describe()` and the world's files: handlers need a
+    // worker; metadata and fixtures are projected and the instance is released.
+    let needs_process = described.needs_process()
+        || files
+            .as_ref()
+            .is_some_and(|(_, applied)| bundle_needs_process(&applied.bundle));
+    if needs_process {
+        // Mark before publishing: the in-process request and document-event
+        // paths are never wired for an app that executes in its own worker.
+        store.mark_process_only(&app.name);
+    }
+    store.publish_component(&plugin).await.with_context(|| {
+        format!(
+            "app `{}` failed to load from {}",
+            app.name,
+            app.path.display()
+        )
+    })?;
     // The component is live now: a virtual DocType/field provider can be bound
     // to its instance, and `hooks.json` can be checked against the methods the
     // descriptor actually publishes. Registration is the same call, keyed by
@@ -440,12 +455,21 @@ pub async fn load(store: &Arc<PluginStore>, app: &AppComponent) -> Result<()> {
             );
         }
     }
-    info!(
-        app = %app.name,
-        path = %app.path.display(),
-        "app plugin loaded"
-    );
-    Ok(())
+    if needs_process {
+        info!(
+            app = %app.name,
+            path = %app.path.display(),
+            "app plugin loaded in its own process"
+        );
+    } else {
+        store.unload(&app.name);
+        info!(
+            app = %app.name,
+            path = %app.path.display(),
+            "metadata-only app projected; live instance released"
+        );
+    }
+    Ok(needs_process)
 }
 
 /// Apply the metadata bundle of `app`'s world and register its `DocTypes`.
@@ -710,24 +734,17 @@ pub async fn bootstrap(
         return Ok(None);
     }
 
-    let process_names: std::collections::BTreeSet<String> = wasm
-        .process_apps()
-        .map(|(name, _)| name.to_string())
-        .collect();
     let discovered = all_discovered.clone();
     let store = new_store(pool.clone(), Some(&dir), Some(project_dir), wasm)?;
-    for name in &process_names {
-        store.mark_process_only(name);
-    }
     // Prepare every world and config before any component is published. The
     // preload reads each app's `requires-apps`; nothing is registered or
     // swapped yet, so a published app can never outrun its dependency.
-    let worlds = prepare_worlds(&store, &pool, &dir, &all_discovered).await?;
+    let worlds = prepare_worlds(&pool, &dir, &all_discovered).await?;
     // The service identity is resolved from the world's `plugin.toml` request
     // and `grants.toml` approval before any job can run as it. A requested role
     // the operator did not approve stops the boot naming app and role.
     bind_service_identities(&store, &worlds)?;
-    let (mut preloaded, requires) = preload_all(&store, &discovered).await?;
+    let (mut preloaded, requires, descriptors) = preload_all(&store, &discovered).await?;
     let ordered = order_by_dependencies(&discovered, &requires)?;
 
     // The files come before any component is published. Each app's bundle is
@@ -740,14 +757,49 @@ pub async fn bootstrap(
     // `DoctypeStore::load_into_registry`, which would register these names as
     // framework-origin rows and make every later bundle look reserved.
     let mut definitions = apply_metadata_files(&store, &pool, &ordered, &worlds).await?;
+    // Decide before publishing: a handler app is marked process-only so the
+    // host never wires its in-process request/hook path. Metadata-only apps are
+    // projected and then released, so they cost no live instance at idle.
+    let process_names: BTreeSet<String> = ordered
+        .iter()
+        .filter(|app| {
+            let descriptor = descriptors.get(&app.name);
+            let bundle = definitions
+                .get(&app.name)
+                .map(|(_, applied)| &applied.bundle);
+            descriptor.is_some_and(Descriptor::needs_process)
+                || bundle.is_some_and(bundle_needs_process)
+        })
+        .map(|app| app.name.clone())
+        .collect();
+    for name in &process_names {
+        store.mark_process_only(name);
+    }
     publish_ordered(&store, &ordered, &mut preloaded, &mut definitions).await?;
+    for app in &ordered {
+        if !process_names.contains(&app.name) {
+            store.unload(&app.name);
+            info!(
+                app = %app.name,
+                "metadata-only app projected; live instance released"
+            );
+        }
+    }
     info!(
         count = ordered.len(),
+        process = process_names.len(),
         dir = %dir.display(),
         "app plugins loaded"
     );
-    let process_apps =
-        spawn_process_apps(pool.clone(), &dir, &all_discovered, wasm, appd_binary).await?;
+    let process_apps = spawn_process_apps(
+        pool.clone(),
+        &dir,
+        &all_discovered,
+        &process_names,
+        wasm,
+        appd_binary,
+    )
+    .await?;
     Ok(Some((store, process_apps)))
 }
 
@@ -758,7 +810,6 @@ pub async fn bootstrap(
 /// race the first boot. `config.toml` is applied before `describe()`, so the
 /// guest and the first `config-get` already see the operator's values.
 async fn prepare_worlds(
-    store: &Arc<PluginStore>,
     pool: &Db,
     dir: &Path,
     discovered: &[AppComponent],
@@ -768,25 +819,6 @@ async fn prepare_worlds(
         let world = ferris_core::plugins::ensure_world_at(dir, &app.name)
             .with_context(|| format!("cannot prepare the world for app `{}`", app.name))?;
         debug!(app = %app.name, world = %world.display(), "app world ready");
-        // A world that declares document hooks or a patch runs published code
-        // from inside a document write. One instance would have that nested
-        // call wait on its own store, so the app needs at least two. The floor
-        // never lowers an operator override.
-        if world_needs_hook_instances(&world)? {
-            store
-                .ensure_min_instances_for_app(&app.name, 2)
-                .with_context(|| {
-                    format!(
-                        "app `{}` declares document hooks and needs at least two instances",
-                        app.name
-                    )
-                })?;
-            debug!(
-                app = %app.name,
-                instances = store.instances_of(&app.name),
-                "app declares document hooks; pool floor raised"
-            );
-        }
         if let Some(values) = read_world_config(&world)? {
             seed_config(pool, &app.name, &values)
                 .await
@@ -798,21 +830,22 @@ async fn prepare_worlds(
     Ok(worlds)
 }
 
-/// Whether a world's `hooks.json` declares a document hook or a patch.
+/// Whether a world's files declare work that only the guest can run.
 ///
-/// These are the handlers that run a published method synchronously inside a
-/// write, and therefore need a free instance. The scheduler table does not: it
-/// enqueues a job, so it already returns before the guest is re-entered.
-fn world_needs_hook_instances(world: &Path) -> Result<bool> {
-    let path = world.join("hooks.json");
-    if !path.is_file() {
-        return Ok(false);
+/// Document hooks, scheduler handlers, patches and virtual `DocType`s/fields
+/// execute app code in response to host events, so the app needs a worker even
+/// when its `describe()` is metadata-only. Fixtures, reports, print formats,
+/// scripts, actions and plain `DocType`s are host-side metadata.
+fn bundle_needs_process(bundle: &MetadataBundle) -> bool {
+    if let Some(hooks) = &bundle.hooks
+        && (!hooks.doc_events.is_empty() || !hooks.scheduler.is_empty() || !hooks.patch.is_empty())
+    {
+        return true;
     }
-    let raw = std::fs::read_to_string(&path)
-        .with_context(|| format!("cannot read {}", path.display()))?;
-    let hooks: ferris_api::app_metadata::HooksFile = serde_json::from_str(&raw)
-        .with_context(|| format!("{} is not a valid hooks.json", path.display()))?;
-    Ok(!hooks.doc_events.is_empty() || !hooks.patch.is_empty())
+    bundle
+        .doctypes
+        .iter()
+        .any(|file| file.meta.is_virtual || file.meta.fields.iter().any(|field| field.r#virtual))
 }
 
 /// Resolve every app's service principal from its world before publishing.
@@ -934,9 +967,11 @@ async fn preload_all(
 ) -> Result<(
     BTreeMap<String, Arc<ferris_wasm::PluginPool>>,
     BTreeMap<String, Vec<String>>,
+    BTreeMap<String, Descriptor>,
 )> {
     let mut preloaded = BTreeMap::new();
     let mut requires = BTreeMap::new();
+    let mut descriptors = BTreeMap::new();
     for app in apps {
         let bytes = std::fs::read(&app.path)
             .with_context(|| format!("cannot read app component {}", app.path.display()))?;
@@ -954,6 +989,7 @@ async fn preload_all(
             .describe()
             .await
             .with_context(|| format!("app `{}` failed to describe itself", app.name))?;
+        store.cache_descriptor(&app.name, described.clone());
         requires.insert(
             app.name.clone(),
             described
@@ -962,9 +998,10 @@ async fn preload_all(
                 .map(str::to_string)
                 .collect(),
         );
+        descriptors.insert(app.name.clone(), described);
         preloaded.insert(app.name.clone(), plugin);
     }
-    Ok((preloaded, requires))
+    Ok((preloaded, requires, descriptors))
 }
 
 /// Read every app's `requires-apps` and refuse a missing dependency or a cycle,
@@ -997,7 +1034,7 @@ pub async fn validate_dependencies(pool: Db, dir: &Path, apps: &[AppComponent]) 
                 .with_context(|| format!("cannot apply the config of app `{}`", app.name))?;
         }
     }
-    let (_, requires) = preload_all(&store, apps).await?;
+    let (_, requires, _) = preload_all(&store, apps).await?;
     order_by_dependencies(apps, &requires)?;
     Ok(())
 }
@@ -1340,33 +1377,25 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A world with document hooks or a patch needs two instances; the
-    /// scheduler table does not (it enqueues a job before re-entering).
+    /// Files that execute guest code need a worker; fixtures and plain metadata
+    /// do not.
     #[test]
-    fn a_world_with_document_hooks_needs_two_instances() {
-        let dir = scratch_dir("hooks-floor");
-        std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("hooks.json");
-        assert!(!world_needs_hook_instances(&dir).unwrap());
+    fn a_world_with_handlers_needs_a_process() {
+        fn bundle(raw: &str) -> MetadataBundle {
+            let mut bundle = MetadataBundle::new("probe", std::path::PathBuf::new());
+            bundle.hooks = Some(serde_json::from_str(raw).unwrap());
+            bundle
+        }
 
-        std::fs::write(&file, r#"{"doc_events":{}}"#).unwrap();
-        assert!(!world_needs_hook_instances(&dir).unwrap());
-
-        std::fs::write(
-            &file,
-            r#"{"doc_events":{"Task":{"validate":["crm.task.validate"]}}}"#,
-        )
-        .unwrap();
-        assert!(world_needs_hook_instances(&dir).unwrap());
-
-        std::fs::write(&file, r#"{"patch":{"Task":["crm.task.patch"]}}"#).unwrap();
-        assert!(world_needs_hook_instances(&dir).unwrap());
-
-        std::fs::write(&file, r#"{"scheduler":{"daily":["crm.task.run"]}}"#).unwrap();
-        assert!(
-            !world_needs_hook_instances(&dir).unwrap(),
-            "a scheduler entry enqueues a job; it does not re-enter from a write"
-        );
-        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(!bundle_needs_process(&bundle(r#"{"doc_events":{}}"#)));
+        assert!(bundle_needs_process(&bundle(
+            r#"{"doc_events":{"Task":{"validate":["crm.task.validate"]}}}"#
+        )));
+        assert!(bundle_needs_process(&bundle(
+            r#"{"patch":{"Task":["crm.task.patch"]}}"#
+        )));
+        assert!(bundle_needs_process(&bundle(
+            r#"{"scheduler":{"daily":["crm.task.run"]}}"#
+        )));
     }
 }

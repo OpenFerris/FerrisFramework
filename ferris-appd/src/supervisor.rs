@@ -21,7 +21,6 @@ use crate::cgroup::{Cgroup, CgroupLimits};
 use crate::protocol::{
     HostToWorker, ProcessDescriptor, WireRequest, WorkerToHost, read_frame, write_frame,
 };
-use crate::sandbox::Sandbox;
 
 /// How long the supervisor waits for a spawned worker to bind and describe.
 ///
@@ -49,7 +48,6 @@ pub struct Worker {
     api: Arc<dyn HostApi>,
     priority: i32,
     call_timeout: Option<Duration>,
-    sandbox: Sandbox,
     cgroup: Option<Cgroup>,
     cgroup_limits: CgroupLimits,
     worlds: Option<PathBuf>,
@@ -98,7 +96,6 @@ impl Worker {
             api,
             priority,
             call_timeout,
-            Sandbox::None,
             None,
             CgroupLimits::default(),
             None,
@@ -106,12 +103,12 @@ impl Worker {
         .await
     }
 
-    /// Spawn with the full OS policy: nice, liveness, sandbox and cgroup.
+    /// Spawn with the full OS policy: nice, liveness and cgroup.
     ///
     /// # Errors
     ///
-    /// The socket/child fails, the worker does not describe itself, the
-    /// sandbox launcher is missing, or the cgroup cannot be attached.
+    /// The socket/child fails, the worker does not describe itself, or the
+    /// cgroup cannot be attached.
     #[allow(clippy::too_many_arguments)]
     pub async fn spawn_in(
         binary: impl Into<PathBuf>,
@@ -120,7 +117,6 @@ impl Worker {
         api: Arc<dyn HostApi>,
         priority: i32,
         call_timeout: Option<Duration>,
-        sandbox: Sandbox,
         cgroup: Option<Cgroup>,
         cgroup_limits: CgroupLimits,
         worlds: Option<PathBuf>,
@@ -137,7 +133,6 @@ impl Worker {
             &rpc,
             api.clone(),
             priority,
-            &sandbox,
             worlds.as_deref(),
         )
         .await?;
@@ -160,7 +155,6 @@ impl Worker {
             api,
             priority,
             call_timeout,
-            sandbox,
             cgroup,
             cgroup_limits,
             worlds,
@@ -451,7 +445,6 @@ impl Worker {
             &self.rpc,
             self.api.clone(),
             self.priority,
-            &self.sandbox,
             self.worlds.as_deref(),
         )
         .await?;
@@ -672,7 +665,6 @@ impl AppQueue {
             api,
             DEFAULT_APP_NICE,
             None,
-            Sandbox::None,
             None,
             CgroupLimits::default(),
             None,
@@ -694,7 +686,6 @@ impl AppQueue {
         api: Arc<dyn HostApi>,
         priority: i32,
         call_timeout: Option<Duration>,
-        sandbox: Sandbox,
         cgroup: Option<Cgroup>,
         cgroup_limits: CgroupLimits,
         worlds: Option<PathBuf>,
@@ -708,7 +699,6 @@ impl AppQueue {
             api,
             priority,
             call_timeout,
-            sandbox,
             cgroup,
             cgroup_limits,
             worlds,
@@ -924,7 +914,6 @@ async fn spawn_parts(
     rpc: &Path,
     api: Arc<dyn HostApi>,
     priority: i32,
-    sandbox: &Sandbox,
     worlds: Option<&Path>,
 ) -> Result<(Child, UnixStream, ProcessDescriptor)> {
     let _ = std::fs::remove_file(control);
@@ -949,18 +938,6 @@ async fn spawn_parts(
     if let Some(worlds) = worlds {
         command.arg("--worlds").arg(worlds);
     }
-    let mut ro_binds = vec![binary.to_path_buf(), component.to_path_buf()];
-    if let Some(worlds) = worlds {
-        ro_binds.push(worlds.to_path_buf());
-    }
-    let mut rw_binds = Vec::new();
-    if let Some(parent) = control.parent() {
-        rw_binds.push(parent.to_path_buf());
-    }
-    if let Some(parent) = rpc.parent() {
-        rw_binds.push(parent.to_path_buf());
-    }
-    let command = sandbox.wrap(command, &ro_binds, &rw_binds)?;
     let mut command = tokio::process::Command::from(command);
     let mut child = command
         .stdout(Stdio::inherit())

@@ -107,6 +107,7 @@ pub(super) fn app_core_wasm_path_in(
     wasm_target::component_path(target_dir, target, package_name, profile)
 }
 
+/// Publish the component and return whether it needs its own process.
 pub(super) fn load_plugin(
     rt: &tokio::runtime::Runtime,
     plugins: &Arc<PluginStore>,
@@ -114,7 +115,7 @@ pub(super) fn load_plugin(
     package_name: &str,
     apps: &ferris_core::AppsConfig,
     target: &str,
-) -> Result<()> {
+) -> Result<bool> {
     let core_wasm = app_core_wasm_path(project_dir, target, package_name, "dev");
     if !core_wasm.exists() {
         anyhow::bail!(
@@ -133,7 +134,7 @@ pub(super) fn load_plugin(
     // Same publication path as `ferris serve` (compile → register DocTypes and
     // lifecycle events → publish), so a component cannot pass in dev and fail
     // in production for a reason that belongs to the boot order.
-    rt.block_on(plugin_boot::load(
+    let needs_process = rt.block_on(plugin_boot::load(
         plugins,
         &AppComponent {
             name: package_name.to_string(),
@@ -153,7 +154,7 @@ pub(super) fn load_plugin(
             "development mode trusts every capability and declared HTTP host; no grants.toml is required"
         );
     }
-    Ok(())
+    Ok(needs_process)
 }
 
 pub(super) fn rebuild_and_reload(
@@ -163,14 +164,14 @@ pub(super) fn rebuild_and_reload(
     package_name: &str,
     apps: &ferris_core::AppsConfig,
     verbose: bool,
-) -> Result<()> {
+) -> Result<bool> {
     let target = build_app_wasm(project_dir, package_name, !verbose)?;
-    load_plugin(rt, plugins, project_dir, package_name, apps, &target)?;
+    let needs_process = load_plugin(rt, plugins, project_dir, package_name, apps, &target)?;
     // The router table is built once at boot, so a route the new component
     // declares is not mounted until `ferris dev` restarts.
     tracing::warn!(
         app = %package_name,
         "hot reload replaced the component; routes declared only by the new component are not mounted until restart"
     );
-    Ok(())
+    Ok(needs_process)
 }

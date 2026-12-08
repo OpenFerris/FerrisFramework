@@ -44,6 +44,13 @@ pub struct PluginStore {
     /// Cleared by nothing on purpose: a reload keeps the operator's choice for
     /// the app, and an app that disappears keeps a harmless entry.
     pub(super) app_instances: RwLock<HashMap<String, usize>>,
+    /// The `describe()` projection of every app, kept after [`Self::unload`].
+    ///
+    /// A metadata-only app has no live instance after boot, but `/plugins/{name}`
+    /// and the Desk still need its descriptor. Execution apps keep the same
+    /// cache so a descriptor read never re-enters the guest.
+    pub(super) descriptors:
+        RwLock<HashMap<String, crate::ferris::framework::descriptor::Descriptor>>,
     /// Name of the most recently swapped app; the default for the name-less
     /// accessors (doctype events, jobs, `describe`).
     pub(super) current: RwLock<Option<String>>,
@@ -186,6 +193,7 @@ impl PluginStore {
             plugins: RwLock::new(HashMap::new()),
             process_only: RwLock::new(std::collections::HashSet::new()),
             app_instances: RwLock::new(HashMap::new()),
+            descriptors: RwLock::new(HashMap::new()),
             current: RwLock::new(None),
             synced: Mutex::new(HashMap::new()),
             outbox_ready: AtomicBool::new(false),
@@ -224,6 +232,17 @@ impl PluginStore {
     #[must_use]
     pub fn is_process_only(&self, name: &str) -> bool {
         self.process_only.read().contains(name)
+    }
+
+    /// Keep an app's `describe()` result available after its instance is gone.
+    pub fn cache_descriptor(
+        &self,
+        name: &str,
+        descriptor: crate::ferris::framework::descriptor::Descriptor,
+    ) {
+        self.descriptors
+            .write()
+            .insert(name.to_string(), descriptor);
     }
 
     pub fn set_dev_trust_declared(&self, trusted: bool) {

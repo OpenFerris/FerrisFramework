@@ -32,6 +32,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Cambiado
 
+- **El sandbox OS del worker desaparece.** Se eliminan `sandbox.rs`, el
+  `Sandbox::Bubblewrap` del supervisor, la clave `[wasm.apps.<app>] sandbox` y
+  el check de `bwrap` en `ferris doctor`, y el perfil `sandboxed` de
+  `RuntimeConfig` (solo tests/embedders). El aislamiento queda en el sandbox
+  WASM (capabilities, mundo montado, escáner de artefactos) y, si el operador
+  lo pide, en `nice`/cgroup/liveness.
+- **`ferris-appd` se elige automáticamente.** Desaparece `isolation =
+  "process"`: una app que declara handlers (rutas, métodos, assets, widgets,
+  dashboards, website, listener TLS, hooks o DocTypes virtuales) corre en su
+  worker; una app que solo declara metadata o fixtures se proyecta desde
+  `describe()` y **se libera**, sin instancia viva ni proceso. El descriptor
+  queda cacheado para `/plugins/<app>`. Esto reduce el idle de un bench con
+  apps de metadata de ~400 MB a ~150–180 MB y elimina el suelo de dos
+  instancias para hooks (esos eventos los ejecuta el worker).
 - **`make` sustituye al script `build`.** `make build` compila el Desk SPA, el
   binario `ferris` y `ferris-appd` (el worker de proceso) con el toolchain del
   contenedor; `PROFILE=release` produce la variante de release. El resto de
