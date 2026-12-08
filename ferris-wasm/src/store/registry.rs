@@ -444,7 +444,9 @@ impl PluginStore {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .retain(|(app, _), _| app != name);
         self.forget_prepared(name);
-        self.service_users.write().remove(name);
+        // Keep the service principal: a process app whose host instance is
+        // released still runs jobs and scheduler hooks, and they resolve the
+        // same identity. The map is tiny and keyed by app name.
         let mut current = self.current.write();
         if current.as_deref() == Some(name) {
             *current = None;

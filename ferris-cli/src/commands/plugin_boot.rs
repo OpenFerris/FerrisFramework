@@ -420,6 +420,10 @@ pub async fn load(store: &Arc<PluginStore>, app: &AppComponent) -> Result<bool> 
         || files
             .as_ref()
             .is_some_and(|(_, applied)| bundle_needs_process(&applied.bundle));
+    let keep_host = needs_process
+        && files
+            .as_ref()
+            .is_some_and(|(_, applied)| bundle_needs_host_instance(&applied.bundle));
     if needs_process {
         // Mark before publishing: the in-process request and document-event
         // paths are never wired for an app that executes in its own worker.
@@ -455,19 +459,27 @@ pub async fn load(store: &Arc<PluginStore>, app: &AppComponent) -> Result<bool> 
             );
         }
     }
-    if needs_process {
+    if needs_process && keep_host {
         info!(
             app = %app.name,
             path = %app.path.display(),
-            "app plugin loaded in its own process"
+            "app plugin loaded in its own process; host instance kept for virtual DocTypes"
         );
     } else {
         store.unload(&app.name);
-        info!(
-            app = %app.name,
-            path = %app.path.display(),
-            "metadata-only app projected; live instance released"
-        );
+        if needs_process {
+            info!(
+                app = %app.name,
+                path = %app.path.display(),
+                "process app metadata projected; live instance released"
+            );
+        } else {
+            info!(
+                app = %app.name,
+                path = %app.path.display(),
+                "metadata-only app projected; live instance released"
+            );
+        }
     }
     Ok(needs_process)
 }
@@ -772,6 +784,15 @@ pub async fn bootstrap(
         })
         .map(|app| app.name.clone())
         .collect();
+    let virtual_names: BTreeSet<String> = ordered
+        .iter()
+        .filter(|app| {
+            definitions
+                .get(&app.name)
+                .is_some_and(|(_, applied)| bundle_needs_host_instance(&applied.bundle))
+        })
+        .map(|app| app.name.clone())
+        .collect();
     for name in &process_names {
         store.mark_process_only(name);
     }
@@ -800,6 +821,20 @@ pub async fn bootstrap(
         appd_binary,
     )
     .await?;
+    for name in &process_names {
+        if virtual_names.contains(name) {
+            info!(
+                app = %name,
+                "process app keeps a host instance for its virtual DocTypes"
+            );
+        } else {
+            store.unload(name);
+            info!(
+                app = %name,
+                "process app metadata projected; live instance released"
+            );
+        }
+    }
     Ok(Some((store, process_apps)))
 }
 
@@ -828,6 +863,19 @@ async fn prepare_worlds(
         worlds.insert(app.name.clone(), world);
     }
     Ok(worlds)
+}
+
+/// Whether the app needs a host instance even though it runs in a worker.
+///
+/// Virtual `DocType`s/fields are backed by `virtual-call`/`virtual-field`
+/// providers registered on a live `PluginStore` instance. They keep that
+/// instance; every other handler app releases it and the worker serves its
+/// UI/jobs through the queue.
+fn bundle_needs_host_instance(bundle: &MetadataBundle) -> bool {
+    bundle
+        .doctypes
+        .iter()
+        .any(|file| file.meta.is_virtual || file.meta.fields.iter().any(|field| field.r#virtual))
 }
 
 /// Whether a world's files declare work that only the guest can run.

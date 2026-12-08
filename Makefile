@@ -48,7 +48,7 @@ BIN_DIR := $(TARGET_DIR)/$(PROFILE)
 FERRIS := $(BIN_DIR)/ferris
 FERRIS_APPD := $(BIN_DIR)/ferris-appd
 
-.PHONY: help all build image bin appd wasm desk dev test check lint fmt i18n \
+.PHONY: help all build image bin appd wasm desk dev dev-release test check lint fmt i18n \
 	desk-check ci smoke doctor clean check-user check-rust check-node \
 	check-wasm check-toolchain
 
@@ -63,6 +63,7 @@ help:
 		'  make desk        Desk SPA (builds the wasm handles first)' \
 		'  make wasm        Desk wasm handles only' \
 		'  make dev         build, then run ferris dev (ARGS=..., DEV_DIR=...)' \
+		'  make dev-release same, with the release server/appd (low RSS)' \
 		'  make smoke       full dev flow on a throwaway bench (init/new/dev)' \
 		'  make test        cargo test --workspace (serial, bounded build)' \
 		'  make check       cargo check --all-targets + cargo check-cli' \
@@ -129,6 +130,11 @@ build: all
 
 dev: bin
 	cd "$(DEV_DIR)" && "$(abspath $(FERRIS))" dev $(ARGS)
+
+# The release server/appd keep the same dev app build but use ~100 MB less RSS
+# than the debug binaries. Useful for a large app/database on a dev machine.
+dev-release:
+	$(MAKE) PROFILE=release dev DEV_DIR="$(DEV_DIR)" ARGS="$(ARGS)"
 
 doctor: bin
 	cd "$(DEV_DIR)" && "$(abspath $(FERRIS))" doctor $(ARGS)

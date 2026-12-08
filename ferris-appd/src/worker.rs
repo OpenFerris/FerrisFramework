@@ -187,6 +187,68 @@ pub async fn run(
                     .await?;
                 }
             },
+            HostToWorker::UiAsset { path } => match plugin.ui_asset(&path).await {
+                Ok(bytes) => {
+                    write_frame(&mut stream, &WorkerToHost::UiAsset { bytes }).await?;
+                }
+                Err(error) => {
+                    write_frame(
+                        &mut stream,
+                        &WorkerToHost::Error {
+                            message: error.to_string(),
+                        },
+                    )
+                    .await?;
+                }
+            },
+            HostToWorker::UiWidget {
+                widget,
+                params,
+                user,
+            } => {
+                let user = user.as_ref().map(crate::protocol::user_from_context);
+                match plugin.ui_widget_as(&widget, &params, user).await {
+                    Ok(markup) => {
+                        write_frame(&mut stream, &WorkerToHost::UiWidget { markup }).await?;
+                    }
+                    Err(error) => {
+                        write_frame(
+                            &mut stream,
+                            &WorkerToHost::Error {
+                                message: error.to_string(),
+                            },
+                        )
+                        .await?;
+                    }
+                }
+            }
+            HostToWorker::Job {
+                job_type,
+                payload,
+                user,
+                timeout_ms,
+                job_id,
+            } => {
+                let user = user.as_ref().map(crate::protocol::user_from_context);
+                let timeout = timeout_ms.map(std::time::Duration::from_millis);
+                match plugin
+                    .on_job(&job_type, &payload, user, timeout, job_id.as_deref())
+                    .await
+                {
+                    Ok(output) => {
+                        write_frame(&mut stream, &WorkerToHost::Job { output }).await?;
+                    }
+                    Err(error) => {
+                        write_frame(
+                            &mut stream,
+                            &WorkerToHost::Error {
+                                message: error.to_string(),
+                            },
+                        )
+                        .await?;
+                    }
+                }
+            }
             HostToWorker::Shutdown => break,
         }
     }

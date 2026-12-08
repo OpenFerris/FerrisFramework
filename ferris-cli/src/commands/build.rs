@@ -14,7 +14,7 @@ pub fn run(args: super::BuildArgs, config: &CliConfig) -> Result<()> {
     let app_dir = resolve_app_dir(config, args.app.as_deref())?;
     project::check_project_exists(&app_dir)?;
 
-    let package_name = build_plugin(&app_dir, &args.profile)?;
+    let package_name = build_plugin(&app_dir, &args.profile, config.wasm.backtraces)?;
     write_package(&app_dir, &package_name)?;
     info!(
         "Build completed successfully! Catalogue package: {}/{package_name}.wasm",
@@ -150,7 +150,7 @@ pub(crate) fn package_name(project_dir: &Path) -> Result<String> {
 /// Returns the package name. `deploy` calls this instead of a bare
 /// `cargo build --release`, which produced a `.wasm` that was never turned into
 /// a component and therefore never deployed.
-pub(super) fn build_plugin(project_dir: &Path, profile: &str) -> Result<String> {
+pub(super) fn build_plugin(project_dir: &Path, profile: &str, debug_info: bool) -> Result<String> {
     let package_name = package_name(project_dir)?;
     // Resolve once and thread the triple through: an app with no declaration
     // but an existing wasip2 artifact builds wasip2, and the wrap below reads
@@ -158,10 +158,15 @@ pub(super) fn build_plugin(project_dir: &Path, profile: &str) -> Result<String> 
     let target = super::dev::resolve_wasm_target(project_dir, &package_name);
     info!("Building {} for {target} ({profile})", package_name);
 
-    let status = std::process::Command::new("cargo")
-        .current_dir(project_dir)
-        .args(["build", "--target", &target, "--profile", profile])
-        .status()?;
+    let mut cmd = std::process::Command::new("cargo");
+    cmd.current_dir(project_dir)
+        .args(["build", "--target", &target, "--profile", profile]);
+    if profile == "dev" && !debug_info {
+        // Same policy as `ferris dev`: no DWARF in a dev component unless the
+        // operator enabled `[wasm] backtraces`.
+        cmd.env("CARGO_PROFILE_DEV_DEBUG", "0");
+    }
+    let status = cmd.status()?;
     if !status.success() {
         return Err(anyhow::anyhow!("WASM build failed"));
     }

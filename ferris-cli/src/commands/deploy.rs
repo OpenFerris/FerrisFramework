@@ -30,7 +30,7 @@ pub fn run(args: super::DeployArgs, config: &CliConfig) -> Result<()> {
 
     if !args.skip_build {
         info!("Building the plugin...");
-        super::build::build_plugin(&project_dir, "release")?;
+        super::build::build_plugin(&project_dir, "release", false)?;
     }
 
     match args.target {

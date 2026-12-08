@@ -779,6 +779,9 @@ pub async fn build_router(
         let plugin_router = plugin_router
             .layer(from_fn_with_state(auth_state.clone(), bind_plugin_user))
             .layer(from_fn(bind_client_identity))
+            // The process registry lets the asset/widget handlers forward to the
+            // worker once the host released its metadata instance.
+            .layer(axum::Extension(settings.process_apps.clone()))
             .with_state(plugins.clone());
         router = router.nest("/plugins", plugin_router);
         info!(

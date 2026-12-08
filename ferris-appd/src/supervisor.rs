@@ -298,6 +298,11 @@ impl Worker {
             WorkerToHost::StreamReply { .. } => {
                 bail!("unexpected `StreamReply` answer to a request")
             }
+            WorkerToHost::UiAsset { .. }
+            | WorkerToHost::UiWidget { .. }
+            | WorkerToHost::Job { .. } => {
+                bail!("unexpected UI/job answer to a request")
+            }
             WorkerToHost::Ready { .. } => {
                 bail!("unexpected `Ready` answer to a request")
             }
@@ -374,6 +379,85 @@ impl Worker {
         }
     }
 
+    /// Serve one UI asset through the worker's `ui-asset`.
+    ///
+    /// # Errors
+    ///
+    /// The guest rejected the path, trapped, or the worker died.
+    pub async fn ui_asset(&mut self, path: &str) -> Result<Vec<u8>> {
+        write_frame(
+            &mut self.stream,
+            &HostToWorker::UiAsset {
+                path: path.to_string(),
+            },
+        )
+        .await?;
+        match read_frame::<_, WorkerToHost>(&mut self.stream).await? {
+            WorkerToHost::UiAsset { bytes } => Ok(bytes),
+            WorkerToHost::Error { message } => bail!("{message}"),
+            other => bail!("unexpected worker answer to ui-asset: {other:?}"),
+        }
+    }
+
+    /// Render one widget's SSR markup through `ui-widget`.
+    ///
+    /// # Errors
+    ///
+    /// The guest rejected the widget, trapped, or the worker died.
+    pub async fn ui_widget(
+        &mut self,
+        widget: &str,
+        params: &[(String, String)],
+        user: Option<UserContext>,
+    ) -> Result<String> {
+        write_frame(
+            &mut self.stream,
+            &HostToWorker::UiWidget {
+                widget: widget.to_string(),
+                params: params.to_vec(),
+                user,
+            },
+        )
+        .await?;
+        match read_frame::<_, WorkerToHost>(&mut self.stream).await? {
+            WorkerToHost::UiWidget { markup } => Ok(markup),
+            WorkerToHost::Error { message } => bail!("{message}"),
+            other => bail!("unexpected worker answer to ui-widget: {other:?}"),
+        }
+    }
+
+    /// Run one `handle-job` in the worker.
+    ///
+    /// # Errors
+    ///
+    /// The guest rejected the job, trapped, or the worker died.
+    pub async fn job(
+        &mut self,
+        job_type: &str,
+        payload: &str,
+        user: Option<UserContext>,
+        timeout: Option<Duration>,
+        job_id: Option<&str>,
+    ) -> Result<String> {
+        write_frame(
+            &mut self.stream,
+            &HostToWorker::Job {
+                job_type: job_type.to_string(),
+                payload: payload.to_string(),
+                user,
+                timeout_ms: timeout
+                    .map(|limit| u64::try_from(limit.as_millis()).unwrap_or(u64::MAX)),
+                job_id: job_id.map(str::to_string),
+            },
+        )
+        .await?;
+        match read_frame::<_, WorkerToHost>(&mut self.stream).await? {
+            WorkerToHost::Job { output } => Ok(output),
+            WorkerToHost::Error { message } => bail!("{message}"),
+            other => bail!("unexpected worker answer to handle-job: {other:?}"),
+        }
+    }
+
     /// Forward one `DocType` lifecycle event to the worker.
     ///
     /// # Errors
@@ -423,6 +507,11 @@ impl Worker {
             WorkerToHost::Error { message } => bail!("{message}"),
             WorkerToHost::Response { .. } | WorkerToHost::Ready { .. } => {
                 bail!("unexpected worker answer to a doctype event")
+            }
+            WorkerToHost::UiAsset { .. }
+            | WorkerToHost::UiWidget { .. }
+            | WorkerToHost::Job { .. } => {
+                bail!("unexpected UI/job answer to a doctype event")
             }
         }
     }
@@ -511,6 +600,24 @@ enum Queued {
         peer: String,
         reply: oneshot::Sender<Result<Vec<u8>>>,
     },
+    UiAsset {
+        path: String,
+        reply: oneshot::Sender<Result<Vec<u8>>>,
+    },
+    UiWidget {
+        widget: String,
+        params: Vec<(String, String)>,
+        user: Option<UserContext>,
+        reply: oneshot::Sender<Result<String>>,
+    },
+    Job {
+        job_type: String,
+        payload: String,
+        user: Option<UserContext>,
+        timeout: Option<Duration>,
+        job_id: Option<String>,
+        reply: oneshot::Sender<Result<String>>,
+    },
 }
 
 /// A FIFO queue in front of one app process.
@@ -581,6 +688,36 @@ pub trait AppCaller: Send + Sync {
         let _ = (stream_id, data, peer);
         anyhow::bail!("process datagrams are not supported by this caller")
     }
+
+    /// Serve one UI asset through the app process.
+    async fn ui_asset(&self, path: &str) -> Result<Vec<u8>> {
+        let _ = path;
+        anyhow::bail!("process UI assets are not supported by this caller")
+    }
+
+    /// Render one widget's SSR markup through the app process.
+    async fn ui_widget(
+        &self,
+        widget: &str,
+        params: &[(String, String)],
+        user: Option<UserContext>,
+    ) -> Result<String> {
+        let _ = (widget, params, user);
+        anyhow::bail!("process UI widgets are not supported by this caller")
+    }
+
+    /// Run one `handle-job` in the app process.
+    async fn job(
+        &self,
+        job_type: &str,
+        payload: &str,
+        user: Option<UserContext>,
+        timeout: Option<Duration>,
+        job_id: Option<&str>,
+    ) -> Result<String> {
+        let _ = (job_type, payload, user, timeout, job_id);
+        anyhow::bail!("process jobs are not supported by this caller")
+    }
 }
 
 #[derive(Clone)]
@@ -643,6 +780,30 @@ impl AppCaller for AppQueue {
 
     async fn datagram(&self, stream_id: &str, data: &[u8], peer: &str) -> Result<Vec<u8>> {
         Self::datagram(self, stream_id, data, peer).await
+    }
+
+    async fn ui_asset(&self, path: &str) -> Result<Vec<u8>> {
+        Self::ui_asset(self, path).await
+    }
+
+    async fn ui_widget(
+        &self,
+        widget: &str,
+        params: &[(String, String)],
+        user: Option<UserContext>,
+    ) -> Result<String> {
+        Self::ui_widget(self, widget, params, user).await
+    }
+
+    async fn job(
+        &self,
+        job_type: &str,
+        payload: &str,
+        user: Option<UserContext>,
+        timeout: Option<Duration>,
+        job_id: Option<&str>,
+    ) -> Result<String> {
+        Self::job(self, job_type, payload, user, timeout, job_id).await
     }
 }
 
@@ -758,6 +919,32 @@ impl AppQueue {
                         reply,
                     } => {
                         let result = worker.datagram(&stream_id, &data, &peer).await;
+                        let _ = reply.send(result);
+                    }
+                    Queued::UiAsset { path, reply } => {
+                        let result = worker.ui_asset(&path).await;
+                        let _ = reply.send(result);
+                    }
+                    Queued::UiWidget {
+                        widget,
+                        params,
+                        user,
+                        reply,
+                    } => {
+                        let result = worker.ui_widget(&widget, &params, user).await;
+                        let _ = reply.send(result);
+                    }
+                    Queued::Job {
+                        job_type,
+                        payload,
+                        user,
+                        timeout,
+                        job_id,
+                        reply,
+                    } => {
+                        let result = worker
+                            .job(&job_type, &payload, user, timeout, job_id.as_deref())
+                            .await;
                         let _ = reply.send(result);
                     }
                 }
@@ -903,6 +1090,69 @@ impl AppQueue {
             .await
             .map_err(|_| anyhow::anyhow!("the app queue dropped the datagram"))?
     }
+
+    /// Serve one UI asset through the worker queue.
+    pub async fn ui_asset(&self, path: &str) -> Result<Vec<u8>> {
+        let (reply, answer) = oneshot::channel();
+        self.sender
+            .send(Queued::UiAsset {
+                path: path.to_string(),
+                reply,
+            })
+            .await
+            .map_err(|_| anyhow::anyhow!("the app queue is closed"))?;
+        answer
+            .await
+            .map_err(|_| anyhow::anyhow!("the app queue dropped the UI asset"))?
+    }
+
+    /// Render one widget through the worker queue.
+    pub async fn ui_widget(
+        &self,
+        widget: &str,
+        params: &[(String, String)],
+        user: Option<UserContext>,
+    ) -> Result<String> {
+        let (reply, answer) = oneshot::channel();
+        self.sender
+            .send(Queued::UiWidget {
+                widget: widget.to_string(),
+                params: params.to_vec(),
+                user,
+                reply,
+            })
+            .await
+            .map_err(|_| anyhow::anyhow!("the app queue is closed"))?;
+        answer
+            .await
+            .map_err(|_| anyhow::anyhow!("the app queue dropped the UI widget"))?
+    }
+
+    /// Run one `handle-job` through the worker queue.
+    pub async fn job(
+        &self,
+        job_type: &str,
+        payload: &str,
+        user: Option<UserContext>,
+        timeout: Option<Duration>,
+        job_id: Option<&str>,
+    ) -> Result<String> {
+        let (reply, answer) = oneshot::channel();
+        self.sender
+            .send(Queued::Job {
+                job_type: job_type.to_string(),
+                payload: payload.to_string(),
+                user,
+                timeout,
+                job_id: job_id.map(str::to_string),
+                reply,
+            })
+            .await
+            .map_err(|_| anyhow::anyhow!("the app queue is closed"))?;
+        answer
+            .await
+            .map_err(|_| anyhow::anyhow!("the app queue dropped the job"))?
+    }
 }
 
 #[allow(clippy::wildcard_enum_match_arm, clippy::too_many_arguments)]
@@ -971,6 +1221,9 @@ async fn spawn_parts(
         WorkerToHost::Response { .. }
         | WorkerToHost::Error { .. }
         | WorkerToHost::StreamReply { .. }
+        | WorkerToHost::UiAsset { .. }
+        | WorkerToHost::UiWidget { .. }
+        | WorkerToHost::Job { .. }
         | WorkerToHost::Ack => {
             let _ = child.start_kill();
             bail!("unexpected worker handshake: expected `Ready`");

@@ -20,6 +20,7 @@ use serde::Deserialize;
 use tracing::warn;
 
 use super::plugins::{PLUGIN_BODY_LIMIT_BYTES, run_plugin};
+use super::process_app::ProcessApps;
 use crate::client_identity::PluginClientIdentity;
 
 /// Ambient identity bound to plugin HTTP requests. Resolved from the desk
@@ -78,6 +79,7 @@ pub(super) async fn plugin_describe(
 /// back to `application/octet-stream`.
 pub(super) async fn plugin_ui_asset(
     State(plugins): State<Arc<PluginStore>>,
+    Extension(process_apps): Extension<Option<Arc<ProcessApps>>>,
     AxumPath((name, path)): AxumPath<(String, String)>,
     headers: HeaderMap,
     uri: Uri,
@@ -118,6 +120,20 @@ pub(super) async fn plugin_ui_asset(
             uri.query(),
             headers.get(header::IF_NONE_MATCH),
         ));
+    }
+    // The worker owns the app's `ui-asset` export once the host releases its
+    // metadata instance. Serve it through the same queue as requests.
+    if let Some(process) = process_apps.as_ref().and_then(|apps| apps.get(&name)) {
+        return match process.caller.ui_asset(&path).await {
+            Ok(bytes) => Ok(asset_response(
+                bytes,
+                content_type,
+                &path,
+                uri.query(),
+                headers.get(header::IF_NONE_MATCH),
+            )),
+            Err(_) => Err(StatusCode::NOT_FOUND),
+        };
     }
     let asset_path = path.clone();
     let bytes = run_plugin(plugins.ui_asset(&name, &asset_path)).await;
@@ -249,6 +265,7 @@ pub(super) struct WidgetSsrQuery {
 /// hydrates.
 pub(super) async fn plugin_ui_widget(
     State(plugins): State<Arc<PluginStore>>,
+    Extension(process_apps): Extension<Option<Arc<ProcessApps>>>,
     AxumPath((name, widget)): AxumPath<(String, String)>,
     Extension(PluginUser(user)): Extension<PluginUser>,
     AxumQuery(query): AxumQuery<WidgetSsrQuery>,
@@ -263,7 +280,16 @@ pub(super) async fn plugin_ui_widget(
         .unwrap_or_default();
     // Bind the ambient session so SSR that reads documents is authorized as
     // the real caller — the same identity the live widget will read as.
-    let html = run_plugin(plugins.ui_widget_as(&name, &widget, &params, user)).await;
+    let html = if let Some(process) = process_apps.as_ref().and_then(|apps| apps.get(&name)) {
+        let user = user.as_ref().map(|user| ferris_wasm::UserContext {
+            name: user.id.clone(),
+            email: user.email.clone(),
+            roles: user.roles.clone(),
+        });
+        process.caller.ui_widget(&widget, &params, user).await
+    } else {
+        run_plugin(plugins.ui_widget_as(&name, &widget, &params, user)).await
+    };
     match html {
         Ok(html) => axum::response::Response::builder()
             .header("content-type", "text/html; charset=utf-8")
@@ -669,6 +695,7 @@ mod tests {
         ));
         let outcome = plugin_ui_asset(
             State(store),
+            Extension(None),
             AxumPath(("missing".to_string(), "ui/app.js".to_string())),
             HeaderMap::new(),
             Uri::from_static("/plugins/missing/asset/ui/app.js"),

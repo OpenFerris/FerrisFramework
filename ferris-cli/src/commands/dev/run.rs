@@ -66,7 +66,12 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
 
     // 3. Build the app to a wasm component. The target it declared decides
     // both the `cargo build --target` and where the artifact is read from.
-    let target = build_app_wasm(&project_dir, &package_name, !verbose)?;
+    let target = build_app_wasm(
+        &project_dir,
+        &package_name,
+        !verbose,
+        config.wasm.backtraces,
+    )?;
 
     // 3b. The Desk is the Solid SPA: make sure its bundle exists (build it with
     // Bun on the first run). The server serves it at `/`, so the URL printed
@@ -195,6 +200,7 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
                         &package_name,
                         &reload_config.apps,
                         verbose,
+                        reload_config.wasm.backtraces,
                     ) {
                         Ok(needs_process) => needs_process,
                         Err(e) => {

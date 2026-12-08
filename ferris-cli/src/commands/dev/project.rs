@@ -27,12 +27,19 @@ pub(crate) fn build_app_wasm(
     project_dir: &Path,
     package_name: &str,
     quiet: bool,
+    debug_info: bool,
 ) -> Result<String> {
     let target = resolve_wasm_target(project_dir, package_name);
     info!("Building app {} ({target})...", package_name);
     let mut cmd = std::process::Command::new("cargo");
     cmd.current_dir(project_dir)
         .args(["build", "--target", &target, "--profile", "dev"]);
+    if !debug_info {
+        // Dev components are not shipped: DWARF is ~80% of a large component
+        // and the host and the worker both retain the bytes. Backtraces are the
+        // only consumer, so `[wasm] backtraces = true` keeps them.
+        cmd.env("CARGO_PROFILE_DEV_DEBUG", "0");
+    }
     if quiet {
         cmd.arg("--quiet");
     }
@@ -164,8 +171,9 @@ pub(super) fn rebuild_and_reload(
     package_name: &str,
     apps: &ferris_core::AppsConfig,
     verbose: bool,
+    debug_info: bool,
 ) -> Result<bool> {
-    let target = build_app_wasm(project_dir, package_name, !verbose)?;
+    let target = build_app_wasm(project_dir, package_name, !verbose, debug_info)?;
     let needs_process = load_plugin(rt, plugins, project_dir, package_name, apps, &target)?;
     // The router table is built once at boot, so a route the new component
     // declares is not mounted until `ferris dev` restarts.

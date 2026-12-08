@@ -166,7 +166,10 @@ pub async fn start_app_worker(
         // fallback, which would otherwise send the job to `handle-job`.
         #[cfg(feature = "scheduler")]
         dispatcher.register(crate::app_schedules::SchedulerHookJob::new(plugins.clone()));
-        dispatcher.set_fallback(PluginJobHandler { plugins });
+        dispatcher.set_fallback(PluginJobHandler {
+            plugins,
+            process_apps: settings.process_apps.clone(),
+        });
     }
 
     let worker = Worker::new(
@@ -244,6 +247,7 @@ fn spawn_push_sweep(state: ferris_integrations::runtime::IntegrationsContext) {
 #[cfg(feature = "wasm")]
 struct PluginJobHandler {
     plugins: Arc<ferris_wasm::PluginStore>,
+    process_apps: Option<Arc<super::router::process_app::ProcessApps>>,
 }
 
 #[cfg(feature = "wasm")]
@@ -276,6 +280,35 @@ impl ferris_jobs::JobHandler for PluginJobHandler {
             )?),
             None => None,
         };
+        // Jobs the app names `<app>.<job>` belong to its worker once the host
+        // released the metadata instance. Exact-name handlers (integration
+        // sweeps, `hooks.json` scheduler methods) were registered before this
+        // fallback, so only a true `handle-job` reaches here.
+        if let Some(app) = self.process_apps.as_ref().and_then(|apps| {
+            apps.apps()
+                .into_iter()
+                .find(|app| ctx.job_name.starts_with(&format!("{}.", app.name)))
+        }) {
+            let context = user.as_ref().map(|user| ferris_wasm::UserContext {
+                name: user.id.clone(),
+                email: user.email.clone(),
+                roles: user.roles.clone(),
+            });
+            let out = app
+                .caller
+                .job(
+                    &ctx.job_name,
+                    &payload,
+                    context,
+                    ctx.timeout,
+                    Some(ctx.job_id.as_str()),
+                )
+                .await
+                .map_err(|e| {
+                    ferris_core::Error::Job(ferris_core::JobError::Failed(e.to_string()))
+                })?;
+            return Ok(ferris_core::Value::String(out));
+        }
         let out = self
             .plugins
             .handle_job_bounded(

@@ -64,6 +64,22 @@ pub enum HostToWorker {
         data: String,
         user: Option<UserContext>,
     },
+    /// One UI asset (`ui-asset`).
+    UiAsset { path: String },
+    /// SSR markup for one widget (`ui-widget`).
+    UiWidget {
+        widget: String,
+        params: Vec<(String, String)>,
+        user: Option<UserContext>,
+    },
+    /// One background job (`handle-job`).
+    Job {
+        job_type: String,
+        payload: String,
+        user: Option<UserContext>,
+        timeout_ms: Option<u64>,
+        job_id: Option<String>,
+    },
 }
 
 /// What the worker answers.
@@ -87,6 +103,12 @@ pub enum WorkerToHost {
     /// Acknowledgement of a host request that returns no value (e.g. a
     /// `DocType` lifecycle event).
     Ack,
+    /// Bytes returned by `ui-asset`.
+    UiAsset { bytes: Vec<u8> },
+    /// Markup returned by `ui-widget`.
+    UiWidget { markup: String },
+    /// Output returned by `handle-job`.
+    Job { output: String },
 }
 
 /// One declared HTTP route, projected from the typed WIT record.

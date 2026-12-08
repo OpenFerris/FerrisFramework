@@ -38,6 +38,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `RuntimeConfig` (solo tests/embedders). El aislamiento queda en el sandbox
   WASM (capabilities, mundo montado, escáner de artefactos) y, si el operador
   lo pide, en `nice`/cgroup/liveness.
+- **Builds dev sin DWARF.** `ferris dev` y `ferris build --profile dev` pasan
+  `CARGO_PROFILE_DEV_DEBUG=0`, salvo que `[wasm] backtraces = true`. El
+  componente de SolmecBOX baja de 41,6 MB a 8,9 MB, y tanto el host como el
+  worker dejan de retener ~32 MB de debug info cada uno.
+- **El host libera también la instancia de las apps con handlers.** Una vez
+  arrancado el worker, el store descarta la copia de metadata/UI; `ui-asset`,
+  `ui-widget` y `handle-job` se sirven por RPC al worker. Solo una app con
+  DocTypes/campos virtuales conserva la instancia del host. El servidor de
+  SolmecBOX baja de ~230 MB a ~99 MB y el worker queda en ~226 MB (total ~325 MB);
+  `make dev-release` construye el servidor/appd en release para un dev de bajo
+  consumo.
 - **`ferris-appd` se elige automáticamente.** Desaparece `isolation =
   "process"`: una app que declara handlers (rutas, métodos, widgets,
   dashboards, website, listener TLS, hooks o DocTypes virtuales) corre en su

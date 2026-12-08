@@ -181,6 +181,7 @@ sed -i 's/Declaration::AuthMode(types::RouteAuth::None)/Declaration::AuthMode(ty
 start_dev smoke-app
 wait_status 401 smoke-app
 grep -q 'process app started (handlers detected)' "$dev_log"
+grep -q 'process app metadata projected; live instance released' "$dev_log"
 if ! ps --ppid "$dev_pid" -o comm= 2>/dev/null | grep -q '^ferris-appd$'; then
     echo "error: an app with handlers did not start ferris-appd" >&2
     exit 1

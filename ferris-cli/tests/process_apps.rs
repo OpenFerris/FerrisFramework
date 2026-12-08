@@ -89,14 +89,21 @@ async fn bootstrap_spawns_a_process_app_and_calls_it_over_rpc() {
             .await
             .expect("bootstrap")
             .expect("a component was found");
-    assert_eq!(
-        store.plugins().len(),
-        1,
-        "the process app keeps its metadata/UI projection in the host store"
+    assert!(
+        store.plugins().is_empty(),
+        "the host released the worker app's metadata instance"
     );
     assert!(
         store.is_process_only("probe"),
         "the request path must not dispatch in-process"
+    );
+    let cached = store
+        .describe_json_for("probe")
+        .await
+        .expect("the descriptor stays cached after the instance is released");
+    assert!(
+        cached.contains("/probe"),
+        "the cached descriptor still names the app route"
     );
     let apps = process_apps.expect("process registry");
     let app = apps.get("probe").expect("probe process app");
