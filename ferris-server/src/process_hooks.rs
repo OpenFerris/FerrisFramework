@@ -124,6 +124,21 @@ pub fn install_process_hooks(plugins: &Arc<PluginStore>, apps: &Arc<ProcessApps>
                         let Some(process) = apps.get(&app_name) else {
                             return Ok(());
                         };
+                        if process.caller.is_busy() {
+                            // The worker is blocked inside a host call it made
+                            // (typically `data.write`). Forwarding its own
+                            // DocType event would queue behind that call and
+                            // deadlock both sides. An in-process app would
+                            // answer `plugin-busy`; process apps skip the
+                            // reentrant event and keep the write.
+                            tracing::warn!(
+                                app = %app_name,
+                                doctype = %doctype,
+                                event = %event_name,
+                                "skipping a DocType event: the app is executing a host call, and reentrant delivery would deadlock its worker"
+                            );
+                            return Ok(());
+                        }
                         match process
                             .caller
                             .doctype_event(&event_name, &doctype, &name, &data, user_ctx)

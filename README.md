@@ -19,10 +19,16 @@ Todo se ejecuta dentro del contenedor de este repositorio; `compose.yaml` monta
 `../FerrisCore` en `/FerrisCore` para que las rutas Cargo resuelvan.
 
 ```bash
-docker compose run --rm ferris cargo check --all-targets   # Desk + verticales ligeras
-docker compose run --rm ferris cargo check-cli             # server + CLI + wasm + verticales pesadas
-docker compose run --rm ferris cargo test --workspace -j 2 -- --test-threads=1
+docker compose run --rm ferris make build   # Desk SPA + ferris + ferris-appd
+docker compose run --rm ferris make test    # workspace completo, en serie
+docker compose run --rm ferris make check   # desk + verticales + crates pesadas
+docker compose run --rm ferris make smoke   # init -> new -> dev -> hot reload -> proceso
 ```
+
+`make` es la entrada única; `PROFILE=release` produce binarios de release y
+`make help` lista el resto (lint, desk-check, ci, clean). Los checks sueltos
+siguen disponibles: `make check` ejecuta `cargo check --all-targets` y
+`cargo check-cli`.
 
 ## Enlaces
 

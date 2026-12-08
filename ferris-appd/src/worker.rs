@@ -77,11 +77,7 @@ pub async fn run(
                 user,
             } => {
                 let request: Request = request.into();
-                let user = user.map(|context| {
-                    let mut user = ferris_auth::User::system_user(context.name, context.email);
-                    user.roles = context.roles;
-                    user
-                });
+                let user = user.as_ref().map(crate::protocol::user_from_context);
                 match plugin
                     .handle_request_for_route_owned(&route_id, request, user)
                     .await
@@ -113,11 +109,7 @@ pub async fn run(
                 data,
                 user,
             } => {
-                let user = user.map(|context| {
-                    let mut user = ferris_auth::User::system_user(context.name, context.email);
-                    user.roles = context.roles;
-                    user
-                });
+                let user = user.as_ref().map(crate::protocol::user_from_context);
                 match plugin
                     .on_doctype_event(&event, &doctype, &name, &data, user)
                     .await

@@ -545,6 +545,15 @@ pub trait AppCaller: Send + Sync {
         None
     }
 
+    /// Whether the worker is executing a call right now.
+    ///
+    /// A DocType event fired by the app's own write cannot be delivered while
+    /// its worker is blocked on that call: the queue is FIFO and the worker is
+    /// the only consumer. The hook skips it instead of waiting forever.
+    fn is_busy(&self) -> bool {
+        false
+    }
+
     /// The host API backing this caller, for stream registration.
     fn host_api(&self) -> Option<Arc<dyn HostApi>> {
         None
@@ -587,6 +596,7 @@ pub struct AppQueue {
     descriptor: ProcessDescriptor,
     metrics: Arc<std::sync::Mutex<Option<crate::metrics::ProcessMetrics>>>,
     api: Arc<dyn HostApi>,
+    busy: Arc<std::sync::atomic::AtomicBool>,
 }
 
 #[async_trait]
@@ -613,6 +623,10 @@ impl AppCaller for AppQueue {
 
     fn host_api(&self) -> Option<Arc<dyn HostApi>> {
         Some(Arc::clone(&self.api))
+    }
+
+    fn is_busy(&self) -> bool {
+        self.busy.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     async fn doctype_event(
@@ -703,8 +717,11 @@ impl AppQueue {
         let descriptor = worker.descriptor().clone();
         let metrics = Arc::new(std::sync::Mutex::new(worker.metrics().ok()));
         let metrics_task = Arc::clone(&metrics);
+        let busy = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let task_busy = Arc::clone(&busy);
         tokio::spawn(async move {
             while let Some(job) = receiver.recv().await {
+                task_busy.store(true, std::sync::atomic::Ordering::Relaxed);
                 match job {
                     Queued::Request {
                         route_id,
@@ -754,6 +771,7 @@ impl AppQueue {
                         let _ = reply.send(result);
                     }
                 }
+                task_busy.store(false, std::sync::atomic::Ordering::Relaxed);
                 if let Ok(snapshot) = worker.metrics() {
                     *metrics_task
                         .lock()
@@ -767,6 +785,7 @@ impl AppQueue {
             descriptor,
             metrics,
             api: queue_api,
+            busy,
         })
     }
 

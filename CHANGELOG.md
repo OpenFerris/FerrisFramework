@@ -30,6 +30,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Cambiado
+
+- **`make` sustituye al script `build`.** `make build` compila el Desk SPA, el
+  binario `ferris` y `ferris-appd` (el worker de proceso) con el toolchain del
+  contenedor; `PROFILE=release` produce la variante de release. El resto de
+  entradas son `make bin`, `make appd`, `make desk`, `make wasm`, `make dev
+  [ARGS=...] [DEV_DIR=...]`, `make test`, `make check`, `make lint`,
+  `make desk-check`, `make ci`, `make doctor`, `make clean` y `make smoke`.
+
+### Corregido
+
+- **El scaffold de `ferris new` vuelve a compilar.** El `WriteOp` del ejemplo
+  declara ya el campo `ref` que el contrato WIT exige.
+- **La identidad del worker de proceso conserva id y email.** El puente
+  llamaba a `User::system_user(name, email)` cuando la firma es `(email,
+  full_name)`: generaba un id nuevo, ponía el id en `email` y rompía las reglas
+  de propietario. Un único `user_from_context` reconstruye el principal en el
+  host y en el worker.
+- **Un evento DocType propio ya no bloquea el worker.** Si la app está dentro
+  de una llamada al host (por ejemplo `data.write` con `EmitEvents`), el hook
+  de proceso omite el evento reentrante con un aviso en vez de encolarlo tras
+  la llamada y bloquear ambos lados.
+
 ### Añadido
 
 - **Conectores salientes y `ferris dev` de proceso**: `streams.connect/listen/

@@ -73,8 +73,10 @@ run to `src/components` and `src/pages`. The Chromium check
 (`scripts/e2e-cdp.mjs`) is deliberately outside `bun run test`: it needs a running
 `ferris serve`, this dev server and a browser on the host.
 
-To build the whole product — the wasm handles above, this bundle and the
-`ferris` binary that serves it — run `sh ./build` from the repository root.
+To build the whole product — the wasm handles above, this bundle and both
+binaries (`ferris` and `ferris-appd` that serves it) — run `make build` from
+the repository root, inside the project container. `make smoke` runs the full
+dev flow (`init`, `new`, `dev`, hot reload, process isolation).
 `ferris dev` builds the same bundle on first use when `dist/` is missing and
 tries the wasm script too; it warns (instead of failing) when `wasm-bindgen`
 is not installed.

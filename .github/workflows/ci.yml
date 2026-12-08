@@ -162,8 +162,8 @@ jobs:
           bun-version: 1.4.5
       - run: bun install --frozen-lockfile
       # The shell imports `/pkg/desk_{form,list}.js`; without these artifacts
-      # Vite fails the build, so build them before the bundle (same script the
-      # developer runs through `sh ./build`).
+      # Vite fails the build, so build them before the bundle (the same script
+      # the developer runs through `make wasm`).
       - run: sh ferris-desk-web/scripts/build-wasm.sh
         working-directory: framework
       # The handle tests live behind their feature gate (`default = []`), so the

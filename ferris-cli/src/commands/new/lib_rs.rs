@@ -255,6 +255,7 @@ impl Guest for MyComponent {{
                     kind: data::OpKind::Upsert,
                     doctype: "Task".to_string(),
                     name: None,
+                    ref_: None,
                     data: Some(body),
                     expected_version: None,
                     disposition: data::WriteDisposition::EmitEvents,

@@ -44,12 +44,7 @@ pub async fn serve(mut stream: UnixStream, api: Arc<dyn HostApi>) -> Result<()> 
 }
 
 fn bind_user(api: &dyn HostApi, user: Option<UserContext>) {
-    let user = user.map(|context| {
-        let mut user = ferris_auth::User::system_user(context.name, context.email);
-        user.roles = context.roles;
-        user
-    });
-    api.set_current_user(user);
+    api.set_current_user(user.as_ref().map(crate::protocol::user_from_context));
 }
 
 fn value_to_tls_material(v: Value) -> Result<TlsMaterial> {

@@ -17,6 +17,22 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 /// arbitrary buffer. This is a transport limit, not a guest resource quota.
 pub const MAX_FRAME_BYTES: usize = 64 * 1024 * 1024;
 
+/// Rebuild the auth principal an RPC carried.
+///
+/// `UserContext.name` is the `User` document name (the id) and `email` the
+/// address. `User::system_user` takes `(email, full_name)` and mints a fresh
+/// id, so calling it with a context directly shifted the identity (email became
+/// the id) and broke owner rules. Keep the id and address the caller sent.
+#[must_use]
+pub fn user_from_context(context: &UserContext) -> ferris_auth::User {
+    let mut user = ferris_auth::User::system_user(context.email.clone(), context.email.clone());
+    user.id.clone_from(&context.name);
+    user.email.clone_from(&context.email);
+    user.full_name.clone_from(&context.email);
+    user.roles.clone_from(&context.roles);
+    user
+}
+
 /// What the supervisor asks the worker to do.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum HostToWorker {
@@ -238,5 +254,24 @@ impl RpcReply {
             Self::Ok(value) => serde_json::from_value(value).context("decode RPC result"),
             Self::Err(message) => Err(anyhow::anyhow!(message)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn user_from_context_keeps_the_caller_identity() {
+        let context = UserContext {
+            name: "694c8526-f17f-4bcb-8f08-7fbf0792e9bb".to_string(),
+            email: "admin@local".to_string(),
+            roles: vec!["System Manager".to_string(), "Desk User".to_string()],
+        };
+        let user = user_from_context(&context);
+        assert_eq!(user.id, context.name, "the document name is the id");
+        assert_eq!(user.email, "admin@local", "the address is not the id");
+        assert_eq!(user.full_name, "admin@local");
+        assert_eq!(user.roles, context.roles);
     }
 }

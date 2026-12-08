@@ -27,6 +27,7 @@ FerrisFramework builds inside the **pinned image** defined by this repository.
 
 ```bash
 docker compose run --rm ferris cargo check --all-targets
+docker compose run --rm ferris make build        # Desk + ferris + ferris-appd
 ```
 
 Define it once per session:
@@ -138,9 +139,10 @@ The product Desk is `ferris-desk-web/` (SolidJS 2 + Vite, CSR) over
 **not** server-render it: the `web` role serves the built bundle and one
 `index.html`, and the browser resolves the route and calls `/api`.
 
-- Build: `cd ferris-desk-web && bun install --frozen-lockfile && bun run build` (or `sh ./build`, which
-  builds the wasm handles, the SPA and the `ferris` binary). Output: `dist/`
-  with `index.html`, hashed `assets/` and `pkg/*.wasm`.
+- Build: `make build` from the repository root builds the wasm handles, the
+  SPA and both binaries (`ferris` + `ferris-appd`), inside the project
+  container. Output: `dist/` with `index.html`, hashed `assets/` and
+  `pkg/*.wasm`. `make desk` and `make bin` build one half.
 - Serve: the bundle is resolved from `FERRIS_DESK_DIR`, then `./desk`, then the
   workspace `ferris-desk-web/dist` (compile-time sibling). A deployment ships
   `desk/index.html` beside the binary or sets the variable.
@@ -197,6 +199,7 @@ wasmtime/cranelift make the build expensive.
 
 ```bash
 cargo check-cli   # check -p ferris-cli -p ferris-server -p ferris-wasm --all-targets
+make check        # the same two checks through the Makefile
 ```
 
 ### Compile-time features and the boot matrix
@@ -555,6 +558,7 @@ result, and anything left unverified or knowingly skipped.
 | File | What it is |
 |---|---|
 | `AGENTS.md` | This contract. |
+| `Makefile` | Build/dev entry point: `make build`, `bin`, `appd`, `desk`, `wasm`, `dev`, `test`, `check`, `lint`, `desk-check`, `ci`, `smoke`, `clean`. |
 | `README.md` | Public entry point for the product. |
 | `VERSIONING.md` | One-version policy and release checklist. |
 | `CHANGELOG.md` | Notable changes, `Keep a Changelog` format. |
