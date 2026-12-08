@@ -39,7 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   WASM (capabilities, mundo montado, escáner de artefactos) y, si el operador
   lo pide, en `nice`/cgroup/liveness.
 - **`ferris-appd` se elige automáticamente.** Desaparece `isolation =
-  "process"`: una app que declara handlers (rutas, métodos, assets, widgets,
+  "process"`: una app que declara handlers (rutas, métodos, widgets,
   dashboards, website, listener TLS, hooks o DocTypes virtuales) corre en su
   worker; una app que solo declara metadata o fixtures se proyecta desde
   `describe()` y **se libera**, sin instancia viva ni proceso. El descriptor

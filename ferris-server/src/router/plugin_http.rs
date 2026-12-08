@@ -104,6 +104,21 @@ pub(super) async fn plugin_ui_asset(
                 StatusCode::INTERNAL_SERVER_ERROR
             });
     }
+    // A declared asset is a file shipped in the app's `assets/` directory. Serve
+    // it without waking the guest: a metadata-only app has no live instance, but
+    // its CSS/JS/images still belong to the Desk. Only a dynamic asset (no file
+    // on disk) falls through to `ui-asset`, which requires an execution app.
+    if let Some(world) = plugins.world_of(&name)
+        && let Some(bytes) = static_asset(&world, &path)
+    {
+        return Ok(asset_response(
+            bytes,
+            content_type,
+            &path,
+            uri.query(),
+            headers.get(header::IF_NONE_MATCH),
+        ));
+    }
     let asset_path = path.clone();
     let bytes = run_plugin(plugins.ui_asset(&name, &asset_path)).await;
     match bytes {
@@ -259,6 +274,28 @@ pub(super) async fn plugin_ui_widget(
             }),
         Err(_) => Err(StatusCode::NOT_FOUND),
     }
+}
+
+/// Read one static asset under `world/assets/`.
+///
+/// The path is guest-controlled, so absolute components, `..` and any symlink
+/// that escapes the asset root are refused before the host reads a byte.
+fn static_asset(world: &std::path::Path, path: &str) -> Option<Vec<u8>> {
+    use std::path::Component;
+    let relative = std::path::Path::new(path);
+    if relative.is_absolute()
+        || relative
+            .components()
+            .any(|component| !matches!(component, Component::Normal(_) | Component::CurDir))
+    {
+        return None;
+    }
+    let root = world.join("assets").canonicalize().ok()?;
+    let file = root.join(relative).canonicalize().ok()?;
+    if !file.starts_with(&root) || !file.is_file() {
+        return None;
+    }
+    std::fs::read(file).ok()
 }
 
 /// Map an asset path extension to a content type for `plugin_ui_asset`.
@@ -597,6 +634,30 @@ mod tests {
         assert!(!has_content_hash("ui/app.js", Some("v=1")));
         assert!(!has_content_hash("ui/app.js", None));
         assert!(!has_content_hash("ui/index-20260101.js", None));
+    }
+
+    #[test]
+    fn static_assets_are_confined_to_the_assets_directory() {
+        let world = std::env::temp_dir().join(format!("ferris-assets-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&world);
+        std::fs::create_dir_all(world.join("assets/ui")).expect("assets dir");
+        std::fs::write(world.join("assets/ui/app.js"), b"console.log(1)").expect("asset");
+        assert_eq!(
+            static_asset(&world, "ui/app.js").as_deref(),
+            Some(&b"console.log(1)"[..])
+        );
+        assert!(static_asset(&world, "../secret").is_none());
+        assert!(static_asset(&world, "/etc/passwd").is_none());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("/etc/hostname", world.join("assets/leak"))
+                .expect("symlink");
+            assert!(
+                static_asset(&world, "leak").is_none(),
+                "a symlink out of assets/ is refused"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&world);
     }
 
     /// An app that is not loaded is a `404`, never an empty `200`.

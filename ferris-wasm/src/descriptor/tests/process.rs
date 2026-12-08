@@ -44,8 +44,11 @@ fn a_route_needs_a_process() {
 }
 
 #[test]
-fn an_asset_or_widget_needs_a_process() {
+fn declared_assets_are_metadata() {
     let mut asset = metadata_only();
     asset.declarations.push(Declaration::Asset("app.js".into()));
-    assert!(asset.needs_process());
+    assert!(
+        !asset.needs_process(),
+        "a declared asset is a static file under `assets/`"
+    );
 }

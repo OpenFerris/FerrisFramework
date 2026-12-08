@@ -17,8 +17,8 @@ use serde::{Deserialize, Serialize};
 /// One app's process supervisor policy.
 ///
 /// The host decides automatically whether an app needs its own process: an app
-/// that declares routes, methods, assets, widgets, websites, an inbound TLS
-/// listener, document hooks or virtual `DocType`s runs in `ferris-appd`; an app
+/// that declares routes, methods, widgets, websites, an inbound TLS listener,
+/// document hooks or virtual `DocType`s runs in `ferris-appd`; an app
 /// that only declares metadata/fixtures is projected and released. These are
 /// optional overrides for the apps that do get a process (nice, liveness,
 /// cgroup), plus the component path.
