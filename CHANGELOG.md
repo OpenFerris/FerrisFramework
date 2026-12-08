@@ -42,6 +42,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `CARGO_PROFILE_DEV_DEBUG=0`, salvo que `[wasm] backtraces = true`. El
   componente de SolmecBOX baja de 41,6 MB a 8,9 MB, y tanto el host como el
   worker dejan de retener ~32 MB de debug info cada uno.
+- **SQLite deja de mapear la base de datos en el proceso.** `mmap_size` pasa a
+  0 y la caché por conexión a 4 MiB: una DB grande ya no se pagina dentro del
+  RSS al consultarla. En SolmecBOX (DB de ~122 MB) desaparecen los picos
+  periódicos de 80–160 MB del host; el servidor queda plano en ~120 MB y el
+  único pico restante es Argon2 (~64 MB) al hacer login, que se libera.
 - **El host libera también la instancia de las apps con handlers.** Una vez
   arrancado el worker, el store descarta la copia de metadata/UI; `ui-asset`,
   `ui-widget` y `handle-job` se sirven por RPC al worker. Solo una app con
