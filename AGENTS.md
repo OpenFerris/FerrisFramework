@@ -21,7 +21,7 @@ FerrisFramework builds inside the **pinned image** defined by this repository.
 | Toolchain | `rust-toolchain.toml` pins **1.100.0** |
 | Targets | `wasm32-unknown-unknown`, `wasm32-wasip2`, `wasm32-wasip3` |
 | Also inside | Bun 1.4.5, `wasm-bindgen-cli` 0.2.130, `cargo-leptos`, `wasm-tools` |
-| User | non-root `ferris`; `USER_ID`/`GROUP_ID` are build args (default 1000) |
+| User | non-root `ferris`; its UID/GID must equal the checkout owner. `USER_ID`/`GROUP_ID` are build args (default 1000); `make image` passes the checkout's values. |
 
 ### Canonical way to run a command
 
@@ -29,6 +29,20 @@ FerrisFramework builds inside the **pinned image** defined by this repository.
 docker compose run --rm ferris cargo check --all-targets
 docker compose run --rm ferris make build        # Desk + ferris + ferris-appd
 ```
+
+The image user must match the checkout owner. Build it with the checkout's
+UID/GID (`make image` on the host); a mismatched image leaves `target/` files
+the owner cannot overwrite.
+
+### Identity: run as the checkout owner, never root
+
+- `make` refuses a UID/GID that differs from the checkout owner.
+- In a rootless Podman/Distrobox container the **container root maps to a
+  subuid** (100000 on this machine), not to your user. `podman exec -u root`
+  writes files the owner cannot overwrite. Use `distrobox enter rust_env` or
+  `podman exec -u "$(stat -c %u .)" rust_env ...`.
+- The compose service is already non-root (`ferris`); it is correct only when
+  its UID/GID matches the checkout (see `make image`).
 
 Define it once per session:
 
@@ -43,7 +57,7 @@ directly; the workspace and toolchain are the same.
 ### Session sanity check (run first)
 
 ```bash
-docker compose run --rm ferris sh -lc 'rustc -V && cargo -V && bun --version && rustup target list --installed'
+docker compose run --rm ferris sh -lc 'rustc -V && cargo -V && bun --version && rustup target list --installed && test "$(id -u)" = "$(stat -c %u /workspace)" && echo uid-ok'
 ```
 
 Must print `1.100.0` for both `rustc` and `cargo`, a Bun 1.4.5 version and both
@@ -75,6 +89,9 @@ do not install a second toolchain on the host.
 - **Never** run `cargo`, `rustc`, `rustup`, `cargo-leptos`, `trunk`,
   `wasm-bindgen`, `bun`, `bunx`, `tailwindcss` or `ferris` on the host.
 - **Never** run them in another checkout or container with a different toolchain.
+- **Never** run them as a UID/GID other than the checkout owner. In rootless
+  Podman, root maps to a subuid (100000) and leaves `target/` files the owner
+  cannot overwrite.
 - **Never** hand-edit `target/` or copy build artifacts between host and
   container.
 - **Never `cargo clean`**: it deletes the shared dependency cache. Remove only

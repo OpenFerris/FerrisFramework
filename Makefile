@@ -12,6 +12,11 @@
 SHELL := /bin/sh
 .DEFAULT_GOAL := help
 
+# The directory holding this Makefile; recipes assume it is the cwd (the
+# documented invocation), and the UID check points at it explicitly.
+ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
+COMPOSE ?= docker compose
+
 PROFILE ?= debug
 ifeq ($(PROFILE),dev)
 PROFILE := debug
@@ -43,14 +48,16 @@ BIN_DIR := $(TARGET_DIR)/$(PROFILE)
 FERRIS := $(BIN_DIR)/ferris
 FERRIS_APPD := $(BIN_DIR)/ferris-appd
 
-.PHONY: help all build bin appd wasm desk dev test check lint fmt i18n \
-	desk-check ci smoke doctor clean
+.PHONY: help all build image bin appd wasm desk dev test check lint fmt i18n \
+	desk-check ci smoke doctor clean check-user check-rust check-node \
+	check-wasm check-toolchain
 
 help:
 	@printf '%s\n' \
 		'FerrisFramework' \
 		'' \
 		'  make build       Desk SPA + ferris + ferris-appd (debug)' \
+		'  make image       build the compose image with the checkout UID/GID (host)' \
 		'  make bin         ferris + ferris-appd only' \
 		'  make appd        ferris-appd only' \
 		'  make desk        Desk SPA (builds the wasm handles first)' \
@@ -69,10 +76,17 @@ help:
 		'  PROFILE=release  release build (binaries in <target>/release)' \
 		'  Run inside the project container; the host has no toolchain.'
 
+# The toolchain must run as the user that owns the checkout. Root inside a
+# rootless Podman/Distrobox container maps to a subuid (100000 here), so its
+# files are not writable by the workspace owner. `make` refuses the mismatch.
 check-user:
-	@if [ "$$(id -u)" = "0" ] && [ ! -e /.dockerenv ] && [ ! -e /run/.containerenv ]; then \
-		echo "Error: run make inside the project container, not as root on the host." >&2; \
-		echo "  docker compose run --rm ferris make <target>" >&2; \
+	@owner=$$(stat -c %u "$(ROOT)"); group=$$(stat -c %g "$(ROOT)"); \
+	me=$$(id -u); mine=$$(id -g); \
+	if [ "$$me" != "$$owner" ] || [ "$$mine" != "$$group" ]; then \
+		echo "Error: run make as the workspace owner (uid $$owner, gid $$group), not $$me:$$mine." >&2; \
+		echo "  rust_env: podman exec -u $$owner rust_env bash -lc 'make <target>'" >&2; \
+		echo "            or: distrobox enter rust_env -- bash -lc 'make <target>'" >&2; \
+		echo "  compose:  docker compose run --rm ferris make <target>" >&2; \
 		exit 1; \
 	fi
 
@@ -89,6 +103,11 @@ check-wasm: check-user
 		echo "Error: missing $(WASM_BINDGEN); run inside the project container." >&2; exit 1; }
 
 check-toolchain: check-rust check-node check-wasm
+
+image:
+	@USER_ID=$$(stat -c %u "$(ROOT)") GROUP_ID=$$(stat -c %g "$(ROOT)") \
+		$(COMPOSE) build
+	@echo "image built for uid:gid $$(stat -c %u "$(ROOT)"):$$(stat -c %g "$(ROOT)")"
 
 wasm: check-rust check-wasm
 	sh $(DESK)/scripts/build-wasm.sh

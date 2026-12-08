@@ -30,6 +30,12 @@ docker compose run --rm ferris make smoke   # init -> new -> dev -> hot reload -
 siguen disponibles: `make check` ejecuta `cargo check --all-targets` y
 `cargo check-cli`.
 
+La imagen debe usar tu UID/GID (si no es 1000) para que `target/` sea
+escribible: en el host, `make image` construye `ferris-dev` con el dueño del
+checkout (o exporta `USER_ID`/`GROUP_ID`). El Makefile rechaza cualquier
+ejecución con un UID/GID distinto del dueño del workspace; nunca compiles como
+root dentro del contenedor.
+
 ## Enlaces
 
 - Documentación: <https://openferris.github.io/FerrisDocs/>

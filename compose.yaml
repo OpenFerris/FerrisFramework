@@ -12,8 +12,11 @@
 # `.env.example` to `.env` only for the database/Redis credentials a profile
 # needs; `ferris serve`/`ferris dev` boot without an authentication secret.
 #
-# Images are pinned by tag *and* digest (DX-17). The digest is the OCI image
-# index, so both amd64 and arm64 resolve; bump tag and digest together.
+# The image user must match the checkout owner (UID/GID) or the bind-mounted
+# `target/` is not writable. `make image` builds with the checkout's values;
+# exporting USER_ID/GROUP_ID has the same effect. Images are pinned by tag
+# *and* digest (DX-17): the digest is the OCI image index, so both amd64 and
+# arm64 resolve; bump tag and digest together.
 
 name: ferris
 

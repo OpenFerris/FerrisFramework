@@ -38,6 +38,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   entradas son `make bin`, `make appd`, `make desk`, `make wasm`, `make dev
   [ARGS=...] [DEV_DIR=...]`, `make test`, `make check`, `make lint`,
   `make desk-check`, `make ci`, `make doctor`, `make clean` y `make smoke`.
+  `make` rechaza ejecutarse con un UID/GID distinto del dueño del checkout y
+  `make image` construye la imagen con esos valores, para que el bind mount de
+  `target/` siga siendo escribible (root en Podman rootless se mapea a un
+  subuid, no al usuario).
 
 ### Corregido
 
