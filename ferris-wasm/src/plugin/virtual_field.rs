@@ -41,6 +41,14 @@ use crate::{Request, Response};
 /// this id is refused at load, exactly like `virtual-call`.
 pub const VIRTUAL_FIELD_ROUTE_ID: &str = "virtual-field";
 
+/// The reserved `route-id` the host uses to compute **several** Virtual
+/// `DocField`s for a page in one call.
+///
+/// The single-field id stays for a detail read and for a provider that did not
+/// declare the batch surface; a list with `n` rows and `f` fields makes one
+/// round trip here instead of `n × f`.
+pub const VIRTUAL_FIELDS_ROUTE_ID: &str = "virtual-fields";
+
 impl Plugin {
     /// Ask the guest to compute one Virtual `DocField`.
     ///
@@ -108,6 +116,66 @@ impl Plugin {
         ))?;
         answer(&self.name, doctype, field, response)
     }
+
+    /// Ask the guest to compute several Virtual `DocField`s for a page.
+    ///
+    /// `documents` are the redacted documents as JSON strings, in page order.
+    /// The guest answers a JSON array with the same length: entry *i* is an
+    /// object carrying every requested field for `documents[i]`. The adapter in
+    /// `store::virtual_provider` validates the shape before setting any value.
+    ///
+    /// # Errors
+    ///
+    /// Same contract as [`Self::virtual_field`]: re-entry, a typed guest error,
+    /// a trap or an expired deadline. A `404` is the guest saying it does not
+    /// implement the batch id; the batch provider falls back to the single-field
+    /// route, so an older component keeps working with `n × f` round trips.
+    pub fn virtual_fields(
+        &self,
+        doctype: &str,
+        fields: &[&str],
+        documents: &[String],
+        user: Option<User>,
+    ) -> FResult<String> {
+        if crate::plugin::in_guest_call() {
+            return Err(WasmError::VirtualFieldsReentry {
+                doctype: doctype.to_string(),
+            });
+        }
+        let docs: Vec<serde_json::Value> = documents
+            .iter()
+            .map(|document| serde_json::from_str(document))
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(|error| WasmError::VirtualFieldsPayload {
+                doctype: doctype.to_string(),
+                message: error.to_string(),
+            })?;
+        let envelope = serde_json::to_vec(&json!({
+            "doctype": doctype,
+            "fields": fields,
+            "docs": docs,
+        }))
+        .map_err(|error| WasmError::VirtualFieldsPayload {
+            doctype: doctype.to_string(),
+            message: error.to_string(),
+        })?;
+        let request = Request {
+            method: "POST".to_string(),
+            path: "/virtual-fields".to_string(),
+            query: String::new(),
+            headers: vec![("content-type".to_string(), "application/json".to_string())],
+            body: envelope,
+            client_identity: None,
+        };
+        let response = crate::setup::block_on(self.handle_request_with_wait_owned(
+            VIRTUAL_FIELDS_ROUTE_ID,
+            request,
+            user,
+            Some(super::call::VIRTUAL_LOCK_BUDGET),
+            crate::budget::CallKind::Http,
+        ))?;
+        answer_batch(&self.name, doctype, response)
+    }
 }
 
 /// Read the answer body, or turn the guest's status into its typed error.
@@ -138,6 +206,38 @@ fn answer(plugin: &str, doctype: &str, field: &str, response: Response) -> FResu
     Err(WasmError::PluginError {
         name: plugin.to_string(),
         call: "virtual-field",
+        kind,
+        message,
+    })
+}
+
+/// Read the batch answer body, or turn the guest's status into its typed error.
+fn answer_batch(plugin: &str, doctype: &str, response: Response) -> FResult<String> {
+    let status = response.status;
+    if (200..300).contains(&status) {
+        return String::from_utf8(response.body).map_err(|error| WasmError::VirtualFieldsPayload {
+            doctype: doctype.to_string(),
+            message: format!("the answer is not UTF-8: {error}"),
+        });
+    }
+    let message = String::from_utf8_lossy(&response.body).into_owned();
+    let message = if message.trim().is_empty() {
+        format!("the app answered HTTP {status} for a virtual-fields batch")
+    } else {
+        message
+    };
+    let kind = match status {
+        401 | 403 => PluginErrorKind::PermissionDenied,
+        404 => PluginErrorKind::NotFound,
+        409 => PluginErrorKind::Conflict,
+        400 | 422 => PluginErrorKind::ValidationFailed,
+        429 => PluginErrorKind::RateLimited(1),
+        504 => PluginErrorKind::Timeout,
+        _ => PluginErrorKind::Internal,
+    };
+    Err(WasmError::PluginError {
+        name: plugin.to_string(),
+        call: "virtual-fields",
         kind,
         message,
     })

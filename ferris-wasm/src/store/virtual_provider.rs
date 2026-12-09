@@ -205,6 +205,212 @@ impl VirtualFieldContextProvider for WasmVirtualFieldProvider {
             })
         })
     }
+
+    /// One `virtual-fields` call for the whole page, with this field in it.
+    ///
+    /// The batch provider registered for the `DocType` normally covers every
+    /// field in one call; this per-field form is the fallback for a `DocType`
+    /// whose fields come from different apps or whose batch id the guest does
+    /// not implement.
+    fn compute_many(
+        &self,
+        ctx: &EngineContext<'_>,
+        field: &str,
+        documents: &[Value],
+    ) -> Result<Vec<Value>> {
+        let plugin = self.plugin.upgrade().ok_or_else(|| {
+            Error::Document(DocumentError::VirtualFieldProviderMissing {
+                doctype: self.doctype.clone(),
+                field: self.field.clone(),
+            })
+        })?;
+        let encoded: Vec<String> = documents
+            .iter()
+            .map(serde_json::to_string)
+            .collect::<std::result::Result<_, _>>()
+            .map_err(|error| field_failed(&self.doctype, field, error.to_string()))?;
+        let answer =
+            match plugin.virtual_fields(&self.doctype, &[field], &encoded, ctx.user.clone()) {
+                Ok(answer) => answer,
+                // This guest only knows the single-field id; one call per document
+                // is still the correct per-field batch fallback.
+                Err(error)
+                    if matches!(
+                        error,
+                        WasmError::PluginError {
+                            kind: PluginErrorKind::NotFound,
+                            ..
+                        }
+                    ) =>
+                {
+                    return documents
+                        .iter()
+                        .map(|document| self.compute(ctx, field, document))
+                        .collect();
+                }
+                Err(error) => return Err(bridge_field_error(&self.doctype, field, error)),
+            };
+        let rows: Vec<JsonValue> = serde_json::from_str(&answer).map_err(|error| {
+            field_failed(&self.doctype, field, format!("invalid JSON: {error}"))
+        })?;
+        if rows.len() != encoded.len() {
+            return Err(field_failed(
+                &self.doctype,
+                field,
+                format!(
+                    "the batch answered {} rows for {} documents",
+                    rows.len(),
+                    encoded.len()
+                ),
+            ));
+        }
+        rows.into_iter()
+            .map(|row| {
+                row.get(field)
+                    .cloned()
+                    .map(Value::from_json)
+                    .ok_or_else(|| {
+                        field_failed(
+                            &self.doctype,
+                            field,
+                            "the batch answer is missing the field".to_string(),
+                        )
+                    })
+            })
+            .collect()
+    }
+
+    fn cacheable(&self) -> bool {
+        true
+    }
+}
+
+/// The WASM batch provider: one `virtual-fields` call for every field it owns.
+///
+/// It is registered beside the per-`(doctype, field)` providers, so a `DocType`
+/// whose fields are split across providers still works: the engine gives the
+/// batch the fields it covers and sends the rest through the per-field path.
+pub(super) struct WasmVirtualFieldBatchProvider {
+    plugin: Weak<PluginPool>,
+    doctype: String,
+    fields: Vec<String>,
+}
+
+impl WasmVirtualFieldBatchProvider {
+    /// Bind the batch surface of `doctype` to the app that declared it.
+    pub(super) fn new(plugin: &Arc<PluginPool>, doctype: &str, fields: Vec<String>) -> Self {
+        Self {
+            plugin: Arc::downgrade(plugin),
+            doctype: doctype.to_string(),
+            fields,
+        }
+    }
+}
+
+impl ferris_document::VirtualFieldBatchProvider for WasmVirtualFieldBatchProvider {
+    fn covers(&self, field: &str) -> bool {
+        self.fields.iter().any(|name| name == field)
+    }
+
+    fn enrich(
+        &self,
+        ctx: &EngineContext<'_>,
+        documents: &mut [Value],
+        fields: &[&str],
+    ) -> Result<()> {
+        let plugin = self.plugin.upgrade().ok_or_else(|| {
+            Error::Document(DocumentError::VirtualFieldProviderMissing {
+                doctype: self.doctype.clone(),
+                field: fields.first().copied().unwrap_or("*").to_string(),
+            })
+        })?;
+        let encoded: Vec<String> = documents
+            .iter()
+            .map(serde_json::to_string)
+            .collect::<std::result::Result<_, _>>()
+            .map_err(|error| batch_failed(&self.doctype, error.to_string()))?;
+        let answer = match plugin.virtual_fields(&self.doctype, fields, &encoded, ctx.user.clone())
+        {
+            Ok(answer) => answer,
+            // An older component does not know the batch id. Fall back to the
+            // single-field route: one call per field is still a page-sized
+            // improvement over one call per row and field.
+            Err(error) if batch_not_implemented(&error) => {
+                // The guest only knows the single-field id: use it. This is the
+                // documented `n × f` fallback; the batch path is the win.
+                for field in fields {
+                    let provider = WasmVirtualFieldProvider::new(&plugin, &self.doctype, field);
+                    for document in documents.iter_mut() {
+                        let value = provider.compute(ctx, field, document)?;
+                        document.set((*field).to_string(), value);
+                    }
+                }
+                return Ok(());
+            }
+            Err(error) => {
+                return Err(bridge_field_error(
+                    &self.doctype,
+                    fields.first().copied().unwrap_or("*"),
+                    error,
+                ));
+            }
+        };
+        let rows: Vec<JsonValue> = serde_json::from_str(&answer)
+            .map_err(|error| batch_failed(&self.doctype, format!("invalid JSON: {error}")))?;
+        if rows.len() != documents.len() {
+            return Err(batch_failed(
+                &self.doctype,
+                format!(
+                    "the batch answered {} rows for {} documents",
+                    rows.len(),
+                    documents.len()
+                ),
+            ));
+        }
+        for (document, row) in documents.iter_mut().zip(rows) {
+            let Some(object) = row.as_object() else {
+                return Err(batch_failed(
+                    &self.doctype,
+                    "a batch row is not an object".to_string(),
+                ));
+            };
+            for field in fields {
+                let Some(value) = object.get(*field) else {
+                    return Err(batch_failed(
+                        &self.doctype,
+                        format!("the batch answer is missing `{field}`"),
+                    ));
+                };
+                document.set((*field).to_string(), Value::from_json(value.clone()));
+            }
+        }
+        Ok(())
+    }
+
+    fn cacheable(&self) -> bool {
+        true
+    }
+}
+
+/// Whether the guest answered `404` for the batch id (it implements only
+/// `virtual-field`). The adapter then falls back to one call per field.
+fn batch_not_implemented(error: &WasmError) -> bool {
+    matches!(
+        error,
+        WasmError::PluginError {
+            kind: PluginErrorKind::NotFound,
+            ..
+        }
+    )
+}
+
+/// A batch failure that belongs to the DocType, not to one field.
+fn batch_failed(doctype: &str, message: String) -> Error {
+    Error::Document(DocumentError::VirtualFieldProviderFailed {
+        doctype: doctype.to_string(),
+        field: "*".to_string(),
+        message,
+    })
 }
 
 /// The list query as the `virtual-call` contract documents it.

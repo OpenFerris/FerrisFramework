@@ -20,7 +20,9 @@ use ferris_schema::{DoctypeMeta, try_register_app_doctype};
 
 use super::hooks::{EVENT_POINTS, register_event_hook};
 use super::registry::PluginStore;
-use super::virtual_provider::{WasmVirtualFieldProvider, WasmVirtualProvider};
+use super::virtual_provider::{
+    WasmVirtualFieldBatchProvider, WasmVirtualFieldProvider, WasmVirtualProvider,
+};
 use crate::PluginPool;
 use crate::descriptor;
 use crate::ferris::framework::descriptor::Descriptor;
@@ -106,6 +108,23 @@ fn bind_virtual_providers(module: &str, plugin: &Arc<PluginPool>, bindings: &[Vi
                 module = %module,
                 app = %plugin.name(),
                 "app virtual field provider registered"
+            );
+        }
+        if !binding.fields.is_empty() {
+            ferris_document::register_virtual_field_batch(
+                &binding.name,
+                Arc::new(WasmVirtualFieldBatchProvider::new(
+                    plugin,
+                    &binding.name,
+                    binding.fields.clone(),
+                )),
+            );
+            info!(
+                doctype = %binding.name,
+                fields = binding.fields.len(),
+                module = %module,
+                app = %plugin.name(),
+                "app virtual field batch provider registered"
             );
         }
     }

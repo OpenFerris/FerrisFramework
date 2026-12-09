@@ -27,7 +27,7 @@ pub use pool::{InstanceLease, PluginPool};
 // directly; every product path goes through `Plugin`/`PluginStore` instead.
 pub use stream::{drain_response, lower_request};
 pub use virtual_doctype::VIRTUAL_ROUTE_ID;
-pub use virtual_field::VIRTUAL_FIELD_ROUTE_ID;
+pub use virtual_field::{VIRTUAL_FIELD_ROUTE_ID, VIRTUAL_FIELDS_ROUTE_ID};
 // The preview-3 WASI shape lives beside the preview-2 one so the two linkers can
 // be built from the same composition root. Public because the p3 integration
 // test (`tests/p3_wasi.rs`) assembles a raw `Linker<RealHostState>` to prove the

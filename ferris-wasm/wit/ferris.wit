@@ -1721,6 +1721,19 @@ world ferris-app {
     /// or an expired deadline is a typed provider failure. Returning a WIT `error` is
     /// equivalent.
     ///
+    /// A list reads a whole page at once, so the host also reserves **`virtual-fields`**, the
+    /// batch form of the same surface. The synthetic request is `POST /virtual-fields` with:
+    ///
+    /// ```json
+    /// {"doctype": "Invoice", "fields": ["total", "tax"], "docs": [{ … }, { … }]}
+    /// ```
+    ///
+    /// `docs` are the already authorized and redacted documents, in page order. A `200` body is
+    /// a JSON array with the same length: entry *i* is an object carrying every requested field
+    /// for `docs[i]`. A `404` means the app only implements `virtual-field`; the host falls back
+    /// to one call per field, so an older component keeps working (with more round trips). Every
+    /// other status and error has the same meaning as `virtual-field`.
+    ///
     /// The host also reserves **`app-install`**, **`app-migrate`** and **`app-uninstall`** for
     /// an app's own lifecycle: the one place an app prepares durable data or
     /// migrations when it is installed, upgraded or removed. They ride on this export and are

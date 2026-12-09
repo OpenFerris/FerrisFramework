@@ -234,6 +234,7 @@ impl Plugin {
         for (reserved, purpose) in [
             (super::VIRTUAL_ROUTE_ID, "Virtual DocTypes"),
             (super::VIRTUAL_FIELD_ROUTE_ID, "Virtual DocFields"),
+            (super::VIRTUAL_FIELDS_ROUTE_ID, "Virtual DocField batches"),
             (super::APP_INSTALL_ROUTE_ID, "the install lifecycle hook"),
             (super::APP_MIGRATE_ROUTE_ID, "the migrate lifecycle hook"),
             (

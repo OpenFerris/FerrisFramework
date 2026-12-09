@@ -115,6 +115,14 @@ pub enum WasmError {
         message: String,
     },
 
+    #[error(
+        "virtual fields of `{doctype}` were re-entered from inside their own `virtual-fields` on this instance"
+    )]
+    VirtualFieldsReentry { doctype: String },
+
+    #[error("the virtual-fields envelope for `{doctype}` is not valid JSON: {message}")]
+    VirtualFieldsPayload { doctype: String, message: String },
+
     #[error("plugin `{name}` stayed busy for {seconds}s; the call was not started")]
     PluginBusy { name: String, seconds: u64 },
 

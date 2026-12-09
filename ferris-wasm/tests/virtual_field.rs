@@ -39,7 +39,7 @@ mod support;
 
 /// The stored DocTypes (one virtual field each) the host registers from the
 /// app's `doctypes/` bundle.
-const DEFINITIONS: [&str; 4] = [
+const DEFINITIONS: [&str; 5] = [
     r#"{
     "name": "ProbeField",
     "module": "probe",
@@ -71,6 +71,15 @@ const DEFINITIONS: [&str; 4] = [
         {"fieldname": "title", "fieldtype": "Data", "label": "Title"},
         {"fieldname": "api_secret", "fieldtype": "Password", "label": "API Secret"},
         {"fieldname": "leak", "fieldtype": "Data", "label": "Leak", "virtual": true}
+    ]
+}"#,
+    r#"{
+    "name": "ProbeBatch",
+    "module": "probe",
+    "fields": [
+        {"fieldname": "title", "fieldtype": "Data", "label": "Title"},
+        {"fieldname": "upper", "fieldtype": "Data", "label": "Upper", "virtual": true},
+        {"fieldname": "lower", "fieldtype": "Data", "label": "Lower", "virtual": true}
     ]
 }"#,
 ];
@@ -298,5 +307,45 @@ async fn the_guest_only_sees_the_redacted_document() {
         leaked,
         Some(ferris_core::password::PASSWORD_MASK),
         "the provider must receive the masked password"
+    );
+}
+
+/// The batch surface: a page with two virtual fields reaches the guest once
+/// through `virtual-fields`, never through the single-field route.
+///
+/// The fixture answers `500` for `ProbeBatch` on `virtual-field` on purpose, so
+/// a fallback to the old route fails this test instead of passing quietly.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_uses_the_batch_route_and_not_one_call_per_field() {
+    let _guard = GLOBAL.lock().await;
+    let Some(store) = wired_store().await else {
+        return;
+    };
+    let meta = ferris_schema::registry::get_doctype("ProbeBatch")
+        .expect("the app's declaration reached the registry");
+    let engine = DocumentEngine::new(store.pool().clone());
+    let ctx = ctx(&meta);
+    for title in ["ada", "grace", "alan"] {
+        engine
+            .create(&ctx, body(&[("title", title)]))
+            .await
+            .expect("create");
+    }
+    let query = ferris_document::ListQuery {
+        fields: Some(vec!["upper".to_string(), "lower".to_string()]),
+        ..Default::default()
+    };
+    let (documents, _) = engine.list(&ctx, &query).await.expect("list");
+    assert_eq!(documents.len(), 3);
+    let ada = documents
+        .iter()
+        .find(|document| document.get("upper").and_then(Value::as_str) == Some("ADA"))
+        .expect("the page carries the row for `ada`");
+    assert_eq!(ada.get("lower").and_then(Value::as_str), Some("ada"));
+    assert!(
+        documents
+            .iter()
+            .any(|document| document.get("upper").and_then(Value::as_str) == Some("GRACE")),
+        "the whole page was computed by the batch"
     );
 }

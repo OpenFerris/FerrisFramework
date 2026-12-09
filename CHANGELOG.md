@@ -30,6 +30,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Añadido
+
+- **Campos virtuales por página.** `data.list` solo computa los campos virtuales
+  que la proyección `fields` pide; el detalle sigue computándolos todos. Los
+  proveedores se agrupan por campo (`compute_many`) y el host WASM añade
+  `POST /virtual-fields`, que resuelve una página y varios campos en un solo
+  RPC (`virtual-field` queda como fallback para componentes antiguos). Un campo
+  derivado solo de columnas almacenadas puede registrarse con
+  `register_virtual_field_sql` y resolverse en el mismo `SELECT`. Un memo por
+  petición reutiliza los valores de proveedores `cacheable` entre la lista y el
+  detalle.
+
 ### Cambiado
 
 - **El sandbox OS del worker desaparece.** Se eliminan `sandbox.rs`, el

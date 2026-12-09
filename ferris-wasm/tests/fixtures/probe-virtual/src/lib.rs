@@ -188,9 +188,61 @@ fn virtual_field(envelope: &Value) -> Result<Response, Error> {
             "secret": document.get("api_secret").cloned().unwrap_or(Value::Null),
         })
         .to_string()),
+        // The batch DocType must never reach this route: the test proves the
+        // host used `virtual-fields` by making this answer fail.
+        ("ProbeBatch", _) => status(500, "ProbeBatch fields must use virtual-fields"),
         (doctype, field) => status(404, format!("no virtual field `{doctype}.{field}`")),
     }
 }
+
+/// The batch form: one request for a whole page and several fields.
+///
+/// `ProbeBatch` deliberately answers 500 on the single-field route, so a test
+/// that reaches `virtual-field` for it fails instead of silently passing.
+fn virtual_fields(envelope: &Value) -> Result<Response, Error> {
+    let doctype = envelope
+        .get("doctype")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let fields = envelope
+        .get("fields")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let docs = envelope
+        .get("docs")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if doctype != "ProbeBatch" {
+        return status(404, format!("no virtual-fields for `{doctype}`"));
+    }
+    let mut rows = Vec::with_capacity(docs.len());
+    for document in docs {
+        let title = document
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let mut row = serde_json::Map::new();
+        for field in &fields {
+            match field.as_str() {
+                Some("upper") => {
+                    row.insert("upper".to_string(), json!(title.to_uppercase()));
+                }
+                Some("lower") => {
+                    row.insert("lower".to_string(), json!(title.to_lowercase()));
+                }
+                Some(other) => {
+                    return status(404, format!("no virtual field `{doctype}.{other}`"));
+                }
+                None => return status(400, "a requested field is not a string"),
+            }
+        }
+        rows.push(Value::Object(row));
+    }
+    ok(Value::Array(rows).to_string())
+}
+
 
 struct Probe;
 
@@ -247,6 +299,11 @@ impl Guest for Probe {
             let envelope: Value = serde_json::from_slice(&body)
                 .map_err(|error| Error::ValidationFailed(format!("bad envelope: {error}")))?;
             return virtual_field(&envelope);
+        }
+        if route_id == "virtual-fields" {
+            let envelope: Value = serde_json::from_slice(&body)
+                .map_err(|error| Error::ValidationFailed(format!("bad envelope: {error}")))?;
+            return virtual_fields(&envelope);
         }
         status(404, format!("unknown route `{route_id}`"))
     }

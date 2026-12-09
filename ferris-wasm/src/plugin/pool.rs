@@ -1146,6 +1146,22 @@ impl PluginPool {
     ) -> FResult<String> {
         self.select()?.virtual_field(doctype, field, document, user)
     }
+
+    /// Ask one instance for several Virtual `DocField` values in one call.
+    ///
+    /// # Errors
+    ///
+    /// See [`Plugin::virtual_fields`](super::Plugin::virtual_fields).
+    pub fn virtual_fields(
+        &self,
+        doctype: &str,
+        fields: &[&str],
+        documents: &[String],
+        user: Option<User>,
+    ) -> FResult<String> {
+        self.select()?
+            .virtual_fields(doctype, fields, documents, user)
+    }
 }
 
 #[cfg(test)]
