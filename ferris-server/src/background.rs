@@ -348,7 +348,13 @@ pub async fn start_scheduler(
     // `history_retention_days` were previously parsed, logged and ignored
     // (SCHED-01). An invalid `timezone` fails here instead of silently
     // scheduling in UTC.
-    let scheduler = Scheduler::with_config(queue, pool.clone(), sched_cfg).await?;
+    let scheduler = Scheduler::with_config_and_retention(
+        queue,
+        pool.clone(),
+        sched_cfg,
+        &settings.config.retention,
+    )
+    .await?;
 
     // Seed the integrations runtime's sweep schedules. Idempotent by
     // `job_name`: a schedule an operator has already created (often with its

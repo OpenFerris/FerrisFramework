@@ -26,6 +26,18 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 use tracing::{error, info, warn};
 
+/// The version-log policy the daily leader duties need.
+///
+/// Bundled so [`LeaderDuties::new`] keeps a readable arity and the retention
+/// switches travel together instead of as five positional arguments.
+pub(super) struct VersionRetention {
+    pub db: ferris_db::Db,
+    pub version_days: u32,
+    pub legal_hold: bool,
+    pub anchor_path: Option<std::path::PathBuf>,
+    pub anchor_key: Option<std::path::PathBuf>,
+}
+
 pub(super) struct LeaderDuties {
     store: Arc<ScheduleStore>,
     job_queue: Arc<JobQueue>,
@@ -33,6 +45,7 @@ pub(super) struct LeaderDuties {
     history_retention_days: u32,
     lease: Arc<LeaderLease>,
     timezone: Tz,
+    retention: VersionRetention,
 }
 
 impl LeaderDuties {
@@ -43,6 +56,7 @@ impl LeaderDuties {
         history_retention_days: u32,
         lease: Arc<LeaderLease>,
         timezone: Tz,
+        retention: VersionRetention,
     ) -> Self {
         Self {
             store,
@@ -51,6 +65,7 @@ impl LeaderDuties {
             history_retention_days,
             lease,
             timezone,
+            retention,
         }
     }
 
@@ -169,13 +184,77 @@ impl LeaderDuties {
         }
     }
 
+    /// Purge version rows older than the configured retention window.
+    async fn purge_versions(&self) {
+        let days = self.retention.version_days;
+        if days == 0 || self.retention.legal_hold {
+            return;
+        }
+        match ferris_document::purge_expired_versions(
+            &self.retention.db,
+            days,
+            self.retention.legal_hold,
+        )
+        .await
+        {
+            Ok(0) => {}
+            Ok(purged) => info!("Purged {purged} expired version rows older than {days} days"),
+            Err(e) => warn!("Failed to purge expired versions older than {days} days: {e}"),
+        }
+    }
+
+    /// Append a signed anchor of the version log tip set.
+    async fn anchor_versions(&self) {
+        let (Some(path), Some(key_path)) =
+            (&self.retention.anchor_path, &self.retention.anchor_key)
+        else {
+            return;
+        };
+        let key = match tokio::fs::read(key_path).await {
+            Ok(key) => key,
+            Err(e) => {
+                warn!(
+                    "Failed to read the version anchor key {}: {e}",
+                    key_path.display()
+                );
+                return;
+            }
+        };
+        match ferris_document::version_anchor::anchor_version_log(&self.retention.db, &key, path)
+            .await
+        {
+            Ok(anchor) => info!(
+                tip_count = anchor.tip_count,
+                digest = %anchor.digest,
+                "Anchored the version log"
+            ),
+            Err(e) => warn!("Failed to anchor the version log: {e}"),
+        }
+    }
+
+    /// Run the daily leader duties.
+    ///
+    /// The job-history purge is cheap and stays on the caller. The version
+    /// purge and the anchor read/write the whole `tab_version` table and can
+    /// outlive the lease TTL, so they run in a detached task: blocking the
+    /// leadership loop while they work would let another instance take over
+    /// mid-purge.
+    pub(super) async fn run_daily(self: &Arc<Self>) {
+        self.purge_history().await;
+        let duties = Arc::clone(self);
+        tokio::spawn(async move {
+            duties.purge_versions().await;
+            duties.anchor_versions().await;
+        });
+    }
+
     /// Run the takeover duties. Returns whether this instance still holds the
     /// lease and may be published as leader.
-    pub(super) async fn on_became_leader(&self) -> bool {
+    pub(super) async fn on_became_leader(self: &Arc<Self>) -> bool {
         info!("Scheduler became the leader; running the missed-run catch-up");
         let still_leading = self.catch_up_missed_runs().await;
         if still_leading {
-            self.purge_history().await;
+            self.run_daily().await;
         }
         still_leading
     }

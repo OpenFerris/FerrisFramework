@@ -180,6 +180,7 @@ fn catalogue(zone: &Zone) -> &'static [&'static str] {
             "serve",
             "run",
             "migrate",
+            "version",
             "backup",
             "restore",
             "deploy",
@@ -197,6 +198,7 @@ fn catalogue(zone: &Zone) -> &'static [&'static str] {
             "serve",
             "run",
             "migrate",
+            "version",
             "backup",
             "restore",
             "site",
@@ -325,7 +327,8 @@ pub fn prepare(zone: &Zone, command: &mut Commands, config: &mut CliConfig) -> R
         | Commands::Shell(_)
         | Commands::RolePermissions(_)
         | Commands::Info
-        | Commands::Config(_) => {
+        | Commands::Config(_)
+        | Commands::Version(_) => {
             crate::commands::site::apply_site_by_name(config, name)?;
         }
         #[cfg(feature = "wasm")]
@@ -392,6 +395,7 @@ fn command_name(command: &Commands) -> &'static str {
         #[cfg(feature = "wasm")]
         Commands::App(_) => "app",
         Commands::Migrate(_) => "migrate",
+        Commands::Version(_) => "version",
         Commands::Backup(_) => "backup",
         Commands::Restore(_) => "restore",
         Commands::Generate(_) => "generate",

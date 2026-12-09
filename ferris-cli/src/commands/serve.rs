@@ -250,7 +250,7 @@ fn build_core_config(cli_config: &CliConfig) -> Result<CoreConfig> {
         realtime: cli_config.realtime.clone(),
         jobs: cli_config.jobs.clone(),
         scheduler: cli_config.scheduler.clone(),
-        retention: Default::default(),
+        retention: cli_config.retention.clone(),
         features: cli_config.features.clone(),
         logging: Default::default(),
         telemetry: Default::default(),

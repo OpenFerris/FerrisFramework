@@ -8,8 +8,8 @@ use crate::config::CliConfig;
 use super::checks::{
     check_cargo, check_cargo_toml, check_config_files, check_database, check_locales,
     check_logs_dir, check_process_apps, check_project_structure, check_redis, check_rust_toolchain,
-    check_secret_fields, check_sqlite_single_writer, check_wasm_budgets, check_wasm_target,
-    check_wit_version, check_worker_stack,
+    check_secret_fields, check_sqlite_single_writer, check_version_log, check_wasm_budgets,
+    check_wasm_target, check_wit_version, check_worker_stack,
 };
 use super::features::check_features;
 use super::migrations::check_migrations;
@@ -37,6 +37,7 @@ pub fn run(config: &CliConfig) -> Result<()> {
         check_worker_stack(config),
         check_sqlite_single_writer(config),
         check_database(config),
+        check_version_log(config),
         check_redis(config),
         check_secret_fields(config),
         check_migrations(&cwd),
