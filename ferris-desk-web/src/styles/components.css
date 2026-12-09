@@ -738,6 +738,10 @@
     border-width: var(--ferris-board-border-width, 0);
     border-color: var(--ferris-board-border-color, transparent);
     box-shadow: var(--ferris-board-shadow, none);
+    /* The board is the screen: a fixed 48-column grid of square cells. A tile's
+       height follows its row span, so the board never scrolls and never grows
+       past the box it was given. */
+    overflow: hidden;
   }
 
   .ferris-dashboard-tile {

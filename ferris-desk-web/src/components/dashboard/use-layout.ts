@@ -21,6 +21,7 @@ import { createMemo, createSignal, createTrackedEffect, onCleanup } from "solid-
 
 import {
   catalogByCategory,
+  COLUMN,
   newInstance,
   normalizeForCatalog,
   type AppUi,
@@ -44,6 +45,8 @@ export interface DashboardLayoutProps {
   owner: string;
   dashboardId: string;
   seed: WidgetInstance[];
+  /** The dashboard's declared style; kept for the board's appearance fallback. */
+  declaredStyle?: DashboardStyle | null;
   /** Set when the document itself is the dashboard (`document` binding). */
   document?: { doctype: string; name: string } | null;
 }
@@ -69,18 +72,39 @@ function emptyConfig(): DashboardConfig {
   return { style: {} };
 }
 
+/**
+ * The board style keeps only the fields the drawer still edits. The grid is
+ * fixed (48 square cells), so a draft carrying the retired `columns`/`gap_px`/
+ * `row_height_px`/`max_rows` from an old stored config drops them on save.
+ */
+function cleanStyle(style: DashboardStyle): DashboardStyle {
+  return {
+    background: style.background,
+    background_custom: style.background_custom,
+    title_full_screen: style.title_full_screen,
+  };
+}
+
 export function useDashboardLayout(props: DashboardLayoutProps) {
+  // Solid 2 props are lazy memos: reading a prop inside a tracked effect
+  // creates a reactive primitive in a forbidden scope. Every prop the effects
+  // below observe is read once here, while the component is still being set
+  // up, and exposed as a memo they can safely track.
+  const owner = createMemo(() => props.owner);
+  const dashboardId = createMemo(() => props.dashboardId);
+  const document = createMemo(() => props.document);
+
   const documentTarget = (): boolean =>
-    props.document !== undefined && props.document !== null;
+    document() !== undefined && document() !== null;
   const target = (): LayoutTarget => {
-    const document = props.document;
-    return document === undefined || document === null
-      ? { kind: "app", owner: props.owner, id: props.dashboardId }
-      : { kind: "document", doctype: document.doctype, name: document.name };
+    const current = document();
+    return current === undefined || current === null
+      ? { kind: "app", owner: owner(), id: dashboardId() }
+      : { kind: "document", doctype: current.doctype, name: current.name };
   };
 
   const [instances, setInstances] = createSignal<WidgetInstance[]>(
-    normalizeForCatalog(props.apps, props.owner, props.seed),
+    normalizeForCatalog(props.apps, props.owner, props.seed, COLUMN),
   );
   const [snapshot, setSnapshot] = createSignal<WidgetInstance[]>(instances());
   const [config, setConfig] = createSignal<DashboardConfig>(emptyConfig());
@@ -104,6 +128,14 @@ export function useDashboardLayout(props: DashboardLayoutProps) {
 
   let loadToken = 0;
   let disposed = false;
+
+  /**
+   * The board's grid is fixed at [`COLUMN`] (48 square cells); the style no
+   * longer widens or narrows it. Normalization and clamping always use it, so
+   * what the Desk draws is what the server stores.
+   */
+  const normalize = (widgets: WidgetInstance[]): WidgetInstance[] =>
+    normalizeForCatalog(props.apps, props.owner, widgets, COLUMN);
 
   const selectedInstance = createMemo(() => {
     const id = selected();
@@ -136,11 +168,7 @@ export function useDashboardLayout(props: DashboardLayoutProps) {
       (!layout.ok ||
         (layout.value.widgets.length === 0 && !layout.value.customized));
     if (layout.ok) {
-      const widgets = normalizeForCatalog(
-        props.apps,
-        props.owner,
-        seeded ? props.seed : layout.value.widgets,
-      );
+      const widgets = normalize(seeded ? props.seed : layout.value.widgets);
       setInstances(widgets);
       setSnapshot(widgets);
       setConfig(layout.value.config);
@@ -148,7 +176,7 @@ export function useDashboardLayout(props: DashboardLayoutProps) {
       setEditable(layout.value.editable);
       setCustomized(seeded ? false : layout.value.customized);
     } else if (seeded) {
-      const widgets = normalizeForCatalog(props.apps, props.owner, props.seed);
+      const widgets = normalize(props.seed);
       setInstances(widgets);
       setSnapshot(widgets);
       setConfig(emptyConfig());
@@ -172,7 +200,7 @@ export function useDashboardLayout(props: DashboardLayoutProps) {
 
   createTrackedEffect(
     on(
-      () => [props.owner, props.dashboardId, props.document?.doctype, props.document?.name] as const,
+      () => [owner(), dashboardId(), document()?.doctype, document()?.name] as const,
       () => {
         void load();
       },
@@ -189,16 +217,19 @@ export function useDashboardLayout(props: DashboardLayoutProps) {
     );
   };
 
-  const mutate = (widgets: WidgetInstance[], nextConfig?: DashboardConfig): void => {
+  const mutate = (
+    widgets: WidgetInstance[],
+    nextConfig?: DashboardConfig,
+  ): void => {
     pushHistory();
-    setInstances(normalizeForCatalog(props.apps, props.owner, widgets));
+    setInstances(normalize(widgets));
     if (nextConfig !== undefined) {
       setConfig(nextConfig);
     }
   };
 
   const startEdit = (): void => {
-    setInstances((current) => normalizeForCatalog(props.apps, props.owner, current));
+    setInstances((current) => normalize(current));
     setSnapshot(cloneWidgets(instances()));
     setSnapshotConfig(cloneConfig(config()));
     setHistory([]);
@@ -240,7 +271,7 @@ export function useDashboardLayout(props: DashboardLayoutProps) {
       setNotice(result.message);
       return;
     }
-    const widgets = normalizeForCatalog(props.apps, props.owner, result.value.widgets);
+    const widgets = normalize(result.value.widgets);
     setInstances(widgets);
     setSnapshot(cloneWidgets(widgets));
     setConfig(result.value.config);
@@ -270,7 +301,7 @@ export function useDashboardLayout(props: DashboardLayoutProps) {
       setNotice(result.message);
       return;
     }
-    const widgets = normalizeForCatalog(props.apps, props.owner, result.value.widgets);
+    const widgets = normalize(result.value.widgets);
     setInstances(widgets);
     setSnapshot(cloneWidgets(widgets));
     setConfig(result.value.config);
@@ -336,13 +367,13 @@ export function useDashboardLayout(props: DashboardLayoutProps) {
   };
 
   const applyStyle = (): void => {
-    mutate(instances(), { ...config(), style: { ...styleDraft() } });
+    mutate(instances(), { ...config(), style: cleanStyle(styleDraft()) });
     closeSettings();
   };
 
   const saveGlobal = async (): Promise<void> => {
     setSaving(true);
-    const result = await saveSettings(globalDraft());
+    const result = await saveSettings(cleanStyle(globalDraft()));
     if (disposed) {
       return;
     }

@@ -90,11 +90,9 @@ const SheetContent = (props: SheetContentProps) => {
                 {...partProps}
                 variant="ghost"
                 size="icon-sm"
-                class="max-md:size-10"
+                class="absolute top-4 right-4 max-md:size-10"
               />
             )}
-
-            class="absolute top-4 right-4"
           >
             <svg
               width="24"

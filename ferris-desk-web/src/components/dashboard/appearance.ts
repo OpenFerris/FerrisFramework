@@ -1,5 +1,4 @@
 import {
-  DEFAULT_GAP_PX,
   MAX_BORDER_WIDTH,
   MAX_PADDING,
   MAX_RADIUS,
@@ -65,27 +64,14 @@ export function boardStyle(
   const base: DashboardStyle = {
     background: local.background ?? global.background,
     background_custom: local.background_custom ?? global.background_custom,
-    gap_px: local.gap_px ?? global.gap_px,
-    columns: local.columns ?? global.columns,
-    row_height_px: local.row_height_px ?? global.row_height_px,
-    max_rows: local.max_rows ?? global.max_rows,
     title_full_screen: local.title_full_screen ?? global.title_full_screen,
   };
   const override = config.style;
   return {
     background: override.background ?? base.background,
     background_custom: override.background_custom ?? base.background_custom,
-    gap_px: override.gap_px ?? base.gap_px,
-    columns: override.columns ?? base.columns,
-    row_height_px: override.row_height_px ?? base.row_height_px,
-    max_rows: override.max_rows ?? base.max_rows,
     title_full_screen: override.title_full_screen ?? base.title_full_screen,
   };
-}
-
-/** Board gap with the contract default. */
-export function boardGap(style: DashboardStyle): number {
-  return style.gap_px ?? DEFAULT_GAP_PX;
 }
 
 /** Effective instance style: its own override over its definition's default. */
@@ -208,16 +194,10 @@ function pushVar(out: string[], name: string, value: string | undefined): void {
   }
 }
 
-/** Board custom properties (geometry and validated backgrounds only). */
+/** Board custom properties (the validated background only). */
 export function boardVars(style: DashboardStyle): string {
   const vars: string[] = [];
   pushVar(vars, "--ferris-board-bg", background(style.background, style.background_custom));
-  if (style.columns !== undefined) {
-    pushVar(vars, "--ferris-board-columns", String(Math.min(Math.max(style.columns, 1), 24)));
-  }
-  if (style.row_height_px !== undefined) {
-    pushVar(vars, "--ferris-board-row-height", `${Math.min(Math.max(style.row_height_px, 24), 200)}px`);
-  }
   return vars.join(" ");
 }
 

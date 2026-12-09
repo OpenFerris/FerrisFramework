@@ -9,18 +9,22 @@
  * exactly how a saved layout comes back shifted.
  */
 
-/** Grid columns of the `grid-12` layout. */
-export const COLUMN = 12;
+/** The unit widget definitions declare `size`/`min` in: 12 = the full width. */
+export const DECLARED_COLUMNS = 12;
+/** Grid columns of the fixed `grid-48` board: cells are square. */
+export const COLUMN = 48;
+/** Upper bound on a board's column count; the grid is fixed at [`COLUMN`]. */
+export const MAX_COLUMNS = 48;
+/** Sub-cells per declared column: the bridge from [`DECLARED_COLUMNS`] to [`COLUMN`]. */
+export const GRID_SCALE = COLUMN / DECLARED_COLUMNS;
 /** Rows a widget occupies when neither the instance nor its definition says. */
 export const DEFAULT_ROWS = 3;
 /** Instances one dashboard may hold; anything past it is dropped. */
 export const MAX_ITEMS = 64;
-/** Row height, in CSS pixels, of the layout's `grid-auto-rows`. */
-export const CELL_HEIGHT_PX = 72;
 /** Upper bound on a widget's height, in rows. */
 export const MAX_ROWS = 64;
-/** Default separation between two tiles, in CSS pixels. */
-export const DEFAULT_GAP_PX = 12;
+/** Fixed separation between two tiles, in CSS pixels. */
+export const DEFAULT_GAP_PX = 4;
 
 export interface GridSize {
   span: number;

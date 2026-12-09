@@ -1,7 +1,8 @@
 import {
-  CELL_HEIGHT_PX,
   COLUMN,
   DEFAULT_ROWS,
+  GRID_SCALE,
+  MAX_COLUMNS,
   MAX_ITEMS,
   MAX_ROWS,
   UNGROUPED,
@@ -28,27 +29,36 @@ function compareText(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-/** The fallback footprint for a widget kind: stat 3, table 12, else 6. */
+/** The fallback footprint for a widget kind, in the 48-cell grid. */
 export function gridSizeForKind(kind: string): GridSize {
-  const span = kind === "stat" ? 3 : kind === "table" ? COLUMN : COLUMN / 2;
-  return { span, rows: DEFAULT_ROWS };
+  const span =
+    kind === "stat" ? 3 * GRID_SCALE : kind === "table" ? COLUMN : COLUMN / 2;
+  return { span, rows: DEFAULT_ROWS * GRID_SCALE };
 }
 
-/** Declared `size`/`min` resolved into the effective pair, clamped in-grid. */
+/**
+ * Declared `size`/`min` resolved into the effective pair, clamped in-grid.
+ *
+ * Definitions author in [`DECLARED_COLUMNS`] (12 = full width), so both
+ * dimensions are scaled by [`GRID_SCALE`] into the rendered 48-cell grid.
+ */
 export function resolveSizing(
   kind: string,
   size?: GridSize,
   min?: GridSize,
 ): Sizing {
   const floor = {
-    span: clamp(min?.span ?? 1, 1, COLUMN),
-    rows: clamp(min?.rows ?? 1, 1, MAX_ROWS),
+    span: clamp((min?.span ?? 1) * GRID_SCALE, 1, MAX_COLUMNS),
+    rows: clamp((min?.rows ?? 1) * GRID_SCALE, 1, MAX_ROWS),
   };
-  const declared = size ?? gridSizeForKind(kind);
+  const declared = size ?? null;
+  const resolved = declared === null
+    ? gridSizeForKind(kind)
+    : { span: declared.span * GRID_SCALE, rows: declared.rows * GRID_SCALE };
   return {
     size: {
-      span: clamp(declared.span, floor.span, COLUMN),
-      rows: clamp(declared.rows, floor.rows, MAX_ROWS),
+      span: clamp(resolved.span, floor.span, MAX_COLUMNS),
+      rows: clamp(resolved.rows, floor.rows, MAX_ROWS),
     },
     min: floor,
   };
@@ -115,8 +125,13 @@ function overlaps(a: Placement, b: Placement): boolean {
 }
 
 /** Topmost, then leftmost free cell for a `span × rows` box. */
-function firstFreeSlot(placed: Placement[], span: number, rows: number): [number, number] {
-  const maxCol = Math.max(COLUMN - span, 0);
+function firstFreeSlot(
+  placed: Placement[],
+  span: number,
+  rows: number,
+  columns: number,
+): [number, number] {
+  const maxCol = Math.max(columns - span, 0);
   const bottom = placed.reduce((max, box) => Math.max(max, box.row + box.rows), 0);
   for (let row = 0; row <= bottom; row += 1) {
     for (let col = 0; col <= maxCol; col += 1) {
@@ -145,6 +160,7 @@ export function cloneWidget(widget: WidgetInstance): WidgetInstance {
 export function normalizeWidgets(
   widgets: WidgetInstance[],
   sizing: (reference: string) => Sizing,
+  columns: number = COLUMN,
 ): WidgetInstance[] {
   const out: WidgetInstance[] = [];
   const placed: Placement[] = [];
@@ -172,9 +188,9 @@ export function normalizeWidgets(
     seen.add(id);
     widget.id = id;
 
-    let box = placementOf(widget, sizing(widget.widget));
+    let box = placementOf(widget, sizing(widget.widget), columns);
     if (placed.some((other) => overlaps(box, other))) {
-      const [col, row] = firstFreeSlot(placed, box.span, box.rows);
+      const [col, row] = firstFreeSlot(placed, box.span, box.rows, columns);
       box = { ...box, col, row };
     }
     widget.col = box.col;
@@ -192,38 +208,23 @@ export function normalizeForCatalog(
   apps: AppUi[],
   owner: string,
   widgets: WidgetInstance[],
+  columns: number = COLUMN,
 ): WidgetInstance[] {
   const sizes = sizingMap(apps, owner, widgets);
-  return normalizeWidgets(widgets, (reference) => sizes.get(reference) ?? resolveSizing(""));
+  return normalizeWidgets(widgets, (reference) => sizes.get(reference) ?? resolveSizing(""), columns);
 }
 
-/** Row step in pixels: one cell plus the board gap. */
-export function rowStep(gap: number): number {
-  return CELL_HEIGHT_PX + gap;
-}
-
-function colGaps(gap: number): number {
-  return (COLUMN - 1) * gap;
-}
-
-/** Absolute tile box as inline geometry (never a colour, never a class). */
-export function tileStyle(placement: Placement, gap: number, columns: number = COLUMN, rowHeight: number = CELL_HEIGHT_PX): string {
+/**
+ * Absolute tile box as inline geometry in pixels (never a colour, never a
+ * class). `cellPx` is the square cell size the board measured from its width;
+ * the row step is the same, so a tile's height always matches its width.
+ */
+export function tileStyle(placement: Placement, gap: number, cellPx: number): string {
   const { col, row, span, rows } = placement;
-  const step = rowHeight + gap;
-  const gaps = (columns - 1) * gap;
-  const spanMinusOne = Math.max(span - 1, 0);
-  return (
-    `left: calc((100% - ${gaps}px) / ${columns} * ${col} + ${col} * ${gap}px); ` +
-    `top: calc(${row} * ${step}px); ` +
-    `width: calc((100% - ${gaps}px) / ${columns} * ${span} + ${spanMinusOne} * ${gap}px); ` +
-    `height: calc(${rows} * ${step}px - ${gap}px);`
-  );
-}
-
-/** Board height as inline geometry, never below one row. */
-export function boardHeight(endRows: number, gap: number): string {
-  const rows = Math.max(endRows, 1);
-  return `height: calc(${rows} * ${rowStep(gap)}px - ${gap}px);`;
+  const step = cellPx + gap;
+  const width = span * cellPx + Math.max(span - 1, 0) * gap;
+  const height = rows * cellPx + Math.max(rows - 1, 0) * gap;
+  return `left: ${col * step}px; top: ${row * step}px; width: ${width}px; height: ${height}px;`;
 }
 
 export function maxSpanFrom(col: number, columns: number = COLUMN): number {
