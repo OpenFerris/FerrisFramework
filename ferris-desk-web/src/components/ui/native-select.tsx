@@ -32,6 +32,7 @@ interface SelectOption {
 const NativeSelect = (props: NativeSelectProps) => {
   let optionHost: HTMLDivElement | undefined
   const [options, setOptions] = createSignal<SelectOption[]>([])
+  const [open, setOpen] = createSignal(false)
   const [selected, setSelected] = createSignal(String(props.value ?? ""))
 
   const sync = (): void => {
@@ -107,6 +108,10 @@ const NativeSelect = (props: NativeSelectProps) => {
     }
     setSelected(option.value)
     forwardChange(option.value)
+    // The menu closes once the current press sequence has finished. Closing
+    // synchronously makes the still-pending trigger press reopen it, which is
+    // how the popup ends up stuck open inside a dialog.
+    window.setTimeout(() => setOpen(false), 0)
   }
 
   const size = (): "sm" | "default" => props.size ?? "default"
@@ -137,7 +142,7 @@ const NativeSelect = (props: NativeSelectProps) => {
         {props.children}
       </div>
 
-      <DropdownMenu>
+      <DropdownMenu open={open()} onOpenChange={setOpen}>
         <DropdownMenuTrigger
           id={props.id}
           disabled={Boolean(props.disabled)}

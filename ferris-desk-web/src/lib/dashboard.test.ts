@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import {
   COLUMN,
+  MAX_COLUMNS,
   MAX_ITEMS,
   MAX_ROWS,
   applyParams,
-  boardHeight,
   boardStyle,
   catalogByCategory,
   dashboardBinding,
@@ -45,10 +45,10 @@ function def(name: string, type: string): WidgetDef {
 const generic = () => resolveSizing("chart");
 
 describe("grid placement", () => {
-  it("uses the documented kind defaults", () => {
-    expect(gridSizeForKind("stat")).toEqual({ span: 3, rows: 3 });
-    expect(gridSizeForKind("table")).toEqual({ span: 12, rows: 3 });
-    expect(gridSizeForKind("chart")).toEqual({ span: 6, rows: 3 });
+  it("uses the documented kind defaults on the 48-cell grid", () => {
+    expect(gridSizeForKind("stat")).toEqual({ span: 12, rows: 12 });
+    expect(gridSizeForKind("table")).toEqual({ span: 48, rows: 12 });
+    expect(gridSizeForKind("chart")).toEqual({ span: 24, rows: 12 });
   });
 
   it("clamps impossible geometry exactly like contract::layout", () => {
@@ -66,8 +66,28 @@ describe("grid placement", () => {
     expect(placementOf({ ...instance("a"), span: 1, rows: 1 }, sizing)).toEqual({
       col: 0,
       row: 0,
-      span: 4,
-      rows: 2,
+      span: 16,
+      rows: 8,
+    });
+  });
+
+  it("keeps a wide span within the fixed 48-column grid", () => {
+    // Declarations author in 12 columns; a 20-column span scales to 80 and is
+    // clamped to the 48-cell grid.
+    const sizing = resolveSizing("chart", { span: 20, rows: 3 }, { span: 3, rows: 2 });
+    const widget = { ...instance("wide"), span: 20, col: 4 };
+    expect(placementOf(widget, sizing, MAX_COLUMNS)).toEqual({
+      col: 4,
+      row: 0,
+      span: 20,
+      rows: 12,
+    });
+    const over = { ...instance("over"), span: 99, col: 40 };
+    expect(placementOf(over, sizing, COLUMN)).toEqual({
+      col: 0,
+      row: 0,
+      span: 48,
+      rows: 12,
     });
   });
 
@@ -78,8 +98,8 @@ describe("grid placement", () => {
     );
     expect(widgets.map((widget) => [widget.col, widget.row])).toEqual([
       [0, 0],
-      [6, 0],
-      [0, 3],
+      [24, 0],
+      [0, 12],
     ]);
   });
 
@@ -91,7 +111,7 @@ describe("grid placement", () => {
       ],
       generic,
     );
-    expect([widgets[1]?.col, widgets[1]?.row]).toEqual([6, 0]);
+    expect([widgets[1]?.col, widgets[1]?.row]).toEqual([24, 0]);
   });
 
   it("is idempotent, dedupes ids, drops empty refs and caps the list", () => {
@@ -108,16 +128,11 @@ describe("grid placement", () => {
     expect(normalizeWidgets(many, generic)).toHaveLength(MAX_ITEMS);
   });
 
-  it("turns a placement into the same calc() box as the Rust desk", () => {
-    expect(tileStyle({ col: 6, row: 4, span: 3, rows: 2 }, 12)).toBe(
-      "left: calc((100% - 132px) / 12 * 6 + 6 * 12px); " +
-        "top: calc(4 * 84px); " +
-        "width: calc((100% - 132px) / 12 * 3 + 2 * 12px); " +
-        "height: calc(2 * 84px - 12px);",
+  it("turns a placement into the pixel box of the square grid", () => {
+    expect(tileStyle({ col: 6, row: 4, span: 3, rows: 2 }, 4, 20)).toBe(
+      "left: 144px; top: 96px; width: 68px; height: 44px;",
     );
-    expect(boardHeight(0, 12)).toBe("height: calc(1 * 84px - 12px);");
   });
-
   it("resolves a tile's sizing from its catalog definition", () => {
     const apps: AppUi[] = [
       {
@@ -132,8 +147,8 @@ describe("grid placement", () => {
         ],
       },
     ];
-    expect(sizingFor(apps, "host", "host.stat").size).toEqual({ span: 4, rows: 2 });
-    expect(sizingFor(apps, "host", "host.gone").size).toEqual({ span: 6, rows: 3 });
+    expect(sizingFor(apps, "host", "host.stat").size).toEqual({ span: 16, rows: 8 });
+    expect(sizingFor(apps, "host", "host.gone").size).toEqual({ span: 24, rows: 12 });
   });
 });
 
@@ -158,12 +173,12 @@ describe("catalogue", () => {
 describe("appearance precedence", () => {
   it("resolves override over declared over global", () => {
     const style = boardStyle(
-      { gap_px: 12 },
-      { gap_px: 20, background: "muted" },
-      { style: { gap_px: 28 } },
+      { background: "secondary", title_full_screen: true },
+      { background: "muted" },
+      { style: { title_full_screen: false } },
     );
-    expect(style.gap_px).toBe(28);
     expect(style.background).toBe("muted");
+    expect(style.title_full_screen).toBe(false);
   });
 });
 

@@ -331,30 +331,39 @@ export function TopBar(props: TopBarProps) {
                   reference order: buttons first, then the switcher and the
                   primary. In full screen only a button marked for it survives. */}
               <For each={visibleButtons(form())}>
-                {(button) => (
-                  <Button
-                    variant={button.variant ?? "outline"}
-                    size={button.iconOnly === true ? "icon-sm" : "sm"}
-                    class={button.iconOnly === true ? "max-md:size-10" : "max-md:h-10"}
-                    disabled={button.disabled === true || button.busy === true}
-                    aria-busy={ariaBool(button.busy)}
-                    title={button.title ?? button.label}
-                    aria-label={button.iconOnly === true ? button.label : undefined}
-                    onClick={() => button.run()}
-                  >
-                    <Show
-                      when={button.busy === true}
-                      fallback={
-                        <Show when={button.icon}>
-                          {(icon) => <ListIcon name={icon()} class="size-4" />}
-                        </Show>
-                      }
+                {(button) => {
+                  const iconOnly = button.iconOnly === true;
+                  // A button that carries an icon collapses to it on a phone:
+                  // the labelled set would otherwise push the primary action
+                  // off-screen and force a hidden horizontal swipe to save.
+                  const compact = iconOnly || button.icon !== undefined;
+                  return (
+                    <Button
+                      variant={button.variant ?? "outline"}
+                      size={iconOnly ? "icon-sm" : "sm"}
+                      class={iconOnly ? "max-md:size-10" : compact ? "max-md:h-10 max-md:w-10 max-md:px-0" : "max-md:h-10"}
+                      disabled={button.disabled === true || button.busy === true}
+                      aria-busy={ariaBool(button.busy)}
+                      title={button.title ?? button.label}
+                      aria-label={compact ? button.label : undefined}
+                      onClick={() => button.run()}
                     >
-                      <Spinner class="size-3.5" aria-hidden="true" />
-                    </Show>
-                    <Show when={button.iconOnly !== true}>{button.label}</Show>
-                  </Button>
-                )}
+                      <Show
+                        when={button.busy === true}
+                        fallback={
+                          <Show when={button.icon}>
+                            {(icon) => <ListIcon name={icon()} class="size-4" />}
+                          </Show>
+                        }
+                      >
+                        <Spinner class="size-3.5" aria-hidden="true" />
+                      </Show>
+                      <Show when={!iconOnly}>
+                        <span class={compact ? "max-md:sr-only" : undefined}>{button.label}</span>
+                      </Show>
+                    </Button>
+                  );
+                }}
               </For>
 
               {/* Global actions painted as labelled buttons. They are the

@@ -12,7 +12,7 @@
  * (`DashboardBoard`, `WidgetPalette`, `WidgetSettings`, `BoardSettings`).
  */
 
-import { createTrackedEffect, createSignal, onCleanup, onSettled, Show } from "solid-js";
+import { createMemo, createTrackedEffect, createSignal, onCleanup, onSettled, Show } from "solid-js";
 import { useBeforeLeave, type BeforeLeaveEventArgs } from "@solidjs/router";
 
 import { Button } from "@/components/ui/button";
@@ -28,7 +28,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Icon } from "@/app/icons";
 import { t, tOr } from "@/app/text";
 import { useFormBar, type FormBarButton, type FormBarPrimary } from "@/components/form/form-bar";
-import { boardGap, boardStyle, boardVars, type DashboardStyle } from "@/lib/dashboard";
+import { boardStyle, boardVars, type DashboardStyle } from "@/lib/dashboard";
 import { DashboardBoard } from "./DashboardBoard";
 import { LeaveDialog } from "@/components/form/FormDialogs";
 import { WidgetPalette } from "./WidgetPalette";
@@ -86,6 +86,14 @@ export function DashboardGrid(props: DashboardGridProps) {
     restoreScope,
   } = useDashboardLayout(props);
 
+  // Solid 2 props are lazy memos: a getter read inside a tracked effect
+  // creates a reactive primitive in a forbidden scope. Read the props this
+  // surface observes here, while the component is being set up, and expose
+  // them as memos the effects below can safely track.
+  const label = createMemo(() => props.label);
+  const dashboardId = createMemo(() => props.dashboardId);
+  const declaredStyle = createMemo(() => props.declaredStyle);
+
   const [refresh, setRefresh] = createSignal(0);
   // Full screen is a mode of this visit, not part of the board's style
   // (`views/dashboard/view.rs:152-158`): leaving the page drops it.
@@ -104,17 +112,14 @@ export function DashboardGrid(props: DashboardGridProps) {
     const board =
       open && scope() === "board" ? styleDraft() : config().style;
     const base = open && scope() === "global" ? globalDraft() : globalStyle();
-    return boardStyle(base, props.declaredStyle ?? undefined, {
-      dashboard_id: props.dashboardId,
+    return boardStyle(base, declaredStyle() ?? undefined, {
+      dashboard_id: dashboardId(),
       style: board,
     });
   };
-  const gap = () => boardGap(effective());
-  const columns = () => effective().columns ?? 12;
-  const rowHeight = () => effective().row_height_px ?? 72;
   const variables = () => boardVars(effective());
 
-  const title = () => (props.label.trim() === "" ? props.dashboardId : props.label);
+  const title = () => (label().trim() === "" ? dashboardId() : label());
 
   // Native widgets follow a slow heartbeat outside edit mode, like the Leptos
   // board: editing does not repaint data under the user's hands.
@@ -286,7 +291,7 @@ export function DashboardGrid(props: DashboardGridProps) {
       </Show>
 
       <Show
-        when={!loading() || instances().length > 0}
+        when={!loading()}
         fallback={
           <div class="flex flex-1 flex-col gap-3" role="status" aria-live="polite">
             <span class="sr-only">{t("common.loading")}</span>
@@ -330,9 +335,6 @@ export function DashboardGrid(props: DashboardGridProps) {
             apps={props.apps}
             owner={props.owner}
             instances={instances}
-            gap={gap}
-            columns={columns}
-            rowHeight={rowHeight}
             editing={editing}
             boardVars={variables}
             selectedId={selected}
@@ -372,6 +374,9 @@ export function DashboardGrid(props: DashboardGridProps) {
         boardDraft={styleDraft()}
         globalDraft={globalDraft()}
         globalEditable={globalEditable()}
+        apps={props.apps}
+        owner={props.owner}
+        instances={instances()}
         onScopeChange={setScope}
         onBoardChange={(patch) => setStyleDraft((current) => ({ ...current, ...patch }))}
         onGlobalChange={(patch) => setGlobalDraft((current) => ({ ...current, ...patch }))}

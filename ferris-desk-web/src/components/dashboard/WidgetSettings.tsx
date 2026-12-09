@@ -1,15 +1,19 @@
 
 /**
- * One instance's settings: title, subtitle, grid footprint and the parameters
- * its definition declares.
+ * One instance's settings: title, subtitle and the parameters its definition
+ * declares. Its grid footprint is changed by dragging/resizing on the board,
+ * never from this panel.
  *
  * The panel edits a draft; "Apply" writes it into the effective list and the
  * grid normalizes. Parameters are written back with the contract's rules
  * (`applyParams`): a non-check value equal to its definition default is not
  * frozen into the instance, an empty value removes the key, and a `Check`
  * stores `"1"` when checked and only stores `"0"` when that overrides a `"1"`
- * default. The `Estilo` section writes the instance's own `StyleSpec`, which
- * the board resolves over the definition's declared style.
+ * default. The `Personalización` tab writes the instance's own `StyleSpec`,
+ * which the board resolves over the definition's declared style.
+ *
+ * The live preview renders the **real widget** (`WidgetHost`) with the draft's
+ * title, parameters and style, sized from its own footprint on the fixed grid.
  *
  * Parameters are laid out like a form: `Tab Break`, `Section Break` and
  * `Column Break` arrange tabs, sections and columns, and `depends_on` is
@@ -19,7 +23,7 @@
  * able to block "Apply"; a draft still keeps every stored value.
  */
 
-import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
 
 import { SectionCard } from "@/components/form/SectionCard";
 import { AppSheet as Sheet } from "@/components/ui/sheet";
@@ -31,6 +35,8 @@ import { t } from "@/app/text";
 import {
   applyParams,
   BORDER_TOKENS,
+  COLUMN,
+  DEFAULT_GAP_PX,
   MAX_BORDER_WIDTH,
   MAX_PADDING,
   MAX_RADIUS,
@@ -39,6 +45,7 @@ import {
   SHADOW_TOKENS,
   sizingFor,
   SURFACE_TOKENS,
+  tileVars,
   type AppUi,
   type StyleSpec,
   type WidgetDef,
@@ -49,6 +56,7 @@ import { isWideField } from "@/lib/form-layout";
 import { evaluateRule, loadDesk, type RulesArtifact } from "@/lib/wasm";
 import type { FormSection } from "@/types/bridge";
 import { ParamField } from "./ParamField";
+import { WidgetHost } from "./WidgetHost";
 import {
   buildParamLayout,
   paintedParams,
@@ -81,6 +89,7 @@ export function WidgetSettings(props: WidgetSettingsProps) {
   const [errors, setErrors] = createSignal<Record<string, string>>({});
   const [style, setStyle] = createSignal<StyleSpec>({});
   const [activeTab, setActiveTab] = createSignal("");
+  const [topTab, setTopTab] = createSignal<"layout" | "parameters" | "customization">("layout");
   /** The core's rule engine, loaded on first use; `null` fails open. */
   const [rules, setRules] = createSignal<RulesArtifact | null>(null);
 
@@ -160,6 +169,7 @@ export function WidgetSettings(props: WidgetSettingsProps) {
       setValues(next);
       setErrors({});
       setActiveTab("");
+      setTopTab("layout");
     },
   );
 
@@ -212,13 +222,35 @@ export function WidgetSettings(props: WidgetSettingsProps) {
     });
   };
 
+  /**
+   * The instance the preview mounts: the draft's title/chrome/params/style over
+   * the real reference. Parameters go through the same `applyParams` rule the
+   * save path uses, so a previewed widget reads exactly what a saved one will.
+   */
+  const previewInstance = (): WidgetInstance => {
+    const current = props.instance;
+    if (current === undefined) {
+      return { id: "", widget: "", params: [] };
+    }
+    const def = definition();
+    const withParams = def === undefined ? current : applyParams(current, values(), def.params);
+    return {
+      ...withParams,
+      label: label().trim() === "" ? undefined : label().trim(),
+      show_title: showTitle(),
+      subtitle: subtitle().trim() === "" ? undefined : subtitle(),
+      show_subtitle: showSubtitle(),
+      style: Object.values(style()).every((value) => value === undefined) ? undefined : style(),
+    };
+  };
+
   return (
     <Sheet
       open={props.open}
       title={t("views.dashboard.widget_settings")}
       onClose={props.onClose}
       closeLabel={t("views.dashboard.close_settings")}
-      class="w-[min(22rem,100vw)]"
+      class="w-[min(24rem,100vw)]"
       footer={
         <div class="flex items-center gap-2">
           <Button
@@ -245,249 +277,270 @@ export function WidgetSettings(props: WidgetSettingsProps) {
       <Show when={props.instance}>
         {(instance) => (
           <>
+            {/* Live preview: the real widget with the draft's title, parameters
+                and style, in the free area to the left of the drawer.
+                Decorative — no pointer events, hidden on narrow screens. */}
+            <div
+              class="pointer-events-none fixed inset-y-0 left-64 right-0 z-0 hidden items-center justify-center p-6 lg:flex lg:right-[min(24rem,100vw)]"
+              aria-hidden="true"
+            >
+              <WidgetPreview
+                apps={props.apps}
+                owner={props.owner}
+                instance={previewInstance()}
+                span={span()}
+                rows={rows()}
+              />
+            </div>
+
             <p class="truncate text-[0.7rem] text-muted-foreground">
               <code>{instance().widget}</code>
             </p>
 
-            <label class="flex flex-col gap-1.5">
-              <span class="text-xs font-medium">{t("views.dashboard.title_field")}</span>
-              <Input
-                value={label()}
-                placeholder={t("views.dashboard.title_placeholder")}
-                onInput={(event) => setLabel(event.currentTarget.value)}
-              />
-            </label>
-
-            <label class="flex items-center gap-2 text-xs">
-              <Checkbox
-                checked={showTitle()}
-                onCheckedChange={(checked) => setShowTitle(checked)}
-              />
-              <span>{t("views.dashboard.show_title")}</span>
-            </label>
-            <p class="text-[0.65rem] text-muted-foreground">
-              {t("views.dashboard.host_paints_note")}
-            </p>
-
-            <label class="flex flex-col gap-1.5">
-              <span class="text-xs font-medium">{t("views.dashboard.subtitle_field")}</span>
-              <Input
-                value={subtitle()}
-                placeholder={t("views.dashboard.subtitle_placeholder")}
-                onInput={(event) => {
-                  const value = event.currentTarget.value;
-                  const wasUnset = props.instance?.show_subtitle === undefined;
-                  setSubtitle(value);
-                  if (wasUnset && value.trim() !== "") {
-                    setShowSubtitle(true);
-                  }
-                }}
-              />
-            </label>
-
-            <label class="flex items-center gap-2 text-xs">
-              <Checkbox
-                checked={showSubtitle()}
-                onCheckedChange={(checked) => setShowSubtitle(checked)}
-              />
-              <span>{t("views.dashboard.show_subtitle")}</span>
-            </label>
-
-        <div class="flex gap-3">
-          <label class="flex flex-1 flex-col gap-1.5">
-            <span class="text-xs font-medium">{t("views.dashboard.columns")}</span>
-            <Select
-              value={String(span())}
-              onChange={(event) => setSpan(Number.parseInt(event.currentTarget.value, 10) || 1)}
-            >
-              <For each={Array.from({ length: 12 }, (_, index) => index + 1)}>
-                {(value) => <option value={String(value)}>{value}</option>}
-              </For>
-            </Select>
-          </label>
-          <label class="flex flex-1 flex-col gap-1.5">
-            <span class="text-xs font-medium">{t("views.dashboard.rows")}</span>
-            <Input
-              type="number"
-              min="1"
-              max="64"
-              value={String(rows())}
-              onInput={(event) => setRows(Number.parseInt(event.currentTarget.value, 10) || 1)}
-            />
-          </label>
-        </div>
-
-        <section class="flex flex-col gap-3 border-t border-border pt-3">
-          <h3 class="text-[0.65rem] font-medium tracking-wide text-muted-foreground uppercase">
-            {t("views.dashboard.style.section")}
-          </h3>
-          <label class="flex flex-col gap-1.5">
-            <span class="text-xs font-medium">{t("views.dashboard.style.background")}</span>
-            <Select
-              value={style().background ?? ""}
-              onChange={(event) => {
-                const value = event.currentTarget.value;
-                updateStyle({
-                  background: value === "" ? undefined : value,
-                  background_custom: undefined,
-                });
-              }}
-            >
-              <option value="">{t("views.dashboard.style.default")}</option>
-              <option value="none">{t("views.dashboard.style.no_background")}</option>
-              <For each={SURFACE_TOKENS}>
-                {([token, key]) => <option value={token}>{t(key)}</option>}
-              </For>
-            </Select>
-          </label>
-          <label class="flex flex-col gap-1.5">
-            <span class="text-xs font-medium">{t("views.dashboard.style.custom_color")}</span>
-            <Input
-              value={displayCustom(style().background_custom)}
-              placeholder="--token"
-              onInput={(event) => {
-                const value = normaliseCustom(event.currentTarget.value);
-                updateStyle({ background: undefined, background_custom: value });
-              }}
-            />
-            <span class="text-[0.65rem] text-muted-foreground">
-              {t("views.dashboard.style.custom_hint")}
-            </span>
-          </label>
-          <label class="flex flex-col gap-1.5">
-            <span class="text-xs font-medium">{t("views.dashboard.style.border")}</span>
-            <Select
-              value={style().border_color ?? ""}
-              onChange={(event) => {
-                const value = event.currentTarget.value;
-                updateStyle({ border_color: value === "" ? undefined : value });
-              }}
-            >
-              <option value="">{t("views.dashboard.style.default")}</option>
-              <For each={BORDER_TOKENS}>
-                {([token, key]) => <option value={token}>{t(key)}</option>}
-              </For>
-            </Select>
-          </label>
-          <StyleNumber
-            label={t("views.dashboard.style.border_width")}
-            hint={t("views.dashboard.style.border_width_hint")}
-            value={style().border_width}
-            max={MAX_BORDER_WIDTH}
-            onChange={(value) => updateStyle({ border_width: value })}
-          />
-          <StyleNumber
-            label={t("views.dashboard.style.radius")}
-            hint={t("views.dashboard.style.radius_hint")}
-            value={style().border_radius}
-            max={MAX_RADIUS}
-            onChange={(value) => updateStyle({ border_radius: value })}
-          />
-          <StyleNumber
-            label={t("views.dashboard.style.padding")}
-            hint={t("views.dashboard.style.padding_hint")}
-            value={style().padding}
-            max={MAX_PADDING}
-            onChange={(value) => updateStyle({ padding: value })}
-          />
-          <label class="flex flex-col gap-1.5">
-            <span class="text-xs font-medium">{t("views.dashboard.style.shadow")}</span>
-            <Select
-              value={style().shadow ?? ""}
-              onChange={(event) => {
-                const value = event.currentTarget.value;
-                updateStyle({ shadow: value === "" ? undefined : value });
-              }}
-            >
-              <option value="">{t("views.dashboard.style.default")}</option>
-              <For each={SHADOW_TOKENS}>
-                {([token, key]) => <option value={token}>{t(key)}</option>}
-              </For>
-            </Select>
-          </label>
-        </section>
-
-        <Show when={paramTabs().length > 0}>
-          <div class="flex flex-col gap-3 border-t border-border pt-3">
             <Tabs
-              value={tabKey()}
-              onValueChange={(value) => setActiveTab(value ?? "")}
+              value={topTab()}
+              onValueChange={(value) =>
+                setTopTab((value as "layout" | "parameters" | "customization" | undefined) ?? "layout")
+              }
               class="w-full"
             >
-              <Show when={paramTabs().length > 1}>
-                <TabsList
-                  variant="line"
-                  class="w-full justify-start overflow-x-auto border-b border-border"
-                >
-                  <For each={paramTabs()} keyed={false}>
-                    {(tab) => (
-                      <TabsTrigger
-                        value={tab().key}
-                        class="flex-none px-2 pb-2 text-xs data-[selected]:font-semibold"
-                      >
-                        {tab().label === "" ? t("components.form.general") : tab().label}
-                      </TabsTrigger>
-                    )}
-                  </For>
-                </TabsList>
-              </Show>
+              <TabsList
+                variant="line"
+                class="w-full justify-start overflow-x-auto border-b border-border"
+              >
+                <TabsTrigger value="layout" class="flex-none px-3 pb-2 text-xs data-[selected]:font-semibold">
+                  {t("views.dashboard.tab.layout")}
+                </TabsTrigger>
+                <Show when={paramTabs().length > 0}>
+                  <TabsTrigger value="parameters" class="flex-none px-3 pb-2 text-xs data-[selected]:font-semibold">
+                    {t("views.dashboard.tab.parameters")}
+                  </TabsTrigger>
+                </Show>
+                <TabsTrigger value="customization" class="flex-none px-3 pb-2 text-xs data-[selected]:font-semibold">
+                  {t("views.dashboard.tab.customization")}
+                </TabsTrigger>
+              </TabsList>
 
-              <TabsContent value={tabKey()}>
-                <div class="flex flex-col gap-4 py-3">
-                  <For each={currentSections()} keyed={false}>
-                    {(section) => (
-                      <SectionCard
-                        section={paramFormSection(section())}
-                        entries={section().entries.length}
-                        maxCols={2}
-                        variant="plain"
+              <TabsContent value="layout">
+                <div class="flex flex-col gap-3 py-3">
+                  <label class="flex flex-col gap-1.5">
+                    <span class="text-xs font-medium">{t("views.dashboard.title_field")}</span>
+                    <Input
+                      value={label()}
+                      placeholder={t("views.dashboard.title_placeholder")}
+                      onInput={(event) => setLabel(event.currentTarget.value)}
+                    />
+                  </label>
+                  <label class="flex items-center gap-2 text-xs">
+                    <Checkbox
+                      checked={showTitle()}
+                      onCheckedChange={(checked) => setShowTitle(checked)}
+                    />
+                    <span>{t("views.dashboard.show_title")}</span>
+                  </label>
+
+                  <label class="flex flex-col gap-1.5">
+                    <span class="text-xs font-medium">{t("views.dashboard.subtitle_field")}</span>
+                    <Input
+                      value={subtitle()}
+                      placeholder={t("views.dashboard.subtitle_placeholder")}
+                      onInput={(event) => {
+                        const value = event.currentTarget.value;
+                        const wasUnset = props.instance?.show_subtitle === undefined;
+                        setSubtitle(value);
+                        if (wasUnset && value.trim() !== "") {
+                          setShowSubtitle(true);
+                        }
+                      }}
+                    />
+                  </label>
+                  <label class="flex items-center gap-2 text-xs">
+                    <Checkbox
+                      checked={showSubtitle()}
+                      onCheckedChange={(checked) => setShowSubtitle(checked)}
+                    />
+                    <span>{t("views.dashboard.show_subtitle")}</span>
+                  </label>
+                  <p class="text-[0.65rem] text-muted-foreground">
+                    {t("views.dashboard.host_paints_note")}
+                  </p>
+                  <p class="text-[0.65rem] text-muted-foreground">
+                    {t("views.dashboard.size_hint")}
+                  </p>
+                </div>
+              </TabsContent>
+
+              <Show when={paramTabs().length > 0}>
+                <TabsContent value="parameters">
+                  <Tabs
+                    value={tabKey()}
+                    onValueChange={(value) => setActiveTab(value ?? "")}
+                    class="w-full"
+                  >
+                    <Show when={paramTabs().length > 1}>
+                      <TabsList
+                        variant="line"
+                        class="w-full justify-start overflow-x-auto border-b border-border"
                       >
-                        <For each={section().entries} keyed={false}>
-                          {(entry) => (
-                            <Show
-                              when={paramOf(entry())}
-                              fallback={
-                                <h4 class="[grid-column:1/-1] text-[0.65rem] font-medium tracking-wide text-muted-foreground uppercase">
-                                  {headingOf(entry())}
-                                </h4>
-                              }
+                        <For each={paramTabs()} keyed={false}>
+                          {(tab) => (
+                            <TabsTrigger
+                              value={tab().key}
+                              class="flex-none px-2 pb-2 text-xs data-[selected]:font-semibold"
                             >
-                              {(param) => (
-                                <div
-                                  class={
-                                    isWideField(
-                                      paramFieldState(
-                                        param(),
-                                        values()[param().name] ?? "",
-                                      ),
-                                    )
-                                      ? "min-w-0 [grid-column:1/-1]"
-                                      : "min-w-0"
-                                  }
-                                >
-                                  <ParamField
-                                    param={param()}
-                                    value={values()[param().name] ?? ""}
-                                    error={errors()[param().name]}
-                                    onChange={(value) => setValue(param().name, value)}
-                                  />
-                                </div>
-                              )}
-                            </Show>
+                              {tab().label === "" ? t("components.form.general") : tab().label}
+                            </TabsTrigger>
                           )}
                         </For>
-                      </SectionCard>
-                    )}
-                  </For>
+                      </TabsList>
+                    </Show>
+
+                    <TabsContent value={tabKey()}>
+                      <div class="flex flex-col gap-4 py-3">
+                        <For each={currentSections()} keyed={false}>
+                          {(section) => (
+                            <SectionCard
+                              section={paramFormSection(section())}
+                              entries={section().entries.length}
+                              maxCols={2}
+                              variant="plain"
+                            >
+                              <For each={section().entries} keyed={false}>
+                                {(entry) => (
+                                  <Show
+                                    when={paramOf(entry())}
+                                    fallback={
+                                      <h4 class="[grid-column:1/-1] text-[0.65rem] font-medium tracking-wide text-muted-foreground uppercase">
+                                        {headingOf(entry())}
+                                      </h4>
+                                    }
+                                  >
+                                    {(param) => (
+                                      <div
+                                        class={
+                                          isWideField(
+                                            paramFieldState(
+                                              param(),
+                                              values()[param().name] ?? "",
+                                            ),
+                                          )
+                                            ? "min-w-0 [grid-column:1/-1]"
+                                            : "min-w-0"
+                                        }
+                                      >
+                                        <ParamField
+                                          param={param()}
+                                          value={values()[param().name] ?? ""}
+                                          error={errors()[param().name]}
+                                          onChange={(value) => setValue(param().name, value)}
+                                        />
+                                      </div>
+                                    )}
+                                  </Show>
+                                )}
+                              </For>
+                            </SectionCard>
+                          )}
+                        </For>
+                      </div>
+                    </TabsContent>
+                  </Tabs>
+                </TabsContent>
+              </Show>
+
+              <TabsContent value="customization">
+                <div class="flex flex-col gap-3 py-3">
+                  <label class="flex flex-col gap-1.5">
+                    <span class="text-xs font-medium">{t("views.dashboard.style.background")}</span>
+                    <Select
+                      value={style().background ?? ""}
+                      onChange={(event) => {
+                        const value = event.currentTarget.value;
+                        updateStyle({
+                          background: value === "" ? undefined : value,
+                          background_custom: undefined,
+                        });
+                      }}
+                    >
+                      <option value="">{t("views.dashboard.style.default")}</option>
+                      <option value="none">{t("views.dashboard.style.no_background")}</option>
+                      <For each={SURFACE_TOKENS}>
+                        {([token, key]) => <option value={token}>{t(key)}</option>}
+                      </For>
+                    </Select>
+                  </label>
+                  <label class="flex flex-col gap-1.5">
+                    <span class="text-xs font-medium">{t("views.dashboard.style.custom_color")}</span>
+                    <Input
+                      value={displayCustom(style().background_custom)}
+                      placeholder="--token"
+                      onInput={(event) => {
+                        const value = normaliseCustom(event.currentTarget.value);
+                        updateStyle({ background: undefined, background_custom: value });
+                      }}
+                    />
+                    <span class="text-[0.65rem] text-muted-foreground">
+                      {t("views.dashboard.style.custom_hint")}
+                    </span>
+                  </label>
+                  <label class="flex flex-col gap-1.5">
+                    <span class="text-xs font-medium">{t("views.dashboard.style.border")}</span>
+                    <Select
+                      value={style().border_color ?? ""}
+                      onChange={(event) => {
+                        const value = event.currentTarget.value;
+                        updateStyle({ border_color: value === "" ? undefined : value });
+                      }}
+                    >
+                      <option value="">{t("views.dashboard.style.default")}</option>
+                      <For each={BORDER_TOKENS}>
+                        {([token, key]) => <option value={token}>{t(key)}</option>}
+                      </For>
+                    </Select>
+                  </label>
+                  <StyleNumber
+                    label={t("views.dashboard.style.border_width")}
+                    hint={t("views.dashboard.style.border_width_hint")}
+                    value={style().border_width}
+                    max={MAX_BORDER_WIDTH}
+                    onChange={(value) => updateStyle({ border_width: value })}
+                  />
+                  <StyleNumber
+                    label={t("views.dashboard.style.radius")}
+                    hint={t("views.dashboard.style.radius_hint")}
+                    value={style().border_radius}
+                    max={MAX_RADIUS}
+                    onChange={(value) => updateStyle({ border_radius: value })}
+                  />
+                  <StyleNumber
+                    label={t("views.dashboard.style.padding")}
+                    hint={t("views.dashboard.style.padding_hint")}
+                    value={style().padding}
+                    max={MAX_PADDING}
+                    onChange={(value) => updateStyle({ padding: value })}
+                  />
+                  <label class="flex flex-col gap-1.5">
+                    <span class="text-xs font-medium">{t("views.dashboard.style.shadow")}</span>
+                    <Select
+                      value={style().shadow ?? ""}
+                      onChange={(event) => {
+                        const value = event.currentTarget.value;
+                        updateStyle({ shadow: value === "" ? undefined : value });
+                      }}
+                    >
+                      <option value="">{t("views.dashboard.style.default")}</option>
+                      <For each={SHADOW_TOKENS}>
+                        {([token, key]) => <option value={token}>{t(key)}</option>}
+                      </For>
+                    </Select>
+                  </label>
                 </div>
               </TabsContent>
             </Tabs>
-          </div>
-        </Show>
-      </>
-    )}
-  </Show>
-</Sheet>
+          </>
+        )}
+      </Show>
+    </Sheet>
   );
 }
 
@@ -510,6 +563,90 @@ function normaliseCustom(value: string): string | undefined {
 function displayCustom(value: string | undefined): string {
   const match = /^var\((--[A-Za-z0-9-]+)\)$/.exec((value ?? "").trim());
   return match?.[1] ?? value ?? "";
+}
+
+/**
+ * The **real widget** (`WidgetHost`) with the draft's title, parameters and
+ * style, sized from its footprint on the fixed 48-column grid. It measures its
+ * own width so a wide widget fits the free area; the container disables pointer
+ * events, so the preview never intercepts the drawer's controls.
+ */
+function WidgetPreview(props: {
+  apps: AppUi[];
+  owner: string;
+  instance: WidgetInstance;
+  span: number;
+  rows: number;
+}) {
+  const [width, setWidth] = createSignal(520);
+  let frameRef: HTMLDivElement | undefined;
+  onSettled(() => {
+    if (frameRef === undefined) {
+      return;
+    }
+    const measure = (): void => {
+      if (frameRef !== undefined) {
+        setWidth(Math.min(640, Math.max(220, frameRef.clientWidth)));
+      }
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(frameRef);
+    return () => observer.disconnect();
+  });
+
+  const gap = DEFAULT_GAP_PX;
+  const cell = (): number => (width() - gap * (COLUMN - 1)) / COLUMN;
+  const boxWidth = (): number => Math.max(props.span, 1) * cell() + Math.max(props.span - 1, 0) * gap;
+  const boxHeight = (): number => Math.max(props.rows, 1) * cell() + Math.max(props.rows - 1, 0) * gap;
+
+  const paint = (): string => {
+    const style = props.instance.style ?? {};
+    let vars = tileVars(style);
+    if (style.background === undefined && style.background_custom === undefined) {
+      vars += " --ferris-tile-bg: var(--card);";
+    }
+    if (style.border_color === undefined) {
+      vars += " --ferris-tile-border-color: var(--border);";
+    }
+    if (style.border_width === undefined) {
+      vars += " --ferris-tile-border-width: 1px;";
+    }
+    if (style.border_radius === undefined) {
+      vars += " --ferris-tile-radius: 12px;";
+    }
+    if (style.shadow === undefined) {
+      vars += " --ferris-tile-shadow: var(--shadow-soft);";
+    }
+    return vars;
+  };
+
+  return (
+    <div
+      ref={(node) => (frameRef = node)}
+      class="flex w-full max-w-[42rem] items-center justify-center"
+    >
+      <div
+        class="ferris-dashboard-tile flex flex-col overflow-hidden"
+        style={`${paint()} width: ${boxWidth()}px; height: ${boxHeight()}px;`}
+      >
+        <div class="min-h-0 min-w-0 flex-1 overflow-hidden">
+          <WidgetHost
+            apps={props.apps}
+            defaultOwner={props.owner}
+            reference={props.instance.widget}
+            instanceId={props.instance.id}
+            label={props.instance.label}
+            showTitle={props.instance.show_title}
+            subtitle={props.instance.subtitle}
+            showSubtitle={props.instance.show_subtitle}
+            params={props.instance.params}
+            refresh={0}
+          />
+        </div>
+      </div>
+    </div>
+  );
 }
 
 /** A bounded number where an empty input means "inherit", never zero. */

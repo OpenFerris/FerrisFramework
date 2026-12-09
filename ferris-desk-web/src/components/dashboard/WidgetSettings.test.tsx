@@ -6,17 +6,32 @@
  */
 
 import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { installCatalogue } from "@/lib/translate";
 import type { AppUi, WidgetDef, WidgetInstance, WidgetParam } from "@/lib/dashboard";
 
 import { WidgetSettings } from "./WidgetSettings";
 
+// The live preview mounts the real `WidgetHost`, which reads the UI feed from
+// context; this wiring test has no provider, and it tests the settings panel,
+// not the widget body.
+vi.mock("./WidgetHost", () => ({ WidgetHost: () => null }));
+
 // jsdom ships no Web Animations API; the SDK's tab presence helper asks for it
 // when a panel leaves. An empty list means "no transition to wait for".
 if (typeof Element.prototype.getAnimations !== "function") {
   Element.prototype.getAnimations = () => [];
+}
+
+// jsdom ships no ResizeObserver; the live preview measures its frame with one.
+if (typeof globalThis.ResizeObserver !== "function") {
+  class ResizeObserverStub {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+  }
+  globalThis.ResizeObserver = ResizeObserverStub as unknown as typeof ResizeObserver;
 }
 
 afterEach(() => {
@@ -79,8 +94,14 @@ async function tick(): Promise<void> {
 
 describe("WidgetSettings parameter layout", () => {
   it("paints the tabs and switches the active section", async () => {
-    installCatalogue({ "views.common.apply": "Apply" }, "en");
+    installCatalogue(
+      { "views.common.apply": "Apply", "views.dashboard.tab.parameters": "Parameters" },
+      "en",
+    );
     const { unmount } = renderSettings(() => {});
+    await tick();
+
+    fireEvent.click(screen.getByText("Parameters"));
     await tick();
 
     // `@ui-sdk/solid` portals the dialog under a wrapper jsdom keeps
@@ -102,6 +123,7 @@ describe("WidgetSettings parameter layout", () => {
     installCatalogue(
       {
         "views.common.apply": "Apply",
+        "views.dashboard.tab.parameters": "Parameters",
         "components.form.validation.required": "Required",
       },
       "en",
@@ -110,6 +132,9 @@ describe("WidgetSettings parameter layout", () => {
     renderSettings((next) => {
       applied = next;
     });
+    await tick();
+
+    fireEvent.click(screen.getByText("Parameters"));
     await tick();
 
     fireEvent.click(screen.getByText("Apply"));
