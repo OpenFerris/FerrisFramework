@@ -61,11 +61,19 @@ pub(super) async fn lease_loop(
     let mut last_renewal = std::time::Instant::now()
         .checked_sub(heartbeat)
         .unwrap_or_else(std::time::Instant::now);
+    // `start()` already ran the takeover duties (including `run_daily`) before
+    // this loop is spawned, so the first daily pass is one full interval away.
+    // A follower that takes over updates it again right after the catch-up.
+    let mut last_daily = std::time::Instant::now();
 
     loop {
         interval.tick().await;
 
         if is_leader.load(Ordering::SeqCst) {
+            if last_daily.elapsed() >= std::time::Duration::from_hours(24) {
+                duties.run_daily().await;
+                last_daily = std::time::Instant::now();
+            }
             if last_renewal.elapsed() < heartbeat {
                 continue;
             }
@@ -93,6 +101,7 @@ pub(super) async fn lease_loop(
                     // both paths would enqueue the same schedule (SCHED-04).
                     if duties.on_became_leader().await {
                         is_leader.store(true, Ordering::SeqCst);
+                        last_daily = std::time::Instant::now();
                     } else {
                         warn!(
                             "Scheduler instance {} lost the lease during the takeover catch-up",

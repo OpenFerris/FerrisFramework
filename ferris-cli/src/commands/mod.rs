@@ -38,6 +38,7 @@ pub mod serve;
 pub mod shell;
 pub mod site;
 pub mod tenant;
+pub mod version;
 
 // The site subcommand tree lives with its module (`site/args.rs`): this file
 // declares the command surface, not each command's whole argument list.
@@ -71,6 +72,9 @@ pub enum Commands {
 
     /// Run database migrations
     Migrate(MigrateArgs),
+
+    /// Anchor or verify the document version log
+    Version(VersionArgs),
 
     /// Back up the SQLite database, files and config into a timestamped directory
     Backup(BackupArgs),
@@ -611,4 +615,32 @@ pub enum ConfigCommand {
     Reset,
     /// Edit configuration in editor
     Edit,
+}
+
+#[derive(Parser)]
+pub struct VersionArgs {
+    #[command(subcommand)]
+    pub command: VersionCommand,
+}
+
+#[derive(Subcommand)]
+pub enum VersionCommand {
+    /// Append a signed anchor of the version log tips
+    Anchor {
+        /// PKCS#8 Ed25519 private key (DER or PEM)
+        #[arg(long, value_name = "FILE")]
+        key: PathBuf,
+        /// NDJSON output (default: <project>/version-anchor.ndjson)
+        #[arg(long, value_name = "FILE")]
+        out: Option<PathBuf>,
+    },
+    /// Verify the last anchor against the database
+    Verify {
+        /// NDJSON anchor (default: <project>/version-anchor.ndjson)
+        #[arg(long, value_name = "FILE")]
+        anchor: Option<PathBuf>,
+        /// Ed25519 public key: base64 or a file containing it
+        #[arg(long, value_name = "KEY")]
+        pubkey: String,
+    },
 }

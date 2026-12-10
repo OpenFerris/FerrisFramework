@@ -894,3 +894,99 @@ pub(super) fn check_process_apps(config: &CliConfig) -> HealthCheck {
         critical,
     }
 }
+
+pub(super) fn check_version_log(config: &CliConfig) -> HealthCheck {
+    const NAME: &str = "Version log";
+
+    use crate::commands::db_map::core_database;
+
+    let database = match core_database(&config.database, config.database.name.clone()) {
+        Ok(database) => database,
+        Err(e) => {
+            return HealthCheck {
+                name: NAME.to_string(),
+                passed: true,
+                message: format!("skipped: database configuration is invalid ({e})"),
+                critical: false,
+            };
+        }
+    };
+
+    let Ok(rt) = crate::runtime::block_on_runtime(None) else {
+        return HealthCheck {
+            name: NAME.to_string(),
+            passed: true,
+            message: "skipped: no async runtime".to_string(),
+            critical: false,
+        };
+    };
+
+    let report = rt.block_on(async move {
+        let db = ferris_db::create_pool(&database)
+            .await
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        let row = db
+            .fetch_one(&ferris_db::Stmt::raw(
+                "SELECT COUNT(*) AS n FROM tab_version",
+            ))
+            .await;
+        match row {
+            Ok(row) => {
+                let n = row.i64("n").unwrap_or(0).max(0) as u64;
+                Ok(Some(n))
+            }
+            Err(e) => {
+                let msg = e.to_string().to_lowercase();
+                if msg.contains("tab_version")
+                    && (msg.contains("exist")
+                        || msg.contains("such table")
+                        || msg.contains("undefined")
+                        || msg.contains("no such"))
+                {
+                    Ok(None)
+                } else {
+                    Err(anyhow::anyhow!("{e}"))
+                }
+            }
+        }
+    });
+
+    match report {
+        Err(e) => HealthCheck {
+            name: NAME.to_string(),
+            passed: true,
+            message: format!("skipped: {e}"),
+            critical: false,
+        },
+        Ok(None) => HealthCheck {
+            name: NAME.to_string(),
+            passed: true,
+            message: "no version log yet".to_string(),
+            critical: false,
+        },
+        Ok(Some(n)) => {
+            if config.retention.version_days == 0 && n > 1_000_000 {
+                HealthCheck {
+                    name: NAME.to_string(),
+                    passed: false,
+                    critical: false,
+                    message: format!(
+                        "version log has {n} rows with no retention configured; activate \
+                         [retention] version_days or track_changes=false on high-frequency \
+                         DocTypes"
+                    ),
+                }
+            } else {
+                HealthCheck {
+                    name: NAME.to_string(),
+                    passed: true,
+                    critical: false,
+                    message: format!(
+                        "{n} version row(s); retention {} day(s)",
+                        config.retention.version_days
+                    ),
+                }
+            }
+        }
+    }
+}

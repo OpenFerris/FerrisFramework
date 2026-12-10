@@ -147,6 +147,7 @@ fn main() -> Result<()> {
         #[cfg(feature = "wasm")]
         Commands::App(args) => commands::app::run(args, &config),
         Commands::Migrate(args) => commands::migrate::run(args, &config),
+        Commands::Version(args) => commands::version::run(args, &config),
         Commands::Backup(args) => commands::backup::run(args, &config),
         Commands::Restore(args) => commands::backup::restore(args, &config),
         Commands::Generate(args) => commands::generate::run(args, &config),

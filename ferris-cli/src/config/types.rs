@@ -1,5 +1,6 @@
 //! The top-level config type and where it was read from.
 
+use ferris_core::config::RetentionConfig;
 use ferris_core::{
     EmailConfig, FeatureFlags, JobsConfig, RealtimeConfig, SchedulerConfig, SearchConfig,
 };
@@ -49,6 +50,9 @@ pub struct CliConfig {
     pub jobs: JobsConfig,
     #[serde(default)]
     pub scheduler: SchedulerConfig,
+    /// Retention policy (`[retention]`).
+    #[serde(default)]
+    pub retention: RetentionConfig,
     /// Install-wide feature switches (`[features]`).
     #[serde(default)]
     pub features: FeatureFlags,
@@ -121,6 +125,7 @@ impl fmt::Debug for CliConfig {
             .field("realtime", &self.realtime)
             .field("jobs", &self.jobs)
             .field("scheduler", &self.scheduler)
+            .field("retention", &self.retention)
             .field("features", &self.features)
             .field("wasm", &self.wasm)
             .field("apps", &self.apps)

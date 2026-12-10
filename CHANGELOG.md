@@ -32,6 +32,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Añadido
 
+- **Política real de historial por DocType.** `track_changes` por fin decide:
+  ausente equivale a `true`, `false` desactiva `tab_version` y un DocType
+  `is_submittable` se audita siempre. Los campos y DocTypes virtuales quedan
+  fuera por diseño, y un `update` que solo mueve `modified`/`modified_by` no
+  añade una versión. Los DocTypes de telemetría pueden dejar de generar
+  millones de snapshots al día sin perder el estado vivo.
+- **Retención y anclaje del historial.** `[retention] version_days` purga el
+  prefijo antiguo conservando al menos una versión y dejando un ancla en
+  `tab_version_anchor` para que `verify_chain` siga verificando la parte
+  retenida. `ferris version anchor|verify` firma con Ed25519 el conjunto de
+  tips en un NDJSON externo, y el scheduler escribe un ancla al día cuando
+  `version_anchor_path`/`version_anchor_key` están configurados. `ferris
+  doctor` avisa si el log crece sin retención.
 - **Campos virtuales por página.** `data.list` solo computa los campos virtuales
   que la proyección `fields` pide; el detalle sigue computándolos todos. Los
   proveedores se agrupan por campo (`compute_many`) y el host WASM añade

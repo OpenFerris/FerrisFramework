@@ -36,7 +36,7 @@ use crate::schedule::{
 };
 use chrono::Utc;
 use chrono_tz::Tz;
-use duties::LeaderDuties;
+use duties::{LeaderDuties, VersionRetention};
 use ferris_core::{DocumentError, Error, JobError, Result, SchedulerConfig, ValidationError};
 use ferris_jobs::{Job, JobQueue};
 use lease_loop::{RuntimeSettings, lease_loop};
@@ -161,6 +161,21 @@ impl Scheduler {
         db: ferris_db::Db,
         config: &SchedulerConfig,
     ) -> Result<Self> {
+        Self::with_config_and_retention(
+            job_queue,
+            db,
+            config,
+            &ferris_core::config::RetentionConfig::default(),
+        )
+        .await
+    }
+
+    pub async fn with_config_and_retention(
+        job_queue: Arc<JobQueue>,
+        db: ferris_db::Db,
+        config: &SchedulerConfig,
+        retention: &ferris_core::config::RetentionConfig,
+    ) -> Result<Self> {
         let timezone: Tz = config.timezone.parse().map_err(|_| {
             Error::Validation(ValidationError::Invalid(format!(
                 "scheduler.timezone {:?} is not a valid IANA timezone name (e.g. \"Europe/Madrid\")",
@@ -173,7 +188,7 @@ impl Scheduler {
 
         let (settings, lease_ttl_secs) = RuntimeSettings::from_config(config);
         let lease = Arc::new(LeaderLease::new(
-            db,
+            db.clone(),
             LEASE_NAME,
             Uuid::new_v4().to_string(),
             lease_ttl_secs,
@@ -188,6 +203,13 @@ impl Scheduler {
             config.history_retention_days,
             lease.clone(),
             timezone,
+            VersionRetention {
+                db: db.clone(),
+                version_days: retention.version_days,
+                legal_hold: retention.legal_hold,
+                anchor_path: retention.version_anchor_path.clone(),
+                anchor_key: retention.version_anchor_key.clone(),
+            },
         ));
 
         let scheduler = Self {

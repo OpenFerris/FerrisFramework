@@ -85,6 +85,7 @@ impl Default for CliConfig {
             realtime: RealtimeConfig::default(),
             jobs: JobsConfig::default(),
             scheduler: SchedulerConfig::default(),
+            retention: ferris_core::config::RetentionConfig::default(),
             features: FeatureFlags::default(),
             wasm: super::WasmConfig::default(),
             apps: ferris_core::AppsConfig::default(),
