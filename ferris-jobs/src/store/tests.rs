@@ -570,3 +570,41 @@ async fn purging_history_removes_only_old_terminal_jobs() {
         "the two surviving jobs keep one edge each"
     );
 }
+
+/// A restart leaves the previous run's worker row behind because `worker_id` is
+/// unique per run. The mirror must read live workers only and prune the rest;
+/// otherwise every past worker is presented as active.
+#[tokio::test]
+async fn stale_worker_rows_are_filtered_and_pruned() {
+    let store = store().await;
+    let queues = vec!["default".to_string()];
+    store
+        .heartbeat("worker-live", "running", &queues, 0)
+        .await
+        .unwrap();
+    store
+        .heartbeat("worker-dead", "running", &queues, 0)
+        .await
+        .unwrap();
+
+    let old = Utc::now().timestamp() - 3_600;
+    store
+        .db
+        .execute(&Stmt::new(
+            format!("UPDATE {TAB_JOB_WORKERS} SET last_heartbeat = ? WHERE worker_id = ?"),
+            vec![Value::from(old), Value::from("worker-dead")],
+        ))
+        .await
+        .unwrap();
+
+    let live = store.list_live_workers(60).await.unwrap();
+    assert_eq!(live.len(), 1, "only the heartbeating worker is live");
+    assert_eq!(live[0].worker_id, "worker-live");
+
+    assert_eq!(
+        store.prune_stale_workers(60).await.unwrap(),
+        1,
+        "the dead row is deleted"
+    );
+    assert_eq!(store.list_workers().await.unwrap().len(), 1);
+}
