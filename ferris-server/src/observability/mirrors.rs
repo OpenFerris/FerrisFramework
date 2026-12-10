@@ -276,6 +276,7 @@ async fn table_usage(pool: &Db) -> ferris_core::Result<Vec<TableUsage>> {
 async fn write_rq_jobs(queue: &JobQueue, pool: &Db, mirrors: &mut Mirrors) {
     match queue.list_jobs(None, None, 200).await {
         Ok(jobs) => {
+            let keep: Vec<String> = jobs.iter().map(|job| job.id.clone()).collect();
             for job in jobs {
                 let status = match job.status {
                     JobStatus::Pending | JobStatus::Queued | JobStatus::Retrying => "Queued",
@@ -306,8 +307,49 @@ async fn write_rq_jobs(queue: &JobQueue, pool: &Db, mirrors: &mut Mirrors) {
                 )
                 .await;
             }
+            prune_stale_rq_jobs(pool, &keep).await;
         }
         Err(error) => tracing::debug!(%error, "job list failed"),
+    }
+}
+
+/// Delete `RQ Job` rows the queue no longer mirrors.
+///
+/// `write_rq_jobs` only reads the newest 200 durable jobs, but the mirror rows
+/// were never removed: a finished job left the queue and its `RQ Job` document
+/// stayed forever. The legacy random-name rows (before the stable `name =
+/// job_id`) also duplicated the same job after every restart. Keep the current
+/// window and the non-terminal jobs; delete the rest.
+#[cfg(feature = "jobs")]
+async fn prune_stale_rq_jobs(pool: &Db, keep: &[String]) {
+    if keep.is_empty() {
+        // An empty page is more likely a transient read than an empty queue;
+        // do not wipe the whole mirror on it. Legacy rows still go through the
+        // next successful snapshot.
+        return;
+    }
+    let Ok(table) = ferris_schema::migration::document_table("RQ Job") else {
+        return;
+    };
+    match pool.table_exists(&table).await {
+        Ok(true) => {}
+        Ok(false) | Err(_) => return,
+    }
+    let placeholders = std::iter::repeat_n("?", keep.len())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut params = vec![Value::from("Finished"), Value::from("Failed")];
+    params.extend(keep.iter().map(|id| Value::from(id.as_str())));
+    let stmt = Stmt::new(
+        format!(
+            "DELETE FROM {table} \
+             WHERE name <> job_id \
+                OR (status IN (?, ?) AND job_id NOT IN ({placeholders}))"
+        ),
+        params,
+    );
+    if let Err(error) = pool.execute(&stmt).await {
+        tracing::debug!(%error, "stale RQ Job prune failed");
     }
 }
 
@@ -604,5 +646,62 @@ mod worker_mirror_tests {
             rows[0].get("worker_name").and_then(Value::as_str),
             Some("worker-live")
         );
+    }
+}
+
+#[cfg(all(test, feature = "jobs"))]
+mod job_mirror_tests {
+    use super::*;
+    use crate::observability::{Mirrors, system_ctx};
+    use ferris_core::Value;
+    use ferris_db::memory_db;
+    use ferris_document::chrono::Duration;
+
+    #[tokio::test]
+    async fn old_finished_and_legacy_rq_jobs_are_pruned() {
+        crate::doctypes::register_doctypes();
+        let db = memory_db().await.unwrap();
+        let mut mirrors = Mirrors::default();
+        for (name, job_id, status, ended_at) in [
+            ("job-keep", "job-keep", "Finished", Some(Utc::now())),
+            (
+                "job-old",
+                "job-old",
+                "Finished",
+                Some(Utc::now() - Duration::days(3)),
+            ),
+            ("legacy-uuid", "job-legacy", "Finished", Some(Utc::now())),
+            ("job-queued", "job-queued", "Queued", None),
+        ] {
+            crate::observability::upsert(
+                &db,
+                &mut mirrors,
+                format!("RQ Job:{job_id}"),
+                "RQ Job",
+                serde_json::json!({
+                    "name": name,
+                    "job_id": job_id,
+                    "queue": "default",
+                    "status": status,
+                    "ended_at": ended_at.map(|at| at.to_rfc3339()),
+                }),
+            )
+            .await;
+        }
+
+        prune_stale_rq_jobs(&db, &["job-keep".to_string()]).await;
+
+        let engine = DocumentEngine::new(db);
+        let (rows, total) = engine
+            .list(&system_ctx("RQ Job"), &ListQuery::default())
+            .await
+            .unwrap();
+        assert_eq!(total, 2, "only the current and the queued job remain");
+        let mut ids: Vec<&str> = rows
+            .iter()
+            .filter_map(|row| row.get("job_id").and_then(Value::as_str))
+            .collect();
+        ids.sort_unstable();
+        assert_eq!(ids, vec!["job-keep", "job-queued"]);
     }
 }
