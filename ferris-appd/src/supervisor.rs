@@ -24,9 +24,13 @@ use crate::protocol::{
 
 /// How long the supervisor waits for a spawned worker to bind and describe.
 ///
-/// Ten seconds covers a cold compile on a loaded machine; a worker that misses
-/// it is killed and reported.
-pub const START_TIMEOUT: Duration = Duration::from_secs(10);
+/// A cold compile is not ten seconds on every machine: a large component (a
+/// 4.5 MiB app) with an empty wasmtime cache and a loaded CPU exceeded the old
+/// window during `ferris dev`, and the worker was killed before its `Ready`
+/// frame. Thirty seconds leaves room for that first compile without turning a
+/// hung worker into an infinite wait; a worker that misses it is still killed
+/// and reported.
+pub const START_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Default nice level for an app process.
 ///
