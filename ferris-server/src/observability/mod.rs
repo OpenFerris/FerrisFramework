@@ -239,7 +239,15 @@ async fn upsert(
         .and_then(serde_json::Value::as_str)
         .filter(|name| !name.is_empty())
         .map(str::to_string);
-    match write_doc(pool, doctype, data.clone()).await {
+    // A stable-name mirror must pass through the explicit-name escape hatch:
+    // `write_doc` is for rows the engine names itself. Without that, every
+    // restart mints a fresh UUID and the mirror duplicates the row.
+    let created = if stable_name.is_some() {
+        write_named_doc(pool, doctype, data.clone()).await
+    } else {
+        write_doc(pool, doctype, data.clone()).await
+    };
+    match created {
         Ok(name) => {
             mirrors.names.insert(key, name);
         }

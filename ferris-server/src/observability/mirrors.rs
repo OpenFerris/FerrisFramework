@@ -294,6 +294,7 @@ async fn write_rq_jobs(queue: &JobQueue, pool: &Db, mirrors: &mut Mirrors) {
                     format!("RQ Job:{}", job.id),
                     "RQ Job",
                     serde_json::json!({
+                        "name": job.id.as_str(),
                         "job_id": job.id,
                         "queue": job.queue,
                         "status": status,
@@ -310,10 +311,23 @@ async fn write_rq_jobs(queue: &JobQueue, pool: &Db, mirrors: &mut Mirrors) {
     }
 }
 
+/// A worker that has not heartbeated for this long is dead, not "Idle".
+///
+/// The worker sends a heartbeat every 10 s (`HEARTBEAT_INTERVAL_SECS`) and
+/// orphan recovery already treats 30 s without one as a dead owner; 60 s gives
+/// the mirror two full intervals of margin.
+#[cfg(feature = "jobs")]
+const WORKER_STALE_SECS: i64 = 60;
+
 /// Mirror live worker heartbeats onto `RQ Worker`.
 #[cfg(feature = "jobs")]
 async fn write_rq_workers(queue: &JobQueue, pool: &Db, mirrors: &mut Mirrors) {
-    match queue.list_workers().await {
+    // A `worker_id` is unique per run. Without this, every restart leaves the
+    // previous run's row behind and the Desk shows it as a live worker forever.
+    if let Err(error) = queue.prune_stale_workers(WORKER_STALE_SECS).await {
+        tracing::debug!(%error, "stale worker prune failed");
+    }
+    match queue.list_live_workers(WORKER_STALE_SECS).await {
         Ok(workers) => {
             for worker in workers {
                 let queue_name = worker.queues.first().cloned().unwrap_or_default();
@@ -332,6 +346,10 @@ async fn write_rq_workers(queue: &JobQueue, pool: &Db, mirrors: &mut Mirrors) {
                     format!("RQ Worker:{}", worker.worker_id),
                     "RQ Worker",
                     serde_json::json!({
+                        // Stable name: the mirror map is in memory and is lost
+                        // on every restart, so without this the engine mints a
+                        // new UUID and duplicates the worker row.
+                        "name": worker.worker_id.as_str(),
                         "worker_name": worker.worker_id,
                         "queue": queue_name,
                         "status": status,
@@ -341,8 +359,42 @@ async fn write_rq_workers(queue: &JobQueue, pool: &Db, mirrors: &mut Mirrors) {
                 )
                 .await;
             }
+            prune_stale_rq_workers(pool, WORKER_STALE_SECS).await;
         }
         Err(error) => tracing::debug!(%error, "worker list failed"),
+    }
+}
+
+/// Drop `RQ Worker` rows whose last heartbeat is older than the live window.
+///
+/// The mirror is a read model: a worker that stopped heartbeating is not
+/// "Idle", it is gone. Deleting the stale row is what keeps the Desk's worker
+/// list equal to the workers the process actually has.
+#[cfg(feature = "jobs")]
+async fn prune_stale_rq_workers(pool: &Db, stale_after_secs: i64) {
+    let Ok(table) = ferris_schema::migration::document_table("RQ Worker") else {
+        return;
+    };
+    match pool.table_exists(&table).await {
+        Ok(true) => {}
+        Ok(false) | Err(_) => return,
+    }
+    // The engine stores a `datetime` field as `YYYY-MM-DD HH:MM:SS` (the
+    // canonical form it persists), not as RFC 3339. Comparing against
+    // `to_rfc3339()` would put `T` where the stored value has a space and
+    // delete every row, including the live ones.
+    let cutoff = (Utc::now() - ferris_document::chrono::Duration::seconds(stale_after_secs.max(0)))
+        .format("%Y-%m-%d %H:%M:%S")
+        .to_string();
+    let stmt = Stmt::new(
+        format!(
+            "DELETE FROM {table} \
+             WHERE last_heartbeat IS NULL OR last_heartbeat < ? OR name <> worker_name"
+        ),
+        vec![Value::from(cutoff.as_str())],
+    );
+    if let Err(error) = pool.execute(&stmt).await {
+        tracing::debug!(%error, "stale RQ Worker prune failed");
     }
 }
 
@@ -472,6 +524,85 @@ mod tests {
                 .map(|table| table.rows),
             Some(2),
             "after invalidation the new row is counted"
+        );
+    }
+}
+
+#[cfg(all(test, feature = "jobs"))]
+mod worker_mirror_tests {
+    use super::*;
+    use crate::observability::{Mirrors, system_ctx};
+    use ferris_core::Value;
+    use ferris_db::memory_db;
+    use ferris_document::chrono::Duration;
+    use ferris_jobs::QueueConfig;
+
+    #[tokio::test]
+    async fn worker_mirror_reuses_the_worker_id_as_its_name() {
+        crate::doctypes::register_doctypes();
+        let db = memory_db().await.unwrap();
+        let queue = JobQueue::new_db(QueueConfig::default(), db.clone());
+        queue.init().await.unwrap();
+        queue
+            .heartbeat("worker-1", "running", &["default".to_string()], 0)
+            .await
+            .unwrap();
+
+        // Two mirrors with an empty in-memory map model two server restarts.
+        write_rq_workers(&queue, &db, &mut Mirrors::default()).await;
+        write_rq_workers(&queue, &db, &mut Mirrors::default()).await;
+
+        let engine = DocumentEngine::new(db);
+        let (rows, total) = engine
+            .list(&system_ctx("RQ Worker"), &ListQuery::default())
+            .await
+            .unwrap();
+        assert_eq!(total, 1, "the restart reuses the stable document name");
+        assert_eq!(
+            rows[0].get("worker_name").and_then(Value::as_str),
+            Some("worker-1")
+        );
+    }
+
+    #[tokio::test]
+    async fn stale_rq_worker_rows_are_removed() {
+        crate::doctypes::register_doctypes();
+        let db = memory_db().await.unwrap();
+        let mut mirrors = Mirrors::default();
+        for (name, worker_name, heartbeat) in [
+            ("worker-live", "worker-live", Utc::now()),
+            ("worker-dead", "worker-dead", Utc::now() - Duration::days(3)),
+            // A row minted before the stable name existed: its `name` is a
+            // random UUID, not the worker id.
+            ("legacy-uuid", "worker-live", Utc::now()),
+        ] {
+            crate::observability::upsert(
+                &db,
+                &mut mirrors,
+                format!("RQ Worker:{name}"),
+                "RQ Worker",
+                serde_json::json!({
+                    "name": name,
+                    "worker_name": worker_name,
+                    "queue": "default",
+                    "status": "Idle",
+                    "last_heartbeat": heartbeat.to_rfc3339(),
+                }),
+            )
+            .await;
+        }
+
+        prune_stale_rq_workers(&db, 60).await;
+
+        let engine = DocumentEngine::new(db);
+        let (rows, total) = engine
+            .list(&system_ctx("RQ Worker"), &ListQuery::default())
+            .await
+            .unwrap();
+        assert_eq!(total, 1, "only the live worker remains");
+        assert_eq!(
+            rows[0].get("worker_name").and_then(Value::as_str),
+            Some("worker-live")
         );
     }
 }

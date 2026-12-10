@@ -461,6 +461,19 @@ impl JobQueue {
         self.store()?.list_workers().await
     }
 
+    /// Workers whose heartbeat is no older than `stale_after_secs`.
+    pub async fn list_live_workers(
+        &self,
+        stale_after_secs: i64,
+    ) -> Result<Vec<crate::store::JobWorker>> {
+        self.store()?.list_live_workers(stale_after_secs).await
+    }
+
+    /// Delete worker rows that have not heartbeated for `stale_after_secs`.
+    pub async fn prune_stale_workers(&self, stale_after_secs: i64) -> Result<u64> {
+        self.store()?.prune_stale_workers(stale_after_secs).await
+    }
+
     /// Load, mutate and write a job back under a status guard.
     ///
     /// The guard is what turns the old lost-update window into a typed error:

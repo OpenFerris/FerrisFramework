@@ -69,12 +69,11 @@ impl JobStore {
 
         Ok(())
     }
-    /// Every live worker row, for the `RQ Worker` observability mirror.
+    /// Every worker row, including the ones whose heartbeat stopped.
     ///
-    /// Sorted by `worker_id` so a periodic sync produces a stable order. The
-    /// `queues` column is a JSON array of queue names; a malformed value is
-    /// reported as an empty list instead of failing the whole read, because a
-    /// dashboard row is not worth dropping the rest of the snapshot for.
+    /// Kept for tests and diagnostics; the observability mirror must use
+    /// [`Self::list_live_workers`] so a worker that died days ago is not
+    /// presented as active.
     ///
     /// # Errors
     ///
@@ -90,30 +89,83 @@ impl JobStore {
                 vec![],
             ))
             .await?;
-
-        let mut workers = Vec::with_capacity(rows.len());
-        for row in &rows {
-            let queues = row
-                .json("queues")
-                .ok()
-                .and_then(|value| {
-                    value.as_array().map(|items| {
-                        items
-                            .iter()
-                            .filter_map(|v| v.as_str().map(str::to_string))
-                            .collect()
-                    })
-                })
-                .unwrap_or_default();
-            workers.push(JobWorker {
-                worker_id: row.str("worker_id")?,
-                status: row.str("status")?,
-                queues,
-                current_jobs: row.i64("current_jobs").unwrap_or(0),
-                started_at: row.i64("started_at")?,
-                last_heartbeat: row.i64("last_heartbeat")?,
-            });
-        }
-        Ok(workers)
+        workers_from_rows(&rows)
     }
+
+    /// Workers whose last heartbeat is no older than `stale_after_secs`.
+    ///
+    /// `heartbeat` upserts by `worker_id`, and a worker id is unique per run, so
+    /// a restart leaves the previous run's row behind forever unless the read
+    /// (or [`Self::prune_stale_workers`]) filters it.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the query cannot reach the database.
+    #[allow(clippy::result_large_err)]
+    pub async fn list_live_workers(&self, stale_after_secs: i64) -> Result<Vec<JobWorker>> {
+        let cutoff = Utc::now()
+            .timestamp()
+            .saturating_sub(stale_after_secs.max(0));
+        let rows = self
+            .db
+            .fetch_all(&Stmt::new(
+                format!(
+                    "SELECT * FROM {TAB_JOB_WORKERS} \
+                     WHERE last_heartbeat >= ? ORDER BY worker_id"
+                ),
+                vec![Value::from(cutoff)],
+            ))
+            .await?;
+        workers_from_rows(&rows)
+    }
+
+    /// Delete worker rows whose heartbeat is older than `stale_after_secs`.
+    ///
+    /// Safe for orphan recovery: [`JobStore::recover_orphaned`] already treats a
+    /// missing worker row as a dead owner, so removing the stale row only makes
+    /// the table match reality.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the delete cannot reach the database.
+    pub async fn prune_stale_workers(&self, stale_after_secs: i64) -> Result<u64> {
+        let cutoff = Utc::now()
+            .timestamp()
+            .saturating_sub(stale_after_secs.max(0));
+        let affected = self
+            .db
+            .execute(&Stmt::new(
+                format!("DELETE FROM {TAB_JOB_WORKERS} WHERE last_heartbeat < ?"),
+                vec![Value::from(cutoff)],
+            ))
+            .await?;
+        Ok(affected.rows())
+    }
+}
+
+fn workers_from_rows(rows: &[ferris_db::Row]) -> Result<Vec<JobWorker>> {
+    let mut workers = Vec::with_capacity(rows.len());
+    for row in rows {
+        let queues = row
+            .json("queues")
+            .ok()
+            .and_then(|value| {
+                value.as_array().map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|v| v.as_str().map(str::to_string))
+                        .collect()
+                })
+            })
+            .unwrap_or_default();
+        workers.push(JobWorker {
+            worker_id: row.str("worker_id")?,
+            status: row.str("status")?,
+            queues,
+            current_jobs: row.i64("current_jobs").unwrap_or(0),
+            started_at: row.i64("started_at")?,
+            last_heartbeat: row.i64("last_heartbeat")?,
+        });
+    }
+    Ok(workers)
 }
