@@ -26,7 +26,7 @@
 import { useNavigate, useParams } from "@solidjs/router";
 import { createEffect, createSignal, onCleanup, type Accessor } from "solid-js";
 
-import { iconFor } from "@/app/icons";
+import { isIcon } from "@/app/icons";
 import { useSession } from "@/app/session";
 import { useCustomPermissions } from "@/lib/custom-permissions";
 import { tOr } from "@/app/text";
@@ -169,7 +169,9 @@ export function declaredActionIcon(
   if (declared === "") {
     return undefined;
   }
-  if (iconFor(declared) === "circle" && declared.toLowerCase() !== "circle") {
+  // Valid Lucide ids, custom SVGs and image URLs all survive; only a name the
+  // renderer would draw as the fallback `Circle` means "no icon".
+  if (!isIcon(declared) && declared.toLowerCase() !== "circle") {
     return undefined;
   }
   return declared as ListIconName;

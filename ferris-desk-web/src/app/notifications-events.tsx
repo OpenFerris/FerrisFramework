@@ -10,7 +10,7 @@
  * rendered as "you're all caught up" is a lie the user cannot act on.
  */
 
-import { For, Show } from "solid-js";
+import { createEffect, For, onSettled, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 
 import { Icon } from "./icons";
@@ -26,7 +26,66 @@ export function NotificationList(props: {
   onRefresh: () => void;
   onDismiss: (item: Notification) => void;
   onOpen: (item: Notification) => void;
+  /** Mark a row read when it is actually on screen (no navigation). */
+  onMarkRead: (item: Notification) => void;
 }): JSX.Element {
+  let listEl: HTMLUListElement | undefined;
+  let observer: IntersectionObserver | undefined;
+  // One mark per item while this list is mounted; a failed write re-fetching
+  // the feed must not make the observer retry forever.
+  const marked = new Set<string>();
+
+  const observeRows = (): void => {
+    if (listEl === undefined || observer === undefined) {
+      return;
+    }
+    for (const row of listEl.querySelectorAll<HTMLElement>("li[data-notification-id]")) {
+      observer.observe(row);
+    }
+  };
+
+  // Visible means visible: the observer only reports rows inside the scroll
+  // viewport (ancestor clipping included), so a row below the fold stays
+  // unread until the user scrolls to it. Threshold 0 fires the moment a row
+  // enters the viewport, so a fling cannot skip one that was briefly on screen.
+  onSettled(() => {
+    if (typeof IntersectionObserver === "undefined") {
+      return;
+    }
+    observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) {
+            continue;
+          }
+          const row = entry.target as HTMLElement;
+          const id = row.dataset.notificationId;
+          if (id === undefined || row.dataset.unread !== "true" || marked.has(id)) {
+            continue;
+          }
+          const item = props.feed.items.find((candidate) => candidate.id === id);
+          if (item === undefined) {
+            continue;
+          }
+          marked.add(id);
+          props.onMarkRead(item);
+        }
+      },
+      { threshold: 0 },
+    );
+    observeRows();
+    return () => observer?.disconnect();
+  });
+
+  // A read update replaces the row node and a new notification appends one:
+  // observe whatever the list holds after each feed change.
+  createEffect(
+    () => props.feed.items,
+    () => {
+      queueMicrotask(observeRows);
+    },
+  );
+
   return (
     <>
       <Show when={props.loading && props.feed.items.length === 0}>
@@ -61,10 +120,19 @@ export function NotificationList(props: {
         </div>
       </Show>
 
-      <ul class="flex flex-col divide-y divide-border/60">
+      <ul
+        ref={(el) => {
+          listEl = el;
+        }}
+        class="flex flex-col divide-y divide-border/60"
+      >
         <For each={props.feed.items}>
           {(item) => (
-            <li class="flex items-start gap-1">
+            <li
+              data-notification-id={item.id}
+              data-unread={item.read ? undefined : "true"}
+              class="flex items-start gap-1"
+            >
               <button
                 type="button"
                 class="flex w-full items-start gap-3 px-1 py-2.5 text-left transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"

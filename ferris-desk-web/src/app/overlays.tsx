@@ -37,6 +37,7 @@ export interface GlobalOverlaysProps {
   error: string | null;
   onRefresh: () => void;
   onMarkAllRead: () => void;
+  onMarkRead: (item: Notification) => void;
   onDismiss: (item: Notification) => void;
   onOpenNotification: (item: Notification) => void;
   onSaveSettings: (next: NotificationSettings) => Promise<string | null>;
@@ -99,6 +100,7 @@ export function GlobalOverlays(props: GlobalOverlaysProps) {
           error={props.error}
           onRefresh={props.onRefresh}
           onMarkAllRead={props.onMarkAllRead}
+          onMarkRead={props.onMarkRead}
           onDismiss={props.onDismiss}
           onOpen={props.onOpenNotification}
           onSaveSettings={props.onSaveSettings}

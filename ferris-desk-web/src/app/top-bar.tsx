@@ -131,7 +131,7 @@ export function TopBar(props: TopBarProps) {
                 {(crumb) => (
                   <a
                     href={crumb().href ?? "/"}
-                    class="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:size-10"
+                    class="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 max-md:size-10"
                     aria-label={st("common.back")}
                   >
                     <Icon name="chevron-left" class="size-4" />

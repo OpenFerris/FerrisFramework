@@ -9,7 +9,7 @@
 import { For, Show } from "solid-js";
 
 import { Icon } from "@/app/icons";
-import { t } from "@/app/text";
+import { t, tOr } from "@/app/text";
 import { ariaBool } from "@/lib/aria";
 import { FOLDER_COLORS, FOLDER_ICONS } from "@/lib/desktop";
 import { cn } from "@/lib/utils";
@@ -82,6 +82,19 @@ export function FolderFormDialog(props: FolderFormProps) {
               )}
             </For>
           </div>
+        </Field>
+
+        <Field>
+          <FieldLabel for="desk-folder-custom-icon">{tOr("desk.folder.custom_icon", "Custom icon")}</FieldLabel>
+          <Input
+            id="desk-folder-custom-icon"
+            value={props.icon}
+            placeholder="thermometer / <svg>…</svg> / https://…"
+            onInput={(event) => props.onIcon(event.currentTarget.value)}
+          />
+          <span class="text-[0.65rem] text-muted-foreground">
+            {tOr("desk.folder.custom_icon_hint", "A Lucide id, an inline <svg>…</svg>, or an image URL.")}
+          </span>
         </Field>
 
         <Field>

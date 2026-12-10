@@ -377,6 +377,23 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
     })();
   };
 
+  /**
+   * Mark one notification read without opening it. The panel calls this for
+   * the rows that are actually on screen when it opens (and as they scroll in);
+   * a row below the fold stays unread until the user reaches it.
+   */
+  const markRead = (item: Notification): void => {
+    if (item.read) {
+      return;
+    }
+    setFeed((current) => markReadLocally(current, item.id));
+    void (async () => {
+      if (!(await markOneRead(item.id))) {
+        void refreshNotifications();
+      }
+    })();
+  };
+
   const dismiss = (item: Notification): void => {
     setFeed((current) => dismissFromFeed(current, item.id));
     void (async () => {
@@ -558,6 +575,7 @@ function AppFrameBody(props: { children?: JSX.Element }): JSX.Element {
             error={notificationsError()}
             onRefresh={() => void refreshNotifications()}
             onMarkAllRead={markAll}
+            onMarkRead={markRead}
             onDismiss={dismiss}
             onOpenNotification={openNotification}
             onSaveSettings={saveNotifications}

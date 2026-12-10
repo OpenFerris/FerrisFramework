@@ -77,7 +77,7 @@ export default function LoginPage() {
     const result = await login(name, secret);
     setBusy(false);
     if (result.kind === "signed_in") {
-      session.adopt(result.user);
+      session.adopt(result.user, result.welcome);
       navigate(next(), { replace: true });
       return;
     }
@@ -107,7 +107,7 @@ export default function LoginPage() {
     const result = await verifyMfa(pending, value);
     setBusy(false);
     if ("user" in result) {
-      session.adopt(result.user);
+      session.adopt(result.user, result.welcome);
       navigate(next(), { replace: true });
       return;
     }

@@ -520,6 +520,52 @@
     color: var(--folder-violet);
   }
 
+
+  .ferris-desk-folder-wrap {
+    --ferris-folder-ring: var(--ferris-folder-accent, color-mix(in oklab, var(--border) 100%, transparent));
+    filter: drop-shadow(0 0 1px var(--ferris-folder-ring));
+    transition: transform 150ms ease, filter 150ms ease;
+  }
+
+  .group:hover .ferris-desk-folder-wrap {
+    transform: translateY(-0.125rem);
+    --ferris-folder-ring: var(--ferris-folder-accent, var(--border));
+  }
+
+  .ferris-desk-folder-wrap.is-highlighted,
+  .group:focus-visible .ferris-desk-folder-wrap {
+    --ferris-folder-ring: var(--ring);
+    filter: drop-shadow(0 0 1.5px var(--ferris-folder-ring));
+  }
+
+  .ferris-desk-folder-shape {
+    position: relative;
+  }
+
+  .ferris-desk-folder-shape::before {
+    content: "";
+    position: absolute;
+    top: -0.55rem;
+    left: 0;
+    width: 50%;
+    height: 0.56rem;
+    background-color: var(--ferris-folder-accent, inherit);
+    border-top-left-radius: 0.85rem;
+    transition: background-color 150ms ease;
+  }
+
+  .ferris-desk-folder-shape::after {
+    content: "";
+    position: absolute;
+    top: -0.55rem;
+    left: calc(50% - 0.5px);
+    width: 0.6rem;
+    height: 0.55rem;
+    background-color: var(--ferris-folder-accent, inherit);
+    clip-path: polygon(0 0, 100% 100%, 0 100%);
+    transition: background-color 150ms ease;
+  }
+
   /* ------------------------------------------------------------------ *
    * Command palette
    * ------------------------------------------------------------------ */

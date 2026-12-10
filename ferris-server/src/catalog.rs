@@ -124,7 +124,7 @@ mod tests {
     /// ("a workspace exists exactly when its crate was compiled") instead of a
     /// frozen list that would need editing on every feature change.
     fn expected_workspaces() -> Vec<&'static str> {
-        let mut names = vec!["build", "data", "geo", "system", "users"];
+        let mut names = vec!["build", "data", "desk", "file", "geo", "system", "users"];
         #[cfg(feature = "email")]
         names.push("email");
         #[cfg(feature = "cms")]
@@ -166,7 +166,10 @@ mod tests {
             .find(|folder| folder.name == ferris_core::workspaces::FERRIS_FOLDER)
             .expect("the host declares the Ferris folder");
         assert_eq!(ferris.label, "Ferris");
-        assert_eq!(ferris.icon.as_deref(), Some("Boxes"));
+        assert_eq!(
+            ferris.icon.as_deref(),
+            Some(ferris_core::workspaces::FERRIS_LOGO_SVG)
+        );
 
         let layout = ferris_api::desk::build_layout(None);
         let folder = layout

@@ -23,6 +23,7 @@ import { t, tOr } from "@/app/text";
 import type { DeskIcon } from "@/app/types";
 import { boolAttr } from "@/lib/aria";
 import { FOLDER_ICONS, folderColorClass } from "@/lib/desktop";
+import { isIconUrl, isSvgMarkup, svgHasPlate, svgSurfaceColor } from "@/lib/svg";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -100,10 +101,38 @@ export function folderColorLabel(value: string): string {
   return key === undefined ? value : tOr(key, value);
 }
 
+/** Whether an icon value is custom artwork rather than a catalogue glyph. */
+function isCustomGlyph(value: string): boolean {
+  const clean = value.trim();
+  return isSvgMarkup(clean) || isIconUrl(clean);
+}
+
+/**
+ * The class an icon wears inside a tile.
+ *
+ * - A Lucide glyph is a mark inside the square (`size-7`).
+ * - Line-art SVG or an image URL fills the square, clipped to its radius.
+ * - Artwork that paints its own plate (a gradient-filled brand mark) is bled
+ *   past the plate's own inset so the tile is covered edge to edge with no
+ *   padding; the overflow is clipped by the rounded wrapper.
+ */
+function tileIconClass(value: string): string {
+  if (!isCustomGlyph(value)) {
+    return "size-7 sm:size-8";
+  }
+  const bleed = isSvgMarkup(value) && svgHasPlate(value) ? " [&>svg]:scale-[1.28]" : "";
+  return `size-full shrink-0 overflow-hidden rounded-2xl [&>svg]:rounded-tl-none ${bleed}`;
+}
+
 /** The glyph for a stored folder icon value (the value is the persisted key). */
 function folderGlyph(icon: string | null | undefined): string {
-  const value = (icon ?? "").trim() || "Folder";
-  return FOLDER_ICONS.find(([stored]) => stored === value)?.[1] ?? "folder";
+  const value = (icon ?? "").trim();
+  if (value === "") {
+    return "folder";
+  }
+  // A preset keeps its translated glyph; anything else (a Lucide id, an inline
+  // SVG or an asset URL) is the icon the operator chose and passes through.
+  return FOLDER_ICONS.find(([stored]) => stored === value)?.[1] ?? value;
 }
 
 /** The glyph for a workspace icon; the shell's alias table covers the rest. */
@@ -238,7 +267,7 @@ function WorkspaceTile(props: {
             highlighted() ? "ring-2 ring-ring" : undefined,
           )}
         >
-          <Icon name={workspaceGlyph(props.icon.icon)} class="size-7 sm:size-8" />
+          <Icon name={workspaceGlyph(props.icon.icon)} class={tileIconClass(workspaceGlyph(props.icon.icon))} />
         </span>
         <span class={CAPTION}>{label()}</span>
         <Show when={hidden()}>
@@ -338,6 +367,16 @@ function FolderTile(props: {
       ? t("desk.folder.empty_caption", [["label", label()]])
       : `${label()} (${count()})`;
   const highlighted = () => props.over()?.id === props.icon.id;
+  const glyph = () => folderGlyph(props.icon.icon);
+  const custom = () => isCustomGlyph(glyph());
+
+  const surface = () => {
+    const value = glyph();
+    return isCustomGlyph(value) && isSvgMarkup(value) ? svgSurfaceColor(value) : undefined;
+  };
+
+  const surfaceVars = (): string | undefined =>
+    surface() === undefined ? undefined : `--ferris-folder-accent: ${surface()};`;
 
   return (
     <>
@@ -347,16 +386,26 @@ function FolderTile(props: {
         data-folder={props.icon.id}
         title={label()}
         aria-label={label()}
-        class="group flex w-full min-w-0 flex-col items-center rounded-xl outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+        class="group flex w-full min-w-0 flex-col items-center rounded-xl outline-none"
       >
         <span
           class={cn(
-            SQUARE,
-            folderColorClass(props.icon.color),
-            highlighted() ? "ring-2 ring-ring" : undefined,
+            "ferris-desk-folder-wrap mt-2 flex w-full justify-center",
+            highlighted() && "is-highlighted",
           )}
+          style={surfaceVars()}
         >
-          <Icon name={folderGlyph(props.icon.icon)} class="size-7 sm:size-8" />
+          <span
+            class={cn(
+              SQUARE,
+              "ferris-desk-folder-shape rounded-tl-none ring-0 hover:translate-y-0 hover:ring-0 focus-visible:ring-0",
+              custom()
+                ? "bg-[var(--ferris-folder-accent)]"
+                : folderColorClass(props.icon.color),
+            )}
+          >
+            <Icon name={glyph()} class={tileIconClass(glyph())} />
+          </span>
         </span>
         <span class={CAPTION}>{caption()}</span>
       </button>

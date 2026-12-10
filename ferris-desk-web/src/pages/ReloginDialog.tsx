@@ -67,7 +67,7 @@ export default function ReloginDialog(props: ReloginDialogProps) {
       const result = await verifyMfa(pending, value);
       setBusy(false);
       if ("user" in result) {
-        session.adopt(result.user);
+        session.adopt(result.user, result.welcome);
         setChallenge(null);
         setCode("");
         setPassword("");
@@ -90,7 +90,7 @@ export default function ReloginDialog(props: ReloginDialogProps) {
     setBusy(false);
 
     if (result.kind === "signed_in") {
-      session.adopt(result.user);
+      session.adopt(result.user, result.welcome);
       setPassword("");
       setError(null);
       return;

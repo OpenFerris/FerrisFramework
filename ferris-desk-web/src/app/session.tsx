@@ -32,7 +32,7 @@ import {
   type WebUser,
 } from "@/app/types";
 import { currentTarget, loginRedirect, LOGIN_PATH } from "@/app/routing";
-import { setUnauthorizedHandler } from "@/lib/effects";
+import { setUnauthorizedHandler, pushToast } from "@/lib/effects";
 import { invalidateMeta } from "@/lib/meta-cache";
 import { invalidateNavigation } from "@/lib/modules";
 import {
@@ -55,7 +55,7 @@ export interface SessionContextValue {
   /** The session expired under a signed-in user; the relogin dialog is open. */
   expired: Accessor<boolean>;
   /** Adopt a fresh identity after a successful sign-in. */
-  adopt: (user: WebUser) => void;
+  adopt: (user: WebUser, welcome?: string | null) => void;
   signOut: () => Promise<void>;
   clearExpired: () => void;
   /** Leave the page for `/login?next=<current>`, dropping the local identity. */
@@ -148,6 +148,12 @@ export function SessionProvider(props: { children?: JSX.Element }): JSX.Element 
         setUser(probe.user);
         setStatus("authenticated");
         loadSite();
+        // An OAuth sign-in answers with the session probe instead of a login
+        // body, so the one-shot greeting the server wrote into the session
+        // arrives here. It is a toast, not a notification.
+        if (probe.welcome !== null) {
+          pushToast("info", probe.welcome);
+        }
         return;
       }
       if (probe.kind === "anonymous") {
@@ -219,11 +225,16 @@ export function SessionProvider(props: { children?: JSX.Element }): JSX.Element 
     setUnauthorizedHandler(null);
   });
 
-  const adopt = (me: WebUser): void => {
+  const adopt = (me: WebUser, welcome: string | null = null): void => {
     setUser(me);
     setStatus("authenticated");
     setError(null);
     setExpired(false);
+    // The welcome the server attached to this sign-in is a toast, not a
+    // notification: the feed is never touched.
+    if (welcome !== null) {
+      pushToast("info", welcome);
+    }
     // The navigation is per-user: never hand the previous identity's
     // workspaces to the one that just signed in.
     invalidateNavigation();

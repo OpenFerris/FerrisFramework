@@ -29,17 +29,34 @@ import {
 } from "@/app/types";
 
 export type SessionProbe =
-  | { kind: "authenticated"; user: WebUser }
+  | { kind: "authenticated"; user: WebUser; welcome: string | null }
   | { kind: "anonymous" }
   | { kind: "offline"; message: string };
 
 type LoginResult =
-  | { kind: "signed_in"; user: WebUser }
+  | { kind: "signed_in"; user: WebUser; welcome: string | null }
   | { kind: "mfa_required"; challenge: string }
   | { kind: "failed"; message: string; status: number };
 
 function isSuccess(outcome: FetchOutcome): boolean {
   return outcome.ok && outcome.status >= 200 && outcome.status < 300;
+}
+
+/**
+ * The one-shot sign-in greeting, when the server attached one to this reply.
+ *
+ * It is a toast the Desk paints, never a stored notification: the server writes
+ * it into the session and answers with it once, so it arrives on the login body
+ * (password/MFA) or on the session probe that follows an OAuth redirect.
+ */
+function readWelcome(body: unknown): string | null {
+  if (body !== null && typeof body === "object" && "welcome" in body) {
+    const value = (body as { welcome?: unknown }).welcome;
+    if (typeof value === "string" && value.trim() !== "") {
+      return value;
+    }
+  }
+  return null;
 }
 
 /** The API's human message, falling back to the status and the raw body. */
@@ -76,7 +93,7 @@ export async function probeSession(): Promise<SessionProbe> {
   if (user === null) {
     return { kind: "offline", message: "The session response is not a user." };
   }
-  return { kind: "authenticated", user };
+  return { kind: "authenticated", user, welcome: readWelcome(outcome.body) };
 }
 
 /** `POST /api/auth/login`, including the MFA challenge branch. */
@@ -113,14 +130,14 @@ export async function login(username: string, password: string): Promise<LoginRe
       status: outcome.status,
     };
   }
-  return { kind: "signed_in", user };
+  return { kind: "signed_in", user, welcome: readWelcome(body) };
 }
 
 /** `POST /api/auth/mfa/verify`: complete the second factor. */
 export async function verifyMfa(
   challenge: string,
   code: string,
-): Promise<{ user: WebUser } | { message: string; status: number }> {
+): Promise<{ user: WebUser; welcome: string | null } | { message: string; status: number }> {
   const outcome = await apiRequest({
     method: "POST",
     path: "/api/auth/mfa/verify",
@@ -136,7 +153,7 @@ export async function verifyMfa(
   if (user === null) {
     return { message: "The sign-in response is not a user.", status: outcome.status };
   }
-  return { user };
+  return { user, welcome: readWelcome(outcome.body) };
 }
 
 /**
