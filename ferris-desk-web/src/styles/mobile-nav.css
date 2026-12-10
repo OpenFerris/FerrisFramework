@@ -1,0 +1,105 @@
+/*
+ * The mobile dock: a floating, safe-area-aware bar that belongs to the phone
+ * layout. Search is the primary action (it opens the bottom sheet); the rest
+ * are compact destinations. Replaces the old `.ferris-mobile-nav` block that
+ * lived in `app.css`.
+ */
+
+.ferris-mobile-nav {
+  left: 0.75rem;
+  right: 0.75rem;
+  bottom: calc(0.75rem + env(safe-area-inset-bottom, 0px));
+  width: auto;
+  border: 1px solid color-mix(in oklab, var(--sidebar-border) 85%, transparent);
+  border-radius: var(--radius-xl);
+  background-color: color-mix(in oklab, var(--sidebar) 86%, transparent);
+  color: var(--sidebar-foreground);
+  box-shadow:
+    var(--shadow-lift),
+    0 1px 0 0 color-mix(in oklab, var(--sidebar-foreground) 6%, transparent) inset;
+  -webkit-backdrop-filter: blur(16px) saturate(1.25);
+  backdrop-filter: blur(16px) saturate(1.25);
+  transform: translateY(0);
+  opacity: 1;
+  transition:
+    transform 240ms var(--motion-ease-sheet, cubic-bezier(0.32, 0.72, 0, 1)),
+    opacity 180ms var(--motion-ease-out);
+}
+
+@starting-style {
+  .ferris-mobile-nav {
+    opacity: 0;
+    transform: translateY(125%);
+  }
+}
+
+.ferris-mobile-nav__dock {
+  display: flex;
+  min-height: var(--bottom__nav__height, 4.25rem);
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.4rem 0.45rem;
+}
+
+[data-dock-item] {
+  position: relative;
+  display: inline-flex;
+  flex: 1 1 0;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  border-radius: 0.8rem;
+  padding-inline: 0.25rem;
+  color: color-mix(in oklab, var(--sidebar-foreground) 62%, transparent);
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  transition:
+    background-color 150ms var(--motion-ease-gentle),
+    color 150ms var(--motion-ease-gentle),
+    transform 120ms var(--motion-ease-out);
+}
+
+[data-dock-item]:active {
+  transform: scale(0.93);
+}
+
+/* The base button stacks icon over label; let the dock's gap own the spacing
+   instead of the old per-icon margin. */
+[data-dock-item] > svg {
+  margin-bottom: 0;
+}
+
+/* Four destinations share a phone's width: tighten the label so
+   "Notifications" fits instead of truncating to "Notificatio…". */
+[data-dock-item] > span:last-child {
+  padding-inline: 0.1rem;
+  font-size: 0.625rem;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+}
+
+[data-dock-item][aria-current="page"] {
+  background-color: color-mix(in oklab, var(--primary) 13%, transparent);
+  color: var(--primary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ferris-mobile-nav {
+    transform: none;
+    transition: none;
+  }
+  @starting-style {
+    .ferris-mobile-nav {
+      opacity: 1;
+      transform: none;
+    }
+  }
+  [data-dock-item] {
+    transition: none;
+  }
+  [data-dock-item]:active {
+    transform: none;
+  }
+}

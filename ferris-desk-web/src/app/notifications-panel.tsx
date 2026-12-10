@@ -64,6 +64,8 @@ export interface NotificationsPanelProps {
   sidebarExpanded?: boolean;
   onRefresh: () => void;
   onMarkAllRead: () => void;
+  /** Mark one row read without opening it (the visible-rows observer). */
+  onMarkRead: (item: Notification) => void;
   onDismiss: (item: Notification) => void;
   onOpen: (item: Notification) => void;
   /** Persist the preferences; resolves to the server's error, or `null`. */
@@ -78,6 +80,11 @@ export function NotificationsPanel(props: NotificationsPanelProps) {
   // `closing` selects the out animation.
   const [mounted, setMounted] = createSignal(props.open);
   const [closing, setClosing] = createSignal(false);
+  // The phone sheet: the handle drags it down to dismiss, like search.
+  const [dragY, setDragY] = createSignal(0);
+  const [draggingSheet, setDraggingSheet] = createSignal(false);
+  let dragPointer: number | null = null;
+  let dragOrigin = 0;
   let closeTimer: number | undefined;
   const [draft, setDraft] = createSignal<NotificationSettings>(props.settings);
   const [saving, setSaving] = createSignal(false);
@@ -255,7 +262,41 @@ export function NotificationsPanel(props: NotificationsPanelProps) {
 
   const close = (): void => {
     setSettingsOpen(false);
+    setDragY(0);
     props.onClose();
+  };
+
+  const onHandleDown = (event: PointerEvent): void => {
+    if (event.pointerType === "mouse" && event.button !== 0) {
+      return;
+    }
+    dragPointer = event.pointerId;
+    dragOrigin = event.clientY;
+    setDraggingSheet(true);
+    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+    event.preventDefault();
+  };
+
+  const onHandleMove = (event: PointerEvent): void => {
+    if (!draggingSheet() || event.pointerId !== dragPointer) {
+      return;
+    }
+    setDragY(Math.max(0, event.clientY - dragOrigin));
+  };
+
+  const endDrag = (dismiss: boolean): void => {
+    if (!draggingSheet()) {
+      return;
+    }
+    const travelled = dragY();
+    dragPointer = null;
+    setDraggingSheet(false);
+    if (dismiss && travelled > 110) {
+      setDragY(0);
+      close();
+      return;
+    }
+    setDragY(0);
   };
 
   const openSettings = (): void => {
@@ -297,6 +338,7 @@ export function NotificationsPanel(props: NotificationsPanelProps) {
     <>
       <Show when={mounted()}>
         <div
+          data-slot="notifications-scrim"
           data-state={closing() ? "closed" : "open"}
           class={[
             "fixed inset-0 z-40 bg-overlay",
@@ -311,10 +353,12 @@ export function NotificationsPanel(props: NotificationsPanelProps) {
           }}
           data-slot="notifications-panel"
           data-state={closing() ? "closed" : "open"}
+          data-dragging={draggingSheet() ? "true" : undefined}
           role="dialog"
           aria-modal={ariaBool(modal())}
           aria-label={st("desk.notifications.title")}
           tabindex="-1"
+          style={{ "--sheet-drag-y": `${dragY()}px` }}
           class={[
             "fixed z-50 flex w-full flex-col border-l border-border bg-background shadow-2xl",
             sheet()
@@ -323,6 +367,15 @@ export function NotificationsPanel(props: NotificationsPanelProps) {
           ]}
           onKeyDown={trapTab}
         >
+          <div
+            class="ferris-notification-handle"
+            aria-hidden="true"
+            onPointerDown={onHandleDown}
+            onPointerMove={onHandleMove}
+            onPointerUp={() => endDrag(true)}
+            onPointerCancel={() => endDrag(false)}
+            onLostPointerCapture={() => endDrag(false)}
+          />
           <Tabs
             id="notification-tabs"
             defaultValue="notifications"
@@ -331,13 +384,13 @@ export function NotificationsPanel(props: NotificationsPanelProps) {
             {/* Tabs on the left, panel actions inline on the right. */}
             <div class="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2">
               <TabsList class="h-7! max-md:h-11!">
-                <TabsTrigger value="notifications" class="h-6! text-xs!">
+                <TabsTrigger value="notifications" class="h-6! text-xs! max-md:h-10!">
                   {st("desk.notifications.title")}
                 </TabsTrigger>
-                <TabsTrigger value="events" class="h-6! text-xs!">
+                <TabsTrigger value="events" class="h-6! text-xs! max-md:h-10!">
                   {st("desk.notifications.tab.events")}
                 </TabsTrigger>
-                <TabsTrigger value="whats-new" class="h-6! text-xs!">
+                <TabsTrigger value="whats-new" class="h-6! text-xs! max-md:h-10!">
                   {st("desk.notifications.tab.whats_new")}
                 </TabsTrigger>
               </TabsList>
@@ -387,6 +440,7 @@ export function NotificationsPanel(props: NotificationsPanelProps) {
                 onRefresh={props.onRefresh}
                 onOpen={props.onOpen}
                 onDismiss={props.onDismiss}
+                onMarkRead={props.onMarkRead}
               />
             </TabsContent>
 

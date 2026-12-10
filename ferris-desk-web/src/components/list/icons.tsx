@@ -47,7 +47,10 @@ export type ListIconName =
   | "settings"
   | "rotate"
   | "maximize"
-  | "minimize";
+  | "minimize"
+  // An app may declare any Lucide id, a custom SVG or an image URL; the shared
+  // resolver in `@/app/icons` draws them all.
+  | (string & {});
 
 export interface ListIconProps {
   name: ListIconName;

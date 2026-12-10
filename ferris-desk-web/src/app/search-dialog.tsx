@@ -87,6 +87,25 @@ export interface SearchDialogProps {
   workspaces: Workspace[];
 }
 
+function iconFor(group: string): string {
+  switch (group) {
+    case "desk.search.group.commands":
+      return "zap";
+    case "desk.search.group.pages":
+      return "file";
+    case "desk.search.group.reports":
+      return "report";
+    case "desk.search.group.documents":
+      return "table";
+    case "desk.search.group.favorites":
+      return "star";
+    case "desk.search.group.recents":
+      return "clock";
+    default:
+      return "search";
+  }
+}
+
 export function SearchDialog(props: SearchDialogProps) {
   const navigate = useNavigate();
   const preferences = usePreferences();
@@ -99,9 +118,19 @@ export function SearchDialog(props: SearchDialogProps) {
   const [loading, setLoading] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
   const [active, setActive] = createSignal(0);
+  // Enter/exit: the panel stays mounted through the closing transition so the
+  // sheet can animate out instead of vanishing with the `<Show>`.
+  const [rendered, setRendered] = createSignal(props.open);
+  const [closing, setClosing] = createSignal(false);
+  // Drag-to-dismiss (phones): the handle tracks the finger and the panel
+  // follows it until release.
+  const [dragY, setDragY] = createSignal(0);
+  const [dragging, setDragging] = createSignal(false);
   let input: HTMLInputElement | undefined;
   let panel: HTMLDivElement | undefined;
   let opener: HTMLElement | null = null;
+  let dragPointer: number | null = null;
+  let dragOrigin = 0;
   let seq = 0;
 
   const labels = createMemo(() => navLabels(props.workspaces));
@@ -227,26 +256,90 @@ export function SearchDialog(props: SearchDialogProps) {
     },
   );
 
-  // Reopening starts at the top and focuses/selects the input.
+  // Reopening starts at the top and focuses/selects the input. Closing is
+  // deferred to the transition so the sheet animates out; reduced motion drops
+  // it on the next frame instead.
   createEffect(
     () => props.open,
     (open) => {
-      if (!open) {
+      if (open) {
+        setRendered(true);
+        setClosing(false);
+        setActive(0);
+        opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        queueMicrotask(() => {
+          input?.focus();
+          input?.select();
+        });
         return;
       }
-      setActive(0);
-      opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      queueMicrotask(() => {
-        input?.focus();
-        input?.select();
-      });
+      if (!rendered()) {
+        return;
+      }
+      if (prefersReducedMotion()) {
+        setClosing(false);
+        setRendered(false);
+      } else {
+        setClosing(true);
+      }
     },
   );
 
   const close = (): void => {
     props.onClose();
-    setQuery("");
+    setDragY(0);
     queueMicrotask(() => opener?.focus());
+  };
+
+  /** Unmount once the sheet has finished sliding away. */
+  const finishClose = (event: TransitionEvent): void => {
+    if (event.target !== panel || event.propertyName !== "transform" || !closing()) {
+      return;
+    }
+    setClosing(false);
+    setRendered(false);
+    setQuery("");
+  };
+
+  function prefersReducedMotion(): boolean {
+    return (
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    );
+  }
+
+  const onHandleDown = (event: PointerEvent): void => {
+    if (event.pointerType === "mouse" && event.button !== 0) {
+      return;
+    }
+    dragPointer = event.pointerId;
+    dragOrigin = event.clientY;
+    setDragging(true);
+    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+    event.preventDefault();
+  };
+
+  const onHandleMove = (event: PointerEvent): void => {
+    if (!dragging() || event.pointerId !== dragPointer) {
+      return;
+    }
+    setDragY(Math.max(0, event.clientY - dragOrigin));
+  };
+
+  /** Release: flick or drag far enough and the sheet leaves; else it springs. */
+  const endDrag = (dismiss: boolean): void => {
+    if (!dragging()) {
+      return;
+    }
+    const travelled = dragY();
+    dragPointer = null;
+    setDragging(false);
+    if (dismiss && travelled > 110) {
+      setDragY(0);
+      close();
+      return;
+    }
+    setDragY(0);
   };
 
   const openRow = (row: Row): void => {
@@ -353,10 +446,11 @@ export function SearchDialog(props: SearchDialogProps) {
   );
 
   return (
-    <Show when={props.open}>
+    <Show when={rendered()}>
       <div class="fixed inset-0 z-[100] flex items-start justify-center p-3 pt-[6vh] sm:pt-24">
         <div
           data-slot="search-overlay"
+          data-state={closing() ? "closed" : "open"}
           class="absolute inset-0 bg-foreground/20 backdrop-blur-sm"
           aria-hidden="true"
           onClick={close}
@@ -364,14 +458,27 @@ export function SearchDialog(props: SearchDialogProps) {
         <div
           ref={(element) => (panel = element)}
           data-slot="search-dialog"
+          data-state={closing() ? "closed" : "open"}
+          data-dragging={dragging() ? "true" : undefined}
           role="dialog"
           aria-modal="true"
           aria-label={st("desk.search.dialog")}
-          class="relative flex max-h-[85dvh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-2xl"
+          class="ferris-search-panel relative flex max-h-[85dvh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-2xl"
+          style={{ "--search-drag-y": `${dragY()}px` }}
           onClick={(event) => event.stopPropagation()}
           onKeyDown={trapFocus}
+          onTransitionEnd={finishClose}
         >
-          <div class="flex shrink-0 items-center gap-3 border-b border-border px-4 py-3">
+          <div
+            class="ferris-search-handle"
+            aria-hidden="true"
+            onPointerDown={onHandleDown}
+            onPointerMove={onHandleMove}
+            onPointerUp={() => endDrag(true)}
+            onPointerCancel={() => endDrag(false)}
+            onLostPointerCapture={() => endDrag(false)}
+          />
+          <div class="ferris-search-field flex shrink-0 items-center gap-3 border-b border-border px-4 py-3">
             <Icon name="search" class="size-5 shrink-0 text-muted-foreground" />
             <input
               ref={(element) => (input = element)}
@@ -406,13 +513,13 @@ export function SearchDialog(props: SearchDialogProps) {
             class="min-h-0 flex-1 overflow-y-auto overscroll-contain"
           >
             <Show when={loading()}>
-              <p class="px-4 py-6 text-sm text-muted-foreground">
+              <p class="ferris-search-state px-4 py-6 text-sm text-muted-foreground">
                 {st("desk.search.searching")}
               </p>
             </Show>
 
             <Show when={!loading() && error() !== null}>
-              <p class="px-4 py-6 text-sm text-destructive" role="alert">
+              <p class="ferris-search-state px-4 py-6 text-sm text-destructive" role="alert">
                 {error()}
               </p>
             </Show>
@@ -421,7 +528,7 @@ export function SearchDialog(props: SearchDialogProps) {
               <Show
                 when={rows().length > 0}
                 fallback={
-                  <p class="px-4 py-6 text-sm text-muted-foreground">
+                  <p class="ferris-search-state px-4 py-6 text-sm text-muted-foreground">
                     {query().trim() === ""
                       ? st("desk.search.empty_hint")
                       : st("desk.search.no_results")}
@@ -443,7 +550,7 @@ export function SearchDialog(props: SearchDialogProps) {
                           )}
                         </Show>
                         <div
-                          class={["flex items-stretch", { "bg-muted": index() === active() }]}
+                          class={["ferris-search-row flex items-stretch", { "bg-muted": index() === active() }]}
                           data-name="GlobalSearchRow"
                           data-search-active={index() === active() ? "true" : "false"}
                         >
@@ -452,9 +559,12 @@ export function SearchDialog(props: SearchDialogProps) {
                             type="button"
                             role="option"
                             aria-selected={index() === active() ? "true" : "false"}
-                            class="flex min-w-0 flex-1 items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                            class="ferris-search-row__main flex min-w-0 flex-1 items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
                             onClick={() => openRow(row)}
                           >
+                            <span class="ferris-search-row__icon" aria-hidden="true">
+                              <Icon name={iconFor(row.group)} class="size-4" />
+                            </span>
                             <span class="min-w-0 flex-1 truncate text-sm text-foreground">
                               {row.label}
                             </span>
@@ -496,7 +606,7 @@ export function SearchDialog(props: SearchDialogProps) {
             </Show>
           </div>
 
-          <div class="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-t border-border px-4 py-2 text-xs text-muted-foreground">
+          <div class="ferris-search-footer flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-t border-border px-4 py-2 text-xs text-muted-foreground">
             <span>{st("desk.search.hint_nav")}</span>
             <span class="ml-auto hidden sm:inline">{st("desk.search.hint_toggle")}</span>
           </div>

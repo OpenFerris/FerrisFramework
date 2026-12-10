@@ -13,10 +13,11 @@
  * never from the icon.
  */
 
-import { For } from "solid-js";
+import { For, Show } from "solid-js";
 import { Dynamic } from "@solidjs/web";
 import type { JSX } from "@solidjs/web";
 import {
+  icons as LUCIDE,
   ArrowDown,
   ArrowUp,
   Bell,
@@ -127,6 +128,8 @@ import {
   Zap,
   type IconNode,
 } from "lucide";
+
+import { isIconUrl, isSvgMarkup, sanitizeSvg } from "@/lib/svg";
 
 /**
  * Curated name → glyph map.
@@ -368,11 +371,35 @@ function normalize(name: IconName): string {
 }
 
 /**
+ * The complete Lucide catalogue, indexed so an app can name **any** icon by its
+ * id — not only the ones this repository itself imports. Keys cover the
+ * kebab-case id (`thermometer-snowflake`), the compact spelling
+ * (`thermometersnowflake`) and the lowercased PascalCase name.
+ */
+const LUCIDE_INDEX: Map<string, IconNode> = (() => {
+  const index = new Map<string, IconNode>();
+  for (const [name, node] of Object.entries(LUCIDE)) {
+    const id = normalize(name);
+    index.set(id, node);
+    index.set(id.replace(/-/g, ""), node);
+    index.set(name.toLowerCase(), node);
+  }
+  return index;
+})();
+
+/** Whether a value is something the icon renderer can draw. */
+export function isIcon(value: IconName): boolean {
+  const raw = (value ?? "").trim();
+  return raw !== "" && (isSvgMarkup(raw) || isIconUrl(raw) || iconFor(raw) !== "circle");
+}
+
+/**
  * Resolve a metadata name to the key of the glyph it names.
  *
- * Exact (normalised) names win, then the semantic aliases, then a compact
- * spelling (`filetext`). Anything else falls back to `circle`, so a wrong name
- * leaves a visible marker instead of a blank row.
+ * The curated map and its semantic aliases win (they pin the glyphs the Desk
+ * uses today); anything else is looked up in the full Lucide catalogue, so a
+ * Lucide id an app picks itself resolves without a code change. Unknown names
+ * fall back to `circle`, never to a blank icon.
  */
 export function iconFor(name: IconName): string {
   const key = normalize(name);
@@ -389,7 +416,15 @@ export function iconFor(name: IconName): string {
   if (key.replace(/-/g, "") in ICONS) {
     return key.replace(/-/g, "");
   }
+  if (LUCIDE_INDEX.has(key) || LUCIDE_INDEX.has(key.replace(/-/g, ""))) {
+    return key;
+  }
   return "circle";
+}
+
+function nodeFor(name: IconName): IconNode {
+  const key = iconFor(name);
+  return ICONS[key] ?? LUCIDE_INDEX.get(key) ?? Circle;
 }
 
 export interface IconProps {
@@ -399,29 +434,71 @@ export interface IconProps {
   label?: string;
 }
 
+/**
+ * One glyph. The value may be a Lucide id (`thermometer`), a small inline
+ * `<svg>` (sanitised first) or an image URL/data URL. Everything the Desk and
+ * the apps draw goes through this component, so a folder, a button or a
+ * workspace can wear custom artwork without a second renderer.
+ */
 export function Icon(props: IconProps): JSX.Element {
-  const key = () => iconFor(props.name);
-  const node = () => ICONS[key()] ?? ICONS.circle;
+  const size = (): string => props.class ?? "size-4";
+  const raw = (): string => (props.name ?? "").trim();
+  const svg = (): string | null => (isSvgMarkup(raw()) ? sanitizeSvg(raw()) : null);
+  const url = (): string | null => (svg() === null && isIconUrl(raw()) ? raw() : null);
+  const key = (): string => (svg() === null && url() === null ? iconFor(props.name) : "custom");
+  const node = (): IconNode => nodeFor(props.name);
+
   return (
-    <svg
-      class={props.class ?? "size-4"}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      stroke-width="1.75"
-      stroke-linecap="round"
-      stroke-linejoin="round"
-      // The desk tiles already use `data-icon` for the drag/drop id, so the
-      // glyph exposes its Lucide name under a namespaced attributes instead.
-      data-lucide={key()}
-      data-icon-name={key()}
-      aria-hidden={props.label === undefined ? "true" : undefined}
-      role={props.label === undefined ? undefined : "img"}
-      aria-label={props.label}
+    <Show
+      when={svg()}
+      fallback={
+        <Show
+          when={url()}
+          fallback={
+            <svg
+              class={size()}
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.75"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              // The desk tiles already use `data-icon` for the drag/drop id, so
+              // the glyph exposes its Lucide name under a namespaced attribute.
+              data-lucide={key()}
+              data-icon-name={key()}
+              aria-hidden={props.label === undefined ? "true" : undefined}
+              role={props.label === undefined ? undefined : "img"}
+              aria-label={props.label}
+            >
+              <For each={node()}>
+                {([tag, attrs]) => <Dynamic component={tag} {...attrs} />}
+              </For>
+            </svg>
+          }
+        >
+          {(src) => (
+            <img
+              src={src()}
+              class={size()}
+              alt={props.label ?? ""}
+              aria-hidden={props.label === undefined ? "true" : undefined}
+              data-icon-name="custom"
+            />
+          )}
+        </Show>
+      }
     >
-      <For each={node()}>
-        {([tag, attrs]) => <Dynamic component={tag} {...attrs} />}
-      </For>
-    </svg>
+      {(markup) => (
+        <span
+          class={`inline-flex items-center justify-center ${size()}`}
+          role={props.label === undefined ? undefined : "img"}
+          aria-label={props.label}
+          aria-hidden={props.label === undefined ? "true" : undefined}
+          data-icon-name="custom"
+          innerHTML={markup()}
+        />
+      )}
+    </Show>
   );
 }

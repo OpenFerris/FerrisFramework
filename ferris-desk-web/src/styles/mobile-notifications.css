@@ -1,0 +1,118 @@
+/*
+ * Mobile notifications: the same bottom-sheet system as the global search.
+ *
+ * Below 48rem the anchored panel / right sheet becomes one tall sheet at the
+ * bottom edge: rounded top, grab handle, drag-to-dismiss, and a single eased
+ * slide in and out. Desktop keeps the anchored panel or the right sheet.
+ */
+
+@media (width < 48rem) {
+  [data-slot="notifications-scrim"] {
+    animation: none;
+    opacity: 1;
+    transition: opacity 220ms var(--motion-ease-out);
+  }
+  [data-slot="notifications-scrim"][data-state="closed"] {
+    opacity: 0;
+  }
+  @starting-style {
+    [data-slot="notifications-scrim"] {
+      opacity: 0;
+    }
+  }
+
+  [data-slot="notifications-panel"] {
+    /* Beat the desktop keyframes and the positioning utilities. */
+    animation: none;
+    position: fixed;
+    inset: auto 0 0 0;
+    width: 100%;
+    max-width: none;
+    height: 90dvh;
+    min-height: 60dvh;
+    max-height: 90dvh;
+    border-left-width: 0;
+    border-top: 1px solid var(--border);
+    border-radius: 1.25rem 1.25rem 0 0;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    background-color: var(--background);
+    box-shadow:
+      0 -18px 44px -26px color-mix(in oklab, var(--foreground) 55%, transparent),
+      0 -1px 0 0 var(--border);
+    transform: translateY(var(--sheet-drag-y, 0px));
+    opacity: 1;
+    will-change: transform;
+    transition:
+      transform 320ms var(--motion-ease-sheet),
+      opacity 200ms var(--motion-ease-out);
+  }
+
+  @starting-style {
+    [data-slot="notifications-panel"] {
+      opacity: 0;
+      transform: translateY(100%);
+    }
+  }
+
+  [data-slot="notifications-panel"][data-state="closed"] {
+    opacity: 0;
+    transform: translateY(100%);
+  }
+
+  [data-slot="notifications-panel"][data-dragging="true"] {
+    transition: none;
+  }
+
+  .ferris-notification-handle {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    height: 1.75rem;
+    margin-top: 0.1rem;
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .ferris-notification-handle::before {
+    content: "";
+    width: 2.5rem;
+    height: 0.28rem;
+    border-radius: 9999px;
+    background-color: color-mix(in oklab, var(--muted-foreground) 45%, transparent);
+  }
+  .ferris-notification-handle:active {
+    cursor: grabbing;
+  }
+
+  /* The sheet already clears the home indicator; the old floating-dock padding
+     would leave a dead band under the list. */
+  [data-slot="notifications-panel"] [role="tabpanel"] {
+    padding-bottom: 0.75rem;
+  }
+}
+
+@media (width < 48rem) and (prefers-reduced-motion: reduce) {
+  [data-slot="notifications-panel"],
+  [data-slot="notifications-scrim"] {
+    transition: none;
+  }
+  @starting-style {
+    [data-slot="notifications-panel"] {
+      opacity: 1;
+      transform: none;
+    }
+    [data-slot="notifications-scrim"] {
+      opacity: 1;
+    }
+  }
+}
+
+/* The handle only belongs to the phone sheet. */
+@media (width >= 48rem) {
+  .ferris-notification-handle {
+    display: none;
+  }
+}

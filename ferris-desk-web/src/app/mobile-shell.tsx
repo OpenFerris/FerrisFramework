@@ -1,4 +1,3 @@
-
 import { ariaBool } from "@/lib/aria";
 /**
  * The mobile bottom navigation.
@@ -9,7 +8,7 @@ import { ariaBool } from "@/lib/aria";
  * sheet the top-bar trigger opens.
  */
 
-import { createTrackedEffect, Show } from "solid-js";
+import { Show } from "solid-js";
 
 import { Icon } from "./icons";
 import { st } from "./text";
@@ -32,23 +31,25 @@ export function MobileNav(props: MobileNavProps) {
   const isDesk = (): boolean => props.pathname.replace(/\/+$/, "") === "/desk";
   return (
     <Show when={props.prefs.bottom_nav}>
-      {/* The bar's surface and metrics are the Core `BottomNav`'s: the same
-          `bg-background`/`border-border` pair and `4rem` height the Leptos
-          build draws, with the safe-area padding a phone needs. Only the
-          breakpoint decision is CSS (`md:hidden`), never a media-query signal,
-          so a phone gets the bar on the first paint. */}
       <nav
         class="ferris-mobile-nav fixed z-40 md:hidden"
         aria-label={st("desk.nav.label")}
       >
-        <div class="grid h-[var(--bottom__nav__height,4rem)] auto-cols-fr grid-flow-col font-medium">
+        <div class="ferris-mobile-nav__dock h-[var(--bottom__nav__height,4rem)]">
+          <Show when={!isDesk()}>
+            <NavButton
+              label={st("nav.desk")}
+              icon="home"
+              onClick={props.onGoDesk}
+              dockItem="home"
+            />
+          </Show>
           <NavButton
-            label={st("nav.desk")}
-            icon="grid"
-            current={isDesk()}
-            onClick={props.onGoDesk}
+            label={st("desk.nav.search")}
+            icon="search"
+            onClick={props.onOpenSearch}
+            dockItem="search"
           />
-          <NavButton label={st("desk.nav.search")} icon="search" onClick={props.onOpenSearch} />
           <NavButton
             label={st("desk.nav.notifications")}
             ariaLabel={
@@ -62,6 +63,7 @@ export function MobileNav(props: MobileNavProps) {
             onClick={props.onOpenNotifications}
             dot={props.unread > 0}
             expanded={props.notificationsOpen}
+            dockItem="notifications"
           />
           <Show
             when={props.prefs.sidebar_drawer}
@@ -70,6 +72,7 @@ export function MobileNav(props: MobileNavProps) {
                 label={st("nav.settings")}
                 icon="settings"
                 onClick={props.onGoSettings}
+                dockItem="settings"
               />
             }
           >
@@ -78,6 +81,7 @@ export function MobileNav(props: MobileNavProps) {
               icon="menu"
               onClick={props.onOpenMenu}
               expanded={props.menuOpen}
+              dockItem="menu"
             />
           </Show>
         </div>
@@ -91,19 +95,17 @@ function NavButton(props: {
   /** Accessible name when the visible label cannot carry the count. */
   ariaLabel?: string;
   icon: string;
-  current?: boolean;
   dot?: boolean;
   expanded?: boolean;
+  dockItem?: string;
   onClick: () => void;
 }) {
   return (
     <button
       type="button"
-      class={["group relative inline-flex min-h-11 min-w-0 touch-manipulation flex-col items-center justify-center px-2 text-xs text-sidebar-foreground/70 transition-colors select-none outline-none [-webkit-tap-highlight-color:transparent] [-webkit-touch-callout:none] hover:text-primary focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset max-md:px-2 [&_svg]:mb-2", {
-        "text-primary!": props.current === true,
-      }]}
+      class="group relative inline-flex min-h-11 min-w-0 touch-manipulation flex-col items-center justify-center gap-0.5 px-2 text-xs select-none outline-none [-webkit-tap-highlight-color:transparent] [-webkit-touch-callout:none] focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset"
+      data-dock-item={props.dockItem}
       aria-label={props.ariaLabel ?? props.label}
-      aria-current={props.current === true ? "page" : undefined}
       aria-expanded={
         props.expanded === undefined ? undefined : props.expanded ? "true" : "false"
       }

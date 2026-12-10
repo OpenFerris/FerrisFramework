@@ -22,7 +22,7 @@ const Progress = (props: ProgressProps) => {
       >
         <SdkProgressIndicator
           class={cn(
-            "bg-primary h-full w-(--progress-value) transition-all"
+            "bg-primary h-full w-(--progress-value) transition-[width]"
           )}
         />
       </SdkProgressTrack>

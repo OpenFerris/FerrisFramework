@@ -9,6 +9,11 @@
 /* The `.ferris-*` catalog, ported verbatim from `ferris-web/style/components.css`.
    Every colour, radius and shadow decision for a component lives there. */
 @import "./components.css";
+/* Phone-only surfaces: the search bottom sheet and the floating dock. They own
+   their selectors outright, so the old inline copies were removed below. */
+@import "./mobile-search.css";
+@import "./mobile-nav.css";
+@import "./mobile-notifications.css";
 
 /*
   Ferris Foundry palette
@@ -172,11 +177,14 @@
   /* Motion scale; Solid UI overlays keep their own `duration-100` (fast). */
   :root {
     --motion-fast: 120ms;
-    --motion-base: 160ms;
-    --motion-slow: 220ms;
+    --motion-base: 180ms;
+    --motion-slow: 240ms;
     --motion-shimmer: 1.8s;
     --motion-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
     --motion-ease-gentle: cubic-bezier(0.33, 1, 0.68, 1);
+    /* Sheets and docks decelerate like a physical surface: quick to leave the
+       edge, long settle. */
+    --motion-ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);
   }
 
   /* Borders and focus outlines default to tokens, so a control that forgets a
@@ -197,6 +205,13 @@
   body,
   #root {
     height: 100%;
+  }
+
+  /* The Desk owns every scroll surface. A downward drag at the top of the page
+     must never trigger the browser's pull-to-refresh. */
+  html,
+  body {
+    overscroll-behavior-y: none;
   }
 
   body {
@@ -632,27 +647,32 @@
    (`duration-100`), which we do not re-time. `utilities` lets these rules
    override generated `transition-*` classes without `!important`. */
 @layer components {
-  /* Keyed page wrapper (shell.tsx): 4px rise + fade, 160ms. */
+  /* Keyed page wrapper (shell.tsx): the one orchestrated load moment. A short
+     rise and fade, then the page settles; nothing else on the route re-enters. */
   .ferris-route-page {
     opacity: 1;
     transform: none;
-    transition: opacity var(--motion-base) var(--motion-ease-out),
-      transform var(--motion-base) var(--motion-ease-out);
+    transition:
+      opacity var(--motion-base) var(--motion-ease-out),
+      transform 220ms var(--motion-ease-out);
   }
   @starting-style {
     .ferris-route-page {
       opacity: 0;
-      transform: translateY(4px);
+      transform: translateY(6px);
     }
   }
 
   /* Global search palette (search-dialog.tsx): backdrop fades while the panel
-     fades and settles 4px up. Entry-only; the palette unmounts through
-     `<Show>`, so there is no exit to time and focus still moves on the same
-     microtask. */
+     fades and settles. Entry-only; the palette unmounts through `<Show>`, so
+     there is no exit to time and focus still moves on the same microtask. On a
+     phone `mobile-search.css` turns this same panel into a bottom sheet. */
   [data-slot="search-overlay"] {
     opacity: 1;
     transition: opacity var(--motion-base) var(--motion-ease-out);
+  }
+  [data-slot="search-overlay"][data-state="closed"] {
+    opacity: 0;
   }
   @starting-style {
     [data-slot="search-overlay"] {
@@ -663,13 +683,17 @@
     opacity: 1;
     transform: none;
     transition:
-      opacity var(--motion-base) var(--motion-ease-out),
-      transform var(--motion-base) var(--motion-ease-out);
+      opacity 160ms var(--motion-ease-out),
+      transform 200ms var(--motion-ease-out);
+  }
+  [data-slot="search-dialog"][data-state="closed"] {
+    opacity: 0;
+    transform: translateY(6px) scale(0.994);
   }
   @starting-style {
     [data-slot="search-dialog"] {
       opacity: 0;
-      transform: translateY(4px) scale(0.99);
+      transform: translateY(6px) scale(0.994);
     }
   }
 
@@ -680,19 +704,19 @@
     opacity: 1;
     transform: none;
     transition:
-      opacity var(--motion-base) var(--motion-ease-out),
-      transform var(--motion-base) var(--motion-ease-out);
+      opacity 160ms var(--motion-ease-out),
+      transform 200ms var(--motion-ease-out);
   }
   @starting-style {
     [data-slot="notifications-panel"] {
       opacity: 0;
-      transform: translateX(8px);
+      transform: translateX(10px);
     }
   }
   @media (width < 48rem) {
     @starting-style {
       [data-slot="notifications-panel"] {
-        transform: translateY(8px);
+        transform: translateY(10px);
       }
     }
   }
@@ -914,27 +938,6 @@
     background-color: var(--sidebar-primary);
   }
 
-  .ferris-mobile-nav {
-    left: 0.75rem;
-    right: 0.75rem;
-    bottom: calc(0.75rem + env(safe-area-inset-bottom, 0px));
-    width: auto;
-    border: 1px solid var(--sidebar-border);
-    border-radius: var(--radius);
-    background-color: color-mix(in oklab, var(--sidebar) 94%, transparent);
-    color: var(--sidebar-foreground);
-  }
-  .ferris-mobile-nav button {
-    color: color-mix(in oklab, var(--sidebar-foreground) 68%, transparent);
-  }
-  .ferris-mobile-nav button[aria-current="page"] {
-    color: var(--primary);
-  }
-  .ferris-mobile-nav > div {
-    height: var(--bottom__nav__height, 4.25rem);
-    padding-bottom: env(safe-area-inset-bottom, 0px);
-  }
-
   .ferris-login-shell {
     background-color: var(--sidebar);
     color: var(--sidebar-foreground);
@@ -969,15 +972,6 @@
     transition: inset-inline-start var(--motion-base) var(--motion-ease-out);
   }
 
-  .ferris-mobile-nav button[aria-current="page"]::before {
-    content: "";
-    position: absolute;
-    inset: 0.35rem 0.7rem;
-    z-index: -1;
-    border-radius: 9999px;
-    background-color: color-mix(in oklab, var(--primary) 18%, transparent);
-  }
-
   .ferris-table__head {
     background-color: color-mix(in oklab, var(--muted) 62%, var(--card));
   }
@@ -998,13 +992,13 @@
   }
 }
 
-/* A tab switch is a real state change; one short rise explains the new panel
-   without turning every section into an entrance animation. */
+/* A tab switch is a real state change; a short, low-travel fade explains the
+   new panel without turning every section into an entrance animation. */
 @layer components {
-  @keyframes ferris-panel-in {
+  @keyframes ferris-tabpanel-in {
     from {
       opacity: 0;
-      transform: translateY(4px);
+      transform: translateY(2px);
     }
     to {
       opacity: 1;
@@ -1012,7 +1006,7 @@
     }
   }
   [role="tabpanel"] {
-    animation: ferris-panel-in var(--motion-base) var(--motion-ease-out);
+    animation: ferris-tabpanel-in 140ms var(--motion-ease-out);
   }
   @media (prefers-reduced-motion: reduce) {
     [role="tabpanel"] {
@@ -1126,16 +1120,16 @@
     }
   }
   .ferris-notification-sheet[data-state="open"] {
-    animation: ferris-sheet-in 320ms var(--motion-ease-out);
+    animation: ferris-sheet-in 280ms var(--motion-ease-sheet);
   }
   .ferris-notification-sheet[data-state="closed"] {
-    animation: ferris-sheet-out 260ms var(--motion-ease-out) forwards;
+    animation: ferris-sheet-out 220ms var(--motion-ease-sheet) forwards;
   }
   .ferris-notification-panel[data-state="open"] {
-    animation: ferris-panel-in 220ms var(--motion-ease-out);
+    animation: ferris-panel-in 200ms var(--motion-ease-out);
   }
   .ferris-notification-panel[data-state="closed"] {
-    animation: ferris-panel-out 180ms var(--motion-ease-out) forwards;
+    animation: ferris-panel-out 160ms var(--motion-ease-out) forwards;
   }
   .ferris-sheet-scrim[data-state="open"] {
     animation: ferris-scrim-in 260ms var(--motion-ease-out);

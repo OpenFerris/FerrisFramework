@@ -14,7 +14,7 @@ const ada: WebUser = {
   language: null,
 };
 
-const authenticated: SessionProbe = { kind: "authenticated", user: ada };
+const authenticated: SessionProbe = { kind: "authenticated", user: ada, welcome: null };
 
 describe("expiryDecision", () => {
   it("ignores a 401 the probe proves transient", () => {
