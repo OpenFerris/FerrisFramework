@@ -138,7 +138,7 @@ engine and a sibling test that installs a fixture policy could interleave.
 | 3.5 OAuth second flow | DONE — `AuthorizeState`/`start`/`exchange_code`/`user_info` deleted from `ferris-integrations` (no production caller); the config loaders stay | `cargo test -p ferris-integrations --lib --features runtime` (72 passed) |
 | 3.12 Hashing | DONE — `ferris-core::crypto` owns `sha256_hex`/`constant_time_eq`; five copies deleted | `cargo test -p ferris-core --lib crypto` (3 passed) |
 | 3.1 Custom fields (two tables) | OPEN | — |
-| 3.2 `tab_version` decoder | OPEN | — |
+| 3.2 `tab_version` decoder | DONE — `ferris_document::row_to_version` published; the API mirror deleted | `cargo test -p ferris-api --lib -- versions` → 10 passed |
 | 3.6 Retry/backoff copies | OPEN | — |
 | 3.7 Notification producers | OPEN | — |
 | 3.8 DDL owners | OPEN | — |
