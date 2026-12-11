@@ -157,6 +157,31 @@ Fifth item done (the remaining crates): `ferris-schema`'s `registry` is internal
 `ferris-auth` 142, `ferris-api` 419, `ferris-wasm` all targets, `ferris-server`
 282, `ferris-integrations` 72.
 
+## Wave 7 — Docs gate and drift: DONE
+
+The docs gate ran for the first time in this audit:
+
+```
+npm ci                 -> 387 packages
+npm run check (astro)  -> Result (11 files): 0 errors, 0 warnings, 0 hints
+npm run build          -> 234 page(s) built, pagefind + sitemap + prefix-base
+```
+
+The drift the audit found is fixed, with evidence:
+
+| Drift | Fix | Proof |
+|---|---|---|
+| Pages pinned the current contract as `0.4.0` while the workspace/WIT are `0.4.5` | 29 files updated; historical sentences ("older than `0.4.0`", "created before `0.4.0`", the bump examples) kept | `grep -rn 0.4.0` on current docs shows only those historical uses; the built HTML names `ferris:framework@0.4.5` |
+| `guias/formularios.md` taught the retired Leptos Desk (`view!`, `ButtonSpec`, `field_renderer`) | rewritten against the Solid Desk: metadata, Server Script/`Script`, `DocType Action`, declared `form.view` | `grep` for those symbols over current docs: no match; astro check clean |
+| `apps/depuracion.md` published a `--hot-reload` flag that does not exist | the real flags (`--app`, `--no-desk`), plus the Vite path for the Desk | `DevArgs` has no such flag (`ferris-cli/src/commands/mod.rs:157-186`) |
+| `configuracion/servidor.md` published wrong defaults | `workers` is applied, `request_timeout_secs = 0` (off), `body_limit_mb = 0` (framework ceiling) | `ferris-cli/src/config/defaults.rs:53-57`, `ferris-server/src/router/build.rs:912-920` |
+
+A guard now fails `make check-facts` when a current docs page names a
+`ferris:framework@X` other than the workspace version; the frozen 0.2 archive is
+excluded.
+
+Commits: Docs `9c29b3e`; Framework `5a79de9`.
+
 ## Wave 7.2 — Generated facts and the missing guard: DONE (guard + facts)
 
 The audit found the release version, the crate count and the toolchain pin
