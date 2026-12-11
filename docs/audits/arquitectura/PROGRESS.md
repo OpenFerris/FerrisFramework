@@ -140,11 +140,11 @@ engine and a sibling test that installs a fixture policy could interleave.
 | 3.1 Custom fields | DONE — `CustomizationStore` reads/writes `tabCustomField`/`tabPropertySetter`; the API bridge and the twin tables are gone; legacy rows copy once at `init` | `ferris-schema customization` 32 passed, `ferris-api store::tests::customization` 3 passed (one proves a document-path write reaches `effective_meta` with no bridge) |
 | 3.2 `tab_version` decoder | DONE — `ferris_document::row_to_version` published; the API mirror deleted | `cargo test -p ferris-api --lib -- versions` → 10 passed |
 | 3.6 Retry/backoff copies | OPEN | — |
-| 3.7 Notification producers | OPEN | — |
+| 3.7 Notification producers | DONE — the wasm host calls `ferris_api::panel::push_notification`; its own document write and payload builder are gone | `ferris-wasm --lib` 254 passed, including a test that one call stores exactly one `Notification` |
 | 3.8 DDL owners | OPEN | — |
 | 3.9 DocType metadata assembly | OPEN | — |
 | 3.10 Permission copies | OPEN (the realtime one is fixed) | — |
-| 3.11 Error→status maps | OPEN | — |
+| 3.11 Error→status maps | DONE — `ferris_api::router::error_response` is the only status map and the guest kind decides it everywhere (`Timeout` 504, `RateLimited` 429) | test `the_guest_kind_decides_the_status` asserts 504/429/403/400/404 |
 
 ## Waves 1, 2, 4, 6, 7 — OPEN
 
