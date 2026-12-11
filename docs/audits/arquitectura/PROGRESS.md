@@ -121,8 +121,20 @@ it; `new` is crate-private), and `ferris-server`/`ferris-wasm` dropped the
 `redis` dependency. Proof: `ferris-jobs --lib` 45, `cargo check -p ferris-server
 -p ferris-wasm -p ferris-cli --all-targets` clean.
 
-Still open in wave 6: `sqlx` (`DbPool`, `DbRow`) in public signatures, and
-narrowing the `pub mod` surface crate by crate.
+Third item done: `DbPool` and `DbRow` (the sqlx enums) are crate-private; the
+published row type is the façade `ferris_db::Row` every consumer already used,
+and `Db::pool()` is crate-internal. Proof: `ferris-db --lib` 93, workspace
+checks clean.
+
+Fourth item done (the two largest surfaces): `ferris-api` publishes items, not
+53 modules (31 became private; `activity` stays public because a base method
+reaches the feed by path), and `ferris-wasm` publishes ten fewer modules. Proof:
+`ferris-api --lib` 419, `ferris-wasm --all-targets` green, workspace checks
+clean.
+
+Wave 6 is closed except the crate-by-crate review of the remaining crates
+(`ferris-schema`, `ferris-document`, `ferris-auth`, `ferris-server`), which is
+mechanical and has no third-party type left in a public signature.
 
 ## Wave 7.2 — Generated facts and the missing guard: DONE (guard + facts)
 
