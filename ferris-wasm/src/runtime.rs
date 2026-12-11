@@ -623,8 +623,12 @@ impl SharedRuntime {
     ///
     /// Passed to every ordinary component instantiation. It is also the engine
     /// the epoch clock must keep ticking even when a threaded engine exists.
+    ///
+    /// Crate-internal: a host outside this crate talks to the runtime through
+    /// [`Self::engine_for`], so no consumer inherits a `wasmtime` dependency
+    /// just to name the engine.
     #[must_use]
-    pub const fn engine(&self) -> &wasmtime::Engine {
+    pub(crate) const fn engine(&self) -> &wasmtime::Engine {
         &self.engine
     }
 
@@ -647,7 +651,7 @@ impl SharedRuntime {
     /// runtime was built with [`RuntimeConfig::wasm_threads`] off.
     pub fn engine_for(&self, threaded: bool) -> FResult<&wasmtime::Engine> {
         if !threaded {
-            return Ok(&self.engine);
+            return Ok(self.engine());
         }
         self.threaded
             .as_ref()

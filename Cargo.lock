@@ -2255,8 +2255,6 @@ dependencies = [
  "tower-sessions",
  "tracing",
  "uuid",
- "wasmtime",
- "wat",
  "x509-parser 0.17.0",
 ]
 

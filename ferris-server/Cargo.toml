@@ -140,8 +140,6 @@ uuid = { workspace = true }
 x509-parser = { workspace = true }
 
 [dev-dependencies]
-wat = { workspace = true }
-wasmtime = { workspace = true }
 # The app-namespace CSRF test drives the canonical gate with a real
 # `tower-sessions` record; there is no production dependency on the crate.
 tower-sessions = { workspace = true }

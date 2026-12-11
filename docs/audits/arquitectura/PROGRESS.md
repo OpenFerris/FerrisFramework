@@ -62,6 +62,20 @@ and terminal-purge methods so the scheduler could migrate **without** changing
 behaviour; the scheduler agent stopped and reported instead of guessing, which is
 why those methods exist.
 
+## Wave 6 — Public surface: STARTED
+
+The first third-party type left the public surface: `Runtime::engine()` is
+`pub(crate)` and `ferris-server` no longer depends on `wasmtime`/`wat`. The
+epoch-deadline regression moved into `ferris-wasm/tests/epoch_deadline.rs`,
+where the runtime owns it.
+
+Proof: `cargo test -p ferris-wasm --test epoch_deadline` (1 passed),
+`cargo test -p ferris-server --lib server::tests` (8 passed), and
+`grep wasmtime ferris-server/Cargo.toml` returns nothing.
+
+Still open in wave 6: `sqlx` (`DbPool`, `DbRow`) and `redis` (`JobQueue::new`)
+in public signatures, and narrowing the `pub mod` surface crate by crate.
+
 ## Wave 7.2 — Generated facts and the missing guard: DONE (guard + facts)
 
 The audit found the release version, the crate count and the toolchain pin

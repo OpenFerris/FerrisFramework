@@ -316,10 +316,12 @@ fn echo_request(len: usize) -> Request {
 async fn case_load(bytes: &[u8]) {
     let runtime = runtime(false);
 
+    let engine = runtime.engine_for(false).expect("base engine");
+
     let mut compile_samples = Vec::new();
     for _ in 0..5 {
         let started = Instant::now();
-        let component = wasmtime::component::Component::from_binary(runtime.engine(), bytes)
+        let component = wasmtime::component::Component::from_binary(engine, bytes)
             .expect("the probe fixture must compile");
         compile_samples.push(started.elapsed().as_nanos() as u64);
         drop(component);

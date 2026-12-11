@@ -184,10 +184,6 @@ rand = { version = "0.8", features = ["std"] }
 # Realtime transport (SRV11): centralised so a second crate cannot silently
 # resolve a different patch of the same crate.
 socketioxide = { version = "0.10", features = ["extensions", "state", "tracing"] }
-# Test-only: WAT assembly and the wasm runtime the server's boot tests compile
-# guests against.
-wat = "1"
-wasmtime = { version = "49", default-features = true }
 tower = "0.5"
 tower-sessions = "0.15"
 
