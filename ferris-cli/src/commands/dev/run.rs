@@ -300,7 +300,7 @@ fn start_process_queue(
     app_config: &crate::config::AppRuntimeConfig,
     worlds_dir: &std::path::Path,
 ) -> anyhow::Result<AppQueue> {
-    let host_api = ferris_appd::host_rpc::host_api(pool.clone())?;
+    let host_api = ferris_appd::host_rpc::host_api(pool.clone(), None)?;
     let core_wasm = app_core_wasm_path(project_dir, target, package_name, "dev");
     let cgroup = app_config.cgroup_root.as_deref().and_then(|root| {
         Cgroup::new(std::path::Path::new(root), package_name)

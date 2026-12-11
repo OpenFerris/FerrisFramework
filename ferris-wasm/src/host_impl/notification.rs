@@ -156,7 +156,7 @@ mod tests {
             engine: DocumentEngine::new(pool.clone()),
             pool,
             job_queue: None,
-            scheduler: Arc::new(Mutex::new(None)),
+            scheduler_runtime: Arc::new(Mutex::new(None)),
             streams: Mutex::new(HashMap::new()),
             stream_buffers: Mutex::new(HashMap::new()),
             current_user: Mutex::new(None),

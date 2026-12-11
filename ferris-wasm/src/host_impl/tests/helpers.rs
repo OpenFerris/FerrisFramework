@@ -84,7 +84,7 @@ pub(super) fn test_host(pool: ferris_db::Db) -> RealHostApi {
         engine: DocumentEngine::new(pool.clone()),
         pool,
         job_queue: None,
-        scheduler: Arc::new(Mutex::new(None)),
+        scheduler_runtime: Arc::new(Mutex::new(None)),
         streams: Mutex::new(HashMap::new()),
         stream_buffers: Mutex::new(HashMap::new()),
         current_user: Mutex::new(Some(admin())),

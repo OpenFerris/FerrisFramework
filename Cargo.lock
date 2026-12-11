@@ -2270,7 +2270,6 @@ dependencies = [
  "ferris-db",
  "ferris-document",
  "ferris-jobs",
- "ferris-scheduler",
  "ferris-schema",
  "parking_lot",
  "redis",

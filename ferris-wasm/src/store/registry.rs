@@ -267,6 +267,20 @@ impl PluginStore {
         )
     }
 
+    /// Install the process's scheduler runtime for every host instance this
+    /// store creates, present and future.
+    ///
+    /// The composition root calls this once, after it started the one
+    /// scheduler. First installation wins, so a hot reload cannot swap the
+    /// engine behind the schedules it already owns. Returns whether this call
+    /// filled the slot.
+    pub fn with_scheduler_runtime(
+        &self,
+        runtime: Arc<dyn ferris_core::ports::SchedulerRuntime>,
+    ) -> bool {
+        self.host_services().with_scheduler_runtime(runtime)
+    }
+
     /// Point the store at the directory that holds every app world
     /// (`plugins/`), so each instance is mounted on its own sub-directory.
     ///

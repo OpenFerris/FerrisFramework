@@ -1242,10 +1242,23 @@ async fn dispatch(api: &dyn HostApi, method: &str, params: Value) -> Result<Valu
 
 /// Build a `RealHostApi` over a database, for the supervisor.
 ///
+/// `scheduler` is the runtime the process already installed, if any. Passing
+/// `None` is honest: `scheduler.schedule` then answers `Unsupported` instead of
+/// building a second cron engine over the same database (the duplicate the
+/// audit found). A caller that owns a scheduler passes its handle.
+///
 /// # Errors
 ///
 /// The database cannot be opened.
-pub fn host_api(db: ferris_db::Db) -> Result<Arc<dyn HostApi>> {
+pub fn host_api(
+    db: ferris_db::Db,
+    scheduler: Option<Arc<dyn ferris_core::ports::SchedulerRuntime>>,
+) -> Result<Arc<dyn HostApi>> {
     ferris_schema::doctypes::register_doctypes();
-    Ok(Arc::new(ferris_wasm::RealHostApi::new(db)))
+    let api = ferris_wasm::RealHostApi::new(db);
+    let api = match scheduler {
+        Some(runtime) => api.with_scheduler_runtime(runtime),
+        None => api,
+    };
+    Ok(Arc::new(api))
 }

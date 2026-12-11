@@ -42,6 +42,14 @@ pub(super) async fn run_plugin<T>(operation: impl std::future::Future<Output = T
 /// re-verifies the descriptor on every call so a hot reload that drops a
 /// method answers `404` instead of dispatching to a stale export.
 pub(super) async fn register_plugin_methods(api: &ApiState, plugins: &Arc<PluginStore>) {
+    // The host already runs one scheduler over this database (it starts before
+    // the modules boot). Hand it to the plugin host so a guest's `schedule`
+    // calls use that engine instead of the host building a second one over the
+    // same lease. First installation wins.
+    if let Some(scheduler) = api.handles.scheduler() {
+        plugins.with_scheduler_runtime(scheduler);
+    }
+
     for plugin in plugins.plugins() {
         let name = plugin.name().to_string();
         if plugins.is_process_only(&name) {

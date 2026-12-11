@@ -292,7 +292,7 @@ async fn spawn_process_apps(
         Some(path) => path.to_path_buf(),
         None => default_appd_binary()?,
     };
-    let host_api = ferris_appd::host_rpc::host_api(pool)?;
+    let host_api = ferris_appd::host_rpc::host_api(pool, None)?;
     let mut apps = Vec::with_capacity(process_names.len());
     for name in process_names {
         let Some(found) = components.iter().find(|candidate| &candidate.name == name) else {

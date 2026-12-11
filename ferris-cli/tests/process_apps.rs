@@ -170,8 +170,9 @@ async fn replacing_a_worker_serves_the_next_request() {
         b"pong"
     );
 
-    let api = ferris_appd::host_rpc::host_api(ferris_db::memory_db().await.expect("memory db"))
-        .expect("host api");
+    let api =
+        ferris_appd::host_rpc::host_api(ferris_db::memory_db().await.expect("memory db"), None)
+            .expect("host api");
     let queue = ferris_appd::supervisor::AppQueue::start_with(
         &appd,
         plugins.join("probe.wasm"),

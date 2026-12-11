@@ -37,9 +37,13 @@ pub(crate) struct HostServices {
     pub(super) engine: DocumentEngine,
     pub(super) pool: Db,
     pub(super) job_queue: Option<Arc<JobQueue>>,
-    /// The lazy cron scheduler, shared so N instances do not each start a cron
-    /// engine that would fire every schedule N times.
-    pub(super) scheduler: Arc<Mutex<Option<Arc<ferris_scheduler::Scheduler>>>>,
+    /// The process's one cron runtime, installed by the composition root.
+    ///
+    /// Shared with every host instance (and a trap recovery) so a guest's
+    /// `schedule` never builds a second engine over the same lease. `None`
+    /// means this process runs no scheduler; `schedule` then refuses instead
+    /// of silently persisting a row nothing will fire.
+    pub(super) scheduler_runtime: Arc<Mutex<Option<Arc<dyn ferris_core::ports::SchedulerRuntime>>>>,
     pub(super) http: HttpPolicy,
 }
 
@@ -65,9 +69,26 @@ impl HostServices {
             engine: DocumentEngine::new(pool.clone()),
             pool,
             job_queue,
-            scheduler: Arc::new(Mutex::new(None)),
+            scheduler_runtime: Arc::new(Mutex::new(None)),
             http: HttpPolicy::from_env(),
         })
+    }
+
+    /// Install the process's scheduler runtime, once.
+    ///
+    /// First installation wins: a second call is refused, so a reload cannot
+    /// swap the live engine behind the schedules it already owns. Returns
+    /// whether this call filled the slot.
+    pub(crate) fn with_scheduler_runtime(
+        &self,
+        runtime: Arc<dyn ferris_core::ports::SchedulerRuntime>,
+    ) -> bool {
+        let mut slot = self.scheduler_runtime.lock();
+        if slot.is_some() {
+            return false;
+        }
+        *slot = Some(runtime);
+        true
     }
 
     fn create_job_queue(pool: &Db) -> Option<Arc<JobQueue>> {
@@ -110,10 +131,13 @@ pub struct RealHostApi {
     /// The store's one job queue; cloned as an `Arc`, never rebuilt per
     /// instance.
     pub(super) job_queue: Option<Arc<JobQueue>>,
-    /// Lazy cron scheduler, built the first time `schedule` is asked and only
-    /// when a job queue is reachable. Shared through [`HostServices`] so every
-    /// instance of the store drives the same cron engine.
-    pub(super) scheduler: Arc<Mutex<Option<Arc<ferris_scheduler::Scheduler>>>>,
+    /// The process's scheduler runtime, shared through [`HostServices`].
+    ///
+    /// Read on every scheduler call (not copied by value) so an installation
+    /// that happens after an instance was created — the server starts the
+    /// scheduler before `build_router`, but app instances may be booted
+    /// earlier — is visible to every existing guest host.
+    pub(super) scheduler_runtime: Arc<Mutex<Option<Arc<dyn ferris_core::ports::SchedulerRuntime>>>>,
     /// Live streams the host is forwarding into `handle-stream` (transport
     /// registry behind the `streams::info` import).
     pub(super) streams: Mutex<HashMap<String, StreamInfo>>,
@@ -161,7 +185,7 @@ impl RealHostApi {
             engine: services.engine.clone(),
             pool: services.pool.clone(),
             job_queue: services.job_queue.clone(),
-            scheduler: Arc::clone(&services.scheduler),
+            scheduler_runtime: Arc::clone(&services.scheduler_runtime),
             streams: Mutex::new(HashMap::new()),
             stream_buffers: Mutex::new(HashMap::new()),
             current_user: Mutex::new(None),
@@ -170,6 +194,27 @@ impl RealHostApi {
             certificate_service: Mutex::new(false),
             http: services.http.clone(),
         }
+    }
+
+    /// Install the process's scheduler runtime on this host.
+    ///
+    /// The slot is shared with the store's `HostServices` (the clones point at
+    /// the same `Mutex`), so a host built by a supervisor and a store built by
+    /// the server see one runtime. First installation wins; a host without a
+    /// runtime answers `scheduler.schedule` with `Unsupported` instead of
+    /// building a second engine over the same database.
+    #[must_use]
+    pub fn with_scheduler_runtime(
+        self,
+        runtime: std::sync::Arc<dyn ferris_core::ports::SchedulerRuntime>,
+    ) -> Self {
+        {
+            let mut slot = self.scheduler_runtime.lock();
+            if slot.is_none() {
+                *slot = Some(runtime);
+            }
+        }
+        self
     }
 
     /// Replace the deployment defaults `platform.context` reports.

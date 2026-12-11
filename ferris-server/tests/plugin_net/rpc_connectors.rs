@@ -42,7 +42,7 @@ async fn worker() -> Option<RemoteHostApi> {
         assert!(set_stream_service(Arc::new(streams)));
     });
     let db = ferris_db::memory_db().await.expect("memory db");
-    let api = host_rpc::host_api(db).expect("host api");
+    let api = host_rpc::host_api(db, None).expect("host api");
     let serial = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!(
         "ferris-rpc-connectors-{}-{serial}",

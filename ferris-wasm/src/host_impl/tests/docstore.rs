@@ -25,7 +25,7 @@ async fn notify_in_app_persists_as_a_notification_doc() {
         engine: DocumentEngine::new(pool.clone()),
         pool: pool.clone(),
         job_queue: None,
-        scheduler: Arc::new(Mutex::new(None)),
+        scheduler_runtime: Arc::new(Mutex::new(None)),
         streams: Mutex::new(HashMap::new()),
         stream_buffers: Mutex::new(HashMap::new()),
         current_user: Mutex::new(None),

@@ -37,7 +37,7 @@ use crate::schedule::{
 use chrono::Utc;
 use chrono_tz::Tz;
 use duties::{LeaderDuties, VersionRetention};
-use ferris_core::ports::{JobRequest, JobRuntime};
+use ferris_core::ports::{BoxResultFuture, JobRequest, JobRuntime, ScheduleSpec, ScheduleSummary};
 use ferris_core::{DocumentError, Error, JobError, Result, SchedulerConfig, ValidationError};
 use lease_loop::{RuntimeSettings, lease_loop};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -592,7 +592,47 @@ impl Scheduler {
 }
 
 impl ferris_core::ports::SchedulerRuntime for Scheduler {
-    fn trigger<'a>(&'a self, schedule_id: &'a str) -> ferris_core::ports::BoxResultFuture<'a, ()> {
+    fn add_schedule<'a>(&'a self, spec: &'a ScheduleSpec) -> BoxResultFuture<'a, String> {
+        Box::pin(async move {
+            // Translate the neutral spec onto the persisted model. Only fields
+            // the spec can express are set; the rest keep the model defaults
+            // (`add_schedule_internal` stamps the resolved default queue).
+            let mut config = ScheduleConfig {
+                cron_expression: spec.cron.clone(),
+                job_name: spec.job_type.clone(),
+                payload: spec.payload.clone(),
+                priority: spec.priority,
+                ..ScheduleConfig::default()
+            };
+            if let Some(queue) = &spec.queue {
+                config.queue = queue.clone();
+            }
+            let schedule = Schedule::new(spec.name.clone(), config).with_tags(spec.tags.clone());
+            Scheduler::add_schedule(self, schedule).await
+        })
+    }
+
+    fn remove_schedule<'a>(&'a self, schedule_id: &'a str) -> BoxResultFuture<'a, ()> {
+        Box::pin(async move { Scheduler::remove_schedule(self, schedule_id).await })
+    }
+
+    fn list_schedules(&self) -> BoxResultFuture<'_, Vec<ScheduleSummary>> {
+        Box::pin(async move {
+            Ok(Scheduler::list_schedules(self)
+                .await?
+                .into_iter()
+                .map(|schedule| ScheduleSummary {
+                    id: schedule.id,
+                    name: schedule.name,
+                    cron: schedule.config.cron_expression,
+                    enabled: schedule.enabled,
+                    tags: schedule.config.tags,
+                })
+                .collect())
+        })
+    }
+
+    fn trigger<'a>(&'a self, schedule_id: &'a str) -> BoxResultFuture<'a, ()> {
         Box::pin(async move { self.trigger_now(schedule_id).await })
     }
 
