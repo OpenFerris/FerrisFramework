@@ -23,7 +23,6 @@ use ferris_db::Db;
 use ferris_document::engine::DocumentEngine;
 use ferris_jobs::JobQueue;
 use parking_lot::Mutex;
-use redis::Client as RedisClient;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -98,8 +97,7 @@ impl HostServices {
         // on SQLite-only installs (R-FW-1a).
         let queue = std::env::var("REDIS_URL")
             .ok()
-            .and_then(|url| RedisClient::open(url).ok())
-            .and_then(|client| crate::setup::block_on(JobQueue::new(config.clone(), client)).ok())
+            .and_then(|url| crate::setup::block_on(JobQueue::from_url(config.clone(), &url)).ok())
             .map_or_else(
                 || JobQueue::new_db(config, pool.clone()),
                 |queue| queue.with_db(pool.clone()),

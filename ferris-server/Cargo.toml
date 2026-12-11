@@ -43,7 +43,7 @@ cms = ["dep:ferris-website"]
 # nothing is server-rendered and no Leptos dependency is linked.
 web = ["cms"]
 realtime = ["dep:ferris-realtime", "dep:socketioxide"]
-jobs = ["dep:ferris-jobs", "dep:redis"]
+jobs = ["dep:ferris-jobs"]
 scheduler = ["jobs", "dep:ferris-scheduler"]
 email = ["jobs", "dep:ferris-email"]
 files = ["dep:ferris-files"]
@@ -112,7 +112,6 @@ ferris-script = { path = "../ferris-script", features = ["module"] }
 async-trait = { workspace = true }
 futures-util = { workspace = true, optional = true }
 parking_lot = { workspace = true, optional = true }
-redis = { workspace = true, optional = true }
 socketioxide = { workspace = true, optional = true }
 tokio-stream = { workspace = true, optional = true }
 tokio-tungstenite = { workspace = true, optional = true }

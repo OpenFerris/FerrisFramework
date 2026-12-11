@@ -53,7 +53,6 @@ ferris-schema = { path = "../../FerrisCore/ferris-schema" }
 # contract forbids.
 ferris-api = { path = "../../FerrisCore/ferris-api" }
 ferris-jobs = { path = "../ferris-jobs" }
-redis = { workspace = true }
 
 [dev-dependencies]
 wat = "1"

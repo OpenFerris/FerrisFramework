@@ -28,7 +28,6 @@ use ferris_jobs::JobPriority;
 use ferris_jobs::{JobDispatcher, JobQueue, QueueConfig, Worker, WorkerConfig};
 #[cfg(feature = "scheduler")]
 use ferris_scheduler::{Schedule, ScheduleConfig, Scheduler};
-use redis::Client as RedisClient;
 use std::sync::Arc;
 use tracing::{info, warn};
 
@@ -49,12 +48,6 @@ pub use data::{DataJob, DataJobKind};
 #[cfg(all(test, feature = "jobs", feature = "integrations"))]
 mod tests;
 
-/// Open the Redis client from server settings.
-fn redis_client(settings: &ServerSettings) -> Result<RedisClient> {
-    RedisClient::open(settings.config.redis.url.as_str())
-        .map_err(|e| anyhow::anyhow!("invalid redis url: {}", e))
-}
-
 /// Build the process's job queue: the Redis sorted set when a server is
 /// reachable, otherwise a database-only queue.
 ///
@@ -64,14 +57,13 @@ fn redis_client(settings: &ServerSettings) -> Result<RedisClient> {
 /// (SQLite on a single-node/edge install) instead of refusing to start
 /// (R-FW-1a).
 async fn build_queue(settings: &ServerSettings, pool: &Db, config: QueueConfig) -> JobQueue {
-    match redis_client(settings) {
-        Ok(client) => match JobQueue::new(config.clone(), client).await {
-            Ok(queue) => return queue.with_db(pool.clone()),
-            Err(e) => warn!("redis queue unavailable ({e}); using the database-backed queue"),
-        },
-        Err(e) => warn!("redis not configured ({e}); using the database-backed queue"),
+    match JobQueue::from_url(config.clone(), settings.config.redis.url.as_str()).await {
+        Ok(queue) => queue.with_db(pool.clone()),
+        Err(e) => {
+            warn!("redis not configured or unreachable ({e}); using the database-backed queue");
+            JobQueue::new_db(config, pool.clone())
+        }
     }
-    JobQueue::new_db(config, pool.clone())
 }
 
 /// Build and initialise the **default** job queue once per process (SRV10).

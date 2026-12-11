@@ -19,29 +19,29 @@ use redis::Client as RedisClient;
 use std::sync::Arc;
 use std::time::Duration;
 
-/// Open a Redis client only when a server answers `PING` right now.
-async fn redis_client() -> Option<RedisClient> {
+/// The Redis URL, when a server answers `PING` right now.
+async fn redis_url() -> Option<String> {
     let url = std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379".to_string());
-    let client = RedisClient::open(url).ok()?;
+    let client = RedisClient::open(url.clone()).ok()?;
     let mut conn = client.get_multiplexed_async_connection().await.ok()?;
     let pong: String = redis::cmd("PING").query_async(&mut conn).await.ok()?;
-    if pong == "PONG" { Some(client) } else { None }
+    if pong == "PONG" { Some(url) } else { None }
 }
 
 #[tokio::test]
 async fn redis_scheduler_boots_cron_fires_and_persists_next_run() {
-    let Some(client) = redis_client().await else {
+    let Some(url) = redis_url().await else {
         eprintln!("REDIS E2E: no redis server, skipping");
         return;
     };
     let unique = format!("e2e-sched-{}", uuid::Uuid::new_v4());
     let db = memory_db().await.expect("in-memory db");
-    let queue = JobQueue::new(
+    let queue = JobQueue::from_url(
         QueueConfig {
             name: unique.clone(),
             ..Default::default()
         },
-        client,
+        &url,
     )
     .await
     .expect("job queue over redis");
