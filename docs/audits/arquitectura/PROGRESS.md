@@ -176,7 +176,7 @@ engine and a sibling test that installs a fixture policy could interleave.
 | 3.7 Notification producers | DONE — the wasm host calls `ferris_api::panel::push_notification`; its own document write and payload builder are gone | `ferris-wasm --lib` 254 passed, including a test that one call stores exactly one `Notification` |
 | 3.8 DDL / index owners | DONE — `classify_index`/`is_indexable_column` take the DocType, so a declared column is real DDL; the stale JSON-index test rewritten | `ferris-schema --lib` 212 passed, `ferris-document --lib` 315 |
 | 3.9 DocType metadata assembly | DONE — one merge (`registry::effective_meta` → `customization::apply`); the API projects DTOs, the document store reads rows, and the `core_doctypes` alias is deleted | `ferris-api --lib` 419 passed |
-| 3.10 Permission copies | OPEN (the realtime one is fixed) | — |
+| 3.10 Permission decision | DONE — `ferris_core::permissions::check_decision` owns the tri-state and the owner shortcut; `check_permission` is `== Allow`; the engine's share path delegates (no local shortcut, no second engine lock) | `ferris-core permissions` 36 passed (incl. `the_tri_state_agrees_with_the_boolean`), `ferris-document --lib` 315, `ferris-api --lib` 419 |
 | 3.11 Error→status maps | DONE — `ferris_api::router::error_response` is the only status map and the guest kind decides it everywhere (`Timeout` 504, `RateLimited` 429) | test `the_guest_kind_decides_the_status` asserts 504/429/403/400/404 |
 
 ## Remaining waves
