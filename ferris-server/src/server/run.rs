@@ -10,8 +10,8 @@
 //! 3. Reduce the requested roles by `[features]` and by what was compiled
 //!    ([`gate_roles`]).
 //! 4. Boot the rest in dependency order: PKI → auth → authz → keyring → schema →
-//!    seeds → email hub → integrations → router → plugin network → background
-//!    roles.
+//!    seeds → native modules (the email hub boots there) → integrations → router
+//!    → plugin network → background roles.
 //!
 //! Steps that belong to an optional vertical are behind its `#[cfg(feature)]`
 //! and are simply absent from a build without it; the sequence above stays
@@ -450,67 +450,15 @@ impl Server {
             .as_ref()
             .map(|queue| std::sync::Arc::new(ferris_jobs::ports::JobQueuePort::new(queue.clone())));
 
-        // Email transport: build once when any background role is enabled, so
-        // the email worker and the integrations runtime's mailer drain the
-        // same `email` queue. A disabled `email` feature wins over the role:
-        // the hub is not built and no worker is started.
-        #[cfg(feature = "email")]
-        let email_hub = {
-            let has_background_role =
-                settings.roles.has(ServerRole::Worker) || settings.roles.has(ServerRole::Scheduler);
-            if has_background_role && !settings.config.features.email {
-                warn!(
-                    "feature `email` is disabled in [features]: the email hub and worker will not start"
-                );
-            }
-            if has_background_role && settings.config.features.email {
-                // Shared with `build_router`: the Desk's email routes use the
-                // one hub the worker drains, never a second queue.
-                let runtime: std::sync::Arc<dyn ferris_core::ports::JobRuntime> = job_port
-                    .clone()
-                    .expect("the background role built the default queue above");
-                Some(Arc::new(
-                    crate::background::build_email_hub(settings, &pool, runtime).await?,
-                ))
-            } else {
-                None
-            }
-        };
-
-        // The `email.send` base method reaches the same `EmailTransport` the
-        // routes use; `build_router` installs it before the module methods are
-        // registered.
+        // Email transport: the `email` module builds the hub in its `boot`
+        // from this configuration, database and the installed job runtime.
+        // `build_router` then publishes it as the `EmailTransport`, and the
+        // worker below drains the same `email` queue. A disabled `email`
+        // feature leaves the hub, the pollers and the worker absent.
 
         // `print`, `report` and `search` are enforced by the API router (the
         // routes are not mounted) and `webhooks` by the integrations runtime's
         // document hooks; no separate boot warning is needed here.
-        // Integrations runtime: mount the document-event hooks (webhooks,
-        // automation, assignment, milestones). `bootstrap_authz` above has
-        // registered the integration DocTypes, so every hook target resolves;
-        // `install` is idempotent and re-running it later covers DocTypes that
-        // appear after boot.
-        #[cfg(all(feature = "integrations", not(feature = "email")))]
-        let integrations_state =
-            ferris_integrations::runtime::IntegrationsContext::new(pool.clone())
-                // `webhooks = false` skips only webhook dispatch; automation,
-                // assignment, milestones and push keep running (the hook layer
-                // reads the flag).
-                .with_features(settings.config.features.clone());
-        // The mailer bridge needs both halves: an email queue to enqueue on and
-        // the integrations runtime to call it.
-        #[cfg(all(feature = "integrations", feature = "email"))]
-        let integrations_state =
-            ferris_integrations::runtime::IntegrationsContext::new(pool.clone())
-                .with_features(settings.config.features.clone())
-                .with_mailer(crate::background::integrations_mailer(email_hub.as_deref()));
-        // The dispatcher takes its own copy of the context: `install` consumes
-        // one, the worker registers handlers from the other. Both exist only when
-        // both features do, so a build without a background role consumes the
-        // single copy instead of cloning into a value it then drops.
-        #[cfg(all(feature = "integrations", feature = "jobs"))]
-        let integrations_worker = integrations_state.clone();
-        #[cfg(feature = "integrations")]
-        ferris_integrations::runtime::install(integrations_state);
 
         // Tags: mount the document-event hooks that keep the `Tag` catalogue
         // and the `Tag Link` associations in step with every saved document's
@@ -546,20 +494,6 @@ impl Server {
             handles.install_queue(port.clone());
             handles.install_jobs(port.clone());
         }
-        #[cfg(feature = "email")]
-        if let Some(hub) = &email_hub {
-            if let Some(mailer) = crate::background::email_hub_mailer(hub) {
-                handles.install_mailer(std::sync::Arc::new(mailer));
-            }
-        }
-
-        // Recovery and invitation links leave through the host mailer. It only
-        // exists once the email hub registered it, so attach it to the owned
-        // session handlers here, before `build_router` consumes them.
-        let session_handlers = match handles.mailer() {
-            Some(mailer) => session_handlers.with_mailer(mailer),
-            None => session_handlers,
-        };
 
         // The scheduler starts after the modules boot (wave 2 moves that earlier);
         // the clone reaches the same `OnceLock`s, so a later installation is
@@ -610,6 +544,55 @@ impl Server {
             .await
             .map_err(|error| anyhow::anyhow!("native module boot failed: {error}"))?;
 
+        // The email module installed its hub during boot. Publish the mailer
+        // bridge the host's recovery/invitation links and the integrations
+        // runtime consume; a disabled `email` feature leaves no hub.
+        #[cfg(feature = "email")]
+        let email_hub = ferris_email::hub();
+        #[cfg(feature = "email")]
+        if let Some(mailer) = email_hub
+            .as_deref()
+            .and_then(ferris_email::email_hub_mailer)
+        {
+            late_handles.install_mailer(Arc::new(mailer));
+        }
+        // Recovery and invitation links leave through the host mailer. It only
+        // exists once the email hub registered it, so attach it to the owned
+        // session handlers here, before `build_router` consumes them.
+        let session_handlers = match late_handles.mailer() {
+            Some(mailer) => session_handlers.with_mailer(mailer),
+            None => session_handlers,
+        };
+
+        // Integrations runtime: mount the document-event hooks (webhooks,
+        // automation, assignment, milestones). `bootstrap_authz` above has
+        // registered the integration DocTypes, so every hook target resolves;
+        // `install` is idempotent and re-running it later covers DocTypes that
+        // appear after boot. This runs after module boot so the email hub (and
+        // its queue) exists before the mailer bridge is built.
+        #[cfg(all(feature = "integrations", not(feature = "email")))]
+        let integrations_state =
+            ferris_integrations::runtime::IntegrationsContext::new(pool.clone())
+                // `webhooks = false` skips only webhook dispatch; automation,
+                // assignment, milestones and push keep running (the hook layer
+                // reads the flag).
+                .with_features(settings.config.features.clone());
+        // The mailer bridge needs both halves: an email queue to enqueue on and
+        // the integrations runtime to call it.
+        #[cfg(all(feature = "integrations", feature = "email"))]
+        let integrations_state =
+            ferris_integrations::runtime::IntegrationsContext::new(pool.clone())
+                .with_features(settings.config.features.clone())
+                .with_mailer(crate::background::integrations_mailer(email_hub.as_deref()));
+        // The dispatcher takes its own copy of the context: `install` consumes
+        // one, the worker registers handlers from the other. Both exist only when
+        // both features do, so a build without a background role consumes the
+        // single copy instead of cloning into a value it then drops.
+        #[cfg(all(feature = "integrations", feature = "jobs"))]
+        let integrations_worker = integrations_state.clone();
+        #[cfg(feature = "integrations")]
+        ferris_integrations::runtime::install(integrations_state);
+
         let bg_pool = pool.clone();
         // The plugin network needs the same `AuthState` the router gates sessions
         // with; `build_router` consumes its copy below.
@@ -624,8 +607,6 @@ impl Server {
             backend,
             session_store,
             &modules,
-            #[cfg(feature = "email")]
-            email_hub.clone(),
         )
         .await;
 
@@ -675,15 +656,16 @@ impl Server {
             // scheduler-only process accepted integrations mail into a queue
             // nothing drained, and reported success.
             let mut combined = WorkerPool::new();
-            #[cfg(feature = "email")]
-            if let Some(hub) = email_hub.as_ref() {
-                combined = crate::background::start_email_worker(settings, hub);
-            }
             // SRV10: one default queue shared by the app worker and the
             // scheduler, instead of each building its own client and `init()`.
             let app_queue = app_queue
                 .clone()
                 .expect("the background role built the default queue above");
+            #[cfg(feature = "email")]
+            if let Some(hub) = email_hub.as_ref() {
+                let email_queue = crate::background::build_email_queue(settings, &bg_pool).await?;
+                combined = crate::background::start_email_worker(settings, hub, email_queue);
+            }
             observability_queue = Some(app_queue.clone());
             // A14: any process that can *produce* jobs (worker or scheduler)
             // also *consumes* the default queue, or scheduled jobs accumulate

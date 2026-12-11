@@ -1,10 +1,15 @@
 //! Tests for the email hub, its delivery records and the IMAP poller wiring.
 
 use ferris_core::Value;
+use ferris_db::Db;
 use ferris_document::{DocumentEngine, EngineContext, ListQuery};
-use ferris_email::{Email, EmailJob, MailLog};
+use ferris_email::{
+    DbMailLog, Email, EmailJob, ImapClient, MailLog, build_hub, imap_config,
+    settings_default_account, start_imap_pollers,
+};
 use ferris_jobs::JobPriority;
 use ferris_jobs::ports::JobQueuePort;
+use ferris_jobs::{JobQueue, QueueConfig};
 use ferris_schema::DoctypeMeta;
 
 use super::*;
@@ -65,7 +70,7 @@ fn settings_with_account(
 async fn an_email_hub_is_not_built_when_the_feature_is_disabled() {
     let settings = settings_with_email(false);
     let pool = ferris_db::memory_db().await.unwrap();
-    let Err(err) = build_email_hub(&settings, &pool, runtime(&pool).await).await else {
+    let Err(err) = build_hub(&settings.config, pool.clone(), runtime(&pool).await).await else {
         panic!("the email hub must not be built while `email` is disabled");
     };
     assert!(err.to_string().contains("email"), "{err}");
@@ -75,14 +80,14 @@ async fn an_email_hub_is_not_built_when_the_feature_is_disabled() {
 async fn an_account_without_imap_host_starts_no_poller() {
     let settings = settings_with_account(account(None), true);
     let pool = ferris_db::memory_db().await.unwrap();
-    assert_eq!(start_imap_pollers(&settings, &pool).active(), 0);
+    assert_eq!(start_imap_pollers(&settings.config, &pool).active(), 0);
 }
 
 #[tokio::test]
 async fn an_account_with_imap_starts_one_poller() {
     let settings = settings_with_account(account(Some("127.0.0.1")), true);
     let pool = ferris_db::memory_db().await.unwrap();
-    let pollers = start_imap_pollers(&settings, &pool);
+    let pollers = start_imap_pollers(&settings.config, &pool);
     assert_eq!(pollers.active(), 1);
     // Dropping aborts the task; the unreachable TLS endpoint is never required
     // to answer for this assertion.
@@ -92,7 +97,7 @@ async fn an_account_with_imap_starts_one_poller() {
 async fn imap_is_not_started_when_the_feature_is_disabled() {
     let settings = settings_with_account(account(Some("127.0.0.1")), false);
     let pool = ferris_db::memory_db().await.unwrap();
-    assert_eq!(start_imap_pollers(&settings, &pool).active(), 0);
+    assert_eq!(start_imap_pollers(&settings.config, &pool).active(), 0);
 }
 
 #[test]
@@ -342,30 +347,9 @@ async fn a_failed_delivery_records_its_error() {
 async fn a_group_send_reaches_members_and_skips_the_opt_outs() {
     let db = ferris_db::memory_db().await.expect("db");
     let settings = settings_with_account(account(None), true);
-    let queue = JobQueue::new_db(
-        QueueConfig {
-            name: EMAIL_QUEUE.to_string(),
-            retry_backoff_base_secs: 1,
-            dead_letter_queue: "dead".to_string(),
-        },
-        db.clone(),
-    );
-    queue.init().await.expect("queue");
-    let mut accounts = EmailAccountManager::new();
-    accounts.add_account(email_account(&settings.config.email.accounts[0]).expect("account"));
-    let queue = Arc::new(queue);
-    let runtime = Arc::new(JobQueuePort::new(queue.clone()));
-    let hub = EmailHub {
-        queue,
-        runtime,
-        accounts: Arc::new(accounts),
-        default_account: "soporte".to_string(),
-        log: Arc::new(DbMailLog::new(db.clone())),
-        templates: Arc::new(TemplateEngine::new()),
-        _pollers: ImapPollers::default(),
-        #[cfg(feature = "files")]
-        attachments: None,
-    };
+    let hub = build_hub(&settings.config, db.clone(), runtime(&db).await)
+        .await
+        .expect("hub");
 
     let group = create_group(
         &db,
@@ -420,7 +404,7 @@ async fn a_group_send_reaches_members_and_skips_the_opt_outs() {
 async fn an_unknown_reply_account_falls_back_to_the_default() {
     let db = ferris_db::memory_db().await.expect("db");
     let settings = settings_with_account(account(None), true);
-    let hub = build_email_hub(&settings, &db, runtime(&db).await)
+    let hub = build_hub(&settings.config, db.clone(), runtime(&db).await)
         .await
         .expect("hub");
     let email = Email::new(
@@ -459,7 +443,7 @@ async fn stored_email_templates_reach_the_hub_engine() {
         .expect("template");
 
     let settings = settings_with_account(account(None), true);
-    let hub = build_email_hub(&settings, &db, runtime(&db).await)
+    let hub = build_hub(&settings.config, db.clone(), runtime(&db).await)
         .await
         .expect("hub");
     assert!(hub.has_template("Desk Welcome"));
@@ -501,10 +485,10 @@ async fn email_settings_chooses_the_default_outgoing_account() {
             Some(configured),
             "the reader returns what the Single declares"
         );
-        let hub = build_email_hub(&settings, &db, runtime(&db).await)
+        let hub = build_hub(&settings.config, db.clone(), runtime(&db).await)
             .await
             .expect("hub");
-        assert_eq!(hub.default_account, expected, "configured `{configured}`");
+        assert_eq!(hub.default_account(), expected, "configured `{configured}`");
     }
 }
 
@@ -520,7 +504,7 @@ fn an_attachment_reference_can_be_a_file_id_or_its_download_url() {
         format!("/api/files/{id}?download=1"),
         format!("/api/files/{id}#report.pdf"),
     ] {
-        assert_eq!(attachment_file_id(&value), id, "{value}");
+        assert_eq!(ferris_email::hub::attachment_file_id(&value), id, "{value}");
     }
-    assert_eq!(attachment_file_id("  "), "");
+    assert_eq!(ferris_email::hub::attachment_file_id("  "), "");
 }

@@ -1999,6 +1999,7 @@ dependencies = [
  "ferris-core",
  "ferris-db",
  "ferris-document",
+ "ferris-files",
  "ferris-schema",
  "lettre",
  "mail-parser",

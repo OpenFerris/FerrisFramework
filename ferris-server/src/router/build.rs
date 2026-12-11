@@ -258,7 +258,6 @@ pub async fn build_router(
     backend: Backend,
     session_store: DbSessionStore,
     modules: &ferris_api::ModuleRegistry,
-    #[cfg(feature = "email")] email_hub: Option<Arc<crate::background::EmailHub>>,
 ) -> Router {
     // Framework-owned DocTypes are registered on every boot, independent of any
     // loaded app: each crate declares its own, the host calls them all in
@@ -439,7 +438,7 @@ pub async fn build_router(
     // routes answering `503`, which is the old behaviour.
     #[cfg(feature = "email")]
     {
-        if let Some(hub) = email_hub {
+        if let Some(hub) = ferris_email::hub() {
             let transport: Arc<dyn ferris_email::EmailTransport> = hub;
             if !ferris_email::install_transport(transport) {
                 warn!("an email transport was already installed; keeping the first one");
