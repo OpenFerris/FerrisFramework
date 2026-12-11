@@ -4,10 +4,19 @@ use ferris_core::Value;
 use ferris_document::{DocumentEngine, EngineContext, ListQuery};
 use ferris_email::{Email, EmailJob, MailLog};
 use ferris_jobs::JobPriority;
+use ferris_jobs::ports::JobQueuePort;
 use ferris_schema::DoctypeMeta;
 
 use super::*;
 use crate::roles::ServerRoles;
+
+/// The host port the hub enqueues through, over a throwaway queue on the test
+/// database.
+async fn runtime(pool: &ferris_db::Db) -> std::sync::Arc<dyn ferris_core::ports::JobRuntime> {
+    let queue = JobQueue::new_db(QueueConfig::default(), pool.clone());
+    queue.init().await.expect("job queue");
+    std::sync::Arc::new(JobQueuePort::new(std::sync::Arc::new(queue)))
+}
 
 fn settings_with_email(enabled: bool) -> ServerSettings {
     let mut config = ferris_core::Config::default();
@@ -56,7 +65,7 @@ fn settings_with_account(
 async fn an_email_hub_is_not_built_when_the_feature_is_disabled() {
     let settings = settings_with_email(false);
     let pool = ferris_db::memory_db().await.unwrap();
-    let Err(err) = build_email_hub(&settings, &pool).await else {
+    let Err(err) = build_email_hub(&settings, &pool, runtime(&pool).await).await else {
         panic!("the email hub must not be built while `email` is disabled");
     };
     assert!(err.to_string().contains("email"), "{err}");
@@ -344,8 +353,11 @@ async fn a_group_send_reaches_members_and_skips_the_opt_outs() {
     queue.init().await.expect("queue");
     let mut accounts = EmailAccountManager::new();
     accounts.add_account(email_account(&settings.config.email.accounts[0]).expect("account"));
+    let queue = Arc::new(queue);
+    let runtime = Arc::new(JobQueuePort::new(queue.clone()));
     let hub = EmailHub {
-        queue: Arc::new(queue),
+        queue,
+        runtime,
         accounts: Arc::new(accounts),
         default_account: "soporte".to_string(),
         log: Arc::new(DbMailLog::new(db.clone())),
@@ -408,7 +420,9 @@ async fn a_group_send_reaches_members_and_skips_the_opt_outs() {
 async fn an_unknown_reply_account_falls_back_to_the_default() {
     let db = ferris_db::memory_db().await.expect("db");
     let settings = settings_with_account(account(None), true);
-    let hub = build_email_hub(&settings, &db).await.expect("hub");
+    let hub = build_email_hub(&settings, &db, runtime(&db).await)
+        .await
+        .expect("hub");
     let email = Email::new(
         String::new(),
         vec!["ada@example.com".to_string()],
@@ -445,7 +459,9 @@ async fn stored_email_templates_reach_the_hub_engine() {
         .expect("template");
 
     let settings = settings_with_account(account(None), true);
-    let hub = build_email_hub(&settings, &db).await.expect("hub");
+    let hub = build_email_hub(&settings, &db, runtime(&db).await)
+        .await
+        .expect("hub");
     assert!(hub.has_template("Desk Welcome"));
     let rendered = hub
         .render_template("Desk Welcome", &ferris_core::value!({ "name": "Ada" }))
@@ -485,7 +501,9 @@ async fn email_settings_chooses_the_default_outgoing_account() {
             Some(configured),
             "the reader returns what the Single declares"
         );
-        let hub = build_email_hub(&settings, &db).await.expect("hub");
+        let hub = build_email_hub(&settings, &db, runtime(&db).await)
+            .await
+            .expect("hub");
         assert_eq!(hub.default_account, expected, "configured `{configured}`");
     }
 }

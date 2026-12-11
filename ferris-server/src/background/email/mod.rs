@@ -60,7 +60,10 @@ pub struct AttachmentAccess {
 /// through (see [`DbMailLog`]).
 #[cfg(feature = "email")]
 pub struct EmailHub {
+    /// The worker's queue: the concrete type the `Worker` consumes.
     queue: Arc<JobQueue>,
+    /// The installed host port the queue operations enqueue and read through.
+    runtime: Arc<dyn ferris_core::ports::JobRuntime>,
     accounts: Arc<EmailAccountManager>,
     /// Account used as the `from` of queued mail and the sender of a group
     /// send: `Email Settings.default_outgoing_account` when it names a
@@ -121,7 +124,11 @@ impl Drop for ImapPollers {
 /// Fails only when the queue's schema cannot be initialised (`init`). The queue
 /// itself falls back to the database when Redis is absent (R-FW-1a).
 #[cfg(feature = "email")]
-pub async fn build_email_hub(settings: &ServerSettings, pool: &Db) -> Result<EmailHub> {
+pub async fn build_email_hub(
+    settings: &ServerSettings,
+    pool: &Db,
+    runtime: Arc<dyn ferris_core::ports::JobRuntime>,
+) -> Result<EmailHub> {
     if !settings.config.features.email {
         // The server checks the flag before calling this; the guard keeps a
         // future caller from starting an email subsystem the operator turned
@@ -185,6 +192,7 @@ pub async fn build_email_hub(settings: &ServerSettings, pool: &Db) -> Result<Ema
     let attachments = open_attachment_access(settings, pool).await;
     Ok(EmailHub {
         queue: Arc::new(queue),
+        runtime,
         accounts: Arc::new(accounts),
         default_account,
         log: Arc::new(DbMailLog::new(pool.clone())),
@@ -247,7 +255,7 @@ impl EmailHub {
     #[must_use]
     pub fn email_queue(&self) -> ferris_email::EmailQueue {
         ferris_email::EmailQueue::new(
-            self.queue.clone(),
+            self.runtime.clone(),
             self.accounts.clone(),
             self.default_account.clone(),
         )

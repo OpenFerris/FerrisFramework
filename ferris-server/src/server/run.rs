@@ -428,6 +428,28 @@ impl Server {
             })
             .unwrap_or(true);
 
+        // The default job queue is built before the modules boot, so the
+        // `QueuePort` handle is available to a module's `boot` and not only to
+        // the worker/scheduler started later. A process that can *produce* a
+        // job needs the handle too: the API node enqueues prepared reports
+        // even when the worker runs in another process.
+        #[cfg(feature = "jobs")]
+        let app_queue = if settings.roles.has(ServerRole::Worker)
+            || settings.roles.has(ServerRole::Scheduler)
+            || settings.roles.has(ServerRole::Api)
+        {
+            Some(crate::background::build_default_queue(settings, &pool).await?)
+        } else {
+            None
+        };
+
+        // The installed runtime port is the seam the email hub enqueues and
+        // reads counters through; the vertical never names `ferris-jobs`.
+        #[cfg(feature = "jobs")]
+        let job_port = app_queue
+            .as_ref()
+            .map(|queue| std::sync::Arc::new(ferris_jobs::ports::JobQueuePort::new(queue.clone())));
+
         // Email transport: build once when any background role is enabled, so
         // the email worker and the integrations runtime's mailer drain the
         // same `email` queue. A disabled `email` feature wins over the role:
@@ -444,8 +466,11 @@ impl Server {
             if has_background_role && settings.config.features.email {
                 // Shared with `build_router`: the Desk's email routes use the
                 // one hub the worker drains, never a second queue.
+                let runtime: std::sync::Arc<dyn ferris_core::ports::JobRuntime> = job_port
+                    .clone()
+                    .expect("the background role built the default queue above");
                 Some(Arc::new(
-                    crate::background::build_email_hub(settings, &pool).await?,
+                    crate::background::build_email_hub(settings, &pool, runtime).await?,
                 ))
             } else {
                 None
@@ -455,21 +480,6 @@ impl Server {
         // The `email.send` base method reaches the same `EmailTransport` the
         // routes use; `build_router` installs it before the module methods are
         // registered.
-
-        // The default job queue is built before the modules boot, so the
-        // `QueuePort` handle is available to a module's `boot` and not only to
-        // the worker/scheduler started later. A process that can *produce* a
-        // job needs the handle too: the API node enqueues prepared reports
-        // even when the worker runs in another process.
-        #[cfg(feature = "jobs")]
-        let app_queue = if settings.roles.has(ServerRole::Worker)
-            || settings.roles.has(ServerRole::Scheduler)
-            || settings.roles.has(ServerRole::Api)
-        {
-            Some(crate::background::build_default_queue(settings, &pool).await?)
-        } else {
-            None
-        };
 
         // `print`, `report` and `search` are enforced by the API router (the
         // routes are not mounted) and `webhooks` by the integrations runtime's
@@ -524,10 +534,9 @@ impl Server {
         ));
         handles.install_notifier(crate::router::notifier::realtime_notifier());
         #[cfg(feature = "jobs")]
-        if let Some(queue) = &app_queue {
-            let port = std::sync::Arc::new(ferris_jobs::ports::JobQueuePort::new(queue.clone()));
+        if let Some(port) = &job_port {
             handles.install_queue(port.clone());
-            handles.install_jobs(port);
+            handles.install_jobs(port.clone());
         }
         #[cfg(feature = "email")]
         if let Some(hub) = &email_hub {
@@ -671,8 +680,11 @@ impl Server {
                     );
                 }
                 if scheduler_role && scheduler_enabled {
+                    let job_runtime: std::sync::Arc<dyn ferris_core::ports::JobRuntime> = job_port
+                        .clone()
+                        .expect("the background role built the default queue above");
                     let started =
-                        crate::background::start_scheduler(settings, &bg_pool, app_queue).await?;
+                        crate::background::start_scheduler(settings, &bg_pool, job_runtime).await?;
                     late_handles.install_scheduler(started.clone());
                     scheduler = Some(started);
                 }

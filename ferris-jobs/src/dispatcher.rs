@@ -1,5 +1,5 @@
-use crate::job::{JobContext, JobHandler, JobPriority};
 use async_trait::async_trait;
+use ferris_core::ports::{JobContext, JobHandler, JobPriority};
 use ferris_core::{Error, Result, ValidationError, Value};
 use std::collections::HashMap;
 use std::sync::Arc;

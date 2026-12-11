@@ -30,7 +30,6 @@ axum = { workspace = true, optional = true }
 ferris-db = { path = "../../FerrisCore/ferris-db" }
 ferris-document = { path = "../../FerrisCore/ferris-document" }
 base64 = { workspace = true }
-ferris-jobs = { path = "../ferris-jobs" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 async-trait = { workspace = true }

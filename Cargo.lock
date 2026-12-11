@@ -1907,6 +1907,7 @@ dependencies = [
 name = "ferris-core"
 version = "0.4.5"
 dependencies = [
+ "async-trait",
  "base64 0.22.1",
  "chrono",
  "dirs",
@@ -1998,7 +1999,6 @@ dependencies = [
  "ferris-core",
  "ferris-db",
  "ferris-document",
- "ferris-jobs",
  "ferris-schema",
  "lettre",
  "mail-parser",
@@ -2154,7 +2154,6 @@ dependencies = [
  "ferris-core",
  "ferris-db",
  "ferris-document",
- "ferris-jobs",
  "ferris-schema",
  "ferris-script",
  "rust_decimal",

@@ -11,7 +11,8 @@ pub mod store;
 pub mod worker;
 
 pub use dispatcher::JobDispatcher;
-pub use job::{Job, JobContext, JobHandler, JobPriority, JobResult, JobStatus};
+pub use ferris_core::ports::{JobContext, JobHandler, JobPriority};
+pub use job::{Job, JobResult, JobStatus};
 #[cfg(feature = "module")]
 pub use module::JobsModule;
 pub use queue::{JobQueue, QueueConfig, QueueStats};

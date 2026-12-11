@@ -37,8 +37,8 @@ use crate::schedule::{
 use chrono::Utc;
 use chrono_tz::Tz;
 use duties::{LeaderDuties, VersionRetention};
+use ferris_core::ports::{JobRequest, JobRuntime};
 use ferris_core::{DocumentError, Error, JobError, Result, SchedulerConfig, ValidationError};
-use ferris_jobs::{Job, JobQueue};
 use lease_loop::{RuntimeSettings, lease_loop};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -55,26 +55,26 @@ const MISFIRE_GRACE_SECS: i64 = 60;
 /// independent scheduler fleet could use another name in the same database.
 const LEASE_NAME: &str = "scheduler";
 
-/// Build the config's Job and enqueue it, reusing the exact construction the
-/// tick loop and the boot catch-up both need.
-async fn build_and_enqueue(job_queue: &JobQueue, config: &ScheduleConfig) -> Result<String> {
-    let mut job = Job::new(config.job_name.clone(), config.payload.clone());
-    job.id = Uuid::new_v4().to_string();
+/// Build the config's [`JobRequest`] and enqueue it, reusing the exact
+/// construction the tick loop and the boot catch-up both need.
+async fn build_and_enqueue(runtime: &dyn JobRuntime, config: &ScheduleConfig) -> Result<String> {
     // A schedule persisted by the CLI (`hooks.json`) leaves the queue empty:
     // the deployment's default queue is an operator setting the deploy-time
     // process does not own, so it is resolved against the queue this scheduler
     // actually consumes. Every loaded row is stamped in
     // `add_schedule_internal`, and this guard covers a hand-written row.
-    job.queue = if config.queue.trim().is_empty() {
-        job_queue.default_queue().to_string()
+    let queue = if config.queue.trim().is_empty() {
+        runtime.default_queue().to_string()
     } else {
         config.queue.clone()
     };
-    job.priority = config.priority;
-    job.timeout = config.timeout;
-    job.max_retries = config.max_retries;
-    job.tags = config.tags.clone();
-    job.metadata = config.metadata.clone();
+    let mut request = JobRequest::new(config.job_name.clone(), config.payload.clone())
+        .on_queue(queue)
+        .with_priority(config.priority)
+        .with_max_retries(config.max_retries)
+        .with_timeout(config.timeout);
+    request.tags = config.tags.clone();
+    request.metadata = config.metadata.clone();
     // A schedule registered by an app (`jobs.schedule` stamps `plugin:<app>`)
     // runs as that app's service identity. A framework/integration schedule has
     // no tag and keeps the historical "system enqueued it" (`created_by` unset).
@@ -83,9 +83,9 @@ async fn build_and_enqueue(job_queue: &JobQueue, config: &ScheduleConfig) -> Res
         .iter()
         .find_map(|tag| tag.strip_prefix("plugin:").filter(|app| !app.is_empty()))
     {
-        job.created_by = Some(format!("app:{app}"));
+        request.created_by = Some(format!("app:{app}"));
     }
-    job_queue.enqueue(job).await
+    runtime.enqueue(&request).await
 }
 
 /// Replace the in-memory schedule with the persisted row.
@@ -113,7 +113,7 @@ async fn refresh_schedule(
 
 pub struct Scheduler {
     store: Arc<ScheduleStore>,
-    job_queue: Arc<JobQueue>,
+    runtime: Arc<dyn JobRuntime>,
     schedules: Arc<RwLock<HashMap<String, Schedule>>>,
     /// Schedule ids currently eligible for the tick loop. Disabled schedules
     /// are persisted but never registered.
@@ -140,8 +140,8 @@ impl Scheduler {
     /// # Errors
     ///
     /// Fails when a table cannot be prepared.
-    pub async fn new(job_queue: Arc<JobQueue>, db: ferris_db::Db) -> Result<Self> {
-        Self::with_config(job_queue, db, &SchedulerConfig::default()).await
+    pub async fn new(runtime: Arc<dyn JobRuntime>, db: ferris_db::Db) -> Result<Self> {
+        Self::with_config(runtime, db, &SchedulerConfig::default()).await
     }
 
     /// Build a scheduler from the process's scheduler configuration.
@@ -157,12 +157,12 @@ impl Scheduler {
     /// prepared. A misconfigured zone must fail at boot, not silently schedule
     /// in UTC.
     pub async fn with_config(
-        job_queue: Arc<JobQueue>,
+        runtime: Arc<dyn JobRuntime>,
         db: ferris_db::Db,
         config: &SchedulerConfig,
     ) -> Result<Self> {
         Self::with_config_and_retention(
-            job_queue,
+            runtime,
             db,
             config,
             &ferris_core::config::RetentionConfig::default(),
@@ -171,7 +171,7 @@ impl Scheduler {
     }
 
     pub async fn with_config_and_retention(
-        job_queue: Arc<JobQueue>,
+        runtime: Arc<dyn JobRuntime>,
         db: ferris_db::Db,
         config: &SchedulerConfig,
         retention: &ferris_core::config::RetentionConfig,
@@ -198,7 +198,7 @@ impl Scheduler {
         let schedules = Arc::new(RwLock::new(HashMap::new()));
         let duties = Arc::new(LeaderDuties::new(
             store.clone(),
-            job_queue.clone(),
+            runtime.clone(),
             schedules.clone(),
             config.history_retention_days,
             lease.clone(),
@@ -214,7 +214,7 @@ impl Scheduler {
 
         let scheduler = Self {
             store,
-            job_queue,
+            runtime,
             schedules,
             registered: Arc::new(RwLock::new(HashSet::new())),
             lease,
@@ -274,7 +274,7 @@ impl Scheduler {
         // Stamping it here also persists the resolved value, so the row and the
         // worker agree after the first boot.
         if schedule.config.queue.trim().is_empty() {
-            schedule.config.queue = self.job_queue.default_queue().to_string();
+            schedule.config.queue = self.runtime.default_queue().to_string();
         }
 
         // Disabled schedules are persisted but never registered.
@@ -455,7 +455,7 @@ impl Scheduler {
         let schedules = self.schedules.read().await;
 
         if let Some(schedule) = schedules.get(schedule_id) {
-            build_and_enqueue(&self.job_queue, &schedule.config).await?;
+            build_and_enqueue(self.runtime.as_ref(), &schedule.config).await?;
             Ok(())
         } else {
             Err(Error::Job(JobError::NotFound(format!(
@@ -536,7 +536,7 @@ impl Scheduler {
 
         let context = TickContext {
             store: self.store.clone(),
-            job_queue: self.job_queue.clone(),
+            runtime: self.runtime.clone(),
             schedules: self.schedules.clone(),
             is_leader: self.is_leader.clone(),
             slots: self.enqueue_slots.clone(),

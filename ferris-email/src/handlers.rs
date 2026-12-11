@@ -4,8 +4,8 @@ use crate::smtp::{Attachment, Email};
 use crate::templates::TemplateEngine;
 use async_trait::async_trait;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use ferris_core::ports::{JobContext, JobHandler, JobPriority};
 use ferris_core::{EmailError, Error, Result, ValidationError, Value};
-use ferris_jobs::{JobContext, JobHandler, JobPriority};
 use std::sync::Arc;
 
 /// Job handler for sending emails

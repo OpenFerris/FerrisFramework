@@ -54,9 +54,13 @@ async fn start_scheduler_applies_the_configured_values() {
     let queue = Arc::new(JobQueue::new_db(QueueConfig::default(), db.clone()));
     queue.init().await.expect("queue init");
 
-    let scheduler = start_scheduler(&settings, &db, queue)
-        .await
-        .expect("scheduler starts");
+    let scheduler = start_scheduler(
+        &settings,
+        &db,
+        Arc::new(ferris_jobs::ports::JobQueuePort::new(queue)),
+    )
+    .await
+    .expect("scheduler starts");
 
     assert_eq!(scheduler.config().tick_interval_secs, 7);
     assert_eq!(scheduler.config().max_concurrent_jobs, 3);

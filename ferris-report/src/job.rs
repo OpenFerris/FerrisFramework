@@ -15,9 +15,9 @@
 use std::time::Duration;
 
 use ferris_auth::UserStore;
+use ferris_core::ports::{JobContext, JobHandler};
 use ferris_core::{Error, Result, ValidationError, Value};
 use ferris_db::Db;
-use ferris_jobs::{JobContext, JobHandler};
 use serde_json::json;
 
 use crate::http::run_prepared_report;

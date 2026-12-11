@@ -56,11 +56,28 @@ impl QueuePort for JobQueuePort {
             .queue
             .clone()
             .unwrap_or_else(|| self.queue.default_queue().to_string());
-        let job =
-            Job::new(request.job_type.clone(), request.payload.clone()).with_queue(queue_name);
+        let mut job = Job::new(request.job_type.clone(), request.payload.clone())
+            .with_queue(queue_name)
+            .with_priority(request.priority);
+        if let Some(max_retries) = request.max_retries {
+            job.max_retries = max_retries;
+        }
+        if let Some(timeout) = request.timeout {
+            job.timeout = timeout;
+        }
+        if let Some(created_by) = &request.created_by {
+            job.created_by = Some(created_by.clone());
+        }
+        job.tags = request.tags.clone();
+        job.metadata = request.metadata.clone();
+        let run_at = request.scheduled_at;
         let queue = self.queue.clone();
         self.handle.spawn(async move {
-            if let Err(error) = queue.enqueue(job).await {
+            let result = match run_at {
+                Some(instant) => queue.enqueue_at(job, instant).await,
+                None => queue.enqueue(job).await,
+            };
+            if let Err(error) = result {
                 tracing::error!(%error, "job queue port: enqueue failed");
             }
         });
@@ -75,9 +92,24 @@ impl JobRuntime for JobQueuePort {
                 .queue
                 .clone()
                 .unwrap_or_else(|| self.queue.default_queue().to_string());
-            let job =
-                Job::new(request.job_type.clone(), request.payload.clone()).with_queue(queue_name);
-            self.queue.enqueue(job).await
+            let mut job = Job::new(request.job_type.clone(), request.payload.clone())
+                .with_queue(queue_name)
+                .with_priority(request.priority);
+            if let Some(max_retries) = request.max_retries {
+                job.max_retries = max_retries;
+            }
+            if let Some(timeout) = request.timeout {
+                job.timeout = timeout;
+            }
+            if let Some(created_by) = &request.created_by {
+                job.created_by = Some(created_by.clone());
+            }
+            job.tags = request.tags.clone();
+            job.metadata = request.metadata.clone();
+            match request.scheduled_at {
+                Some(instant) => self.queue.enqueue_at(job, instant).await,
+                None => self.queue.enqueue(job).await,
+            }
         })
     }
 
@@ -93,6 +125,17 @@ impl JobRuntime for JobQueuePort {
                 dead_letter: stats.dead_letter,
             })
         })
+    }
+
+    fn default_queue(&self) -> &str {
+        self.queue.default_queue()
+    }
+
+    fn purge_terminal<'a>(
+        &'a self,
+        before: chrono::DateTime<chrono::Utc>,
+    ) -> BoxResultFuture<'a, usize> {
+        Box::pin(async move { self.queue.purge_terminal_jobs(before).await })
     }
 }
 

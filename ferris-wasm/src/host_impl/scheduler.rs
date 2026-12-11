@@ -33,9 +33,12 @@ impl RealHostApi {
         let Some(queue) = &self.job_queue else {
             return Ok(None);
         };
-        let built = ferris_scheduler::Scheduler::new(queue.clone(), self.pool.clone())
-            .await
-            .map_err(|e| anyhow::anyhow!("failed to build the cron scheduler: {e}"))?;
+        let built = ferris_scheduler::Scheduler::new(
+            Arc::new(ferris_jobs::ports::JobQueuePort::new(queue.clone())),
+            self.pool.clone(),
+        )
+        .await
+        .map_err(|e| anyhow::anyhow!("failed to build the cron scheduler: {e}"))?;
 
         // Publish first, then start, so a concurrent caller reuses this
         // instance instead of building a second engine that would enqueue a

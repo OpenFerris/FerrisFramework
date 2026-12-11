@@ -32,6 +32,7 @@ pub mod templates;
 pub mod workspaces;
 
 pub use account::{AccountManager, EmailAccount, EmailAccountConfig, ImapConfig};
+pub use ferris_core::ports::QueueSnapshot;
 pub use handlers::{EmailJobHandler, SendEmailHandler, SendTemplatedEmailHandler};
 #[cfg(feature = "module")]
 pub use http::{EmailTransport, install_transport};
@@ -43,8 +44,7 @@ pub use inbound::{
 #[cfg(feature = "module")]
 pub use module::EmailModule;
 pub use queue::{
-    AttachmentRef, EmailAccountManager, EmailJob, EmailQueue, EmailQueueStats, MailLog,
-    QueuedEmailJob,
+    AttachmentRef, EmailAccountManager, EmailJob, EmailQueue, MailLog, QueuedEmailJob,
 };
 pub use smtp::{Attachment, Email, SmtpClient, SmtpConfig};
 pub use templates::{EmailRender, EmailTemplate, TemplateEngine};

@@ -20,6 +20,8 @@
 //! --features api,jobs` coherent.
 
 use anyhow::Result;
+#[cfg(feature = "scheduler")]
+use ferris_core::ports::JobRuntime;
 use ferris_db::Db;
 #[cfg(feature = "scheduler")]
 use ferris_jobs::JobPriority;
@@ -326,8 +328,8 @@ impl ferris_jobs::JobHandler for PluginJobHandler {
 
 /// Start the scheduler role: load persisted schedules and run their cron jobs.
 ///
-/// Takes the process's shared default queue (SRV10) so the scheduler and the
-/// app worker claim from the same `Arc<JobQueue>` instead of each building one.
+/// Takes the process's shared job runtime (SRV10) so the scheduler and the app
+/// worker claim from the same queue instead of each building one.
 /// # Errors
 ///
 /// Fails when the scheduler cannot be built (an invalid `timezone`, or a table
@@ -338,7 +340,7 @@ impl ferris_jobs::JobHandler for PluginJobHandler {
 pub async fn start_scheduler(
     settings: &ServerSettings,
     pool: &Db,
-    queue: Arc<JobQueue>,
+    runtime: Arc<dyn JobRuntime>,
 ) -> Result<Arc<Scheduler>> {
     let jobs_cfg = &settings.config.jobs;
     let sched_cfg = &settings.config.scheduler;
@@ -349,7 +351,7 @@ pub async fn start_scheduler(
     // (SCHED-01). An invalid `timezone` fails here instead of silently
     // scheduling in UTC.
     let scheduler = Scheduler::with_config_and_retention(
-        queue,
+        runtime,
         pool.clone(),
         sched_cfg,
         &settings.config.retention,
@@ -500,10 +502,13 @@ mod scheduler_events_tests {
 
         let queue = Arc::new(JobQueue::new_db(QueueConfig::default(), db.clone()));
         queue.init().await.expect("queue init");
-        let scheduler =
-            Scheduler::with_config(queue, db.clone(), &ferris_core::SchedulerConfig::default())
-                .await
-                .expect("scheduler");
+        let scheduler = Scheduler::with_config(
+            Arc::new(ferris_jobs::ports::JobQueuePort::new(queue)),
+            db.clone(),
+            &ferris_core::SchedulerConfig::default(),
+        )
+        .await
+        .expect("scheduler");
         register_module_scheduler_events(&scheduler, &db, "default").await;
 
         let schedules = scheduler.list_schedules().await.expect("schedules");
