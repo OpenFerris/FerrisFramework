@@ -169,6 +169,28 @@ def main() -> int:
             if stale != fw_toolchain:
                 fail(f"{path.name} says Rust {stale}, the pin is {fw_toolchain}")
 
+    # The docs restate the WIT version in prose and code samples. A literal that
+    # does not match is the drift the audit found (pages said 0.4.0 while the
+    # contract was 0.4.5); the frozen 0.2 archive is excluded on purpose.
+    if DOCS.is_dir():
+        checked.append("docs WIT literals")
+        wrong: list[str] = []
+        for page in (DOCS / "src" / "content" / "docs").rglob("*"):
+            if page.suffix not in (".md", ".mdx"):
+                continue
+            rel = page.relative_to(DOCS / "src" / "content" / "docs")
+            if rel.parts and rel.parts[0] == "0.2":
+                continue
+            text = read(page)
+            for found in re.findall(r"ferris:framework(?:/[a-z-]+)?@(\d+\.\d+\.\d+)", text):
+                if found != fw_version:
+                    wrong.append(f"{rel}: {found}")
+        if wrong:
+            fail(
+                "docs WIT literals drift from the workspace version "
+                f"{fw_version}: " + "; ".join(wrong[:5])
+            )
+
     print("checked:", ", ".join(checked))
     if errors:
         print(f"\n{len(errors)} drift(s):", file=sys.stderr)
