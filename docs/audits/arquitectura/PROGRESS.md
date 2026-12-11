@@ -145,9 +145,17 @@ reaches the feed by path), and `ferris-wasm` publishes ten fewer modules. Proof:
 `ferris-api --lib` 419, `ferris-wasm --all-targets` green, workspace checks
 clean.
 
-Wave 6 is closed except the crate-by-crate review of the remaining crates
-(`ferris-schema`, `ferris-document`, `ferris-auth`, `ferris-server`), which is
-mechanical and has no third-party type left in a public signature.
+Fifth item done (the remaining crates): `ferris-schema`'s `registry` is internal
+(21 files rewritten to the crate root, `global_actions` re-exported),
+`ferris-document` hides 9 modules, `ferris-auth` 3, `ferris-server` 10 and
+`ferris-integrations` 3. Modules kept public are the deliberate sub-APIs
+(`contract`, `doctypes`, `migration`, `host_features`, `plugin_net`,
+`runtime`, …).
+
+**Wave 6 is closed.** Proof: workspace `cargo check --all-targets
+--all-features` clean in both repos; `ferris-schema` 212, `ferris-document` 315,
+`ferris-auth` 142, `ferris-api` 419, `ferris-wasm` all targets, `ferris-server`
+282, `ferris-integrations` 72.
 
 ## Wave 7.2 — Generated facts and the missing guard: DONE (guard + facts)
 
