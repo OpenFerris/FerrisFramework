@@ -137,7 +137,7 @@ engine and a sibling test that installs a fixture policy could interleave.
 | 3.4 `tabAppConfig` | DONE — name, columns and DDL published by `ferris-wasm` (`CONFIG_TABLE`, `config_table_columns`, `config_table_ddl`); four copies deleted | `cargo test -p ferris-wasm --lib config` (6 passed), `cargo check -p ferris-server -p ferris-cli --all-targets` |
 | 3.5 OAuth second flow | DONE — `AuthorizeState`/`start`/`exchange_code`/`user_info` deleted from `ferris-integrations` (no production caller); the config loaders stay | `cargo test -p ferris-integrations --lib --features runtime` (72 passed) |
 | 3.12 Hashing | DONE — `ferris-core::crypto` owns `sha256_hex`/`constant_time_eq`; five copies deleted | `cargo test -p ferris-core --lib crypto` (3 passed) |
-| 3.1 Custom fields (two tables) | OPEN | — |
+| 3.1 Custom fields | DONE — `CustomizationStore` reads/writes `tabCustomField`/`tabPropertySetter`; the API bridge and the twin tables are gone; legacy rows copy once at `init` | `ferris-schema customization` 32 passed, `ferris-api store::tests::customization` 3 passed (one proves a document-path write reaches `effective_meta` with no bridge) |
 | 3.2 `tab_version` decoder | DONE — `ferris_document::row_to_version` published; the API mirror deleted | `cargo test -p ferris-api --lib -- versions` → 10 passed |
 | 3.6 Retry/backoff copies | OPEN | — |
 | 3.7 Notification producers | OPEN | — |
