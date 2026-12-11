@@ -1,5 +1,6 @@
 //! Upload, download, listing and deletion of file bytes, with ACL checks.
 
+use ferris_core::crypto::sha256_hex;
 use ferris_core::{AuthzError, Error, FileError, Result, ValidationError, Value};
 use ferris_db::Stmt;
 use object_store::path::Path;
@@ -7,7 +8,7 @@ use tracing::info;
 use uuid::Uuid;
 
 use super::file_store::FileStore;
-use super::schema::{FILE_REFS, escape_like_pattern, row_to_file_ref, sha256_hex};
+use super::schema::{FILE_REFS, escape_like_pattern, row_to_file_ref};
 use super::types::{AccessContext, FileRef, FileUpload, UploadOptions};
 
 /// Detect an image type from its magic bytes (returns `None` for non-images).

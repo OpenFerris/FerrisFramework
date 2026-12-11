@@ -429,7 +429,7 @@ fn app_command_scope(
     Ok(AppCommandScope {
         app: call.plugin().to_string(),
         key,
-        payload_hash: crate::trust::sha256_hex(&payload),
+        payload_hash: ferris_core::crypto::sha256_hex(&payload),
         ttl_seconds: app_command_ttl_seconds(),
     })
 }

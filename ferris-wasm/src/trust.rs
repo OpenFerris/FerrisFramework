@@ -730,13 +730,6 @@ pub fn read_signature(dir: &Path) -> Result<String, TrustError> {
     Ok(signature.to_string())
 }
 
-/// Lower-case hex SHA-256 of `bytes`.
-#[must_use]
-pub fn sha256_hex(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    digest.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
 /// Lower-case hex SHA-256 of a file.
 ///
 /// # Errors
@@ -744,7 +737,7 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 /// [`TrustError::Io`] when the file cannot be read.
 pub fn sha256_file(path: &Path) -> Result<String, TrustError> {
     let bytes = std::fs::read(path)?;
-    Ok(sha256_hex(&bytes))
+    Ok(ferris_core::crypto::sha256_hex(&bytes))
 }
 
 fn validate_manifest_for_signing(manifest: &AppManifest) -> Result<(), TrustError> {
@@ -880,7 +873,7 @@ mod tests {
             vec!["api.example.com".to_string()],
             vec!["bin/convert".to_string(), "tool.sh".to_string()],
             vec!["Sales User".to_string()],
-            sha256_hex(b"the signed component"),
+            ferris_core::crypto::sha256_hex(b"the signed component"),
         )
     }
 
