@@ -179,7 +179,7 @@ engine and a sibling test that installs a fixture policy could interleave.
 | 3.10 Permission copies | OPEN (the realtime one is fixed) | — |
 | 3.11 Error→status maps | DONE — `ferris_api::router::error_response` is the only status map and the guest kind decides it everywhere (`Timeout` 504, `RateLimited` 429) | test `the_guest_kind_decides_the_status` asserts 504/429/403/400/404 |
 
-## Waves 1, 2, 4, 6, 7 — OPEN
+## Remaining waves
 
 - Wave 1: the `JobRuntime`/`SchedulerRuntime`/`Notifier`/`EgressPolicy`/`Clock`
   traits in `ferris-core::ports`; the egress *predicate* is already shared, the
@@ -192,7 +192,19 @@ engine and a sibling test that installs a fixture policy could interleave.
 - Wave 6: `pub mod` narrowing and third-party types in public signatures.
 - Wave 7: English migration and the version/crate-list generator.
 
-## Final gate (recorded)
+## Final gate (recorded, 2026-12-11, second run)
+
+After waves 3.6, 3.8, 3.9 and the scheduler-before-boot move:
+
+```
+cargo test --workspace -j 2 -- --test-threads=1  # FerrisCore      -> no FAILED, no failures:
+cargo test --workspace -j 2 -- --test-threads=1  # FerrisFramework -> no FAILED, no failures:
+```
+
+Commits covered: Core `5d3f9b7`, `67faef0`, `831dbe4`; Framework `292d35e`,
+`7546797`, `de7e6fb`, `3bbfe32`.
+
+## Earlier gate (first run)
 
 On 2026-12-11, branch `feature/architecture-waves`, with waves 0, 1, 3.1, 3.2,
 3.3, 3.4, 3.5, 3.7, 3.11, 3.12, 4 (email/report/scheduler/website), 5, 6 (first
