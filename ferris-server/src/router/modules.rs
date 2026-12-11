@@ -55,6 +55,10 @@ pub fn native_modules(features: &FeatureFlags) -> ModuleRegistry {
     #[cfg(feature = "integrations")]
     modules.push(Arc::new(ferris_integrations::IntegrationsModule));
 
+    // The state-driven mirrors are the host's own module: it spawns from the
+    // sources the composition root installed before boot and owns the task.
+    modules.push(Arc::new(crate::observability::ObservabilityModule));
+
     // The CMS/public-site declarations live with `ferris-website`; the pages
     // themselves are the host's catch-all (they also serve the Desk shell).
     #[cfg(feature = "cms")]

@@ -550,6 +550,16 @@ impl Server {
             }
         };
 
+        #[cfg(any(feature = "jobs", feature = "scheduler"))]
+        let observability_sources = crate::observability::Sources {
+            #[cfg(feature = "jobs")]
+            queue: app_queue.clone(),
+            #[cfg(feature = "scheduler")]
+            scheduler: scheduler_started.clone(),
+        };
+        #[cfg(any(feature = "jobs", feature = "scheduler"))]
+        crate::observability::install_sources(observability_sources);
+
         modules
             .boot(&service_ctx)
             .await
@@ -697,16 +707,9 @@ impl Server {
             worker_pool = Some(combined);
         }
 
-        // SRV7: the state-driven producers run for the serve lifetime even in a
-        // serve-only process, because the health/storage/version snapshots and
-        // the prepared-report mirror do not depend on a background role.
-        let sources = crate::observability::Sources {
-            #[cfg(feature = "jobs")]
-            queue: observability_queue,
-            #[cfg(feature = "scheduler")]
-            scheduler: scheduler.clone(),
-        };
-        let observability = crate::observability::spawn(bg_pool.clone(), sources);
+        // SRV7: the mirrors are `ObservabilityModule`'s lifecycle now. The
+        // composition root only installs the stores they read, before boot.
+        let _ = bg_pool;
 
         let listener = tokio::net::TcpListener::bind((settings.host.as_str(), settings.port))
             .await
@@ -774,13 +777,13 @@ impl Server {
             }
         }
 
-        // Stop the WASM epoch clock and the observability snapshot with the
-        // listener.
+        // Stop the WASM epoch clock with the listener. The observability
+        // mirrors are `ObservabilityModule`'s task and stop in its `shutdown`,
+        // which the registry runs below.
         #[cfg(feature = "wasm")]
         if let Some(clock) = epoch_clock {
             clock.abort();
         }
-        observability.abort();
 
         // Shut the background roles down once the listener stops.
         #[cfg(feature = "jobs")]
