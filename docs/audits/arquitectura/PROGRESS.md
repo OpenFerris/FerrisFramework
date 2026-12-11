@@ -62,6 +62,20 @@ and terminal-purge methods so the scheduler could migrate **without** changing
 behaviour; the scheduler agent stopped and reported instead of guessing, which is
 why those methods exist.
 
+## Wave 7.1 — English as the repo default: STARTED
+
+The three repository READMEs and the audit index are now English (they were the
+last Spanish files at repository level; `CONTRIBUTING.md` and every `AGENTS.md`
+already were). The Docs README also stops claiming "16 crates" and names
+`ferris-appd`.
+
+Commits: Framework `47b3452`, Core `b812f4a`, Docs `2fc5646`.
+
+Still open in wave 7.1: the 124 current docs pages and 109 archived pages are
+Spanish, and the site config declares one locale. Flipping the default without
+translated pages would serve Spanish under English routes, so that step needs the
+translation batch first.
+
 ## Wave 6 — Public surface: STARTED
 
 The first third-party type left the public surface: `Runtime::engine()` is
