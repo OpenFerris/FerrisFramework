@@ -6,6 +6,27 @@ Baseline: `develop` @ `921aebd` (Framework) and its sibling (Core).
 Each entry records what changed, where, and the command that proves it. A wave
 is only marked done when its gate ran green on the committed tree.
 
+## Wave 2 — Composition root: STARTED (job registry seam)
+
+The dispatcher the worker claims from is now built by the composition root,
+installed in `ServiceHandles` as a `JobRegistry`, filled by the modules at boot,
+and snapshotted only when the worker starts. A vertical registers the job types
+it owns instead of the server naming their handlers.
+
+| Piece | Where | Proof |
+|---|---|---|
+| `JobRegistry` port (register + fallback) | `ferris-core::ports::jobs` | `cargo test -p ferris-core --lib ports` |
+| `JobDispatcher` cloneable, boxed registration | `ferris-jobs/src/dispatcher.rs` | `cargo test -p ferris-jobs --lib` → 45 passed |
+| `DispatcherRegistry` + snapshot | `ferris-jobs/src/ports.rs` | same |
+| Server installs the registry before boot, snapshots at worker start | `ferris-server/src/server/run.rs`, `background/mod.rs` | `cargo test -p ferris-server --lib router` → 117 passed |
+| `ReportModule::boot` registers `PreparedReportJob`; the server no longer names it | `ferris-report/src/http.rs` | `cargo test -p ferris-report --features http --lib` → 53 passed |
+| Integrations register through the port | `ferris-integrations/src/runtime/jobs.rs` | `cargo test -p ferris-integrations --lib --features runtime` → 72 passed |
+
+Still open in wave 2: the data jobs and the plugin fallback are server-owned (they
+are host behaviour, not a vertical's), email/filestore/observability still start
+from `run.rs`, and the scheduler starts after boot (its handle is installed on a
+clone, so modules booted earlier do not see it).
+
 ## Wave 1 — Runtime ports: DONE
 
 `ferris-core::ports` now publishes `JobRuntime`, `SchedulerRuntime`, `Clock`,
