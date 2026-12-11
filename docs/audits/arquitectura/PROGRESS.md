@@ -6,6 +6,69 @@ Baseline: `develop` @ `921aebd` (Framework) and its sibling (Core).
 Each entry records what changed, where, and the command that proves it. A wave
 is only marked done when its gate ran green on the committed tree.
 
+## Wave 1 — Runtime ports: DONE
+
+`ferris-core::ports` now publishes `JobRuntime`, `SchedulerRuntime`, `Clock`,
+`EgressPolicy`, and the `Notifier` contract (moved out of `ferris-api`), on top
+of the existing `QueuePort`/`MailerPort`. `ServiceHandles` has seven slots, each
+first-installation-wins.
+
+| Piece | Implementation | Proof |
+|---|---|---|
+| `Clock` | `ferris_core::ports::SystemClock` | `cargo test -p ferris-core --lib ports` → 6 passed (a fixed clock replaces the wall clock; a second install is refused) |
+| `EgressPolicy` | `ferris-server/src/plugin_net/egress.rs` | `cargo check -p ferris-server --all-targets` |
+| `Notifier` | trait in Core, `ferris-api` re-exports it, server installs the realtime adapter | `cargo test -p ferris-api --lib -- --test-threads=8` → 423 passed |
+| `JobRuntime` | `ferris_jobs::ports::JobQueuePort` (enqueue + snapshot + default queue + purge) | `cargo test -p ferris-jobs --lib` → 45 passed |
+| `SchedulerRuntime` | `impl for ferris_scheduler::Scheduler` (trigger + leadership) | `cargo test -p ferris-scheduler --lib` → 41 passed |
+| Installation | `ferris-server/src/server/run.rs` installs clock, egress, notifier, queue+jobs before boot and the scheduler right after it starts (wave 2 moves that earlier) | `cargo check -p ferris-server --all-targets` |
+
+## Wave 4 — Cut the sideways edges: DONE for email/report/scheduler
+
+| Edge | Before | Now | Proof |
+|---|---|---|---|
+| `ferris-email → ferris-jobs` | dependency | `ferris_core::ports::JobRuntime`; dep dropped | `cargo test -p ferris-email --lib` → 55 passed |
+| `ferris-report → ferris-jobs` | dependency | job vocabulary from Core; dep dropped | `cargo test -p ferris-report --features http --lib` → 53 passed |
+| `ferris-scheduler → ferris-jobs` | dependency | `Arc<dyn JobRuntime>`; runtime dep dropped (dev-dep kept for the live-queue tests) | `cargo test -p ferris-scheduler --lib` → 41 passed |
+| `ferris-website → ferris-web-shared` | dependency | `ferris_core::{html, markdown}`; dep dropped | `cargo check -p ferris-website --all-targets` |
+
+Remaining vertical→vertical edges (documented, wave 2): `ferris-integrations →
+ferris-jobs` (registers handlers into the concrete dispatcher; needs an erased
+registration port) and `ferris-wasm → {ferris-jobs, ferris-scheduler}` (the host
+builds its own engine, the duplicate the audit flagged).
+
+`ferris-core` grew `JobRequest` provenance/knobs and `JobRuntime`'s default-queue
+and terminal-purge methods so the scheduler could migrate **without** changing
+behaviour; the scheduler agent stopped and reported instead of guessing, which is
+why those methods exist.
+
+## Wave 7.2 — Generated facts and the missing guard: DONE (guard + facts)
+
+The audit found the release version, the crate count and the toolchain pin
+hand-copied in five places, already drifted. This wave adds the guard and fixes
+the values.
+
+`scripts/check-contract-facts.py` (stdlib only, runnable on the host) checks:
+
+- `[workspace.package] version` in both `Cargo.toml`s is the same number;
+- `ferris-wasm/wit/ferris.wit` carries that version;
+- both `rust-toolchain.toml` pins agree;
+- `FerrisDocs/project.json` `version`, `crates` and `toolchain` match the code;
+- both `AGENTS.md` files state those literals.
+
+`make check-facts` runs it, and `make ci` depends on it.
+
+Fixes it drove:
+
+| Drift | Before | After |
+|---|---|---|
+| Core toolchain pin | `1.98.1` (`rust-toolchain.toml`, CI ×3, README, AGENTS ×3) | `1.100.0` |
+| `project.json` crate count | 25 | 26 (17 Framework + 9 Core) |
+| Framework `AGENTS.md` version | 0.4.0 | 0.4.5 |
+| Core `AGENTS.md` version | 0.3.0 | 0.4.5 |
+
+Proof: `python3 scripts/check-contract-facts.py` → `ok: the published facts agree
+with the code` (exit 0); before the fixes it printed the six drifts.
+
 ## Wave 0 — Safety fixes: DONE
 
 | # | Change | Proof |

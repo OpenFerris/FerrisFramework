@@ -146,7 +146,7 @@ FerrisCore by relative path**.
 | `ferris-server` | axum router, server roles, module composition root, feature gate. The `web` role serves the Solid Desk SPA (static files) and the CMS. |
 | `ferris-cli` | `ferris init/new/dev/serve/run/build/app/migrate/generate/deploy/tenant/shell/benchmark/info/doctor/config/role-permissions`, with the available commands selected by the working directory (bench root, site, app or none). |
 
-Workspace: `resolver = "2"`, edition 2024, version **0.4.0**, Rust **1.100.0**,
+Workspace: `resolver = "2"`, edition 2024, version **0.4.5**, Rust **1.100.0**,
 MIT.
 
 ### The Desk is the Solid SPA

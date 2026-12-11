@@ -146,6 +146,11 @@ check: check-rust
 	$(CARGO) check --all-targets
 	$(CARGO) check-cli
 
+# The version, crate count and toolchain pin are published in five places; this
+# is the guard the audit found missing (see docs/audits/arquitectura).
+check-facts:
+	@python3 scripts/check-contract-facts.py
+
 fmt: check-rust
 	$(CARGO) fmt --all
 
@@ -163,7 +168,7 @@ desk-check: wasm check-node
 	(cd $(DESK) && $(BUN) run build)
 	$(BUN) $(DESK)/scripts/i18n-audit.mjs
 
-ci: check-toolchain lint check test desk-check
+ci: check-toolchain check-facts lint check test desk-check
 
 smoke: bin
 	FERRIS="$(abspath $(FERRIS))" FERRIS_APPD="$(abspath $(FERRIS_APPD))" \
