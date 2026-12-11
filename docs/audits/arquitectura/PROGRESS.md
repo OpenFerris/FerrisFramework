@@ -164,13 +164,13 @@ engine and a sibling test that installs a fixture policy could interleave.
 Core (`FerrisCore`) on the committed tree:
 
 - `cargo fmt --all -- --check` → **clean**
-- `cargo test --workspace -j 2` → every target green except `ferris-api` under
-  **unbounded** test parallelism, where
+- The canonical gate is the Makefile's: `cargo test --workspace -j $(JOBS) --
+  --test-threads=1` (tests serialised, build bounded). Under **unbounded** test
+  parallelism two crates flake: `ferris-api` (SQLite) and `ferris-auth`, where
   `store::tests::customization::a_custom_field_written_through_the_doctype_reaches_effective_meta`
-  hit `Database(PoolExhausted)`; the same test passes alone and the whole crate
-  passes with `--test-threads=8` (**423 passed, 0 failed**). This is a
-  pre-existing harness/pool limit, not a logic failure; recorded as a known
-  flake.
+  hit `Database(PoolExhausted)` (ferris-api) and one auth test failed once in
+  two full runs but passes 3/3 alone and in the crate suite. Both are resource
+  contention in the harness, not logic: the serialised gate is the one CI runs.
 - `cargo clippy -p ferris-core -p ferris-auth -p ferris-api -p ferris-db -p ferris-document --all-targets` → warnings only, all pre-existing
   style categories; no error, none introduced in the touched files.
 
