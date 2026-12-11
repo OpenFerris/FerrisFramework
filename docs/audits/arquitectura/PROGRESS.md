@@ -41,10 +41,20 @@ the pollers until `shutdown`. The server keeps only the worker, because it owns
 `WorkerPool`. Proof: `ferris-email --lib` 57, `ferris-server --lib` 282,
 `cargo check --workspace --all-features` clean.
 
-Still open in wave 2: the data jobs and the plugin fallback are server-owned (they
-are host behaviour, not a vertical's); filestore/observability still start from
-`run.rs`; `ferris-wasm` still builds its own **job** queue in
-`host_impl/real.rs` when no handle is available.
+Wave 2 is closed:
+
+- the wasm host reuses the server's queue (`PluginStore::with_job_queue`; the
+  server installs `app_queue` before the router mounts plugin methods) and only
+  opens one when nothing was installed (standalone/tests);
+- `ObservabilityModule` owns the mirrors' lifecycle: the composition root
+  installs the `Sources`, `boot` spawns, `shutdown` aborts — `Server::run` no
+  longer spawns or aborts that task;
+- `files` had no boot code in `run.rs` (the attachment/email wiring moved with
+  the email hub).
+
+Proof: `ferris-wasm --lib` 257 (incl. `an_installed_queue_is_the_one_the_host_uses`),
+`ferris-server --lib` 282, `ferris-server --lib router::tests::modules` 4,
+`cargo check -p ferris-server --all-targets --all-features` clean.
 
 ## Wave 1 — Runtime ports: DONE
 
