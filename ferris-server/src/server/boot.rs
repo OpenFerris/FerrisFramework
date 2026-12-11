@@ -14,7 +14,7 @@ use tracing::{info, warn};
 ///
 /// Order matters and is the reason this is not inside `build_router`: only
 /// DocTypes *already registered* are translated, and the framework ones are
-/// registered eagerly by `ferris_api::core_doctypes::register_core_doctypes`,
+/// registered eagerly by `ferris_api::register_doctypes`,
 /// so registration has to happen first. `build_router` calls the install too —
 /// it is idempotent — but by then the engine would already exist with the core
 /// DocTypes missing from it.

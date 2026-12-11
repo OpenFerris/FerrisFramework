@@ -53,7 +53,7 @@ async fn isolated() -> (ApiState, Guard) {
 
 fn register_catalog() {
     ferris_schema::doctypes::register_doctypes();
-    ferris_api::register_core_doctypes();
+    ferris_api::register_doctypes();
     ferris_schema::register_doctype(
         DoctypeMeta::new(PROBE, "test")
             .title_field("title")

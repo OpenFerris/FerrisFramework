@@ -22,10 +22,15 @@ it owns instead of the server naming their handlers.
 | `ReportModule::boot` registers `PreparedReportJob`; the server no longer names it | `ferris-report/src/http.rs` | `cargo test -p ferris-report --features http --lib` → 53 passed |
 | Integrations register through the port | `ferris-integrations/src/runtime/jobs.rs` | `cargo test -p ferris-integrations --lib --features runtime` → 72 passed |
 
+The scheduler now starts **before** `Module::boot` and its handle is installed in
+the bag the modules receive, so a vertical that needs the cron runtime sees it at
+boot. Proof: `ferris-server --lib` 282 passed, `cargo check -p ferris-server
+--all-targets --all-features` clean.
+
 Still open in wave 2: the data jobs and the plugin fallback are server-owned (they
-are host behaviour, not a vertical's), email/filestore/observability still start
-from `run.rs`, and the scheduler starts after boot (its handle is installed on a
-clone, so modules booted earlier do not see it).
+are host behaviour, not a vertical's); email/filestore/observability still start
+from `run.rs`; `ferris-wasm` still builds its own job and scheduler engines in
+`host_impl`.
 
 ## Wave 1 — Runtime ports: DONE
 

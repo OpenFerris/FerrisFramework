@@ -218,7 +218,7 @@ impl Server {
         //
         // Order matters and is the reason this is not inside `build_router`:
         // only DocTypes already in the registry are translated, and the framework
-        // ones are registered eagerly by `register_core_doctypes`, so registration
+        // ones are registered eagerly by `register_doctypes`, so registration
         // has to happen first. `build_router` calls it too — it is idempotent —
         // but by then the engine would already exist with the core DocTypes
         // missing from it. The pool makes the persisted Role Permissions rows
@@ -579,6 +579,32 @@ impl Server {
             },
             handles,
         };
+        // The scheduler starts before the modules boot so a vertical can see
+        // the runtime handle in `Module::boot` (wave 2). It is gated by
+        // `System Settings.enable_scheduler`, so an operator can stop cron jobs
+        // from the Desk without relaunching the process under a new role set.
+        #[cfg(feature = "scheduler")]
+        let scheduler_started: Option<std::sync::Arc<ferris_scheduler::Scheduler>> = {
+            let scheduler_role = settings.roles.has(ServerRole::Scheduler);
+            if scheduler_role && !scheduler_enabled {
+                warn!(
+                    "scheduler role enabled but System Settings.enable_scheduler is off — \
+                     no scheduled jobs will run"
+                );
+            }
+            if scheduler_role && scheduler_enabled {
+                let job_runtime: std::sync::Arc<dyn ferris_core::ports::JobRuntime> = job_port
+                    .clone()
+                    .expect("the background role built the default queue above");
+                let started =
+                    crate::background::start_scheduler(settings, &pool, job_runtime).await?;
+                late_handles.install_scheduler(started.clone());
+                Some(started)
+            } else {
+                None
+            }
+        };
+
         modules
             .boot(&service_ctx)
             .await
@@ -634,12 +660,13 @@ impl Server {
         // are shut down after the listener stops.
         #[cfg(feature = "jobs")]
         let mut worker_pool: Option<WorkerPool> = None;
+
         // SRV7: the observability snapshot needs the same queue and scheduler
         // the background roles built, but only for reading.
         #[cfg(feature = "jobs")]
         let mut observability_queue = None;
         #[cfg(feature = "scheduler")]
-        let mut scheduler: Option<Arc<ferris_scheduler::Scheduler>> = None;
+        let scheduler: Option<Arc<ferris_scheduler::Scheduler>> = scheduler_started;
 
         #[cfg(feature = "jobs")]
         if settings.roles.has(ServerRole::Worker) || settings.roles.has(ServerRole::Scheduler) {
@@ -675,29 +702,6 @@ impl Server {
             .await?;
             combined.add_worker(app_worker);
             worker_pool = Some(combined);
-
-            // The scheduler role is gated by `System Settings.enable_scheduler`:
-            // an operator can stop cron jobs from the Desk without relaunching
-            // the process under a different role set.
-            #[cfg(feature = "scheduler")]
-            {
-                let scheduler_role = settings.roles.has(ServerRole::Scheduler);
-                if scheduler_role && !scheduler_enabled {
-                    warn!(
-                        "scheduler role enabled but System Settings.enable_scheduler is off — \
-                         no scheduled jobs will run"
-                    );
-                }
-                if scheduler_role && scheduler_enabled {
-                    let job_runtime: std::sync::Arc<dyn ferris_core::ports::JobRuntime> = job_port
-                        .clone()
-                        .expect("the background role built the default queue above");
-                    let started =
-                        crate::background::start_scheduler(settings, &bg_pool, job_runtime).await?;
-                    late_handles.install_scheduler(started.clone());
-                    scheduler = Some(started);
-                }
-            }
         }
 
         // SRV7: the state-driven producers run for the serve lifetime even in a
