@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use ferris_core::error::JobError;
-use ferris_core::ports::{JobRequest, QueuePort};
+use ferris_core::ports::{BoxResultFuture, JobRequest, JobRuntime, QueuePort, QueueSnapshot};
 use ferris_core::{Error, Result};
 use tokio::runtime::Handle;
 
@@ -68,6 +68,34 @@ impl QueuePort for JobQueuePort {
     }
 }
 
+impl JobRuntime for JobQueuePort {
+    fn enqueue<'a>(&'a self, request: &'a JobRequest) -> BoxResultFuture<'a, String> {
+        Box::pin(async move {
+            let queue_name = request
+                .queue
+                .clone()
+                .unwrap_or_else(|| self.queue.default_queue().to_string());
+            let job =
+                Job::new(request.job_type.clone(), request.payload.clone()).with_queue(queue_name);
+            self.queue.enqueue(job).await
+        })
+    }
+
+    fn snapshot<'a>(&'a self, queue: &'a str) -> BoxResultFuture<'a, QueueSnapshot> {
+        Box::pin(async move {
+            let stats = self.queue.get_queue_stats(queue).await?;
+            Ok(QueueSnapshot {
+                queue: stats.queue_name,
+                queued: stats.queued,
+                processing: stats.processing,
+                completed: stats.completed,
+                failed: stats.failed,
+                dead_letter: stats.dead_letter,
+            })
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -86,7 +114,7 @@ mod tests {
         queue.init().await.expect("queue schema");
         let port = JobQueuePort::new(queue.clone());
 
-        port.enqueue(&JobRequest::new("sample", ferris_core::Value::Null))
+        QueuePort::enqueue(&port, &JobRequest::new("sample", ferris_core::Value::Null))
             .expect("accepted");
 
         // The adapter enqueues on a spawned task; yield until it lands.

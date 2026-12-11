@@ -22,7 +22,7 @@ mod i18n;
 #[cfg(feature = "wasm")]
 mod method_bridge;
 pub(crate) mod modules;
-mod notifier;
+pub(crate) mod notifier;
 mod oauth;
 #[cfg(any(feature = "web", feature = "cms"))]
 mod pages;

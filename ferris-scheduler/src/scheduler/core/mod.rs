@@ -591,5 +591,15 @@ impl Scheduler {
     }
 }
 
+impl ferris_core::ports::SchedulerRuntime for Scheduler {
+    fn trigger<'a>(&'a self, schedule_id: &'a str) -> ferris_core::ports::BoxResultFuture<'a, ()> {
+        Box::pin(async move { self.trigger_now(schedule_id).await })
+    }
+
+    fn is_leader(&self) -> bool {
+        Scheduler::is_leader(self)
+    }
+}
+
 #[cfg(test)]
 mod tests;

@@ -514,11 +514,20 @@ impl Server {
         ferris_api::report_filters::install();
 
         let handles = ferris_core::ports::ServiceHandles::new();
+        // The runtime ports a module consumes instead of naming a vertical. The
+        // clock and the egress policy are host-wide; the egress defaults are the
+        // strict ones (no unrestricted calls, no private targets), and a caller
+        // that holds a grant builds its own policy for that call.
+        handles.install_clock(std::sync::Arc::new(ferris_core::ports::SystemClock));
+        handles.install_egress(std::sync::Arc::new(
+            crate::plugin_net::egress::EgressPolicy::from_env(false, false),
+        ));
+        handles.install_notifier(crate::router::notifier::realtime_notifier());
         #[cfg(feature = "jobs")]
         if let Some(queue) = &app_queue {
-            handles.install_queue(std::sync::Arc::new(ferris_jobs::ports::JobQueuePort::new(
-                queue.clone(),
-            )));
+            let port = std::sync::Arc::new(ferris_jobs::ports::JobQueuePort::new(queue.clone()));
+            handles.install_queue(port.clone());
+            handles.install_jobs(port);
         }
         #[cfg(feature = "email")]
         if let Some(hub) = &email_hub {
@@ -535,6 +544,10 @@ impl Server {
             None => session_handlers,
         };
 
+        // The scheduler starts after the modules boot (wave 2 moves that earlier);
+        // the clone reaches the same `OnceLock`s, so a later installation is
+        // visible to everything that kept the bag.
+        let late_handles = handles.clone();
         let service_ctx = ferris_api::ServiceContext {
             db: pool.clone(),
             auth: auth_state.clone(),
@@ -658,9 +671,10 @@ impl Server {
                     );
                 }
                 if scheduler_role && scheduler_enabled {
-                    scheduler = Some(
-                        crate::background::start_scheduler(settings, &bg_pool, app_queue).await?,
-                    );
+                    let started =
+                        crate::background::start_scheduler(settings, &bg_pool, app_queue).await?;
+                    late_handles.install_scheduler(started.clone());
+                    scheduler = Some(started);
                 }
             }
         }

@@ -102,6 +102,16 @@ pub fn host_in(allowed: &[String], host: &str) -> bool {
     })
 }
 
+impl ferris_core::ports::EgressPolicy for EgressPolicy {
+    fn allows_host(&self, host: &str) -> bool {
+        self.unrestricted || host_in(&self.allowed_hosts, host)
+    }
+
+    fn allows_address(&self, ip: IpAddr) -> bool {
+        self.allows_address(ip)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
