@@ -77,4 +77,27 @@ engine and a sibling test that installs a fixture policy could interleave.
 
 ## Commands run for the whole tree (final gate)
 
-See the tail of this file; filled when the full gate finishes.
+Core (`FerrisCore`) on the committed tree:
+
+- `cargo fmt --all -- --check` → **clean**
+- `cargo test --workspace -j 2` → every target green except `ferris-api` under
+  **unbounded** test parallelism, where
+  `store::tests::customization::a_custom_field_written_through_the_doctype_reaches_effective_meta`
+  hit `Database(PoolExhausted)`; the same test passes alone and the whole crate
+  passes with `--test-threads=8` (**423 passed, 0 failed**). This is a
+  pre-existing harness/pool limit, not a logic failure; recorded as a known
+  flake.
+- `cargo clippy -p ferris-core -p ferris-auth -p ferris-api -p ferris-db -p ferris-document --all-targets` → warnings only, all pre-existing
+  style categories; no error, none introduced in the touched files.
+
+Framework (`FerrisFramework`) on the committed tree:
+
+- `cargo fmt --all -- --check` → **clean**
+- `cargo test --workspace -j 2` → all targets `ok`, no failure
+- `cargo clippy -p ferris-server -p ferris-wasm -p ferris-realtime -p ferris-website -p ferris-integrations --all-targets --all-features` → warnings only, pre-existing; the touched files add none
+
+Commits:
+
+- Framework `1a1d43f` (wave 0 + layout), then `29a7146`, `82b35e3`.
+- Core `4eb044c` (wave 0 + layout), then `982c407`, `ae47188`.
+

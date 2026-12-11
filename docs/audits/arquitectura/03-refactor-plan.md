@@ -1,5 +1,10 @@
 # Refactor plan
 
+Execution status: **in progress**. Wave 0 (safety) and wave 5 (layout) are done
+and verified; wave 3 is partial. The evidence for every executed item, with the
+commands that prove it, is in [`PROGRESS.md`](PROGRESS.md). The text below is the
+plan as approved; where a wave is done, the checkbox in its heading says so.
+
 Seven waves. Each wave has a contract (what is true at the end), an order (why
 this before that), and gates. Waves 0–2 remove duplication and publish the
 seams; waves 3–5 use them to make each crate a world; waves 6–7 fix the surface
