@@ -99,8 +99,13 @@ Proof: `cargo test -p ferris-wasm --test epoch_deadline` (1 passed),
 `cargo test -p ferris-server --lib server::tests` (8 passed), and
 `grep wasmtime ferris-server/Cargo.toml` returns nothing.
 
-Still open in wave 6: `sqlx` (`DbPool`, `DbRow`) and `redis` (`JobQueue::new`)
-in public signatures, and narrowing the `pub mod` surface crate by crate.
+Second item done: `redis::Client` left the public API (`JobQueue::from_url` owns
+it; `new` is crate-private), and `ferris-server`/`ferris-wasm` dropped the
+`redis` dependency. Proof: `ferris-jobs --lib` 45, `cargo check -p ferris-server
+-p ferris-wasm -p ferris-cli --all-targets` clean.
+
+Still open in wave 6: `sqlx` (`DbPool`, `DbRow`) in public signatures, and
+narrowing the `pub mod` surface crate by crate.
 
 ## Wave 7.2 — Generated facts and the missing guard: DONE (guard + facts)
 
