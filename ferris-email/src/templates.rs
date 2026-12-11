@@ -350,8 +350,8 @@ pub mod builtin {
             "welcome".to_string(),
             "Welcome to {{ app_name }}!".to_string(),
         )
-        .with_html(include_str!("templates/welcome.html").to_string())
-        .with_text(include_str!("templates/welcome.txt").to_string())
+        .with_html(include_str!("templates_assets/welcome.html").to_string())
+        .with_text(include_str!("templates_assets/welcome.txt").to_string())
         .with_variables(vec![
             "app_name".to_string(),
             "user_name".to_string(),
@@ -364,8 +364,8 @@ pub mod builtin {
             "password_reset".to_string(),
             "Reset your password".to_string(),
         )
-        .with_html(include_str!("templates/password_reset.html").to_string())
-        .with_text(include_str!("templates/password_reset.txt").to_string())
+        .with_html(include_str!("templates_assets/password_reset.html").to_string())
+        .with_text(include_str!("templates_assets/password_reset.txt").to_string())
         .with_variables(vec![
             "reset_url".to_string(),
             "user_name".to_string(),
@@ -375,8 +375,8 @@ pub mod builtin {
 
     pub fn notification_template() -> EmailTemplate {
         EmailTemplate::new("notification".to_string(), "{{ title }}".to_string())
-            .with_html(include_str!("templates/notification.html").to_string())
-            .with_text(include_str!("templates/notification.txt").to_string())
+            .with_html(include_str!("templates_assets/notification.html").to_string())
+            .with_text(include_str!("templates_assets/notification.txt").to_string())
             .with_variables(vec![
                 "title".to_string(),
                 "message".to_string(),
@@ -390,8 +390,8 @@ pub mod builtin {
             "invoice".to_string(),
             "Invoice {{ invoice_number }}".to_string(),
         )
-        .with_html(include_str!("templates/invoice.html").to_string())
-        .with_text(include_str!("templates/invoice.txt").to_string())
+        .with_html(include_str!("templates_assets/invoice.html").to_string())
+        .with_text(include_str!("templates_assets/invoice.txt").to_string())
         .with_variables(vec![
             "invoice_number".to_string(),
             "customer_name".to_string(),

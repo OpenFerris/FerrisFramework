@@ -4,6 +4,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
+use ferris_core::net;
 use reqwest::redirect::Attempt;
 
 /// Connect-time DNS guard: one resolution per connection, and the addresses
@@ -42,7 +43,7 @@ impl reqwest::dns::Resolve for GuardedResolver {
                 )) as DnsError);
             }
             if !allow_private
-                && let Some(private) = addrs.iter().find(|addr| ip_is_private(addr.ip()))
+                && let Some(private) = addrs.iter().find(|addr| net::is_private(addr.ip()))
             {
                 return Err(Box::new(std::io::Error::new(
                     std::io::ErrorKind::PermissionDenied,
@@ -134,35 +135,7 @@ pub(super) fn host_is_private_literal(host: &str) -> bool {
     if host.eq_ignore_ascii_case("localhost") {
         return true;
     }
-    host.parse::<IpAddr>().is_ok_and(|addr| ip_is_private(addr))
-}
-
-/// Whether an address is outside the public unicast ranges.
-pub(super) fn ip_is_private(addr: IpAddr) -> bool {
-    match addr {
-        IpAddr::V4(v4) => {
-            let [a, b, _, _] = v4.octets();
-            v4.is_loopback()
-                || v4.is_private()
-                || v4.is_link_local()
-                || v4.is_unspecified()
-                || v4.is_broadcast()
-                // 192.0.2.0/24, 198.51.100.0/24 and 203.0.113.0/24 (TEST-NET).
-                || (a == 192 && b == 0 && v4.octets()[2] == 2)
-                || (a == 198 && b == 51 && v4.octets()[2] == 100)
-                || (a == 203 && b == 0 && v4.octets()[2] == 113)
-                // 100.64.0.0/10 carrier-grade NAT.
-                || (a == 100 && (64..=127).contains(&b))
-        }
-        IpAddr::V6(v6) => {
-            v6.is_loopback()
-                || v6.is_unspecified()
-                // Unique local (fc00::/7) and link-local (fe80::/10).
-                || (v6.segments()[0] & 0xfe00) == 0xfc00
-                || (v6.segments()[0] & 0xffc0) == 0xfe80
-                || v6.to_ipv4_mapped().is_some_and(|v4| ip_is_private(v4.into()))
-        }
-    }
+    host.parse::<IpAddr>().is_ok_and(net::is_private)
 }
 
 /// The request/response body cap a plugin gets when the operator does not set
@@ -198,13 +171,7 @@ impl HttpPolicy {
     pub fn from_env() -> Self {
         let allowed_hosts = std::env::var("FERRIS_HTTP_ALLOWED_HOSTS").map_or_else(
             |_| vec!["localhost".to_string(), "127.0.0.1".to_string()],
-            |raw| {
-                raw.split(',')
-                    .map(str::trim)
-                    .filter(|host| !host.is_empty())
-                    .map(str::to_string)
-                    .collect()
-            },
+            |raw| net::parse_allow_list(&raw),
         );
         let max_body_bytes = std::env::var("FERRIS_HTTP_MAX_BODY")
             .ok()
@@ -329,7 +296,7 @@ impl HttpPolicy {
             return Ok(());
         };
         for addr in addrs {
-            if ip_is_private(addr.ip()) {
+            if net::is_private(addr.ip()) {
                 anyhow::bail!(
                     "`{host}` resolves to the private address {} and `allow-private` is not \
                      granted to this call",

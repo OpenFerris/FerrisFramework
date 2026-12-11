@@ -70,7 +70,8 @@ pub use host::{
     set_stream_service, sms_port, stream_service, wit_client_identity,
 };
 pub use host_impl::{
-    RealHostApi, RealHostState, SmsWebhookConfig, WebhookSms, install_sms_from_env,
+    CONFIG_TABLE, RealHostApi, RealHostState, SmsWebhookConfig, WebhookSms, config_table_columns,
+    config_table_ddl, install_sms_from_env,
 };
 pub use http::sanitize_response_headers;
 pub use metrics::{

@@ -13,6 +13,8 @@
 //! immediately (one catch-all) but its `/desk/<app>` pages need a restart, like
 //! every declared route (`plugin_routes::mod`).
 
+use std::sync::Arc;
+
 #[cfg(feature = "web")]
 use axum::Router;
 use axum::body::Body;
@@ -20,11 +22,12 @@ use axum::extract::{Path, Request, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::any;
-#[cfg(feature = "web")]
 use ferris_auth::User;
+use ferris_core::ClientIdentity;
 use ferris_wasm::descriptor::{NetworkSpec, RouteSpec};
 use ferris_wasm::{PluginStore, Request as PluginRequest, RouteAuth};
 
+use super::csrf::require_csrf_gate;
 use super::plugin_http::{PluginUser, plugin_response, to_wit_request_with_limit};
 use super::plugins::run_plugin;
 use super::state::AppState;
@@ -40,13 +43,16 @@ pub(super) const PAGE_ROUTE_ID: &str = "page";
 ///
 /// Mounted outside the `/api/*` router because `/api/plugins` is not a child the
 /// framework's resource permissions own, and the app's own JSON API must not
-/// inherit them. It carries **no** `require_auth_or_device`/`require_csrf`
-/// layer: the mount only resolves the optional caller (`bind_plugin_user`) and
-/// the mTLS facts (`bind_client_identity`), and [`dispatch`] enforces the policy
-/// the app declares for the matched route — `session` (with CSRF on cookie
-/// mutations), `capability`, or an explicitly public `none`, defaulting to
-/// `session` for anything undeclared. A layer cannot decide per path, and a
-/// router-wide session gate would make the documented public webhook impossible.
+/// inherit them. It carries **no** `require_auth_or_device` layer: the mount
+/// only resolves the optional caller (`bind_plugin_user`) and the mTLS facts
+/// (`bind_client_identity`), and [`dispatch`] enforces the policy the app
+/// declares for the matched route — `session`, `capability`, or an explicitly
+/// public `none`, defaulting to `session` for anything undeclared.
+///
+/// The CSRF gate is not a router layer either: the same prefix serves public
+/// `none` webhooks and `capability` callers. A `session` mutation is handed to
+/// the canonical [`require_csrf`](ferris_auth::middleware::require_csrf) gate
+/// inside [`dispatch`], once the policy is known.
 pub(super) fn api_router() -> Router<AppState> {
     Router::new().route("/api/plugins/{app}/{*rest}", any(api_dispatch))
 }
@@ -102,40 +108,6 @@ fn path_prefix(declared: &str, path: &str) -> bool {
     path == declared || path.starts_with(&format!("{declared}/"))
 }
 
-/// CSRF for cookie-authenticated mutations, mirroring the API middleware:
-/// safe methods and a caller with no session cookie are exempt. The token is
-/// read from the same `tower-sessions` record the REST gate uses.
-pub(super) async fn csrf_ok(app: &AppState, headers: &axum::http::HeaderMap) -> bool {
-    let cookie_name = &app.auth.config.cookie_name;
-    let Some(sid) = headers
-        .get(axum::http::header::COOKIE)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|raw| {
-            raw.split(';')
-                .filter_map(|pair| pair.trim().split_once('='))
-                .find(|(name, _)| *name == cookie_name)
-                .map(|(_, value)| value.to_string())
-        })
-    else {
-        return true;
-    };
-    let Some(token) = headers
-        .get("x-csrf-token")
-        .and_then(|value| value.to_str().ok())
-    else {
-        return false;
-    };
-    let Some(store) = &app.auth.session_store else {
-        return false;
-    };
-    match store.session_csrf(&sid).await {
-        Ok(Some(stored)) => {
-            ferris_auth::crypto::constant_time_eq(stored.as_bytes(), token.as_bytes())
-        }
-        _ => false,
-    }
-}
-
 /// A `capability(name)` route: the caller sends the provisioned token in
 /// `x-ferris-capability`; an unprovisioned capability is refused (403), not
 /// treated as a bad token.
@@ -147,11 +119,12 @@ async fn capability_ok(
 ) -> bool {
     use ferris_core::Value;
     use ferris_db::Stmt;
+    use ferris_wasm::CONFIG_TABLE;
     let key = format!("route.{capability}.token");
     let row = plugins
         .pool()
         .fetch_optional(&Stmt::new(
-            "SELECT value FROM tabAppConfig WHERE plugin = ? AND key = ?",
+            format!("SELECT value FROM {CONFIG_TABLE} WHERE plugin = ? AND key = ?"),
             vec![Value::from(name), Value::from(key.as_str())],
         ))
         .await
@@ -170,6 +143,22 @@ async fn capability_ok(
             .zip(expected.bytes())
             .fold(0u8, |acc, (a, b)| acc | (a ^ b))
             == 0
+}
+
+/// Everything the guest forward needs that is known before the CSRF gate runs.
+///
+/// Cloneable so the gate can hand the request to a continuation without
+/// re-resolving the plugin, the policy or the caller.
+#[derive(Clone)]
+struct Forward {
+    plugins: Arc<PluginStore>,
+    name: String,
+    path: String,
+    route_id: String,
+    user: Option<User>,
+    client_identity: Option<ClientIdentity>,
+    request_id: Option<String>,
+    started: std::time::Instant,
 }
 
 /// Forward one request to the app that owns the first path segment.
@@ -224,22 +213,60 @@ async fn dispatch(
         *req.method(),
         axum::http::Method::GET | axum::http::Method::HEAD | axum::http::Method::OPTIONS
     );
+    let forward = Forward {
+        plugins,
+        name: name.to_string(),
+        path,
+        route_id,
+        user,
+        client_identity,
+        request_id,
+        started,
+    };
     match &auth {
+        // An explicitly public route owns its own authorization (a webhook
+        // signature, for example): there is no ambient credential for CSRF to
+        // protect, so the gate is deliberately skipped.
         RouteAuth::None => {}
         RouteAuth::Session => {
-            if user.is_none() {
+            if forward.user.is_none() {
                 return StatusCode::UNAUTHORIZED.into_response();
             }
-            if mutating && !csrf_ok(app, req.headers()).await {
-                return StatusCode::FORBIDDEN.into_response();
+            if mutating {
+                // The same prefix also serves public `none` and `capability`
+                // routes, so the CSRF gate cannot be a router layer. Hand the
+                // mutation to the canonical REST gate once the policy is known.
+                return require_csrf_gate(&app.auth, req, move |req| {
+                    let forward = forward.clone();
+                    async move { forward_to_guest(forward, req).await }
+                })
+                .await;
             }
         }
+        // A provisioned capability token is a non-ambient credential, verified
+        // by `capability_ok`; it never rides a browser cookie, so no CSRF.
         RouteAuth::Capability(capability) => {
-            if !capability_ok(plugins.as_ref(), name, capability, req.headers()).await {
+            if !capability_ok(forward.plugins.as_ref(), name, capability, req.headers()).await {
                 return StatusCode::UNAUTHORIZED.into_response();
             }
         }
     }
+    forward_to_guest(forward, req).await
+}
+
+/// Send the request to the guest and turn its reply (or failure) into a
+/// response.
+async fn forward_to_guest(forward: Forward, req: Request<Body>) -> Response {
+    let Forward {
+        plugins,
+        name,
+        path,
+        route_id,
+        user,
+        client_identity,
+        request_id,
+        started,
+    } = forward;
     // No plugin-specific byte cap: the request is bounded by the host's global
     // body limit (`[server] body_limit_mb`), the same ceiling every other route
     // of this process has. A cap here would silently truncate an app's API.
@@ -249,10 +276,9 @@ async fn dispatch(
             Err(status) => return status.into_response(),
         };
 
-    let plugin = name.to_string();
     let route = route_id;
     let outcome =
-        run_plugin(plugins.handle_request_for_route_owned(&plugin, &route, request, user)).await;
+        run_plugin(plugins.handle_request_for_route_owned(&name, &route, request, user)).await;
 
     match outcome {
         Ok(reply) => {

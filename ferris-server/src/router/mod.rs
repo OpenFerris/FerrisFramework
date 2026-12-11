@@ -10,9 +10,11 @@ mod auth_layers;
 mod backups;
 pub(crate) mod base_methods;
 mod build;
+mod capability;
 #[cfg(feature = "report")]
 mod console;
 mod cors;
+mod csrf;
 #[cfg(feature = "web")]
 mod desk;
 mod fallback;

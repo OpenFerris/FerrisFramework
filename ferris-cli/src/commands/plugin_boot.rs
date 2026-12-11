@@ -19,17 +19,15 @@ use ferris_appd::cgroup::{Cgroup, CgroupLimits};
 use ferris_appd::registry::{ProcessApp, ProcessApps};
 use ferris_appd::supervisor::{AppQueue, DEFAULT_APP_NICE};
 use ferris_core::{AppsConfig, Value};
-use ferris_db::{Column, Db, UpsertBuilder, UpsertSet};
-use ferris_wasm::{Descriptor, PluginStore, RuntimeConfig, SharedRuntime};
+use ferris_db::{Db, UpsertBuilder, UpsertSet};
+use ferris_wasm::{
+    CONFIG_TABLE, Descriptor, PluginStore, RuntimeConfig, SharedRuntime, config_table_columns,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tracing::{debug, info, warn};
-
-/// The per-app config table the host reads (`config-get`/`config-set`),
-/// duplicated from `ferris-wasm` so a rename breaks both writers.
-const CONFIG_TABLE: &str = "tabAppConfig";
 
 /// One component on disk and the name it is published under.
 ///
@@ -666,19 +664,10 @@ fn json_value(value: &toml::Value) -> Option<serde_json::Value> {
 ///
 /// The table cannot be created, or a row cannot be upserted.
 pub async fn seed_config(pool: &Db, app: &str, values: &BTreeMap<String, String>) -> Result<()> {
-    // Host-owned storage (`ferris-wasm` creates it too); it must exist before `describe()`.
-    pool.ensure_table(
-        CONFIG_TABLE,
-        &[
-            Column::new("plugin", "VARCHAR(255)")
-                .primary_key()
-                .not_null(),
-            Column::new("key", "VARCHAR(255)").primary_key().not_null(),
-            Column::new("value", "TEXT").not_null(),
-        ],
-    )
-    .await
-    .with_context(|| format!("cannot create {CONFIG_TABLE}"))?;
+    // Host-owned storage (`ferris-wasm` owns the schema); it must exist before `describe()`.
+    pool.ensure_table(CONFIG_TABLE, &config_table_columns())
+        .await
+        .with_context(|| format!("cannot create {CONFIG_TABLE}"))?;
     for (key, value) in values {
         let upsert = UpsertBuilder::new(pool.dialect(), CONFIG_TABLE)
             .values(vec![
@@ -1366,7 +1355,7 @@ mod tests {
 
     fn config_row(rt: &tokio::runtime::Runtime, pool: &Db, key: &str) -> Option<String> {
         let stmt = ferris_db::Stmt::new(
-            "SELECT value FROM tabAppConfig WHERE plugin = ? AND key = ?",
+            format!("SELECT value FROM {CONFIG_TABLE} WHERE plugin = ? AND key = ?"),
             vec![Value::from("demo"), Value::from(key)],
         );
         rt.block_on(pool.fetch_optional(&stmt))

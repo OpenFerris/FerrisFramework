@@ -19,14 +19,14 @@ use axum::{
     routing::{MethodRouter, any, delete, get, head, options, patch, post, put},
 };
 use ferris_appd::protocol::ProcessRoute;
-use ferris_core::Value;
-use ferris_db::{Db, Stmt};
 use tracing::{error, warn};
 
 use crate::client_identity::PluginClientIdentity;
 use crate::router::plugin_http::{PluginUser, plugin_response, to_wit_request_with_limit};
 use crate::router::process_app::ProcessApps;
 use crate::router::state::AppState;
+
+use super::csrf::require_csrf_gate;
 
 const CAPABILITY_HEADER: &str = "x-ferris-capability";
 const RESERVED_PREFIXES: &[&str] = &[
@@ -45,7 +45,6 @@ const RESERVED_PREFIXES: &[&str] = &[
     "/tree",
     "/gantt",
 ];
-const CONFIG_TABLE: &str = "tabAppConfig";
 
 #[derive(Clone)]
 struct ProcessRouteContext {
@@ -152,24 +151,22 @@ async fn authorize_route(
     context: &ProcessRouteContext,
     session_user: Option<ferris_auth::User>,
     headers: &axum::http::HeaderMap,
-    mutating: bool,
 ) -> Result<Option<ferris_auth::User>, StatusCode> {
     match context.auth.as_str() {
         "none" => Ok(None),
-        "session" => {
-            let Some(user) = session_user else {
-                return Err(StatusCode::UNAUTHORIZED);
-            };
-            if mutating && !super::plugin_app::csrf_ok(app, headers).await {
-                return Err(StatusCode::FORBIDDEN);
-            }
-            Ok(Some(user))
-        }
+        "session" => session_user.map(Some).ok_or(StatusCode::UNAUTHORIZED),
         auth if auth.starts_with("capability:") => {
             let capability = auth.trim_start_matches("capability:");
-            if !capability_ok(&app.api.pool, &context.app, capability, headers).await {
-                return Err(StatusCode::UNAUTHORIZED);
-            }
+            let supplied = headers
+                .get(CAPABILITY_HEADER)
+                .and_then(|value| value.to_str().ok());
+            super::capability::authorize_capability(
+                &app.api.pool,
+                &context.app,
+                capability,
+                supplied,
+            )
+            .await?;
             Ok(None)
         }
         other => {
@@ -192,7 +189,7 @@ async fn process_stream_handler(
     let Some(process) = apps.get(&context.app) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let user = match authorize_route(&app, &context, session_user, &headers, false).await {
+    let user = match authorize_route(&app, &context, session_user, &headers).await {
         Ok(user) => user,
         Err(status) => return status.into_response(),
     };
@@ -264,7 +261,7 @@ async fn process_route_handler(
         *req.method(),
         axum::http::Method::GET | axum::http::Method::HEAD | axum::http::Method::OPTIONS
     );
-    let user = match authorize_route(&app, &context, session_user, req.headers(), mutating).await {
+    let user = match authorize_route(&app, &context, session_user, req.headers()).await {
         Ok(user) => user,
         Err(status) => return status.into_response(),
     };
@@ -273,6 +270,33 @@ async fn process_route_handler(
         email: user.email.clone(),
         roles: user.roles.clone(),
     });
+    // A `session` mutation is a cookie-authenticated write: the canonical REST
+    // gate decides it, once the route policy and the caller are known. A
+    // `none` route is deliberately public and a `capability` route carries a
+    // non-ambient token, so neither goes through CSRF.
+    if mutating && context.auth == "session" {
+        return require_csrf_gate(&app.auth, req, move |req| {
+            let process = process.clone();
+            let context = context.clone();
+            let user_context = user_context.clone();
+            let client_identity = client_identity.clone();
+            async move {
+                forward_process(process, context, user_context, client_identity, req).await
+            }
+        })
+        .await;
+    }
+    forward_process(process, context, user_context, client_identity, req).await
+}
+
+/// Send one request to the app process and map its reply.
+async fn forward_process(
+    process: ferris_appd::registry::ProcessApp,
+    context: ProcessRouteContext,
+    user_context: Option<ferris_wasm::UserContext>,
+    client_identity: Option<ferris_core::ClientIdentity>,
+    req: Request<Body>,
+) -> Response {
     let path = tail(&context.path, req.uri().path());
     let request =
         match to_wit_request_with_limit(path, req, client_identity, context.body_limit).await {
@@ -299,36 +323,6 @@ fn tail(prefix: &str, path: &str) -> String {
     } else {
         tail.to_string()
     }
-}
-
-async fn capability_ok(
-    db: &Db,
-    app: &str,
-    capability: &str,
-    headers: &axum::http::HeaderMap,
-) -> bool {
-    let key = format!("route.{capability}.token");
-    let row = db
-        .fetch_optional(&Stmt::new(
-            format!("SELECT value FROM {CONFIG_TABLE} WHERE plugin = ? AND key = ?"),
-            vec![Value::from(app), Value::from(key.as_str())],
-        ))
-        .await
-        .ok()
-        .flatten();
-    let Some(expected) = row.and_then(|row| row.opt_str("value")) else {
-        return false;
-    };
-    let supplied = headers
-        .get(CAPABILITY_HEADER)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or_default();
-    supplied.len() == expected.len()
-        && supplied
-            .bytes()
-            .zip(expected.bytes())
-            .fold(0u8, |acc, (a, b)| acc | (a ^ b))
-            == 0
 }
 
 #[cfg(test)]

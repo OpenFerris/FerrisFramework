@@ -189,6 +189,7 @@ socketioxide = { version = "0.10", features = ["extensions", "state", "tracing"]
 wat = "1"
 wasmtime = { version = "49", default-features = true }
 tower = "0.5"
+tower-sessions = "0.15"
 
 # Dev-dependencies are declared per crate: Cargo has no workspace-level
 # dev-dependency inheritance, and `[workspace.dev-dependencies]` is not a valid

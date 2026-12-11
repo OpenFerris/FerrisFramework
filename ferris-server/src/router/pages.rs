@@ -52,7 +52,7 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 
 use axum::Json;
-use axum::body::to_bytes;
+use axum::body::{Body, to_bytes};
 use axum::extract::{ConnectInfo, Form, FromRequest, Request, State};
 use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::middleware::Next;
@@ -66,6 +66,7 @@ use ferris_website::website::{
 };
 use tracing::warn;
 
+use super::csrf::require_csrf_gate;
 use super::fallback::not_found_fallback;
 use super::security::CspNonce;
 use super::state::AppState;
@@ -202,15 +203,15 @@ const MAX_SUBMISSION_BYTES: usize = 256 * 1024;
 #[allow(clippy::too_many_lines, clippy::large_futures)]
 pub(super) async fn website_form_submit(
     State(state): State<AppState>,
-    request: Request,
+    mut request: Request,
 ) -> Response {
     let path = normalize_route(request.uri().path());
     let Ok(PublicRoute::Form(form)) = resolve_public_route(&state.api.pool, &path).await else {
         return not_found_fallback(request).await;
     };
-    // Resolve the caller and the session's CSRF proof before the request is
-    // consumed by the body parser.
-    let session_csrf = ferris_auth::login::csrf_from_extensions(request.extensions()).await;
+    // Resolve the caller before the request is consumed by the body parser. The
+    // session's own record travels in the extensions and is kept for the CSRF
+    // gate, which reads it exactly like the REST API's gate does.
     let user = ferris_auth::middleware::resolve_principal(
         request.headers(),
         request.extensions(),
@@ -222,6 +223,7 @@ pub(super) async fn website_form_submit(
         .get::<ConnectInfo<SocketAddr>>()
         .map(|info| info.0);
     let headers = request.headers().clone();
+    let extensions = std::mem::take(request.extensions_mut());
     // Two buckets: the TCP peer (cheap flood guard) and the session account.
     // Neither can multiply the budget by rotating a forwarding header.
     let ip_key = format!("website-form:{path}:ip:{}", caller_key(peer));
@@ -243,22 +245,47 @@ pub(super) async fn website_form_submit(
             return ferris_api::router::error_response(error);
         }
     };
-    if !csrf_ok(
-        &state,
-        &headers,
-        session_csrf.as_deref(),
-        field_csrf.as_deref(),
-    ) {
-        FORM_LIMITER.record_failure(&ip_key);
-        if let Some(key) = &identity_key {
-            FORM_LIMITER.record_failure(key);
+    // A guest has no ambient credential to ride, so a public form stays open
+    // and the browser `Origin`/`Host` comparison is its only cross-origin
+    // guard. A caller holding a session *is* a cookie-authenticated mutation,
+    // and that proof belongs to the canonical REST gate: no local comparison
+    // and no local cookie reader.
+    let refused = if ferris_auth::middleware::session_cookie(&state.auth.config, &headers).is_some()
+    {
+        let mut proof = Request::new(Body::empty());
+        *proof.method_mut() = Method::POST;
+        *proof.headers_mut() = headers.clone();
+        // An HTML form cannot set a header: the hidden `_csrf` field is the
+        // header's equivalent, and only when no header was sent. The comparison
+        // still happens in the gate.
+        if proof.headers().get(ferris_auth::CSRF_HEADER).is_none()
+            && let Some(token) = field_csrf
+            && let Ok(value) = token.parse()
+        {
+            proof.headers_mut().insert(ferris_auth::CSRF_HEADER, value);
         }
-        return ferris_api::router::error_response(Error::Authz(
+        *proof.extensions_mut() = extensions;
+        let response = require_csrf_gate(&state.auth, proof, |_| async {
+            StatusCode::NO_CONTENT.into_response()
+        })
+        .await;
+        (response.status() == StatusCode::FORBIDDEN).then_some(response)
+    } else if origin_matches(&headers) {
+        None
+    } else {
+        Some(ferris_api::router::error_response(Error::Authz(
             ferris_core::AuthzError::PermissionDenied {
                 action: "submit".to_string(),
                 resource: form.name.clone(),
             },
-        ));
+        )))
+    };
+    if let Some(refused) = refused {
+        FORM_LIMITER.record_failure(&ip_key);
+        if let Some(key) = &identity_key {
+            FORM_LIMITER.record_failure(key);
+        }
+        return refused;
     }
     if !form.can_submit(user.as_ref()) {
         FORM_LIMITER.record_failure(&ip_key);
@@ -487,44 +514,12 @@ fn text_response(status: StatusCode, content_type: &'static str, body: String) -
         .into_response()
 }
 
-/// Whether the submission carries a valid anti-CSRF proof.
-///
-/// A caller with a session cookie must present that session's token, in the
-/// `X-CSRF-Token` header or the hidden `_csrf` field. A guest has no ambient
-/// credential to ride, so there is nothing a forged cross-site request could
-/// gain — but the browser `Origin` is still compared with `Host` when present,
-/// which is the cheap check that catches a cross-origin form post.
-fn csrf_ok(
-    state: &AppState,
-    headers: &HeaderMap,
-    session_csrf: Option<&str>,
-    field_token: Option<&str>,
-) -> bool {
-    let has_session = cookie_value(headers, &state.auth.config.cookie_name).is_some();
-    if !has_session {
-        return origin_matches(headers);
-    }
-    let token = headers
-        .get(ferris_auth::CSRF_HEADER.as_str())
-        .and_then(|value| value.to_str().ok())
-        .or(field_token);
-    let (Some(stored), Some(token)) = (session_csrf, token) else {
-        return false;
-    };
-    ferris_auth::crypto::constant_time_eq(stored.as_bytes(), token.as_bytes())
-}
-
-/// A named cookie from the raw `Cookie` header.
-fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
-    let raw = headers.get(header::COOKIE)?.to_str().ok()?;
-    raw.split(';')
-        .filter_map(|pair| pair.split_once('='))
-        .find(|(key, _)| key.trim() == name)
-        .map(|(_, value)| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-}
-
 /// Whether a browser `Origin` matches the request `Host`.
+///
+/// Only the guest branch of [`website_form_submit`] uses this: a caller with no
+/// session has no CSRF token to present, so the `Origin` comparison is the one
+/// cross-origin signal a public form can check. A session-holder goes through
+/// the canonical gate instead.
 fn origin_matches(headers: &HeaderMap) -> bool {
     let origin = headers
         .get(header::ORIGIN)
@@ -646,22 +641,6 @@ mod tests {
 
         headers.remove(header::ORIGIN);
         assert!(origin_matches(&headers));
-    }
-
-    #[test]
-    fn the_session_cookie_is_read_by_name() {
-        let mut headers = HeaderMap::new();
-        headers.insert(
-            header::COOKIE,
-            "theme=dark; ferris_session=abc123; other=1"
-                .parse()
-                .expect("valid cookie header"),
-        );
-        assert_eq!(
-            cookie_value(&headers, "ferris_session").as_deref(),
-            Some("abc123")
-        );
-        assert!(cookie_value(&headers, "missing").is_none());
     }
 
     /// The database is only consulted for paths that could name a page: the

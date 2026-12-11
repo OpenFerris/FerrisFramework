@@ -42,6 +42,10 @@ impl ServerStreams {
             .admit("io::dns-serve", super::super::MAX_DATAGRAM_SOCKETS)?;
         let parsed = Zone::parse(zone)?;
         let host = dns_host(zone.address.as_deref());
+        // A DNS zone bound to `0.0.0.0`/`::` is the same exposure as a wildcard
+        // UDP listener: it publishes the service on every interface, so it
+        // needs the same operator grant.
+        self.admit_bind(app, &host, "io::dns-serve").await?;
         let ip: IpAddr = host
             .parse()
             .with_context(|| format!("io::dns-serve: `{host}` is not an IP address"))?;

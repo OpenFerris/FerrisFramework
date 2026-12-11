@@ -6,7 +6,8 @@ use ferris_wasm::{
 };
 
 use super::RouteMode;
-use super::mount::{CAPABILITY_HEADER, constant_time_eq, tail};
+use super::mount::{CAPABILITY_HEADER, tail};
+use crate::router::capability::token_matches;
 use super::table::{RouteConflict, RouteTable, normalize_path};
 
 fn network(routes: Vec<RouteSpec>) -> NetworkSpec {
@@ -305,10 +306,10 @@ fn paths_are_normalized_before_comparison() {
 /// The capability comparison has no early exit and refuses a length mismatch.
 #[test]
 fn the_capability_token_comparison_is_constant_time_and_exact() {
-    assert!(constant_time_eq(b"token", b"token"));
-    assert!(!constant_time_eq(b"token", b"tokeN"));
-    assert!(!constant_time_eq(b"token", b"token "));
-    assert!(!constant_time_eq(b"", b"x"));
+    assert!(token_matches("token", "token"));
+    assert!(!token_matches("token", "tokeN"));
+    assert!(!token_matches("token", "token "));
+    assert!(!token_matches("", "x"));
 }
 
 /// The header name is part of the contract the guest never sees.

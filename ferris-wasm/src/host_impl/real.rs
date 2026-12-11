@@ -15,12 +15,11 @@
 //! per instance — and a reachable Redis is preferred over the durable `jobs`
 //! table, exactly as before.
 
-use super::config::CONFIG_TABLE;
+use super::config::{CONFIG_TABLE, config_table_columns};
 use super::http::HttpPolicy;
 use crate::host::{ExecutionContext, RequestContext, StreamInfo};
 use ferris_auth::user::User;
 use ferris_db::Db;
-use ferris_db::sql::Column;
 use ferris_document::engine::DocumentEngine;
 use ferris_jobs::JobQueue;
 use parking_lot::Mutex;
@@ -56,18 +55,9 @@ impl HostServices {
         // The per-app config table is host-owned storage; create it on first
         // use (idempotent, dialect-aware). A failure here only disables the
         // `config` imports — the rest of the host keeps serving.
-        if let Err(e) = crate::setup::block_on(
-            pool.ensure_table(
-                CONFIG_TABLE,
-                &[
-                    Column::new("plugin", "VARCHAR(255)")
-                        .primary_key()
-                        .not_null(),
-                    Column::new("key", "VARCHAR(255)").primary_key().not_null(),
-                    Column::new("value", "TEXT").not_null(),
-                ],
-            ),
-        ) {
+        if let Err(e) =
+            crate::setup::block_on(pool.ensure_table(CONFIG_TABLE, &config_table_columns()))
+        {
             tracing::warn!(error = %e, "app config table not created; `config` imports are disabled");
         }
 

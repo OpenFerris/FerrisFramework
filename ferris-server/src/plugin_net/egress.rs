@@ -13,6 +13,12 @@
 use std::net::{IpAddr, SocketAddr};
 
 use anyhow::Result;
+use ferris_core::net;
+
+/// The single outbound rule lives in `ferris-core`; keep the old name for the
+/// importers that predate it.
+pub use ferris_core::net::is_private as ip_is_private;
+pub use ferris_core::net::is_wildcard_bind;
 
 /// The outbound policy of one stream connection.
 #[derive(Debug, Clone)]
@@ -32,13 +38,7 @@ impl EgressPolicy {
     pub fn from_env(unrestricted: bool, allow_private: bool) -> Self {
         let allowed_hosts = std::env::var("FERRIS_HTTP_ALLOWED_HOSTS").map_or_else(
             |_| vec!["localhost".to_string(), "127.0.0.1".to_string()],
-            |raw| {
-                raw.split(',')
-                    .map(str::trim)
-                    .filter(|host| !host.is_empty())
-                    .map(str::to_string)
-                    .collect()
-            },
+            |raw| net::parse_allow_list(&raw),
         );
         Self {
             allowed_hosts,
@@ -90,18 +90,6 @@ impl EgressPolicy {
     }
 }
 
-/// Whether `host` is a wildcard bind (`0.0.0.0`, `::`, or empty): binding it
-/// publishes the socket on every interface, which is the exposure
-/// [`crate::plugin_net::streams`] refuses unless the app holds the grant.
-pub fn is_wildcard_bind(host: &str) -> bool {
-    let host = host.trim();
-    let host = host
-        .strip_prefix('[')
-        .and_then(|rest| rest.strip_suffix(']'))
-        .unwrap_or(host);
-    host.is_empty() || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_unspecified())
-}
-
 /// Whether `host` is named by an allow-list entry: exact match or `*.suffix`.
 pub fn host_in(allowed: &[String], host: &str) -> bool {
     let host = host.to_lowercase();
@@ -112,30 +100,6 @@ pub fn host_in(allowed: &[String], host: &str) -> bool {
             |suffix| host == suffix || host.ends_with(&format!(".{suffix}")),
         )
     })
-}
-
-/// Whether an address is outside the public unicast ranges.
-pub fn ip_is_private(addr: IpAddr) -> bool {
-    match addr {
-        IpAddr::V4(v4) => {
-            let [a, b, _, _] = v4.octets();
-            v4.is_loopback()
-                || v4.is_private()
-                || v4.is_link_local()
-                || v4.is_unspecified()
-                || v4.is_broadcast()
-                || (a == 100 && (64..=127).contains(&b))
-        }
-        IpAddr::V6(v6) => {
-            v6.is_loopback()
-                || v6.is_unspecified()
-                || (v6.segments()[0] & 0xfe00) == 0xfc00
-                || (v6.segments()[0] & 0xffc0) == 0xfe80
-                || v6
-                    .to_ipv4_mapped()
-                    .is_some_and(|v4| ip_is_private(v4.into()))
-        }
-    }
 }
 
 #[cfg(test)]
@@ -161,6 +125,16 @@ mod tests {
         }
         for raw in ["93.184.216.34", "2001:4860:4860::8888"] {
             assert!(!ip_is_private(raw.parse().unwrap()), "{raw}");
+        }
+    }
+
+    /// Both egress surfaces now share `ferris_core::net::is_private`, so the
+    /// stream path refuses the documentation ranges the HTTP path always did.
+    #[test]
+    fn test_net_ranges_are_refused_on_the_stream_path() {
+        for raw in ["192.0.2.1", "198.51.100.7", "203.0.113.42"] {
+            assert!(ip_is_private(raw.parse().unwrap()), "{raw}");
+            assert!(!EgressPolicy::from_env(false, false).allows_address(raw.parse().unwrap()));
         }
     }
 

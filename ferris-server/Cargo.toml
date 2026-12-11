@@ -41,7 +41,7 @@ api = []
 cms = ["dep:ferris-website"]
 # The Desk is the Solid SPA: `web` adds its static terminal on top of `cms`,
 # nothing is server-rendered and no Leptos dependency is linked.
-web = ["cms", "dep:tower"]
+web = ["cms"]
 realtime = ["dep:ferris-realtime", "dep:socketioxide"]
 jobs = ["dep:ferris-jobs", "dep:redis"]
 scheduler = ["jobs", "dep:ferris-scheduler"]
@@ -133,7 +133,7 @@ sha2 = { workspace = true }
 time = { workspace = true }
 tokio = { workspace = true }
 tokio-rustls = { workspace = true }
-tower = { workspace = true, optional = true }
+tower = { workspace = true }
 tower-http = { workspace = true }
 tracing = { workspace = true }
 uuid = { workspace = true }
@@ -142,7 +142,9 @@ x509-parser = { workspace = true }
 [dev-dependencies]
 wat = { workspace = true }
 wasmtime = { workspace = true }
-tower = { workspace = true }
+# The app-namespace CSRF test drives the canonical gate with a real
+# `tower-sessions` record; there is no production dependency on the crate.
+tower-sessions = { workspace = true }
 
 # Integration tests that drive the plugin host (a wasm guest, the app's
 # sockets) need the `wasm` feature; declaring it here keeps
