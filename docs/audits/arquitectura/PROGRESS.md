@@ -34,9 +34,16 @@ answers `Unsupported` instead of opening a second engine. Proof:
 `ferris-core ports` 6, `ferris-scheduler --lib` 41, `ferris-wasm scheduler` 10,
 `ferris-appd --lib` 5, `ferris-server router` 117.
 
+The email vertical boots itself: `EmailHub`, `build_hub`, the mailer adapter and
+the IMAP pollers moved into `ferris-email`, and `EmailModule::boot` builds them
+from `ServiceContext` (config, db, `JobRuntime`), installs the hub once and owns
+the pollers until `shutdown`. The server keeps only the worker, because it owns
+`WorkerPool`. Proof: `ferris-email --lib` 57, `ferris-server --lib` 282,
+`cargo check --workspace --all-features` clean.
+
 Still open in wave 2: the data jobs and the plugin fallback are server-owned (they
-are host behaviour, not a vertical's); email/filestore/observability still start
-from `run.rs`; `ferris-wasm` still builds its own **job** queue in
+are host behaviour, not a vertical's); filestore/observability still start from
+`run.rs`; `ferris-wasm` still builds its own **job** queue in
 `host_impl/real.rs` when no handle is available.
 
 ## Wave 1 — Runtime ports: DONE
