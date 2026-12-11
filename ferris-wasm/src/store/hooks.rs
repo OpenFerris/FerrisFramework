@@ -39,14 +39,17 @@ fn plugin_error_to_core(err: &crate::WasmError) -> ferris_core::Error {
                     name: message.clone(),
                 })
             }
+            // The guest's kind declares one status, and every door answers the
+            // same one: a rate limit is `429` (the core variant that carries the
+            // retry window), a timeout is `504`. Mapping them onto `Validation`
+            // here made the same guest error a `422` on this path and a `429`/`504`
+            // on the virtual-provider path.
             crate::PluginErrorKind::RateLimited(seconds) => {
-                ferris_core::Error::Validation(ValidationError::Invalid(format!(
-                    "rate limited, retry after {seconds}s: {message}"
-                )))
+                ferris_core::Error::Auth(ferris_core::AuthError::TooManySessions(*seconds))
             }
-            crate::PluginErrorKind::Timeout => ferris_core::Error::Validation(
-                ValidationError::Invalid(format!("plugin timed out: {message}")),
-            ),
+            crate::PluginErrorKind::Timeout => {
+                ferris_core::Error::Job(ferris_core::JobError::Timeout)
+            }
             crate::PluginErrorKind::Unsupported
             | crate::PluginErrorKind::Unimplemented
             | crate::PluginErrorKind::Internal => {
@@ -201,4 +204,36 @@ pub(super) fn register_event_hook(
         0,
         None,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::plugin_error_to_core;
+    use crate::{PluginErrorKind, WasmError};
+
+    fn kind(kind: PluginErrorKind) -> WasmError {
+        WasmError::PluginError {
+            name: "probe".to_string(),
+            call: "docstore.insert",
+            kind,
+            message: "guest said no".to_string(),
+        }
+    }
+
+    /// One guest kind, one HTTP status: the door a call arrives through must not
+    /// change the answer.
+    #[test]
+    fn the_guest_kind_decides_the_status() {
+        let status = |error: WasmError| {
+            ferris_api::router::error_response(plugin_error_to_core(&error))
+                .status()
+                .as_u16()
+        };
+
+        assert_eq!(status(kind(PluginErrorKind::Timeout)), 504);
+        assert_eq!(status(kind(PluginErrorKind::RateLimited(7))), 429);
+        assert_eq!(status(kind(PluginErrorKind::PermissionDenied)), 403);
+        assert_eq!(status(kind(PluginErrorKind::ValidationFailed)), 400);
+        assert_eq!(status(kind(PluginErrorKind::NotFound)), 404);
+    }
 }

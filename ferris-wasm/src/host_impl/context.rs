@@ -15,7 +15,6 @@ use super::RealHostApi;
 use crate::host::{ExecutionContext, RequestContext, UserContext};
 use anyhow::Result;
 use ferris_auth::user::User;
-use ferris_core::Value;
 use ferris_document::engine::EngineContext;
 use ferris_schema::DoctypeMeta;
 
@@ -203,34 +202,24 @@ impl RealHostApi {
         title: &str,
         message: &str,
     ) -> Result<()> {
-        let data = serde_json::json!({
-            "user": to,
-            "notification_type": "General",
-            "title": title,
-            "description": message,
-            "route": "/",
-            "is_read": false,
-        });
-        let mut ctx = EngineContext::new("Notification", "");
-        ctx.user = Some(Self::notification_service_user());
-        let created = self
-            .engine
-            .create_owned_by(&ctx, to, Value::from_json(data))
-            .await?;
-        // Fan the stored row out to any live Desktop session over the
-        // process-wide hook, exactly as `ferris-api`'s producer does. The wire
-        // shape mirrors the Desk feed (`read`, not `is_read`).
-        let payload = serde_json::json!({
-            "id": created.get("name").and_then(|v| v.as_str()).unwrap_or(""),
-            "title": title,
-            "description": message,
-            "route": "/",
-            "created_at": created.get("creation").and_then(|v| v.as_str()).unwrap_or(""),
-            "read": false,
-        });
-        ferris_core::notifications::publish(to, Value::from_json(payload));
+        push_in_app_notification(self.engine.db(), to, title, message).await?;
         Ok(())
     }
+}
+
+/// Raise an in-app notification for `to` through the API's producer.
+///
+/// The payload, the service identity and the fan-out are the panel's: this crate
+/// only supplies the recipient and the text. Keeping one producer is what makes
+/// a plugin notification and a login notification render identically, and it is
+/// why `ferris-wasm` depends on `ferris-api` for this one call.
+pub(super) async fn push_in_app_notification(
+    pool: &ferris_db::Db,
+    to: &str,
+    title: &str,
+    message: &str,
+) -> ferris_core::Result<()> {
+    ferris_api::panel::push_notification(pool, to, title, message, "/").await
 }
 
 #[cfg(test)]
@@ -293,5 +282,50 @@ mod tests {
             RealHostApi::certificate_service_user("   ", Some("   ")).is_none(),
             "blank facts are not an identity"
         );
+    }
+
+    /// A guest-triggered notification is produced **once**, through the panel's
+    /// producer: one stored `Notification` row, addressed to the recipient.
+    #[tokio::test]
+    async fn a_guest_notification_is_stored_once_by_the_panel_producer() {
+        use ferris_db::Stmt;
+
+        let db = ferris_db::memory_db().await.expect("in-memory db");
+        ferris_schema::register_doctype(ferris_api::doctypes::notification_meta());
+
+        super::push_in_app_notification(&db, "guest@example.com", "Hello", "World")
+            .await
+            .expect("the panel producer stores the notification");
+
+        let count = rows(&db).await;
+        assert_eq!(count, 1, "one call must produce exactly one row");
+
+        let row = db
+            .fetch_one(&Stmt::new(
+                "SELECT \"user\", title FROM tabNotification",
+                vec![],
+            ))
+            .await
+            .expect("the stored row is readable");
+        assert_eq!(row.opt_str("user").as_deref(), Some("guest@example.com"));
+        assert_eq!(row.opt_str("title").as_deref(), Some("Hello"));
+
+        // A second call is a second notification, not a duplicate of the first.
+        super::push_in_app_notification(&db, "guest@example.com", "Again", "World")
+            .await
+            .expect("stored");
+        assert_eq!(rows(&db).await, 2);
+    }
+
+    async fn rows(db: &ferris_db::Db) -> i64 {
+        use ferris_db::Stmt;
+        db.fetch_one(&Stmt::new(
+            "SELECT COUNT(*) AS total FROM tabNotification",
+            vec![],
+        ))
+        .await
+        .expect("count")
+        .opt_i64("total")
+        .unwrap_or_default()
     }
 }
