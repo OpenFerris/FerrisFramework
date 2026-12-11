@@ -28,11 +28,11 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use ferris_wasm::plugin::{add_selective_wasi_p3, drain_response, lower_request};
 use ferris_wasm::{
     Capability, FerrisApp, GrantSet, HostState, NullHost, PluginStore, Request, Response,
     RuntimeConfig, SharedRuntime, StreamLimits,
 };
+use ferris_wasm::{add_selective_wasi_p3, drain_response, lower_request};
 use wasmtime::component::{Component, HasSelf, Linker};
 
 mod support;

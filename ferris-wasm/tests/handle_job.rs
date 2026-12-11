@@ -109,8 +109,27 @@ async fn no_plugin_loaded_is_a_loud_error() {
 /// A job runs as the principal the row names (`handle_job_as`), and `data.*`
 /// uses that identity: an administrator may write, a plain user is denied. The
 /// payload is never consulted for the identity.
-#[tokio::test]
-async fn a_job_acts_as_the_bound_principal_and_not_a_payload_field() {
+/// Runs on a 16 MiB stack: the guest call, the host bridge, the engine and the
+/// hook chain nest deeper than libtest's default worker stack, and the overflow
+/// aborts the whole test binary instead of failing one case. The depth is
+/// legitimate (wasmtime frames + engine recursion), not unbounded.
+#[test]
+fn a_job_acts_as_the_bound_principal_and_not_a_payload_field() {
+    std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("test runtime")
+                .block_on(a_job_acts_as_the_bound_principal_inner());
+        })
+        .expect("test thread")
+        .join()
+        .expect("the job test panicked");
+}
+
+async fn a_job_acts_as_the_bound_principal_inner() {
     let Some(store) = loaded_store().await else {
         return;
     };
