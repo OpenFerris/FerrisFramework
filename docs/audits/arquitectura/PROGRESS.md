@@ -246,7 +246,23 @@ engine and a sibling test that installs a fixture policy could interleave.
 - Wave 6: `pub mod` narrowing and third-party types in public signatures.
 - Wave 7: English migration and the version/crate-list generator.
 
-## Final gate (recorded, third run — current tree)
+## Final gate (recorded, fourth run — closing tree)
+
+After wave 6 was completed (schema registry internal, server/integrations
+narrowed, sqlx out) and wave 7.1 finished for the current docs:
+
+```
+cargo test --workspace -j 2 -- --test-threads=1   # FerrisCore      -> no FAILED, no failures:
+cargo test --workspace -j 2 -- --test-threads=1   # FerrisFramework -> no FAILED, no failures:
+cargo test --workspace -j 2                       # parallel, both repos -> green
+```
+
+The parallel run is the one that found the stack limit: libtest spawns tests on
+2 MiB threads and a guest call + engine + hook chain overflowed, aborting the
+binary. `.cargo/config.toml` now sets `RUST_MIN_STACK=16777216`, so both the
+serialised gate and a plain `cargo test --workspace` pass.
+
+## Third gate
 
 After wave 2 (email hub, wasm job queue, observability module), wave 6 (redis,
 sqlx, the three narrowed surfaces) and the first 7.1 slice:
