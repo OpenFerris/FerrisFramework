@@ -7,7 +7,7 @@ use ferris_core::ports::{BoxResultFuture, JobRequest, JobRuntime, QueuePort, Que
 use ferris_core::{Error, Result};
 use tokio::runtime::Handle;
 
-use crate::{Job, JobQueue};
+use crate::{Job, JobDispatcher, JobQueue};
 
 /// Enqueue through the host's durable queue without exposing its concrete type.
 #[derive(Clone)]
@@ -173,5 +173,52 @@ mod tests {
             tokio::task::yield_now().await;
         }
         panic!("the request never landed on the configured queue");
+    }
+}
+
+/// The composition root's registration slot: modules register their handlers
+/// through it and the worker starts from the snapshot afterwards.
+#[derive(Clone)]
+pub struct DispatcherRegistry {
+    inner: Arc<std::sync::Mutex<JobDispatcher>>,
+}
+
+impl DispatcherRegistry {
+    /// Wrap a dispatcher whose handlers are registered during module boot.
+    #[must_use]
+    pub fn new(dispatcher: JobDispatcher) -> Self {
+        Self {
+            inner: Arc::new(std::sync::Mutex::new(dispatcher)),
+        }
+    }
+
+    /// The dispatcher with every handler registered so far.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a previous registration panicked and poisoned the lock; the
+    /// host treats that as fatal, because the handler set is then unknown.
+    #[must_use]
+    pub fn snapshot(&self) -> JobDispatcher {
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+}
+
+impl ferris_core::ports::JobRegistry for DispatcherRegistry {
+    fn register(&self, handler: ferris_core::ports::ValueHandler) {
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .register_boxed(handler);
+    }
+
+    fn set_fallback(&self, handler: ferris_core::ports::ValueHandler) {
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .set_fallback_boxed(handler);
     }
 }

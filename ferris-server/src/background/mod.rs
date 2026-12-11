@@ -21,7 +21,7 @@
 
 use anyhow::Result;
 #[cfg(feature = "scheduler")]
-use ferris_core::ports::JobRuntime;
+use ferris_core::ports::{JobRegistry, JobRuntime};
 use ferris_db::Db;
 #[cfg(feature = "scheduler")]
 use ferris_jobs::JobPriority;
@@ -123,27 +123,18 @@ pub async fn start_app_worker(
     settings: &ServerSettings,
     pool: &Db,
     queue: Arc<JobQueue>,
+    registry: &ferris_jobs::ports::DispatcherRegistry,
     #[cfg(feature = "integrations")]
     integrations: ferris_integrations::runtime::IntegrationsContext,
     #[cfg(feature = "wasm")] plugins: Option<Arc<ferris_wasm::PluginStore>>,
 ) -> Result<Worker<JobDispatcher>> {
     let jobs_cfg = &settings.config.jobs;
 
-    // The integrations runtime's sweeps (auto repeat, reminders, auto email
-    // reports, push delivery) are app-queue jobs; register their handlers so
-    // a `job_name` the scheduler enqueues actually runs instead of failing
-    // loudly as "no handler".
-    let mut dispatcher = JobDispatcher::new();
-    // Prepared reports are queued by the report module and executed here, as
-    // the account that asked for the run.
-    #[cfg(feature = "report")]
-    dispatcher.register(ferris_report::PreparedReportJob::new(pool.clone()));
-    // Bulk export/import run on the same queue, as the account that asked for
-    // the work. Their checkpoint is what makes a retry resume.
-    dispatcher.register(DataJob::new(pool.clone(), DataJobKind::Export));
-    dispatcher.register(DataJob::new(pool.clone(), DataJobKind::Import));
-    #[cfg(not(feature = "report"))]
-    let _ = pool;
+    // Every handler the worker claims is registered here, through the same
+    // registry the modules used at boot: this function is the composition
+    // point, not a second dispatcher that the boot copy is thrown away from.
+    registry.register(Arc::new(DataJob::new(pool.clone(), DataJobKind::Export)));
+    registry.register(Arc::new(DataJob::new(pool.clone(), DataJobKind::Import)));
     #[cfg(feature = "integrations")]
     {
         // A scheduler-only or scheduler+worker process enqueues
@@ -152,7 +143,7 @@ pub async fn start_app_worker(
         // the same `Queued` rows). A worker-only process has no scheduler to
         // enqueue anything, so it owns the sweep directly.
         let sweep_state = integrations.clone();
-        ferris_integrations::runtime::register_handlers(&mut dispatcher, integrations);
+        ferris_integrations::runtime::register_handlers(registry, integrations);
         if push_sweep_is_inline(settings) {
             spawn_push_sweep(sweep_state);
         }
@@ -167,13 +158,18 @@ pub async fn start_app_worker(
         // payload names the app method. It must be registered before the
         // fallback, which would otherwise send the job to `handle-job`.
         #[cfg(feature = "scheduler")]
-        dispatcher.register(crate::app_schedules::SchedulerHookJob::new(plugins.clone()));
-        dispatcher.set_fallback(PluginJobHandler {
+        registry.register(Arc::new(crate::app_schedules::SchedulerHookJob::new(
+            plugins.clone(),
+        )));
+        registry.set_fallback(Arc::new(PluginJobHandler {
             plugins,
             process_apps: settings.process_apps.clone(),
-        });
+        }));
     }
 
+    // Everything the modules registered at boot, plus the server's own
+    // handlers above, is in the snapshot the worker claims from.
+    let dispatcher = registry.snapshot();
     let worker = Worker::new(
         WorkerConfig {
             worker_id: format!("app-{}", uuid::Uuid::new_v4()),

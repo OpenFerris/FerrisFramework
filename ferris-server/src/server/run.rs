@@ -524,6 +524,14 @@ impl Server {
         ferris_api::report_filters::install();
 
         let handles = ferris_core::ports::ServiceHandles::new();
+        // The dispatcher the worker will claim from is built here and handed to
+        // the modules at boot: each vertical registers the job types it owns
+        // (`ServiceHandles::job_registry`), and the worker starts from the
+        // snapshot once every module has booted.
+        let job_registry = std::sync::Arc::new(ferris_jobs::ports::DispatcherRegistry::new(
+            ferris_jobs::JobDispatcher::new(),
+        ));
+        handles.install_job_registry(job_registry.clone());
         // The runtime ports a module consumes instead of naming a vertical. The
         // clock and the egress policy are host-wide; the egress defaults are the
         // strict ones (no unrestricted calls, no private targets), and a caller
@@ -658,6 +666,7 @@ impl Server {
                 settings,
                 &bg_pool,
                 app_queue.clone(),
+                &job_registry,
                 #[cfg(feature = "integrations")]
                 integrations_worker,
                 #[cfg(feature = "wasm")]

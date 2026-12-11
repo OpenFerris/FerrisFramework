@@ -10,8 +10,9 @@ use std::collections::HashMap;
 
 use async_trait::async_trait;
 use chrono::Utc;
+use ferris_core::ports::JobRegistry;
 use ferris_core::{Result, Value};
-use ferris_jobs::{JobContext, JobDispatcher, JobHandler};
+use ferris_jobs::{JobContext, JobHandler};
 
 use super::auto_email_report;
 use super::auto_repeat;
@@ -141,15 +142,15 @@ impl JobHandler for PushDeliveryJob {
 }
 
 /// Register every scheduled integrations handler on `dispatcher`.
-pub fn register_handlers(dispatcher: &mut JobDispatcher, state: IntegrationsContext) {
-    dispatcher.register(AutoRepeatJob {
+pub fn register_handlers(registry: &dyn JobRegistry, state: IntegrationsContext) {
+    registry.register(std::sync::Arc::new(AutoRepeatJob {
         state: state.clone(),
-    });
-    dispatcher.register(ReminderJob {
+    }));
+    registry.register(std::sync::Arc::new(ReminderJob {
         state: state.clone(),
-    });
-    dispatcher.register(AutoEmailReportJob {
+    }));
+    registry.register(std::sync::Arc::new(AutoEmailReportJob {
         state: state.clone(),
-    });
-    dispatcher.register(PushDeliveryJob { state });
+    }));
+    registry.register(std::sync::Arc::new(PushDeliveryJob { state }));
 }

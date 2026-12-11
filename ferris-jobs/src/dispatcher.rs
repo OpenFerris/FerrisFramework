@@ -8,7 +8,7 @@ use std::sync::Arc;
 type BoxedHandler = Arc<dyn JobHandler<Payload = Value, Output = Value> + Send + Sync>;
 
 /// Job dispatcher that routes jobs to registered handlers based on job name
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct JobDispatcher {
     handlers: HashMap<String, BoxedHandler>,
     /// Handler tried when no exact-name handler matches the claimed job's
@@ -24,6 +24,17 @@ impl JobDispatcher {
             handlers: HashMap::new(),
             fallback: None,
         }
+    }
+
+    /// Install an already-boxed fallback (the registry's entry point).
+    pub fn set_fallback_boxed(&mut self, handler: BoxedHandler) {
+        self.fallback = Some(handler);
+    }
+
+    /// Register an already-boxed handler (the composition root's registry).
+    pub fn register_boxed(&mut self, handler: BoxedHandler) {
+        let name = handler.job_name().to_string();
+        self.handlers.insert(name, handler);
     }
 
     /// Register a handler for a specific job name
