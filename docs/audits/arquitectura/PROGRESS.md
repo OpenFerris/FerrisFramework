@@ -187,7 +187,23 @@ engine and a sibling test that installs a fixture policy could interleave.
 - Wave 6: `pub mod` narrowing and third-party types in public signatures.
 - Wave 7: English migration and the version/crate-list generator.
 
-## Commands run for the whole tree (final gate)
+## Final gate (recorded)
+
+On 2026-12-11, branch `feature/architecture-waves`, with waves 0, 1, 3.1, 3.2,
+3.3, 3.4, 3.5, 3.7, 3.11, 3.12, 4 (email/report/scheduler/website), 5, 6 (first
+item) and 7.2 applied:
+
+```
+cargo test --workspace -j 2 -- --test-threads=1   # FerrisCore   -> no FAILED, no failures:
+cargo test --workspace -j 2 -- --test-threads=1   # FerrisFramework -> no FAILED, no failures:
+```
+
+Both commands printed only their completion markers (the gate greps only
+failures, so an empty result is a pass). Every test target compiles:
+`cargo test --workspace --no-run` builds **21** executables in Core and **54** in
+Framework.
+
+## Earlier whole-tree commands
 
 Core (`FerrisCore`) on the committed tree:
 
