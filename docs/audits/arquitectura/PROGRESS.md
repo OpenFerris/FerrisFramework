@@ -100,10 +100,15 @@ already were). The Docs README also stops claiming "16 crates" and names
 
 Commits: Framework `47b3452`, Core `b812f4a`, Docs `2fc5646`.
 
-Still open in wave 7.1: the 124 current docs pages and 109 archived pages are
-Spanish, and the site config declares one locale. Flipping the default without
-translated pages would serve Spanish under English routes, so that step needs the
-translation batch first.
+Progress: the six entry pages (`index.mdx` + the five `getting-started/` pages)
+are English, with code, identifiers, frontmatter keys and link targets
+byte-identical and slugs unchanged, so every existing link still resolves.
+Commit: Docs `029691d`.
+
+Still open in wave 7.1: 118 of the 124 current pages and the 109 archived pages
+are Spanish, and the site config still declares one locale. The translation is
+the remaining work; flipping the default before it finishes would serve Spanish
+under English routes.
 
 ## Wave 6 — Public surface: STARTED
 
