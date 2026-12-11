@@ -27,10 +27,17 @@ the bag the modules receive, so a vertical that needs the cron runtime sees it a
 boot. Proof: `ferris-server --lib` 282 passed, `cargo check -p ferris-server
 --all-targets --all-features` clean.
 
+The wasm host no longer builds a scheduler engine: `SchedulerRuntime` gained
+`add_schedule`/`remove_schedule`/`list_schedules` with a neutral `ScheduleSpec`,
+the server passes its handle into `PluginStore`, and a host with no runtime
+answers `Unsupported` instead of opening a second engine. Proof:
+`ferris-core ports` 6, `ferris-scheduler --lib` 41, `ferris-wasm scheduler` 10,
+`ferris-appd --lib` 5, `ferris-server router` 117.
+
 Still open in wave 2: the data jobs and the plugin fallback are server-owned (they
 are host behaviour, not a vertical's); email/filestore/observability still start
-from `run.rs`; `ferris-wasm` still builds its own job and scheduler engines in
-`host_impl`.
+from `run.rs`; `ferris-wasm` still builds its own **job** queue in
+`host_impl/real.rs` when no handle is available.
 
 ## Wave 1 — Runtime ports: DONE
 
