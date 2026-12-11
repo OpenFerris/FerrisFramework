@@ -238,7 +238,23 @@ engine and a sibling test that installs a fixture policy could interleave.
 - Wave 6: `pub mod` narrowing and third-party types in public signatures.
 - Wave 7: English migration and the version/crate-list generator.
 
-## Final gate (recorded, 2026-12-11, second run)
+## Final gate (recorded, third run — current tree)
+
+After wave 2 (email hub, wasm job queue, observability module), wave 6 (redis,
+sqlx, the three narrowed surfaces) and the first 7.1 slice:
+
+```
+cargo test --workspace -j 2 -- --test-threads=1  # FerrisCore      -> no FAILED, no failures:
+cargo test --workspace -j 2 -- --test-threads=1  # FerrisFramework -> no FAILED, no failures:
+```
+
+Touched crates re-run individually on the same tree: `ferris-db` 93,
+`ferris-document` 315, `ferris-auth` 142, `ferris-api` 419, `ferris-schema` 212,
+`ferris-core` 211+, `ferris-wasm` 257 + all integration targets,
+`ferris-server` 282, `ferris-email` 57, `ferris-jobs` 45, `ferris-scheduler` 41,
+`ferris-appd` 5, `ferris-integrations` 72.
+
+## Earlier gate (second run)
 
 After waves 3.6, 3.8, 3.9 and the scheduler-before-boot move:
 
