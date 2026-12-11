@@ -6,11 +6,12 @@
 //! (delivered, retry with backoff, dead) stay in one place.
 
 use std::sync::atomic::Ordering;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use ferris_auth::User;
 use ferris_core::Value;
+use ferris_core::retry::Backoff;
 use ferris_db::Stmt;
 use tracing::{debug, info, warn};
 
@@ -192,9 +193,16 @@ impl PluginStore {
         let config = self.runtime.config();
         let base = config.event_outbox_retry_base_ms.max(1);
         let cap = config.event_outbox_retry_max_ms.max(base);
-        let shift = u32::try_from(attempts.saturating_sub(1).clamp(0, 32)).unwrap_or(0);
-        let delay = base.checked_shl(shift).unwrap_or(cap).min(cap);
-        i64::try_from(delay).unwrap_or(i64::MAX)
+        // One formula, in `ferris-core`. `attempts` counts from 1 here.
+        let attempt = u32::try_from(attempts.saturating_sub(1).max(0)).unwrap_or(u32::MAX);
+        let delay = Backoff {
+            base: Duration::from_millis(base),
+            max: Duration::from_millis(cap),
+            multiplier: 2.0,
+            jitter: false,
+        }
+        .delay(attempt);
+        i64::try_from(delay.as_millis()).unwrap_or(i64::MAX)
     }
 
     async fn mark_delivered(&self, row: &EventOutboxRow) -> Result<()> {

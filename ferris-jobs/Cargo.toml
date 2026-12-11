@@ -30,7 +30,6 @@ uuid = { workspace = true }
 chrono = { workspace = true }
 redis = { workspace = true }
 parking_lot = { workspace = true }
-rand = { workspace = true }
 
 [dev-dependencies]
 ferris-macro = { path = "../../FerrisCore/ferris-macro" }

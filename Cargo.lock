@@ -2073,7 +2073,6 @@ dependencies = [
  "ferris-db",
  "ferris-macro",
  "parking_lot",
- "rand 0.8.8",
  "redis",
  "serde",
  "serde_json",

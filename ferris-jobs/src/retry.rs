@@ -9,6 +9,8 @@
 
 use std::time::Duration;
 
+use ferris_core::retry::Backoff;
+
 /// Retry policy trait
 pub trait RetryPolicy: Send + Sync {
     /// Calculate delay before next retry
@@ -37,17 +39,15 @@ impl Default for ExponentialBackoff {
 
 impl RetryPolicy for ExponentialBackoff {
     fn next_delay(&self, attempt: u32) -> Duration {
-        let delay = self.base_delay.as_secs_f64() * self.multiplier.powi(attempt as i32);
-        let delay = Duration::from_secs_f64(delay.min(self.max_delay.as_secs_f64()));
-
-        if self.jitter {
-            // Add ±25% jitter
-            let jitter_range = delay.as_secs_f64() * 0.25;
-            let jitter = (rand::random::<f64>() - 0.5) * 2.0 * jitter_range;
-            Duration::from_secs_f64((delay.as_secs_f64() + jitter).max(0.0))
-        } else {
-            delay
+        // One formula, in `ferris-core`: this type only carries the fields the
+        // queue configures.
+        Backoff {
+            base: self.base_delay,
+            max: self.max_delay,
+            multiplier: self.multiplier,
+            jitter: self.jitter,
         }
+        .delay(attempt)
     }
 }
 
