@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ferris_schema::contract::meta::{CollectionView, DocView, NamingType};
 use ferris_schema::fieldtype;
-use ferris_schema::registry::{DoctypeMeta, FieldMeta};
+use ferris_schema::{DoctypeMeta, FieldMeta};
 use ferris_schema::{get_doctype, list_doctypes_metas};
 
 const ENGINE_FIELDS: &[&str] = &[

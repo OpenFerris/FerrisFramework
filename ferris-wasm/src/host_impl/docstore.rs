@@ -33,7 +33,7 @@ impl RealHostApi {
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string();
-        let meta = ferris_schema::registry::get_doctype(doctype);
+        let meta = ferris_schema::get_doctype(doctype);
         let mut ctx = self.doc_context(doctype, meta.as_deref());
         ctx.suppress_events = suppress_events;
 
@@ -140,7 +140,7 @@ impl RealHostApi {
     }
 
     pub(super) async fn docstore_get(&self, doctype: &str, name: &str) -> Result<DocRecord> {
-        let meta = ferris_schema::registry::get_doctype(doctype);
+        let meta = ferris_schema::get_doctype(doctype);
         let ctx = self.doc_context(doctype, meta.as_deref());
         let value = self.engine.get(&ctx, name).await?;
         let obj = value.as_object().cloned().unwrap_or_default();
@@ -216,7 +216,7 @@ impl RealHostApi {
         suppress_events: bool,
     ) -> Result<DocRecord> {
         let value: Value = serde_json::from_str(data)?;
-        let meta = ferris_schema::registry::get_doctype(doctype);
+        let meta = ferris_schema::get_doctype(doctype);
         let mut ctx = self.doc_context(doctype, meta.as_deref());
         ctx.suppress_events = suppress_events;
 
@@ -376,7 +376,7 @@ impl RealHostApi {
         suppress_events: bool,
     ) -> Result<DocRecord> {
         let value: Value = serde_json::from_str(data)?;
-        let meta = ferris_schema::registry::get_doctype(doctype);
+        let meta = ferris_schema::get_doctype(doctype);
         let mut ctx = self.doc_context(doctype, meta.as_deref());
         ctx.suppress_events = suppress_events;
 
@@ -395,7 +395,7 @@ impl RealHostApi {
     }
 
     async fn delete_impl(&self, doctype: &str, name: &str, suppress_events: bool) -> Result<()> {
-        let meta = ferris_schema::registry::get_doctype(doctype);
+        let meta = ferris_schema::get_doctype(doctype);
         let mut ctx = self.doc_context(doctype, meta.as_deref());
         ctx.suppress_events = suppress_events;
         // Propagate the typed core error (`?`) so the boundary classifies a
@@ -428,7 +428,7 @@ impl RealHostApi {
         records: &[String],
         suppress_events: bool,
     ) -> Result<Vec<DocRecord>> {
-        let meta = ferris_schema::registry::get_doctype(doctype);
+        let meta = ferris_schema::get_doctype(doctype);
         let mut ctx = self.doc_context(doctype, meta.as_deref());
         ctx.suppress_events = suppress_events;
         let values = records
@@ -467,7 +467,7 @@ impl RealHostApi {
         // `ctx` borrows its own `DocType`'s declaration.
         let metas: Vec<Option<std::sync::Arc<ferris_schema::DoctypeMeta>>> = ops
             .iter()
-            .map(|op| ferris_schema::registry::get_doctype(&op.doctype))
+            .map(|op| ferris_schema::get_doctype(&op.doctype))
             .collect();
         let mut batch = Vec::with_capacity(ops.len());
         for (idx, op) in ops.iter().enumerate() {
@@ -541,7 +541,7 @@ impl RealHostApi {
         name: &str,
         new_name: &str,
     ) -> Result<DocRecord> {
-        let meta = ferris_schema::registry::get_doctype(doctype);
+        let meta = ferris_schema::get_doctype(doctype);
         let ctx = self.doc_context(doctype, meta.as_deref());
         let value = self.engine.rename(&ctx, name, new_name).await?;
         Ok(Self::record_from_value(doctype, &value))
@@ -553,7 +553,7 @@ impl RealHostApi {
         name: &str,
         action: &str,
     ) -> Result<DocRecord> {
-        let meta = ferris_schema::registry::get_doctype(doctype);
+        let meta = ferris_schema::get_doctype(doctype);
         let ctx = self.doc_context(doctype, meta.as_deref());
         let value = match action {
             "submit" => {

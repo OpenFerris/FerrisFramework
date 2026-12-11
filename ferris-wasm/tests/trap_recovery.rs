@@ -309,7 +309,7 @@ async fn recovery_restores_the_described_contract_and_live_stream_state() {
 
     // The virtual `DocType` provider was rebound to the new instance without
     // re-running the schema work.
-    let meta = ferris_schema::registry::get_doctype("ProbeTrapVirtual")
+    let meta = ferris_schema::get_doctype("ProbeTrapVirtual")
         .expect("the app's virtual declaration reached the registry");
     assert!(meta.is_virtual, "the declaration keeps `is_virtual`");
     let engine = DocumentEngine::new(store.pool().clone());

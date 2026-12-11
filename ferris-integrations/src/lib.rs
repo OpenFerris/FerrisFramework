@@ -19,10 +19,10 @@
 //! build that does implement it pays exactly the dependency cost it uses.
 #![allow(clippy::doc_markdown)]
 
-pub mod doctypes;
+mod doctypes;
 #[cfg(feature = "module")]
-pub mod module;
-pub mod workspaces;
+mod module;
+mod workspaces;
 
 #[cfg(feature = "runtime")]
 pub mod runtime;

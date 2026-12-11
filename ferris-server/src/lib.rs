@@ -35,11 +35,11 @@ pub mod app_hooks;
 #[cfg(feature = "scheduler")]
 pub mod app_schedules;
 #[cfg(feature = "jobs")]
-pub mod background;
+mod background;
 pub mod catalog;
-pub mod client_identity;
+mod client_identity;
 pub mod doctypes;
-pub mod form_tour_hooks;
+mod form_tour_hooks;
 pub mod host_features;
 pub mod observability;
 pub mod pki;
@@ -47,16 +47,16 @@ pub mod pki;
 pub mod plugin_net;
 #[cfg(feature = "wasm")]
 pub mod plugin_process;
-pub mod process_hooks;
-pub mod request_context;
-pub mod roles;
+mod process_hooks;
+mod request_context;
+mod roles;
 pub mod router;
 pub mod server;
-pub mod shutdown;
+mod shutdown;
 #[cfg(feature = "wasm")]
-pub mod sse;
-pub mod tls;
-pub mod workspaces;
+mod sse;
+mod tls;
+mod workspaces;
 
 pub use client_identity::{PluginClientIdentity, current_client_identity, with_client_identity};
 pub use ferris_core::host_features::HostFeatures;

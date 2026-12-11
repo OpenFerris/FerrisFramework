@@ -37,7 +37,7 @@ fn prepare_meta(
     meta: DoctypeMeta,
     prepared: &mut Vec<(DoctypeMeta, String)>,
 ) -> Result<()> {
-    ferris_schema::registry::validate_app_doctype(module, &meta)
+    ferris_schema::validate_app_doctype(module, &meta)
         .with_context(|| format!("app {module} cannot register DocType {}", meta.name))?;
     // The meta is the fingerprint: a DocType edited while the dev server runs
     // must re-register, otherwise the schema the engine uses stays frozen at

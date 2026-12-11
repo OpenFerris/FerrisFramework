@@ -20,3 +20,9 @@ TS_RS_EXPORT_DIR = { value = "bindings", relative = true }
 # returns a `number`. ts-rs defaults to `bigint`, which would describe a value
 # the wire never carries.
 TS_RS_LARGE_INT = "number"
+# Test worker threads: libtest spawns each `#[test]` on a thread with the
+# default 2 MiB stack. A guest call (wasmtime frames), the engine and the hook
+# chain nest deeper than that, and an overflow aborts the whole test binary
+# instead of failing one case. 16 MiB is the measured need; `--test-threads=1`
+# (the Makefile gate) runs on the main thread and never saw it.
+RUST_MIN_STACK = "16777216"
