@@ -2305,6 +2305,7 @@ dependencies = [
 name = "ferris-web-shared"
 version = "0.4.5"
 dependencies = [
+ "ferris-core",
  "ferris-schema",
  "serde",
  "serde_json",
@@ -2321,7 +2322,6 @@ dependencies = [
  "ferris-db",
  "ferris-document",
  "ferris-schema",
- "ferris-web-shared",
  "serde",
  "tokio",
  "uuid",

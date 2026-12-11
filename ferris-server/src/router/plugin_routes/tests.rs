@@ -7,8 +7,8 @@ use ferris_wasm::{
 
 use super::RouteMode;
 use super::mount::{CAPABILITY_HEADER, tail};
-use crate::router::capability::token_matches;
 use super::table::{RouteConflict, RouteTable, normalize_path};
+use crate::router::capability::token_matches;
 
 fn network(routes: Vec<RouteSpec>) -> NetworkSpec {
     NetworkSpec {

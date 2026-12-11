@@ -19,7 +19,6 @@ ferris-db = { path = "../../FerrisCore/ferris-db" }
 ferris-schema = { path = "../../FerrisCore/ferris-schema" }
 ferris-api = { path = "../../FerrisCore/ferris-api" }
 ferris-document = { path = "../../FerrisCore/ferris-document" }
-ferris-web-shared = { path = "../../FerrisCore/ferris-web-shared" }
 chrono = { workspace = true }
 uuid = { workspace = true }
 serde = { workspace = true }

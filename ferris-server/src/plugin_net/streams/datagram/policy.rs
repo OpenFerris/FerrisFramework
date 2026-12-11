@@ -54,7 +54,12 @@ impl ServerStreams {
     /// interface. That is an operator decision, so it needs
     /// `http-unrestricted`; loopback (the default) and an explicitly declared
     /// address need nothing extra.
-    pub(in crate::plugin_net::streams) async fn admit_bind(&self, app: &str, host: &str, call: &str) -> Result<()> {
+    pub(in crate::plugin_net::streams) async fn admit_bind(
+        &self,
+        app: &str,
+        host: &str,
+        call: &str,
+    ) -> Result<()> {
         if is_wildcard_bind(host) && !self.granted(app, Capability::HttpUnrestricted).await {
             return Err(BridgeError::unsupported(format!(
                 "{call}: binding `{host}` publishes the socket on every interface and needs \

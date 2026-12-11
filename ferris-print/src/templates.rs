@@ -23,7 +23,11 @@ pub const GENERIC_TEMPLATE: &str = r#"#set text(size: 9pt)
 /// Built-in print templates, as `(file stem, readable name, Typst source)`.
 /// Used by `ferris generate templates` and by the benchmark.
 pub const BUILTIN_TEMPLATES: &[(&str, &str, &str)] = &[
-    ("invoice", "Invoice", include_str!("templates_assets/invoice.typ")),
+    (
+        "invoice",
+        "Invoice",
+        include_str!("templates_assets/invoice.typ"),
+    ),
     (
         "purchase_order",
         "Purchase Order",

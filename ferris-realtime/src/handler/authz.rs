@@ -72,11 +72,10 @@ impl RealtimeHandler {
         roles: &[String],
         doctype: &str,
     ) -> bool {
-        if roles
-            .iter()
-            .any(|r| r == ferris_core::permissions::SYSTEM_MANAGER_ROLE
-                || r == ferris_core::permissions::ADMINISTRATOR_ROLE)
-        {
+        if roles.iter().any(|r| {
+            r == ferris_core::permissions::SYSTEM_MANAGER_ROLE
+                || r == ferris_core::permissions::ADMINISTRATOR_ROLE
+        }) {
             return true;
         }
         use ferris_core::permissions::ReadScope;
