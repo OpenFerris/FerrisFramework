@@ -100,15 +100,23 @@ already were). The Docs README also stops claiming "16 crates" and names
 
 Commits: Framework `47b3452`, Core `b812f4a`, Docs `2fc5646`.
 
-Progress: the six entry pages (`index.mdx` + the five `getting-started/` pages)
-are English, with code, identifiers, frontmatter keys and link targets
-byte-identical and slugs unchanged, so every existing link still resolves.
-Commit: Docs `029691d`.
+DONE for the current documentation: **all 124 current pages are English**,
+translated in six batches (entry 6, arquitectura+conceptos 18, api+referencia 19,
+cli+configuracion+apps 44, guias+operaciones+frontend+contribuir 37). Code,
+identifiers, paths and link targets stayed byte-identical, slugs keep their
+Spanish spelling so every existing URL and inbound anchor still resolves, and
+each inbound anchor is pinned with an explicit `{#id}` on the translated heading.
+The navigation labels and the site description are English, and the root locale
+is now `English / en`.
 
-Still open in wave 7.1: 118 of the 124 current pages and the 109 archived pages
-are Spanish, and the site config still declares one locale. The translation is
-the remaining work; flipping the default before it finishes would serve Spanish
-under English routes.
+The **0.2 archive (109 pages) stays Spanish on purpose**: it is a frozen snapshot
+of the 0.2 docs, and translating it would rewrite history that the archive exists
+to preserve.
+
+Commits: Docs `029691d`, `35ec78a`, `e2fabb7`, `93c4aa6`, `dafab42`, `b5e98a4`.
+
+Verification: a scan of the 124 current pages finds Spanish prose only in the
+intentional `{#anchor}` ids and inside code fences (sample data).
 
 ## Wave 6 — Public surface: STARTED
 
