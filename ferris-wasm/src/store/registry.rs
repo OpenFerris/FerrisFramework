@@ -127,6 +127,14 @@ pub struct PluginStore {
     /// app, and by trap recovery. `None` until the first instance needs it, so
     /// a store that hosts no app never opens Redis or migrates a table.
     pub(super) host_services: OnceLock<Arc<HostServices>>,
+    /// The job queue the composition root installed, if any.
+    ///
+    /// `None` keeps the historical fallback (open one from `REDIS_URL` or the
+    /// `jobs` table); a server passes its one queue so the host does not open a
+    /// second connection pool over the same backend. Installed through
+    /// [`Self::with_job_queue`], which also reaches services that were opened
+    /// before the server built its queue.
+    pub(super) job_queue: parking_lot::Mutex<Option<Arc<ferris_jobs::JobQueue>>>,
     /// `ferris dev` only: a rebuilt instance must keep trusting the manifest
     /// after a trap, because the dev approval lives in memory and has no
     /// `grants.toml` to re-read.
@@ -213,6 +221,7 @@ impl PluginStore {
             service_users: RwLock::new(HashMap::new()),
             noticed: parking_lot::Mutex::new(HashSet::new()),
             host_services: OnceLock::new(),
+            job_queue: parking_lot::Mutex::new(None),
             dev_trust_declared: AtomicBool::new(false),
         }
     }
@@ -261,10 +270,10 @@ impl PluginStore {
     /// this, so the Redis handshake, `plugin_config` DDL and reqwest client
     /// happen once for the whole install rather than once per live instance.
     pub(super) fn host_services(&self) -> Arc<HostServices> {
-        Arc::clone(
-            self.host_services
-                .get_or_init(|| HostServices::new(self.pool.clone())),
-        )
+        Arc::clone(self.host_services.get_or_init(|| {
+            let installed = self.job_queue.lock().clone();
+            HostServices::new_with(self.pool.clone(), installed)
+        }))
     }
 
     /// Install the process's scheduler runtime for every host instance this
@@ -279,6 +288,30 @@ impl PluginStore {
         runtime: Arc<dyn ferris_core::ports::SchedulerRuntime>,
     ) -> bool {
         self.host_services().with_scheduler_runtime(runtime)
+    }
+
+    /// Install the process's job queue for every host instance this store
+    /// creates, present and future.
+    ///
+    /// The composition root calls this once, with the queue it already built,
+    /// so the wasm host does not open a second connection pool over the same
+    /// backend. Services opened before this call (a boot-time compile does that)
+    /// are reached too: their standalone fallback is replaced by the installed
+    /// queue. First installation wins, so a second call is refused. Returns
+    /// whether this call installed the queue.
+    pub fn with_job_queue(&self, queue: Arc<ferris_jobs::JobQueue>) -> bool {
+        let mut slot = self.job_queue.lock();
+        if slot.is_some() {
+            return false;
+        }
+        *slot = Some(queue.clone());
+        drop(slot);
+        // A store whose apps already booted materialized `host_services` with
+        // the fallback; hand the installed queue to that live slot as well.
+        match self.host_services.get() {
+            Some(services) => services.with_job_queue(queue),
+            None => true,
+        }
     }
 
     /// Point the store at the directory that holds every app world
@@ -866,6 +899,37 @@ mod tests {
         assert_eq!(store.owner_of_doctype("Invoice"), None);
         assert_eq!(store.owner_of_job("a.nightly"), None);
         assert_eq!(store.owner_of_job("task_nightly"), None);
+    }
+
+    /// The server installs its queue after the store exists — and after a
+    /// boot-time compile already materialized the services and their fallback.
+    /// The installation replaces that fallback, and a second one is refused.
+    #[tokio::test]
+    async fn with_job_queue_installs_once_and_replaces_the_fallback() {
+        let store = store().await;
+        // What a boot-time compile does: open the services, and with them the
+        // standalone fallback over the store's pool.
+        let services = store.host_services();
+        assert!(
+            services.job_queue().is_some(),
+            "a standalone host opens its env/DB fallback"
+        );
+
+        let queue = Arc::new(ferris_jobs::JobQueue::new_db(
+            ferris_jobs::QueueConfig::default(),
+            ferris_db::memory_db().await.expect("queue db"),
+        ));
+        queue.init().await.expect("jobs schema");
+
+        assert!(store.with_job_queue(queue.clone()));
+        assert!(
+            Arc::ptr_eq(&services.job_queue().expect("queue"), &queue),
+            "the installed queue replaces the fallback"
+        );
+        assert!(
+            !store.with_job_queue(queue.clone()),
+            "first installation wins"
+        );
     }
 
     /// A9/SQLite: construction prepares the naming-series table *before* any

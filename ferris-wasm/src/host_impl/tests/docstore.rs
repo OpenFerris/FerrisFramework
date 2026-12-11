@@ -24,7 +24,7 @@ async fn notify_in_app_persists_as_a_notification_doc() {
     let host = RealHostApi {
         engine: DocumentEngine::new(pool.clone()),
         pool: pool.clone(),
-        job_queue: None,
+        job_queue: Arc::new(Mutex::new(None)),
         scheduler_runtime: Arc::new(Mutex::new(None)),
         streams: Mutex::new(HashMap::new()),
         stream_buffers: Mutex::new(HashMap::new()),

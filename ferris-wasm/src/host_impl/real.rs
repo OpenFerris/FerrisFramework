@@ -25,6 +25,7 @@ use ferris_jobs::JobQueue;
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The process-wide backends one app's instances share.
 ///
@@ -35,7 +36,19 @@ use std::sync::Arc;
 pub(crate) struct HostServices {
     pub(super) engine: DocumentEngine,
     pub(super) pool: Db,
-    pub(super) job_queue: Option<Arc<JobQueue>>,
+    /// The one job queue this process uses.
+    ///
+    /// Shared with every host instance (and a trap recovery) so an app's
+    /// `jobs.enqueue` and the server's worker share one queue instead of
+    /// opening two pools over the same backend. The composition root installs
+    /// the process's queue through [`Self::with_job_queue`]; a standalone host
+    /// that installed nothing opens the env/DB fallback here instead.
+    pub(super) job_queue: Arc<Mutex<Option<Arc<JobQueue>>>>,
+    /// Whether [`Self::job_queue`] was **installed** (as opposed to opened here
+    /// as the standalone fallback). Only an installation is protected by
+    /// first-wins: a later install replaces the fallback, which is what lets a
+    /// server that booted its apps first still hand over its one queue.
+    job_queue_installed: AtomicBool,
     /// The process's one cron runtime, installed by the composition root.
     ///
     /// Shared with every host instance (and a trap recovery) so a guest's
@@ -53,7 +66,20 @@ impl HostServices {
     /// back to the durable `jobs` table, and a failed schema step only disables
     /// the imports that need it — the rest of the host keeps serving.
     pub(crate) fn new(pool: Db) -> Arc<Self> {
-        let job_queue = Self::create_job_queue(&pool);
+        Self::new_with(pool, None)
+    }
+
+    /// Open the services, using `queue` when the host installed one.
+    ///
+    /// A host that was handed the process's queue reuses it (and its pool) and
+    /// never opens one of its own; only a host built with nothing installed —
+    /// a tool, a test, a standalone runner — opens the `REDIS_URL`/`jobs`-table
+    /// fallback. That fallback stays replaceable by a later
+    /// [`Self::with_job_queue`], so a server whose apps booted first can still
+    /// install the one queue it already built.
+    pub(crate) fn new_with(pool: Db, queue: Option<Arc<JobQueue>>) -> Arc<Self> {
+        let installed = queue.is_some();
+        let job_queue = Arc::new(Mutex::new(queue.or_else(|| Self::create_job_queue(&pool))));
 
         // The per-app config table is host-owned storage; create it on first
         // use (idempotent, dialect-aware). A failure here only disables the
@@ -68,9 +94,38 @@ impl HostServices {
             engine: DocumentEngine::new(pool.clone()),
             pool,
             job_queue,
+            job_queue_installed: AtomicBool::new(installed),
             scheduler_runtime: Arc::new(Mutex::new(None)),
             http: HttpPolicy::from_env(),
         })
+    }
+
+    /// Install the process's job queue, once.
+    ///
+    /// First installation wins: a second call is refused, so nothing swaps the
+    /// queue behind the jobs already enqueued into it. A queue this host opened
+    /// as the standalone fallback does **not** count as an installation, so the
+    /// server's queue replaces it — that is the whole point of the slot: one
+    /// queue per process, not a fallback plus the server's. Returns whether this
+    /// call installed the queue.
+    pub(crate) fn with_job_queue(&self, queue: Arc<JobQueue>) -> bool {
+        let mut slot = self.job_queue.lock();
+        if self.job_queue_installed.load(Ordering::Acquire) {
+            return false;
+        }
+        *slot = Some(queue);
+        self.job_queue_installed.store(true, Ordering::Release);
+        true
+    }
+
+    /// The queue a call borrows: the installed one, else the fallback.
+    ///
+    /// Cloned under the lock so no guard ever crosses an `.await`. Production
+    /// reads go through [`RealHostApi`], which holds the same slot; this
+    /// accessor is what the store's tests inspect.
+    #[cfg(test)]
+    pub(crate) fn job_queue(&self) -> Option<Arc<JobQueue>> {
+        self.job_queue.lock().clone()
     }
 
     /// Install the process's scheduler runtime, once.
@@ -126,9 +181,10 @@ pub struct RealHostApi {
     pub(super) engine: DocumentEngine,
     /// The same pool the shared services were opened over.
     pub(super) pool: Db,
-    /// The store's one job queue; cloned as an `Arc`, never rebuilt per
-    /// instance.
-    pub(super) job_queue: Option<Arc<JobQueue>>,
+    /// The store's one job queue; the `Arc` is shared, never rebuilt per
+    /// instance, so an installation made after this host was created is visible
+    /// to it.
+    pub(super) job_queue: Arc<Mutex<Option<Arc<JobQueue>>>>,
     /// The process's scheduler runtime, shared through [`HostServices`].
     ///
     /// Read on every scheduler call (not copied by value) so an installation
@@ -182,7 +238,7 @@ impl RealHostApi {
         Self {
             engine: services.engine.clone(),
             pool: services.pool.clone(),
-            job_queue: services.job_queue.clone(),
+            job_queue: Arc::clone(&services.job_queue),
             scheduler_runtime: Arc::clone(&services.scheduler_runtime),
             streams: Mutex::new(HashMap::new()),
             stream_buffers: Mutex::new(HashMap::new()),

@@ -450,6 +450,17 @@ impl Server {
             .as_ref()
             .map(|queue| std::sync::Arc::new(ferris_jobs::ports::JobQueuePort::new(queue.clone())));
 
+        // The wasm host reuses this process's one queue instead of opening its
+        // own over the same backend: a guest `jobs.*` call and the worker below
+        // must share one pool. The store's services may already exist (the CLI
+        // boots the apps before `Server::run`), so the installation replaces
+        // their standalone fallback. Done before `build_router` mounts the
+        // plugin methods, so no request can reach a host with the old queue.
+        #[cfg(all(feature = "jobs", feature = "wasm"))]
+        if let (Some(queue), Some(plugins)) = (app_queue.as_ref(), settings.plugins.as_ref()) {
+            plugins.with_job_queue(queue.clone());
+        }
+
         // Email transport: the `email` module builds the hub in its `boot`
         // from this configuration, database and the installed job runtime.
         // `build_router` then publishes it as the `EmailTransport`, and the

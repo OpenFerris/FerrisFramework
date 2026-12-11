@@ -4,7 +4,7 @@ use super::RealHostApi;
 use crate::host::{BridgeError, JobState, ScheduleInfo};
 use anyhow::Result;
 use ferris_core::Value;
-use ferris_jobs::{Job, JobPriority};
+use ferris_jobs::{Job, JobPriority, JobQueue};
 use std::sync::Arc;
 
 impl RealHostApi {
@@ -33,6 +33,15 @@ impl RealHostApi {
                 "scheduler (no scheduler runtime is installed in this process)",
             )
         })
+    }
+
+    /// The job queue this call uses: the process's installed queue, or a
+    /// standalone host's env/DB fallback.
+    ///
+    /// Read once per call and cloned; no guard crosses an `.await`, so a server
+    /// that installs its queue after this host was built is still seen.
+    fn job_queue(&self) -> Option<Arc<JobQueue>> {
+        self.job_queue.lock().clone()
     }
 }
 
@@ -203,7 +212,7 @@ impl RealHostApi {
     ) -> Result<()> {
         let job = Self::build_job(plugin, job_type, payload)?;
         let job = job.with_user(Self::enqueue_principal(self, plugin));
-        match &self.job_queue {
+        match self.job_queue() {
             Some(queue) => {
                 queue
                     .enqueue(job)
@@ -236,7 +245,7 @@ impl RealHostApi {
     ) -> Result<String> {
         let job = Self::build_job(plugin, job_type, payload)?;
         let job = job.with_user(Self::enqueue_principal(self, plugin));
-        let Some(queue) = &self.job_queue else {
+        let Some(queue) = self.job_queue() else {
             return Err(BridgeError::unsupported(
                 "jobs.enqueue-id (no job queue backend in this runtime)",
             ));
@@ -279,7 +288,7 @@ impl RealHostApi {
         plugin: &str,
         job_id: &str,
     ) -> Result<JobState> {
-        let Some(queue) = &self.job_queue else {
+        let Some(queue) = self.job_queue() else {
             return Err(BridgeError::unsupported(
                 "jobs.status (no job queue backend in this runtime)",
             ));
@@ -400,8 +409,7 @@ mod tests {
             .await
             .expect("enqueue");
         let job = host
-            .job_queue
-            .as_ref()
+            .job_queue()
             .expect("memory queue")
             .get_job(&id)
             .await
@@ -422,8 +430,7 @@ mod tests {
             .await
             .expect("enqueue as user");
         let job = host
-            .job_queue
-            .as_ref()
+            .job_queue()
             .expect("memory queue")
             .get_job(&id)
             .await
@@ -464,10 +471,10 @@ mod tests {
     /// process) and returns the id that runtime assigned.
     #[tokio::test]
     async fn schedule_uses_the_injected_runtime() {
-        let mut host = host().await;
+        let host = host().await;
         // The runtime, not the queue, decides: a queue-less host still
         // registers through the injected engine.
-        host.job_queue = None;
+        *host.job_queue.lock() = None;
         let recorder = Arc::new(RecordingScheduler::default());
         *host.scheduler_runtime.lock() = Some(recorder.clone());
 
@@ -540,7 +547,7 @@ mod tests {
         assert_eq!(state.status, "pending");
         assert_eq!(state.error, None);
 
-        let queue = host.job_queue.as_ref().expect("memory queue");
+        let queue = host.job_queue().expect("memory queue");
         let claimed = queue
             .pop_job("worker-1", Some("default"))
             .await
@@ -572,8 +579,7 @@ mod tests {
             .scheduler_enqueue_id_for("a", "a.nightly", "{}")
             .await
             .expect("enqueue");
-        host.job_queue
-            .as_ref()
+        host.job_queue()
             .expect("memory queue")
             .fail_job(&id, "boom".to_string())
             .await
@@ -628,12 +634,48 @@ mod tests {
         );
     }
 
+    /// The queue the composition root installed is the one the host uses: an
+    /// enqueue lands in it, and the host never opens the env/DB fallback over
+    /// its own pool.
+    #[tokio::test]
+    async fn an_installed_queue_is_the_one_the_host_uses() {
+        let pool = ferris_db::memory_db().await.expect("memory db");
+        let queue = Arc::new(ferris_jobs::JobQueue::new_db(
+            ferris_jobs::QueueConfig::default(),
+            ferris_db::memory_db().await.expect("queue db"),
+        ));
+        queue.init().await.expect("jobs schema");
+
+        let services = crate::host_impl::HostServices::new_with(pool.clone(), Some(queue.clone()));
+        let host = RealHostApi::with_shared(services);
+
+        let id = host
+            .scheduler_enqueue_id_for("a", "a.nightly", "{}")
+            .await
+            .expect("enqueue");
+        assert!(
+            queue.get_job(&id).await.expect("read job").is_some(),
+            "the job must land in the installed queue"
+        );
+        // No fallback was opened: the host's own pool has no `jobs` table.
+        let jobs = pool
+            .fetch_one(&ferris_db::Stmt::new(
+                "SELECT COUNT(*) AS jobs FROM jobs",
+                vec![],
+            ))
+            .await;
+        assert!(
+            jobs.is_err(),
+            "a host with an installed queue opened the env/DB fallback"
+        );
+    }
+
     /// Without a queue there is no id to return and no state to read: both
     /// calls are the typed `unsupported` failure, not a fabricated id.
     #[tokio::test]
     async fn job_id_and_status_without_a_backend_are_unsupported() {
-        let mut host = host().await;
-        host.job_queue = None;
+        let host = host().await;
+        *host.job_queue.lock() = None;
 
         let err = host
             .scheduler_enqueue_id_for("a", "a.nightly", "{}")
