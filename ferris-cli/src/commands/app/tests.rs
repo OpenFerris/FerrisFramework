@@ -282,6 +282,29 @@ fn the_metadata_tree_travels_with_the_package_into_the_site() {
         r#"{"doc_events": {}, "scheduler": {}}"#,
     )
     .expect("hooks");
+    fs::create_dir_all(source.join("world/fixtures")).expect("fixtures template");
+    fs::write(
+        source.join("world/fixtures/workflows.json"),
+        r#"{
+            "doctype": "Workflow",
+            "records": [
+                {
+                    "name": "Task Approval",
+                    "doctype": "Task",
+                    "initial_state": "Draft",
+                    "is_active": 1,
+                    "states": [
+                        {"state": "Draft", "doc_status": "draft"},
+                        {"state": "Approved", "doc_status": "submitted"}
+                    ],
+                    "transitions": [
+                        {"action": "Approve", "from_state": "Draft", "to_state": "Approved"}
+                    ]
+                }
+            ]
+        }"#,
+    )
+    .expect("workflow fixture");
 
     catalogue.install_global_app(&source).expect("install");
     let installed = catalogue.global_app_dir("facturacion").unwrap();
@@ -301,6 +324,10 @@ fn the_metadata_tree_travels_with_the_package_into_the_site() {
     assert!(
         instance.join("doctypes/task.json").is_file(),
         "the site's world is what the host reads"
+    );
+    assert!(
+        instance.join("fixtures/workflows.json").is_file(),
+        "the workflow fixture travels with the metadata tree"
     );
     assert!(instance.join("hooks.json").is_file());
 

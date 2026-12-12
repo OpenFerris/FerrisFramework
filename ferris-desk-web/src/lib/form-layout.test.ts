@@ -15,6 +15,7 @@ import {
   parseLatLon,
   projectSections,
   sanitizeNumber,
+  visibleTabs,
   toChildCell,
   toDatetimeLocal,
 } from "./form-layout";
@@ -52,6 +53,7 @@ function field(
     collapsible: false,
     no_copy: false,
     set_only_once: false,
+    allow_on_submit: false,
     defaulted: false,
     value: { text, checked: false },
     error: null,
@@ -69,6 +71,54 @@ function section(tab: string, indices: number[], cols = 2): FormSection {
     items: indices.map((index) => ({ Field: index })),
   };
 }
+
+describe("visibleTabs", () => {
+  it("drops a tab whose Tab Break depends_on is false", () => {
+    const fields = [
+      field("general_tab", "Tab Break"),
+      field("subject", "Data", "hola"),
+      field("approval_tab", "Tab Break"),
+      field("approved_by", "Data", ""),
+    ];
+    const sections = [section("general_tab", [1]), section("approval_tab", [3])];
+    const tabs = visibleTabs(
+      [
+        ["general_tab", "General"],
+        ["approval_tab", "Approval"],
+      ],
+      sections,
+      fields,
+      (candidate) => candidate.fieldname !== "approval_tab",
+    );
+    expect(tabs).toEqual([["general_tab", "General"]]);
+  });
+
+  it("drops a tab whose fields are all hidden", () => {
+    const fields = [
+      field("general_tab", "Tab Break"),
+      field("subject", "Data", "hola"),
+      field("totals_tab", "Tab Break"),
+      field("total_hours", "Float", "8"),
+    ];
+    const sections = [section("general_tab", [1]), section("totals_tab", [3])];
+    const tabs = visibleTabs(
+      [
+        ["general_tab", "General"],
+        ["totals_tab", "Totals"],
+      ],
+      sections,
+      fields,
+      (candidate) => candidate.fieldname !== "total_hours",
+    );
+    expect(tabs).toEqual([["general_tab", "General"]]);
+  });
+
+  it("keeps the default tab when it has visible content and no Tab Break", () => {
+    const fields = [field("subject", "Data", "hola")];
+    const tabs = visibleTabs([["", "General"]], [section("", [0])], fields, () => true);
+    expect(tabs).toEqual([["", "General"]]);
+  });
+});
 
 describe("projectSections", () => {
   const fields = [

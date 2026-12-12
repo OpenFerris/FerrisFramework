@@ -311,6 +311,17 @@ scanner — not the descriptor — selects the engine and the cap. No pinned Rus
 target can emit a valid threaded component today; treat the feature as reserved
 for trusted, out-of-band artifacts.
 
+### The app-development contract has a skill
+
+The surface an app author programs against — `wit/ferris.wit`, the `ferris new`
+scaffold, the descriptor, the metadata files, the routes, the data API and the
+UI extensions — is documented under `../FerrisDocs/src/content/docs/` and
+summarised for agents in `../FerrisDocs/skills/ferris-apps/`. A change to any of
+those surfaces updates the matching page **and** the skill in the same change.
+The skill must keep pointing at the current page and at the source of truth
+(this repository for the host/WIT/CLI, Core for the metadata and engine); it is
+never allowed to drift from the code.
+
 ### Native modules and the API seam
 
 `ferris-api` (Core) defines the `Module` contract. This repository implements it
@@ -466,6 +477,7 @@ All commands run inside the dev container via `dx '…'`.
 | Module contract | `cargo test -p ferris-api --test architecture` (Core) and `cargo test -p ferris-server --lib router::tests::modules` | if you touched the module seam |
 | Vertical HTTP | `cargo test -p ferris-print --features http` and `-p ferris-report --features http` | if you touched a vertical adapter |
 | Script engine | `cargo test -p ferris-script` | if you touched `ferris-script` |
+| App skill | reread `../FerrisDocs/skills/ferris-apps/` against the changed page/source | when a public app surface changes |
 | Diff review | `git diff` | always |
 
 Notes:
@@ -581,6 +593,7 @@ result, and anything left unverified or knowingly skipped.
 | `CHANGELOG.md` | Notable changes, `Keep a Changelog` format. |
 | `../FerrisCore/AGENTS.md` | Contract for the base workspace. |
 | `../FerrisDocs/` | Public documentation site (Astro + Starlight, Spanish prose). |
+| `../FerrisDocs/skills/ferris-apps/` | Agent skill for building Ferris apps; part of the public app contract. |
 
 ---
 
@@ -609,6 +622,8 @@ result, and anything left unverified or knowingly skipped.
 - [ ] No `unsafe`, no new dependency without justification.
 - [ ] No file grew past 600 lines (or the change states why not).
 - [ ] The matching `FerrisDocs` page was updated for any public change.
+- [ ] If an app-facing surface changed, `../FerrisDocs/skills/ferris-apps/` was
+      updated in the same change.
 - [ ] `git diff` reread; no `cargo clean`, no host artifacts.
 - [ ] If context was compacted: the summary keeps the task, the context, the
       rules and the next step.

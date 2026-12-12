@@ -97,6 +97,7 @@ pub enum PendingWrite {
     Delete,
     Rename { to: String },
     Restore { token: String },
+    WorkflowAction { action: String },
 }
 
 impl PendingWrite {
@@ -115,6 +116,7 @@ impl PendingWrite {
             Self::Duplicate => WriteVerb::Duplicate,
             Self::Delete => WriteVerb::Delete,
             Self::Restore { .. } => WriteVerb::Undo,
+            Self::WorkflowAction { .. } => WriteVerb::Submit,
         }
     }
 }
@@ -328,6 +330,9 @@ pub enum FormCommand {
     Rename {
         to: String,
     },
+    WorkflowAction {
+        action: String,
+    },
     /// The request landed and the engine returned the stored document.
     WriteSucceeded {
         verb: WriteVerb,
@@ -408,6 +413,46 @@ pub struct FormActions {
     pub can_rename: bool,
 }
 
+/// The projection of a workflow bound to the form's doctype.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct WorkflowView {
+    pub name: String,
+    pub state: String,
+    pub label: String,
+    pub doc_status: String,
+    pub style: String,
+    pub color: Option<String>,
+    pub capabilities: Vec<String>,
+    pub states: Vec<WorkflowStateView>,
+    pub transitions: Vec<WorkflowTransitionView>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct WorkflowStateView {
+    pub state: String,
+    pub label: String,
+    pub doc_status: String,
+    pub style: String,
+    pub color: Option<String>,
+    pub capabilities: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct WorkflowTransitionView {
+    pub action: String,
+    pub label: Option<String>,
+    pub from_state: String,
+    pub to_state: String,
+    pub allowed_roles: Vec<String>,
+    pub capability: Option<String>,
+    pub condition: Option<String>,
+    pub required_fields: Vec<String>,
+    pub notify: bool,
+}
+
 /// The projection the UI renders.
 ///
 /// It borrows nothing: a renderer can hold it while the state changes, which is
@@ -427,6 +472,13 @@ pub struct FormView {
     pub docstatus: i64,
     pub is_new: bool,
     pub is_single: bool,
+    /// The `DocType` declares a submit/cancel/amend lifecycle.
+    ///
+    /// A non-submittable document is always a draft (`docstatus == 0`), so the
+    /// renderer must not paint a "Draft" badge for it. The lifecycle *actions*
+    /// are not the same fact: they collapse by permission and by document
+    /// state, so the badge reads this declaration instead.
+    pub submittable: bool,
     /// The list neighbours of the open document; `None` until they are loaded.
     pub neighbors: Option<FormNeighbours>,
     /// The current user liked the open document.
@@ -449,6 +501,10 @@ pub struct FormView {
     pub notice: Option<MessageKey>,
     /// The metadata allows printing this doctype.
     pub allow_print: bool,
+    #[serde(default)]
+    pub workflow_state: Option<String>,
+    #[serde(default)]
+    pub workflow: Option<WorkflowView>,
     pub actions: FormActions,
 }
 
@@ -464,6 +520,7 @@ pub fn view(state: &FormState) -> FormView {
         docstatus: state.docstatus,
         is_new: state.is_new,
         is_single: state.is_single,
+        submittable: state.meta.as_ref().is_some_and(|meta| meta.is_submittable),
         neighbors: state.neighbours.clone(),
         liked: state.liked,
         like_count: state.like_count,
@@ -479,8 +536,97 @@ pub fn view(state: &FormState) -> FormView {
         error_detail: state.error_detail.clone(),
         notice: state.notice.clone(),
         allow_print: state.allow_print,
+        workflow_state: workflow_state_of(state),
+        workflow: workflow_of(state),
         actions: actions_of(state),
     }
+}
+
+fn workflow_state_of(state: &FormState) -> Option<String> {
+    let spec = state
+        .meta
+        .as_ref()
+        .and_then(|meta| meta.workflow_spec.as_ref())?;
+    let current = state
+        .doc
+        .get("workflow_state")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| spec.initial_state.clone());
+    Some(current)
+}
+
+fn workflow_of(state: &FormState) -> Option<WorkflowView> {
+    let spec = state
+        .meta
+        .as_ref()
+        .and_then(|meta| meta.workflow_spec.as_ref())?;
+    let current = workflow_state_of(state).unwrap_or_else(|| spec.initial_state.clone());
+    let current_spec = spec.states.iter().find(|s| s.state == current);
+    let (label, doc_status, style, color, capabilities) = match current_spec {
+        Some(s) => (
+            if s.label.is_empty() {
+                s.state.clone()
+            } else {
+                s.label.clone()
+            },
+            s.doc_status.clone(),
+            s.style.clone(),
+            s.color.clone(),
+            s.capabilities.clone(),
+        ),
+        None => (
+            current.clone(),
+            String::new(),
+            String::new(),
+            None,
+            Vec::new(),
+        ),
+    };
+    let states = spec
+        .states
+        .iter()
+        .map(|s| WorkflowStateView {
+            state: s.state.clone(),
+            label: if s.label.is_empty() {
+                s.state.clone()
+            } else {
+                s.label.clone()
+            },
+            doc_status: s.doc_status.clone(),
+            style: s.style.clone(),
+            color: s.color.clone(),
+            capabilities: s.capabilities.clone(),
+        })
+        .collect();
+    let transitions = spec
+        .transitions
+        .iter()
+        .filter(|t| t.from_state == current)
+        .map(|t| WorkflowTransitionView {
+            action: t.action.clone(),
+            label: t.label.clone(),
+            from_state: t.from_state.clone(),
+            to_state: t.to_state.clone(),
+            allowed_roles: t.allowed_roles.clone(),
+            capability: t.capability.clone(),
+            condition: t.condition.clone(),
+            required_fields: t.required_fields.clone(),
+            notify: t.notify,
+        })
+        .collect();
+    Some(WorkflowView {
+        name: spec.name.clone(),
+        state: current,
+        label,
+        doc_status,
+        style,
+        color,
+        capabilities,
+        states,
+        transitions,
+    })
 }
 
 fn title_of(state: &FormState) -> String {
@@ -614,6 +760,7 @@ pub fn reduce_with_events(state: &mut FormState, command: FormCommand) -> FormRe
         FormCommand::Delete => write::delete(state),
         FormCommand::Restore { token } => write::restore(state, &token),
         FormCommand::Rename { to } => write::rename(state, &to),
+        FormCommand::WorkflowAction { action } => write::workflow_action(state, &action),
         FormCommand::WriteSucceeded { verb, doc } => write::write_succeeded(state, verb, &doc),
         FormCommand::WriteFailed {
             verb,

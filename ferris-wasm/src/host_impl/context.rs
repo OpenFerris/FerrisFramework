@@ -117,7 +117,10 @@ impl RealHostApi {
             // The declaration is authoritative for naming, exactly as the REST
             // store's `context` does: without this the host kept the implicit
             // "series if any, else UUID" resolution and a `naming_type: field`
-            // DocType created by a guest ignored its `naming_field`.
+            // DocType created by a guest ignored its `naming_field`. The series
+            // travels too, or a declared `naming_series` would resolve to
+            // `Series` with an empty pattern and fall back to a UUID.
+            ctx.naming_series.clone_from(&meta.naming_series);
             ctx.naming_type = meta.effective_naming_type();
             ctx.naming_field.clone_from(&meta.naming_field);
         }

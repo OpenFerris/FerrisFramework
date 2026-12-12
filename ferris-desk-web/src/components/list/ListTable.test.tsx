@@ -230,6 +230,19 @@ describe("ListTable", () => {
     expect(screen.queryByText("No documents yet.")).toBeNull();
   });
 
+  it("stretches the header background to the table's horizontal floor", () => {
+    // The head is a sticky block and its child row carries the measured
+    // `min-width`; without the same floor on the block the card background
+    // stops at the viewport and a long row scrolls past its end.
+    renderTable(viewWithRow());
+    const head = document.querySelector(".ferris-table__head") as HTMLElement;
+    const row = document.querySelector(".ferris-table__row--head") as HTMLElement;
+
+    expect(head.style.minWidth).not.toBe("");
+    expect(head.style.minWidth).toBe(row.style.minWidth);
+    expect(Number.parseFloat(head.style.minWidth)).toBeGreaterThanOrEqual(720);
+  });
+
   it("adds no row-action column when the DocType declares none", () => {
     renderTable(viewWithRow());
 

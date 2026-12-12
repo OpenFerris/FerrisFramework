@@ -104,6 +104,13 @@ fn pending_request(state: &FormState, pending: &PendingWrite) -> ApiRequest {
             format!("/api/resource/{doctype}/restore/{}", path_segment(token)),
             json!({}),
         ),
+        PendingWrite::WorkflowAction { action } => ApiRequest::post(
+            with_expected_version(
+                format!("/api/workflow/{doctype}/{name}/{}", path_segment(action)),
+                state,
+            ),
+            json!({}),
+        ),
     }
 }
 
@@ -203,6 +210,16 @@ pub(super) fn rename(state: &mut FormState, to: &str) -> Vec<Effect> {
     vec![begin_write(state, &pending)]
 }
 
+pub(super) fn workflow_action(state: &mut FormState, action: &str) -> Vec<Effect> {
+    if !ready(state) || state.is_new || state.name.is_empty() {
+        return Vec::new();
+    }
+    let pending = PendingWrite::WorkflowAction {
+        action: action.to_owned(),
+    };
+    vec![begin_write(state, &pending)]
+}
+
 fn doc_route(state: &FormState, name: &str) -> String {
     format!(
         "/desk/{}/{}/{}",
@@ -263,6 +280,7 @@ pub(super) fn write_succeeded(state: &mut FormState, verb: WriteVerb, doc: &Valu
         Some(PendingWrite::Delete) => succeeded_delete(state),
         Some(PendingWrite::Duplicate) => succeeded_duplicate(state, doc),
         Some(PendingWrite::Amend) => succeeded_amend(state, doc),
+        Some(PendingWrite::WorkflowAction { .. }) => succeeded_workflow_action(state, doc),
         Some(PendingWrite::Save | PendingWrite::Submit | PendingWrite::Cancel) => {
             succeeded_form_write(state, verb, doc)
         }
@@ -325,6 +343,13 @@ fn succeeded_amend(state: &mut FormState, doc: &Value) -> Vec<Effect> {
     let mut effects = vec![success(WriteVerb::Amend)];
     effects.extend(navigate_to_document(state, was_new));
     effects
+}
+
+fn succeeded_workflow_action(state: &mut FormState, doc: &Value) -> Vec<Effect> {
+    fold_stored(state, doc);
+    state.is_new = false;
+    state.mode = FormMode::Edit;
+    vec![success(WriteVerb::Submit), Effect::Reload]
 }
 
 fn succeeded_form_write(state: &mut FormState, verb: WriteVerb, doc: &Value) -> Vec<Effect> {

@@ -34,6 +34,25 @@ pub fn eval_rule(expression: &str, fields_json: &str) -> bool {
     rules::evaluate_fields(expression, &fields)
 }
 
+/// Evaluate one metadata expression with the document's `is_new`/`is_dirty`.
+///
+/// [`eval_rule`] has no context, so `__islocal` and `__unsaved` are refused and
+/// the fail-open policy shows the field. The form knows both facts, so it calls
+/// this variant and an app can hide a field for a new document (`__islocal`)
+/// or reveal it only after the first save (`!__islocal`). The policy stays the
+/// same: a malformed expression is visible.
+#[wasm_bindgen::prelude::wasm_bindgen]
+#[must_use]
+pub fn eval_rule_ctx(expression: &str, fields_json: &str, is_new: bool, is_dirty: bool) -> bool {
+    let fields: Vec<FieldState> = serde_json::from_str(fields_json).unwrap_or_default();
+    let context = rules::RuleContext {
+        is_new: Some(is_new),
+        is_dirty: Some(is_dirty),
+        ..rules::RuleContext::default()
+    };
+    rules::evaluate_fields_with(expression, &fields, &context)
+}
+
 /// Evaluate one metadata expression and report a parse failure distinctly.
 ///
 /// [`eval_rule`] applies the Desk's fail-open policy (a malformed expression is
@@ -53,6 +72,24 @@ pub fn eval_rule_strict(expression: &str, fields_json: &str) -> Option<bool> {
             .find(|candidate| candidate.fieldname == name)
             .map(FieldState::rule_value)
     })
+}
+
+/// [`eval_rule_ctx`] with the parse failure kept apart, for a tour's guard.
+#[wasm_bindgen::prelude::wasm_bindgen]
+#[must_use]
+pub fn eval_rule_strict_ctx(
+    expression: &str,
+    fields_json: &str,
+    is_new: bool,
+    is_dirty: bool,
+) -> Option<bool> {
+    let fields: Vec<FieldState> = serde_json::from_str(fields_json).unwrap_or_default();
+    let context = rules::RuleContext {
+        is_new: Some(is_new),
+        is_dirty: Some(is_dirty),
+        ..rules::RuleContext::default()
+    };
+    rules::evaluate_strict_with(expression, &fields, &context)
 }
 
 /// The crate's version, so the shell can assert the artifact it loaded matches

@@ -47,6 +47,15 @@ fn register_fixtures() {
         naming_field: Some("code".to_string()),
         ..Default::default()
     });
+    // A DocType whose name comes from its declared series, with no explicit
+    // `naming_type`. The host context has to copy `naming_series` as well, or
+    // `Series` resolves against an empty pattern and mints a UUID.
+    ferris_schema::register_doctype(DoctypeMeta {
+        name: "NamingSeriesProbe".to_string(),
+        fields: vec![FieldMeta::data("title")],
+        naming_series: "NS-.#####".to_string(),
+        ..Default::default()
+    });
 }
 
 pub(super) async fn memory_pool() -> ferris_db::Db {

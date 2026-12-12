@@ -79,7 +79,6 @@ export default function ListPage() {
     missing,
     advanced,
     quick,
-    search,
     bulkBatch,
     setBulkBatch,
     importOpen,
@@ -91,7 +90,6 @@ export default function ListPage() {
     send,
     applyFilters,
     applyQuickFilters,
-    applySearch,
     clearFilters,
     toggleOnlyLiked,
     setPage,
@@ -380,11 +378,9 @@ export default function ListPage() {
                 quickFilters={quick()}
                 quickFields={quickFields()}
                 filterFields={filterFields()}
-                search={search()}
                 onApplyFilters={applyFilters}
                 onClearFilters={clearFilters}
                 onQuickFilters={applyQuickFilters}
-                onSearch={applySearch}
                 onSort={(field, desc) => void send({ SortBy: { field, desc } })}
                 onToggleColumn={(fieldname, visible) =>
                   void send({ ToggleColumn: { fieldname, visible } })
@@ -419,6 +415,7 @@ export default function ListPage() {
                 doctype={doctype()}
                 titleField={meta()?.titleField ?? "name"}
                 submittable={meta()?.isSubmittable ?? false}
+                workflow={meta()?.workflowSpec ?? null}
                 selected={selection()}
                 engagement={engagement()}
                 likePending={likePending()}

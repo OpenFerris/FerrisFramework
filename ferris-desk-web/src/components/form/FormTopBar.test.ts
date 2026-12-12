@@ -37,6 +37,7 @@ function view(
     docstatus: 0,
     is_new: false,
     is_single: false,
+    submittable: true,
     neighbors: null,
     liked: false,
     like_count: 0,
@@ -52,6 +53,8 @@ function view(
     error_detail: null,
     notice: null,
     allow_print: true,
+    workflow_state: null,
+    workflow: null,
     ...rest,
     actions: {
       can_save: true,
@@ -209,6 +212,33 @@ function item(state: ReturnType<typeof formBarState>, label: string) {
 const navigate = vi.fn();
 
 describe("formBarState", () => {
+  it("paints a draft badge only for a submittable document", () => {
+    const submittable = formBarState(props({ view: view() }), navigate, null);
+    expect(submittable.status).toEqual({
+      label: "components.list.status.draft",
+      variant: "secondary",
+    });
+
+    const plain = formBarState(
+      props({ view: view({ submittable: false }) }),
+      navigate,
+      null,
+    );
+    expect(plain.status).toBeNull();
+  });
+
+  it("still marks unsaved changes on a non-submittable document", () => {
+    const state = formBarState(
+      props({ view: view({ submittable: false, dirty: true }) }),
+      navigate,
+      null,
+    );
+    expect(state.status).toEqual({
+      label: "components.form.status.unsaved",
+      variant: "warning",
+    });
+  });
+
   it("hides lifecycle actions that cannot apply to a draft", () => {
     const state = formBarState(props({ view: view() }), navigate, null);
     const shown = labels(state);

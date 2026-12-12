@@ -38,7 +38,9 @@ export interface FormBodyProps {
   customView: SlotExtension | null;
   /** Whether the 18rem sidebar track is painted at all. */
   columnOccupied: boolean;
-  /** The active tab, already resolved against the view's declared tabs. */
+  /** The tabs with at least one visible field, in declaration order. */
+  tabs: readonly (readonly [string, string])[];
+  /** The active tab, already resolved against the visible tabs. */
   active: string;
   onActiveTab: (value: string | null) => void;
   projected: readonly ProjectedSection[];
@@ -128,12 +130,12 @@ export function FormBody(props: FormBodyProps) {
                   onValueChange={props.onActiveTab}
                   class="w-full"
                 >
-                  <Show when={props.view.tabs.length > 1}>
+                  <Show when={props.tabs.length > 1}>
                     <TabsList
                       variant="line"
                       class="sticky top-0 z-10 w-full justify-start overflow-x-auto border-b border-border bg-background/92 backdrop-blur"
                     >
-                      <For each={props.view.tabs} keyed={false}>
+                      <For each={props.tabs} keyed={false}>
                         {(tab) => (
                           <TabsTrigger
                             value={tab()[0]}

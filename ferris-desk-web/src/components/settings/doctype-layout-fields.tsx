@@ -11,7 +11,7 @@
 import { createMemo, For } from "solid-js";
 
 import { tOr } from "@/app/text";
-import { Checkbox, Input, Select } from "@/components/ui/input";
+import { Checkbox, Select } from "@/components/ui/input";
 import {
   DOCTYPE_LAYOUT_FIELDS,
   DOCTYPE_LAYOUT_FLAGS,
@@ -29,7 +29,6 @@ export interface DocTypeLayoutFieldsProps {
   busy: boolean;
   onLayoutField: (key: LayoutFieldKey, value: string) => void;
   onLayoutFlag: (key: LayoutFlagKey, value: boolean) => void;
-  onWorkflow: (value: string) => void;
 }
 
 export function DocTypeLayoutFields(props: DocTypeLayoutFieldsProps) {
@@ -73,23 +72,6 @@ export function DocTypeLayoutFields(props: DocTypeLayoutFieldsProps) {
             </SettingsField>
           )}
         </For>
-        <SettingsField
-          id="doctype-workflow"
-          label={tOr("views.doctype_builder.workflow", "Workflow")}
-          hint={tOr(
-            "views.doctype_builder.workflow_hint",
-            "The workflow that governs this DocType; empty means none.",
-          )}
-        >
-          <Input
-            id="doctype-workflow"
-            class="h-8"
-            value={props.draft.workflow}
-            disabled={props.busy}
-            aria-describedby="doctype-workflow-hint"
-            onInput={(event) => props.onWorkflow(event.currentTarget.value)}
-          />
-        </SettingsField>
       </div>
 
       <div class="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-border pt-3">

@@ -917,6 +917,15 @@ async fn apply_metadata_files(
     ordered: &[AppComponent],
     worlds: &BTreeMap<String, PathBuf>,
 ) -> Result<BTreeMap<String, (Vec<String>, super::plugin_world::AppliedWorld)>> {
+    // Load the base workflows and any `Workflow` rows already stored, even when
+    // this install has no apps. The per-app apply reloads again after its
+    // fixtures; this first pass keeps a bench without app metadata consistent.
+    ferris_document::ensure_base_capabilities(pool)
+        .await
+        .context("cannot seed the workflow capability catalogue")?;
+    ferris_document::reload_workflows(pool)
+        .await
+        .context("cannot load the workflow definitions")?;
     let mut definitions = BTreeMap::new();
     for app in ordered {
         let world = worlds

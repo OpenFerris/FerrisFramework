@@ -110,6 +110,40 @@ export function projectSections(
 }
 
 /**
+ * Drop tabs with nothing to paint.
+ *
+ * A `Tab Break`'s own `depends_on` hides the tab (e.g. an approval tab that is
+ * only meaningful once the document exists). A tab whose fields are all hidden
+ * by their own conditions is dropped as well: the body already drops empty
+ * sections, and an empty tab is the same dead end one level up.
+ */
+export function visibleTabs(
+  tabs: readonly (readonly [string, string])[],
+  sections: readonly FormSection[],
+  fields: readonly FieldState[],
+  visible: (field: FieldState) => boolean,
+): [string, string][] {
+  return tabs
+    .filter(([value]) => {
+      const tabBreak = fields.find(
+        (field) => field.fieldtype === "Tab Break" && field.fieldname.trim() === value,
+      );
+      if (tabBreak !== undefined && !visible(tabBreak)) {
+        return false;
+      }
+      return sections.some(
+        (section) =>
+          section.tab === value &&
+          section.items.some((item) => {
+            const field = fields["Field" in item ? item.Field : item.Table];
+            return field !== undefined && visible(field);
+          }),
+      );
+    })
+    .map(([value, label]) => [value, label]);
+}
+
+/**
  * Whether a field takes the whole grid row. A table can never be squeezed into
  * a two-column section; a rich editor or a long text is equally unusable there.
  */

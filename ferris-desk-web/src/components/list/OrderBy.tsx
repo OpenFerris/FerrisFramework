@@ -42,8 +42,8 @@ export function OrderBy(props: OrderByProps) {
     <div class="flex min-w-0 items-center">
       <Button
         variant="outline"
-        size="sm"
-        class="rounded-r-none border-r-0"
+        size="icon-sm"
+        class="rounded-r-none border-r-0 max-md:size-10!"
         aria-label={tOr("components.list.order_by.toggle_direction", "Change sort direction")}
         title={tOr("components.list.order_by.toggle_direction", "Change sort direction")}
         onClick={() => props.onSort(current(), !desc())}

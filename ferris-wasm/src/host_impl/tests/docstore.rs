@@ -957,6 +957,19 @@ async fn field_naming_from_metadata_names_every_host_write() {
     assert_eq!(applied[0].name, "NP-APPLY");
 }
 
+/// P1-1 (series): the host context must copy the declared `naming_series` as
+/// well as the type. Without it, an implicit `Series` had an empty pattern and
+/// the engine fell back to a UUID.
+#[tokio::test]
+async fn series_naming_from_metadata_names_a_host_create() {
+    let host = test_host(memory_pool().await);
+    let created = host
+        .docstore_create("NamingSeriesProbe", r#"{"title":"one"}"#)
+        .await
+        .expect("create names from the declared series");
+    assert_eq!(created.name, "NS-00001");
+}
+
 /// P0-2: boxing the engine future keeps the host's `data.apply` state machine
 /// off the worker stack. Before the boxing, the whole engine write path was
 /// embedded in this future; the bound is deliberately generous (16 KiB) so it

@@ -197,9 +197,13 @@ mod workflow_macro_tests {
     )]
     struct SalesOrderWorkflow;
 
-    #[test]
-    fn test_workflow_macro_registers_and_enforces() {
-        SalesOrderWorkflow::register_workflow().expect("workflow registers");
+    #[tokio::test]
+    async fn test_workflow_macro_registers_and_enforces() {
+        ferris_schema::doctypes::register_doctypes();
+        let db = ferris_db::memory_db().await.expect("memory db");
+        SalesOrderWorkflow::sync_workflow(&db)
+            .await
+            .expect("workflow syncs");
 
         let engine = ferris_document::global_workflow_engine();
         assert!(engine.get("Sales Order").is_some());

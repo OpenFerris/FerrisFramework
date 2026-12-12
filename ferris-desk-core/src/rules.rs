@@ -91,6 +91,30 @@ pub fn evaluate_strict(expression: &str, lookup: &dyn Fn(&str) -> Option<Value>)
     ferris_schema::rules::evaluate(expression, lookup).ok()
 }
 
+/// Evaluate a condition with the document state, keeping parse failures apart.
+///
+/// The Desk's form knows `is_new`/`is_dirty`, so `__islocal` and `__unsaved`
+/// are real answers there instead of an unsupported construct. A malformed
+/// expression still returns `None`, which is what a guarded form tour needs.
+#[must_use]
+pub fn evaluate_strict_with(
+    expression: &str,
+    fields: &[FieldState],
+    context: &RuleContext<'_>,
+) -> Option<bool> {
+    ferris_schema::rules::evaluate_with(
+        expression,
+        &|name| {
+            fields
+                .iter()
+                .find(|candidate| candidate.fieldname == name)
+                .map(field_value)
+        },
+        context,
+    )
+    .ok()
+}
+
 /// Whether `field` is visible in the form that holds `fields`.
 ///
 /// The single visibility rule: the renderer and validation both ask this, so a
@@ -308,6 +332,15 @@ mod tests {
         };
         assert!(!evaluate_fields_with("__islocal", &fields, &saved));
         assert!(evaluate_fields_with("!__islocal", &fields, &saved));
+        assert_eq!(
+            evaluate_strict_with("__islocal && __unsaved", &fields, &new),
+            Some(true)
+        );
+        assert_eq!(
+            evaluate_strict_with("__islocal ==", &fields, &saved),
+            None,
+            "a malformed condition stays unreadable in a strict context"
+        );
 
         let parent_status =
             |name: &str| (name == "status").then(|| Value::Text("Open".to_string()));

@@ -78,8 +78,6 @@ export interface DoctypeDraft {
   content_field: string;
   sender_field: string;
   recipient_field: string;
-  /** The workflow that governs this DocType, when it has one. */
-  workflow: string;
   /** Placement flags the Desk reads from `DoctypeMeta`. */
   quick_entry: boolean;
   in_sidebar: boolean;
@@ -136,7 +134,6 @@ const DOCTYPE_KEYS: ReadonlySet<string> = new Set([
   "content_field",
   "sender_field",
   "recipient_field",
-  "workflow",
   "quick_entry",
   "in_sidebar",
   "in_create",
@@ -197,7 +194,6 @@ export function blankDoctypeDraft(): DoctypeDraft {
     content_field: "",
     sender_field: "",
     recipient_field: "",
-    workflow: "",
     quick_entry: false,
     in_sidebar: false,
     in_create: false,
@@ -292,7 +288,6 @@ export function parseDoctypeDraft(value: unknown): DoctypeDraft {
     content_field: text(source.content_field),
     sender_field: text(source.sender_field),
     recipient_field: text(source.recipient_field),
-    workflow: text(source.workflow),
     quick_entry: flag(source.quick_entry),
     in_sidebar: flag(source.in_sidebar),
     in_create: flag(source.in_create),
@@ -381,7 +376,6 @@ export function doctypePayload(draft: DoctypeDraft): Record<string, JsonValue> {
   for (const [key] of DOCTYPE_LAYOUT_FIELDS) {
     putText(wire, key, draft[key]);
   }
-  putText(wire, "workflow", draft.workflow);
   return wire;
 }
 

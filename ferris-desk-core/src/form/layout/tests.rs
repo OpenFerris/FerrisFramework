@@ -363,26 +363,56 @@ fn prompt_naming_makes_the_id_required_and_engine_owned_naming_locks_it() {
 }
 
 #[test]
-fn field_naming_names_the_source_field_in_the_placeholder() {
+fn field_naming_paints_the_source_field_instead_of_a_second_id() {
     let meta = DynMeta {
         name: "Item".to_owned(),
         naming_type: Some(NamingType::Field),
         naming_field: Some("code".to_owned()),
+        fields: vec![DynField {
+            fieldname: "code".to_owned(),
+            label: Some("Code".to_owned()),
+            fieldtype: "Data".to_owned(),
+            ..DynField::default()
+        }],
         ..DynMeta::default()
     };
     let fields = build_fields(&meta, &Value::Null, true);
-    let key = fields[0]
-        .placeholder_key
-        .as_ref()
-        .expect("field naming has a placeholder");
-    assert_eq!(key.key, "components.form.naming.field_placeholder");
-    assert_eq!(key.args, vec![("field".to_owned(), "code".to_owned())]);
     assert_eq!(
-        fields[0]
-            .description_key
-            .as_ref()
-            .map(|key| key.key.as_str()),
-        Some("components.form.naming.field_hint")
+        fields.len(),
+        1,
+        "the source field is the identifier; no synthetic ID is added"
+    );
+    assert_eq!(fields[0].fieldname, "code");
+    assert!(!fields[0].is_name);
+}
+
+#[test]
+fn a_stored_field_naming_key_is_read_only_but_a_legacy_one_is_not() {
+    let meta = DynMeta {
+        name: "Client".to_owned(),
+        naming_type: Some(NamingType::Field),
+        naming_field: Some("code".to_owned()),
+        fields: vec![DynField {
+            fieldname: "code".to_owned(),
+            label: Some("Code".to_owned()),
+            fieldtype: "Data".to_owned(),
+            ..DynField::default()
+        }],
+        ..DynMeta::default()
+    };
+
+    let stored = serde_json::json!({ "name": "C-001", "code": "C-001" });
+    let fields = build_fields(&meta, &stored, false);
+    assert!(
+        fields[0].read_only,
+        "the field already is the key and must not invite a divergent edit"
+    );
+
+    let legacy = serde_json::json!({ "name": "uuid-key", "code": "C-001" });
+    let fields = build_fields(&meta, &legacy, false);
+    assert!(
+        !fields[0].read_only,
+        "a legacy row's key is not the field; the code is still ordinary data"
     );
 }
 

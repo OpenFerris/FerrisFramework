@@ -453,7 +453,6 @@ export default function DocTypeBuilder() {
               busy={busy()}
               onLayoutField={setLayoutField}
               onLayoutFlag={setLayoutFlag}
-              onWorkflow={(value) => patchDraft({ workflow: value })}
             />
           </Show>
 

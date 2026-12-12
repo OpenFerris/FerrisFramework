@@ -79,6 +79,19 @@ describe("metadata mirrors", () => {
     expect(names).toEqual(["name", "subject", "status", "creation", "custom_ref"]);
   });
 
+  it("uses a visible field-naming column as the only identifier column", () => {
+    const names = listColumns(
+      readListMeta({ ...metaPayload, naming_type: "field", naming_field: "subject" }),
+    ).map((column) => column.fieldname);
+    expect(names).toEqual(["subject", "status", "creation", "custom_ref"]);
+
+    // A naming field that is not visible leaves `name` as the only identifier.
+    const hidden = listColumns(
+      readListMeta({ ...metaPayload, naming_type: "field", naming_field: "notes" }),
+    ).map((column) => column.fieldname);
+    expect(hidden).toEqual(["name", "subject", "status", "creation", "custom_ref"]);
+  });
+
   it("seeds the quick rows with Select/Check and declared standard filters", () => {
     const names = standardFilterFields(readListMeta(metaPayload)).map((field) => field.fieldname);
     expect(names).toEqual(["status", "done"]);

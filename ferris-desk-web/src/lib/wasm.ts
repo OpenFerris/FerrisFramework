@@ -30,11 +30,29 @@ export interface RulesArtifact {
   default: () => Promise<unknown>;
   eval_rule: (expression: string, fieldsJson: string) => boolean;
   /**
+   * The same evaluator with the document's `is_new`/`is_dirty`, so
+   * `__islocal`/`__unsaved` are answered instead of failing open. Optional so
+   * a stale artifact still loads; the form falls back to `eval_rule`.
+   */
+  eval_rule_ctx?: (
+    expression: string,
+    fieldsJson: string,
+    isNew: boolean,
+    isDirty: boolean,
+  ) => boolean;
+  /**
    * Same evaluator, but `undefined` when the expression cannot be parsed.
    * Optional so a stale artifact still loads; callers fall back to
    * `eval_rule` (fail-open) when it is absent.
    */
   eval_rule_strict?: (expression: string, fieldsJson: string) => boolean | undefined;
+  /** [`eval_rule_strict`] with the document state. */
+  eval_rule_strict_ctx?: (
+    expression: string,
+    fieldsJson: string,
+    isNew: boolean,
+    isDirty: boolean,
+  ) => boolean | undefined;
   version: () => string;
 }
 
@@ -231,6 +249,34 @@ export function evaluateRule(
 }
 
 /**
+ * Evaluate a form field condition with the document's `is_new`/`is_dirty`.
+ *
+ * `__islocal` (no stored row) and `__unsaved` (new or dirty) are the two facts
+ * an app needs to show a field only while creating a document or only after it
+ * exists. A stale artifact without `eval_rule_ctx` keeps the old behaviour
+ * (those references fail open), matching the core's policy.
+ */
+export function evaluateFormRule(
+  module: RulesArtifact | null,
+  expression: string | null | undefined,
+  fieldsJson: string,
+  isNew: boolean,
+  isDirty: boolean,
+): boolean {
+  if (module === null || expression === null || expression === undefined || expression === "") {
+    return true;
+  }
+  try {
+    if (typeof module.eval_rule_ctx === "function") {
+      return module.eval_rule_ctx(expression, fieldsJson, isNew, isDirty);
+    }
+    return module.eval_rule(expression, fieldsJson);
+  } catch {
+    return true;
+  }
+}
+
+/**
  * Like [`evaluateRule`], but `null` means the expression could not be parsed.
  *
  * A guarded form tour needs the difference: fail-open is right for visibility,
@@ -246,6 +292,30 @@ export function evaluateRuleStrict(
     return true;
   }
   try {
+    if (typeof module.eval_rule_strict === "function") {
+      return module.eval_rule_strict(expression, fieldsJson) ?? null;
+    }
+    return module.eval_rule(expression, fieldsJson);
+  } catch {
+    return null;
+  }
+}
+
+/** [`evaluateFormRule`] with the parse failure kept apart, for a tour guard. */
+export function evaluateFormRuleStrict(
+  module: RulesArtifact | null,
+  expression: string | null | undefined,
+  fieldsJson: string,
+  isNew: boolean,
+  isDirty: boolean,
+): boolean | null {
+  if (module === null || expression === null || expression === undefined || expression === "") {
+    return true;
+  }
+  try {
+    if (typeof module.eval_rule_strict_ctx === "function") {
+      return module.eval_rule_strict_ctx(expression, fieldsJson, isNew, isDirty) ?? null;
+    }
     if (typeof module.eval_rule_strict === "function") {
       return module.eval_rule_strict(expression, fieldsJson) ?? null;
     }

@@ -204,6 +204,14 @@ export function TopBar(props: TopBarProps) {
                   {(status) => (
                     <Badge
                       variant={status().variant}
+                      style={
+                        status().color !== undefined &&
+                        typeof CSS !== "undefined" &&
+                        typeof CSS.supports === "function" &&
+                        CSS.supports("color", status().color as string)
+                          ? { color: status().color }
+                          : undefined
+                      }
                       class="max-md:h-4 max-md:max-w-[8rem] max-md:px-1.5 max-md:text-[10px]"
                     >
                       <span class="min-w-0 truncate">{status().label}</span>

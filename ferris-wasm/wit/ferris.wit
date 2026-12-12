@@ -1533,8 +1533,8 @@ interface descriptor {
 
     /// One thing the app declares. Every entry is optional: an app lists only what it uses,
     /// and an absent kind is an empty section, never a filled-in default. Durable metadata
-    /// (DocTypes, fixtures, hooks, reports, print formats, scripts) is **not** declared here:
-    /// it lives as files under `plugins/<app>/` and the host applies it from there.
+    /// (DocTypes, workflows, fixtures, hooks, reports, print formats, scripts) is **not**
+    /// declared here: it lives as files under `plugins/<app>/` and the host applies it from there.
     variant declaration {
         /// Mount one HTTP or stream route.
         route(route),

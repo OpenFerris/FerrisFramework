@@ -835,6 +835,7 @@ fn the_view_derives_the_sections_and_hides_actions_that_do_not_apply() {
     let view = state.view();
     assert_eq!(view.name, "TASK-1");
     assert_eq!(view.docstatus, 1);
+    assert!(view.submittable, "the fixture declares a lifecycle");
     assert_eq!(view.fields.len(), 2);
     assert_eq!(view.sections.len(), 1);
     assert_eq!(view.sections[0].items.len(), 2);
@@ -868,6 +869,10 @@ fn a_non_submittable_doctype_never_offers_the_lifecycle() {
         );
 
         let view = state.view();
+        assert!(
+            !view.submittable,
+            "the projection must let the renderer skip the draft badge"
+        );
         assert!(
             view.actions.can_save,
             "saving a {label} is not a lifecycle transition"

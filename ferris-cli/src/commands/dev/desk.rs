@@ -5,8 +5,9 @@
 //! compile-time fallback the server uses, so the only work here is to make sure
 //! it exists: build it once with Bun when it is missing. A frontend developer
 //! who wants hot reload runs `bun run dev` in `ferris-desk-web` (Vite proxies
-//! `/api` to this server, `FERRIS_API` overrides the target) and opens its URL;
-//! this command stays a single server process.
+//! `/api` and any app root prefixes listed in `FERRIS_APP_ROUTES`, e.g.
+//! `FERRIS_APP_ROUTES=/solmec-app`; `FERRIS_API` overrides the target) and
+//! opens its URL; this command stays a single server process.
 
 use anyhow::{Context, Result, bail};
 use std::path::{Path, PathBuf};
