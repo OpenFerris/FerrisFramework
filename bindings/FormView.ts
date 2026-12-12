@@ -5,6 +5,7 @@ import type { FormMode } from "./FormMode";
 import type { FormNeighbours } from "./FormNeighbours";
 import type { FormSection } from "./FormSection";
 import type { MessageKey } from "./MessageKey";
+import type { WorkflowView } from "./WorkflowView";
 import type { JsonValue } from "./serde_json/JsonValue";
 
 /**
@@ -20,6 +21,15 @@ export type FormView = { mode: FormMode, doctype: string,
  * The stored document's name, or the doctype's name while it has none.
  */
 title: string, name: string, docstatus: number, is_new: boolean, is_single: boolean, 
+/**
+ * The `DocType` declares a submit/cancel/amend lifecycle.
+ *
+ * A non-submittable document is always a draft (`docstatus == 0`), so the
+ * renderer must not paint a "Draft" badge for it. The lifecycle *actions*
+ * are not the same fact: they collapse by permission and by document
+ * state, so the badge reads this declaration instead.
+ */
+submittable: boolean, 
 /**
  * The list neighbours of the open document; `None` until they are loaded.
  */
@@ -44,4 +54,4 @@ tabs: Array<[string, string]>, default_tab: string, sections: Array<FormSection>
 /**
  * The metadata allows printing this doctype.
  */
-allow_print: boolean, actions: FormActions, };
+allow_print: boolean, workflow_state: string | null, workflow: WorkflowView | null, actions: FormActions, };

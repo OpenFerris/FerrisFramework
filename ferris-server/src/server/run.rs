@@ -10,8 +10,8 @@
 //! 3. Reduce the requested roles by `[features]` and by what was compiled
 //!    ([`gate_roles`]).
 //! 4. Boot the rest in dependency order: PKI → auth → authz → keyring → schema →
-//!    seeds → email hub → integrations → router → plugin network → background
-//!    roles.
+//!    seeds → native modules (the email hub boots there) → integrations → router
+//!    → plugin network → background roles.
 //!
 //! Steps that belong to an optional vertical are behind its `#[cfg(feature)]`
 //! and are simply absent from a build without it; the sequence above stays
@@ -218,7 +218,7 @@ impl Server {
         //
         // Order matters and is the reason this is not inside `build_router`:
         // only DocTypes already in the registry are translated, and the framework
-        // ones are registered eagerly by `register_core_doctypes`, so registration
+        // ones are registered eagerly by `register_doctypes`, so registration
         // has to happen first. `build_router` calls it too — it is idempotent —
         // but by then the engine would already exist with the core DocTypes
         // missing from it. The pool makes the persisted Role Permissions rows
@@ -428,34 +428,6 @@ impl Server {
             })
             .unwrap_or(true);
 
-        // Email transport: build once when any background role is enabled, so
-        // the email worker and the integrations runtime's mailer drain the
-        // same `email` queue. A disabled `email` feature wins over the role:
-        // the hub is not built and no worker is started.
-        #[cfg(feature = "email")]
-        let email_hub = {
-            let has_background_role =
-                settings.roles.has(ServerRole::Worker) || settings.roles.has(ServerRole::Scheduler);
-            if has_background_role && !settings.config.features.email {
-                warn!(
-                    "feature `email` is disabled in [features]: the email hub and worker will not start"
-                );
-            }
-            if has_background_role && settings.config.features.email {
-                // Shared with `build_router`: the Desk's email routes use the
-                // one hub the worker drains, never a second queue.
-                Some(Arc::new(
-                    crate::background::build_email_hub(settings, &pool).await?,
-                ))
-            } else {
-                None
-            }
-        };
-
-        // The `email.send` base method reaches the same `EmailTransport` the
-        // routes use; `build_router` installs it before the module methods are
-        // registered.
-
         // The default job queue is built before the modules boot, so the
         // `QueuePort` handle is available to a module's `boot` and not only to
         // the worker/scheduler started later. A process that can *produce* a
@@ -471,14 +443,154 @@ impl Server {
             None
         };
 
+        // The installed runtime port is the seam the email hub enqueues and
+        // reads counters through; the vertical never names `ferris-jobs`.
+        #[cfg(feature = "jobs")]
+        let job_port = app_queue
+            .as_ref()
+            .map(|queue| std::sync::Arc::new(ferris_jobs::ports::JobQueuePort::new(queue.clone())));
+
+        // The wasm host reuses this process's one queue instead of opening its
+        // own over the same backend: a guest `jobs.*` call and the worker below
+        // must share one pool. The store's services may already exist (the CLI
+        // boots the apps before `Server::run`), so the installation replaces
+        // their standalone fallback. Done before `build_router` mounts the
+        // plugin methods, so no request can reach a host with the old queue.
+        #[cfg(all(feature = "jobs", feature = "wasm"))]
+        if let (Some(queue), Some(plugins)) = (app_queue.as_ref(), settings.plugins.as_ref()) {
+            plugins.with_job_queue(queue.clone());
+        }
+
+        // Email transport: the `email` module builds the hub in its `boot`
+        // from this configuration, database and the installed job runtime.
+        // `build_router` then publishes it as the `EmailTransport`, and the
+        // worker below drains the same `email` queue. A disabled `email`
+        // feature leaves the hub, the pollers and the worker absent.
+
         // `print`, `report` and `search` are enforced by the API router (the
         // routes are not mounted) and `webhooks` by the integrations runtime's
         // document hooks; no separate boot warning is needed here.
+
+        // Tags: mount the document-event hooks that keep the `Tag` catalogue
+        // and the `Tag Link` associations in step with every saved document's
+        // standard `tags` field. Registered here, after the catalog above, and
+        // idempotent like the integrations install so a hot reload or a plugin
+        // that adds DocTypes can re-run it.
+        ferris_api::tags::install(pool.clone());
+        // Report filters: refuse a `Report` row whose declarative `filters`
+        // JSON the runner could not use. Same idempotent install point as the
+        // tag hooks above, after the catalog is registered.
+        ferris_api::report_filters::install();
+
+        let handles = ferris_core::ports::ServiceHandles::new();
+        // The dispatcher the worker will claim from is built here and handed to
+        // the modules at boot: each vertical registers the job types it owns
+        // (`ServiceHandles::job_registry`), and the worker starts from the
+        // snapshot once every module has booted.
+        let job_registry = std::sync::Arc::new(ferris_jobs::ports::DispatcherRegistry::new(
+            ferris_jobs::JobDispatcher::new(),
+        ));
+        handles.install_job_registry(job_registry.clone());
+        // The runtime ports a module consumes instead of naming a vertical. The
+        // clock and the egress policy are host-wide; the egress defaults are the
+        // strict ones (no unrestricted calls, no private targets), and a caller
+        // that holds a grant builds its own policy for that call.
+        handles.install_clock(std::sync::Arc::new(ferris_core::ports::SystemClock));
+        handles.install_egress(std::sync::Arc::new(
+            crate::plugin_net::egress::EgressPolicy::from_env(false, false),
+        ));
+        handles.install_notifier(crate::router::notifier::realtime_notifier());
+        #[cfg(feature = "jobs")]
+        if let Some(port) = &job_port {
+            handles.install_queue(port.clone());
+            handles.install_jobs(port.clone());
+        }
+
+        // The scheduler starts after the modules boot (wave 2 moves that earlier);
+        // the clone reaches the same `OnceLock`s, so a later installation is
+        // visible to everything that kept the bag.
+        let late_handles = handles.clone();
+        let service_ctx = ferris_api::ServiceContext {
+            db: pool.clone(),
+            auth: auth_state.clone(),
+            config: std::sync::Arc::new(settings.config.clone()),
+            features: settings.config.features.clone(),
+            roles: ferris_api::ServiceRoles {
+                api: settings.roles.has(ServerRole::Api),
+                web: settings.roles.has(ServerRole::Web),
+                realtime: settings.roles.has(ServerRole::Realtime),
+                worker: settings.roles.has(ServerRole::Worker),
+                scheduler: settings.roles.has(ServerRole::Scheduler),
+            },
+            handles,
+        };
+        // The scheduler starts before the modules boot so a vertical can see
+        // the runtime handle in `Module::boot` (wave 2). It is gated by
+        // `System Settings.enable_scheduler`, so an operator can stop cron jobs
+        // from the Desk without relaunching the process under a new role set.
+        #[cfg(feature = "scheduler")]
+        let scheduler_started: Option<std::sync::Arc<ferris_scheduler::Scheduler>> = {
+            let scheduler_role = settings.roles.has(ServerRole::Scheduler);
+            if scheduler_role && !scheduler_enabled {
+                warn!(
+                    "scheduler role enabled but System Settings.enable_scheduler is off — \
+                     no scheduled jobs will run"
+                );
+            }
+            if scheduler_role && scheduler_enabled {
+                let job_runtime: std::sync::Arc<dyn ferris_core::ports::JobRuntime> = job_port
+                    .clone()
+                    .expect("the background role built the default queue above");
+                let started =
+                    crate::background::start_scheduler(settings, &pool, job_runtime).await?;
+                late_handles.install_scheduler(started.clone());
+                Some(started)
+            } else {
+                None
+            }
+        };
+
+        #[cfg(any(feature = "jobs", feature = "scheduler"))]
+        let observability_sources = crate::observability::Sources {
+            #[cfg(feature = "jobs")]
+            queue: app_queue.clone(),
+            #[cfg(feature = "scheduler")]
+            scheduler: scheduler_started.clone(),
+        };
+        #[cfg(any(feature = "jobs", feature = "scheduler"))]
+        crate::observability::install_sources(observability_sources);
+
+        modules
+            .boot(&service_ctx)
+            .await
+            .map_err(|error| anyhow::anyhow!("native module boot failed: {error}"))?;
+
+        // The email module installed its hub during boot. Publish the mailer
+        // bridge the host's recovery/invitation links and the integrations
+        // runtime consume; a disabled `email` feature leaves no hub.
+        #[cfg(feature = "email")]
+        let email_hub = ferris_email::hub();
+        #[cfg(feature = "email")]
+        if let Some(mailer) = email_hub
+            .as_deref()
+            .and_then(ferris_email::email_hub_mailer)
+        {
+            late_handles.install_mailer(Arc::new(mailer));
+        }
+        // Recovery and invitation links leave through the host mailer. It only
+        // exists once the email hub registered it, so attach it to the owned
+        // session handlers here, before `build_router` consumes them.
+        let session_handlers = match late_handles.mailer() {
+            Some(mailer) => session_handlers.with_mailer(mailer),
+            None => session_handlers,
+        };
+
         // Integrations runtime: mount the document-event hooks (webhooks,
         // automation, assignment, milestones). `bootstrap_authz` above has
         // registered the integration DocTypes, so every hook target resolves;
         // `install` is idempotent and re-running it later covers DocTypes that
-        // appear after boot.
+        // appear after boot. This runs after module boot so the email hub (and
+        // its queue) exists before the mailer bridge is built.
         #[cfg(all(feature = "integrations", not(feature = "email")))]
         let integrations_state =
             ferris_integrations::runtime::IntegrationsContext::new(pool.clone())
@@ -502,58 +614,6 @@ impl Server {
         #[cfg(feature = "integrations")]
         ferris_integrations::runtime::install(integrations_state);
 
-        // Tags: mount the document-event hooks that keep the `Tag` catalogue
-        // and the `Tag Link` associations in step with every saved document's
-        // standard `tags` field. Registered here, after the catalog above, and
-        // idempotent like the integrations install so a hot reload or a plugin
-        // that adds DocTypes can re-run it.
-        ferris_api::tags::install(pool.clone());
-        // Report filters: refuse a `Report` row whose declarative `filters`
-        // JSON the runner could not use. Same idempotent install point as the
-        // tag hooks above, after the catalog is registered.
-        ferris_api::report_filters::install();
-
-        let handles = ferris_core::ports::ServiceHandles::new();
-        #[cfg(feature = "jobs")]
-        if let Some(queue) = &app_queue {
-            handles.install_queue(std::sync::Arc::new(ferris_jobs::ports::JobQueuePort::new(
-                queue.clone(),
-            )));
-        }
-        #[cfg(feature = "email")]
-        if let Some(hub) = &email_hub {
-            if let Some(mailer) = crate::background::email_hub_mailer(hub) {
-                handles.install_mailer(std::sync::Arc::new(mailer));
-            }
-        }
-
-        // Recovery and invitation links leave through the host mailer. It only
-        // exists once the email hub registered it, so attach it to the owned
-        // session handlers here, before `build_router` consumes them.
-        let session_handlers = match handles.mailer() {
-            Some(mailer) => session_handlers.with_mailer(mailer),
-            None => session_handlers,
-        };
-
-        let service_ctx = ferris_api::ServiceContext {
-            db: pool.clone(),
-            auth: auth_state.clone(),
-            config: std::sync::Arc::new(settings.config.clone()),
-            features: settings.config.features.clone(),
-            roles: ferris_api::ServiceRoles {
-                api: settings.roles.has(ServerRole::Api),
-                web: settings.roles.has(ServerRole::Web),
-                realtime: settings.roles.has(ServerRole::Realtime),
-                worker: settings.roles.has(ServerRole::Worker),
-                scheduler: settings.roles.has(ServerRole::Scheduler),
-            },
-            handles,
-        };
-        modules
-            .boot(&service_ctx)
-            .await
-            .map_err(|error| anyhow::anyhow!("native module boot failed: {error}"))?;
-
         let bg_pool = pool.clone();
         // The plugin network needs the same `AuthState` the router gates sessions
         // with; `build_router` consumes its copy below.
@@ -568,8 +628,6 @@ impl Server {
             backend,
             session_store,
             &modules,
-            #[cfg(feature = "email")]
-            email_hub.clone(),
         )
         .await;
 
@@ -604,12 +662,13 @@ impl Server {
         // are shut down after the listener stops.
         #[cfg(feature = "jobs")]
         let mut worker_pool: Option<WorkerPool> = None;
+
         // SRV7: the observability snapshot needs the same queue and scheduler
         // the background roles built, but only for reading.
         #[cfg(feature = "jobs")]
         let mut observability_queue = None;
         #[cfg(feature = "scheduler")]
-        let mut scheduler: Option<Arc<ferris_scheduler::Scheduler>> = None;
+        let scheduler: Option<Arc<ferris_scheduler::Scheduler>> = scheduler_started;
 
         #[cfg(feature = "jobs")]
         if settings.roles.has(ServerRole::Worker) || settings.roles.has(ServerRole::Scheduler) {
@@ -618,15 +677,16 @@ impl Server {
             // scheduler-only process accepted integrations mail into a queue
             // nothing drained, and reported success.
             let mut combined = WorkerPool::new();
-            #[cfg(feature = "email")]
-            if let Some(hub) = email_hub.as_ref() {
-                combined = crate::background::start_email_worker(settings, hub);
-            }
             // SRV10: one default queue shared by the app worker and the
             // scheduler, instead of each building its own client and `init()`.
             let app_queue = app_queue
                 .clone()
                 .expect("the background role built the default queue above");
+            #[cfg(feature = "email")]
+            if let Some(hub) = email_hub.as_ref() {
+                let email_queue = crate::background::build_email_queue(settings, &bg_pool).await?;
+                combined = crate::background::start_email_worker(settings, hub, email_queue);
+            }
             observability_queue = Some(app_queue.clone());
             // A14: any process that can *produce* jobs (worker or scheduler)
             // also *consumes* the default queue, or scheduled jobs accumulate
@@ -636,6 +696,7 @@ impl Server {
                 settings,
                 &bg_pool,
                 app_queue.clone(),
+                &job_registry,
                 #[cfg(feature = "integrations")]
                 integrations_worker,
                 #[cfg(feature = "wasm")]
@@ -644,37 +705,11 @@ impl Server {
             .await?;
             combined.add_worker(app_worker);
             worker_pool = Some(combined);
-
-            // The scheduler role is gated by `System Settings.enable_scheduler`:
-            // an operator can stop cron jobs from the Desk without relaunching
-            // the process under a different role set.
-            #[cfg(feature = "scheduler")]
-            {
-                let scheduler_role = settings.roles.has(ServerRole::Scheduler);
-                if scheduler_role && !scheduler_enabled {
-                    warn!(
-                        "scheduler role enabled but System Settings.enable_scheduler is off — \
-                         no scheduled jobs will run"
-                    );
-                }
-                if scheduler_role && scheduler_enabled {
-                    scheduler = Some(
-                        crate::background::start_scheduler(settings, &bg_pool, app_queue).await?,
-                    );
-                }
-            }
         }
 
-        // SRV7: the state-driven producers run for the serve lifetime even in a
-        // serve-only process, because the health/storage/version snapshots and
-        // the prepared-report mirror do not depend on a background role.
-        let sources = crate::observability::Sources {
-            #[cfg(feature = "jobs")]
-            queue: observability_queue,
-            #[cfg(feature = "scheduler")]
-            scheduler: scheduler.clone(),
-        };
-        let observability = crate::observability::spawn(bg_pool.clone(), sources);
+        // SRV7: the mirrors are `ObservabilityModule`'s lifecycle now. The
+        // composition root only installs the stores they read, before boot.
+        let _ = bg_pool;
 
         let listener = tokio::net::TcpListener::bind((settings.host.as_str(), settings.port))
             .await
@@ -742,13 +777,13 @@ impl Server {
             }
         }
 
-        // Stop the WASM epoch clock and the observability snapshot with the
-        // listener.
+        // Stop the WASM epoch clock with the listener. The observability
+        // mirrors are `ObservabilityModule`'s task and stop in its `shutdown`,
+        // which the registry runs below.
         #[cfg(feature = "wasm")]
         if let Some(clock) = epoch_clock {
             clock.abort();
         }
-        observability.abort();
 
         // Shut the background roles down once the listener stops.
         #[cfg(feature = "jobs")]

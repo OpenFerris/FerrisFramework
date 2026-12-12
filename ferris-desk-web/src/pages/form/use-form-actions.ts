@@ -44,7 +44,12 @@ import { visibleActions, type DeclaredAction } from "@/lib/form-doctype";
 import { exportPayload, isRecord, linkTarget } from "@/lib/form-layout";
 import type { HandleLease } from "@/lib/handle-lease";
 import { loadMeta } from "@/lib/meta-cache";
-import { evaluateRule, evaluateRuleStrict, type FormArtifact } from "@/lib/wasm";
+import {
+  evaluateFormRule,
+  evaluateFormRuleStrict,
+  evaluateRule,
+  type FormArtifact,
+} from "@/lib/wasm";
 import type {
   FieldState,
   FieldValue,
@@ -52,6 +57,7 @@ import type {
   FormView,
   JsonValue,
 } from "@/types/bridge";
+import type { WorkflowTransitionView } from "@bindings/WorkflowTransitionView";
 
 export interface FormActionsDeps {
   doctype: Accessor<string>;
@@ -322,7 +328,25 @@ export function useFormActions(deps: FormActionsDeps) {
 
   /* ----------------------------------------------------------------- rules */
 
-  const fieldsJson = createMemo(() => JSON.stringify(deps.view()?.fields ?? []));
+  const fieldsJson = createMemo(() => {
+    const view = deps.view();
+    const base = view?.fields ?? [];
+    const synthetic: FieldState[] = [];
+    const state = view?.workflow?.state ?? view?.workflow_state ?? null;
+    if (state !== null && state !== "") {
+      synthetic.push(
+        syntheticField("workflow_state", "Data", { text: state, checked: false }),
+      );
+    }
+    if (view?.workflow !== null && view?.workflow !== undefined) {
+      for (const cap of view.workflow.capabilities) {
+        synthetic.push(
+          syntheticField(`__cap_${cap}`, "Check", { text: "1", checked: true }),
+        );
+      }
+    }
+    return JSON.stringify([...base, ...synthetic]);
+  });
 
   /* -------------------------------------------------------------- actions */
 
@@ -430,8 +454,16 @@ export function useFormActions(deps: FormActionsDeps) {
     void runner.run(action, surface());
   };
 
-  const evalRule = (expression: string | null | undefined): boolean =>
-    evaluateRule(deps.artifact(), expression, fieldsJson());
+  const evalRule = (expression: string | null | undefined): boolean => {
+    const view = deps.view();
+    return evaluateFormRule(
+      deps.artifact(),
+      expression,
+      fieldsJson(),
+      view?.is_new ?? true,
+      view?.dirty ?? false,
+    );
+  };
 
   /**
    * The same evaluator with the parse failure kept apart: `null` means the
@@ -439,8 +471,31 @@ export function useFormActions(deps: FormActionsDeps) {
    * typo blocks the step instead of silently advancing (unlike visibility,
    * where fail-open is the right policy).
    */
-  const evalRuleChecked = (expression: string | null | undefined): boolean | null =>
-    evaluateRuleStrict(deps.artifact(), expression, fieldsJson());
+  const evalRuleChecked = (expression: string | null | undefined): boolean | null => {
+    const view = deps.view();
+    return evaluateFormRuleStrict(
+      deps.artifact(),
+      expression,
+      fieldsJson(),
+      view?.is_new ?? true,
+      view?.dirty ?? false,
+    );
+  };
+
+  const canRunWorkflowTransition = (transition: WorkflowTransitionView): boolean => {
+    const user = session.user();
+    const roles = user?.roles ?? [];
+    if (transition.allowed_roles.length > 0) {
+      if (!transition.allowed_roles.some((role) => roles.includes(role))) {
+        return false;
+      }
+    }
+    if (transition.condition !== null && transition.condition.trim() !== "") {
+      const result = evalRuleChecked(transition.condition);
+      return result === true;
+    }
+    return true;
+  };
 
   const isVisible = (field: FieldState) => {
     if (isFieldHidden(fieldProperties(), field.fieldname)) {
@@ -470,9 +525,16 @@ export function useFormActions(deps: FormActionsDeps) {
       (f) => (f as Record<string, unknown>)["fieldname"] === field.fieldname,
     ) as Record<string, unknown> | undefined;
     const metaReadOnly = rawField?.["read_only"] === true;
+    const view = deps.view();
+    const workflowReadOnly =
+      view?.workflow !== null &&
+      view?.workflow !== undefined &&
+      !view.workflow.capabilities.includes("write") &&
+      !(field.allow_on_submit && view.docstatus === 1);
     return (
       field.read_only ||
       metaReadOnly ||
+      workflowReadOnly ||
       (field.read_only_depends_on !== null && evalRule(field.read_only_depends_on))
     );
   };
@@ -541,6 +603,7 @@ export function useFormActions(deps: FormActionsDeps) {
     isVisible,
     isReadOnly,
     isRequired,
+    canRunWorkflowTransition,
     evalRuleChecked,
     runner,
     surface,
@@ -552,6 +615,45 @@ export function useFormActions(deps: FormActionsDeps) {
     goToNeighbor,
     resetForLoad,
     dispose,
+  };
+}
+
+function syntheticField(
+  fieldname: string,
+  fieldtype: string,
+  value: FieldValue,
+): FieldState {
+  return {
+    fieldname,
+    label: fieldname,
+    fieldtype,
+    options: null,
+    link_filters: null,
+    reqd: false,
+    read_only: false,
+    placeholder: null,
+    description: null,
+    placeholder_key: null,
+    description_key: null,
+    min_value: null,
+    max_value: null,
+    bold: false,
+    max_length: null,
+    precision: null,
+    fetch_from: null,
+    fetch_if_empty: false,
+    is_name: false,
+    depends_on: null,
+    mandatory_depends_on: null,
+    read_only_depends_on: null,
+    collapsible_depends_on: null,
+    collapsible: false,
+    no_copy: false,
+    set_only_once: false,
+    allow_on_submit: false,
+    value,
+    error: null,
+    defaulted: false,
   };
 }
 

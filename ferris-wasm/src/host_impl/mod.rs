@@ -26,6 +26,7 @@ mod streams;
 #[cfg(test)]
 mod tests;
 
+pub use config::{CONFIG_TABLE, config_table_columns, config_table_ddl};
 pub(crate) use real::HostServices;
 pub use real::RealHostApi;
 pub use sms::{SmsWebhookConfig, WebhookSms, install_sms_from_env};

@@ -3,7 +3,6 @@
 use chrono::{DateTime, Utc};
 use ferris_core::Result;
 use ferris_db::{Db, Row as DbRow, sql::Column};
-use sha2::{Digest, Sha256};
 
 use super::types::{FileRef, StorageBackend};
 
@@ -95,21 +94,4 @@ pub(super) fn escape_like_pattern(value: &str) -> String {
         .replace('!', "!!")
         .replace('%', "!%")
         .replace('_', "!_")
-}
-
-/// Lowercase hex SHA-256 of `bytes`.
-///
-/// The digest is written by hand because `sha2`'s output type does not promise
-/// a `LowerHex` impl across versions; the loop avoids adding a `hex` dependency
-/// for sixteen bytes.
-pub(super) fn sha256_hex(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    let digest = Sha256::digest(bytes);
-    let mut out = String::with_capacity(digest.len() * 2);
-    for byte in digest {
-        // Writing into a `String` cannot fail; the macro returns `Result` only
-        // because `fmt::Write` is generic over other sinks.
-        let _ = write!(out, "{byte:02x}");
-    }
-    out
 }

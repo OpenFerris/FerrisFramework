@@ -32,20 +32,20 @@
 //! (`platform.features()`), and a call into an absent surface answers the
 //! typed `unsupported` failure.
 
-pub mod budget;
-pub mod component;
+mod budget;
+mod component;
 pub mod descriptor;
-pub mod error;
+mod error;
 pub mod host;
-pub mod host_impl;
-pub mod http;
-pub mod metrics;
-pub mod plugin;
-pub mod runtime;
-pub mod sandbox;
+mod host_impl;
+mod http;
+mod metrics;
+mod plugin;
+mod runtime;
+mod sandbox;
 pub mod service_identity;
 pub(crate) mod setup;
-pub mod store;
+mod store;
 pub mod tls;
 pub mod trust;
 
@@ -70,13 +70,18 @@ pub use host::{
     set_stream_service, sms_port, stream_service, wit_client_identity,
 };
 pub use host_impl::{
-    RealHostApi, RealHostState, SmsWebhookConfig, WebhookSms, install_sms_from_env,
+    CONFIG_TABLE, RealHostApi, RealHostState, SmsWebhookConfig, WebhookSms, config_table_columns,
+    config_table_ddl, install_sms_from_env,
 };
 pub use http::sanitize_response_headers;
 pub use metrics::{
     AppMetrics, AppMetricsSnapshot, ExportMetrics, MetricsSnapshot, MetricsTotals,
     ProcessAppMetrics,
 };
+// The P3 lowering helpers are used by the `p3_wasi` integration test; the
+// module stays private and these three names are the deliberate surface.
+pub use plugin::{add_selective_wasi_p3, drain_response, lower_request};
+
 pub use plugin::{
     APP_INSTALL_ROUTE_ID, APP_MIGRATE_ROUTE_ID, APP_UNINSTALL_ROUTE_ID, InstanceLease,
     LifecycleHook, PLUGIN_ROUTE_ID, Plugin, PluginPool, VIRTUAL_FIELD_ROUTE_ID,

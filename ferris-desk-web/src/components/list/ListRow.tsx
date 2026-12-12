@@ -36,6 +36,7 @@ import { declaredActionIcon } from "@/lib/collection-actions";
 import { actionLabel, type DeclaredAction } from "@/lib/form-doctype";
 import { docStatus, stampAge } from "@/lib/list-format";
 import { displayValue, isUserField } from "@/lib/list-meta";
+import type { WorkflowSpec } from "@/types/workflow";
 import { documentPath, rowName, type Row } from "@/lib/rows";
 import { prefetchDocument } from "@/lib/prefetch";
 import type { ListColumn } from "@/types/bridge";
@@ -52,6 +53,8 @@ export interface ListRowProps {
   likePending: boolean;
   /** `is_submittable`: paint the status badge only when true. */
   submittable: boolean;
+  /** Effective workflow definition, when the DocType declares one. */
+  workflow?: WorkflowSpec | null;
   gridTemplate: string;
   /** The grid's floor width; below it the viewport scrolls horizontally. */
   minWidth: string;
@@ -229,19 +232,56 @@ export function ListRow(props: ListRowProps) {
         }}
       </For>
 
-      <Show when={props.submittable}>
+      <Show when={props.submittable || props.workflow != null}>
         <TableCell>
-          <Badge
-            variant={
-              status() === "submitted" ? "success" : status() === "cancelled" ? "destructive" : "secondary"
+          {(() => {
+            const wfState = props.row["workflow_state"];
+            const wfValue = typeof wfState === "string" ? wfState : "";
+            const found =
+              props.workflow != null && wfValue !== ""
+                ? props.workflow.states.find((state) => state.state === wfValue)
+                : undefined;
+            if (found !== undefined) {
+              const variant =
+                found.style === "info"
+                  ? "muted"
+                  : found.style === "success"
+                    ? "success"
+                    : found.style === "warning"
+                      ? "warning"
+                      : found.style === "danger"
+                        ? "destructive"
+                        : "secondary";
+              const safeColor =
+                found.color !== null &&
+                typeof CSS !== "undefined" &&
+                typeof CSS.supports === "function" &&
+                CSS.supports("color", found.color)
+                  ? found.color
+                  : undefined;
+              return (
+                <Badge variant={variant} style={safeColor ? { color: safeColor } : undefined}>
+                  {found.label !== "" ? found.label : found.state}
+                </Badge>
+              );
             }
-          >
-            {status() === "submitted"
-              ? tOr("components.list.status.submitted", "Submitted")
-              : status() === "cancelled"
-                ? tOr("components.list.status.cancelled", "Cancelled")
-                : tOr("components.list.status.draft", "Draft")}
-          </Badge>
+            if (!props.submittable) {
+              return null;
+            }
+            return (
+              <Badge
+                variant={
+                  status() === "submitted" ? "success" : status() === "cancelled" ? "destructive" : "secondary"
+                }
+              >
+                {status() === "submitted"
+                  ? tOr("components.list.status.submitted", "Submitted")
+                  : status() === "cancelled"
+                    ? tOr("components.list.status.cancelled", "Cancelled")
+                    : tOr("components.list.status.draft", "Draft")}
+              </Badge>
+            );
+          })()}
         </TableCell>
       </Show>
 

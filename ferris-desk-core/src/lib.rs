@@ -39,8 +39,12 @@ pub mod rules;
 pub mod wire;
 
 pub use effect::{Effect, Intent, Level, MessageKey, WriteVerb};
+pub use ferris_schema::contract::workflow::{
+    WorkflowSpec, WorkflowStateSpec, WorkflowTransitionSpec,
+};
 pub use form::{
     FormCommand, FormEvent, FormMode, FormNeighbours, FormReduction, FormState, FormView,
+    WorkflowStateView, WorkflowTransitionView, WorkflowView,
 };
 pub use list::{ListCommand, ListState, ListView};
 pub use model::{FieldError, FieldState, FieldValue};

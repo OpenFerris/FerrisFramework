@@ -17,6 +17,7 @@ import {
   toDrafts,
   toFilters,
   withQuickFilter,
+  withoutSavedSearch,
   type FilterDraft,
 } from "./list-filters";
 import { buildCsv } from "./list-export";
@@ -168,6 +169,23 @@ describe("saved view state", () => {
     expect(parseSavedView("{not json")).toBeNull();
     expect(parseSavedView("[]")).toBeNull();
     expect(parseSavedView("")).toBeNull();
+  });
+
+  it("drops a saved search term but keeps the rest of the entry", () => {
+    const text = JSON.stringify({
+      filters: [{ field: "status", op: "equals", value: "Open", or: false }],
+      search: "invoice",
+      extra: { order_by: "modified desc", visible_columns: ["name"] },
+    });
+    const cleaned = parseSavedView(withoutSavedSearch(text));
+    expect(cleaned?.search).toBe("");
+    expect(cleaned?.filters).toHaveLength(1);
+    expect(cleaned?.extra.order_by).toBe("modified desc");
+    // No term, an empty entry or malformed JSON are returned untouched.
+    const plain = JSON.stringify({ filters: [], search: "", extra: {} });
+    expect(withoutSavedSearch(plain)).toBe(plain);
+    expect(withoutSavedSearch("")).toBe("");
+    expect(withoutSavedSearch("{not json")).toBe("{not json");
   });
 });
 

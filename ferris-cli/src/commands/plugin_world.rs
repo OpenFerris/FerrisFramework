@@ -1,9 +1,10 @@
 //! Apply the metadata a plugin keeps in its world.
 //!
 //! A plugin's durable metadata lives in files under its **world**
-//! (`plugins/<app>/`): `doctypes/`, `fixtures/`, `hooks.json`, `reports/`,
-//! `print_formats/`, `server_scripts/`, `client_scripts/`, `actions/` and
-//! `customizations/`. The host reads them there and the database is a
+//! (`plugins/<app>/`): `doctypes/`, `fixtures/` (including `Workflow` rows),
+//! `hooks.json`,
+//! `reports/`, `print_formats/`, `server_scripts/`, `client_scripts/`, `actions/`
+//! and `customizations/`. The host reads them there and the database is a
 //! projection: `ferris app install`, `ferris site install-app` and
 //! `ferris migrate` copy the tree into the world and apply it; `serve`/`dev`
 //! apply it before a component is published.
@@ -450,8 +451,8 @@ fn remove_entry(path: &Path) -> Result<bool> {
 #[must_use]
 pub fn counters_line(report: &ApplyReport) -> String {
     format!(
-        "doctypes {} ({} new), fixtures {} ({} new), reports {}, print formats {}, \
-         server scripts {}, client scripts {}, actions {} ({} new)",
+        "doctypes {} ({} new), fixtures {} ({} new), reports {}, \
+         print formats {}, server scripts {}, client scripts {}, actions {} ({} new)",
         report.doctypes.total(),
         report.doctypes.created,
         report.fixtures.total(),

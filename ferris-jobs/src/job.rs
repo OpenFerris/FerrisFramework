@@ -1,27 +1,12 @@
 //! Job definitions and core types
 
 use chrono::{DateTime, Utc};
-use ferris_core::{Result, Value};
+use ferris_core::Value;
+use ferris_core::ports::JobPriority;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::time::Duration;
 use uuid::Uuid;
-
-/// Job priority levels
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum JobPriority {
-    Low = -10,
-    Normal = 0,
-    High = 10,
-    Critical = 20,
-}
-
-impl Default for JobPriority {
-    fn default() -> Self {
-        JobPriority::Normal
-    }
-}
 
 /// Job status
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -215,86 +200,6 @@ impl Job {
         } else {
             true
         }
-    }
-}
-
-/// Job handler trait
-#[async_trait::async_trait]
-pub trait JobHandler: Send + Sync {
-    type Payload: Serialize + for<'de> Deserialize<'de> + Send + Sync;
-    type Output: Serialize + Send + Sync;
-
-    fn job_name(&self) -> &'static str;
-    fn queue(&self) -> &str {
-        "default"
-    }
-    fn priority(&self) -> JobPriority {
-        JobPriority::Normal
-    }
-    fn max_retries(&self) -> u32 {
-        3
-    }
-    fn timeout(&self) -> std::time::Duration {
-        std::time::Duration::from_secs(300)
-    }
-
-    async fn handle(&self, payload: Self::Payload, ctx: JobContext) -> Result<Self::Output>;
-}
-
-/// Job execution context
-#[derive(Debug, Clone)]
-pub struct JobContext {
-    pub job_id: String,
-    pub job_name: String,
-    pub queue: String,
-    pub attempt: u32,
-    pub tenant_id: Option<String>,
-    pub user_id: Option<String>,
-    /// The job row's own timeout, so a handler can narrow its guest budget to
-    /// it. `None` means the handler's configured ceiling.
-    pub timeout: Option<Duration>,
-    pub metadata: std::collections::HashMap<String, ferris_core::Value>,
-}
-
-impl JobContext {
-    pub fn new(job_id: String, job_name: String, queue: String) -> Self {
-        Self {
-            job_id,
-            job_name,
-            queue,
-            attempt: 1,
-            tenant_id: None,
-            user_id: None,
-            timeout: None,
-            metadata: HashMap::new(),
-        }
-    }
-
-    pub fn with_attempt(mut self, attempt: u32) -> Self {
-        self.attempt = attempt;
-        self
-    }
-
-    pub fn with_tenant(mut self, tenant_id: String) -> Self {
-        self.tenant_id = Some(tenant_id);
-        self
-    }
-
-    pub fn with_user(mut self, user_id: String) -> Self {
-        self.user_id = Some(user_id);
-        self
-    }
-
-    /// Carry the row's timeout to the handler, which narrows its guest budget
-    /// with it.
-    pub fn with_timeout(mut self, timeout: Duration) -> Self {
-        self.timeout = Some(timeout);
-        self
-    }
-
-    pub fn with_metadata(mut self, key: String, value: ferris_core::Value) -> Self {
-        self.metadata.insert(key, value);
-        self
     }
 }
 

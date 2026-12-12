@@ -19,7 +19,7 @@ interface DoctypeDraftDiff {
   renamed: boolean;
   moduleChanged: boolean;
   childChanged: boolean;
-  /** Searchability, field roles, placement flags or the workflow changed. */
+  /** Searchability, field roles or placement flags changed. */
   layoutChanged: boolean;
   /** Fieldnames present only in the draft, in draft order. */
   added: string[];
@@ -128,7 +128,6 @@ export function draftDiff(
     !value.is_child_table && value.in_global_search;
   const layoutChanged =
     searchable(saved) !== searchable(draft) ||
-    saved.workflow.trim() !== draft.workflow.trim() ||
     DOCTYPE_LAYOUT_FIELDS.some(([key]) => saved[key].trim() !== draft[key].trim()) ||
     DOCTYPE_LAYOUT_FLAGS.some(([key]) => saved[key] !== draft[key]);
 

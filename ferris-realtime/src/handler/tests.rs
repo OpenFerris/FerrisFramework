@@ -421,3 +421,40 @@ async fn a_disabled_user_is_rejected_on_the_cookie_path() {
         "a disabled account must not hold a socket open"
     );
 }
+
+/// Wave 0 regression: `Administrator` is a superuser in Core
+/// (`is_superuser = System Manager || Administrator`). The room gate used to
+/// hardcode `System Manager`, so an Administrator was locked out of a DocType
+/// room that the REST path allowed them to read.
+#[test]
+fn an_administrator_joins_the_doctype_room_like_core_allows() {
+    // No policy at all: a non-superuser has no grant, a superuser bypasses.
+    let engine = PermissionEngine::default();
+    assert!(
+        RealtimeHandler::can_read_doctype_with(
+            &engine,
+            "boss@example.com",
+            &[ferris_core::permissions::ADMINISTRATOR_ROLE.to_string()],
+            "Anything"
+        ),
+        "Administrator must be a superuser for the room gate, as in Core"
+    );
+    assert!(
+        RealtimeHandler::can_read_doctype_with(
+            &engine,
+            "root@example.com",
+            &[ferris_core::permissions::SYSTEM_MANAGER_ROLE.to_string()],
+            "Anything"
+        ),
+        "System Manager keeps its bypass"
+    );
+    assert!(
+        !RealtimeHandler::can_read_doctype_with(
+            &engine,
+            "alice@example.com",
+            &["Sales".to_string()],
+            "Anything"
+        ),
+        "a role with no grant still cannot join"
+    );
+}

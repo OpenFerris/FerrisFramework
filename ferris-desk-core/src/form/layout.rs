@@ -227,11 +227,16 @@ pub fn form_layout(fields: &[FieldState]) -> (Vec<(String, String)>, String, Vec
 /// [`NamingType`]: `Series` is editable and prefilled with the template,
 /// `Prompt` is editable and required, and every engine-owned strategy is shown
 /// read-only.
+///
+/// `Field` is the exception: the id **is** the value of `naming_field`, which
+/// the form already paints as an ordinary field. A synthetic `ID` would show
+/// the same identifier twice, so it is omitted and the source field is the one
+/// the user fills.
 #[must_use]
 #[allow(clippy::too_many_lines)] // One flat arm per fieldtype is the clearest form.
 pub fn build_fields(meta: &DynMeta, doc: &Value, is_new: bool) -> Vec<FieldState> {
     let mut fields_out = Vec::new();
-    if is_new && !meta.is_single {
+    if is_new && !meta.is_single && meta.naming() != NamingType::Field {
         fields_out.push(synthetic_name_field(meta));
     }
     // Frappe's post-submit lock (`allow_on_submit`) and the Virtual DocField
@@ -327,11 +332,19 @@ pub fn build_fields(meta: &DynMeta, doc: &Value, is_new: bool) -> Vec<FieldState
             ),
             _ => (String::new(), false),
         };
+        let naming_is_the_key = !is_new
+            && meta.naming() == NamingType::Field
+            && meta.naming_field.as_deref() == Some(fm.fieldname.as_str())
+            && raw
+                .as_str()
+                .filter(|value| !value.is_empty())
+                .is_some_and(|value| doc.get("name").and_then(Value::as_str) == Some(value));
         let read_only = fm.read_only
             || fm.r#virtual
             || fieldtype == "Image"
             || docstatus == 2
-            || (docstatus == 1 && !fm.allow_on_submit);
+            || (docstatus == 1 && !fm.allow_on_submit)
+            || naming_is_the_key;
         fields_out.push(FieldState {
             fieldname: fm.fieldname.clone(),
             label: if fieldtype == "Tab Break" {
@@ -363,6 +376,7 @@ pub fn build_fields(meta: &DynMeta, doc: &Value, is_new: bool) -> Vec<FieldState
             collapsible: fm.collapsible,
             no_copy: fm.no_copy,
             set_only_once: fm.set_only_once,
+            allow_on_submit: fm.allow_on_submit,
             value: FieldValue { text, checked },
             error: None,
             defaulted,

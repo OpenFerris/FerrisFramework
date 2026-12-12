@@ -56,6 +56,11 @@ pub enum WasmError {
     #[error("plugin `{0}` was not found in the plugins directory")]
     PluginNotFound(String),
 
+    /// A host service answered with the shared taxonomy (a document write, a
+    /// permission denial, a storage failure).
+    #[error("host service error: {0}")]
+    Core(#[from] ferris_core::Error),
+
     #[error("plugin `{name}` failed to instantiate: {source}")]
     Instantiate {
         name: String,

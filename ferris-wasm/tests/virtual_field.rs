@@ -174,7 +174,7 @@ async fn the_engine_computes_a_wasm_virtual_field_and_refuses_writes() {
     let Some(store) = wired_store().await else {
         return;
     };
-    let meta = ferris_schema::registry::get_doctype("ProbeField")
+    let meta = ferris_schema::get_doctype("ProbeField")
         .expect("the app's declaration reached the registry");
     assert!(
         meta.fields
@@ -245,8 +245,8 @@ async fn a_failing_provider_and_an_unserved_field_stay_typed() {
     let engine = DocumentEngine::new(store.pool().clone());
 
     // The guest answers `500` for `ProbeFieldFails.explode`.
-    let meta = ferris_schema::registry::get_doctype("ProbeFieldFails")
-        .expect("the failing DocType is registered");
+    let meta =
+        ferris_schema::get_doctype("ProbeFieldFails").expect("the failing DocType is registered");
     let error = engine
         .create(&ctx(&meta), body(&[("title", "x")]))
         .await
@@ -262,7 +262,7 @@ async fn a_failing_provider_and_an_unserved_field_stay_typed() {
 
     // The guest answers `404` for `ProbeFieldMissing.unhandled`: a declared
     // virtual field with no provider is the typed missing-provider defect.
-    let meta = ferris_schema::registry::get_doctype("ProbeFieldMissing")
+    let meta = ferris_schema::get_doctype("ProbeFieldMissing")
         .expect("the unserved DocType is registered");
     let error = engine
         .create(&ctx(&meta), body(&[("title", "x")]))
@@ -286,7 +286,7 @@ async fn the_guest_only_sees_the_redacted_document() {
     };
     // The engine refuses to store a `Password` without the boot hasher.
     ferris_core::password::set_password_hasher(test_hasher);
-    let meta = ferris_schema::registry::get_doctype("ProbeFieldRedacted")
+    let meta = ferris_schema::get_doctype("ProbeFieldRedacted")
         .expect("the redacted DocType is registered");
     let engine = DocumentEngine::new(store.pool().clone());
 
@@ -321,7 +321,7 @@ async fn a_page_uses_the_batch_route_and_not_one_call_per_field() {
     let Some(store) = wired_store().await else {
         return;
     };
-    let meta = ferris_schema::registry::get_doctype("ProbeBatch")
+    let meta = ferris_schema::get_doctype("ProbeBatch")
         .expect("the app's declaration reached the registry");
     let engine = DocumentEngine::new(store.pool().clone());
     let ctx = ctx(&meta);

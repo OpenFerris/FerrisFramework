@@ -66,22 +66,27 @@ function QuickFilterRow(props: QuickFilterRowProps) {
   const [focused, setFocused] = createSignal(false);
 
   // Restored rows seed this before it mounts, and the advanced panel can add or
-  // remove a filter on the same field; mirror both. A focused input is left
-  // alone: the local text is the user's edit until `change` commits it.
+  // remove a filter on the same field; mirror both. Only the applied filters and
+  // the field identity are tracked: tracking the local operator/value made the
+  // effect revert the user's own choice (it compared the new local value with
+  // the still-old prop) before `commit` reached the core. The local state is
+  // read untracked, and a focused input keeps the user's edit until it commits.
   createEffect(
-    () => [props.filters, props.field.fieldname, operator(), value(), focused()] as const,
+    () => [props.filters, props.field.fieldname] as const,
     () => {
       const current = props.filters.find((filter) => filter.field === props.field.fieldname);
       const nextOp = current?.op ?? defaultOp();
       const nextValue = current === undefined ? "" : filterText(current.op, current.value);
-    const [currentOp, currentValue, isFocused] = untrack(() => [
-      operator(),
-      value(),
-      focused(),
-    ] as const);
-    if (currentOp !== nextOp) {
-      setOperator(nextOp);
-    }
+      const [currentOp, currentValue, isFocused] = untrack(
+        () => [operator(), value(), focused()] as const,
+      );
+      // Only an applied filter can correct the operator: with an empty value
+      // there is nothing to apply yet (`toFilter` drops blank rows), so
+      // resetting on the missing filter would undo the operator the user just
+      // picked before typing a value.
+      if (current !== undefined && currentOp !== nextOp) {
+        setOperator(nextOp);
+      }
       if (!isFocused && currentValue !== nextValue) {
         setValue(nextValue);
       }

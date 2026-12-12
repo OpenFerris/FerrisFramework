@@ -18,7 +18,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ferris_core::TlsConfig;
-use ferris_server::tls::sha256_hex;
+use ferris_core::crypto::sha256_hex;
 use ferris_server::{CertificateRevocation, TlsListener, build_server_config};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
 use tokio::net::{TcpListener, TcpStream};

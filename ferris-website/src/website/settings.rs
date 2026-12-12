@@ -26,7 +26,7 @@
 use std::fmt::Write as _;
 
 use ferris_core::Value;
-use ferris_web_shared::html::{escape_html, sanitize_html};
+use ferris_core::html::{escape_html, sanitize_html};
 
 use super::page::stored_flag;
 

@@ -419,7 +419,7 @@ async fn worker(seen: Arc<Mutex<Vec<Seen>>>) -> RemoteHostApi {
         "this test binary registers the transport once"
     );
     let db = ferris_db::memory_db().await.expect("memory db");
-    let api = host_rpc::host_api(db).expect("host api");
+    let api = host_rpc::host_api(db, None).expect("host api");
     let serial = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let dir =
         std::env::temp_dir().join(format!("ferris-connectors-{}-{serial}", std::process::id()));

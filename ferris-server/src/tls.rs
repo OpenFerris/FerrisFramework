@@ -34,12 +34,12 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer, UnixTime};
 use rustls::server::WebPkiClientVerifier;
 use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
 use rustls::{CertificateError, DigitallySignedStruct, DistinguishedName, Error, SignatureScheme};
-use sha2::{Digest, Sha256};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::server::TlsStream;
 use tracing::warn;
 
+use ferris_core::crypto::sha256_hex;
 use ferris_core::{TlsConfig, TlsMinVersion};
 
 pub use ferris_core::ClientIdentity;
@@ -64,18 +64,6 @@ pub fn client_identity_from_der(der: &[u8]) -> Option<ClientIdentity> {
         fingerprint: sha256_hex(der),
         issuer: cert.issuer().to_string(),
     })
-}
-
-/// Lowercase hex SHA-256 digest. Used for the certificate fingerprint that a
-/// revocation store keys on.
-pub fn sha256_hex(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    let mut out = String::with_capacity(digest.len() * 2);
-    for byte in digest {
-        use std::fmt::Write as _;
-        let _ = write!(out, "{byte:02x}");
-    }
-    out
 }
 
 /// Per-connection information axum surfaces as

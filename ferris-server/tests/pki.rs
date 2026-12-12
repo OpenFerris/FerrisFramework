@@ -25,9 +25,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use base64::Engine as _;
+use ferris_core::crypto::sha256_hex;
 use ferris_core::{PkiConfig, TlsConfig};
 use ferris_server::pki::HostPki;
-use ferris_server::tls::sha256_hex;
 use ferris_server::{CertificateRevocation, TlsListener, build_server_config};
 use ferris_wasm::PkiProvider;
 use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, KeyPair, KeyUsagePurpose};

@@ -198,7 +198,7 @@ fn asset_response(
 
 /// Weak `ETag` over the asset bytes.
 fn asset_etag(bytes: &[u8]) -> String {
-    format!("W/\"{}\"", crate::tls::sha256_hex(bytes))
+    format!("W/\"{}\"", ferris_core::crypto::sha256_hex(bytes))
 }
 
 /// Immutable only when the URL names the content; otherwise a short,

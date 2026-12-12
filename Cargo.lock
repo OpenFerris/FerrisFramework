@@ -1907,6 +1907,7 @@ dependencies = [
 name = "ferris-core"
 version = "0.4.5"
 dependencies = [
+ "async-trait",
  "base64 0.22.1",
  "chrono",
  "dirs",
@@ -1915,6 +1916,7 @@ dependencies = [
  "rust_decimal",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "thiserror 2.0.21",
  "toml 0.8.23",
  "uuid",
@@ -1997,7 +1999,7 @@ dependencies = [
  "ferris-core",
  "ferris-db",
  "ferris-document",
- "ferris-jobs",
+ "ferris-files",
  "ferris-schema",
  "lettre",
  "mail-parser",
@@ -2072,7 +2074,6 @@ dependencies = [
  "ferris-db",
  "ferris-macro",
  "parking_lot",
- "rand 0.8.8",
  "redis",
  "serde",
  "serde_json",
@@ -2153,7 +2154,6 @@ dependencies = [
  "ferris-core",
  "ferris-db",
  "ferris-document",
- "ferris-jobs",
  "ferris-schema",
  "ferris-script",
  "rust_decimal",
@@ -2237,7 +2237,6 @@ dependencies = [
  "futures-util",
  "parking_lot",
  "rcgen",
- "redis",
  "rustls",
  "rustls-pemfile",
  "serde",
@@ -2252,10 +2251,9 @@ dependencies = [
  "tokio-tungstenite 0.29.0",
  "tower 0.5.3",
  "tower-http",
+ "tower-sessions",
  "tracing",
  "uuid",
- "wasmtime",
- "wat",
  "x509-parser 0.17.0",
 ]
 
@@ -2272,10 +2270,8 @@ dependencies = [
  "ferris-db",
  "ferris-document",
  "ferris-jobs",
- "ferris-scheduler",
  "ferris-schema",
  "parking_lot",
- "redis",
  "reqwest",
  "ring",
  "rust_decimal",
@@ -2303,6 +2299,7 @@ dependencies = [
 name = "ferris-web-shared"
 version = "0.4.5"
 dependencies = [
+ "ferris-core",
  "ferris-schema",
  "serde",
  "serde_json",
@@ -2319,7 +2316,6 @@ dependencies = [
  "ferris-db",
  "ferris-document",
  "ferris-schema",
- "ferris-web-shared",
  "serde",
  "tokio",
  "uuid",

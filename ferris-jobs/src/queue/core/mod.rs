@@ -61,7 +61,29 @@ pub struct JobQueue {
 }
 
 impl JobQueue {
-    pub async fn new(config: QueueConfig, redis: RedisClient) -> Result<Self> {
+    /// Build a queue from a Redis URL.
+    ///
+    /// The `redis` crate is an implementation detail: callers hold a URL (an
+    /// environment variable or `settings.config.redis.url`) and the queue opens
+    /// the client. An unusable URL and an unreachable server both fail here, as
+    /// [`JobError::Connection`], before the queue is handed to a caller that
+    /// would otherwise fall back silently.
+    ///
+    /// # Errors
+    ///
+    /// `JobError::Connection` when the URL is invalid or the server does not
+    /// answer.
+    pub async fn from_url(config: QueueConfig, url: &str) -> Result<Self> {
+        let client = RedisClient::open(url)
+            .map_err(|e| JobError::Connection(format!("Redis connection failed: {e}")))?;
+        Self::new(config, client).await
+    }
+
+    /// Build a queue from an already opened Redis client.
+    ///
+    /// Crate-internal: outside this crate [`JobQueue::from_url`] is the entry
+    /// point, so no third party has to name `redis::Client`.
+    pub(crate) async fn new(config: QueueConfig, redis: RedisClient) -> Result<Self> {
         let client = redis.clone();
         // Test the connection now so a bad URL fails at construction rather
         // than on the first enqueue.

@@ -46,6 +46,7 @@ function field(fieldname: string, label: string, readOnly = false): FieldState {
     collapsible: false,
     no_copy: false,
     set_only_once: false,
+    allow_on_submit: false,
     value: { text: "x", checked: false },
     error: null,
   };

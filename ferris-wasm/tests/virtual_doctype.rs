@@ -125,7 +125,7 @@ async fn the_engine_reads_a_wasm_virtual_doctype_through_its_provider() {
     let Some(store) = wired_store().await else {
         return;
     };
-    let meta = ferris_schema::registry::get_doctype("ProbeVirtual")
+    let meta = ferris_schema::get_doctype("ProbeVirtual")
         .expect("the app's declaration reached the registry");
     assert!(meta.is_virtual, "the declaration keeps `is_virtual`");
     let engine = DocumentEngine::new(store.pool().clone());
@@ -222,7 +222,7 @@ async fn a_guest_rejection_and_a_guest_status_stay_typed() {
     let Some(store) = wired_store().await else {
         return;
     };
-    let meta = ferris_schema::registry::get_doctype("ProbeVirtual")
+    let meta = ferris_schema::get_doctype("ProbeVirtual")
         .expect("the app's declaration reached the registry");
     let engine = DocumentEngine::new(store.pool().clone());
     let ctx = ctx(&meta);

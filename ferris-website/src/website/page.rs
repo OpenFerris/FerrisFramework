@@ -15,8 +15,8 @@
 use std::collections::HashMap;
 use std::sync::RwLock;
 
+use ferris_core::html::{escape_html, sanitize_html};
 use ferris_core::{Error, Result, ValidationError, Value};
-use ferris_web_shared::html::{escape_html, sanitize_html};
 
 use super::settings::SiteSettings;
 

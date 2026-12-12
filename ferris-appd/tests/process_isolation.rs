@@ -61,7 +61,7 @@ async fn host_stays_responsive_and_a_trapped_app_restarts_alone() {
         return;
     }
     let binary = env!("CARGO_BIN_EXE_ferris-appd");
-    let api = host_api(ferris_db::memory_db().await.expect("memory db")).expect("host api");
+    let api = host_api(ferris_db::memory_db().await.expect("memory db"), None).expect("host api");
     let mut worker = Worker::spawn(binary, &component, "probe", api)
         .await
         .expect("spawn the app process");
@@ -158,7 +158,7 @@ async fn the_queue_serves_requests_in_order() {
         return;
     }
     let binary = env!("CARGO_BIN_EXE_ferris-appd");
-    let api = host_api(ferris_db::memory_db().await.expect("memory db")).expect("host api");
+    let api = host_api(ferris_db::memory_db().await.expect("memory db"), None).expect("host api");
     let queue = AppQueue::start(binary, &component, "probe", api)
         .await
         .expect("start the app queue");
@@ -188,7 +188,7 @@ async fn app_runs_at_lower_priority_and_a_hung_call_restarts_it() {
         return;
     }
     let binary = env!("CARGO_BIN_EXE_ferris-appd");
-    let api = host_api(ferris_db::memory_db().await.expect("memory db")).expect("host api");
+    let api = host_api(ferris_db::memory_db().await.expect("memory db"), None).expect("host api");
     let mut worker = Worker::spawn_with(
         binary,
         &component,
@@ -266,7 +266,7 @@ async fn a_worker_is_attached_to_its_cgroup() {
         return;
     }
     let binary = env!("CARGO_BIN_EXE_ferris-appd");
-    let api = host_api(ferris_db::memory_db().await.expect("memory db")).expect("host api");
+    let api = host_api(ferris_db::memory_db().await.expect("memory db"), None).expect("host api");
     let root = std::env::temp_dir().join(format!("ferris-cgroup-worker-{}", std::process::id()));
     let cgroup = ferris_appd::cgroup::Cgroup::new(&root, "probe").expect("cgroup");
     let worker = Worker::spawn_in(
@@ -308,7 +308,7 @@ async fn stream_chunks_cross_the_worker_boundary() {
         return;
     }
     let binary = env!("CARGO_BIN_EXE_ferris-appd");
-    let api = host_api(ferris_db::memory_db().await.expect("memory db")).expect("host api");
+    let api = host_api(ferris_db::memory_db().await.expect("memory db"), None).expect("host api");
     let mut worker = Worker::spawn(binary, &component, "probe", api)
         .await
         .expect("spawn");

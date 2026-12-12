@@ -7,5 +7,5 @@
 
 pub mod renderer;
 
-pub use ferris_web_shared::markdown::{FrontMatter, front_matter, parse_front_matter};
+pub use ferris_core::markdown::{FrontMatter, front_matter, parse_front_matter};
 pub use renderer::{RenderedMarkdown, render, render_page};

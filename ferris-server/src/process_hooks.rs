@@ -53,6 +53,40 @@ const EVENT_POINTS: [(HookPoint, &str); 20] = [
     (HookPoint::AfterRename, "after-rename"),
 ];
 
+/// Map a cross-process guest rejection back to the engine's typed error.
+///
+/// The worker protocol carries the rejection as text (the `WasmError` kind
+/// stays in the worker), so the stable `PluginErrorKind` prefixes emitted by
+/// `ferris-wasm` are the contract here. Without this, a process app's
+/// `ValidationFailed` reached the caller as a generic `500` instead of the
+/// `422` the same rejection gets from an in-process app.
+fn map_guest_error(err: &anyhow::Error) -> ferris_core::Error {
+    use ferris_core::{AuthzError, DocumentError, JobError, ValidationError};
+    let message = err.to_string();
+    if message.contains("ValidationFailed:") {
+        return ferris_core::Error::Validation(ValidationError::Constraint(message));
+    }
+    if message.contains("PermissionDenied:") {
+        return ferris_core::Error::Authz(AuthzError::PermissionDenied {
+            action: "doctype-event".to_string(),
+            resource: message,
+        });
+    }
+    if message.contains("Conflict:") {
+        return ferris_core::Error::Document(DocumentError::AlreadyExists {
+            doctype: "plugin".to_string(),
+            name: message,
+        });
+    }
+    if message.contains("NotFound:") {
+        return ferris_core::Error::Document(DocumentError::NotFound {
+            doctype: "plugin".to_string(),
+            name: message,
+        });
+    }
+    ferris_core::Error::Job(JobError::Failed(message))
+}
+
 const fn aborts_on_error(point: HookPoint) -> bool {
     matches!(
         point,
@@ -147,9 +181,7 @@ pub fn install_process_hooks(plugins: &Arc<PluginStore>, apps: &Arc<ProcessApps>
                             Ok(()) => Ok(()),
                             Err(err) => {
                                 if pre {
-                                    Err(ferris_core::Error::Job(ferris_core::JobError::Failed(
-                                        err.to_string(),
-                                    )))
+                                    Err(map_guest_error(&err))
                                 } else {
                                     tracing::warn!(
                                         app = %app_name,

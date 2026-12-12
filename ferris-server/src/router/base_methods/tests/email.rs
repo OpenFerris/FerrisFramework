@@ -1,10 +1,10 @@
 //! `email.send`: the 200/403/404 paths through the installed transport.
 
 use super::*;
-use crate::background::{EmailHub, build_email_hub};
-use crate::roles::ServerRoles;
-use crate::server::ServerSettings;
-use ferris_core::{Config, DatabaseConfig};
+use ferris_core::Config;
+use ferris_email::{EmailHub, build_hub};
+use ferris_jobs::ports::JobQueuePort;
+use ferris_jobs::{JobQueue, QueueConfig};
 use std::sync::Arc;
 
 async fn hub(pool: &ferris_db::Db) -> Arc<EmailHub> {
@@ -29,15 +29,12 @@ async fn hub(pool: &ferris_db::Db) -> Arc<EmailHub> {
         imap_tls: false,
         imap_starttls: false,
     }];
-    let settings = ServerSettings::new(
-        "127.0.0.1".to_string(),
-        0,
-        ServerRoles::default(),
-        DatabaseConfig::default(),
-        config,
-    );
+    let queue = JobQueue::new_db(QueueConfig::default(), pool.clone());
+    queue.init().await.expect("job queue");
+    let runtime: Arc<dyn ferris_core::ports::JobRuntime> =
+        Arc::new(JobQueuePort::new(Arc::new(queue)));
     Arc::new(
-        build_email_hub(&settings, pool)
+        build_hub(&config, pool.clone(), runtime)
             .await
             .expect("the test hub builds"),
     )

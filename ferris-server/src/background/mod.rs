@@ -20,13 +20,14 @@
 //! --features api,jobs` coherent.
 
 use anyhow::Result;
+#[cfg(feature = "scheduler")]
+use ferris_core::ports::{JobRegistry, JobRuntime};
 use ferris_db::Db;
 #[cfg(feature = "scheduler")]
 use ferris_jobs::JobPriority;
 use ferris_jobs::{JobDispatcher, JobQueue, QueueConfig, Worker, WorkerConfig};
 #[cfg(feature = "scheduler")]
 use ferris_scheduler::{Schedule, ScheduleConfig, Scheduler};
-use redis::Client as RedisClient;
 use std::sync::Arc;
 use tracing::{info, warn};
 
@@ -47,12 +48,6 @@ pub use data::{DataJob, DataJobKind};
 #[cfg(all(test, feature = "jobs", feature = "integrations"))]
 mod tests;
 
-/// Open the Redis client from server settings.
-fn redis_client(settings: &ServerSettings) -> Result<RedisClient> {
-    RedisClient::open(settings.config.redis.url.as_str())
-        .map_err(|e| anyhow::anyhow!("invalid redis url: {}", e))
-}
-
 /// Build the process's job queue: the Redis sorted set when a server is
 /// reachable, otherwise a database-only queue.
 ///
@@ -62,14 +57,13 @@ fn redis_client(settings: &ServerSettings) -> Result<RedisClient> {
 /// (SQLite on a single-node/edge install) instead of refusing to start
 /// (R-FW-1a).
 async fn build_queue(settings: &ServerSettings, pool: &Db, config: QueueConfig) -> JobQueue {
-    match redis_client(settings) {
-        Ok(client) => match JobQueue::new(config.clone(), client).await {
-            Ok(queue) => return queue.with_db(pool.clone()),
-            Err(e) => warn!("redis queue unavailable ({e}); using the database-backed queue"),
-        },
-        Err(e) => warn!("redis not configured ({e}); using the database-backed queue"),
+    match JobQueue::from_url(config.clone(), settings.config.redis.url.as_str()).await {
+        Ok(queue) => queue.with_db(pool.clone()),
+        Err(e) => {
+            warn!("redis not configured or unreachable ({e}); using the database-backed queue");
+            JobQueue::new_db(config, pool.clone())
+        }
     }
-    JobQueue::new_db(config, pool.clone())
 }
 
 /// Build and initialise the **default** job queue once per process (SRV10).
@@ -121,27 +115,18 @@ pub async fn start_app_worker(
     settings: &ServerSettings,
     pool: &Db,
     queue: Arc<JobQueue>,
+    registry: &ferris_jobs::ports::DispatcherRegistry,
     #[cfg(feature = "integrations")]
     integrations: ferris_integrations::runtime::IntegrationsContext,
     #[cfg(feature = "wasm")] plugins: Option<Arc<ferris_wasm::PluginStore>>,
 ) -> Result<Worker<JobDispatcher>> {
     let jobs_cfg = &settings.config.jobs;
 
-    // The integrations runtime's sweeps (auto repeat, reminders, auto email
-    // reports, push delivery) are app-queue jobs; register their handlers so
-    // a `job_name` the scheduler enqueues actually runs instead of failing
-    // loudly as "no handler".
-    let mut dispatcher = JobDispatcher::new();
-    // Prepared reports are queued by the report module and executed here, as
-    // the account that asked for the run.
-    #[cfg(feature = "report")]
-    dispatcher.register(ferris_report::PreparedReportJob::new(pool.clone()));
-    // Bulk export/import run on the same queue, as the account that asked for
-    // the work. Their checkpoint is what makes a retry resume.
-    dispatcher.register(DataJob::new(pool.clone(), DataJobKind::Export));
-    dispatcher.register(DataJob::new(pool.clone(), DataJobKind::Import));
-    #[cfg(not(feature = "report"))]
-    let _ = pool;
+    // Every handler the worker claims is registered here, through the same
+    // registry the modules used at boot: this function is the composition
+    // point, not a second dispatcher that the boot copy is thrown away from.
+    registry.register(Arc::new(DataJob::new(pool.clone(), DataJobKind::Export)));
+    registry.register(Arc::new(DataJob::new(pool.clone(), DataJobKind::Import)));
     #[cfg(feature = "integrations")]
     {
         // A scheduler-only or scheduler+worker process enqueues
@@ -150,7 +135,7 @@ pub async fn start_app_worker(
         // the same `Queued` rows). A worker-only process has no scheduler to
         // enqueue anything, so it owns the sweep directly.
         let sweep_state = integrations.clone();
-        ferris_integrations::runtime::register_handlers(&mut dispatcher, integrations);
+        ferris_integrations::runtime::register_handlers(registry, integrations);
         if push_sweep_is_inline(settings) {
             spawn_push_sweep(sweep_state);
         }
@@ -165,13 +150,18 @@ pub async fn start_app_worker(
         // payload names the app method. It must be registered before the
         // fallback, which would otherwise send the job to `handle-job`.
         #[cfg(feature = "scheduler")]
-        dispatcher.register(crate::app_schedules::SchedulerHookJob::new(plugins.clone()));
-        dispatcher.set_fallback(PluginJobHandler {
+        registry.register(Arc::new(crate::app_schedules::SchedulerHookJob::new(
+            plugins.clone(),
+        )));
+        registry.set_fallback(Arc::new(PluginJobHandler {
             plugins,
             process_apps: settings.process_apps.clone(),
-        });
+        }));
     }
 
+    // Everything the modules registered at boot, plus the server's own
+    // handlers above, is in the snapshot the worker claims from.
+    let dispatcher = registry.snapshot();
     let worker = Worker::new(
         WorkerConfig {
             worker_id: format!("app-{}", uuid::Uuid::new_v4()),
@@ -326,8 +316,8 @@ impl ferris_jobs::JobHandler for PluginJobHandler {
 
 /// Start the scheduler role: load persisted schedules and run their cron jobs.
 ///
-/// Takes the process's shared default queue (SRV10) so the scheduler and the
-/// app worker claim from the same `Arc<JobQueue>` instead of each building one.
+/// Takes the process's shared job runtime (SRV10) so the scheduler and the app
+/// worker claim from the same queue instead of each building one.
 /// # Errors
 ///
 /// Fails when the scheduler cannot be built (an invalid `timezone`, or a table
@@ -338,7 +328,7 @@ impl ferris_jobs::JobHandler for PluginJobHandler {
 pub async fn start_scheduler(
     settings: &ServerSettings,
     pool: &Db,
-    queue: Arc<JobQueue>,
+    runtime: Arc<dyn JobRuntime>,
 ) -> Result<Arc<Scheduler>> {
     let jobs_cfg = &settings.config.jobs;
     let sched_cfg = &settings.config.scheduler;
@@ -349,7 +339,7 @@ pub async fn start_scheduler(
     // (SCHED-01). An invalid `timezone` fails here instead of silently
     // scheduling in UTC.
     let scheduler = Scheduler::with_config_and_retention(
-        queue,
+        runtime,
         pool.clone(),
         sched_cfg,
         &settings.config.retention,
@@ -500,10 +490,13 @@ mod scheduler_events_tests {
 
         let queue = Arc::new(JobQueue::new_db(QueueConfig::default(), db.clone()));
         queue.init().await.expect("queue init");
-        let scheduler =
-            Scheduler::with_config(queue, db.clone(), &ferris_core::SchedulerConfig::default())
-                .await
-                .expect("scheduler");
+        let scheduler = Scheduler::with_config(
+            Arc::new(ferris_jobs::ports::JobQueuePort::new(queue)),
+            db.clone(),
+            &ferris_core::SchedulerConfig::default(),
+        )
+        .await
+        .expect("scheduler");
         register_module_scheduler_events(&scheduler, &db, "default").await;
 
         let schedules = scheduler.list_schedules().await.expect("schedules");

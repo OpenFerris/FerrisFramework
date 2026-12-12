@@ -31,7 +31,7 @@ import {
   type ListHooks,
 } from "@/lib/effects";
 import { createHandleLease } from "@/lib/handle-lease";
-import { parseSavedView } from "@/lib/list-filters";
+import { parseSavedView, withoutSavedSearch } from "@/lib/list-filters";
 import { loadMeta } from "@/lib/meta-cache";
 import { listProjection } from "@/lib/list-projection";
 import {
@@ -176,7 +176,7 @@ export function useListView() {
     setMetaRaw(metaBody);
 
     const key = viewKey(deskModule, type, "list");
-    const savedText = readPersisted(key) ?? "";
+    const savedText = withoutSavedSearch(readPersisted(key) ?? "");
     const metaJson = JSON.stringify(metaBody);
     // What the UI may seed from: a dropped entry must not leave the panels
     // showing filters the core refused to apply.

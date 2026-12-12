@@ -57,7 +57,7 @@ async fn a_process_stream_echoes_over_a_real_websocket() {
         return;
     };
     let pool = ferris_db::memory_db().await.expect("memory db");
-    let host_api = ferris_appd::host_rpc::host_api(pool.clone()).expect("host api");
+    let host_api = ferris_appd::host_rpc::host_api(pool.clone(), None).expect("host api");
     let queue = AppQueue::start_with(
         appd,
         probe,

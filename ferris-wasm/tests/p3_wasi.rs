@@ -28,11 +28,11 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use ferris_wasm::plugin::{add_selective_wasi_p3, drain_response, lower_request};
 use ferris_wasm::{
     Capability, FerrisApp, GrantSet, HostState, NullHost, PluginStore, Request, Response,
     RuntimeConfig, SharedRuntime, StreamLimits,
 };
+use ferris_wasm::{add_selective_wasi_p3, drain_response, lower_request};
 use wasmtime::component::{Component, HasSelf, Linker};
 
 mod support;
@@ -59,7 +59,7 @@ fn runtime() -> Arc<SharedRuntime> {
 
 /// The production host surface plus the p3 WASI shape under test.
 fn linker(runtime: &SharedRuntime, with_filesystem: bool) -> Linker<HostState> {
-    let mut linker = Linker::new(runtime.engine());
+    let mut linker = Linker::new(runtime.engine_for(false).expect("base engine"));
     FerrisApp::add_to_linker::<_, HasSelf<HostState>>(&mut linker, |state| state)
         .expect("Ferris imports register");
     add_selective_wasi_p3(&mut linker, with_filesystem).expect("p3 WASI registers");
@@ -155,8 +155,9 @@ async fn a_mounted_world_instantiates_and_an_async_export_reads_it() {
         return;
     }
     let runtime = runtime();
+    let engine = runtime.engine_for(false).expect("base engine");
     let bytes = std::fs::read(&path).expect("read the probe");
-    let component = Component::from_binary(runtime.engine(), &bytes).expect("the probe compiles");
+    let component = Component::from_binary(engine, &bytes).expect("the probe compiles");
 
     let worlds = std::env::temp_dir().join(format!(
         "ferris-p3-worlds-{}-{}",
@@ -175,7 +176,7 @@ async fn a_mounted_world_instantiates_and_an_async_export_reads_it() {
     std::fs::write(worlds.join("probe-p3/hello.txt"), b"hello from the host\n")
         .expect("seed the world");
 
-    let mut store = wasmtime::Store::new(runtime.engine(), host);
+    let mut store = wasmtime::Store::new(engine, host);
     let linker = linker(&runtime, true);
     let instance = FerrisApp::instantiate_async(&mut store, &component, &linker)
         .await
@@ -228,10 +229,11 @@ async fn without_the_filesystem_shape_instantiation_is_refused() {
         return;
     }
     let runtime = runtime();
+    let engine = runtime.engine_for(false).expect("base engine");
     let bytes = std::fs::read(&path).expect("read the probe");
-    let component = Component::from_binary(runtime.engine(), &bytes).expect("the probe compiles");
+    let component = Component::from_binary(engine, &bytes).expect("the probe compiles");
 
-    let mut store = wasmtime::Store::new(runtime.engine(), state());
+    let mut store = wasmtime::Store::new(engine, state());
     let linker = linker(&runtime, false);
     let Err(error) = FerrisApp::instantiate_async(&mut store, &component, &linker).await else {
         panic!("a p3 guest importing the filesystem must not instantiate without it");

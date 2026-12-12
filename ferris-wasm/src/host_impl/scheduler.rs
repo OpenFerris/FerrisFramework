@@ -4,75 +4,44 @@ use super::RealHostApi;
 use crate::host::{BridgeError, JobState, ScheduleInfo};
 use anyhow::Result;
 use ferris_core::Value;
-use ferris_jobs::{Job, JobPriority};
+use ferris_jobs::{Job, JobPriority, JobQueue};
 use std::sync::Arc;
 
 impl RealHostApi {
-    /// The cron scheduler, created once, **started once**, and only when a job
-    /// queue is reachable.
+    /// The process's scheduler runtime, installed once by the composition
+    /// root.
     ///
-    /// A `Scheduler` that is built but never started is a table nobody reads:
-    /// `jobs.schedule` used to persist a row, return `Ok`, and log a
-    /// warning, so the guest believed it had a cron while no engine ever fired
-    /// it (SCHED-03/SCHED-10). The scheduler is now started before it accepts
-    /// the first schedule, and a build/start failure is an error the guest sees.
+    /// The host does **not** build an engine here: a server process already
+    /// runs one over the same database and lease, and a second engine would
+    /// fire every schedule twice. With no runtime installed the call refuses
+    /// instead of persisting a row nothing will ever fire (SCHED-03/SCHED-10).
+    ///
+    /// The guard is taken only to clone the `Arc`; no guard crosses an
+    /// `.await`.
+    fn installed_scheduler(&self) -> Option<Arc<dyn ferris_core::ports::SchedulerRuntime>> {
+        self.scheduler_runtime.lock().clone()
+    }
+
+    /// The installed scheduler runtime or a typed refusal.
     ///
     /// # Errors
     ///
-    /// Fails when the backend exists but the scheduler cannot be built or
-    /// started.
-    async fn scheduler(&self) -> Result<Option<Arc<ferris_scheduler::Scheduler>>> {
-        // No `parking_lot` guard is held across the `.await` below (its guard
-        // is not `Send`, so the future would never leave the current thread
-        // and the scheduler call could not run on a worker): read once, drop
-        // the guard, build off-lock, then store under a fresh guard only when
-        // nobody else won the race while we were building.
-        if let Some(scheduler) = self.scheduler.lock().as_ref() {
-            return Ok(Some(scheduler.clone()));
-        }
-        let Some(queue) = &self.job_queue else {
-            return Ok(None);
-        };
-        let built = ferris_scheduler::Scheduler::new(queue.clone(), self.pool.clone())
-            .await
-            .map_err(|e| anyhow::anyhow!("failed to build the cron scheduler: {e}"))?;
+    /// [`BridgeError::Unsupported`] when this process runs no scheduler.
+    fn scheduler_runtime(&self) -> Result<Arc<dyn ferris_core::ports::SchedulerRuntime>> {
+        self.installed_scheduler().ok_or_else(|| {
+            BridgeError::unsupported(
+                "scheduler (no scheduler runtime is installed in this process)",
+            )
+        })
+    }
 
-        // Publish first, then start, so a concurrent caller reuses this
-        // instance instead of building a second engine that would enqueue a
-        // duplicate copy of every run. Only the caller that inserted it starts
-        // it; the loser sees an instance the winner is about to start.
-        //
-        // The guard is dropped inside the closure deliberately: a
-        // `parking_lot` guard is not `Send`, so it must not be reachable from
-        // the `.await` below (the `HostApi` futures are boxed as `Send`).
-        let (scheduler, fresh) = self.scheduler.lock().clone().map_or_else(
-            || {
-                let candidate = Arc::new(built);
-                let mut guard = self.scheduler.lock();
-                let winner = guard.clone();
-                let fresh = winner.is_none();
-                if fresh {
-                    *guard = Some(candidate.clone());
-                }
-                drop(guard);
-                (winner.unwrap_or(candidate), fresh)
-            },
-            |existing| (existing, false),
-        );
-        if fresh && let Err(e) = scheduler.start().await {
-            // Never keep a scheduler that failed to start: the next call must
-            // retry instead of adding schedules to a dead engine.
-            let mut guard = self.scheduler.lock();
-            if guard
-                .as_ref()
-                .is_some_and(|current| Arc::ptr_eq(current, &scheduler))
-            {
-                *guard = None;
-            }
-            drop(guard);
-            return Err(anyhow::anyhow!("failed to start the cron scheduler: {e}"));
-        }
-        Ok(Some(scheduler))
+    /// The job queue this call uses: the process's installed queue, or a
+    /// standalone host's env/DB fallback.
+    ///
+    /// Read once per call and cloned; no guard crosses an `.await`, so a server
+    /// that installs its queue after this host was built is still seen.
+    fn job_queue(&self) -> Option<Arc<JobQueue>> {
+        self.job_queue.lock().clone()
     }
 }
 
@@ -105,24 +74,6 @@ impl RealHostApi {
             );
         }
 
-        let mut schedule = ferris_scheduler::Schedule::new(
-            job_name.to_string(),
-            ferris_scheduler::ScheduleConfig::default(),
-        )
-        .with_cron(cron.to_string())
-        .with_job_name(job_name.to_string());
-
-        if let Some(payload) = value.get("payload") {
-            schedule = schedule.with_payload(payload.clone());
-        }
-        if let Some(queue) = value.get("queue").and_then(|v| v.as_str()) {
-            schedule = schedule.with_queue(queue.to_string());
-        }
-        if let Some(priority) = value.get("priority").and_then(|v| v.as_str())
-            && let Some(p) = parse_priority(priority)
-        {
-            schedule = schedule.with_priority(p);
-        }
         // The schedule table is installation-wide, so ownership is carried on
         // the schedule itself: `list`/`cancel` only ever see tags of the
         // calling plugin. Ops' own tags from the payload are preserved.
@@ -136,26 +87,35 @@ impl RealHostApi {
             })
             .unwrap_or_default();
         tags.push(plugin_tag(plugin));
-        schedule = schedule.with_tags(tags);
 
-        let schedule_id = schedule.id.clone();
-        // No backend is a refusal, not a silent success: a guest that gets `Ok`
-        // believes its cron exists, and it never will (SCHED-03/SCHED-10).
-        let Some(scheduler) = self.scheduler().await? else {
-            anyhow::bail!(
-                "no scheduler backend: `schedule` needs a job queue (redis or the `jobs` table)"
-            );
+        let spec = ferris_core::ports::ScheduleSpec {
+            name: job_name.to_string(),
+            cron: cron.to_string(),
+            job_type: job_name.to_string(),
+            payload: value.get("payload").cloned().unwrap_or(Value::Null),
+            priority: value
+                .get("priority")
+                .and_then(|v| v.as_str())
+                .and_then(parse_priority)
+                .unwrap_or_default(),
+            queue: value
+                .get("queue")
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
+            tags,
         };
+        // No runtime is a refusal, not a silent success: a guest that gets
+        // `Ok` believes its cron exists, and it never will (SCHED-03/SCHED-10).
+        let scheduler = self.scheduler_runtime()?;
         scheduler
-            .add_schedule(schedule)
+            .add_schedule(&spec)
             .await
-            .map_err(|e| anyhow::anyhow!(e.to_string()))?;
-        Ok(schedule_id)
+            .map_err(|e| anyhow::anyhow!(e.to_string()))
     }
 
     pub(super) async fn scheduler_cancel(&self, plugin: &str, schedule_id: &str) -> Result<()> {
-        let Some(scheduler) = self.scheduler().await? else {
-            // No scheduler backend: nothing was ever registered, so there is
+        let Some(scheduler) = self.installed_scheduler() else {
+            // No scheduler runtime: nothing was ever registered, so there is
             // nothing to cancel. Idempotent by contract.
             return Ok(());
         };
@@ -179,7 +139,7 @@ impl RealHostApi {
     }
 
     pub(super) async fn scheduler_list(&self, plugin: &str) -> Result<Vec<ScheduleInfo>> {
-        let Some(scheduler) = self.scheduler().await? else {
+        let Some(scheduler) = self.installed_scheduler() else {
             return Ok(Vec::new());
         };
         let owned = scheduler
@@ -191,8 +151,8 @@ impl RealHostApi {
             .filter(|schedule| owns_schedule(schedule, plugin))
             .map(|schedule| ScheduleInfo {
                 id: schedule.id.clone(),
-                job_name: schedule.config.job_name.clone(),
-                cron: schedule.config.cron_expression.clone(),
+                job_name: schedule.name.clone(),
+                cron: schedule.cron.clone(),
                 enabled: schedule.enabled,
             })
             .collect())
@@ -252,7 +212,7 @@ impl RealHostApi {
     ) -> Result<()> {
         let job = Self::build_job(plugin, job_type, payload)?;
         let job = job.with_user(Self::enqueue_principal(self, plugin));
-        match &self.job_queue {
+        match self.job_queue() {
             Some(queue) => {
                 queue
                     .enqueue(job)
@@ -285,7 +245,7 @@ impl RealHostApi {
     ) -> Result<String> {
         let job = Self::build_job(plugin, job_type, payload)?;
         let job = job.with_user(Self::enqueue_principal(self, plugin));
-        let Some(queue) = &self.job_queue else {
+        let Some(queue) = self.job_queue() else {
             return Err(BridgeError::unsupported(
                 "jobs.enqueue-id (no job queue backend in this runtime)",
             ));
@@ -328,7 +288,7 @@ impl RealHostApi {
         plugin: &str,
         job_id: &str,
     ) -> Result<JobState> {
-        let Some(queue) = &self.job_queue else {
+        let Some(queue) = self.job_queue() else {
             return Err(BridgeError::unsupported(
                 "jobs.status (no job queue backend in this runtime)",
             ));
@@ -368,9 +328,9 @@ fn plugin_tag(plugin: &str) -> String {
 }
 
 /// Whether `schedule` was registered by `plugin`.
-fn owns_schedule(schedule: &ferris_scheduler::Schedule, plugin: &str) -> bool {
+fn owns_schedule(schedule: &ferris_core::ports::ScheduleSummary, plugin: &str) -> bool {
     let tag = plugin_tag(plugin);
-    schedule.config.tags.contains(&tag)
+    schedule.tags.contains(&tag)
 }
 
 fn parse_priority(value: &str) -> Option<JobPriority> {
@@ -387,6 +347,39 @@ fn parse_priority(value: &str) -> Option<JobPriority> {
 mod tests {
     use super::RealHostApi;
     use crate::host::{HostError, classify_host_error};
+    use ferris_core::ports::{BoxResultFuture, ScheduleSpec, ScheduleSummary, SchedulerRuntime};
+    use std::sync::Arc;
+
+    /// A scheduler runtime that records what the host asks it to register.
+    #[derive(Default)]
+    struct RecordingScheduler {
+        added: parking_lot::Mutex<Vec<ScheduleSpec>>,
+    }
+
+    impl SchedulerRuntime for RecordingScheduler {
+        fn add_schedule<'a>(&'a self, spec: &'a ScheduleSpec) -> BoxResultFuture<'a, String> {
+            Box::pin(async move {
+                self.added.lock().push(spec.clone());
+                Ok("schedule-from-runtime".to_string())
+            })
+        }
+
+        fn remove_schedule<'a>(&'a self, _schedule_id: &'a str) -> BoxResultFuture<'a, ()> {
+            Box::pin(async move { Ok(()) })
+        }
+
+        fn list_schedules(&self) -> BoxResultFuture<'_, Vec<ScheduleSummary>> {
+            Box::pin(async move { Ok(Vec::new()) })
+        }
+
+        fn trigger<'a>(&'a self, _schedule_id: &'a str) -> BoxResultFuture<'a, ()> {
+            Box::pin(async move { Ok(()) })
+        }
+
+        fn is_leader(&self) -> bool {
+            true
+        }
+    }
 
     /// WASM-007/SEC-11: an app may only enqueue `<app>.<job>` (or a bare type,
     /// which belongs to a lone install).
@@ -416,8 +409,7 @@ mod tests {
             .await
             .expect("enqueue");
         let job = host
-            .job_queue
-            .as_ref()
+            .job_queue()
             .expect("memory queue")
             .get_job(&id)
             .await
@@ -438,8 +430,7 @@ mod tests {
             .await
             .expect("enqueue as user");
         let job = host
-            .job_queue
-            .as_ref()
+            .job_queue()
             .expect("memory queue")
             .get_job(&id)
             .await
@@ -452,19 +443,63 @@ mod tests {
         );
     }
 
-    /// SCHED-03/SCHED-10: without a backend `schedule` must fail rather than
-    /// persist a row nothing will ever fire.
+    /// SCHED-03/SCHED-10: with no scheduler runtime installed `schedule` must
+    /// refuse instead of building a second engine over the same database.
     #[tokio::test]
-    async fn schedule_without_a_backend_is_an_error() {
-        let mut host = host().await;
-        host.job_queue = None;
+    async fn schedule_without_an_injected_runtime_is_unsupported() {
+        let host = host().await;
         let err = host
             .scheduler_schedule("a", r#"{"cron":"0 3 * * *","job_name":"a.monthly"}"#)
             .await
-            .expect_err("no scheduler backend must be a refusal");
+            .expect_err("no scheduler runtime must be a refusal");
         assert!(
-            err.to_string().contains("no scheduler backend"),
+            matches!(classify_host_error(&err), HostError::Unsupported(_)),
             "unexpected error: {err}"
+        );
+        assert!(
+            err.to_string().contains("no scheduler runtime"),
+            "unexpected error: {err}"
+        );
+        // Nothing was persisted: cancel and list stay honest no-ops.
+        assert!(host.scheduler_list("a").await.expect("list").is_empty());
+        host.scheduler_cancel("a", "anything")
+            .await
+            .expect("cancel");
+    }
+
+    /// The host hands the schedule to the injected runtime (one engine for the
+    /// process) and returns the id that runtime assigned.
+    #[tokio::test]
+    async fn schedule_uses_the_injected_runtime() {
+        let host = host().await;
+        // The runtime, not the queue, decides: a queue-less host still
+        // registers through the injected engine.
+        *host.job_queue.lock() = None;
+        let recorder = Arc::new(RecordingScheduler::default());
+        *host.scheduler_runtime.lock() = Some(recorder.clone());
+
+        let id = host
+            .scheduler_schedule(
+                "a",
+                r#"{"cron":"0 3 * * *","job_name":"a.monthly","payload":{"n":1},"tags":["ops"]}"#,
+            )
+            .await
+            .expect("registered through the injected runtime");
+        assert_eq!(id, "schedule-from-runtime");
+
+        let added = recorder.added.lock();
+        assert_eq!(added.len(), 1, "exactly one schedule was registered");
+        assert_eq!(added[0].name, "a.monthly");
+        assert_eq!(added[0].cron, "0 3 * * *");
+        assert_eq!(added[0].job_type, "a.monthly");
+        assert_eq!(
+            added[0].payload,
+            ferris_core::Value::from_json(serde_json::json!({"n": 1}))
+        );
+        assert_eq!(
+            added[0].tags,
+            vec!["ops".to_string(), "plugin:a".to_string()],
+            "the app's ownership tag travels with the spec"
         );
     }
 
@@ -512,7 +547,7 @@ mod tests {
         assert_eq!(state.status, "pending");
         assert_eq!(state.error, None);
 
-        let queue = host.job_queue.as_ref().expect("memory queue");
+        let queue = host.job_queue().expect("memory queue");
         let claimed = queue
             .pop_job("worker-1", Some("default"))
             .await
@@ -544,8 +579,7 @@ mod tests {
             .scheduler_enqueue_id_for("a", "a.nightly", "{}")
             .await
             .expect("enqueue");
-        host.job_queue
-            .as_ref()
+        host.job_queue()
             .expect("memory queue")
             .fail_job(&id, "boom".to_string())
             .await
@@ -600,12 +634,48 @@ mod tests {
         );
     }
 
+    /// The queue the composition root installed is the one the host uses: an
+    /// enqueue lands in it, and the host never opens the env/DB fallback over
+    /// its own pool.
+    #[tokio::test]
+    async fn an_installed_queue_is_the_one_the_host_uses() {
+        let pool = ferris_db::memory_db().await.expect("memory db");
+        let queue = Arc::new(ferris_jobs::JobQueue::new_db(
+            ferris_jobs::QueueConfig::default(),
+            ferris_db::memory_db().await.expect("queue db"),
+        ));
+        queue.init().await.expect("jobs schema");
+
+        let services = crate::host_impl::HostServices::new_with(pool.clone(), Some(queue.clone()));
+        let host = RealHostApi::with_shared(services);
+
+        let id = host
+            .scheduler_enqueue_id_for("a", "a.nightly", "{}")
+            .await
+            .expect("enqueue");
+        assert!(
+            queue.get_job(&id).await.expect("read job").is_some(),
+            "the job must land in the installed queue"
+        );
+        // No fallback was opened: the host's own pool has no `jobs` table.
+        let jobs = pool
+            .fetch_one(&ferris_db::Stmt::new(
+                "SELECT COUNT(*) AS jobs FROM jobs",
+                vec![],
+            ))
+            .await;
+        assert!(
+            jobs.is_err(),
+            "a host with an installed queue opened the env/DB fallback"
+        );
+    }
+
     /// Without a queue there is no id to return and no state to read: both
     /// calls are the typed `unsupported` failure, not a fabricated id.
     #[tokio::test]
     async fn job_id_and_status_without_a_backend_are_unsupported() {
-        let mut host = host().await;
-        host.job_queue = None;
+        let host = host().await;
+        *host.job_queue.lock() = None;
 
         let err = host
             .scheduler_enqueue_id_for("a", "a.nightly", "{}")

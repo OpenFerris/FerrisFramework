@@ -1007,6 +1007,13 @@ impl ferris_api::Module for ReportModule {
         // First installation wins; a second boot on a hot reload keeps the
         // queue the process already produced against.
         let _ = self.runtime.install(ctx.handles.clone());
+        // The prepared-report job belongs to this vertical: it registers itself
+        // with the host's dispatcher instead of the server knowing its type.
+        if let Some(registry) = ctx.handles.job_registry() {
+            registry.register(std::sync::Arc::new(crate::job::PreparedReportJob::new(
+                ctx.db.clone(),
+            )));
+        }
         Ok(())
     }
 

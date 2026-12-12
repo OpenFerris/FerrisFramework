@@ -38,6 +38,8 @@ import {
   type FormBarMenuItem,
   type FormBarPrimary,
   type FormBarState,
+  type FormBarStatus,
+  type FormBarStatusVariant,
 } from "./form-bar";
 import { t } from "@/app/text";
 import type { ActionRunner, ActionSurface, DeclaredAction } from "@/lib/action-model";
@@ -45,6 +47,7 @@ import { actionLabel } from "@/lib/form-doctype";
 import type { ListIconName } from "@/components/list/icons";
 import type { FormNeighbors } from "@/lib/form-projection";
 import type { FormCommand, FormView } from "@/types/bridge";
+import type { WorkflowTransitionView } from "@bindings/WorkflowTransitionView";
 import type { FormTour } from "@/lib/form-tours";
 import { siteRoute } from "@/lib/website";
 
@@ -69,6 +72,8 @@ export interface FormTopBarProps {
   surface: ActionSurface;
   /** Guided tours declared for this DocType. */
   tours: readonly FormTour[];
+  /** Whether a workflow transition may run for the current document. */
+  canRunTransition?: (transition: WorkflowTransitionView) => boolean;
   onCommand: (command: FormCommand) => void;
   onPrev: () => void;
   onNext: () => void;
@@ -165,8 +170,24 @@ function available(flag: boolean, view: FormView): boolean {
   return flag || view.saving;
 }
 
+/**
+ * Whether the document's workflow grants a capability.
+ *
+ * A document without a workflow keeps the historical behaviour (every
+ * capability is present), so the native lifecycle flags stay the only gate.
+ */
+export function hasCapability(view: FormView, cap: string): boolean {
+  if (view.workflow === null) {
+    return true;
+  }
+  return view.workflow.capabilities.includes(cap);
+}
+
 /** A save only makes sense on a draft, or on a submitted draft with an edit. */
-function canSave(view: FormView): boolean {
+export function canSave(view: FormView): boolean {
+  if (view.workflow !== null && !hasCapability(view, "write") && view.docstatus !== 1) {
+    return false;
+  }
   return (view.docstatus === 0 || view.dirty) && available(view.actions.can_save, view);
 }
 
@@ -178,22 +199,30 @@ function canSave(view: FormView): boolean {
  * `Submit`/`Cancel`/`Amend` DocPerm must not see the button at all, not even
  * for the duration of a save.
  */
-function canSubmit(view: FormView): boolean {
+export function canSubmit(view: FormView): boolean {
   return (
+    view.workflow === null &&
     !view.is_new &&
     !view.is_single &&
     view.docstatus === 0 &&
     !view.dirty &&
-    view.actions.can_submit
+    view.actions.can_submit &&
+    hasCapability(view, "submit")
   );
 }
 
-function canCancel(view: FormView): boolean {
-  return !view.is_new && view.docstatus === 1 && view.actions.can_cancel;
+export function canCancel(view: FormView): boolean {
+  return (
+    view.workflow === null &&
+    !view.is_new &&
+    view.docstatus === 1 &&
+    view.actions.can_cancel &&
+    hasCapability(view, "cancel")
+  );
 }
 
-function canAmend(view: FormView): boolean {
-  return view.docstatus === 2 && view.actions.can_amend;
+export function canAmend(view: FormView): boolean {
+  return view.docstatus === 2 && view.actions.can_amend && hasCapability(view, "amend");
 }
 
 function canDuplicate(view: FormView): boolean {
@@ -205,21 +234,23 @@ function canDuplicate(view: FormView): boolean {
   );
 }
 
-function canRename(view: FormView): boolean {
+export function canRename(view: FormView): boolean {
   return (
     !view.is_new &&
     !view.is_single &&
     view.docstatus === 0 &&
-    available(view.actions.can_rename, view)
+    available(view.actions.can_rename, view) &&
+    hasCapability(view, "rename")
   );
 }
 
-function canDelete(view: FormView): boolean {
+export function canDelete(view: FormView): boolean {
   return (
     !view.is_new &&
     !view.is_single &&
-    view.docstatus === 0 &&
-    available(view.actions.can_delete, view)
+    view.docstatus !== 1 &&
+    available(view.actions.can_delete, view) &&
+    hasCapability(view, "delete")
   );
 }
 
@@ -228,12 +259,20 @@ function hasStoredDocument(view: FormView): boolean {
   return !view.is_new && view.name !== "";
 }
 
-function primaryAction(view: FormView, props: FormTopBarProps) {
+export function primaryAction(view: FormView, props: FormTopBarProps) {
   if (canSubmit(view)) {
     return { label: t("components.form.action.submit"), run: () => props.onCommand("Submit") };
   }
-  if (view.docstatus === 0) {
-    return canSave(view) ? { label: t("common.save"), run: () => props.onCommand("Save") } : null;
+  // A clean draft with a workflow should offer its first transition (Submit)
+  // as the primary action; Save stays in the menu for a dirty draft or a new
+  // document. Without this, Save always won and the workflow action was only
+  // discoverable in "More actions".
+  if (
+    view.docstatus === 0 &&
+    canSave(view) &&
+    (view.dirty || view.is_new || view.workflow === null)
+  ) {
+    return { label: t("common.save"), run: () => props.onCommand("Save") };
   }
   if (view.docstatus === 1 && view.dirty && canSave(view)) {
     return { label: t("components.form.action.update"), run: () => props.onCommand("Save") };
@@ -244,7 +283,52 @@ function primaryAction(view: FormView, props: FormTopBarProps) {
   if (canAmend(view)) {
     return { label: t("components.form.action.amend"), run: () => props.onCommand("Amend") };
   }
+  // Custom workflow transitions: when no native lifecycle action applies, the
+  // first runnable transition becomes the primary action.
+  const nativeSubmit = canSubmit(view);
+  const nativeCancel = canCancel(view);
+  const transitions = view.is_new
+    ? []
+    : (view.workflow?.transitions ?? []).filter((transition) => {
+    const canRun = props.canRunTransition?.(transition) ?? true;
+    if (!canRun) {
+      return false;
+    }
+    if (transition.action === "Submit" && nativeSubmit) {
+      return false;
+    }
+    if (transition.action === "Cancel" && nativeCancel) {
+      return false;
+    }
+    return true;
+  });
+  if (transitions.length > 0) {
+    const transition = transitions[0]!;
+    return {
+      label: transition.label ?? transition.action,
+      run: () => props.onCommand({ WorkflowAction: { action: transition.action } }),
+    };
+  }
   return null;
+}
+
+function mapWorkflowStyle(style: string): FormBarStatusVariant {
+  switch (style) {
+    case "info":
+      return "muted";
+    case "success":
+      return "success";
+    case "warning":
+      return "warning";
+    case "danger":
+      return "destructive";
+    case "default":
+    case "primary":
+    case "inverse":
+      return "secondary";
+    default:
+      return "secondary";
+  }
 }
 
 function statusOf(view: FormView): FormBarState["status"] {
@@ -255,13 +339,28 @@ function statusOf(view: FormView): FormBarState["status"] {
   if (view.dirty || (view.is_new && view.docstatus === 0)) {
     return { label: t("components.form.status.unsaved"), variant: "warning" };
   }
+  if (view.workflow !== null) {
+    const status: FormBarStatus = {
+      label: view.workflow.label !== "" ? view.workflow.label : view.workflow.state,
+      variant: mapWorkflowStyle(view.workflow.style),
+    };
+    if (view.workflow.color !== null) {
+      status.color = view.workflow.color;
+    }
+    return status;
+  }
   if (view.docstatus === 1) {
     return { label: t("components.list.status.submitted"), variant: "success" };
   }
   if (view.docstatus === 2) {
     return { label: t("components.list.status.cancelled"), variant: "destructive" };
   }
-  return { label: t("components.list.status.draft"), variant: "secondary" };
+  // A non-submittable DocType has no lifecycle: its just-saved document is
+  // not a "draft" waiting for a Submit that will never exist. A stale artifact
+  // that predates the flag keeps the old badge instead of hiding it.
+  return view.submittable === false
+    ? null
+    : { label: t("components.list.status.draft"), variant: "secondary" };
 }
 
 /**
@@ -410,6 +509,36 @@ function menuGroups(
   const listHref = `/desk/${encodeURIComponent(props.module)}/${encodeURIComponent(view.doctype)}`;
   const busy = view.saving || view.loading;
   const stored = hasStoredDocument(view);
+
+  // Custom workflow transitions that the current document may run. Submit/Cancel
+  // are dropped when the native lifecycle action already covers them.
+  const nativeSubmit = canSubmit(view);
+  const nativeCancel = canCancel(view);
+  const workflowTransitions = view.is_new
+    ? []
+    : (view.workflow?.transitions ?? []).filter((transition) => {
+    const canRun = props.canRunTransition?.(transition) ?? true;
+    if (!canRun) {
+      return false;
+    }
+    if (transition.action === "Submit" && nativeSubmit) {
+      return false;
+    }
+    if (transition.action === "Cancel" && nativeCancel) {
+      return false;
+    }
+    return true;
+  });
+  const workflowGroup: FormBarMenuGroup | null =
+    workflowTransitions.length === 0
+      ? null
+      : {
+          items: workflowTransitions.map((transition) => ({
+            label: transition.label ?? transition.action,
+            disabled: busy,
+            run: () => props.onCommand({ WorkflowAction: { action: transition.action } }),
+          })),
+        };
 
   // Only the actions the document can actually run are published. A structural
   // "no" is silence, not a grey row: a submitted document offers no Rename, a
@@ -603,6 +732,7 @@ function menuGroups(
 
   return [
     lifecycle,
+    ...(workflowGroup === null ? [] : [workflowGroup]),
     tools,
     ...guide,
     ...declaredGroups,

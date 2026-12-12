@@ -29,7 +29,7 @@ import {
   ShortcutsDialog,
 } from "@/components/form/FormDialogs";
 import { FormSkeleton } from "@/components/form/FormSkeleton";
-import { FormTopBar } from "@/components/form/FormTopBar";
+import { FormTopBar, canDelete } from "@/components/form/FormTopBar";
 import { FormTour } from "@/components/form/FormTour";
 import { isDesktop } from "@/components/form/form-helpers";
 import { useFormViewExtension } from "@/components/ext/DocViewHost";
@@ -296,6 +296,7 @@ export default function FormPage() {
               neighbors={projection.neighbors()}
               docActions={projection.docActions()}
               runner={actions.runner}
+              canRunTransition={actions.canRunWorkflowTransition}
               surface={actions.surface()}
               onCommand={actions.send}
               onPrev={() => actions.goToNeighbor(projection.neighbors()?.prev ?? null)}
@@ -332,6 +333,7 @@ export default function FormPage() {
               module={moduleName()}
               customView={projection.customView()}
               columnOccupied={projection.columnOccupied()}
+              tabs={projection.tabs()}
               active={projection.active()}
               onActiveTab={(value) => form.setActiveTab(value)}
               projected={projection.projected()}
@@ -405,11 +407,7 @@ export default function FormPage() {
         </Loading>
       </Show>
       <DeleteDialog
-        open={
-          deleteOpen() &&
-          (form.view()?.actions.can_delete ?? false) &&
-          (form.view()?.docstatus ?? 0) === 0
-        }
+        open={deleteOpen() && form.view() !== null && canDelete(form.view()!)}
         name={form.view()?.name ?? ""}
         onClose={() => setDeleteOpen(false)}
         onConfirm={() => actions.send("Delete")}

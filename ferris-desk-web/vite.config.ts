@@ -92,6 +92,26 @@ function serveWasmArtifacts(): Plugin {
 // backend is usually a separate `ferris serve`; point the proxy at it without
 // hardcoding a port in source. `FERRIS_API` overrides the default.
 const apiTarget = process.env.FERRIS_API ?? "http://127.0.0.1:8000";
+// App-owned routes live at the server root (`/solmec-app`, …), outside the
+// `/api` prefix the Desk proxies by default. A Desk app that fetches them
+// directly needs them proxied too while this Vite server is the origin.
+// `FERRIS_APP_ROUTES` is a comma-separated list of prefixes, e.g.
+// `FERRIS_APP_ROUTES=/solmec-app bun run dev`.
+const appRoutePrefixes = (process.env.FERRIS_APP_ROUTES ?? "")
+  .split(",")
+  .map((route) => route.trim())
+  .filter((route) => route.startsWith("/") && route !== "/")
+  .map((route) => route.replace(/\/+$/, ""));
+const proxy: Record<string, { target: string; changeOrigin: boolean }> = {
+  // Keep the browser's Host: a site answers only its own `host_name`
+  // (a different Host gets 421), so rewriting it to the upstream address
+  // makes every API call fail behind a site. The target stays the
+  // loopback address the server listens on.
+  "/api": { target: apiTarget, changeOrigin: false },
+};
+for (const route of appRoutePrefixes) {
+  proxy[route] = { target: apiTarget, changeOrigin: false };
+}
 
 export default defineConfig({
   // `solid()` must come first: it compiles TSX before anything else sees it.
@@ -115,13 +135,7 @@ export default defineConfig({
       // the plugin above, not by the fs allow-list.
       allow: [projectRoot, resolve(repoRoot, "bindings")],
     },
-    proxy: {
-      // Keep the browser's Host: a site answers only its own `host_name`
-      // (a different Host gets 421), so rewriting it to the upstream address
-      // makes every API call fail behind a site. The target stays the
-      // loopback address the server listens on.
-      "/api": { target: apiTarget, changeOrigin: false },
-    },
+    proxy,
   },
   build: {
     target: "es2022",

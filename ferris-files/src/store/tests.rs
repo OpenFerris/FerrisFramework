@@ -1,8 +1,8 @@
-use super::schema::sha256_hex;
-use super::*;
-
+use ferris_core::crypto::sha256_hex;
 use ferris_core::{Error, ValidationError};
 use ferris_db::Db;
+
+use super::*;
 
 #[test]
 fn test_store_config() {

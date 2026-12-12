@@ -45,6 +45,7 @@ function field(overrides: Partial<FieldState> = {}): FieldState {
     collapsible: false,
     no_copy: false,
     set_only_once: false,
+    allow_on_submit: false,
     value: { text: "", checked: false },
     error: null,
     defaulted: false,

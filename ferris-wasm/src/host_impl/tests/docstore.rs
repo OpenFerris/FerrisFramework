@@ -24,8 +24,8 @@ async fn notify_in_app_persists_as_a_notification_doc() {
     let host = RealHostApi {
         engine: DocumentEngine::new(pool.clone()),
         pool: pool.clone(),
-        job_queue: None,
-        scheduler: Arc::new(Mutex::new(None)),
+        job_queue: Arc::new(Mutex::new(None)),
+        scheduler_runtime: Arc::new(Mutex::new(None)),
         streams: Mutex::new(HashMap::new()),
         stream_buffers: Mutex::new(HashMap::new()),
         current_user: Mutex::new(None),
@@ -955,6 +955,19 @@ async fn field_naming_from_metadata_names_every_host_write() {
         .expect("apply names from the field");
     assert_eq!(applied.len(), 1);
     assert_eq!(applied[0].name, "NP-APPLY");
+}
+
+/// P1-1 (series): the host context must copy the declared `naming_series` as
+/// well as the type. Without it, an implicit `Series` had an empty pattern and
+/// the engine fell back to a UUID.
+#[tokio::test]
+async fn series_naming_from_metadata_names_a_host_create() {
+    let host = test_host(memory_pool().await);
+    let created = host
+        .docstore_create("NamingSeriesProbe", r#"{"title":"one"}"#)
+        .await
+        .expect("create names from the declared series");
+    assert_eq!(created.name, "NS-00001");
 }
 
 /// P0-2: boxing the engine future keeps the host's `data.apply` state machine

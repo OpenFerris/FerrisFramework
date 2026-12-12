@@ -17,6 +17,8 @@
 
 import type { JsonValue } from "@/types/bridge";
 import type { ListColumn } from "@/types/bridge";
+import type { WorkflowSpec } from "@/types/workflow";
+export type { WorkflowSpec, WorkflowStateSpec, WorkflowTransitionSpec } from "@/types/workflow";
 
 /** One field of `DynMeta.fields`, limited to what a list paints or filters. */
 export interface ListMetaField {
@@ -52,6 +54,10 @@ export interface ListMeta {
    * `show_title_field_in_link` allows it, otherwise `name`.
    */
   linkLabelField: string;
+  /** The declared naming type, or the implicit resolution (`series`/`uuid`). */
+  namingType: string;
+  /** The field the name is read from when `namingType === "field"`. */
+  namingField: string | null;
   fields: ListMetaField[];
   /** Fieldnames covered by a declared index, in declaration order. */
   indexedFields: string[];
@@ -78,6 +84,8 @@ export interface ListMeta {
   isTree: boolean;
   inGantt: boolean;
   inReportView: boolean;
+  /** The doctype's effective workflow definition, when it declares one. */
+  workflowSpec: WorkflowSpec | null;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -117,6 +125,84 @@ function readField(value: unknown): ListMetaField | null {
   };
 }
 
+function readWorkflowState(value: unknown): WorkflowSpec["states"][number] | null {
+  const record = asRecord(value);
+  if (record === null) {
+    return null;
+  }
+  const state = asString(record.state);
+  if (state === "") {
+    return null;
+  }
+  const color = record.color;
+  return {
+    state,
+    label: asString(record.label),
+    doc_status: asString(record.doc_status),
+    style: asString(record.style),
+    color: typeof color === "string" ? color : null,
+    allow_edit: asStringArray(record.allow_edit),
+    capabilities: asStringArray(record.capabilities),
+  };
+}
+
+function readWorkflowTransition(value: unknown): WorkflowSpec["transitions"][number] | null {
+  const record = asRecord(value);
+  if (record === null) {
+    return null;
+  }
+  const action = asString(record.action);
+  if (action === "") {
+    return null;
+  }
+  const label = record.label;
+  const capability = record.capability;
+  const condition = record.condition;
+  return {
+    action,
+    label: typeof label === "string" ? label : null,
+    from_state: asString(record.from_state),
+    to_state: asString(record.to_state),
+    allowed_roles: asStringArray(record.allowed_roles),
+    capability: typeof capability === "string" ? capability : null,
+    condition: typeof condition === "string" ? condition : null,
+    required_fields: asStringArray(record.required_fields),
+    notify: record.notify === true,
+  };
+}
+
+function readWorkflowSpec(value: unknown): WorkflowSpec | null {
+  const record = asRecord(value);
+  if (record === null) {
+    return null;
+  }
+  const states: WorkflowSpec["states"] = [];
+  if (Array.isArray(record.states)) {
+    for (const raw of record.states) {
+      const state = readWorkflowState(raw);
+      if (state !== null) {
+        states.push(state);
+      }
+    }
+  }
+  const transitions: WorkflowSpec["transitions"] = [];
+  if (Array.isArray(record.transitions)) {
+    for (const raw of record.transitions) {
+      const transition = readWorkflowTransition(raw);
+      if (transition !== null) {
+        transitions.push(transition);
+      }
+    }
+  }
+  return {
+    name: asString(record.name),
+    doctype: asString(record.doctype),
+    initial_state: asString(record.initial_state),
+    states,
+    transitions,
+  };
+}
+
 function readPermission(value: unknown): ListMetaPermission | null {
   const record = asRecord(value);
   if (record === null) {
@@ -149,6 +235,8 @@ export function readListMeta(value: unknown): ListMeta {
       module: "",
       titleField: "name",
       linkLabelField: "name",
+      namingType: "uuid",
+      namingField: null,
       fields: [],
       indexedFields: [],
       isSingle: false,
@@ -167,6 +255,7 @@ export function readListMeta(value: unknown): ListMeta {
       isTree: false,
       inGantt: false,
       inReportView: false,
+      workflowSpec: null,
     };
   }
 
@@ -208,6 +297,16 @@ export function readListMeta(value: unknown): ListMeta {
   // Frappe's toggle is on by default (Core's serde default is `true`), so an
   // older payload without the key keeps using `title_field`.
   const showTitleInLink = record.show_title_field_in_link !== false;
+  // Mirror `NamingType::resolve`: an explicit type always wins; otherwise a
+  // non-empty series means `series`, and no series means `uuid`.
+  const declaredNaming = asString(record.naming_type);
+  const namingType =
+    declaredNaming !== ""
+      ? declaredNaming
+      : asString(record.naming_series) !== ""
+        ? "series"
+        : "uuid";
+  const namingField = asString(record.naming_field);
   return {
     name: asString(record.name),
     module: asString(record.module),
@@ -215,6 +314,8 @@ export function readListMeta(value: unknown): ListMeta {
       titleField !== "" ? titleField : (searchFields[0] ?? "name"),
     linkLabelField:
       showTitleInLink && titleField !== "" ? titleField : "name",
+    namingType,
+    namingField: namingField !== "" ? namingField : null,
     fields,
     indexedFields: indexes,
     isSingle: record.is_single === true,
@@ -233,6 +334,7 @@ export function readListMeta(value: unknown): ListMeta {
     isTree: record.is_tree === true,
     inGantt: record.in_gantt === true,
     inReportView: record.in_report_view === true,
+    workflowSpec: readWorkflowSpec(record.workflow_spec),
   };
 }
 
@@ -377,7 +479,14 @@ export function listColumns(meta: ListMeta | null): ListColumn[] {
     pushExtra(fieldname, fieldname, "Data");
   }
 
-  if (!seen.has("name")) {
+  // A `Field`-named doctype shows its identifier through the field that mints
+  // it. When that field is visible, the implicit `name` column would paint the
+  // same value twice; only fall back to `name` when it is not.
+  const namingFieldIsTheId =
+    meta.namingType === "field" &&
+    meta.namingField !== null &&
+    seen.has(meta.namingField);
+  if (!seen.has("name") && !namingFieldIsTheId) {
     columns.unshift({
       fieldname: "name",
       label: meta.name,

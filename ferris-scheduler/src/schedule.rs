@@ -17,8 +17,8 @@
 
 use chrono::{DateTime, Utc};
 use chrono_tz::Tz;
+use ferris_core::ports::JobPriority;
 use ferris_core::{Error, Result, ValidationError, Value};
-use ferris_jobs::JobPriority;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use uuid::Uuid;

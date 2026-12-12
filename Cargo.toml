@@ -180,15 +180,11 @@ ring = { version = "0.17", default-features = false, features = ["alloc", "std"]
 # compiles, for non-UTF-8 charsets. Writing a MIME parser by hand would be a
 # larger correctness and security surface than this dependency.
 mail-parser = { version = "1.0", default-features = false, features = ["full_encoding"] }
-rand = { version = "0.8", features = ["std"] }
 # Realtime transport (SRV11): centralised so a second crate cannot silently
 # resolve a different patch of the same crate.
 socketioxide = { version = "0.10", features = ["extensions", "state", "tracing"] }
-# Test-only: WAT assembly and the wasm runtime the server's boot tests compile
-# guests against.
-wat = "1"
-wasmtime = { version = "49", default-features = true }
 tower = "0.5"
+tower-sessions = "0.15"
 
 # Dev-dependencies are declared per crate: Cargo has no workspace-level
 # dev-dependency inheritance, and `[workspace.dev-dependencies]` is not a valid

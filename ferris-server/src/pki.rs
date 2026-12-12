@@ -44,6 +44,7 @@ use std::sync::{Arc, RwLock};
 use anyhow::{Context, Result, anyhow};
 #[cfg(feature = "wasm")]
 use async_trait::async_trait;
+use ferris_core::crypto::sha256_hex;
 use ferris_core::{PkiConfig, Value};
 use ferris_db::sql::{Column, UpsertBuilder};
 use ferris_db::{Db, Stmt};
@@ -53,7 +54,7 @@ use rcgen::{CertificateParams, CertificateSigningRequestParams, KeyPair};
 use rustls::pki_types::CertificateSigningRequestDer;
 use time::{Duration, OffsetDateTime};
 
-use crate::tls::{CertificateRevocation, sha256_hex};
+use crate::tls::CertificateRevocation;
 
 /// Table holding the fingerprints of revoked certificates. The primary key is
 /// the fingerprint itself, so revoking the same certificate twice is a no-op
@@ -455,7 +456,7 @@ async fn load_revoked(pool: &Db) -> Result<HashSet<String>> {
 /// Normalise and validate a fingerprint before it is stored or compared.
 ///
 /// Fingerprints are lowercase hex SHA-256 digests (64 hex characters), the same
-/// shape [`crate::tls::sha256_hex`] produces and [`crate::tls::ClientIdentity`]
+/// shape [`ferris_core::crypto::sha256_hex`] produces and [`crate::tls::ClientIdentity`]
 /// exposes. Rejecting anything else keeps a malformed value from silently
 /// never matching a real certificate.
 fn normalize_fingerprint(fingerprint: &str) -> Result<String> {

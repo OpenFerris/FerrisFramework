@@ -201,6 +201,7 @@ function factField(
     collapsible: false,
     no_copy: false,
     set_only_once: false,
+    allow_on_submit: false,
     value: { text, checked },
     error: null,
     defaulted: false,

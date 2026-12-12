@@ -42,6 +42,7 @@ import type { RowEngagement } from "@/components/list/use-engagement";
 import type { DeclaredAction } from "@/lib/form-doctype";
 import { rowName, type Row } from "@/lib/rows";
 import type { ListView } from "@/types/bridge";
+import type { WorkflowSpec } from "@/types/workflow";
 
 const ROW_HEIGHT = 39;
 /** A phone row is the primary navigation target; 48px is the Desk's `max-md`. */
@@ -122,6 +123,8 @@ export interface ListTableProps {
   canCreate: boolean;
   /** `is_submittable`: paint the status track and badge only when true. */
   submittable: boolean;
+  /** Effective workflow definition, when the DocType declares one. */
+  workflow?: WorkflowSpec | null;
   /** Called when the user asks for another page by number (zero-based). */
   onPage: (page: number) => void;
   /** Called when the user picks a new page size. */
@@ -222,13 +225,15 @@ export function ListTable(props: ListTableProps) {
 
   /** The DocType declares at least one per-row action: the "⋯" column exists. */
   const hasRowActions = (): boolean => (props.rowActions?.length ?? 0) > 0;
+  /** Paint the status track when the DocType is submittable or workflow-bound. */
+  const showStatus = (): boolean => props.submittable || props.workflow != null;
 
   const gridTemplate = createMemo(() => {
     const widths: string[] = [SELECT_COLUMN];
     for (const width of columnWidths()) {
       widths.push(`minmax(${width}px, 1fr)`);
     }
-    if (props.submittable) {
+    if (showStatus()) {
       widths.push(STATUS_COLUMN);
     }
     widths.push(META_COLUMN);
@@ -252,11 +257,11 @@ export function ListTable(props: ListTableProps) {
    * when a column is hidden.
    */
   const minWidth = createMemo(() => {
-    const extra = (props.submittable ? 1 : 0) + (hasRowActions() ? 1 : 0);
+    const extra = (showStatus() ? 1 : 0) + (hasRowActions() ? 1 : 0);
     const gaps = (columns().length + 1 + extra) * 12;
     const tracks =
       SELECT_COLUMN_PX +
-      (props.submittable ? STATUS_COLUMN_PX : 0) +
+      (showStatus() ? STATUS_COLUMN_PX : 0) +
       META_COLUMN_PX +
       (hasRowActions() ? ROW_ACTIONS_COLUMN_PX : 0) +
       columnWidths().reduce((sum, width) => sum + width, 0);
@@ -323,7 +328,7 @@ export function ListTable(props: ListTableProps) {
               </div>
             )}
           </For>
-          <Show when={props.submittable}>
+          <Show when={showStatus()}>
             <div role="cell" class="ferris-table__cell">
               <Skeleton class="h-5 w-16" />
             </div>
@@ -359,7 +364,7 @@ export function ListTable(props: ListTableProps) {
           aria-colcount={
             columns().length +
             2 +
-            (props.submittable ? 1 : 0) +
+            (showStatus() ? 1 : 0) +
             (hasRowActions() ? 1 : 0)
           }
         >
@@ -369,7 +374,11 @@ export function ListTable(props: ListTableProps) {
               props.onScrollElement?.(element);
             }}
           >
-            <div class="ferris-table__head" role="rowgroup">
+            <div
+              class="ferris-table__head"
+              role="rowgroup"
+              style={{ "min-width": minWidth() }}
+            >
               <TableRow head columns={gridTemplate()} style={{ "min-width": minWidth() }} class="min-h-[39px]!">
                 <div role="columnheader" class="ferris-table__cell ferris-table__cell--select">
                   <Checkbox
@@ -403,7 +412,7 @@ export function ListTable(props: ListTableProps) {
                   )}
                 </For>
 
-                <Show when={props.submittable}>
+                <Show when={showStatus()}>
                   <TableHeaderCell>
                     {tOr("components.list.table.status", "Status")}
                   </TableHeaderCell>
@@ -493,6 +502,7 @@ export function ListTable(props: ListTableProps) {
                               engagement={likeFor(name())}
                               likePending={props.likePending}
                               submittable={props.submittable}
+                              workflow={props.workflow}
                               gridTemplate={gridTemplate()}
                               minWidth={minWidth()}
                               rowIndex={current().index + 2}

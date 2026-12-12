@@ -63,7 +63,7 @@ const SNAPSHOT_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30
 /// **compile-time** decision (`jobs`, `scheduler`): a field that is absent from
 /// the build is absent from the struct, so the snapshot cannot be handed a
 /// store whose feature is off and the call sites cannot drift.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Sources {
     /// The shared default queue: `RQ Job` and `RQ Worker` mirrors.
     #[cfg(feature = "jobs")]
@@ -783,3 +783,60 @@ mod audit_network_tests {
 
 #[cfg(test)]
 mod tests;
+
+/// The sources the module's `boot` hands to the mirrors.
+///
+/// The composition root installs them before `Module::boot` runs; the module
+/// then owns the spawned task for the serve lifetime. Keeping the spawn here
+/// means the lifecycle is a module's, not a line in `Server::run`.
+static SOURCES: std::sync::OnceLock<Sources> = std::sync::OnceLock::new();
+
+/// Install the stores the mirrors read. First installation wins.
+pub fn install_sources(sources: Sources) -> bool {
+    SOURCES.set(sources).is_ok()
+}
+
+/// The live mirror task, owned by [`ObservabilityModule`].
+static TASK: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>> = std::sync::Mutex::new(None);
+
+/// The state-driven mirrors (`RQ Job`, `RQ Worker`, schedules, versions).
+///
+/// A module so `Server::run` does not have to know when they start: it installs
+/// the sources, boots the modules, and the mirrors start with the rest.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct ObservabilityModule;
+
+#[async_trait::async_trait]
+impl ferris_api::Module for ObservabilityModule {
+    fn name(&self) -> &'static str {
+        "observability"
+    }
+
+    fn order(&self) -> ferris_api::ModuleOrder {
+        ferris_api::ModuleOrder::Vertical
+    }
+
+    async fn boot(&self, ctx: &ferris_api::ServiceContext) -> ferris_core::Result<()> {
+        let sources = SOURCES.get().cloned().unwrap_or_default();
+        let task = crate::observability::spawn(ctx.db.clone(), sources);
+        let mut slot = TASK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if slot.is_some() {
+            task.abort();
+            tracing::info!("observability: mirrors already running; keeping the first task");
+            return Ok(());
+        }
+        *slot = Some(task);
+        Ok(())
+    }
+
+    async fn shutdown(&self, _ctx: &ferris_api::ServiceContext) {
+        let mut slot = TASK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(task) = slot.take() {
+            task.abort();
+        }
+    }
+}

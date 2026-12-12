@@ -27,9 +27,8 @@ use crate::router::state::AppState;
 pub(super) const CAPABILITY_HEADER: &str = "x-ferris-capability";
 
 /// The app config table the host writes (`config-set`, `tls-material.secret`).
-/// Duplicated from `ferris-wasm`'s private constant on purpose: the router reads
-/// the operator-visible row, and a rename must break both sides loudly.
-const CONFIG_TABLE: &str = "tabAppConfig";
+/// Published by `ferris-wasm`, which owns the schema: the router reads the
+/// operator-visible row through the same constant the writer uses.
 
 /// The slice of the application state a declared route needs.
 ///
@@ -291,65 +290,16 @@ pub(super) async fn authorize(
         RouteAuth::None => Ok(None),
         RouteAuth::Session => session_user.map(Some).ok_or(StatusCode::UNAUTHORIZED),
         RouteAuth::Capability(name) => {
-            let key = format!("route.{name}.token");
-            let provisioned = read_config(plugins, &context.app, &key).await?;
-            let Some(expected) = provisioned else {
-                // The app asks for a capability it never provisioned: 403 tells
-                // the operator to set the key, 401 would look like a bad token.
-                warn!(
-                    app = %context.app,
-                    route = %context.route_id,
-                    key = %key,
-                    "capability route has no provisioned token"
-                );
-                return Err(StatusCode::FORBIDDEN);
-            };
-            let supplied = supplied.unwrap_or_default();
-            if constant_time_eq(supplied.as_bytes(), expected.as_bytes()) {
-                Ok(None)
-            } else {
-                Err(StatusCode::UNAUTHORIZED)
-            }
+            crate::router::capability::authorize_capability(
+                plugins.pool(),
+                &context.app,
+                name,
+                supplied,
+            )
+            .await?;
+            Ok(None)
         }
     }
-}
-
-/// Read one of the app's config values, if it exists.
-async fn read_config(
-    plugins: &PluginStore,
-    app: &str,
-    key: &str,
-) -> Result<Option<String>, StatusCode> {
-    use ferris_core::Value;
-    use ferris_db::Stmt;
-    let row = plugins
-        .pool()
-        .fetch_optional(&Stmt::new(
-            format!("SELECT value FROM {CONFIG_TABLE} WHERE plugin = ? AND key = ?"),
-            vec![Value::from(app), Value::from(key)],
-        ))
-        .await
-        .map_err(|e| {
-            error!(app = %app, key = %key, error = %e, "reading the app config failed");
-            StatusCode::INTERNAL_SERVER_ERROR
-        })?;
-    Ok(row.and_then(|row| row.opt_str("value")))
-}
-
-/// Compare two secrets without an early exit.
-///
-/// The lengths are compared first (a length is not a secret); the byte loop has
-/// no branch on the content, so the time does not tell an attacker how far a
-/// guess matched.
-pub(super) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut diff = 0u8;
-    for (left, right) in a.iter().zip(b) {
-        diff |= left ^ right;
-    }
-    diff == 0
 }
 
 /// The guest-visible path: what follows the matched prefix, always starting

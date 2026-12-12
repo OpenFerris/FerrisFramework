@@ -52,6 +52,7 @@ function field(
     collapsible: false,
     no_copy: false,
     set_only_once: false,
+    allow_on_submit: false,
     value: { text: value, checked: false },
     error: null,
   };
@@ -66,6 +67,9 @@ function viewWith(fields: FieldState[]): FormView {
     docstatus: 0,
     is_new: true,
     is_single: false,
+    submittable: true,
+    workflow_state: null,
+    workflow: null,
     neighbors: null,
     liked: false,
     like_count: 0,

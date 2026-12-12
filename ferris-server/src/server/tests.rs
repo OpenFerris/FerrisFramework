@@ -164,12 +164,13 @@ async fn the_boot_path_loads_persisted_role_permissions() {
 /// §C4 regression: the plugin store starts the epoch clock when it is built, so
 /// `Server::run`'s boot seam is idempotent and a store handed in by
 /// `ferris serve`/`ferris dev` (already clocked during the CLI's preload) is not
-/// double-ticked. The clock is what makes the CPU cap real: the host arms an
-/// epoch deadline around every plugin call, and the guest below never returns —
-/// it completes (and the test fails) only when no clock is running.
+/// double-ticked. A second clock would double the tick rate, and with it the
+/// CPU cap the host arms around every plugin call. That the clock actually
+/// traps a runaway guest is `ferris-wasm`'s test
+/// (`ferris-wasm/tests/epoch_deadline.rs`), so this one needs no `wasmtime`.
 #[cfg(feature = "wasm")]
 #[tokio::test]
-async fn c4_the_boot_clock_interrupts_runaway_guests_and_is_not_started_twice() {
+async fn c4_the_boot_seam_does_not_start_a_second_clock() {
     let (pool, _guard) = isolated().await;
     let runtime = Arc::new(
         SharedRuntime::new(RuntimeConfig {
@@ -188,45 +189,6 @@ async fn c4_the_boot_clock_interrupts_runaway_guests_and_is_not_started_twice() 
         start_plugin_clock(Some(&store)).is_none(),
         "the server must not start a second clock"
     );
-
-    // A guest that never returns, under the same deadline the host arms on
-    // every plugin call. The clock keeps bumping the engine's epoch from
-    // this tokio runtime while the guest spins on a worker thread, so the
-    // deadline fires and the call traps instead of hanging the worker.
-    let spin = wat::parse_str(
-        r#"(module
-            (func $busy nop)
-            (func (export "spin")
-                (loop (call $busy) (br 0))))"#,
-    )
-    .expect("sample wat");
-    let module = wasmtime::Module::new(runtime.engine(), spin).expect("compile spin");
-
-    let engine = runtime.engine().clone();
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    std::thread::spawn(move || {
-        let mut store = wasmtime::Store::new(&engine, ());
-        store.set_epoch_deadline(1);
-        let linker = wasmtime::Linker::new(&engine);
-        let instance = linker
-            .instantiate(&mut store, &module)
-            .expect("instantiate spin");
-        let spin = instance
-            .get_typed_func::<(), ()>(&mut store, "spin")
-            .expect("typed func");
-        let _ = tx.send(spin.call(&mut store, ()));
-    });
-
-    match tokio::time::timeout(std::time::Duration::from_secs(10), rx).await {
-        Ok(Ok(Err(_))) => {}
-        Ok(Ok(Ok(()))) => {
-            panic!("C4 regression: the runaway guest completed without being interrupted")
-        }
-        Ok(Err(_)) => panic!("spin thread ended without reporting"),
-        Err(_) => {
-            panic!("C4 regression: the runaway guest is still running — no live boot clock")
-        }
-    }
 }
 
 /// The flip side of the same seam: no plugin store configured, or a store

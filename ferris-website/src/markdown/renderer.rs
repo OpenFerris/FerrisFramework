@@ -1,7 +1,7 @@
 //! Markdown renderer
 
 use crate::markdown::front_matter::{FrontMatter, parse_front_matter};
-use ferris_web_shared::html::escape_html;
+use ferris_core::html::escape_html;
 
 /// A rendered document.
 #[derive(Debug, Clone, PartialEq, Eq)]

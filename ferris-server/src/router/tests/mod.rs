@@ -3,6 +3,8 @@
 //! Modules follow the feature of the code they exercise, so an `api`-only build
 //! has no test reaching for a handler it did not compile.
 
+#[cfg(all(feature = "web", feature = "wasm"))]
+mod csrf;
 #[cfg(feature = "web")]
 #[cfg(feature = "web")]
 mod device_auth;

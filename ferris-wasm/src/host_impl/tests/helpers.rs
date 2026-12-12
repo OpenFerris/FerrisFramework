@@ -47,6 +47,15 @@ fn register_fixtures() {
         naming_field: Some("code".to_string()),
         ..Default::default()
     });
+    // A DocType whose name comes from its declared series, with no explicit
+    // `naming_type`. The host context has to copy `naming_series` as well, or
+    // `Series` resolves against an empty pattern and mints a UUID.
+    ferris_schema::register_doctype(DoctypeMeta {
+        name: "NamingSeriesProbe".to_string(),
+        fields: vec![FieldMeta::data("title")],
+        naming_series: "NS-.#####".to_string(),
+        ..Default::default()
+    });
 }
 
 pub(super) async fn memory_pool() -> ferris_db::Db {
@@ -83,8 +92,8 @@ pub(super) fn test_host(pool: ferris_db::Db) -> RealHostApi {
     RealHostApi {
         engine: DocumentEngine::new(pool.clone()),
         pool,
-        job_queue: None,
-        scheduler: Arc::new(Mutex::new(None)),
+        job_queue: Arc::new(Mutex::new(None)),
+        scheduler_runtime: Arc::new(Mutex::new(None)),
         streams: Mutex::new(HashMap::new()),
         stream_buffers: Mutex::new(HashMap::new()),
         current_user: Mutex::new(Some(admin())),

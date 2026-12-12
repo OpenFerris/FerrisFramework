@@ -87,6 +87,10 @@ pub fn run(args: super::MigrateArgs, config: &CliConfig) -> Result<()> {
             super::plugin_world::Customizations::Apply,
         )
         .await?;
+        // Base workflows and stored `Workflow` rows are part of the migrated
+        // state even when no app ships metadata.
+        ferris_document::ensure_base_capabilities(&pool).await?;
+        ferris_document::reload_workflows(&pool).await?;
         for world in &applied {
             info!(
                 "Applied app `{}` metadata from {}: {}; {} customization(s); \

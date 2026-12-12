@@ -2,7 +2,8 @@
 //! columns, heartbeat-guarded recovery and the guarded update.
 
 use super::*;
-use crate::job::{Job, JobPriority, JobResult, JobStatus};
+use crate::JobPriority;
+use crate::job::{Job, JobResult, JobStatus};
 use chrono::Utc;
 use ferris_core::Value;
 use ferris_db::Stmt;

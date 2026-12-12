@@ -20,7 +20,7 @@ use crate::persistence::ScheduleStore;
 use crate::schedule::Schedule;
 use chrono::Utc;
 use chrono_tz::Tz;
-use ferris_jobs::JobQueue;
+use ferris_core::ports::JobRuntime;
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::RwLock;
@@ -40,7 +40,7 @@ pub(super) struct VersionRetention {
 
 pub(super) struct LeaderDuties {
     store: Arc<ScheduleStore>,
-    job_queue: Arc<JobQueue>,
+    runtime: Arc<dyn JobRuntime>,
     schedules: Arc<RwLock<HashMap<String, Schedule>>>,
     history_retention_days: u32,
     lease: Arc<LeaderLease>,
@@ -51,7 +51,7 @@ pub(super) struct LeaderDuties {
 impl LeaderDuties {
     pub(super) const fn new(
         store: Arc<ScheduleStore>,
-        job_queue: Arc<JobQueue>,
+        runtime: Arc<dyn JobRuntime>,
         schedules: Arc<RwLock<HashMap<String, Schedule>>>,
         history_retention_days: u32,
         lease: Arc<LeaderLease>,
@@ -60,7 +60,7 @@ impl LeaderDuties {
     ) -> Self {
         Self {
             store,
-            job_queue,
+            runtime,
             schedules,
             history_retention_days,
             lease,
@@ -130,7 +130,7 @@ impl LeaderDuties {
                 return false;
             }
 
-            let result = build_and_enqueue(&self.job_queue, &schedule.config).await;
+            let result = build_and_enqueue(self.runtime.as_ref(), &schedule.config).await;
             match &result {
                 Ok(job_id) => info!(
                     "Recovered missed schedule run {} for job {} → {job_id}",
@@ -177,7 +177,7 @@ impl LeaderDuties {
             return;
         }
         let cutoff = Utc::now() - chrono::Duration::days(i64::from(days));
-        match self.job_queue.purge_terminal_jobs(cutoff).await {
+        match self.runtime.purge_terminal(cutoff).await {
             Ok(0) => {}
             Ok(purged) => info!("Purged {purged} terminal job rows older than {days} days"),
             Err(e) => warn!("Failed to purge job history older than {days} days: {e}"),

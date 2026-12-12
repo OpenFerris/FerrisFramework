@@ -27,7 +27,10 @@
 //! be overwritten. Sweep-driven delivery sidesteps that — the write happens
 //! after the save has fully landed.
 
+use std::time::Duration;
+
 use chrono::{DateTime, Utc};
+use ferris_core::retry::Backoff;
 use ferris_core::{Error, Result, ValidationError, Value};
 
 use super::names::PUSH_NOTIFICATION;
@@ -67,10 +70,15 @@ impl PushRetryPolicy {
     /// Seconds to wait after the `attempt`-th failure (1 = first).
     #[must_use]
     pub fn delay_secs(&self, attempt: u32) -> u64 {
-        let shift = attempt.saturating_sub(1).min(10);
-        self.base_delay_secs
-            .saturating_mul(1_u64 << shift)
-            .min(3600)
+        // The shared primitive is 0-based; this policy counts attempts from 1.
+        Backoff {
+            base: Duration::from_secs(self.base_delay_secs),
+            max: Duration::from_secs(3600),
+            multiplier: 2.0,
+            jitter: false,
+        }
+        .delay(attempt.saturating_sub(1))
+        .as_secs()
     }
 }
 

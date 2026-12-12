@@ -10,9 +10,11 @@ mod auth_layers;
 mod backups;
 pub(crate) mod base_methods;
 mod build;
+mod capability;
 #[cfg(feature = "report")]
 mod console;
 mod cors;
+mod csrf;
 #[cfg(feature = "web")]
 mod desk;
 mod fallback;
@@ -20,7 +22,7 @@ mod i18n;
 #[cfg(feature = "wasm")]
 mod method_bridge;
 pub(crate) mod modules;
-mod notifier;
+pub(crate) mod notifier;
 mod oauth;
 #[cfg(any(feature = "web", feature = "cms"))]
 mod pages;

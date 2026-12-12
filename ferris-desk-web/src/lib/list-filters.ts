@@ -288,6 +288,31 @@ export function parseSavedView(text: string | null | undefined): SavedViewState 
 }
 
 /**
+ * Drop a persisted search term before the core restores the view.
+ *
+ * The list no longer renders a search box, so a term saved by an older shell
+ * would narrow the table with no visible control to clear it. The rest of the
+ * entry (filters, quick rows, columns, order) is preserved verbatim.
+ */
+export function withoutSavedSearch(text: string): string {
+  if (text.trim() === "") {
+    return text;
+  }
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    const record = asRecord(parsed);
+    if (record === null || typeof record.search !== "string" || record.search === "") {
+      return text;
+    }
+    return JSON.stringify({ ...record, search: "" });
+  } catch {
+    // The core treats malformed JSON as a stale entry and the caller drops it;
+    // rewriting an unparsable string would hide that.
+    return text;
+  }
+}
+
+/**
  * Replace one field's quick filter, keeping the others in place.
  *
  * Quick rows are one-per-field: editing a row replaces only its own filter, so

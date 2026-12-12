@@ -72,7 +72,12 @@ no_copy: boolean,
  * Frappe's `set_only_once`: the server refuses a change after creation.
  * The Desk only uses it to explain the lock; the engine is the authority.
  */
-set_only_once: boolean, value: FieldValue, 
+set_only_once: boolean, 
+/**
+ * Frappe's `allow_on_submit`: even on a submitted document this field stays
+ * editable. The server is the authority; the Desk only paints the affordance.
+ */
+allow_on_submit: boolean, value: FieldValue, 
 /**
  * The message key currently attached to this field, if any.
  */

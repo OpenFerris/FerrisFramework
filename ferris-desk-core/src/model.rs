@@ -171,6 +171,10 @@ pub struct FieldState {
     /// The Desk only uses it to explain the lock; the engine is the authority.
     #[serde(default)]
     pub set_only_once: bool,
+    /// Frappe's `allow_on_submit`: even on a submitted document this field stays
+    /// editable. The server is the authority; the Desk only paints the affordance.
+    #[serde(default)]
+    pub allow_on_submit: bool,
     #[serde(default)]
     pub value: FieldValue,
     /// The message key currently attached to this field, if any.

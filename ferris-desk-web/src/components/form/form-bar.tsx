@@ -41,6 +41,8 @@ export type FormBarStatusVariant =
 export interface FormBarStatus {
   label: string;
   variant: FormBarStatusVariant;
+  /** Optional CSS color applied to the badge text when the server declares one. */
+  color?: string;
 }
 
 export interface FormBarPrimary {

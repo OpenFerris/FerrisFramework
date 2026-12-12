@@ -27,7 +27,7 @@ pub fn register_doctype_catalog(modules: &ferris_api::ModuleRegistry) {
     ferris_schema::doctypes::register_doctypes();
     // The Desk shell's framework and Data DocTypes (Notification, Event,
     // Notification Settings, Desk Layout, Data Import/Export, naming, reports)
-    // — ex `register_core_doctypes`.
+    // — ex `register_doctypes`.
     ferris_api::doctypes::register_doctypes();
     // The schema-of-schema DocTypes (`DocType`, `DocField`), owned by the
     // document engine crate.

@@ -309,7 +309,7 @@ export function FilterBuilder(props: FilterBuilderProps) {
       <Button
         variant="outline"
         size="icon-sm"
-        class="rounded-l-none border-l-0"
+        class="rounded-l-none border-l-0 max-md:size-10!"
         aria-label={tOr("components.list.filter.clear_all", "Clear all filters")}
         title={tOr("components.list.filter.clear_all", "Clear all filters")}
         onClick={clear}

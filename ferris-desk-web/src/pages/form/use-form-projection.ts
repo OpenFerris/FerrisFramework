@@ -19,7 +19,12 @@ import {
   type DeclaredAction,
 } from "@/lib/form-doctype";
 import { applyFieldLabels } from "@/lib/field-properties";
-import { isRecord, projectSections, type ProjectedSection } from "@/lib/form-layout";
+import {
+  isRecord,
+  projectSections,
+  visibleTabs,
+  type ProjectedSection,
+} from "@/lib/form-layout";
 import type { FieldProperties } from "@/lib/client-scripts";
 import {
   readAllowPrint,
@@ -171,12 +176,33 @@ export function useFormProjection(deps: FormProjectionDeps) {
 
   /* ------------------------------------------------------------------- view */
 
+  /**
+   * The tabs that have something to paint. A `Tab Break` hidden by its own
+   * condition (or a tab left empty by field conditions) disappears from the
+   * strip; the desk core's layout does not evaluate visibility.
+   */
+  const tabs = createMemo(() =>
+    visibleTabs(
+      deps.view()?.tabs ?? [],
+      deps.view()?.sections ?? [],
+      // Visibility only needs the core's field list; label overrides do not
+      // change whether a tab has content, and this memo is created before the
+      // label projection.
+      deps.view()?.fields ?? [],
+      deps.isVisible,
+    ),
+  );
+
   const active = () => {
     const current = deps.view();
     if (current === null) {
       return "";
     }
-    return deps.activeTab() ?? current.default_tab;
+    const wanted = deps.activeTab() ?? current.default_tab;
+    const available = tabs();
+    return available.some(([value]) => value === wanted)
+      ? wanted
+      : (available[0]?.[0] ?? current.default_tab);
   };
 
   const sections = createMemo(() =>
@@ -257,6 +283,7 @@ export function useFormProjection(deps: FormProjectionDeps) {
     columnOccupied,
     likePending,
     toggleLike,
+    tabs,
     active,
     sections,
     projected,

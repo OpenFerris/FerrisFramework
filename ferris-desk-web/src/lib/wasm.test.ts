@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { evaluateRule, evaluateRuleStrict, missingExports, readFormView } from "./wasm";
+import {
+  evaluateFormRule,
+  evaluateFormRuleStrict,
+  evaluateRule,
+  evaluateRuleStrict,
+  missingExports,
+  readFormView,
+} from "./wasm";
 import type { FormArtifact, RulesArtifact } from "./wasm";
 
 const noop = (): void => {};
@@ -60,6 +67,39 @@ describe("evaluateRule", () => {
 
   it("falls back to eval_rule when the artifact predates the strict export", () => {
     expect(evaluateRuleStrict(rules({ eval_rule: () => false }), "doc.a == 1", "[]")).toBe(false);
+  });
+});
+
+describe("evaluateFormRule", () => {
+  it("passes is_new/is_dirty so __islocal is answered", () => {
+    const calls: Array<[string, string, boolean, boolean]> = [];
+    const module = rules({
+      eval_rule_ctx: (expression, fields, isNew, isDirty) => {
+        calls.push([expression, fields, isNew, isDirty]);
+        return !isNew;
+      },
+    });
+
+    expect(evaluateFormRule(module, "__islocal", "[]", true, false)).toBe(false);
+    expect(evaluateFormRule(module, "!__islocal", "[]", false, true)).toBe(true);
+    expect(calls).toEqual([
+      ["__islocal", "[]", true, false],
+      ["!__islocal", "[]", false, true],
+    ]);
+  });
+
+  it("keeps the old fail-open behaviour on an artifact without the context export", () => {
+    expect(evaluateFormRule(rules({ eval_rule: () => true }), "__islocal", "[]", true, false)).toBe(
+      true,
+    );
+  });
+
+  it("keeps the parse failure apart in the context-aware strict variant", () => {
+    const module = rules({ eval_rule_strict_ctx: () => undefined });
+    expect(evaluateFormRuleStrict(module, "__islocal ==", "[]", true, false)).toBeNull();
+    expect(
+      evaluateFormRuleStrict(rules({ eval_rule_strict: () => false }), "!__islocal", "[]", false, false),
+    ).toBe(false);
   });
 });
 

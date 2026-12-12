@@ -12,7 +12,7 @@
 use super::*;
 use crate::config::CliConfig;
 use crate::project;
-use ferris_schema::registry::list_doctypes_metas;
+use ferris_schema::list_doctypes_metas;
 use serde_json::json;
 use std::fs;
 use std::path::{Path, PathBuf};
