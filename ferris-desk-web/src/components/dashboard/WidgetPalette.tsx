@@ -27,6 +27,8 @@ import {
 export interface WidgetPaletteProps {
   open: boolean;
   groups: CatalogGroup[];
+  /** Title of the selected container the next widget will join, if any. */
+  containerTarget?: string;
   onClose: () => void;
   onAdd: (owner: string, def: WidgetDef) => void;
 }
@@ -72,6 +74,14 @@ export function WidgetPalette(props: WidgetPaletteProps) {
       closeLabel={t("views.dashboard.close_palette")}
       class="w-[min(30rem,100vw)]"
     >
+      <Show when={props.containerTarget !== undefined && props.containerTarget !== ""}>
+        <p class="rounded-md border border-border bg-muted/40 px-2.5 py-1.5 text-xs text-muted-foreground">
+          {tOr("views.dashboard.container_palette_hint", "Adding inside {title}", [
+            ["title", props.containerTarget ?? ""],
+          ])}
+        </p>
+      </Show>
+
       <Show when={shelf() !== null}>
         <Button
           variant="ghost"

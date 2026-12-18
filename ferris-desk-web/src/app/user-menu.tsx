@@ -11,7 +11,7 @@
  */
 
 import { Show } from "solid-js";
-import { useNavigate } from "@solidjs/router";
+import { useViewTransitionNavigate } from "./view-transition";
 
 import {
   DropdownMenu,
@@ -43,7 +43,7 @@ export interface UserMenuProps {
 
 export function UserMenu(props: UserMenuProps) {
   const session = useSession();
-  const navigate = useNavigate();
+  const navigate = useViewTransitionNavigate();
 
   const initial = (): string => {
     const name = props.user.full_name.trim() !== "" ? props.user.full_name : props.user.email;

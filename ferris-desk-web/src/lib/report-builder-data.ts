@@ -18,12 +18,12 @@ import type { JsonValue } from "@bindings/serde_json/JsonValue";
 
 import { tOr } from "@/app/text";
 import {
-  apiGet,
   apiRequest,
   errorText,
   type FetchOutcome,
   type FetchSuccess,
 } from "@/lib/effects";
+import { loadMeta } from "@/lib/meta-cache";
 import {
   LIST_REPORT_TYPE,
   parseReportAggregateResult,
@@ -50,17 +50,17 @@ function failure(outcome: FetchOutcome, fallback: string): ReportLoad<never> {
 
 /** The `Report` DocType metadata, read for its create/delete permissions. */
 export async function fetchReportMeta(): Promise<ReportLoad<unknown>> {
-  const outcome = await apiGet("/api/doctype/meta/Report");
-  if (!succeeded(outcome)) {
-    return failure(
-      outcome,
-      tOr(
+  const body = await loadMeta("Report");
+  if (body === null) {
+    return {
+      ok: false,
+      message: tOr(
         "views.report.builder.meta_failed",
         "Could not load the Report metadata.",
       ),
-    );
+    };
   }
-  return { ok: true, value: outcome.body };
+  return { ok: true, value: body };
 }
 
 /**
@@ -70,17 +70,17 @@ export async function fetchReportMeta(): Promise<ReportLoad<unknown>> {
 export async function fetchDocTypeMeta(
   doctype: string,
 ): Promise<ReportLoad<unknown>> {
-  const outcome = await apiGet(`/api/doctype/meta/${encodeURIComponent(doctype)}`);
-  if (!succeeded(outcome)) {
-    return failure(
-      outcome,
-      tOr(
+  const body = await loadMeta(doctype);
+  if (body === null) {
+    return {
+      ok: false,
+      message: tOr(
         "views.report.builder.doctype_meta_failed",
         "Could not load the DocType metadata.",
       ),
-    );
+    };
   }
-  return { ok: true, value: outcome.body };
+  return { ok: true, value: body };
 }
 
 /**

@@ -10,7 +10,7 @@ const EVERYTHING_EMPTY = {
   sort_order: "",
   search_fields: "",
   date_field: "",
-  default_view: "",
+  default_view: "list",
   kanban_group_field: "",
   kanban_card_fields: "",
   calendar_end_field: "",
@@ -44,6 +44,7 @@ describe("readDocSettings", () => {
     expect(settings.search_fields).toBe("subject, description");
     expect(settings.kanban_card_fields).toBe("subject, owner");
     expect(settings.default_view).toBe("kanban");
+    expect(readDocSettings({ name: "Task" }).default_view).toBe("list");
     expect(settings.tree_expanded_levels).toBe("2");
     expect(settings.gantt_start_field).toBe("");
   });

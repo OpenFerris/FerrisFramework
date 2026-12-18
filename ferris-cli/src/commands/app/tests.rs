@@ -30,11 +30,9 @@ fn package(parent: &Path, name: &str) -> PathBuf {
     let dir = parent.join(name);
     fs::create_dir_all(dir.join("world/customizations")).expect("world");
     fs::write(dir.join(format!("{name}.wasm")), b"\0asm").expect("component");
-    fs::write(
-        dir.join("plugin.toml"),
-        format!("name = \"{name}\"\nversion = \"1.2.3\"\n"),
-    )
-    .expect("manifest");
+    let manifest = format!("name = \"{name}\"\nversion = \"1.2.3\"\n");
+    fs::write(dir.join("plugin.toml"), &manifest).expect("manifest");
+    fs::write(dir.join("world/plugin.toml"), manifest).expect("world manifest");
     dir
 }
 

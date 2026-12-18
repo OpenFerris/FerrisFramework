@@ -14,7 +14,7 @@
  * the shared section keeps that order instead of sorting labels.
  */
 
-import { firstRoute, workspacePageRoute, type Workspace } from "./modules";
+import { workspacePageRoute, type Workspace } from "./modules";
 
 /** One sibling workspace, ready to paint as a rail link. */
 export interface SidebarSharedEntry {
@@ -53,18 +53,11 @@ export function moduleLabel(module: string): string {
 }
 
 /**
- * Where a workspace link goes.
- *
- * Its first internal route is the honest destination today: it is the page the
- * workspace switcher already opens, and it exists for every declared workspace.
- * A workspace with no internal link (only URL shortcuts) falls back to its own
- * canonical page, `/workspace/<name>`, so the entry is never a dead anchor.
+ * Where a workspace entry goes: its native page. Every declared workspace has
+ * one; the page explains a missing dashboard binding rather than falling back
+ * to the first link.
  */
 export function workspaceDestination(workspace: Workspace): string {
-  const route = firstRoute(workspace);
-  if (route !== null && route !== "") {
-    return route;
-  }
   return workspacePageRoute(workspace.name);
 }
 

@@ -13,6 +13,7 @@
    their selectors outright, so the old inline copies were removed below. */
 @import "./mobile-search.css";
 @import "./mobile-nav.css";
+@import "./app-sheet.css";
 @import "./mobile-notifications.css";
 
 /*
@@ -32,7 +33,16 @@
      Components read these instead of repeating a width/height literal. */
   --sidebar-width: 16rem;
   --sidebar-width-icon: 3.75rem;
-  --bottom__nav__height: 4.25rem;
+  --bottom__nav__height: 4rem;
+  /* Everything anchored to the top edge starts right below the system safe
+     area. The opaque status bar sits above the page, so on iOS this is 0 and
+     the app is not pushed down. */
+  --app-safe-top: env(safe-area-inset-top, 0px);
+
+  /* The implicit transition of every `transition-*` utility that names no
+     step: Tailwind ships 150ms/ease, which would undercut the motion scale. */
+  --default-transition-duration: var(--motion-fast);
+  --default-transition-timing-function: var(--motion-ease-gentle);
 
   /* Base palette — porcelain paper, ink, oxidised copper. */
   --background: oklch(0.981 0.004 85);
@@ -174,17 +184,20 @@
 */
 
 @layer base {
-  /* Motion scale; Solid UI overlays keep their own `duration-100` (fast). */
+  /* Motion scale: primitive overlays use the fast token; route and sheet
+     motion use the larger steps, all with a soft deceleration. */
   :root {
-    --motion-fast: 120ms;
-    --motion-base: 180ms;
-    --motion-slow: 240ms;
-    --motion-shimmer: 1.8s;
-    --motion-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-    --motion-ease-gentle: cubic-bezier(0.33, 1, 0.68, 1);
+    --motion-fast: 180ms;
+    --motion-base: 260ms;
+    --motion-slow: 340ms;
+    /* Bottom sheets travel the full height: give them their own, slower slot. */
+    --motion-sheet: 560ms;
+    --motion-shimmer: 2.4s;
+    --motion-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+    --motion-ease-gentle: cubic-bezier(0.4, 0, 0.2, 1);
     /* Sheets and docks decelerate like a physical surface: quick to leave the
        edge, long settle. */
-    --motion-ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);
+    --motion-ease-sheet: cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   /* Borders and focus outlines default to tokens, so a control that forgets a
@@ -200,6 +213,34 @@
     scrollbar-width: thin;
     scrollbar-color: var(--border) transparent;
   }
+  /* WebKit ignores `scrollbar-width`; paint the same thin token bar there so
+     the form and rail never show the platform's light default scrollbar. */
+  *::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  *::-webkit-scrollbar-track,
+  *::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  *::-webkit-scrollbar-thumb {
+    border-radius: 9999px;
+    background-color: var(--border);
+  }
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: var(--muted-foreground);
+  }
+
+  /* Phones scroll by touch: keep the platform's bars out of the form and the
+     rail entirely. The page still scrolls on Y; it never scrolls on X. */
+  @media (width < 48rem) {
+    * {
+      scrollbar-width: none;
+    }
+    *::-webkit-scrollbar {
+      display: none;
+    }
+  }
 
   html,
   body,
@@ -207,11 +248,16 @@
     height: 100%;
   }
 
+
+
   /* The Desk owns every scroll surface. A downward drag at the top of the page
      must never trigger the browser's pull-to-refresh. */
   html,
   body {
     overscroll-behavior-y: none;
+    /* Chrome's horizontal overscroll is its own history back gesture. The
+       Desk owns horizontal swipes, so the viewport must not navigate first. */
+    overscroll-behavior-x: none;
   }
 
   body {
@@ -228,6 +274,18 @@
     background-color: var(--accent);
     color: var(--accent-foreground);
   }
+  /* iOS Safari zooms the page when a control smaller than 16px receives
+     focus. The phone layout raises text fields to the platform minimum; the
+     explicit `!important` outranks the density utilities, which stay in place
+     on the desktop. */
+  @media (width < 48rem) {
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+    select,
+    textarea {
+      font-size: 16px !important;
+    }
+  }
+
 
   /* A visible ring for anything the component layer does not style itself.
      Every primitive that paints its own focus ring (`.ferris-button`,
@@ -643,58 +701,210 @@
   }
 }
 
-/* Motion layer. Additions only: Solid UI owns overlay enter/exit timing
-   (`duration-100`), which we do not re-time. `utilities` lets these rules
+/* Motion layer. The primitive overlays use the fast token; these rules add the
+   route/panel choreography the framework owns. `utilities` lets these rules
    override generated `transition-*` classes without `!important`. */
 @layer components {
-  /* Keyed page wrapper (shell.tsx): the one orchestrated load moment. A short
-     rise and fade, then the page settles; nothing else on the route re-enters. */
+  /* Route choreography (shell.tsx): the page enters as one surface. The old
+     per-block stagger made a navigation read as a series of pops; a single
+     short fade-and-rise is enough. When the View Transition API runs
+     (`view-transition.ts`), the browser crossfades the two screens and this
+     animation steps aside so the page does not fade twice. */
   .ferris-route-page {
     opacity: 1;
     transform: none;
-    transition:
-      opacity var(--motion-base) var(--motion-ease-out),
-      transform 220ms var(--motion-ease-out);
   }
-  @starting-style {
-    .ferris-route-page {
+  .ferris-route-enter {
+    animation: ferris-route-enter var(--motion-base) var(--motion-ease-out) both;
+  }
+  html[data-view-transition] .ferris-route-enter {
+    animation: none;
+  }
+
+  /* A page whose skeleton has just been replaced settles instead of cutting
+     in. The class is put on the page when its first view arrives. */
+  .ferris-content-enter {
+    animation: ferris-content-enter 200ms var(--motion-ease-out) both;
+  }
+  @keyframes ferris-content-enter {
+    from {
       opacity: 0;
-      transform: translateY(6px);
+    }
+    to {
+      opacity: 1;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .ferris-content-enter {
+      animation: none;
     }
   }
 
-  /* Global search palette (search-dialog.tsx): backdrop fades while the panel
-     fades and settles. Entry-only; the palette unmounts through `<Show>`, so
-     there is no exit to time and focus still moves on the same microtask. On a
-     phone `mobile-search.css` turns this same panel into a bottom sheet. */
-  [data-slot="search-overlay"] {
-    opacity: 1;
-    transition: opacity var(--motion-base) var(--motion-ease-out);
+  @keyframes ferris-route-enter {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
   }
-  [data-slot="search-overlay"][data-state="closed"] {
-    opacity: 0;
+
+  /* The old screen leaves a little faster than the new one arrives, so the
+     change reads as a crossfade instead of a cut. */
+  ::view-transition-old(root) {
+    animation: ferris-view-out 110ms var(--motion-ease-gentle) both;
   }
-  @starting-style {
-    [data-slot="search-overlay"] {
+  ::view-transition-new(root) {
+    animation: ferris-view-in var(--motion-base) var(--motion-ease-out) both;
+  }
+  @keyframes ferris-view-out {
+    to {
       opacity: 0;
     }
   }
-  [data-slot="search-dialog"] {
+  @keyframes ferris-view-in {
+    from {
+      opacity: 0;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    ::view-transition-old(root),
+    ::view-transition-new(root) {
+      animation: none;
+    }
+  }
+
+  /* Dashboard edit: the navigation rail leaves to the left while the
+     inspector enters from the right at the same speed; exiting mirrors it.
+     The board itself does not crossfade (the root has no animation). */
+  html[data-view-transition-kind="dashboard-edit"]::view-transition-old(root),
+  html[data-view-transition-kind="dashboard-edit"]::view-transition-new(root) {
+    animation: none;
+  }
+  html[data-view-transition-kind="dashboard-edit"] [data-slot="sidebar-container"] {
+    view-transition-name: ferris-sidebar;
+  }
+  html[data-view-transition-kind="dashboard-edit"] .ferris-inspector {
+    view-transition-name: ferris-inspector;
+  }
+  html[data-view-transition-kind="dashboard-edit"]::view-transition-group(ferris-sidebar),
+  html[data-view-transition-kind="dashboard-edit"]::view-transition-group(ferris-inspector) {
+    animation-duration: var(--motion-slow);
+    animation-timing-function: var(--motion-ease-out);
+  }
+  html[data-view-transition-kind="dashboard-edit"]::view-transition-old(ferris-sidebar) {
+    animation: ferris-sidebar-out var(--motion-slow) var(--motion-ease-out) both;
+  }
+  html[data-view-transition-kind="dashboard-edit"]::view-transition-new(ferris-sidebar) {
+    animation: ferris-sidebar-in var(--motion-slow) var(--motion-ease-out) both;
+  }
+  html[data-view-transition-kind="dashboard-edit"]::view-transition-old(ferris-inspector) {
+    animation: ferris-inspector-out var(--motion-slow) var(--motion-ease-out) both;
+  }
+  html[data-view-transition-kind="dashboard-edit"]::view-transition-new(ferris-inspector) {
+    animation: ferris-inspector-enter var(--motion-slow) var(--motion-ease-out) both;
+  }
+  @keyframes ferris-sidebar-out {
+    to {
+      transform: translateX(-100%);
+    }
+  }
+  @keyframes ferris-sidebar-in {
+    from {
+      transform: translateX(-100%);
+    }
+  }
+  @keyframes ferris-inspector-out {
+    to {
+      transform: translateX(100%);
+    }
+  }
+  @keyframes ferris-inspector-enter {
+    from {
+      transform: translateX(100%);
+    }
+  }
+
+  /* Boot splash (boot-splash.tsx): the mark pulses while the session, the
+     workspace catalogue and the account preferences load, then the overlay
+     fades and leaves the app interactive underneath. */
+  .ferris-boot {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    display: grid;
+    place-items: center;
+    background-color: var(--background);
     opacity: 1;
-    transform: none;
+    transition: opacity 260ms var(--motion-ease-out);
+  }
+  .ferris-boot--closing {
+    opacity: 0;
+    pointer-events: none;
+  }
+  .ferris-boot__logo {
+    width: 4.5rem;
+    height: 4.5rem;
+    border-radius: 1.25rem;
+    animation: ferris-boot-pulse 1.5s ease-in-out infinite;
+  }
+  @keyframes ferris-boot-pulse {
+    0%,
+    100% {
+      opacity: 0.55;
+      transform: scale(0.94);
+    }
+    50% {
+      opacity: 1;
+      transform: scale(1);
+    }
+  }
+
+  /* When the identity row collapses (full screen, document view), the view
+     bar is the top edge and must paint the status bar itself. */
+  @media (width < 48rem) {
+    .ferris-topbar[data-safe="true"] {
+      padding-top: var(--app-safe-top);
+      background-color: var(--topbar);
+    }
+  }
+
+  /* Phone navigation row (top-bar.tsx): full screen collapses the identity
+     row instead of hiding it between frames. The row's height shrinks to zero
+     and the remaining view bar rises over it; the row is clipped from the
+     bottom, never faded ahead of the bar, so the order is "the bar covers the
+     row, then the row is gone". The controls become inert immediately. */
+  .ferris-mobile-topbar-slot {
+    max-height: calc(3.5rem + var(--app-safe-top) + 1px);
+    overflow: hidden;
+    transition: max-height var(--motion-slow) var(--motion-ease-sheet);
+  }
+  .ferris-mobile-topbar-slot[data-hidden="true"] {
+    max-height: 0;
+  }
+
+  /* Full-screen phone views (profile, "More", notifications): slide in from
+     the right and leave to the right. `data-closed` holds the off-screen pose
+     until the dialog unmounts, so removing `data-ending-style` cannot snap the
+     panel back to the centre for a frame (the "pop"). The dialog primitive
+     keeps focus trapping and Escape. */
+  .ferris-mobile-screen {
+    animation: none !important;
+    transform: translateX(0);
+    opacity: 1;
     transition:
-      opacity 160ms var(--motion-ease-out),
-      transform 200ms var(--motion-ease-out);
+      transform var(--motion-slow) var(--motion-ease-out),
+      opacity var(--motion-base) var(--motion-ease-out);
   }
-  [data-slot="search-dialog"][data-state="closed"] {
-    opacity: 0;
-    transform: translateY(6px) scale(0.994);
+  .ferris-mobile-screen[data-starting-style],
+  .ferris-mobile-screen[data-closed] {
+    transform: translateX(100%);
+    opacity: 0.65;
   }
-  @starting-style {
-    [data-slot="search-dialog"] {
-      opacity: 0;
-      transform: translateY(6px) scale(0.994);
-    }
+  .ferris-mobile-screen[data-ending-style] {
+    transition-timing-function: var(--motion-ease-gentle);
   }
 
   /* Notifications panel (notifications-panel.tsx): slides in from the edge it
@@ -704,8 +914,8 @@
     opacity: 1;
     transform: none;
     transition:
-      opacity 160ms var(--motion-ease-out),
-      transform 200ms var(--motion-ease-out);
+      opacity var(--motion-fast) var(--motion-ease-out),
+      transform var(--motion-base) var(--motion-ease-out);
   }
   @starting-style {
     [data-slot="notifications-panel"] {
@@ -794,22 +1004,51 @@
 /* Reduced motion: targeted, never a blanket `*`. Dialogs/menus keep their
    state machine, finish without travel, and colours change instantly. */
 @media (prefers-reduced-motion: reduce) {
-  .ferris-route-page {
-    opacity: 1;
-    transform: none;
+  .ferris-route-enter {
+    animation: none;
+  }
+  .ferris-boot {
     transition: none;
   }
-  @starting-style { .ferris-route-page { opacity: 1; transform: none; } }
-  [data-slot="search-overlay"],
-  [data-slot="search-dialog"],
+  .ferris-boot__logo {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
+  .ferris-mobile-screen,
+  .ferris-mobile-screen[data-starting-style],
+  .ferris-mobile-screen[data-ending-style],
+  .ferris-mobile-screen[data-closed] {
+    animation: none !important;
+    transition: none;
+  }
+  .ferris-mobile-topbar-slot,
+  .ferris-mobile-topbar-slot > .ferris-mobile-topbar {
+    transition: none;
+  }
+  /* Every portalled overlay: the SDK keeps its state machine, but a reduced
+     motion user gets the final frame instead of a travel animation. The
+     attribute selectors outrank the single-class utilities that start it. */
+  [data-slot="dialog-content"],
+  [data-slot="dialog-backdrop"],
+  [data-slot="sheet-content"],
+  [data-slot="popover-content"],
+  [data-slot="menu-content"],
+  [data-slot="combobox-content"],
+  [data-slot="tooltip-content"],
+  [data-slot="sidebar"][data-mobile="true"] {
+    animation: none;
+    transition: none;
+  }
+  [data-slot="toast-list"] > * {
+    transition: none;
+  }
   [data-slot="notifications-panel"] {
     opacity: 1;
     transform: none;
     transition: none;
   }
   @starting-style {
-    [data-slot="search-overlay"],
-    [data-slot="search-dialog"],
     [data-slot="notifications-panel"] {
       opacity: 1;
       transform: none;
@@ -879,14 +1118,21 @@
 
 @layer components {
   .ferris-app-shell {
+    /* Follow #root, which is exactly the visible viewport. Without an explicit
+       height the provider is an auto-height flex container and collapses to
+       its content, leaving the body colour under the shell. */
+    height: 100%;
     background-color: var(--background);
   }
+
 
   .ferris-app-surface {
     background-color: transparent;
   }
 
   .ferris-app-scroll {
+    overflow-x: hidden;
+    overflow-y: auto;
     scrollbar-gutter: stable;
     overscroll-behavior: contain;
   }
@@ -963,6 +1209,12 @@
   .ferris-page {
     padding-bottom: 0.5rem;
   }
+
+  /* A dashboard is the view: the board reaches every edge, so the page's own
+     bottom breathing room must not push it away from the viewport. */
+  .ferris-page:has(.ferris-dashboard-board) {
+    padding-bottom: 0;
+  }
 }
 
 /* Small, action-answering motion. The route entrance is the one orchestrated
@@ -988,29 +1240,6 @@
   @media (prefers-reduced-motion: reduce) {
     [data-slot="sidebar"] [data-active="true"]::before {
       transition: none;
-    }
-  }
-}
-
-/* A tab switch is a real state change; a short, low-travel fade explains the
-   new panel without turning every section into an entrance animation. */
-@layer components {
-  @keyframes ferris-tabpanel-in {
-    from {
-      opacity: 0;
-      transform: translateY(2px);
-    }
-    to {
-      opacity: 1;
-      transform: none;
-    }
-  }
-  [role="tabpanel"] {
-    animation: ferris-tabpanel-in 140ms var(--motion-ease-out);
-  }
-  @media (prefers-reduced-motion: reduce) {
-    [role="tabpanel"] {
-      animation: none;
     }
   }
 }
@@ -1047,10 +1276,10 @@
     opacity: 0;
     scale: 0.9;
     transition:
-      opacity 260ms var(--motion-ease-out),
-      scale 260ms var(--motion-ease-out),
-      background-color 260ms var(--motion-ease-out),
-      color 260ms var(--motion-ease-out);
+      opacity var(--motion-slow) var(--motion-ease-out),
+      scale var(--motion-slow) var(--motion-ease-out),
+      background-color var(--motion-slow) var(--motion-ease-out),
+      color var(--motion-slow) var(--motion-ease-out);
   }
   [data-slot="sidebar-rail"]:hover .ferris-sidebar-rail__handle,
   [data-slot="sidebar-rail"]:focus-visible .ferris-sidebar-rail__handle {
@@ -1120,22 +1349,22 @@
     }
   }
   .ferris-notification-sheet[data-state="open"] {
-    animation: ferris-sheet-in 280ms var(--motion-ease-sheet);
+    animation: ferris-sheet-in var(--motion-slow) var(--motion-ease-sheet);
   }
   .ferris-notification-sheet[data-state="closed"] {
-    animation: ferris-sheet-out 220ms var(--motion-ease-sheet) forwards;
+    animation: ferris-sheet-out var(--motion-base) var(--motion-ease-sheet) forwards;
   }
   .ferris-notification-panel[data-state="open"] {
-    animation: ferris-panel-in 200ms var(--motion-ease-out);
+    animation: ferris-panel-in var(--motion-base) var(--motion-ease-out);
   }
   .ferris-notification-panel[data-state="closed"] {
-    animation: ferris-panel-out 160ms var(--motion-ease-out) forwards;
+    animation: ferris-panel-out var(--motion-fast) var(--motion-ease-out) forwards;
   }
   .ferris-sheet-scrim[data-state="open"] {
-    animation: ferris-scrim-in 260ms var(--motion-ease-out);
+    animation: ferris-scrim-in var(--motion-slow) var(--motion-ease-out);
   }
   .ferris-sheet-scrim[data-state="closed"] {
-    animation: ferris-scrim-out 220ms var(--motion-ease-out) forwards;
+    animation: ferris-scrim-out var(--motion-base) var(--motion-ease-out) forwards;
   }
   @media (prefers-reduced-motion: reduce) {
     .ferris-notification-sheet,
@@ -1143,5 +1372,33 @@
     .ferris-sheet-scrim {
       animation: none;
     }
+  }
+}
+
+/*
+  Phone list pages reserve the dock's height: the last row must never hide
+  under the floating bar. Unlayered on purpose, so it outranks the page's
+  `p-4` utility. Scoped to the list view: the desk, boards and dashboards keep
+  the full height and do not grow a scrollbar just to make room.
+*/
+@media (width < 48rem) {
+  [data-bottom-nav="true"] .ferris-list-page {
+    padding-bottom: calc(4.5rem + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/*
+  Installed iOS web apps report a viewport that is slightly shorter than the
+  physical screen. The page height follows that viewport (never `100vh`, which
+  is taller and makes the whole document scroll), and the canvas below it is
+  painted with the app's surface so the system-reserved strip does not read as
+  a band.
+*/
+@media (width < 48rem) {
+  html,
+  body {
+    /* The opaque PWA status bar takes the page colour. Matching it to the
+       top-bar chrome removes the seam above the app. */
+    background-color: var(--native-chrome);
   }
 }

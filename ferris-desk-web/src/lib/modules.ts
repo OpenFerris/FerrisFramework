@@ -34,12 +34,10 @@ export interface Workspace {
   module: string;
   icon: string | null;
   items: WorkspaceItem[];
-  /**
-   * `/api/workspaces` found block rows for this workspace, so it has a page at
-   * `/workspace/{name}`. The `/api/modules` feed is the sidebar and carries no
-   * blocks, so this flag comes from the page list (see `lib/workspaces.ts`).
-   */
-  hasPage?: boolean;
+  /** Dashboard id the workspace page renders (`Workspace.dashboard`). */
+  dashboard: string | null;
+  /** Route the workspace opens for this viewer (`Workspace Default Link`). */
+  defaultRoute: string | null;
 }
 
 interface DeskNavigation {
@@ -117,6 +115,24 @@ export async function fetchNavigation(): Promise<DeskNavigation | null> {
   };
 }
 
+/**
+ * The cached navigation without starting a request.
+ *
+ * The desktop paints the grid from this when the user comes back from a
+ * workspace, so the screen does not flash a skeleton for data the tab already
+ * holds. `fetchNavigation` still runs afterwards and refreshes a cache that a
+ * layout write invalidated.
+ */
+export function peekNavigation(): DeskNavigation | null {
+  if (cached === null) {
+    return null;
+  }
+  return {
+    workspaces: toWorkspaces(cached.workspaces ?? []),
+    icons: cached.icons ?? [],
+  };
+}
+
 export function toWorkspaces(modules: DeskModule[]): Workspace[] {
   return modules.map(toWorkspace);
 }
@@ -128,6 +144,16 @@ function toWorkspace(module: DeskModule): Workspace {
     module: module.module !== undefined && module.module !== "" ? module.module : module.name,
     icon: module.icon ?? null,
     items: (module.items ?? []).map(toItem),
+    dashboard:
+      module.dashboard !== undefined && module.dashboard !== null && module.dashboard.trim() !== ""
+        ? module.dashboard
+        : null,
+    defaultRoute:
+      module.default_route !== undefined &&
+      module.default_route !== null &&
+      module.default_route.trim() !== ""
+        ? module.default_route
+        : null,
   };
 }
 
@@ -153,27 +179,6 @@ function toItem(entry: NonNullable<DeskModule["items"]>[number]): WorkspaceItem 
   };
 }
 
-/**
- * Where selecting a workspace takes you: its first internal link, walking
- * groups depth-first. External links are skipped so switching a workspace never
- * leaves the desk. `null` means the workspace has nowhere to go.
- */
-export function firstRoute(workspace: Workspace): string | null {
-  const walk = (items: WorkspaceItem[]): string | null => {
-    for (const item of items) {
-      if (item.kind === "group") {
-        const nested = walk(item.children);
-        if (nested !== null) {
-          return nested;
-        }
-      } else if (item.kind !== "url" && item.route !== null && item.route !== "") {
-        return item.route;
-      }
-    }
-    return null;
-  };
-  return walk(workspace.items);
-}
 
 /**
  * One layer of the workspace switcher: a desk folder with the workspaces it
@@ -224,10 +229,10 @@ export function workspaceGroups(icons: DeskIcon[], workspaces: Workspace[]): Wor
 /**
  * Whether a route names this workspace (group children included).
  *
- * A `/workspace/{name}` page names its workspace outright: the page is the
+ * A `/desk/workspace/{name}` page names its workspace outright: the page is the
  * workspace, not one of its links, so the sidebar keeps highlighting it.
  */
-function workspaceMatches(workspace: Workspace, route: string): boolean {
+export function workspaceMatches(workspace: Workspace, route: string): boolean {
   const pageName = workspacePageName(route);
   if (pageName !== null) {
     return pageName === workspace.name;
@@ -245,28 +250,73 @@ function workspaceMatches(workspace: Workspace, route: string): boolean {
   return walk(workspace.items);
 }
 
-/** The page route of a workspace: `/workspace/{name}`. */
+/**
+ * Whether a Desk URL is a document form rather than a list/dashboard.
+ *
+ * `/desk/<module>/<doctype>/<name>` and
+ * `/desk/workspace/<workspace>/<doctype>/<name>` are documents; the same
+ * prefixes without the final segment are collections. The phone uses this to
+ * present a document as a full-screen view with the tab bar hidden.
+ */
+export function isDocumentViewPath(pathname: string): boolean {
+  const segments = pathname.split("/").filter((segment) => segment !== "");
+  if (segments[0] !== "desk") {
+    return false;
+  }
+  if (segments[1] === "workspace") {
+    return segments.length >= 5;
+  }
+  return segments.length >= 4;
+}
+
+/** The dashboard route of a workspace: `/desk/workspace/{name}`. */
 export function workspacePageRoute(name: string): string {
-  return `/workspace/${encodeURIComponent(name)}`;
+  return `/desk/workspace/${encodeURIComponent(name)}`;
 }
 
 /**
- * The decoded name of a `/workspace/{name}` route, or `null`.
+ * The decoded name of a `/desk/workspace/{name}` route, or `null`.
  *
- * A trailing segment (a future sub-route) is ignored, so `/workspace/ops/x`
- * still names `ops` for the sidebar highlight.
+ * A trailing segment (a collection or a document) is ignored, so
+ * `/desk/workspace/ops/work-part/PT-1` still names `ops` for the rail.
  */
 export function workspacePageName(pathname: string): string | null {
   const segments = pathname.split("/").filter((segment) => segment !== "");
-  if (segments.length < 2 || segments[0] !== "workspace") {
+  if (segments.length < 3 || segments[0] !== "desk" || segments[1] !== "workspace") {
     return null;
   }
-  const raw = segments[1] ?? "";
+  const raw = segments[2] ?? "";
   try {
     return decodeURIComponent(raw);
   } catch {
     return raw;
   }
+}
+
+/**
+ * `/desk/workspace/{workspace}/{doctype}` is the collection index: with no
+ * view it resolves the remembered/default view. An explicit view (including
+ * `list`) travels in `?view=` so picking the list is never redirected back to
+ * a non-list default.
+ */
+export function workspaceCollectionRoute(
+  workspace: string,
+  doctype: string,
+  view?: string | null,
+): string {
+  const base = `${workspacePageRoute(workspace)}/${encodeURIComponent(doctype)}`;
+  return view === undefined || view === null || view === ""
+    ? base
+    : `${base}?view=${encodeURIComponent(view)}`;
+}
+
+/** One document inside a workspace: `/desk/workspace/{ws}/{doctype}/{name}`. */
+export function workspaceDocumentRoute(
+  workspace: string,
+  doctype: string,
+  name: string,
+): string {
+  return `${workspaceCollectionRoute(workspace, doctype)}/${encodeURIComponent(name)}`;
 }
 
 /**
@@ -303,10 +353,25 @@ export function activeWorkspaceIndex(
 }
 
 export function routeIsActive(current: string, target: string): boolean {
-  if (target === "") {
+  // A workspace link may carry `?filters=…`; the highlight compares paths, not
+  // the query, so the link stays current while its list is open. The browser
+  // percent-encodes a DocType name in the address (`Work%20Part`) while the
+  // navigation carries the readable label, so both sides are decoded before
+  // comparing; `decodeURI` keeps reserved separators untouched.
+  const path = (value: string): string => {
+    const raw = value.split(/[?#]/, 1)[0] ?? "";
+    try {
+      return decodeURI(raw);
+    } catch {
+      return raw;
+    }
+  };
+  const wanted = path(target);
+  if (wanted === "") {
     return false;
   }
-  return current === target || current.startsWith(`${target}/`);
+  const currentPath = path(current);
+  return currentPath === wanted || currentPath.startsWith(`${wanted}/`);
 }
 
 /** The list route of a doctype, walking every workspace and group. */

@@ -79,7 +79,12 @@ impl PluginStore {
     /// `describe()` call fails.
     pub async fn describe_json_for(&self, name: &str) -> Result<String> {
         let described = self.describe_of(name).await?;
-        serde_json::to_string(&descriptor::DescriptorJson::from(&described))
+        let json = descriptor::DescriptorJson::from(&described);
+        let json = match self.host_definitions_of(name) {
+            Some(definitions) => json.with_host_definitions(&definitions),
+            None => json,
+        };
+        serde_json::to_string(&json)
             .map_err(|e| anyhow::anyhow!("failed to serialize describe() projection: {e}"))
     }
 
@@ -125,9 +130,13 @@ impl PluginStore {
         let Some(plugin) = self.get(name) else {
             anyhow::bail!("plugin `{name}` is not loaded");
         };
-        plugin
+        let mut network = plugin
             .network()
-            .ok_or_else(|| anyhow::anyhow!("plugin `{name}` has not described itself yet"))
+            .ok_or_else(|| anyhow::anyhow!("plugin `{name}` has not described itself yet"))?;
+        if let Some(definitions) = self.host_definitions_of(name) {
+            network = network.with_routes(definitions.routes.clone());
+        }
+        Ok(network)
     }
 
     /// The API methods the app registered under `name` declares (SRV17).
@@ -159,6 +168,9 @@ impl PluginStore {
         let Some(plugin) = self.get(name) else {
             anyhow::bail!("plugin `{name}` is not loaded");
         };
+        if let Some(definitions) = self.host_definitions_of(name) {
+            return Ok(definitions.methods.clone().into());
+        }
         let res = plugin.methods_cached().await;
         self.guard_trap(res, name)
             .await

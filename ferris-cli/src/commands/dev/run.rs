@@ -19,8 +19,8 @@ use ferris_appd::supervisor::{AppQueue, DEFAULT_APP_NICE};
 use super::artifact::artifact_is_current;
 use super::desk::ensure_desk_bundle;
 use super::project::{
-    app_core_wasm_path, build_app_wasm, check_ferris_project, load_plugin, rebuild_and_reload,
-    resolve_wasm_target,
+    app_core_wasm_path, build_app_wasm, check_ferris_project, dev_worlds_root, load_plugin,
+    rebuild_and_reload, resolve_wasm_target,
 };
 use super::seed::seed_dev_admin;
 use super::watch::{start_watcher, watch_and_reload};
@@ -64,6 +64,16 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
     let package_name = crate::commands::build::package_name(&project_dir)?;
     info!("Detected app: {}", package_name);
 
+    // Runtime worlds are projections of `<project>/world`; keep them out of a
+    // bench's source `apps/<app>/` directory.
+    let worlds_dir = dev_worlds_root(
+        &project_dir,
+        &config.source.bench_root,
+        &package_name,
+        &config.apps,
+    );
+    info!(dir = %worlds_dir.display(), "app runtime worlds");
+
     // 3. Build the app to a wasm component. The target it declared decides
     // both the `cargo build --target` and where the artifact is read from.
     let target = build_app_wasm(
@@ -92,6 +102,11 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
     }
     let roles = ServerRoles::parse(&roles)?;
     let mut settings = serve::settings_for(args.host.clone(), args.port, roles, &config)?;
+    // Locale files are part of the app's hot-reloaded metadata: keep a shared
+    // catalogue handle and the root they come from so a reload replaces the
+    // messages in every router/API clone instead of waiting for a restart.
+    let reload_catalogue_root = serve::default_catalogue_root(&config);
+    let reload_i18n = settings.i18n.clone();
 
     // 5. One runtime for the whole startup path: the pool, the admin seeding and
     // the plugin load all need it, and building one per call would spawn sets of
@@ -108,7 +123,7 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
     // dev and production instantiate the same runtime the same way.
     let plugins = plugin_boot::new_store(
         pool.clone(),
-        Some(&plugin_boot::plugins_dir(&project_dir, &config.apps)),
+        Some(&worlds_dir),
         Some(&project_dir),
         &config.wasm,
     )?;
@@ -121,10 +136,18 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
         &runtime_handle,
         &plugins,
         &project_dir,
+        &worlds_dir,
         &package_name,
-        &config.apps,
         &target,
     )?;
+    let runtime_world = worlds_dir.join(&package_name);
+    let applied_docperm = runtime_handle.block_on(crate::commands::site::docperm::apply_world(
+        &pool,
+        &runtime_world,
+    ))?;
+    if applied_docperm > 0 {
+        info!(app = %package_name, rows = applied_docperm, "docperm applied from world/docperm.toml");
+    }
 
     // 6b. For a handler app, spawn its worker now that the store carries its
     // metadata/UI projection. The router picks it up through
@@ -137,7 +160,6 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
             .cloned()
             .unwrap_or_default();
         let appd = default_appd_binary()?;
-        let worlds_dir = plugin_boot::plugins_dir(&project_dir, &config.apps);
         let queue = start_process_queue(
             &runtime_handle,
             &pool,
@@ -148,6 +170,7 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
             &app_config,
             &worlds_dir,
         )?;
+        let queue = plugin_boot::enrich_process_queue(queue, &plugins, &package_name);
         info!(app = %package_name, "process app started (handlers detected)");
         Some(ProcessApps::new(vec![ProcessApp {
             name: package_name.clone(),
@@ -182,6 +205,7 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
     let reload_config = config.clone();
     let reload_pool = pool;
     let reload_binary = default_appd_binary().ok();
+    let reload_worlds_dir = worlds_dir.clone();
     // The reload runs a wasm load (describe + metadata) outside the server
     // runtime. A plain `thread::spawn` gets the 2 MiB default and overflows in
     // a debug build; use the same stack the runtime workers get.
@@ -197,8 +221,8 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
                         &reload_runtime,
                         &plugins,
                         &project_dir,
+                        &reload_worlds_dir,
                         &package_name,
-                        &reload_config.apps,
                         verbose,
                         reload_config.wasm.backtraces,
                     ) {
@@ -208,6 +232,27 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
                             return;
                         }
                     };
+                    let fresh_i18n = serve::build_i18n(
+                        &reload_config.i18n,
+                        reload_catalogue_root.as_deref(),
+                    );
+                    reload_i18n.replace_with(&fresh_i18n);
+                    info!("App translation catalogues reloaded");
+                    let runtime_world = reload_worlds_dir.join(&package_name);
+                    match reload_runtime.block_on(
+                        crate::commands::site::docperm::apply_world(
+                            &reload_pool,
+                            &runtime_world,
+                        ),
+                    ) {
+                        Ok(rows) if rows > 0 => {
+                            info!(app = %package_name, rows, "docperm applied from world/docperm.toml")
+                        }
+                        Ok(_) => {}
+                        Err(e) => {
+                            error!("Could not apply world/docperm.toml: {e:#}; the previous permissions keep serving")
+                        }
+                    }
                     if needs_process {
                         let app_config = reload_config
                             .wasm
@@ -215,8 +260,6 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
                             .get(&package_name)
                             .cloned()
                             .unwrap_or_default();
-                        let worlds_dir =
-                            plugin_boot::plugins_dir(&project_dir, &reload_config.apps);
                         let Some(appd) = reload_binary.as_deref() else {
                             error!(
                                 "ferris-appd is not available; the previous worker keeps serving"
@@ -239,9 +282,14 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
                             &reload_target,
                             &package_name,
                             &app_config,
-                            &worlds_dir,
+                            &reload_worlds_dir,
                         ) {
                             Ok(queue) => {
+                                let queue = plugin_boot::enrich_process_queue(
+                                    queue,
+                                    &plugins,
+                                    &package_name,
+                                );
                                 apps.replace(ProcessApp {
                                     name: package_name.clone(),
                                     caller: Arc::new(queue),
@@ -264,9 +312,12 @@ pub fn run(args: DevArgs, config: &CliConfig, verbose: bool) -> Result<()> {
                 },
                 || {
                     if is_process_app {
-                        // Claim the artifact is current so the watcher does not
-                        // schedule a second, redundant rebuild for the same burst.
-                        true
+                        // The worker replacement can outlast a metadata edit
+                        // under `world/`. Let the watcher run one catch-up pass
+                        // for an edit that landed during the reload instead of
+                        // dropping it; `watch_and_reload` bounds this to a
+                        // single extra pass per burst.
+                        false
                     } else {
                         artifact_is_current(&project_dir, &package_name)
                     }

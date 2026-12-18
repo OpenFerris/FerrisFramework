@@ -191,7 +191,7 @@ const Sidebar: Component<SidebarProps> = (props) => {
           <div
             data-slot="sidebar-gap"
             class={cn(
-              "transition-[width] duration-300 ease-out relative w-(--sidebar-width) bg-transparent",
+              "transition-[width] duration-[var(--motion-slow)] ease-[var(--motion-ease-out)] relative w-(--sidebar-width) bg-transparent",
               "group-data-[collapsible=offcanvas]:w-0",
               "group-data-[side=right]:rotate-180",
               local.variant === "floating" || local.variant === "inset"
@@ -202,7 +202,7 @@ const Sidebar: Component<SidebarProps> = (props) => {
           <div
             data-slot="sidebar-container"
             class={cn(
-              "fixed inset-y-0 z-10 hidden h-svh w-(--sidebar-width) transition-[left,right,width] duration-300 ease-out md:flex",
+              "fixed inset-y-0 z-10 hidden h-svh w-(--sidebar-width) transition-[left,right,width] duration-[var(--motion-slow)] ease-[var(--motion-ease-out)] md:flex",
               local.side === "left"
                 ? "left-0 group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)]"
                 : "right-0 group-data-[collapsible=offcanvas]:right-[calc(var(--sidebar-width)*-1)]",
@@ -302,7 +302,7 @@ const SidebarRail = (props: ComponentProps<"button">) => {
           stroke-linecap="round"
           stroke-linejoin="round"
           aria-hidden="true"
-          class="size-3.5 transition-transform duration-300 ease-out group-data-[state=collapsed]:rotate-180"
+          class="size-3.5 transition-transform duration-[var(--motion-slow)] ease-[var(--motion-ease-out)] group-data-[state=collapsed]:rotate-180"
         >
           <path d="m15 18-6-6 6-6" />
         </svg>

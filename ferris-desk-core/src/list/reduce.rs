@@ -54,6 +54,9 @@ pub enum ListCommand {
     },
     /// Replace the advanced filters.
     SetFilters(Vec<ListFilter>),
+    /// Replace the route-owned fixed filters (a workspace link). They are
+    /// applied but never persisted with the user's saved view.
+    SetFixedFilters(Vec<ListFilter>),
     /// Replace the quick-row filters.
     SetQuickFilters(Vec<ListFilter>),
     /// Replace the search term.
@@ -140,6 +143,10 @@ pub fn reduce(state: &mut ListState, command: ListCommand) -> Vec<Effect> {
         ListCommand::Initialise { meta, saved } => initialise(state, meta, saved),
         ListCommand::SetFilters(filters) => {
             state.query.filters = filters;
+            reload_after_query_change(state)
+        }
+        ListCommand::SetFixedFilters(filters) => {
+            state.query.fixed_filters = filters;
             reload_after_query_change(state)
         }
         ListCommand::SetQuickFilters(filters) => {

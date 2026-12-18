@@ -14,13 +14,29 @@ import {
   MenuItemIndicator as SdkMenuItemIndicator,
   MenuRadioGroup as SdkMenuRadioGroup,
   MenuRadioItem as SdkMenuRadioItem,
-  MenuSeparator as SdkMenuSeparator
+  MenuSeparator as SdkMenuSeparator,
+  createMenuController
 } from "@ui-sdk/solid/menu"
-import { createUniqueId, merge, omit } from "solid-js"
+import { Show, createContext, createUniqueId, merge, omit, useContext } from "solid-js"
+import type { JSX } from "@solidjs/web"
 
+import { AppSheet } from "@/app/app-sheet"
 import { cn } from "@/lib/utils"
 type DropdownMenuProps = ComponentProps<typeof SdkMenu>
-const DropdownMenu = (props: DropdownMenuProps) => <SdkMenu {...props} />
+/** The menu's controller, so a phone sheet can dismiss it after its travel. */
+const MenuControl = createContext<{ close: () => void }>()
+const phone = (): boolean =>
+  typeof window !== "undefined" &&
+  typeof window.matchMedia === "function" &&
+  window.matchMedia("(width < 48rem)").matches
+const DropdownMenu = (props: DropdownMenuProps) => {
+  const controller = createMenuController()
+  return (
+    <MenuControl value={{ close: () => controller.close() }}>
+      <SdkMenu controller={controller} {...props} />
+    </MenuControl>
+  )
+}
 type DropdownMenuTriggerProps = Omit<
   ComponentProps<typeof SdkMenuTrigger>,
   "class"
@@ -42,17 +58,34 @@ type DropdownMenuContentProps = Omit<
 > & {
   class?: string
 }
-const DropdownMenuContent = (props: DropdownMenuContentProps) => (
-  <>
+const DropdownMenuContent = (props: DropdownMenuContentProps) => {
+  const control = useContext(MenuControl)
+  const content = () => (
     <SdkMenuContent
       {...props}
       class={cn(
-        "min-w-32 rounded-md bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 duration-100 data-ending-style:animate-out data-ending-style:fade-out-0 data-ending-style:zoom-out-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 z-50 max-h-(--available-height) min-w-32 origin-(--transform-origin) overflow-x-hidden overflow-y-auto outline-none data-closed:overflow-hidden",
+        "min-w-32 rounded-md bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 duration-[var(--motion-base)] ease-[var(--motion-ease-out)] data-ending-style:animate-out data-ending-style:fade-out-0 data-ending-style:zoom-out-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 z-50 max-h-(--available-height) min-w-32 origin-(--transform-origin) overflow-x-hidden overflow-y-auto outline-none data-closed:overflow-hidden",
+        { "ferris-app-sheet-host": phone() },
         props.class
       )}
-    />
-  </>
-)
+    >
+      <Show when={phone() && control !== undefined}>
+        <AppSheet
+          open
+          role="presentation"
+          class="ferris-app-sheet-panel--menu"
+          bodyClass="p-2"
+          onClose={() => control?.close()}
+        >
+          {props.children as unknown as JSX.Element}
+        </AppSheet>
+      </Show>
+    </SdkMenuContent>
+  )
+  // Desktop keeps the SDK popover; the phone renders the shared sheet inside
+  // the same content element, so roles, focus and item events stay intact.
+  return <>{phone() ? content() : <SdkMenuContent {...props} class={cn("min-w-32 rounded-md bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 duration-[var(--motion-base)] ease-[var(--motion-ease-out)] data-ending-style:animate-out data-ending-style:fade-out-0 data-ending-style:zoom-out-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 z-50 max-h-(--available-height) min-w-32 origin-(--transform-origin) overflow-x-hidden overflow-y-auto outline-none data-closed:overflow-hidden", props.class)} />}</>
+}
 type DropdownMenuGroupProps = Omit<
   ComponentProps<typeof SdkMenuGroup>,
   "class"
@@ -159,7 +192,7 @@ const DropdownMenuSubContent = (props: DropdownMenuSubContentProps) => (
     <SdkMenuSubContent
       {...props}
       class={cn(
-        "min-w-[96px] rounded-md bg-popover p-1 text-popover-foreground shadow-lg ring-1 ring-foreground/10 duration-100 data-ending-style:animate-out data-ending-style:fade-out-0 data-ending-style:zoom-out-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 z-50 max-h-(--available-height) min-w-32 origin-(--transform-origin) overflow-x-hidden overflow-y-auto outline-none data-closed:overflow-hidden",
+        "min-w-[96px] rounded-md bg-popover p-1 text-popover-foreground shadow-lg ring-1 ring-foreground/10 duration-[var(--motion-base)] ease-[var(--motion-ease-out)] data-ending-style:animate-out data-ending-style:fade-out-0 data-ending-style:zoom-out-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 z-50 max-h-(--available-height) min-w-32 origin-(--transform-origin) overflow-x-hidden overflow-y-auto outline-none data-closed:overflow-hidden",
         props.class
       )}
     />

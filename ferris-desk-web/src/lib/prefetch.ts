@@ -9,12 +9,20 @@
 import { loadMeta } from "@/lib/meta-cache";
 import { loadDoc } from "@/lib/doc-cache";
 import { loadDesk } from "@/lib/wasm";
+import { fetchWorkspacePage } from "@/lib/workspaces";
 
 /** Warm the metadata cache for a DocType. */
 export function prefetchMeta(doctype: string): void {
   const clean = doctype.trim();
   if (clean === "") return;
   void loadMeta(clean);
+}
+
+/** Warm the workspace binding a `/desk/workspace/{name}` route needs. */
+export function prefetchWorkspace(name: string): void {
+  const clean = name.trim();
+  if (clean === "") return;
+  void fetchWorkspacePage(clean);
 }
 
 /** Warm the wasm artifact for a feature. */
@@ -28,5 +36,5 @@ export function prefetchDocument(doctype: string, name: string, single: boolean)
   if (clean === "") return;
   void loadMeta(clean);
   void loadDoc(clean, name.trim(), single);
-  void loadDesk(single ? "form" : "form");
+  void loadDesk("form");
 }

@@ -28,6 +28,13 @@ const theme = storedTheme === "light" || storedTheme === "dark"
     : "light";
 document.documentElement.dataset.theme = theme;
 document.documentElement.style.colorScheme = theme === "dark" ? "dark" : "light";
+// The browser/PWA chrome follows the stored theme, not the OS preference.
+const nativeChrome = getComputedStyle(document.documentElement)
+  .getPropertyValue("--native-chrome")
+  .trim();
+document
+  .querySelector('meta[name="theme-color"]')
+  ?.setAttribute("content", nativeChrome || (theme === "dark" ? "#0d1016" : "#f8f7f4"));
 
 const root = document.getElementById("root");
 if (root === null) {
@@ -35,3 +42,13 @@ if (root === null) {
 }
 
 render(() => <App />, root);
+
+// Installable app shell: the manifest and icons make the Desk an "Add to Home
+// Screen" app on iOS and Android; the worker caches the shell and hashed
+// assets, never `/api`. Development keeps the plain Vite server (no stale
+// cache between edits).
+if (import.meta.env.PROD && "serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    void navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+  });
+}

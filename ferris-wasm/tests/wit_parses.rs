@@ -16,10 +16,10 @@ use std::collections::BTreeMap;
 use wit_parser::{Resolve, Type, TypeDefKind, TypeOwner, WorldItem, WorldKey};
 
 /// Package version every copy of the contract must declare.
-const PACKAGE: &str = "package ferris:framework@0.4.5;";
+const PACKAGE: &str = "package ferris:framework@0.5.0;";
 
 /// The interfaces the contract declares, in declaration order.
-const SERVICES: [&str; 16] = [
+const SERVICES: [&str; 15] = [
     "types",
     "data",
     "http",
@@ -34,7 +34,6 @@ const SERVICES: [&str; 16] = [
     "process",
     "events",
     "descriptor-ui",
-    "descriptor-network",
     "descriptor",
 ];
 
@@ -304,8 +303,8 @@ fn declared_package(source: &str) -> Option<&str> {
 /// lines, in declaration order.
 ///
 /// `Resolve::worlds[…].imports` also carries the interfaces pulled in
-/// transitively by `descriptor` (its `descriptor-ui`/`descriptor-network` uses),
-/// so it cannot answer "how many does the world declare?" by itself.
+/// transitively by `descriptor` (its `descriptor-ui` uses), so it cannot answer
+/// "how many does the world declare?" by itself.
 fn declared_imports(source: &str) -> Vec<&str> {
     source
         .lines()
@@ -724,14 +723,7 @@ fn describe_is_typed() {
     assert_eq!(
         variant_cases(&ctx, descriptor, "declaration"),
         vec![
-            ("route", Some("route".to_string())),
             ("theme", Some("theme".to_string())),
-            ("folder", Some("folder".to_string())),
-            ("workspace", Some("workspace".to_string())),
-            ("method", Some("method".to_string())),
-            ("form-view", Some("form-view".to_string())),
-            ("widget", Some("widget-def".to_string())),
-            ("dashboard", Some("dashboard".to_string())),
             ("website", Some("website-route".to_string())),
             ("config", Some("config-item".to_string())),
             ("locale", Some("string".to_string())),
@@ -754,7 +746,6 @@ fn capabilities_and_routes_are_declarative() {
     let world = framework_world(&ctx);
     let imports = items(&ctx, world);
     let types = iface(&ctx, &imports, "types");
-    let network = interface(&ctx, "descriptor-network");
 
     assert_eq!(
         enum_cases(&ctx, types, "capability"),
@@ -795,24 +786,6 @@ fn capabilities_and_routes_are_declarative() {
             ("capability", Some("string".to_string())),
         ]
     );
-    assert_eq!(
-        record_fields(&ctx, network, "route"),
-        vec![
-            ("id", "string".to_string()),
-            ("method", "string".to_string()),
-            ("path", "string".to_string()),
-            ("kind", "route-kind".to_string()),
-            ("auth", "option<route-auth>".to_string()),
-            ("body-limit", "option<u32>".to_string()),
-            ("tls-server", "option<tls-server>".to_string()),
-            ("listener", "option<stream-listen>".to_string()),
-        ]
-    );
-    assert_eq!(
-        enum_cases(&ctx, network, "route-kind"),
-        vec!["http", "stream"]
-    );
-
     assert_eq!(
         record_fields(&ctx, types, "http-policy"),
         vec![
@@ -1479,27 +1452,6 @@ fn descriptor_shapes_are_pinned() {
     let ui = interface(&ctx, "descriptor-ui");
 
     assert_eq!(
-        record_fields(&ctx, ui, "grid-size"),
-        vec![("span", "u8".to_string()), ("rows", "u8".to_string())]
-    );
-    for (record, field, ty) in [
-        ("widget-param", "group", "option<string>"),
-        ("widget-def", "icon", "option<string>"),
-        ("widget-def", "category", "option<string>"),
-        ("widget-def", "size", "option<grid-size>"),
-        ("widget-def", "min", "option<grid-size>"),
-        ("widget-instance", "col", "option<u8>"),
-        ("widget-instance", "row", "option<u16>"),
-        ("widget-instance", "rows", "option<u8>"),
-    ] {
-        let fields = record_fields(&ctx, ui, record);
-        assert!(
-            fields.iter().any(|(n, t)| *n == field && t == ty),
-            "{record} must carry `{field}: {ty}`: found {fields:?}"
-        );
-    }
-
-    assert_eq!(
         variant_cases(&ctx, ui, "doc-view"),
         vec![
             ("form", None),
@@ -1517,70 +1469,6 @@ fn descriptor_shapes_are_pinned() {
             ("layout", "option<string>".to_string()),
             ("label", "option<string>".to_string()),
             ("config", "option<string>".to_string()),
-        ]
-    );
-
-    let def = record_fields(&ctx, ui, "widget-def");
-    for field in [
-        "preview",
-        "code-path",
-        "script",
-        "stylesheet",
-        "ssr",
-        "renderer",
-        "version",
-    ] {
-        assert!(
-            def.iter()
-                .any(|(name, ty)| *name == field && ty == "option<string>"),
-            "widget-def must carry `{field}: option<string>`: found {def:?}"
-        );
-    }
-
-    assert_eq!(
-        record_fields(&ctx, ui, "style-spec"),
-        vec![
-            ("background", "option<string>".to_string()),
-            ("background-custom", "option<string>".to_string()),
-            ("border-color", "option<string>".to_string()),
-            ("border-width", "option<u8>".to_string()),
-            ("border-radius", "option<u8>".to_string()),
-            ("padding", "option<u8>".to_string()),
-            ("shadow", "option<string>".to_string()),
-        ]
-    );
-    assert_eq!(
-        record_fields(&ctx, ui, "dashboard-style"),
-        vec![
-            ("background", "option<string>".to_string()),
-            ("background-custom", "option<string>".to_string()),
-            ("gap-px", "option<u8>".to_string()),
-            ("columns", "option<u8>".to_string()),
-            ("row-height-px", "option<u8>".to_string()),
-            ("max-rows", "option<u8>".to_string()),
-            ("title-full-screen", "option<bool>".to_string()),
-        ]
-    );
-
-    // `form-view` is the only UI extension slot; there is no free-form slot.
-    assert_eq!(
-        record_fields(&ctx, ui, "form-view"),
-        vec![
-            ("doctype", "option<string>".to_string()),
-            ("component", "string".to_string()),
-            ("label", "option<string>".to_string()),
-            ("props", "list<tuple<string, string>>".to_string()),
-            ("requires", "option<string>".to_string()),
-        ]
-    );
-    assert_eq!(
-        record_fields(&ctx, ui, "method"),
-        vec![
-            ("name", "string".to_string()),
-            ("params", "list<tuple<string, string>>".to_string()),
-            ("returns", "string".to_string()),
-            ("description", "string".to_string()),
-            ("overrides", "bool".to_string()),
         ]
     );
 }

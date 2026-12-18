@@ -9,10 +9,10 @@ use std::time::Duration;
 use tracing::info;
 
 pub(crate) fn start_watcher(dir: &Path, tx: mpsc::Sender<Event>) -> Result<RecommendedWatcher> {
-    // Watches the app sources and the metadata that is re-applied on every
-    // reload, so the dev server rebuilds + swaps the plugin and its files.
-    // No poll interval here: `RecommendedWatcher` is inotify/kqueue on these
-    // platforms and reads no such config, only `PollWatcher` does.
+    // Watches the app sources and the durable metadata tree that is re-applied
+    // on every reload, so the dev server rebuilds + swaps the plugin and its
+    // files. No poll interval here: `RecommendedWatcher` is inotify/kqueue on
+    // these platforms and reads no such config, only `PollWatcher` does.
     let mut watcher = RecommendedWatcher::new(
         move |res: Result<Event, notify::Error>| {
             if let Ok(event) = res {
@@ -28,28 +28,19 @@ pub(crate) fn start_watcher(dir: &Path, tx: mpsc::Sender<Event>) -> Result<Recom
     // Optional: an app without a committed lockfile has nothing to watch here.
     let _ = watcher.watch(&dir.join("Cargo.lock"), RecursiveMode::NonRecursive);
 
-    // The app's file metadata, next to `plugin.toml`. Every entry is optional:
-    // the scaffold creates most of them, a hand-written app may use only a
-    // subset, and a missing path is not a watcher error.
-    for entry in [
-        "doctypes",
-        "fixtures",
-        "locales",
-        "reports",
-        "print_formats",
-        "scripts",
-        "customizations",
-    ] {
-        let _ = watcher.watch(&dir.join(entry), RecursiveMode::Recursive);
-    }
-    for entry in ["hooks.json", "plugin.toml"] {
-        let _ = watcher.watch(&dir.join(entry), RecursiveMode::NonRecursive);
-    }
+    // The app's durable metadata is the single `world/` tree: doctypes,
+    // fixtures, hooks, locales, reports, scripts, customizations, docperm,
+    // grants and the manifest all live under it. A missing path is not a
+    // watcher error (a hand-written app may have none yet).
+    let _ = watcher.watch(
+        &dir.join(ferris_core::site::TEMPLATE_WORLD),
+        RecursiveMode::Recursive,
+    );
 
     info!(
-        "Watching src/, wit/, Cargo.toml, Cargo.lock and the app metadata \
-         (doctypes/, fixtures/, locales/, reports/, print_formats/, scripts/, \
-         customizations/, hooks.json, plugin.toml)"
+        "Watching src/, wit/, Cargo.toml, Cargo.lock and world/ \
+         (doctypes, fixtures, hooks, locales, reports, print_formats, scripts, \
+         customizations, docperm.toml, grants.toml, plugin.toml)"
     );
     Ok(watcher)
 }
@@ -70,8 +61,9 @@ pub(super) fn should_rebuild(event: &Event) -> bool {
 
 /// Whether a path is a file whose contents actually reach the app.
 ///
-/// `json` and `md` are metadata: a `DocType`, fixture or hook edit must reapply
-/// the world, even though it does not change the component.
+/// `json` and `md` are metadata under `world/`: a `DocType`, fixture, hook or
+/// catalogue edit must reapply the world, even though it does not change the
+/// component.
 fn is_source_file(path: &Path) -> bool {
     if !matches!(
         path.extension().and_then(OsStr::to_str),

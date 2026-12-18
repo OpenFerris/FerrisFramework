@@ -17,7 +17,8 @@
  * publishes a dashboard or a page of its own.
  */
 
-import { useLocation, useNavigate } from "@solidjs/router";
+import { useLocation } from "@solidjs/router";
+import { useViewTransitionNavigate } from "@/app/view-transition";
 import { createMemo, For, Match, Show, Switch } from "solid-js";
 
 import { version } from "../../package.json";
@@ -36,7 +37,7 @@ import { SETTINGS_TABS, settingsTabForPath, type SettingsTabId } from "@/compone
 
 export default function SettingsPage() {
   const location = useLocation();
-  const navigate = useNavigate();
+  const navigate = useViewTransitionNavigate();
   const tab = createMemo<SettingsTabId>(() => settingsTabForPath(location.pathname));
 
   return (

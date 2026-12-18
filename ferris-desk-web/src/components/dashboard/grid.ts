@@ -1,16 +1,15 @@
 import {
-  COLUMN,
-  DEFAULT_ROWS,
-  GRID_SCALE,
-  MAX_COLUMNS,
+  CONTAINER_WIDGET,
   MAX_ITEMS,
-  MAX_ROWS,
+  MAX_NESTING_DEPTH,
   UNGROUPED,
+  innerStage,
   type AppUi,
   type Dashboard,
   type GridSize,
   type Placement,
   type Sizing,
+  type Stage,
   type UiFeed,
   type WidgetDef,
   type WidgetInstance,
@@ -29,36 +28,42 @@ function compareText(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-/** The fallback footprint for a widget kind, in the 48-cell grid. */
-export function gridSizeForKind(kind: string): GridSize {
-  const span =
-    kind === "stat" ? 3 * GRID_SCALE : kind === "table" ? COLUMN : COLUMN / 2;
-  return { span, rows: DEFAULT_ROWS * GRID_SCALE };
+/** The fallback footprint for a widget kind on `stage`, in stage cells. */
+export function gridSizeForKind(stage: Stage, kind: string): GridSize {
+  if (stage.columns === 36) {
+    return {
+      span: kind === "stat" ? 9 : kind === "table" ? 36 : 18,
+      rows: 16,
+    };
+  }
+  return {
+    span: kind === "stat" ? 16 : kind === "table" ? 64 : 32,
+    rows: 9,
+  };
 }
 
 /**
- * Declared `size`/`min` resolved into the effective pair, clamped in-grid.
- *
- * Definitions author in [`DECLARED_COLUMNS`] (12 = full width), so both
- * dimensions are scaled by [`GRID_SCALE`] into the rendered 48-cell grid.
+ * Declared `size`/`min` resolved into the effective pair, clamped in `stage`.
+ * Both are already exact cells of the active stage; nothing is scaled.
  */
 export function resolveSizing(
+  stage: Stage,
   kind: string,
   size?: GridSize,
   min?: GridSize,
 ): Sizing {
-  const floor = {
-    span: clamp((min?.span ?? 1) * GRID_SCALE, 1, MAX_COLUMNS),
-    rows: clamp((min?.rows ?? 1) * GRID_SCALE, 1, MAX_ROWS),
-  };
-  const declared = size ?? null;
-  const resolved = declared === null
-    ? gridSizeForKind(kind)
-    : { span: declared.span * GRID_SCALE, rows: declared.rows * GRID_SCALE };
+  const floor =
+    min === undefined
+      ? { span: 1, rows: 1 }
+      : {
+          span: clamp(min.span, 1, stage.columns),
+          rows: clamp(min.rows, 1, stage.rows),
+        };
+  const resolved = size ?? gridSizeForKind(stage, kind);
   return {
     size: {
-      span: clamp(resolved.span, floor.span, MAX_COLUMNS),
-      rows: clamp(resolved.rows, floor.rows, MAX_ROWS),
+      span: clamp(resolved.span, floor.span, stage.columns),
+      rows: clamp(resolved.rows, floor.rows, stage.rows),
     },
     min: floor,
   };
@@ -79,39 +84,106 @@ export function resolveRefIn(
 }
 
 /**
- * The effective sizing of one reference against the catalog: the definition's
- * declared `size`/`min`, else the kind default, clamped exactly like
- * `contract::layout::GridSize::resolve`.
+ * Fixed stage-cell floors for the host widgets: a KPI is at least 3×3 and an
+ * action at least 2×2, so a stale catalogue minimum cannot shrink them below
+ * these floors.
  */
-export function sizingFor(apps: AppUi[], owner: string, reference: string): Sizing {
-  const resolved = resolveRefIn(apps, owner, reference);
-  if (resolved === null) {
-    return resolveSizing("");
+function hostFloor(name: string): GridSize | undefined {
+  if (name === "stat") {
+    return { span: 3, rows: 3 };
   }
-  return resolveSizing(resolved.def.type, resolved.def.size, resolved.def.min);
+  if (name === "action") {
+    return { span: 2, rows: 2 };
+  }
+  return undefined;
 }
 
-const sizingOf = sizingFor;
+/** The host definition name in a `host.<name>` reference, if it is one. */
+function hostReferenceName(reference: string): string | undefined {
+  const clean = reference.trim();
+  const dot = clean.lastIndexOf(".");
+  if (dot <= 0 || clean.slice(0, dot) !== "host") {
+    return undefined;
+  }
+  return clean.slice(dot + 1);
+}
+
+function withHostFloor(sizing: Sizing, name: string, stage: Stage): Sizing {
+  const host = hostFloor(name);
+  if (host === undefined) {
+    return sizing;
+  }
+  const min = {
+    span: Math.min(host.span, stage.columns),
+    rows: Math.min(host.rows, stage.rows),
+  };
+  return {
+    min,
+    size: {
+      span: clamp(sizing.size.span, min.span, stage.columns),
+      rows: clamp(sizing.size.rows, min.rows, stage.rows),
+    },
+  };
+}
+
+/**
+ * The effective sizing of one reference against the catalog: the definition's
+ * declared `size`/`min`, else the kind default, clamped exactly like
+ * `contract::layout::GridSize::resolve`, plus the fixed host floors.
+ */
+export function sizingFor(
+  apps: AppUi[],
+  owner: string,
+  reference: string,
+  stage: Stage,
+): Sizing {
+  const resolved = resolveRefIn(apps, owner, reference);
+  if (resolved === null) {
+    // Even without a catalog entry, a `host.stat`/`host.action` reference
+    // keeps its stage-cell floor on both stages (resize/drag use this min).
+    const name = hostReferenceName(reference);
+    const sizing = resolveSizing(stage, "");
+    return name === undefined ? sizing : withHostFloor(sizing, name, stage);
+  }
+  const name = resolved.owner === "host" ? resolved.def.name : undefined;
+  const mobile = stage.columns === 36;
+  const sizing = resolveSizing(
+    stage,
+    resolved.def.type,
+    mobile ? (resolved.def.mobile_size ?? resolved.def.size) : resolved.def.size,
+    name === undefined
+      ? mobile
+        ? (resolved.def.mobile_min ?? resolved.def.min)
+        : resolved.def.min
+      : undefined,
+  );
+  return name === undefined ? sizing : withHostFloor(sizing, name, stage);
+}
 
 export function sizingMap(
   apps: AppUi[],
   owner: string,
   widgets: WidgetInstance[],
+  stage: Stage,
 ): Map<string, Sizing> {
   const map = new Map<string, Sizing>();
   for (const widget of widgets) {
     if (!map.has(widget.widget)) {
-      map.set(widget.widget, sizingOf(apps, owner, widget.widget));
+      map.set(widget.widget, sizingFor(apps, owner, widget.widget, stage));
     }
   }
   return map;
 }
 
 /** The placement an instance asks for, footprint clamped and `col` in reach. */
-export function placementOf(widget: WidgetInstance, sizing: Sizing, columns: number = COLUMN): Placement {
-  const span = clamp(widget.span ?? sizing.size.span, sizing.min.span, columns);
-  const rows = clamp(widget.rows ?? sizing.size.rows, sizing.min.rows, MAX_ROWS);
-  const col = clamp(widget.col ?? 0, 0, Math.max(columns - span, 0));
+export function placementOf(
+  widget: WidgetInstance,
+  sizing: Sizing,
+  stage: Stage,
+): Placement {
+  const span = clamp(widget.span ?? sizing.size.span, sizing.min.span, stage.columns);
+  const rows = clamp(widget.rows ?? sizing.size.rows, sizing.min.rows, stage.rows);
+  const col = clamp(widget.col ?? 0, 0, Math.max(stage.columns - span, 0));
   return { col, row: Math.max(Math.trunc(widget.row ?? 0), 0), span, rows };
 }
 
@@ -124,16 +196,36 @@ function overlaps(a: Placement, b: Placement): boolean {
   );
 }
 
+/**
+ * Whether a placement can be committed as-is: inside the stage and clear of
+ * every other widget. A drag/resize whose drop is out of the grid or overlaps
+ * another tile is rejected and leaves the layout untouched.
+ */
+export function placementIsFree(
+  placement: Placement,
+  occupied: Placement[],
+  stage: Stage,
+): boolean {
+  const inside =
+    placement.span >= 1 &&
+    placement.rows >= 1 &&
+    placement.col >= 0 &&
+    placement.row >= 0 &&
+    placement.col + placement.span <= stage.columns &&
+    placement.row + placement.rows <= stage.rows;
+  return inside && !occupied.some((other) => overlaps(placement, other));
+}
+
 /** Topmost, then leftmost free cell for a `span × rows` box. */
 function firstFreeSlot(
   placed: Placement[],
   span: number,
   rows: number,
-  columns: number,
-): [number, number] {
-  const maxCol = Math.max(columns - span, 0);
-  const bottom = placed.reduce((max, box) => Math.max(max, box.row + box.rows), 0);
-  for (let row = 0; row <= bottom; row += 1) {
+  stage: Stage,
+): [number, number] | null {
+  const maxCol = Math.max(stage.columns - span, 0);
+  const maxRow = Math.max(stage.rows - rows, 0);
+  for (let row = 0; row <= maxRow; row += 1) {
     for (let col = 0; col <= maxCol; col += 1) {
       const candidate: Placement = { col, row, span, rows };
       if (!placed.some((other) => overlaps(candidate, other))) {
@@ -141,32 +233,32 @@ function firstFreeSlot(
       }
     }
   }
-  return [0, bottom];
+  return null;
 }
 
 export function cloneWidget(widget: WidgetInstance): WidgetInstance {
+  const children =
+    widget.children === undefined ? undefined : widget.children.map(cloneWidget);
   return {
     ...widget,
     params: widget.params.map(([name, value]) => [name, value] as [string, string]),
     style: widget.style === undefined ? undefined : { ...widget.style },
+    ...(children === undefined ? {} : { children }),
   };
 }
 
-/**
- * Normalize a list in place-free form: drop empty references, dedupe ids, cap
- * the count and re-place every overlapping box at the first free cell. Same
- * semantics as `contract::layout::normalize`, idempotent on its own output.
- */
-export function normalizeWidgets(
+function normalizeLevel(
   widgets: WidgetInstance[],
-  sizing: (reference: string) => Sizing,
-  columns: number = COLUMN,
+  sizing: (reference: string, stage: Stage) => Sizing,
+  stage: Stage,
+  depth: number,
+  seen: Set<string>,
 ): WidgetInstance[] {
   const out: WidgetInstance[] = [];
   const placed: Placement[] = [];
-  const seen = new Set<string>();
+  const count = Math.min(widgets.length, MAX_ITEMS);
 
-  for (let index = 0; index < Math.min(widgets.length, MAX_ITEMS); index += 1) {
+  for (let index = 0; index < count; index += 1) {
     const widget = cloneWidget(widgets[index]!);
     const reference = widget.widget.trim();
     if (reference === "") {
@@ -188,19 +280,83 @@ export function normalizeWidgets(
     seen.add(id);
     widget.id = id;
 
-    let box = placementOf(widget, sizing(widget.widget), columns);
-    if (placed.some((other) => overlaps(box, other))) {
-      const [col, row] = firstFreeSlot(placed, box.span, box.rows, columns);
-      box = { ...box, col, row };
+    // Host floors in stage cells: a KPI is at least 3×3 and an action at least
+    // 2×2. Actions keep the 2×2 floor like every host widget and can be
+    // resized taller; only the floor prevents shrinking one cell.
+    if (reference === "host.action") {
+      const base = sizing(reference, stage);
+      const floorSpan = Math.min(2, stage.columns);
+      const floorRows = Math.min(2, stage.rows);
+      widget.span = clamp(widget.span ?? base.size.span, floorSpan, stage.columns);
+      widget.rows = clamp(widget.rows ?? base.size.rows, floorRows, stage.rows);
+    } else if (reference === "host.stat") {
+      const base = sizing(reference, stage);
+      widget.span = clamp(
+        widget.span ?? base.size.span,
+        Math.min(3, stage.columns),
+        stage.columns,
+      );
+      widget.rows = clamp(
+        widget.rows ?? base.size.rows,
+        Math.min(3, stage.rows),
+        stage.rows,
+      );
+    }
+
+    let box = placementOf(widget, sizing(widget.widget, stage), stage);
+    if (box.row + box.rows > stage.rows || placed.some((other) => overlaps(box, other))) {
+      const slot = firstFreeSlot(placed, box.span, box.rows, stage);
+      if (slot === null) {
+        // No cell left: the widget is not rendered and the stage is not
+        // expanded. Same rule as `contract::layout::normalize`.
+        continue;
+      }
+      box = { ...box, col: slot[0], row: slot[1] };
     }
     widget.col = box.col;
     widget.row = box.row;
     widget.span = box.span;
     widget.rows = box.rows;
+
+    if (reference === CONTAINER_WIDGET && depth < MAX_NESTING_DEPTH) {
+      const inner = innerStage(stage, box.span, box.rows);
+      const children = normalizeLevel(
+        widget.children ?? [],
+        sizing,
+        inner,
+        depth + 1,
+        seen,
+      );
+      if (children.length > 0) {
+        widget.children = children;
+      } else {
+        delete widget.children;
+      }
+    } else {
+      delete widget.children;
+    }
+
     placed.push(box);
     out.push(widget);
   }
   return out;
+}
+
+/**
+ * Normalize a list in place-free form: drop empty references, dedupe ids, cap
+ * the count and re-place every overlapping box at the first free cell. Same
+ * semantics as `contract::layout::normalize`, idempotent on its own output.
+ *
+ * A `host.container` instance normalizes its `children` recursively on its own
+ * inner grid (one cell per stage cell of its placed footprint), sharing the id
+ * set across the tree.
+ */
+export function normalizeWidgets(
+  widgets: WidgetInstance[],
+  sizing: (reference: string, stage: Stage) => Sizing,
+  stage: Stage,
+): WidgetInstance[] {
+  return normalizeLevel(widgets, sizing, stage, 0, new Set<string>());
 }
 
 /** Normalize against the catalogue with one sizing pass. */
@@ -208,32 +364,42 @@ export function normalizeForCatalog(
   apps: AppUi[],
   owner: string,
   widgets: WidgetInstance[],
-  columns: number = COLUMN,
+  stage: Stage,
 ): WidgetInstance[] {
-  const sizes = sizingMap(apps, owner, widgets);
-  return normalizeWidgets(widgets, (reference) => sizes.get(reference) ?? resolveSizing(""), columns);
+  return normalizeWidgets(
+    widgets,
+    (reference, targetStage) => sizingFor(apps, owner, reference, targetStage),
+    stage,
+  );
 }
 
 /**
  * Absolute tile box as inline geometry in pixels (never a colour, never a
- * class). `cellPx` is the square cell size the board measured from its width;
- * the row step is the same, so a tile's height always matches its width.
+ * class). `pitch` is the stage's square cell pitch (stage width / columns);
+ * the gap lives inside the pitch, so a span of `n` cells measures
+ * `n * pitch - gap` and consecutive columns are exactly `pitch` apart.
  */
-export function tileStyle(placement: Placement, gap: number, cellPx: number): string {
+export function tileStyle(placement: Placement, gap: number, pitch: number): string {
   const { col, row, span, rows } = placement;
-  const step = cellPx + gap;
-  const width = span * cellPx + Math.max(span - 1, 0) * gap;
-  const height = rows * cellPx + Math.max(rows - 1, 0) * gap;
-  return `left: ${col * step}px; top: ${row * step}px; width: ${width}px; height: ${height}px;`;
+  const width = span * pitch - gap;
+  const height = rows * pitch - gap;
+  return `left: ${col * pitch}px; top: ${row * pitch}px; width: ${width}px; height: ${height}px;`;
 }
 
-export function maxSpanFrom(col: number, columns: number = COLUMN): number {
-  return Math.max(columns - col, 1);
+export function maxSpanFrom(col: number, stage: Stage): number {
+  return Math.max(stage.columns - col, 1);
 }
 
 /** A unique instance id inside the dashboard, derived from the definition. */
 export function freshInstanceId(existing: WidgetInstance[], base: string): string {
-  const taken = new Set(existing.map((widget) => widget.id));
+  const taken = new Set<string>();
+  const collect = (list: WidgetInstance[]): void => {
+    for (const widget of list) {
+      taken.add(widget.id);
+      collect(widget.children ?? []);
+    }
+  };
+  collect(existing);
   const clean = base.replace(/[^A-Za-z0-9]/g, "") || "widget";
   let suffix = 0;
   while (true) {
@@ -273,6 +439,11 @@ export function catalogByCategory(apps: AppUi[]): CatalogGroup[] {
   const untagged: CatalogEntry[] = [];
   for (const app of apps) {
     for (const def of app.widgets) {
+      // A private definition stays resolvable for explicit fixture/DocType
+      // layouts but is not offered by the visual editor palette.
+      if (def.visible_in_editor === false) {
+        continue;
+      }
       const entry = { owner: app.owner, def };
       const category = def.category;
       if (category === undefined || category === "") {

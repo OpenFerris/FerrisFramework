@@ -28,6 +28,8 @@ function workspace(
     module,
     icon: options.icon ?? null,
     items: options.items ?? [item(`/desk/${name}`)],
+    dashboard: null,
+    defaultRoute: null,
   };
 }
 
@@ -49,7 +51,7 @@ describe("sharedModuleSection", () => {
           name: "selling-settings",
           label: "Selling Settings",
           icon: null,
-          href: "/desk/selling-settings",
+          href: "/desk/workspace/selling-settings",
         },
       ],
     });
@@ -113,7 +115,7 @@ describe("moduleLabel", () => {
 });
 
 describe("workspaceDestination", () => {
-  it("opens the workspace's first internal route, walking groups", () => {
+  it("opens the workspace's native page", () => {
     const workspaceWithGroup = workspace("selling", "Selling", {
       items: [
         item(null, [item("/desk/selling/Sales Order")]),
@@ -121,7 +123,7 @@ describe("workspaceDestination", () => {
       ],
     });
 
-    expect(workspaceDestination(workspaceWithGroup)).toBe("/desk/selling/Sales Order");
+    expect(workspaceDestination(workspaceWithGroup)).toBe("/desk/workspace/selling");
   });
 
   it("skips URL shortcuts", () => {
@@ -131,19 +133,19 @@ describe("workspaceDestination", () => {
       href: "https://example.com",
     };
     expect(workspaceDestination(workspace("docs", "Docs", { items: [external] }))).toBe(
-      "/workspace/docs",
+      "/desk/workspace/docs",
     );
   });
 
   it("falls back to the canonical page when there is no internal route", () => {
     expect(workspaceDestination(workspace("docs", "Docs", { items: [] }))).toBe(
-      "/workspace/docs",
+      "/desk/workspace/docs",
     );
   });
 
   it("encodes the workspace name in the fallback", () => {
     expect(workspaceDestination(workspace("my page", "Docs", { items: [] }))).toBe(
-      "/workspace/my%20page",
+      "/desk/workspace/my%20page",
     );
   });
 });

@@ -410,17 +410,62 @@ export function seededIcons(
 
 export type LoadResult<T> = { ok: true; value: T } | { ok: false; message: string };
 
+/**
+ * The signed-in user's arrangement, kept for the tab.
+ *
+ * `/api/desk-layout` is read every time the desktop mounts, and the desktop is
+ * the screen the user returns to from every workspace. A short cache lets the
+ * grid paint at once; a save replaces the entry with the server's own answer,
+ * and a failed read is never cached (a Retry must reach the server again).
+ */
+const DESK_LAYOUT_TTL_MS = 60_000;
+
+let deskLayoutCache: { value: DeskIcon[]; at: number } | null = null;
+let deskLayoutInflight: Promise<LoadResult<DeskIcon[]>> | null = null;
+
+/** Forget the cached arrangement (after a write or an identity change). */
+export function invalidateDeskIcons(): void {
+  deskLayoutCache = null;
+  deskLayoutInflight = null;
+}
+
+/** The cached arrangement without starting a request, or `null`. */
+export function peekDeskIcons(): DeskIcon[] | null {
+  if (deskLayoutCache === null) {
+    return null;
+  }
+  return Date.now() - deskLayoutCache.at < DESK_LAYOUT_TTL_MS
+    ? deskLayoutCache.value
+    : null;
+}
+
 function failed(outcome: Awaited<ReturnType<typeof apiGet>>, fallback: string): LoadResult<never> {
   return { ok: false, message: errorText(outcome, fallback) };
 }
 
 /** `GET /api/desk-layout`: the signed-in user's arranged icon tree. */
 export async function fetchDeskIcons(): Promise<LoadResult<DeskIcon[]>> {
-  const outcome = await apiGet("/api/desk-layout");
-  if (!outcome.ok || outcome.status < 200 || outcome.status >= 300) {
-    return failed(outcome, t("desk.desktop.load_failed"));
+  if (deskLayoutCache !== null && Date.now() - deskLayoutCache.at < DESK_LAYOUT_TTL_MS) {
+    return { ok: true, value: deskLayoutCache.value };
   }
-  return { ok: true, value: parseDeskIcons(outcome.body) };
+  if (deskLayoutInflight !== null) {
+    return deskLayoutInflight;
+  }
+  const request = (async (): Promise<LoadResult<DeskIcon[]>> => {
+    try {
+      const outcome = await apiGet("/api/desk-layout");
+      if (!outcome.ok || outcome.status < 200 || outcome.status >= 300) {
+        return failed(outcome, t("desk.desktop.load_failed"));
+      }
+      const value = parseDeskIcons(outcome.body);
+      deskLayoutCache = { value, at: Date.now() };
+      return { ok: true, value };
+    } finally {
+      deskLayoutInflight = null;
+    }
+  })();
+  deskLayoutInflight = request;
+  return request;
 }
 
 /** `PUT /api/desk-layout`: save the arrangement and draw the server's answer. */
@@ -433,7 +478,9 @@ export async function saveDeskIcons(icons: DeskIcon[]): Promise<LoadResult<DeskI
   if (!outcome.ok || outcome.status < 200 || outcome.status >= 300) {
     return failed(outcome, t("desk.desktop.save_failed"));
   }
-  return { ok: true, value: parseDeskIcons(outcome.body) };
+  const value = parseDeskIcons(outcome.body);
+  deskLayoutCache = { value, at: Date.now() };
+  return { ok: true, value };
 }
 
 /** The token classes of a folder accent; unknown or empty falls to the muted default. */

@@ -17,6 +17,7 @@
  */
 
 import { useParams } from "@solidjs/router";
+import { createMinimumLoading } from "@/lib/loading";
 import { createMemo, createSignal, onCleanup, onSettled, Show } from "solid-js";
 
 import { Button } from "@/components/ui/button";
@@ -33,7 +34,8 @@ import { Icon } from "@/app/icons";
 import { t, tOr } from "@/app/text";
 import { DashboardGrid } from "@/components/dashboard/DashboardGrid";
 import { fetchFeed } from "@/components/dashboard/data";
-import { apiGet, errorText } from "@/lib/effects";
+import { loadDoc } from "@/lib/doc-cache";
+import { loadMeta } from "@/lib/meta-cache";
 import { isSingle } from "@/lib/meta";
 import {
   dashboardBinding,
@@ -56,7 +58,9 @@ type Resolved =
       id: string;
       label: string;
       seed: ReturnType<typeof widgetInstances>;
+      mobileSeed: ReturnType<typeof widgetInstances>;
       document: { doctype: string; name: string } | null;
+      documentData: Record<string, unknown> | null;
       declaredStyle: ReturnType<typeof documentStyle>;
     };
 
@@ -94,6 +98,7 @@ export default function DashboardDocPage() {
   const name = () => params.name ?? "";
 
   const [state, setState] = createSignal<State>({ kind: "loading" });
+  const loading = createMinimumLoading(() => state().kind === "loading");
   const ready = createMemo(() => {
     const current = state();
     return current.kind === "ready" ? current : null;
@@ -112,34 +117,35 @@ export default function DashboardDocPage() {
     }
     setState({ kind: "loading" });
 
-    const metaOutcome = await apiGet(`/api/doctype/meta/${encodeURIComponent(type)}`);
+    const metaBody = await loadMeta(type);
     if (stale()) {
       return;
     }
-    if (!metaOutcome.ok || metaOutcome.status < 200 || metaOutcome.status >= 300) {
-      setState({ kind: "error", message: errorText(metaOutcome, t("views.common.load_failed", [["name", type]])) });
+    if (metaBody === null) {
+      setState({ kind: "error", message: t("views.common.load_failed", [["name", type]]) });
       return;
     }
-    if (!isDashboardMeta(metaOutcome.body)) {
+    if (!isDashboardMeta(metaBody)) {
       setState({ kind: "not-dashboard" });
       return;
     }
 
-    const path = isSingle(metaOutcome.body)
-      ? `/api/single/${encodeURIComponent(type)}`
-      : `/api/resource/${encodeURIComponent(type)}/${encodeURIComponent(docname)}`;
-    const [docOutcome, feedOutcome] = await Promise.all([apiGet(path), fetchFeed()]);
+    const single = isSingle(metaBody);
+    const [docBody, feedOutcome] = await Promise.all([
+      loadDoc(type, single ? "" : docname, single),
+      fetchFeed(),
+    ]);
     if (stale()) {
       return;
     }
-    if (!docOutcome.ok || docOutcome.status < 200 || docOutcome.status >= 300) {
-      setState({ kind: "error", message: errorText(docOutcome, t("views.common.load_failed", [["name", docname]])) });
+    if (docBody === null) {
+      setState({ kind: "error", message: t("views.common.load_failed", [["name", docname]]) });
       return;
     }
-    const doc = isRecord(docOutcome.body) ? docOutcome.body : {};
+    const doc = isRecord(docBody) ? docBody : {};
     const feed = feedOutcome.ok ? feedOutcome.value : null;
     const apps = feed?.apps ?? [];
-    const binding = dashboardBinding(metaOutcome.body, docname);
+    const binding = dashboardBinding(metaBody, docname);
 
     if (binding.kind === "link") {
       const target = stringField(doc, binding.field).trim();
@@ -159,7 +165,9 @@ export default function DashboardDocPage() {
                 id: target,
                 label: stringField(doc, "label") || target,
                 seed: [],
+                mobileSeed: [],
                 document: null,
+                documentData: isRecord(doc) ? doc : null,
                 declaredStyle: documentStyle(doc["style"]),
               }
             : {
@@ -168,7 +176,9 @@ export default function DashboardDocPage() {
                 id: target,
                 label: found.dashboard.label || stringField(doc, "label") || target,
                 seed: found.dashboard.widgets,
+                mobileSeed: found.dashboard.mobile_widgets ?? [],
                 document: null,
+                documentData: isRecord(doc) ? doc : null,
                 declaredStyle: found.dashboard.style,
               },
       });
@@ -185,7 +195,9 @@ export default function DashboardDocPage() {
           id: docname,
           label: stringField(doc, formatLabel(binding.format)) || docname,
           seed: widgetInstances(doc[formatWidgets(binding.format)]),
+          mobileSeed: [],
           document: { doctype: type, name: docname },
+          documentData: isRecord(doc) ? doc : null,
           declaredStyle: undefined,
         },
       });
@@ -204,7 +216,9 @@ export default function DashboardDocPage() {
           label:
             found.dashboard.label || stringField(doc, "label") || binding.id,
           seed: found.dashboard.widgets,
+          mobileSeed: found.dashboard.mobile_widgets ?? [],
           document: null,
+          documentData: isRecord(doc) ? doc : null,
           declaredStyle: found.dashboard.style,
         },
       });
@@ -220,7 +234,9 @@ export default function DashboardDocPage() {
           id: binding.id,
           label: stringField(doc, "label") || binding.id,
           seed: [],
+          mobileSeed: [],
           document: null,
+          documentData: isRecord(doc) ? doc : null,
           declaredStyle: documentStyle(doc["style"]),
         },
       });
@@ -252,7 +268,7 @@ export default function DashboardDocPage() {
 
   return (
     <div class="flex h-full min-h-0 flex-col overflow-auto">
-      <Show when={state().kind === "loading"}>
+      <Show when={loading()}>
         <div class="flex flex-col gap-3 p-4" role="status" aria-live="polite">
           <span class="sr-only">{t("common.loading")}</span>
           <Skeleton class="h-8 w-56" />
@@ -260,7 +276,7 @@ export default function DashboardDocPage() {
         </div>
       </Show>
 
-      <Show when={state().kind === "error"}>
+      <Show when={!loading() && state().kind === "error"}>
         <div class="p-4">
           <Notice
             message={(state() as { message: string }).message}
@@ -292,7 +308,7 @@ export default function DashboardDocPage() {
         </div>
       </Show>
 
-      <Show when={ready()}>
+      <Show when={!loading() && ready()}>
         {(current) => {
           const resolved = current().resolved;
           if (resolved.kind === "unlinked") {
@@ -344,7 +360,9 @@ export default function DashboardDocPage() {
               dashboardId={resolved.id}
               label={resolved.label}
               seed={resolved.seed}
+              mobileSeed={resolved.mobileSeed}
               document={resolved.document}
+              documentData={resolved.documentData}
               declaredStyle={resolved.declaredStyle}
             />
           );

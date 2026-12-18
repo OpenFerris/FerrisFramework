@@ -6,13 +6,28 @@ import {
   PopoverClose as SdkPopoverClose,
   PopoverTitle as SdkPopoverTitle,
   PopoverDescription as SdkPopoverDescription,
-  PopoverArrow as SdkPopoverArrow
+  PopoverArrow as SdkPopoverArrow,
+  createPopoverController
 } from "@ui-sdk/solid/popover"
-import { omit } from "solid-js"
+import { Show, createContext, omit, useContext } from "solid-js"
+import type { JSX } from "@solidjs/web"
 
+import { AppSheet } from "@/app/app-sheet"
 import { cn } from "@/lib/utils"
 type PopoverProps = ComponentProps<typeof SdkPopover>
-const Popover = (props: PopoverProps) => <SdkPopover {...props} />
+const PopoverControl = createContext<{ close: () => void }>()
+const phone = (): boolean =>
+  typeof window !== "undefined" &&
+  typeof window.matchMedia === "function" &&
+  window.matchMedia("(width < 48rem)").matches
+const Popover = (props: PopoverProps) => {
+  const controller = createPopoverController()
+  return (
+    <PopoverControl value={{ close: () => controller.close() }}>
+      <SdkPopover controller={controller} {...props} />
+    </PopoverControl>
+  )
+}
 type PopoverTriggerProps = Omit<
   ComponentProps<typeof SdkPopoverTrigger>,
   "class"
@@ -36,18 +51,29 @@ type PopoverContentProps = Omit<
 }
 const PopoverContent = (props: PopoverContentProps) => {
   const others = omit(props, "class", "children")
+  const control = useContext(PopoverControl)
+  const base = cn(
+    "flex flex-col gap-4 rounded-md bg-popover p-4 text-sm text-popover-foreground shadow-md ring-1 ring-foreground/10 duration-[var(--motion-base)] ease-[var(--motion-ease-out)] data-ending-style:animate-out data-ending-style:fade-out-0 data-ending-style:zoom-out-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 z-50 w-72 origin-(--transform-origin) outline-hidden",
+    { "ferris-app-sheet-host": phone() },
+    props.class,
+  )
   return (
-    <>
-      <SdkPopoverContent
-        class={cn(
-          "flex flex-col gap-4 rounded-md bg-popover p-4 text-sm text-popover-foreground shadow-md ring-1 ring-foreground/10 duration-100 data-ending-style:animate-out data-ending-style:fade-out-0 data-ending-style:zoom-out-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 z-50 w-72 origin-(--transform-origin) outline-hidden",
-          props.class
-        )}
-        {...others}
+    <SdkPopoverContent class={base} {...others}>
+      <Show
+        when={phone() && control !== undefined}
+        fallback={props.children as unknown as JSX.Element}
       >
-        {props.children}
-      </SdkPopoverContent>
-    </>
+        <AppSheet
+          open
+          role="presentation"
+          class="ferris-app-sheet-panel--popover"
+          bodyClass="p-3"
+          onClose={() => control?.close()}
+        >
+          {props.children as unknown as JSX.Element}
+        </AppSheet>
+      </Show>
+    </SdkPopoverContent>
   )
 }
 type PopoverCloseButtonProps = Omit<

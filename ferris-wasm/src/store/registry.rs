@@ -51,6 +51,8 @@ pub struct PluginStore {
     /// cache so a descriptor read never re-enters the guest.
     pub(super) descriptors:
         RwLock<HashMap<String, crate::ferris::framework::descriptor::Descriptor>>,
+    /// Runtime routes and methods loaded from each app world's fixture rows.
+    pub(super) host_definitions: RwLock<HashMap<String, Arc<crate::descriptor::HostDefinitions>>>,
     /// Name of the most recently swapped app; the default for the name-less
     /// accessors (doctype events, jobs, `describe`).
     pub(super) current: RwLock<Option<String>>,
@@ -202,6 +204,7 @@ impl PluginStore {
             process_only: RwLock::new(std::collections::HashSet::new()),
             app_instances: RwLock::new(HashMap::new()),
             descriptors: RwLock::new(HashMap::new()),
+            host_definitions: RwLock::new(HashMap::new()),
             current: RwLock::new(None),
             synced: Mutex::new(HashMap::new()),
             outbox_ready: AtomicBool::new(false),
@@ -252,6 +255,27 @@ impl PluginStore {
         self.descriptors
             .write()
             .insert(name.to_string(), descriptor);
+    }
+
+    /// Store the fixture-defined routes and methods of `name`, replacing any
+    /// previous set from an earlier load of the same app.
+    pub fn set_host_definitions(
+        &self,
+        name: &str,
+        definitions: crate::descriptor::HostDefinitions,
+    ) {
+        self.host_definitions
+            .write()
+            .insert(name.to_string(), Arc::new(definitions));
+    }
+
+    /// The fixture-defined runtime surface of `name`, when loaded.
+    #[must_use]
+    pub fn host_definitions_of(
+        &self,
+        name: &str,
+    ) -> Option<Arc<crate::descriptor::HostDefinitions>> {
+        self.host_definitions.read().get(name).cloned()
     }
 
     pub fn set_dev_trust_declared(&self, trusted: bool) {

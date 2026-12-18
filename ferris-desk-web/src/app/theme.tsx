@@ -70,6 +70,23 @@ function initialThemeId(): string {
   return prefersDark() ? "dark" : "light";
 }
 
+/** Keep the browser/PWA chrome (status bar, toolbar edge) on the app theme. */
+function syncNativeThemeColor(): void {
+  if (typeof document === "undefined") {
+    return;
+  }
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta === null) {
+    return;
+  }
+  const value = getComputedStyle(document.documentElement)
+    .getPropertyValue("--native-chrome")
+    .trim();
+  if (value !== "") {
+    meta.setAttribute("content", value);
+  }
+}
+
 /** Paint one theme on the document, palette included. */
 export function applyTheme(spec: ThemeSpec): void {
   if (typeof document === "undefined") {
@@ -92,6 +109,7 @@ export function applyTheme(spec: ThemeSpec): void {
     if (style !== null) {
       style.textContent = "";
     }
+    syncNativeThemeColor();
     return;
   }
   if (style === null) {
@@ -103,6 +121,7 @@ export function applyTheme(spec: ThemeSpec): void {
     .map(([name, value]) => `--${name.replace(/^--/, "")}:${value};`)
     .join("");
   style.textContent = `:root{${declarations}}`;
+  syncNativeThemeColor();
 }
 
 export function ThemeProvider(props: { children?: JSX.Element }): JSX.Element {

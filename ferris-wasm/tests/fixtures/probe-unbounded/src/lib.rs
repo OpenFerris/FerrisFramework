@@ -30,40 +30,7 @@ impl Guest for ProbeUnbounded {
                 ferris::framework::descriptor::Declaration::AuthMode(
                     ferris::framework::types::RouteAuth::None,
                 ),
-                ferris::framework::descriptor::Declaration::Route(
-                    ferris::framework::descriptor_network::Route {
-                        id: "probe".to_string(),
-                        method: "*".to_string(),
-                        path: "/probe".to_string(),
-                        kind: ferris::framework::descriptor_network::RouteKind::Http,
-                        auth: None,
-                        body_limit: None,
-                        tls_server: None,
-                        listener: None,
-                    },
-                ),
-                ferris::framework::descriptor::Declaration::Route(
-                    ferris::framework::descriptor_network::Route {
-                        id: "probe-stream".to_string(),
-                        method: "GET".to_string(),
-                        path: "/probe-stream".to_string(),
-                        kind: ferris::framework::descriptor_network::RouteKind::Stream,
-                        auth: None,
-                        body_limit: None,
-                        tls_server: None,
-                        listener: None,
-                    },
-                ),
-                ferris::framework::descriptor::Declaration::Method(
-                    ferris::framework::descriptor_ui::Method {
-                        name: "probe.echo".to_string(),
-                        params: Vec::new(),
-                        returns: "json".to_string(),
-                        description: "Echo the probe marker".to_string(),
-                        overrides: false,
-                    },
-                ),
-            ],
+                                                            ],
             version: None,
         })
     }

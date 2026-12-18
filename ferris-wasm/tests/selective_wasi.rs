@@ -122,8 +122,8 @@ async fn reference_component_instantiates_and_describes() {
         .await
         .expect("describe() over the selective linker");
     assert!(
-        !desc.workspaces().is_empty(),
-        "reference guest must declare workspaces, got {desc:?}"
+        !desc.locales().is_empty(),
+        "reference guest must declare its locale, got {desc:?}"
     );
 }
 

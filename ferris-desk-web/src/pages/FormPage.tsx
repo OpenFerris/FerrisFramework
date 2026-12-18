@@ -14,9 +14,11 @@
  */
 
 import { on } from "@/lib/solid-compat";
+import { useDeskModule, useWorkspaceRoute } from "@/app/workspace-route";
 
-import { useLocation, useNavigate, useParams, useSearchParams } from "@solidjs/router";
-import { createSignal, createTrackedEffect, lazy, Loading, onCleanup, Show } from "solid-js";
+import { useLocation, useParams, useSearchParams } from "@solidjs/router";
+import { useViewTransitionNavigate } from "@/app/view-transition";
+import { createMemo, createSignal, createTrackedEffect, lazy, Loading, onCleanup, Show } from "solid-js";
 
 import { MissingArtifact } from "@/components/MissingArtifact";
 import { FormBody } from "@/components/form/FormBody";
@@ -60,15 +62,20 @@ const LAYOUT_SEGMENT = "layout";
 
 export default function FormPage() {
   const params = useParams();
-  const navigate = useNavigate();
+  const navigate = useViewTransitionNavigate();
   const location = useLocation();
   const [search] = useSearchParams();
 
-  const moduleName = () => params.module ?? "";
-  const doctype = () => params.doctype ?? "";
-  const documentName = () => params.name ?? "";
-  const isNew = () => documentName() === "";
-  const isLayout = () => documentName() === LAYOUT_SEGMENT;
+  // The route values are memos, not plain functions: the loader and the
+  // actions call them after an `await`, where the router context is no longer
+  // under a reactive root. A memo is computed under this component's owner and
+  // can be read anywhere afterwards.
+  const moduleName = createMemo(() => useDeskModule());
+  const workspace = useWorkspaceRoute();
+  const doctype = createMemo(() => params.doctype ?? "");
+  const documentName = createMemo(() => params.name ?? "");
+  const isNew = createMemo(() => documentName() === "");
+  const isLayout = createMemo(() => documentName() === LAYOUT_SEGMENT);
   /** The app-declared whole view for this doctype, or `null`. */
   const viewExtension = useFormViewExtension(doctype);
   const restoreToken = (): string | null => {
@@ -250,7 +257,10 @@ export default function FormPage() {
           ? t("components.form.aria.layout_editor")
           : t("components.form.aria.document_form")
       }
-      class="flex min-w-0 flex-col lg:h-full lg:min-h-0"
+      class={[
+        "flex min-w-0 max-w-full flex-col overflow-x-hidden lg:h-full lg:min-h-0",
+        { "ferris-content-enter": form.view() !== null },
+      ]}
     >
       <Show when={form.missing()}>{(wasm) => <MissingArtifact failure={wasm()} />}</Show>
 
@@ -288,6 +298,7 @@ export default function FormPage() {
             <FormTopBar
               view={current()}
               module={moduleName()}
+              workspace={workspace?.name ?? null}
               titleField={form.titleField()}
               sidebarOpen={sidebarOpen()}
               restoreToken={restoreToken()}

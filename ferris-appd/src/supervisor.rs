@@ -970,6 +970,14 @@ impl AppQueue {
         })
     }
 
+    /// Replace the host-facing descriptor with one enriched from the app
+    /// world's fixture definitions (routes/methods live in fixtures).
+    #[must_use]
+    pub fn with_descriptor(mut self, descriptor: ProcessDescriptor) -> Self {
+        self.descriptor = descriptor;
+        self
+    }
+
     /// The descriptor the app declared at boot.
     #[must_use]
     #[allow(clippy::missing_const_for_fn)]

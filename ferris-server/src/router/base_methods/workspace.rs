@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use ferris_api::{ApiState, MethodHandler, desk::workspace_module_page, workspace_store};
+use ferris_api::{ApiState, MethodHandler, desk::workspace_module_page_for, workspace_store};
 use ferris_core::{DocumentError, Error, Result, Value};
 
 use super::{WORKSPACE_GET_METHOD, WORKSPACE_LIST_METHOD, current_user, from_params, to_value};
@@ -21,7 +21,7 @@ impl MethodHandler for WorkspaceListMethod {
         let pages = workspace_store::load_pages_for(&self.api.pool, Some(&user), false).await?;
         let mut out = Vec::with_capacity(pages.len());
         for page in &pages {
-            out.push(to_value(&workspace_module_page(page))?);
+            out.push(to_value(&workspace_module_page_for(page, Some(&user)))?);
         }
         Ok(Value::Array(out))
     }
@@ -49,7 +49,7 @@ impl MethodHandler for WorkspaceGetMethod {
                     name: params.name.clone(),
                 })
             })?;
-        to_value(&workspace_module_page(&page))
+        to_value(&workspace_module_page_for(&page, Some(&user)))
     }
 }
 

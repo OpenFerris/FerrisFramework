@@ -25,7 +25,7 @@
 
 import { createContext, createSignal, useContext } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { useNavigate } from "@solidjs/router";
+import { useViewTransitionNavigate } from "@/app/view-transition";
 
 import { t } from "@/app/text";
 import { useSession } from "@/app/session";
@@ -448,7 +448,7 @@ const ActionRunnerContext = createContext<ActionRunner>();
  * needs the signed-in identity and the one navigate function.
  */
 export function ActionRunnerProvider(props: { children?: JSX.Element }): JSX.Element {
-  const navigate = useNavigate();
+  const navigate = useViewTransitionNavigate();
   const session = useSession();
   const runner = createActionRunner({
     navigate: (href) => void navigate(href),

@@ -10,8 +10,8 @@
  * with no links pins itself; the website/reload/help rows follow the Desk.
  */
 
-import { createMemo, createSignal, For, onSettled, Show } from "solid-js";
-import { useNavigate } from "@solidjs/router";
+import { createMemo, For, Show } from "solid-js";
+import { useViewTransitionNavigate } from "./view-transition";
 
 import {
   DropdownMenu,
@@ -25,15 +25,12 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import {
-  firstRoute,
   safeHref,
   workspaceGroups,
   workspacePageRoute,
   type Workspace,
   type WorkspaceItem,
 } from "@/lib/modules";
-import { fetchWorkspacePages, pageNamesWithBlocks } from "@/lib/workspaces";
-
 import { Icon } from "./icons";
 import { st } from "./text";
 import type { DeskIcon, SiteSettings } from "./types";
@@ -53,25 +50,14 @@ export interface WorkspaceSwitcherProps {
 }
 
 export function WorkspaceSwitcher(props: WorkspaceSwitcherProps) {
-  const navigate = useNavigate();
+  const navigate = useViewTransitionNavigate();
   const active = (): Workspace | undefined => props.workspaces[props.activeIndex];
   const groups = createMemo(() => workspaceGroups(props.icons, props.workspaces));
   const website = () => safeHref(props.site?.home_page ?? "");
 
-  // The page list is the one feed that carries blocks; a workspace with one
-  // opens `/workspace/{name}`, anything else keeps its first-link behaviour.
-  // The fetch is shared with the desk grid (and cached per tab).
-  const [pages, setPages] = createSignal<Set<string>>(new Set());
-  onSettled(() => {
-    void (async () => {
-      const result = await fetchWorkspacePages();
-      if (result.ok) {
-        setPages(pageNamesWithBlocks(result.value));
-      }
-    })();
-  });
-  const routeOf = (workspace: Workspace): string | null =>
-    pages().has(workspace.name) ? workspacePageRoute(workspace.name) : firstRoute(workspace);
+  // Every workspace opens its native page; the page itself explains a missing
+  // dashboard binding instead of silently landing on the first link.
+  const routeOf = (workspace: Workspace): string => workspacePageRoute(workspace.name);
 
   const pinAndSelect = (workspace: Workspace, route: string | null) => {
     props.onPin(workspace.name);
@@ -113,7 +99,7 @@ export function WorkspaceSwitcher(props: WorkspaceSwitcherProps) {
         </Show>
       </DropdownMenuTrigger>
 
-      <DropdownMenuContent align="start" side={props.expanded ? "bottom" : "right"} class="w-64">
+      <DropdownMenuContent align="start" side={props.expanded ? "bottom" : "right"} class="w-64" data-nav-root="">
         <DropdownMenuItem onSelect={() => navigate("/desk")}>
           <Icon name="grid" class="size-4" />
           {st("nav.desk")}
@@ -123,7 +109,7 @@ export function WorkspaceSwitcher(props: WorkspaceSwitcherProps) {
             <Icon name="folder" class="size-4" />
             {st("nav.workspaces")}
           </DropdownMenuSubTrigger>
-          <DropdownMenuSubContent class="w-64">
+          <DropdownMenuSubContent class="w-64" data-nav-root="">
             <For each={groups()}>
               {(group) => (
                 <Show
@@ -149,7 +135,7 @@ export function WorkspaceSwitcher(props: WorkspaceSwitcherProps) {
                         <Icon name={folder().icon || "folder"} class="size-4" />
                         {folder().label ?? folder().id}
                       </DropdownMenuSubTrigger>
-                      <DropdownMenuSubContent class="w-64">
+                      <DropdownMenuSubContent class="w-64" data-nav-root="">
                         <For each={group.workspaces}>
                           {(workspace) => (
                             <WorkspaceRow
@@ -191,7 +177,7 @@ export function WorkspaceSwitcher(props: WorkspaceSwitcherProps) {
             <Icon name="settings" class="size-4" />
             {st("desk.header.appearance")}
           </DropdownMenuSubTrigger>
-          <DropdownMenuSubContent class="w-56">
+          <DropdownMenuSubContent class="w-56" data-nav-root="">
             <DropdownMenuItem onSelect={() => props.onOpenTheme()}>
               <Icon name="palette" class="size-4" />
               {st("desk.theme.change")}
@@ -259,7 +245,7 @@ function WorkspaceRow(props: {
             </span>
           </Show>
         </DropdownMenuSubTrigger>
-        <DropdownMenuSubContent class="w-64">
+        <DropdownMenuSubContent class="w-64" data-nav-root="">
           <DropdownMenuItem onSelect={() => props.onSelect(props.workspace, route())}>
             <Icon name="panel" class="size-4" />
             {st("desk.header.workspace_fallback")}
@@ -298,7 +284,7 @@ function WorkspaceLinks(props: {
               <Icon name={item.icon || "folder"} class="size-4" />
               {item.label}
             </DropdownMenuSubTrigger>
-            <DropdownMenuSubContent class="w-64">
+            <DropdownMenuSubContent class="w-64" data-nav-root="">
               <WorkspaceLinks items={item.children} onSelect={props.onSelect} />
             </DropdownMenuSubContent>
           </DropdownMenuSub>

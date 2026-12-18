@@ -74,12 +74,12 @@ const GRID =
 const GRID_COMPACT = "grid grid-cols-2 gap-x-2 gap-y-3 sm:grid-cols-4 sm:gap-x-3 sm:gap-y-4";
 
 /**
- * The icon square: 56 px on a phone, 64 px when there is room, and never wider
+ * The icon square: 64 px on a phone, 80 px when there is room, and never wider
  * than its column (`w-full` + `max-w`) so the same grid survives the narrower
  * folder dialog without overflowing it.
  */
 const SQUARE =
-  "ferris-tile flex aspect-square w-full max-w-16 items-center justify-center rounded-2xl ring-1 ring-border/50 outline-none transition-[transform,box-shadow] duration-150 hover:-translate-y-0.5 hover:ring-border focus-visible:ring-3 focus-visible:ring-ring/50 sm:max-w-20";
+  "ferris-tile flex aspect-square w-full max-w-16 items-center justify-center rounded-2xl ring-1 ring-border/50 outline-none sm:max-w-20";
 
 /** The caption: always visible, two lines at most, and two lines tall even when short. */
 const CAPTION =
@@ -110,7 +110,7 @@ function isCustomGlyph(value: string): boolean {
 /**
  * The class an icon wears inside a tile.
  *
- * - A Lucide glyph is a mark inside the square (`size-7`).
+ * - A Lucide glyph is a mark inside the square (`size-8`/`size-9`).
  * - Line-art SVG or an image URL fills the square, clipped to its radius.
  * - Artwork that paints its own plate (a gradient-filled brand mark) is bled
  *   past the plate's own inset so the tile is covered edge to edge with no
@@ -118,7 +118,7 @@ function isCustomGlyph(value: string): boolean {
  */
 function tileIconClass(value: string): string {
   if (!isCustomGlyph(value)) {
-    return "size-7 sm:size-8";
+    return "size-8 sm:size-9";
   }
   const bleed = isSvgMarkup(value) && svgHasPlate(value) ? " [&>svg]:scale-[1.28]" : "";
   return `size-full shrink-0 overflow-hidden rounded-2xl [&>svg]:rounded-tl-none ${bleed}`;
@@ -171,7 +171,7 @@ export function DesktopIconGrid(props: GridProps) {
           <li
             data-icon={icon.id}
             class={cn(
-              "group/tile relative flex w-full max-w-28 flex-col items-center justify-self-center rounded-xl p-1 transition-colors hover:bg-accent/50 focus-within:bg-accent/50 aria-[current=true]:bg-accent/60",
+              "group/tile relative flex w-full max-w-28 flex-col items-center justify-self-center rounded-xl transition-colors duration-[var(--motion-base)] aria-[current=true]:bg-accent/60",
               {
                 "opacity-60": icon.hidden === true,
                 "cursor-grab": props.editing() && icon.hidden !== true,
@@ -247,8 +247,8 @@ function WorkspaceTile(props: {
         data-workspace={props.icon.id}
         title={hidden() ? accessible() : label()}
         aria-label={hidden() ? accessible() : label()}
-        class="group flex w-full min-w-0 flex-col items-center rounded-xl outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-        onDblClick={() => {
+        class="group flex w-full min-w-0 flex-col items-center rounded-xl p-1 pt-3 outline-none transition-colors duration-[var(--motion-base)] hover:bg-accent/60 focus-visible:bg-accent/60 focus-visible:ring-3 focus-visible:ring-ring/50"
+        onClick={() => {
           if (!props.editing()) {
             props.onOpen(props.icon.id);
           }
@@ -361,11 +361,7 @@ function FolderTile(props: {
   onAction: (action: string, id: string, value: string) => void;
 }) {
   const label = () => props.icon.label || props.icon.id;
-  const count = () => (props.icon.items ?? []).length;
-  const caption = () =>
-    count() === 0
-      ? t("desk.folder.empty_caption", [["label", label()]])
-      : `${label()} (${count()})`;
+  const caption = () => label();
   const highlighted = () => props.over()?.id === props.icon.id;
   const glyph = () => folderGlyph(props.icon.icon);
   const custom = () => isCustomGlyph(glyph());
@@ -386,11 +382,11 @@ function FolderTile(props: {
         data-folder={props.icon.id}
         title={label()}
         aria-label={label()}
-        class="group flex w-full min-w-0 flex-col items-center rounded-xl outline-none"
+        class="group flex w-full min-w-0 flex-col items-center rounded-xl p-1 pt-3 outline-none transition-colors duration-[var(--motion-base)] hover:bg-accent/60 focus-visible:bg-accent/60 focus-visible:ring-3 focus-visible:ring-ring/50"
       >
         <span
           class={cn(
-            "ferris-desk-folder-wrap mt-2 flex w-full justify-center",
+            "ferris-desk-folder-wrap flex w-full justify-center",
             highlighted() && "is-highlighted",
           )}
           style={surfaceVars()}
@@ -398,7 +394,7 @@ function FolderTile(props: {
           <span
             class={cn(
               SQUARE,
-              "ferris-desk-folder-shape rounded-tl-none ring-0 hover:translate-y-0 hover:ring-0 focus-visible:ring-0",
+              "ferris-desk-folder-shape rounded-tl-none ring-0",
               custom()
                 ? "bg-[var(--ferris-folder-accent)]"
                 : folderColorClass(props.icon.color),

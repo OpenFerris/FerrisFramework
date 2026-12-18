@@ -40,9 +40,12 @@ import { Notice, PageHeader, PageLoading } from "@/components/ui/page";
 import { t, tOr } from "@/app/text";
 import { Icon } from "@/app/icons";
 import { useSession } from "@/app/session";
+import { useDeskModule } from "@/app/workspace-route";
+import { useRememberCollectionView } from "@/app/collection-view";
 import { useCollectionActions } from "@/lib/collection-actions";
-import { apiGet, apiRequest, errorText, pushToast } from "@/lib/effects";
+import { apiRequest, errorText, pushToast } from "@/lib/effects";
 import { canWrite, readListMeta } from "@/lib/list-meta";
+import { loadMeta } from "@/lib/meta-cache";
 import { asRow, rowName } from "@/lib/rows";
 import {
   GANTT_PAGE,
@@ -88,14 +91,11 @@ function isListBody(body: unknown): body is ListBody {
 }
 
 async function fetchMeta(doctype: string): Promise<unknown> {
-  const outcome = await apiGet(`/api/doctype/meta/${encodeURIComponent(doctype)}`);
-  if (!outcome.ok) {
-    throw new Error(outcome.message);
+  const body = await loadMeta(doctype);
+  if (body === null) {
+    throw new Error(t("views.common.metadata_failed", [["doctype", doctype]]));
   }
-  if (outcome.status < 200 || outcome.status >= 300) {
-    throw new Error(errorText(outcome, t("views.common.metadata_failed", [["doctype", doctype]])));
-  }
-  return outcome.body;
+  return body;
 }
 
 async function fetchRows(doctype: string): Promise<ListBody> {
@@ -129,11 +129,12 @@ export default function GanttPage() {
   const session = useSession();
 
   const doctype = () => params.doctype ?? "";
-  const routeModule = () => params.module ?? "";
+  const routeModule = createMemo(() => useDeskModule());
 
   const [config, setConfig] = createSignal<GanttConfig | null>(null);
   /** The raw `DynMeta` payload: the collection bar reads it, see below. */
   const [metaRaw, setMetaRaw] = createSignal<unknown>(null);
+  useRememberCollectionView(doctype, "gantt", () => metaRaw() !== null);
   const [rows, setRows] = createSignal<JsonValue[]>([]);
   const [total, setTotal] = createSignal(0);
   const [loading, setLoading] = createSignal(true);

@@ -14,11 +14,15 @@ import { readListMeta } from "./list-meta";
 import {
   COLLECTION_VIEWS,
   collectionRoute,
+  collectionViewRoute,
+  declaredDefaultView,
+  effectiveCollectionView,
+  isCollectionView,
   viewEnabled,
   viewModes,
 } from "./list-views";
 
-function meta(flags: Record<string, boolean> = {}) {
+function meta(flags: Record<string, unknown> = {}) {
   return readListMeta({ name: "Task", in_list_view: true, ...flags });
 }
 
@@ -33,6 +37,15 @@ describe("collectionRoute", () => {
     );
     expect(collectionRoute("report", "test", "Sales Invoice")).toBe(
       "/desk/test/Sales%20Invoice/report",
+    );
+  });
+
+  it("names the list explicitly for the view switcher", () => {
+    expect(collectionViewRoute("list", "test", "Sales Invoice")).toBe(
+      "/desk/test/Sales%20Invoice/list",
+    );
+    expect(collectionViewRoute("calendar", "test", "Sales Invoice")).toBe(
+      "/desk/test/Sales%20Invoice/calendar",
     );
   });
 });
@@ -94,12 +107,44 @@ describe("viewModes", () => {
   it("builds every mode from the declared route", () => {
     const modes = viewModes(meta({ in_kanban: true }), "test", "Sales Invoice");
     expect(modes.map((mode) => mode.href)).toEqual([
-      "/desk/test/Sales%20Invoice",
+      "/desk/test/Sales%20Invoice/list",
       "/desk/test/Sales%20Invoice/kanban",
+    ]);
+  });
+
+  it("names the explicit view inside a workspace too", () => {
+    const modes = viewModes(meta({ in_calendar: true }), "test", "Sales Invoice", "sales");
+    expect(modes.map((mode) => mode.href)).toEqual([
+      "/desk/workspace/sales/Sales%20Invoice?view=list",
+      "/desk/workspace/sales/Sales%20Invoice?view=calendar",
     ]);
   });
 
   it("has no mode before the metadata arrives", () => {
     expect(viewModes(null, "test", "Task")).toEqual([]);
+  });
+});
+
+describe("default and remembered collection views", () => {
+  it("defaults to the list when default_view is absent or disabled", () => {
+    expect(declaredDefaultView(meta())).toBe("list");
+    expect(declaredDefaultView(meta({ default_view: "calendar" }))).toBe("list");
+    expect(declaredDefaultView(meta({ default_view: "calendar", in_calendar: true }))).toBe(
+      "calendar",
+    );
+  });
+
+  it("keeps a remembered view ahead of default_view while it is enabled", () => {
+    const declared = meta({ in_calendar: true, in_kanban: true, default_view: "calendar" });
+    expect(effectiveCollectionView(declared, null)).toBe("calendar");
+    expect(effectiveCollectionView(declared, "kanban")).toBe("kanban");
+    expect(effectiveCollectionView(declared, "list")).toBe("list");
+    expect(effectiveCollectionView(declared, "tree")).toBe("calendar");
+  });
+
+  it("recognises only the six collection view ids", () => {
+    expect(isCollectionView("calendar")).toBe(true);
+    expect(isCollectionView("timeline")).toBe(false);
+    expect(isCollectionView(null)).toBe(false);
   });
 });

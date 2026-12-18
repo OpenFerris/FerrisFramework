@@ -577,14 +577,9 @@ impl PluginPool {
     }
 
     fn publish_description(&self, described: &crate::ferris::framework::descriptor::Descriptor) {
-        let methods = described
-            .methods()
-            .into_iter()
-            .map(MethodSpec::from)
-            .collect();
         *self.described.write() = Some(Arc::new(Description {
             descriptor: Arc::new(described.clone()),
-            methods,
+            methods: Vec::new().into(),
         }));
         *self.network.write() = Some(NetworkSpec::from(described));
     }
@@ -639,6 +634,36 @@ impl PluginPool {
     #[must_use]
     pub fn network(&self) -> Option<NetworkSpec> {
         self.network.read().clone()
+    }
+
+    /// Replace the host-side routes and API methods with the definitions
+    /// loaded from the app world's fixtures. The WIT descriptor still owns
+    /// capabilities, network policy and auth defaults.
+    pub(crate) fn apply_host_definitions(
+        &self,
+        definitions: &crate::descriptor::HostDefinitions,
+    ) -> FResult<()> {
+        let described = self.described.read().clone();
+        let Some(described) = described else {
+            return Err(WasmError::Instantiate {
+                name: self.name.clone(),
+                source: wasmtime::Error::msg(
+                    "host definitions arrived before describe() published a description",
+                ),
+            });
+        };
+        *self.described.write() = Some(Arc::new(Description {
+            descriptor: Arc::clone(&described.descriptor),
+            methods: definitions.methods.clone().into(),
+        }));
+        let network = self
+            .network
+            .read()
+            .clone()
+            .unwrap_or_else(|| NetworkSpec::from(described.descriptor.as_ref()))
+            .with_routes(definitions.routes.clone());
+        *self.network.write() = Some(network);
+        Ok(())
     }
 
     /// The effective capability grant every instance of this app enforces.

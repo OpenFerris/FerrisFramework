@@ -10,7 +10,7 @@
  */
 
 import { createRouter, memoryHistory } from "@solidjs/router";
-import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
+import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { installCatalogue } from "@/lib/translate";
@@ -87,6 +87,7 @@ Element.prototype.scrollIntoView = () => undefined;
 Element.prototype.getAnimations = () => [];
 
 const CATALOGUE = {
+  "desk.nav.search": "Search",
   "desk.topbar.user_menu": "Open user menu",
   "desk.topbar.home": "Home",
   "desk.notifications.title": "Notifications",
@@ -112,12 +113,18 @@ function bar() {
     <TopBar
       user={USER}
       workspaces={[]}
+      activeWorkspace={null}
       site={DEFAULT_SITE_SETTINGS}
       crumbs={[]}
       unread={0}
       onOpenNotifications={() => undefined}
       onOpenTheme={() => undefined}
+      onOpenSearch={() => undefined}
+      onOpenProfile={() => undefined}
+      onBack={() => undefined}
+      onToggleSidebar={() => undefined}
       notificationsOpen={false}
+      profileOpen={false}
     />
   );
 }
@@ -182,15 +189,18 @@ describe("TopBar account actions", () => {
   it("offers the account menu and the bell on the desk grid", () => {
     renderBar("/desk");
 
-    expect(screen.getByLabelText("Open user menu")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Notifications" })).toBeTruthy();
+    expect(screen.getAllByLabelText("Open user menu").length).toBeGreaterThan(0);
+    expect(screen.getAllByRole("button", { name: "Notifications" }).length).toBeGreaterThan(0);
   });
 
-  it("keeps them out of every other desk route", () => {
+  it("keeps the phone's account cluster on every desk route", () => {
     renderBar("/desk/Users/User");
 
-    expect(screen.queryByLabelText("Open user menu")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Notifications" })).toBeNull();
+    // The mobile bar owns search, the bell and the avatar on every route; the
+    // desktop rail keeps its own copies, so both labels stay reachable here.
+    expect(screen.getByLabelText("Search")).toBeTruthy();
+    expect(screen.getByLabelText("Open user menu")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Notifications" })).toBeTruthy();
   });
 });
 
@@ -303,5 +313,67 @@ describe("TopBar global actions", () => {
     expect(
       menu.compareDocumentPosition(primary) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
+  });
+});
+
+describe("TopBar phone route row", () => {
+  const routeRow = (): HTMLElement | null =>
+    document.querySelector<HTMLElement>(".ferris-topbar.border-b");
+
+  it("drops the route row on phones when the view contributes nothing", async () => {
+    renderBar("/desk/workspace/ops");
+
+    await waitFor(() => expect(routeRow()).toBeTruthy());
+    expect(routeRow()?.classList.contains("max-md:hidden")).toBe(true);
+  });
+
+  it("keeps the route row when an action is present", async () => {
+    mocks.form.current = {
+      status: null,
+      saving: false,
+      primary: { label: "Edit", disabled: false, run: vi.fn() },
+      groups: [],
+      actions: [],
+      buttons: [],
+    };
+
+    renderBar("/desk/workspace/ops");
+
+    await waitFor(() => expect(routeRow()).toBeTruthy());
+    expect(routeRow()?.classList.contains("max-md:hidden")).toBe(false);
+  });
+
+  it("keeps the route row for a full-screen chrome title", async () => {
+    mocks.form.current = {
+      status: null,
+      saving: false,
+      primary: null,
+      groups: [],
+      actions: [],
+      buttons: [],
+      chrome: { fullscreen: true, title: "Ops" },
+    };
+
+    renderBar("/desk/workspace/ops");
+
+    await waitFor(() => expect(routeRow()).toBeTruthy());
+    expect(routeRow()?.classList.contains("max-md:hidden")).toBe(false);
+  });
+
+  it("drops an empty full-screen row when it has no title or surviving action", async () => {
+    mocks.form.current = {
+      status: null,
+      saving: false,
+      primary: { label: "Hidden in full screen", disabled: false, run: vi.fn() },
+      groups: [{ items: [{ label: "Hidden too", run: vi.fn() }] }],
+      actions: [],
+      buttons: [],
+      chrome: { fullscreen: true, title: null },
+    };
+
+    renderBar("/desk/workspace/ops");
+
+    await waitFor(() => expect(routeRow()).toBeTruthy());
+    expect(routeRow()?.classList.contains("max-md:hidden")).toBe(true);
   });
 });

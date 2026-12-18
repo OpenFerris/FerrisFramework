@@ -98,12 +98,6 @@ export function trail(
   const home = st("nav.desk");
 
   if (segments[0] !== "desk") {
-    if (segments.length === 2 && segments[0] === "workspace") {
-      return [
-        link(home, "/desk"),
-        current(labels.workspace(percentDecode(segments[1] ?? ""))),
-      ];
-    }
     if (segments.length === 2 && segments[0] === "report") {
       return [plain(st("desk.breadcrumb.report")), current(segments[1] ?? "")];
     }
@@ -132,6 +126,36 @@ export function trail(
       ];
     }
     return [];
+  }
+
+  // `/desk/workspace/:workspace[/:doctype[/new|/:name]]`: the workspace owns
+  // the second segment, so the generic module branch must not read it as one.
+  if (segments[1] === "workspace") {
+    const rawWorkspace = segments[2] ?? "";
+    const workspaceName = percentDecode(rawWorkspace);
+    const workspaceBase = `/desk/workspace/${rawWorkspace}`;
+    const workspaceLabel =
+      active !== null && active.name === workspaceName
+        ? active.label
+        : labels.workspace(workspaceName);
+    const head = [link(home, "/desk"), link(workspaceLabel, workspaceBase)];
+    const rawDoctype = segments[3];
+    if (rawDoctype === undefined) {
+      return head;
+    }
+    const doctypeLabel = labels.doctype(percentDecode(rawDoctype));
+    const doctypeBase = `${workspaceBase}/${rawDoctype}`;
+    const tail = segments[4];
+    if (tail === undefined) {
+      return [...head, current(doctypeLabel)];
+    }
+    return [
+      ...head,
+      link(doctypeLabel, doctypeBase),
+      tail === "new"
+        ? current(st("desk.breadcrumb.new"))
+        : current(percentDecode(tail)),
+    ];
   }
 
   const module = segments[1];

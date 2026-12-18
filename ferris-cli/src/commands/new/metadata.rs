@@ -1,22 +1,29 @@
-//! The app's durable metadata tree, generated at the source root.
+//! The app's durable metadata tree, generated under `world/`.
 //!
 //! `DocTypes` are files, not `describe()` declarations. The scaffold ships the
 //! exact layout the host reads from the world:
 //!
 //! ```text
-//! doctypes/Task.json      one DoctypeMeta JSON per file
-//! fixtures/task.json      reference rows, upserted by `name`
-//! hooks.json              doc events and cron schedules (both applied)
-//! reports/                Report rows
-//! print_formats/          Print Format rows
-//! server_scripts/         Server Script rows
-//! client_scripts/         Client Script rows
-//! actions/                managed DocType Action rows
+//! world/plugin.toml              the app manifest (name, version, config)
+//! world/doctypes/Task.json       one DoctypeMeta JSON per file
+//! world/fixtures/task.json       reference rows, upserted by `name`
+//! world/fixtures/route.json      the app route (`Route` DocType)
+//! world/fixtures/method.json     the app API method (`Method` DocType)
+//! world/fixtures/folder.json     the grid folder (`Folder` DocType)
+//! world/fixtures/workspace.json  the sidebar workspace (`Workspace` DocType)
+//! world/hooks.json               doc events and cron schedules (both applied)
+//! world/reports/                 Report rows
+//! world/print_formats/           Print Format rows
+//! world/server_scripts/          Server Script rows
+//! world/client_scripts/          Client Script rows
+//! world/actions/                 managed DocType Action rows
 //! ```
 //!
-//! `ferris build` copies this tree into the package's `world/` template, and
-//! `ferris app install`/`ferris site install-app` copy it into the world the
-//! host reads (`plugins/<app>/`; `apps/<app>/` in development).
+//! `world/` is the single durable source and the package's template:
+//! `ferris build` generates the package-root `plugin.toml` from
+//! `world/plugin.toml`, and `ferris app install`/`ferris site install-app`
+//! mirror or copy that world into the directory the host reads
+//! (`plugins/<app>/` at runtime; `apps/<app>/world/` in the catalogue).
 
 use anyhow::{Context, Result};
 use ferris_api::app_metadata::{
@@ -100,6 +107,89 @@ pub fn render_task_fixture() -> String {
     .to_string()
 }
 
+/// The app runtime definitions as fixture rows. The scaffold no longer emits
+/// `Declaration::Route`, `Method`, `Folder` or `Workspace` in `describe()`.
+#[must_use]
+pub fn render_route_fixture(name: &str) -> String {
+    format!(
+        r#"{{
+  "doctype": "Route",
+  "records": [
+    {{
+      "name": "app",
+      "method": "*",
+      "path": "/apps/{name}",
+      "kind": "http"
+    }}
+  ]
+}}
+"#
+    )
+}
+
+#[must_use]
+pub fn render_method_fixture(name: &str) -> String {
+    format!(
+        r#"{{
+  "doctype": "Method",
+  "records": [
+    {{
+      "name": "{name}.ping",
+      "params": [],
+      "returns": "string",
+      "description": "Health check",
+      "overrides": false
+    }}
+  ]
+}}
+"#
+    )
+}
+
+#[must_use]
+pub fn render_folder_fixture() -> String {
+    r#"{
+  "doctype": "Folder",
+  "records": [
+    { "name": "apps", "label": "Apps", "icon": "package" }
+  ]
+}
+"#
+    .to_string()
+}
+
+#[must_use]
+pub fn render_workspace_fixture(name: &str) -> String {
+    format!(
+        r#"{{
+  "doctype": "Workspace",
+  "records": [
+    {{
+      "name": "{name}",
+      "label": "{name}",
+      "title": "{name}",
+      "module": "{name}",
+      "icon": "package",
+      "folder": "apps",
+      "type": "Workspace",
+      "standard": true,
+      "public": true,
+      "links": [
+        {{
+          "type": "Link",
+          "label": "Task",
+          "icon": "check",
+          "link_type": "DocType",
+          "link_to": "Task"
+        }}
+      ]
+    }}
+  ]
+}}
+"#
+    )
+}
+
 /// The empty hook declaration.
 ///
 /// The shape is the contract: `doc_events` maps a `DocType` to event names
@@ -119,24 +209,40 @@ pub fn render_hooks() -> String {
 ///
 /// A directory cannot be created or a file cannot be written.
 pub(super) fn write_metadata(project_dir: &Path, name: &str) -> Result<()> {
-    let doctypes = project_dir.join(DOCTYPES_DIR);
+    let world = project_dir.join(ferris_core::site::TEMPLATE_WORLD);
+    fs::create_dir_all(&world).with_context(|| format!("cannot create {}", world.display()))?;
+    let manifest = format!("name = \"{name}\"\nversion = \"0.1.0\"\n");
+    let manifest_path = world.join(ferris_core::site::PLUGIN_MANIFEST);
+    fs::write(&manifest_path, manifest)
+        .with_context(|| format!("cannot write {}", manifest_path.display()))?;
+
+    let doctypes = world.join(DOCTYPES_DIR);
     fs::create_dir_all(&doctypes)
         .with_context(|| format!("cannot create {}", doctypes.display()))?;
     fs::write(doctypes.join("Task.json"), render_task_doctype(name))
         .with_context(|| format!("cannot write {}", doctypes.join("Task.json").display()))?;
 
-    let fixtures = project_dir.join(FIXTURES_DIR);
+    let fixtures = world.join(FIXTURES_DIR);
     fs::create_dir_all(&fixtures)
         .with_context(|| format!("cannot create {}", fixtures.display()))?;
     fs::write(fixtures.join("task.json"), render_task_fixture())
         .with_context(|| format!("cannot write {}", fixtures.join("task.json").display()))?;
+    for (file, contents) in [
+        ("route.json", render_route_fixture(name)),
+        ("method.json", render_method_fixture(name)),
+        ("folder.json", render_folder_fixture()),
+        ("workspace.json", render_workspace_fixture(name)),
+    ] {
+        let path = fixtures.join(file);
+        fs::write(&path, contents).with_context(|| format!("cannot write {}", path.display()))?;
+    }
 
-    let hooks = project_dir.join(HOOKS_FILE);
+    let hooks = world.join(HOOKS_FILE);
     fs::write(&hooks, render_hooks())
         .with_context(|| format!("cannot write {}", hooks.display()))?;
 
     for entry in EMPTY_DIRS {
-        let dir = project_dir.join(entry);
+        let dir = world.join(entry);
         fs::create_dir_all(&dir).with_context(|| format!("cannot create {}", dir.display()))?;
         // A placeholder keeps the empty directory in git; the loader only reads
         // `*.json`, so it is never metadata itself.

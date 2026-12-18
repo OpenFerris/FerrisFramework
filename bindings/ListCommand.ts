@@ -17,7 +17,7 @@ export type ListCommand = { "Initialise": {
  * union stays self-contained. The adapter passes the same object it
  * received from `load_meta`, unmodified.
  */
-meta: unknown, saved: SavedViewState | null, } } | { "SetFilters": Array<ListFilter> } | { "SetQuickFilters": Array<ListFilter> } | { "SetSearch": string } | { "SetOrder": string } | { "SortBy": { field: string, desc: boolean, } } | { "ToggleSort": { field: string, } } | { "SetOnlyLiked": boolean } | "ClearFiltering" | { "ToggleColumn": { fieldname: string, visible: boolean, } } | "ResetColumns" | { "SetPageSize": number } | { "SetPage": number } | "NextPage" | "Reload" | { "Loaded": { rows: Array<JsonValue>, total: number, 
+meta: unknown, saved: SavedViewState | null, } } | { "SetFilters": Array<ListFilter> } | { "SetFixedFilters": Array<ListFilter> } | { "SetQuickFilters": Array<ListFilter> } | { "SetSearch": string } | { "SetOrder": string } | { "SortBy": { field: string, desc: boolean, } } | { "ToggleSort": { field: string, } } | { "SetOnlyLiked": boolean } | "ClearFiltering" | { "ToggleColumn": { fieldname: string, visible: boolean, } } | "ResetColumns" | { "SetPageSize": number } | { "SetPage": number } | "NextPage" | "Reload" | { "Loaded": { rows: Array<JsonValue>, total: number, 
 /**
  * Whether the request that produced this response was a reset
  * (`Intent::ListPage { reset: true }`).

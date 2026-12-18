@@ -29,28 +29,7 @@ impl Guest for ProbeDescribe {
                 ferris::framework::descriptor::Declaration::AuthMode(
                     ferris::framework::types::RouteAuth::None,
                 ),
-                ferris::framework::descriptor::Declaration::Route(
-                    ferris::framework::descriptor_network::Route {
-                        id: "probe".to_string(),
-                        method: "*".to_string(),
-                        path: "/".to_string(),
-                        kind: ferris::framework::descriptor_network::RouteKind::Http,
-                        auth: None,
-                        body_limit: None,
-                        tls_server: None,
-                        listener: None,
-                    },
-                ),
-                ferris::framework::descriptor::Declaration::Method(
-                    ferris::framework::descriptor_ui::Method {
-                        name: "probe.count".to_string(),
-                        params: Vec::new(),
-                        returns: "string".to_string(),
-                        description: "The describe counter".to_string(),
-                        overrides: false,
-                    },
-                ),
-            ],
+                                            ],
             version: None,
         })
     }

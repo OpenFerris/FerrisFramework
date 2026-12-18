@@ -5,6 +5,30 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] — 2026-12-13
+
+### Cambiado
+
+- **Contrato WIT (breaking):** `ferris:framework@0.5.0`. El record `workspace`
+  gana el campo final `dashboard: option<string>` (id del dashboard nativo) y
+  el record `workspace-item` gana `filters: option<string>` (JSON serializado
+  de filtros fijos).
+
+### Añadido
+
+- **Widget de acción y KPI reactivo.** `host.action` pinta un botón que ocupa
+  todo su tile (texto e icono escalan con `cqh`) y ejecuta `navigate`, `url` o
+  `method` (`POST /api/method/{name}` con argumentos JSON). `host.stat` llena
+  el tile y escala el número con su altura mediante container queries.
+- **Dashboards builtin variados.** El seed de cada workspace elige plantilla
+  por número de enlaces DocType (KPI a ancho completo + acción; split con dos
+  stats, dos acciones y trend/tabla; o layout rico con acciones y trend/tabla
+  o tabla completa), con tamaños que caben en desktop y móvil.
+- **Dashboards builtin nativos:** el servidor registra un dashboard host por
+  cada workspace declarado sin `dashboard` explícito, con id/ruta
+  `/board/<name>` y widgets `host.stat`/`host.table` derivados de los
+  DocType links del workspace.
+
 ## [0.4.5] — 2026-12-07
 
 ### Cambiado
@@ -32,6 +56,69 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Añadido
 
+- **Rejilla por celdas de escenario y definiciones por fixtures.** El contrato de
+  dashboards deja de usar la unidad declarada 12 × 12: `Widget`, `Dashboard` y
+  las instancias usan celdas exactas de cada escenario (escritorio 64 × 36,
+  móvil 36 × 64) y los widgets pueden declarar `mobile_size`/`mobile_min`
+  (`mobile_span`/`mobile_rows`/`mobile_min_span`/`mobile_min_rows` en el DocType
+  `Widget`). Las definiciones de `Route`, `Method`, `Folder`, `Workspace`,
+  `UI Extension`, `Widget` y `Dashboard` se declaran ahora como fixtures
+  (`fixtures/*.json`) de sus DocTypes en lugar de `declarations` de
+  `describe()`; el pipeline sella el `app` propietario y el host construye las
+  rutas, métodos, workspaces, folders, extensiones, widgets y dashboards desde
+  esas filas. El scaffold `ferris new` genera los fixtures correspondientes.
+- **Dashboard desktop/móvil independientes.** El fixture `Dashboard` separa
+  `widgets` (escritorio) y `mobile_widgets` (móvil), en celdas exactas de cada
+  escenario; `DashboardSpec`, el feed `Dashboard` y el seed del host conservan
+  ambas listas (con fallback proporcional de móvil a escritorio cuando
+  `mobile_widgets` está vacío). El Desk recibe `mobile_widgets`, lo parsea y lo
+  usa como seed móvil en los dashboards declarados.
+- **Hijos de contenedor.** En el fixture `Dashboard`, las filas `Dashboard
+  Widget` llevan `parent_widget` para declarar los hijos de un `host.container`
+  como filas planas posteriores (el padre debe aparecer antes y el host
+  reconstruye el árbol `children` en orden de declaración hasta 8 niveles; una
+  referencia huérfana o futura pasa a primer nivel con aviso).
+- **Condiciones de visibilidad base para todos los widgets.** Nueva pestaña
+  **Avanzado** en el inspector del widget con el parámetro reservado
+  `visible_when` (árbol JSON `all`/`any`/`not`) que admite hojas `doc` (campos
+  del documento actual en dashboards de documento), `method` (`POST
+  /api/method/{name}` con `args`, `field` y comparación; por defecto `true`) y
+  `query` (consultas nombradas con `{queries, visible_when}`), con los mismos
+  operadores que `host.action`. El widget oculto conserva siempre su celda y
+  tamaño (`visibility: hidden` en vista); en edición sigue visible para poder
+  configurarlo. Un fallo de método/consulta o JSON inválido hace fail-open.
+- **Columnas visibles en `host.table`.** Nuevo parámetro `columns` (array JSON
+  de nombres de campo o `{field, label}`) que declara qué columnas se pintan y
+  en qué orden; vacío conserva Nombre/Creado/Estado. La misma declaración
+  construye la proyección `fields` de `POST /api/resource/{doctype}/list`, las
+  cabeceras usan la etiqueta del DocType o el override, los números respetan el
+  locale/precisión del campo, los `Check` se pintan como ✓/— y
+  `status`/`docstatus` como badge de ciclo de vida. `columns` inválido muestra
+  un error explícito.
+- **Contenedor de widgets (`host.container`).** Widget envoltorio con un mini
+  grid interno: sus hijos son instancias normales (mismas propiedades,
+  parámetros, estilos, acciones y gestos de arrastrar/redimensionar que
+  cualquier widget) con grid propia derivada del `span`/`rows` del contenedor,
+  renombrado de ids global, normalización recursiva en servidor y cliente hasta
+  8 niveles y reflujo de hijos al redimensionar el contenedor. El contenedor
+  tiene apariencia independiente (fondo, borde, radio, padding, sombra) y se
+  añaden hijos desde la paleta con el contenedor seleccionado; los hijos se
+  guardan en `WidgetInstance.children` en cada escenario.
+- **Aislamiento visual del contenedor.** Las variables de estilo del
+  contenedor ya no se heredan a los widgets internos: cada tile reinicia su
+  propio `--ferris-tile-*` y las personalizaciones (fondo, borde, radio, padding,
+  sombra) son independientes. Editar ya no recorta el borde superior ni el
+  radio de los tiles, el contenedor muestra una rejilla punteada leve en modo
+  edición, y los botones `host.action` pueden redimensionarse por encima de su
+  mínimo de 2 × 2 celdas.
+- **Visibilidad de widgets en el editor visual.** El DocType `Widget` gana
+  `visible_in_editor` (check, por defecto `1`) y el contrato `WidgetDef` el
+  booleano homónimo: con `false` el widget no aparece en la paleta del editor
+  de dashboards, pero sigue resolviendo y renderizando desde fixtures, documentos
+  `Dashboard`/`Dashboard Widget`, seeds de app y layouts guardados. El sync del
+  seed no pisa el ajuste del administrador cuando el descriptor no declara
+  `visible_in_editor`.
+
 - **Política real de historial por DocType.** `track_changes` por fin decide:
   ausente equivale a `true`, `false` desactiva `tab_version` y un DocType
   `is_submittable` se audita siempre. Los campos y DocTypes virtuales quedan
@@ -55,8 +142,95 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   petición reutiliza los valores de proveedores `cacheable` entre la lista y el
   detalle.
 
+- **Widgets host con filtros, agregados y tendencias configurables.** `host.stat`
+  acepta `filters` JSON, `aggregate` (`count`/`sum`/`avg`/`min`/`max`) y `field`
+  numérico además de `docstatus`; el estado se envía con las palabras del motor
+  (`draft`/`submitted`/`cancelled`) y los valores `0`/`1`/`2` antiguos se siguen
+  traduciendo. `host.table` admite `filters` para tablas como partes pendientes
+  de aprobar o nóminas pendientes. `host.trend` admite `date_field`,
+  `aggregate`, `field` y `filters`, agrupando por día en el servidor los campos
+  `Date` (horas o importe facturable por fecha de trabajo) o en el cliente los
+  `Datetime`. Los números y decimales se formatean con el locale de la cuenta
+  (separador decimal y de miles). Las etiquetas de `host.action` pueden ser
+  claves de catálogo con `title` para `{title}`; los seeds builtin y de Solmec
+  usan claves traducidas en vez de textos literales en inglés.
+
+- **`ferris dev` recarga los catálogos i18n de la app.** Editar
+  `locales/*.toml` con el servidor de desarrollo abierto actualiza las
+  traducciones de todas las rutas (incluidos `/api/i18n` y el feed de UI) sin
+  reiniciar el proceso: los clones del router comparten el conjunto de
+  catálogos y el hot reload lo sustituye. En Solmec, `make world` vuelve a
+  copiar las locales al mundo de desarrollo.
+
+- **Títulos de widget traducidos y refresco sin parpadeo.** Las etiquetas de
+  instancia guardadas en el layout pueden ser claves del catálogo (por ejemplo
+  las de los widgets de Solmec); el cliente las resuelve al pintar el título
+  con el locale de la cuenta, además del propio feed. El heartbeat de 15 s
+  mantiene el último KPI/gráfica/tabla visible mientras recarga en segundo
+  plano, sin volver a `…` ni al esqueleto de carga.
+
+- **Tipos y condiciones complejas en `host.action`.** `variant` admite todos
+  los tipos del botón (`primary`, `danger`, `secondary`, `warning`, `success`,
+  `info`, `muted`, `bordered`, `link`, …), más `disabled` estático y un
+  `conditions` JSON con `queries` sobre cualquier DocType (filtros, orden,
+  límite, campos o agregado `count`/`sum`/`avg`/`min`/`max`) y árboles
+  `disabled_when`/`hidden_when`/`variant_when` con `all`/`any`/`not` y
+  comparaciones complejas. El Dashboard gana la opción **Permitir pantalla
+  completa** (`expandable` en `DashboardStyle`, por tablero y en la base
+  global): si está desactivada no se pinta el botón de expandir; en móvil la
+  barra de ruta deja de pintarse cuando no queda ningún elemento real.
+
 ### Cambiado
 
+- **El tablero es un escenario fijo 16:9 / 9:16.** Desktop 1280 × 720 (64 × 36
+  celdas de 20 px) y móvil 360 × 640 (36 × 64 de 10 px). La app declara
+  `size`/`min` en 12 × 12 y cada dashboard guarda una colocación desktop y otra
+  móvil; el editor tiene conmutador Desktop/Mobile y en un teléfono el tablero
+  es de solo lectura. El escenario se escala al ancho disponible y, si su alto
+  supera la vista, el tablero hace scroll vertical; un widget que no cabe en la
+  rejilla no se pinta. Las colocaciones de 48 columnas se ignoran y vuelven al
+  seed.
+- **Los widgets host son planos y compactos.** `host.links` y `host.table`
+  declaran 12 × 2, `host.trend` 6 × 2 y `host.stat` 3 × 1 (unidad 12 × 12);
+  solo declaran 6 px de padding, **sin fondo, borde, radio ni sombra**, y los
+  dashboards builtin declaran el tablero transparente. La tipografía interna
+  baja (cabecera 0.7 rem, stat `text-sm`, tabla 0.7 rem, enlaces `text-xs`) y
+  el seed builtin usa enlaces de 2 filas, stats de 3 columnas, tabla de 2 filas
+  y acciones de 1 fila; `host.action` declara 3 × 1 con icono y texto más
+  pequeños. El KPI tiene un mínimo de 3 × 3 celdas de la escena en desktop y
+  móvil, y muestra solo el valor (sin icono). El botón tiene un mínimo de
+  2 × 2 celdas de la escena en ambos escenarios y puede crecer más alto como
+  cualquier widget, con icono y texto más pequeños (la etiqueta se oculta en
+  contenedores estrechos). En móvil, `host.table`, `host.trend` y `host.action` ocupan las 36 columnas
+  para no recortar fechas, etiquetas ni texto de botón. El tablero ya no detiene el click: los enlaces
+  internos navegan con el router, sin recargar. El escenario móvil se ajusta a
+  ancho y alto (no se agranda 4–5× al previsualizarlo en desktop).
+- **Soltar en una celda ocupada o fuera de la rejilla devuelve el widget a su
+  origen.** El destino debe quedar dentro de la escena y libre de otros
+  widgets; si se superpone o sale del grid, no se modifica ni se reordena el
+  tablero. Un destino válido se confirma en su sitio sin mover al resto.
+- **Configuración de widgets y tablero en vivo.** Los cambios del inspector
+  (título, subtítulo, parámetros y estilo del widget; fondo y título a pantalla
+  completa del tablero) se aplican al tablero mientras se editan, sin botones
+  Aplicar/Cancelar locales; Cancelar/Guardar de la edición descartan o
+  persisten todo. Un parámetro inválido muestra su error y conserva el último
+  valor válido en el tablero. La base global ya no se edita desde el tablero:
+  se movió a **Ajustes → General → Tableros**, donde se guarda o restaura con
+  permiso de escritura sobre `Dashboard Settings`.
+- **Modo edición rediseñado.** En desktop, Editar entra en pantalla completa y
+  oculta el botón de salir: solo Cancelar y Guardar salen (y restauran el
+  chrome). Los widgets son de solo visualización (`pointer-events: none` +
+  `inert`), se arrastran directamente desde cualquier punto (sin pestaña
+  superior ni botones de movimiento) y un clic sin arrastre abre la ficha
+  lateral del widget. La ficha queda siempre acoplada y muestra la
+  configuración del tablero cuando no hay widget seleccionado; el botón de
+  configuración de la barra desaparece y Desktop/Mobile se unifican en un solo
+  toggle. Las lecturas de los widgets se cachean por heartbeat: cambiar de
+  escenario o seleccionar durante la edición no refetch. Al entrar en edición
+  la sidebar de navegación se desliza a la izquierda mientras el panel sale de
+  la derecha a la misma velocidad; al salir se invierte. Los tabs del inspector
+  hacen fade y todo respeta `prefers-reduced-motion`. El teclado sigue moviendo con flechas y
+  redimensionando con Shift+flechas.
 - **El sandbox OS del worker desaparece.** Se eliminan `sandbox.rs`, el
   `Sandbox::Bubblewrap` del supervisor, la clave `[wasm.apps.<app>] sandbox` y
   el check de `bwrap` en `ferris doctor`, y el perfil `sandboxed` de
@@ -99,6 +273,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   subuid, no al usuario).
 
 ### Corregido
+- **El shell móvil volvía a fallar al navegar.** `documentFull` se declaraba
+  después del `createEffect` que lo lee; la referencia TDZ detenía el sistema
+  reactivo y la app solo respondía en la carga inicial (`/`). La memo ahora se
+  declara antes del efecto y la navegación entre rutas vuelve a funcionar.
 
 - **El scaffold de `ferris new` vuelve a compilar.** El `WriteOp` del ejemplo
   declara ya el campo `ref` que el contrato WIT exige.

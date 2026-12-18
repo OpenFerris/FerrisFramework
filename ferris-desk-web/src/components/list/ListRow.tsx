@@ -38,6 +38,8 @@ import { docStatus, stampAge } from "@/lib/list-format";
 import { displayValue, isUserField } from "@/lib/list-meta";
 import type { WorkflowSpec } from "@/types/workflow";
 import { documentPath, rowName, type Row } from "@/lib/rows";
+import { useWorkspaceRoute } from "@/app/workspace-route";
+import { workspaceDocumentRoute } from "@/lib/modules";
 import { prefetchDocument } from "@/lib/prefetch";
 import type { ListColumn } from "@/types/bridge";
 
@@ -109,8 +111,12 @@ function interactiveTarget(target: EventTarget | null): boolean {
 }
 
 export function ListRow(props: ListRowProps) {
+  const workspace = useWorkspaceRoute();
   const name = () => rowName(props.row);
-  const href = () => documentPath(props.module, props.doctype, name());
+  const href = () =>
+    workspace === null
+      ? documentPath(props.module, props.doctype, name())
+      : workspaceDocumentRoute(workspace.name, props.doctype, name());
   const age = () => stampAge(props.row["modified"]);
   const status = () => docStatus(props.row["docstatus"]);
   const rowLabel = () =>

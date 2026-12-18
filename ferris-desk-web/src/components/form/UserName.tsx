@@ -11,7 +11,6 @@
 
 import { createTrackedEffect, createSignal, onCleanup, Show, createEffect } from "solid-js";
 
-import { tOr } from "@/app/text";
 import { cachedUserLabel, loadUser } from "@/lib/users";
 
 export interface UserNameProps {
@@ -40,11 +39,10 @@ export function UserName(props: UserNameProps) {
       if (live) {
         // A deleted/renamed account leaves a readable row; the id stays in the
         // tooltip instead of becoming a UUID in the UI.
-        setLabel(
-          profile !== null
-            ? profile.label
-            : tOr("components.form.user.unknown", "Unknown user"),
-        );
+        // No readable profile (a worker without `User.read`): keep the id the
+        // version/comment row carries instead of replacing it with a vague
+        // "Unknown user". The id is also the tooltip.
+        setLabel(profile !== null ? profile.label : id);
       }
     });
       return () => {

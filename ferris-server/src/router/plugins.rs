@@ -333,6 +333,28 @@ mod tests {
         );
         let pool = ferris_db::memory_db().await.expect("in-memory sqlite pool");
         let store = Arc::new(PluginStore::new(runtime, pool.clone()));
+        store.set_host_definitions(
+            "probe",
+            ferris_wasm::HostDefinitions {
+                routes: vec![ferris_wasm::descriptor::RouteSpec {
+                    id: "probe".to_string(),
+                    method: "*".to_string(),
+                    path: "/".to_string(),
+                    kind: ferris_wasm::descriptor::RouteKind::Http,
+                    auth: Some(ferris_wasm::RouteAuth::None),
+                    body_limit: None,
+                    tls_server: None,
+                    listener: None,
+                }],
+                methods: vec![ferris_wasm::MethodSpec {
+                    name: "probe.context".to_string(),
+                    params: Vec::new(),
+                    returns: "string".to_string(),
+                    description: "Echoes the platform context of the call".to_string(),
+                    overrides: false,
+                }],
+            },
+        );
         store
             .swap_load_with_name(&path, "probe")
             .await

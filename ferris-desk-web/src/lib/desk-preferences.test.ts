@@ -18,7 +18,12 @@ const sidebar: SidebarPrefs = {
 const envelope = {
   theme: "dark",
   sidebar_preferences: sidebar,
-  mobile_preferences: { bottom_nav: false, sidebar_drawer: false, form_sidebar: true },
+  mobile_preferences: {
+    bottom_nav: false,
+    sidebar_drawer: false,
+    form_sidebar: true,
+    tabs: { global: ["desk", "Desk"], workspaces: { Desk: ["/desk/Task"] } },
+  },
   view_preferences: { list: { page_size: 50 } },
   search_preferences: { recents: ["Task"] },
   tree_preferences: { expanded: ["Accounts"] },
@@ -43,6 +48,7 @@ describe("parseDeskPreferences", () => {
       bottom_nav: true,
       sidebar_drawer: true,
       form_sidebar: false,
+      tabs: {},
     });
   });
 
@@ -78,6 +84,7 @@ describe("parseDeskPreferences", () => {
       bottom_nav: false,
       sidebar_drawer: true,
       form_sidebar: false,
+      tabs: {},
     });
   });
 });
@@ -133,7 +140,12 @@ describe("adoptServerPreferences", () => {
     const cached = {
       ...defaultDeskPreferences("light"),
       sidebar_preferences: sidebar,
-      mobile_preferences: { bottom_nav: false, sidebar_drawer: false, form_sidebar: true },
+      mobile_preferences: {
+        bottom_nav: false,
+        sidebar_drawer: false,
+        form_sidebar: true,
+        tabs: {},
+      },
     };
     const adopted = adoptServerPreferences(server, cached);
     expect(adopted.sidebar_preferences).toEqual({

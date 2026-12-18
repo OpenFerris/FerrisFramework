@@ -33,8 +33,13 @@ import {
 } from "@/app/types";
 import { currentTarget, loginRedirect, LOGIN_PATH } from "@/app/routing";
 import { setUnauthorizedHandler, pushToast } from "@/lib/effects";
+import { invalidateDeskIcons } from "@/lib/desktop";
+import { invalidateDoc } from "@/lib/doc-cache";
+import { invalidateFormCache } from "@/lib/form-cache";
+import { invalidateListCache } from "@/lib/list-cache";
 import { invalidateMeta } from "@/lib/meta-cache";
 import { invalidateNavigation } from "@/lib/modules";
+import { invalidateWorkspacePage } from "@/lib/workspaces";
 import {
   fetchSiteSettings,
   logout,
@@ -225,6 +230,23 @@ export function SessionProvider(props: { children?: JSX.Element }): JSX.Element 
     setUnauthorizedHandler(null);
   });
 
+  /**
+   * Drop every cache that belongs to the signed-in identity.
+   *
+   * The navigation, metadata, documents and the list/form paint caches are
+   * per-user. A sign-in in the same tab must never paint the previous
+   * identity's rows or document before the server reauthorizes the read.
+   */
+  const forgetIdentityCaches = (): void => {
+    invalidateNavigation();
+    invalidateMeta();
+    invalidateDoc();
+    invalidateListCache();
+    invalidateFormCache();
+    invalidateWorkspacePage();
+    invalidateDeskIcons();
+  };
+
   const adopt = (me: WebUser, welcome: string | null = null): void => {
     setUser(me);
     setStatus("authenticated");
@@ -237,7 +259,7 @@ export function SessionProvider(props: { children?: JSX.Element }): JSX.Element 
     }
     // The navigation is per-user: never hand the previous identity's
     // workspaces to the one that just signed in.
-    invalidateNavigation();
+    forgetIdentityCaches();
     loadSite();
     void ensureCatalogue();
   };
@@ -247,10 +269,7 @@ export function SessionProvider(props: { children?: JSX.Element }): JSX.Element 
     setUser(null);
     setStatus("anonymous");
     setExpired(false);
-    invalidateNavigation();
-    // Metadata now carries per-caller lifecycle affordances; never hand the
-    // previous identity's copy to the next session in the same tab.
-    invalidateMeta();
+    forgetIdentityCaches();
     navigate(LOGIN_PATH, { replace: true });
   };
 
@@ -259,7 +278,7 @@ export function SessionProvider(props: { children?: JSX.Element }): JSX.Element 
     setExpired(false);
     setUser(null);
     setStatus("anonymous");
-    invalidateMeta();
+    forgetIdentityCaches();
     navigate(loginRedirect(target), { replace: true });
   };
 

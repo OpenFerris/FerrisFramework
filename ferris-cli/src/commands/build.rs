@@ -83,8 +83,11 @@ pub(crate) fn resolve_app_dir(config: &CliConfig, requested: Option<&str>) -> Re
 /// Write the catalogue package next to the source.
 ///
 /// `ferris site install-app` reads exactly this shape (`plugin.toml`,
-/// `<app>.wasm`, `world/`), so a build produces something installable. Files
-/// that already exist are preserved: the manifest carries the app's version.
+/// `<app>.wasm`, `world/`), so a build produces something installable.
+/// `world/` is the single durable source: its `plugin.toml` is the manifest,
+/// and its metadata (including exported `customizations/`) is already the
+/// template. The package-root `plugin.toml` is generated from that source on
+/// every build; nothing is copied from metadata next to the source files.
 fn write_package(app_dir: &Path, package_name: &str) -> Result<()> {
     let component = plugin_path(app_dir, package_name);
     let dest = app_dir.join(format!("{package_name}.wasm"));
@@ -92,38 +95,29 @@ fn write_package(app_dir: &Path, package_name: &str) -> Result<()> {
         std::fs::copy(&component, &dest)?;
     }
 
-    let manifest = app_dir.join(ferris_core::site::PLUGIN_MANIFEST);
-    if !manifest.is_file() {
-        std::fs::write(
-            &manifest,
-            format!("name = \"{package_name}\"\nversion = \"0.1.0\"\n"),
-        )?;
-    }
-
     let world = app_dir.join(ferris_core::site::TEMPLATE_WORLD);
+    std::fs::create_dir_all(&world)?;
     for dir in ferris_core::plugins::WORLD_DIRS {
         std::fs::create_dir_all(world.join(dir))?;
     }
-    // The manifest travels with the template: a site copies only the world,
-    // and the boot reads `service_roles` from that copy to validate the
-    // operator's approval in `grants.toml`.
-    std::fs::copy(&manifest, world.join(ferris_core::site::PLUGIN_MANIFEST))?;
-    // Exported customizations travel in the template; dev data/files/secrets
-    // do not (the template creates them empty).
-    let exported = app_dir.join("customizations");
-    if exported.is_dir() {
-        for entry in std::fs::read_dir(&exported)?.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|ext| ext.to_str()) == Some("json") {
-                std::fs::copy(&path, world.join("customizations").join(entry.file_name()))?;
-            }
-        }
+    if !app_dir.join("assets").is_dir() {
+        std::fs::create_dir_all(app_dir.join("assets"))?;
     }
-    // The durable metadata tree travels in the template too, so the package is
-    // the one shape a site copies: `doctypes/`, `fixtures/`, `hooks.json`,
-    // `reports/`, `print_formats/`, `server_scripts/` and `client_scripts/`.
-    super::plugin_world::ship_metadata(app_dir, &world)?;
-    std::fs::create_dir_all(app_dir.join("assets"))?;
+
+    let source_manifest = world.join(ferris_core::site::PLUGIN_MANIFEST);
+    if !source_manifest.is_file() {
+        std::fs::write(
+            &source_manifest,
+            format!("name = \"{package_name}\"\nversion = \"0.1.0\"\n"),
+        )?;
+    }
+    // The manifest travels with the package root and inside the world template:
+    // a site copies only the world, and the boot reads `service_roles` from that
+    // copy to validate the operator's approval in `grants.toml`.
+    let manifest = app_dir.join(ferris_core::site::PLUGIN_MANIFEST);
+    if manifest != source_manifest {
+        std::fs::copy(&source_manifest, &manifest)?;
+    }
     Ok(())
 }
 
@@ -302,6 +296,35 @@ mod tests {
             target.join("wasm32-wasip2/debug/my_app.wasm"),
             "a legacy app keeps its wasip2 artifact path"
         );
+    }
+
+    /// The package-root manifest is generated from `world/plugin.toml`; an old
+    /// root copy or metadata outside `world/` is ignored.
+    #[test]
+    fn the_package_manifest_comes_from_world() {
+        let dir = std::env::temp_dir().join(format!("ferris-build-world-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("world")).unwrap();
+        std::fs::create_dir_all(dir.join("plugins")).unwrap();
+        std::fs::write(dir.join("plugins/my-app.wasm"), b"component").unwrap();
+        std::fs::write(
+            dir.join("world/plugin.toml"),
+            "name = \"my-app\"\nversion = \"2.0.0\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("plugin.toml"),
+            "name = \"stale\"\nversion = \"0.0.0\"\n",
+        )
+        .unwrap();
+        write_package(&dir, "my-app").unwrap();
+        let manifest = std::fs::read_to_string(dir.join("plugin.toml")).unwrap();
+        assert!(manifest.contains("name = \"my-app\""), "{manifest}");
+        assert!(manifest.contains("version = \"2.0.0\""), "{manifest}");
+        assert!(dir.join("world/plugin.toml").is_file());
+        assert!(dir.join("my-app.wasm").is_file());
+        assert!(dir.join("world/customizations").is_dir());
+        assert!(dir.join("assets").is_dir());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

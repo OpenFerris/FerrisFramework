@@ -16,6 +16,7 @@
 
 import { pathSegment } from "@/app/routing";
 import { st } from "@/app/text";
+import { workspaceCollectionRoute } from "./modules";
 
 import type { ListMeta } from "./list-meta";
 
@@ -30,6 +31,16 @@ export const COLLECTION_VIEWS = [
 ] as const;
 
 export type CollectionView = (typeof COLLECTION_VIEWS)[number];
+
+/** Whether a wire/URL string names a collection view. */
+export function isCollectionView(value: unknown): value is CollectionView {
+  return typeof value === "string" && (COLLECTION_VIEWS as readonly string[]).includes(value);
+}
+
+/** Decode one persisted or wire view id; anything else is absent. */
+export function parseCollectionView(value: unknown): CollectionView | null {
+  return isCollectionView(value) ? value : null;
+}
 
 /** One mode and where it lives. */
 export interface CollectionViewMode {
@@ -76,6 +87,22 @@ export function collectionRoute(
   return view === "list" ? base : `${base}/${view}`;
 }
 
+/**
+ * The explicit route of one view, used by the switcher.
+ *
+ * The index (`/desk/:module/:doctype`) resolves to the remembered/default
+ * view, so picking "List" must name `…/list` explicitly or it would bounce
+ * back to a non-list default. Other views already have their own suffix.
+ */
+export function collectionViewRoute(
+  view: CollectionView,
+  module: string,
+  doctype: string,
+): string {
+  const base = collectionRoute("list", module, doctype);
+  return view === "list" ? `${base}/list` : collectionRoute(view, module, doctype);
+}
+
 /** The label the Desk paints for a mode. */
 function collectionLabel(view: CollectionView): string {
   return st(LABEL_KEYS[view]);
@@ -109,6 +136,33 @@ export function viewEnabled(meta: ListMeta, view: CollectionView): boolean {
 }
 
 /**
+ * The view the DocType declaration asks the index to open.
+ *
+ * `default_view` is optional and defaults to the list; a value naming a mode
+ * the DocType does not enable degrades to the list instead of a dead route.
+ */
+export function declaredDefaultView(meta: ListMeta): CollectionView {
+  const declared = parseCollectionView(meta.defaultView);
+  return declared !== null && viewEnabled(meta, declared) ? declared : "list";
+}
+
+/**
+ * The view the collection index opens for this user.
+ *
+ * The last view the account opened wins while the DocType still enables it;
+ * otherwise the declared `default_view` applies and the list is the fallback.
+ */
+export function effectiveCollectionView(
+  meta: ListMeta,
+  remembered: CollectionView | null,
+): CollectionView {
+  if (remembered !== null && viewEnabled(meta, remembered)) {
+    return remembered;
+  }
+  return declaredDefaultView(meta);
+}
+
+/**
  * The modes the DocType offers, in UI order.
  *
  * `module` is the route's module, as the Desk passes it to `view_modes`.
@@ -117,10 +171,16 @@ export function viewModes(
   meta: ListMeta | null,
   module: string,
   doctype: string,
+  workspace?: string | null,
 ): CollectionViewMode[] {
   if (meta === null) {
     return [];
   }
+  const inWorkspace = workspace !== undefined && workspace !== null && workspace !== "";
+  const href = (view: CollectionView): string =>
+    inWorkspace
+      ? workspaceCollectionRoute(workspace, doctype, view)
+      : collectionViewRoute(view, module, doctype);
   if (meta.isSingle) {
     // `view.rs:89-95`: a Single has one document and no collection, so its only
     // mode is the form that edits it in place. The label is the core's own
@@ -129,7 +189,9 @@ export function viewModes(
       {
         id: "single",
         label: st("desk.breadcrumb.form"),
-        href: collectionRoute("list", module, doctype),
+        href: inWorkspace
+          ? workspaceCollectionRoute(workspace, doctype)
+          : collectionRoute("list", module, doctype),
         icon: MODE_ICONS.single,
       },
     ];
@@ -142,7 +204,7 @@ export function viewModes(
     out.push({
       id: "list",
       label: collectionLabel("list"),
-      href: collectionRoute("list", module, doctype),
+      href: href("list"),
       icon: MODE_ICONS.list,
     });
   }
@@ -153,7 +215,7 @@ export function viewModes(
     out.push({
       id: view,
       label: collectionLabel(view),
-      href: collectionRoute(view, module, doctype),
+      href: href(view),
       icon: MODE_ICONS[view],
     });
   }

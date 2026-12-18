@@ -14,7 +14,7 @@
  */
 
 import { createMemo, createSignal, type Accessor } from "solid-js";
-import { useNavigate } from "@solidjs/router";
+import { useViewTransitionNavigate } from "@/app/view-transition";
 
 import { useSession } from "@/app/session";
 import { useCustomPermissions } from "@/lib/custom-permissions";
@@ -81,7 +81,7 @@ export interface FormActionsDeps {
 }
 
 export function useFormActions(deps: FormActionsDeps) {
-  const navigate = useNavigate();
+  const navigate = useViewTransitionNavigate();
   const session = useSession();
   const runner = useActionRunner();
 

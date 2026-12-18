@@ -67,7 +67,13 @@ export interface WidgetDef {
   style_url?: string;
   size?: GridSize;
   min?: GridSize;
+  /** Mobile-stage default footprint (36 × 64 cells). */
+  mobile_size?: GridSize;
+  /** Mobile-stage minimum footprint (36 × 64 cells). */
+  mobile_min?: GridSize;
   style?: StyleSpec;
+  /** Whether the visual editor palette offers this definition (default true). */
+  visible_in_editor?: boolean;
 }
 
 export interface WidgetInstance {
@@ -83,6 +89,8 @@ export interface WidgetInstance {
   row?: number;
   rows?: number;
   style?: StyleSpec;
+  /** Children of a `host.container`, relative to its placed span and rows. */
+  children?: WidgetInstance[];
 }
 
 export interface DashboardStyle {
@@ -93,6 +101,7 @@ export interface DashboardStyle {
   row_height_px?: number;
   max_rows?: number;
   title_full_screen?: boolean;
+  expandable?: boolean;
 }
 
 export interface DashboardConfig {
@@ -106,7 +115,10 @@ export interface Dashboard {
   route: string;
   default: boolean;
   style?: DashboardStyle;
+  /** Desktop arrangement in 64 × 36 stage cells. */
   widgets: WidgetInstance[];
+  /** Independent mobile arrangement in 36 × 64 stage cells; empty derives proportionally. */
+  mobile_widgets?: WidgetInstance[];
 }
 
 /**
@@ -166,6 +178,7 @@ export interface DashboardLayout {
   editable: boolean;
   customized: boolean;
   widgets: WidgetInstance[];
+  mobile_widgets: WidgetInstance[];
   config: DashboardConfig;
 }
 

@@ -42,7 +42,7 @@ fn lib_rs_matches_the_world_export_signatures() {
     // DocTypes are files, not declarations: the template points at the bundle
     // and must not emit the retired `Declaration::Doctype`.
     assert!(
-        src.contains("doctypes/Task.json"),
+        src.contains("world/doctypes/Task.json"),
         "the scaffold must say where the DocType metadata lives"
     );
     assert!(
@@ -175,11 +175,10 @@ fn lib_rs_declares_capabilities_and_declarations() {
     // One flat list of declarations, projected by kind.
     assert!(src.contains("declarations: vec!["));
     assert!(src.contains("descriptor::Declaration::AuthMode(types::RouteAuth::None)"));
-    assert!(src.contains("descriptor::Declaration::Route(descriptor_network::Route"));
-    assert!(src.contains("kind: descriptor_network::RouteKind::Http"));
-    assert!(src.contains("descriptor::Declaration::Method(descriptor_ui::Method"));
-    assert!(src.contains("descriptor::Declaration::Folder(descriptor_ui::Folder"));
-    assert!(src.contains("descriptor::Declaration::Workspace(descriptor_ui::Workspace"));
+    assert!(!src.contains("descriptor::Declaration::Route"));
+    assert!(!src.contains("descriptor::Declaration::Method"));
+    assert!(!src.contains("descriptor::Declaration::Folder"));
+    assert!(!src.contains("descriptor::Declaration::Workspace"));
     assert!(src.contains("descriptor::Declaration::Locale(\"en\".to_string())"));
     assert!(
         src.contains("descriptor::Declaration::Subscription(\"app:announcements\".to_string())")
@@ -228,8 +227,6 @@ fn lib_rs_uses_the_focused_interfaces_only() {
     }
     for module in [
         "descriptor",
-        "descriptor_network",
-        "descriptor_ui",
         "data",
         "events",
         "jobs",
@@ -337,17 +334,20 @@ fn the_readme_describes_the_current_contract_once() {
         "the scaffold needs exactly one specific grant"
     );
     assert!(
-        readme.contains("## Metadata lives in files"),
+        readme.contains("## Metadata lives in `world/`"),
         "the README must explain where the durable metadata lives"
     );
     for entry in [
-        "doctypes/*.json",
-        "fixtures/*.json",
-        "hooks.json",
-        "reports/*.json",
-        "print_formats/*.json",
-        "server_scripts/*.json",
-        "client_scripts/*.json",
+        "world/doctypes/*.json",
+        "world/fixtures/*.json",
+        "world/hooks.json",
+        "world/reports/*.json",
+        "world/print_formats/*.json",
+        "world/server_scripts/*.json",
+        "world/client_scripts/*.json",
+        "world/locales/<tag>.toml",
+        "world/docperm.toml",
+        "world/plugin.toml",
     ] {
         assert!(readme.contains(entry), "the README must list `{entry}`");
     }
@@ -364,19 +364,22 @@ fn the_readme_describes_the_current_contract_once() {
 fn the_scaffold_route_is_mountable_and_namespaced() {
     let src = render_lib_rs("billing");
     assert!(
-        src.contains("path: \"/apps/billing\".to_string()"),
-        "the route must be namespaced under /apps/<app>"
+        !src.contains("descriptor::Declaration::Route"),
+        "routes live in fixtures now"
     );
+    let route = super::metadata::render_route_fixture("billing");
+    assert!(route.contains("\"/apps/billing\""), "{route}");
+    assert!(!route.contains("\"path\": \"/\""), "{route}");
+    let folder = super::metadata::render_folder_fixture();
+    assert!(folder.contains("\"doctype\": \"Folder\""), "{folder}");
+    let workspace = super::metadata::render_workspace_fixture("billing");
     assert!(
-        !src.contains("path: \"/\".to_string()"),
-        "a root route is refused at boot"
+        workspace.contains("\"doctype\": \"Workspace\""),
+        "{workspace}"
     );
-    assert!(src.contains("descriptor::Declaration::Folder"));
-    assert!(src.contains("descriptor::Declaration::Workspace(descriptor_ui::Workspace"));
-    assert!(src.contains("descriptor_ui::WorkspaceItem"));
+    let method = super::metadata::render_method_fixture("billing");
+    assert!(method.contains("\"billing.ping\""), "{method}");
     assert!(src.contains("version: None"));
-    // The route id is what `handle_request` receives; the scaffold matches it.
-    assert!(src.contains("id: \"app\".to_string()"));
     assert!(src.contains("if let Some(method) = route_id.strip_prefix(\"method:\")"));
 }
 
@@ -404,8 +407,8 @@ fn the_scaffold_declares_and_ships_the_english_locale() {
 
     let dir = std::env::temp_dir().join(format!("ferris-new-locales-{}", uuid::Uuid::new_v4()));
     write_locales(&dir, "my-app").expect("the scaffold writes its catalogue");
-    let path = dir.join("locales/en.toml");
-    let text = std::fs::read_to_string(&path).expect("locales/en.toml exists");
+    let path = dir.join("world/locales/en.toml");
+    let text = std::fs::read_to_string(&path).expect("world/locales/en.toml exists");
     let locale = ferris_core::i18n::Locale::parse("en").expect("en is a locale tag");
     let catalog = ferris_core::i18n::Catalog::from_toml(locale, &text)
         .expect("the scaffold catalogue parses");
@@ -419,9 +422,16 @@ fn the_scaffold_declares_and_ships_the_english_locale() {
 fn the_scaffold_ships_a_valid_metadata_tree() {
     let dir = std::env::temp_dir().join(format!("ferris-new-metadata-{}", uuid::Uuid::new_v4()));
     write_metadata(&dir, "my-app").expect("the scaffold writes the metadata tree");
+    let world = dir.join("world");
 
-    let doctype =
-        std::fs::read_to_string(dir.join("doctypes/Task.json")).expect("doctypes/Task.json exists");
+    assert!(
+        std::fs::read_to_string(world.join("plugin.toml"))
+            .unwrap()
+            .contains("name = \"my-app\""),
+        "the scaffold ships the manifest in world/plugin.toml"
+    );
+    let doctype = std::fs::read_to_string(world.join("doctypes/Task.json"))
+        .expect("world/doctypes/Task.json exists");
     let meta: ferris_schema::DoctypeMeta =
         serde_json::from_str(&doctype).expect("Task.json is a DoctypeMeta");
     assert_eq!(meta.name, "Task");
@@ -443,7 +453,7 @@ fn the_scaffold_ships_a_valid_metadata_tree() {
         serde_json::from_str(&render_hooks()).expect("hooks.json is a HooksFile");
     assert!(hooks.doc_events.is_empty() && hooks.scheduler.is_empty());
     assert!(
-        std::fs::read_to_string(dir.join("hooks.json"))
+        std::fs::read_to_string(world.join("hooks.json"))
             .unwrap()
             .contains("\"doc_events\"")
     );
@@ -452,7 +462,7 @@ fn the_scaffold_ships_a_valid_metadata_tree() {
         serde_json::from_str(&render_task_fixture()).expect("the fixture is JSON");
     assert_eq!(fixture["doctype"], "Task");
     assert_eq!(fixture["records"][0]["name"], "TASK-EXAMPLE");
-    assert!(dir.join("fixtures/task.json").is_file());
+    assert!(world.join("fixtures/task.json").is_file());
 
     for entry in [
         "reports",
@@ -460,14 +470,30 @@ fn the_scaffold_ships_a_valid_metadata_tree() {
         "server_scripts",
         "client_scripts",
     ] {
-        assert!(dir.join(entry).is_dir(), "the scaffold creates `{entry}/`");
+        assert!(
+            world.join(entry).is_dir(),
+            "the scaffold creates `world/{entry}/`"
+        );
     }
 
     // The real loader/validator: names, fieldtypes and the fixture target.
-    let bundle = crate::commands::plugin_world::read_world_metadata(&dir)
+    let bundle = crate::commands::plugin_world::read_world_metadata(&world)
         .expect("the scaffold bundle is valid");
     assert_eq!(bundle.doctypes.len(), 1);
-    assert_eq!(bundle.fixtures.len(), 1);
+    assert_eq!(
+        bundle.fixtures.len(),
+        5,
+        "task plus route/method/folder/workspace"
+    );
+    for target in ["Route", "Method", "Folder", "Workspace"] {
+        assert!(
+            bundle
+                .fixtures
+                .iter()
+                .any(|fixture| fixture.doctype == target),
+            "scaffold ships a {target} fixture"
+        );
+    }
     assert!(bundle.hooks.is_some());
 
     // The DocType declaration is data, not a second copy in `describe()`.

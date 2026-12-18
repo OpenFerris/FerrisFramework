@@ -9,6 +9,7 @@
  */
 
 import { createEffect, createSignal, lazy, Loading, Show } from "solid-js";
+import { Errored } from "@solidjs/web";
 
 import type { Workspace } from "@/lib/modules";
 
@@ -80,6 +81,15 @@ export function GlobalOverlays(props: GlobalOverlaysProps) {
   );
 
   return (
+    <Errored
+      fallback={(error) => {
+        // A stale deploy can leave a lazy overlay chunk missing. Keep the rest
+        // of the shell reactive instead of halting every signal behind it; a
+        // reload picks up the new index and its hashed chunks.
+        console.error("Desk overlay chunk failed", error());
+        return null;
+      }}
+    >
     <Loading fallback={null}>
       <Show when={searchSeen()}>
         <SearchDialog
@@ -113,5 +123,6 @@ export function GlobalOverlays(props: GlobalOverlaysProps) {
         <ThemeDialog open={props.themeOpen} onClose={props.onCloseTheme} />
       </Show>
     </Loading>
+    </Errored>
   );
 }

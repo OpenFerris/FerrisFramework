@@ -404,15 +404,25 @@ fn sign_package(app: &Path, key_path: &Path) -> Result<()> {
         )
     })?;
     let manifest_path = app.join(trust::PLUGIN_MANIFEST);
-    let text = fs::read_to_string(&manifest_path)
-        .with_context(|| format!("cannot read {}", manifest_path.display()))?;
-    let mut doc: DocumentMut = text.parse().map_err(|error| {
-        anyhow::anyhow!("{} is not valid TOML: {error}", manifest_path.display())
-    })?;
     let key_id = key.key_id();
-    doc["key_id"] = toml_edit::value(key_id.as_str());
-    fs::write(&manifest_path, doc.to_string())
-        .with_context(|| format!("cannot write {}", manifest_path.display()))?;
+    // Keep the source world manifest in sync with the package manifest: the
+    // world is the durable source, and `ship_metadata` copies it on install.
+    for path in [
+        manifest_path.clone(),
+        app.join(TEMPLATE_WORLD).join(trust::PLUGIN_MANIFEST),
+    ] {
+        if !path.is_file() {
+            continue;
+        }
+        let text =
+            fs::read_to_string(&path).with_context(|| format!("cannot read {}", path.display()))?;
+        let mut doc: DocumentMut = text
+            .parse()
+            .map_err(|error| anyhow::anyhow!("{} is not valid TOML: {error}", path.display()))?;
+        doc["key_id"] = toml_edit::value(key_id.as_str());
+        fs::write(&path, doc.to_string())
+            .with_context(|| format!("cannot write {}", path.display()))?;
+    }
 
     let manifest = trust::AppManifest::from_package(app)
         .with_context(|| format!("cannot describe the package {}", app.display()))?;
@@ -514,17 +524,14 @@ fn install_package(
             .map(|manifest| manifest.version);
         let manifest = catalogue.install_global_app(source)?;
         let destination = catalogue.global_app_dir(&manifest.name)?;
-        // The metadata tree travels with the package. It lands at the catalogue
-        // root (a bench that serves the catalogue directly reads that as its
-        // dev world) and in the `world/` template a site copies into its
-        // instance. Both layouts are accepted: next to `plugin.toml` or inside
-        // the template, which is what `ferris build` writes.
+        // The source `world/` travels with the package. It is the single
+        // source: it lands at the catalogue root (a bench that serves the
+        // catalogue directly reads that as its dev world) and was already
+        // copied as the `world/` template a site copies into its instance.
         super::plugin_world::ship_metadata(source, &destination)?;
-        super::plugin_world::ship_metadata(source, &destination.join(TEMPLATE_WORLD))?;
-        // The manifest travels with the world template too: a site copies that
-        // template into `plugins/<app>/`, and the boot reads its
-        // `service_roles` request from there to validate the operator's
-        // `grants.toml`.
+        // The manifest stays in the template too: a site copies that template
+        // into `plugins/<app>/`, and the boot reads its `service_roles`
+        // request from there to validate the operator's `grants.toml`.
         copy_manifest_into_world(&destination, &destination.join(TEMPLATE_WORLD))?;
         if verified.is_some() {
             fs::copy(
@@ -677,25 +684,23 @@ pub(super) fn validate_component(path: &Path, name: &str) -> Result<serde_json::
 
 /// Validate the metadata a package ships before anything is copied.
 ///
-/// A package may carry the tree next to `plugin.toml`, inside its `world/`
-/// template, or both; each location is a complete bundle on its own and is
-/// validated where it is, so a parse/contract error names the operator's own
-/// file — not a temporary copy. The applying pass itself (`DocType` registration,
-/// fixtures, reports and scripts) runs when the component is loaded with its
-/// world, which is the one path `serve`/`dev`/`site install-app` also use.
+/// `package/world/` is the only metadata source; a package with metadata next
+/// to `plugin.toml` and nothing in `world/` is refused as empty rather than
+/// reading a legacy root copy. The bundle is validated where it is, so a
+/// parse/contract error names the operator's own file — not a temporary copy.
+/// The applying pass itself (`DocType` registration, fixtures, reports and
+/// scripts) runs when the component is loaded with its world, which is the one
+/// path `serve`/`dev`/`site install-app` also use.
 fn check_package_metadata(package: &Path) -> Result<()> {
     let template = package.join(TEMPLATE_WORLD);
-    if template.is_dir() {
-        super::plugin_world::read_world_metadata(&template)
-            .with_context(|| format!("the metadata in {} is invalid", template.display()))?;
+    if !template.is_dir() {
+        anyhow::bail!(
+            "{} has no world/ directory; durable metadata must live in world/",
+            package.display()
+        );
     }
-    if super::plugin_world::METADATA_ENTRIES
-        .iter()
-        .any(|entry| package.join(entry).exists())
-    {
-        super::plugin_world::read_world_metadata(package)
-            .with_context(|| format!("the metadata in {} is invalid", package.display()))?;
-    }
+    super::plugin_world::read_world_metadata(&template)
+        .with_context(|| format!("the metadata in {} is invalid", template.display()))?;
     Ok(())
 }
 
@@ -707,12 +712,13 @@ fn build_package(package: &Path, source: &Path, name: &str) -> Result<()> {
     // `version = "0.1.0"` is the component's own version being unknown here:
     // `plugin.toml` is the only place a version is declared, and a bare `.wasm`
     // carries none. The operator overrides it by installing a real package.
-    fs::write(
-        package.join("plugin.toml"),
-        format!("name = \"{name}\"\nversion = \"0.1.0\"\n"),
-    )
-    .with_context(|| format!("cannot write the manifest in {}", package.display()))?;
+    let manifest = format!("name = \"{name}\"\nversion = \"0.1.0\"\n");
+    fs::write(package.join("plugin.toml"), &manifest)
+        .with_context(|| format!("cannot write the manifest in {}", package.display()))?;
     let world = package.join("world");
+    fs::create_dir_all(&world).with_context(|| format!("cannot create {}", world.display()))?;
+    fs::write(world.join(trust::PLUGIN_MANIFEST), &manifest)
+        .with_context(|| format!("cannot write the manifest in {}", world.display()))?;
     for dir in WORLD_DIRS {
         fs::create_dir_all(world.join(dir))
             .with_context(|| format!("cannot create {}", world.display()))?;

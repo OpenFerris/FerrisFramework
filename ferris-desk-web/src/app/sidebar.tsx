@@ -28,7 +28,8 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar";
 import { Skeleton } from "@/components/ui/skeleton";
-import { firstRoute, type Workspace } from "@/lib/modules";
+import type { Workspace } from "@/lib/modules";
+import { workspaceOpenRoute } from "@/lib/workspaces";
 import { moduleLabel, sharedModuleSection } from "@/lib/sidebar-shared";
 import {
   applySidebarPrefs,
@@ -323,8 +324,8 @@ export function Sidebar(props: SidebarProps) {
   );
 }
 
-/** The workspace switcher's first link, for a caller that wants to navigate. */
+/** Where selecting a workspace navigates: its resolved default link. */
 export function workspaceTarget(workspaces: Workspace[], name: string): string | null {
   const workspace = workspaces.find((candidate) => candidate.name === name);
-  return workspace === undefined ? null : firstRoute(workspace);
+  return workspace === undefined ? null : workspaceOpenRoute(workspace);
 }

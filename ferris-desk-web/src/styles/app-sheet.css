@@ -1,0 +1,268 @@
+/*
+ * The shared phone sheet (app-sheet.tsx), extracted from the search palette.
+ *
+ * One surface for every bottom sheet: the search palette, the document and
+ * view menus, the filter builder and the column picker. The panel travels the
+ * full height, the scrim fades, and the handle's drag is owned by the builder.
+ */
+
+.ferris-app-sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+
+.ferris-app-sheet__scrim {
+  position: absolute;
+  inset: 0;
+  /* No tint: the page stays visible, only blurred. */
+  background-color: transparent;
+  -webkit-backdrop-filter: blur(12px) saturate(1.05);
+  backdrop-filter: blur(12px) saturate(1.05);
+  opacity: 1;
+  transition: opacity var(--motion-base) var(--motion-ease-out);
+}
+
+.ferris-app-sheet[data-state="closed"] .ferris-app-sheet__scrim {
+  opacity: 0;
+}
+
+@starting-style {
+  .ferris-app-sheet__scrim {
+    opacity: 0;
+  }
+}
+
+.ferris-app-sheet__panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: none;
+  max-height: 88dvh;
+  border-radius: 1.25rem 1.25rem 0 0;
+  background-color: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow:
+    0 -18px 44px -26px color-mix(in oklab, var(--foreground) 55%, transparent),
+    0 -1px 0 0 var(--border);
+  transform: translateY(var(--app-sheet-drag-y, 0px));
+  opacity: 1;
+  will-change: transform;
+  transition:
+    transform var(--motion-sheet) var(--motion-ease-sheet),
+    opacity var(--motion-base) var(--motion-ease-out);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+@starting-style {
+  .ferris-app-sheet__panel {
+    opacity: 0;
+    transform: translateY(100%);
+  }
+}
+
+.ferris-app-sheet[data-state="closed"] .ferris-app-sheet__panel {
+  opacity: 0;
+  transform: translateY(100%);
+  /* Leaving is slower and eases out like a physical sheet coming to rest. */
+  transition:
+    transform 760ms var(--motion-ease-gentle),
+    opacity 520ms var(--motion-ease-gentle);
+}
+
+.ferris-app-sheet[data-state="closed"] .ferris-app-sheet__scrim {
+  opacity: 0;
+  transition: opacity 520ms var(--motion-ease-gentle);
+}
+
+/* While the finger owns the panel it must track the pointer with no easing. */
+.ferris-app-sheet__panel[data-dragging="true"] {
+  transition: none;
+}
+
+/* The grab area is the whole strip, not only the pill. */
+.ferris-app-sheet__handle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 1.75rem;
+  margin-top: 0.1rem;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.ferris-app-sheet__handle::before {
+  content: "";
+  width: 2.5rem;
+  height: 0.28rem;
+  border-radius: 9999px;
+  background-color: color-mix(in oklab, var(--muted-foreground) 45%, transparent);
+}
+
+.ferris-app-sheet__handle:active {
+  cursor: grabbing;
+}
+
+.ferris-app-sheet__body {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* The caller's SDK content stops positioning itself: the builder owns the
+   surface and the role lives on the caller's element. */
+.ferris-app-sheet-host {
+  position: static !important;
+  inset: auto !important;
+  width: 100% !important;
+  height: auto !important;
+  max-width: none !important;
+  max-height: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  outline: none !important;
+  overflow: visible !important;
+  transform: none !important;
+  animation: none !important;
+  transition: none !important;
+  z-index: auto !important;
+}
+
+/* A desktop dialog keeps the same builder but centres the panel. */
+@media (width >= 48rem) {
+  .ferris-app-sheet--dialog {
+    justify-content: flex-start;
+    padding-top: 6vh;
+  }
+
+  .ferris-app-sheet--dialog .ferris-app-sheet__panel {
+    width: min(36rem, calc(100% - 2rem));
+    max-height: 85dvh;
+    margin-inline: auto;
+    border-radius: 0.75rem;
+    padding-bottom: 0;
+  }
+
+  .ferris-app-sheet--dialog .ferris-app-sheet__handle {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ferris-app-sheet__scrim,
+  .ferris-app-sheet__panel {
+    transition: none;
+  }
+
+  @starting-style {
+    .ferris-app-sheet__scrim,
+    .ferris-app-sheet__panel {
+      opacity: 1;
+      transform: none;
+    }
+  }
+}
+
+/* Menus and popovers keep their item roles; the sheet only gives them room. */
+.ferris-app-sheet-panel--menu .ferris-app-sheet__body [role="menuitem"],
+.ferris-app-sheet-panel--menu .ferris-app-sheet__body [role="menuitemcheckbox"],
+.ferris-app-sheet-panel--menu .ferris-app-sheet__body [role="menuitemradio"] {
+  min-height: 2.75rem;
+  padding: 0.65rem 0.75rem;
+  border-radius: 0.6rem;
+  font-size: 0.9375rem;
+}
+
+.ferris-app-sheet-panel--menu .ferris-app-sheet__body [role="separator"] {
+  margin-block: 0.25rem;
+}
+
+/* A sheet opened from the top bar must cover the floating dock. */
+.ferris-topbar-shell:has(.ferris-app-sheet-host) {
+  z-index: 70;
+}
+
+/* The search palette owns its internal scroll (the results list); the sheet
+   body itself must not scroll under the field. */
+.ferris-search-body {
+  overflow: hidden;
+}
+
+@media (width < 48rem) {
+  .ferris-search-panel.ferris-app-sheet__panel {
+    height: 88dvh;
+    min-height: 60dvh;
+  }
+}
+
+/* Pull-down to reload (shell.tsx): the whole app stack follows the drag down,
+   the logo appears at the top and pulses at the critical point; the reloaded
+   view inherits the same shifted pose and rises while the logo fades. */
+.ferris-app-stack {
+  transform: translateY(var(--app-refresh-shift, 0px));
+  transition: transform 600ms var(--motion-ease-sheet);
+}
+
+html[data-pulling] .ferris-app-stack {
+  transition: none;
+}
+
+.ferris-refresh-logo {
+  position: fixed;
+  top: calc(var(--app-safe-top, 0px) + 0.75rem);
+  left: 50%;
+  z-index: 59;
+  width: 3.25rem;
+  height: 3.25rem;
+  overflow: hidden;
+  border-radius: 1rem;
+  opacity: var(--pull, 0);
+  transform: translateX(-50%) scale(calc(0.82 + var(--pull, 0) * 0.18));
+  transition: opacity 160ms var(--motion-ease-out);
+  pointer-events: none;
+}
+
+.ferris-refresh-logo[data-armed="true"] img {
+  animation: ferris-boot-pulse 1.5s ease-in-out infinite;
+}
+
+.ferris-refresh-logo img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+@media (min-width: 48rem) {
+  .ferris-refresh-logo {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ferris-app-stack {
+    transition: none;
+  }
+
+  .ferris-refresh-logo {
+    transition: none;
+  }
+
+  .ferris-refresh-logo[data-armed="true"] img {
+    animation: none !important;
+  }
+}

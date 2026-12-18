@@ -89,14 +89,11 @@ impl Plugin {
         described: &crate::ferris::framework::descriptor::Descriptor,
     ) -> FResult<()> {
         self.install_grants(described).await?;
-        let methods = described
-            .methods()
-            .into_iter()
-            .map(MethodSpec::from)
-            .collect();
+        // Routes and API methods come from the app world's fixture rows and
+        // are overlaid by `PluginPool::apply_host_definitions`.
         *self.described.write() = Some(Arc::new(Description {
             descriptor: Arc::new(described.clone()),
-            methods,
+            methods: Vec::new().into(),
         }));
         Ok(())
     }
@@ -211,46 +208,7 @@ impl Plugin {
         // From here on the declaration is enforcement: an empty channel set
         // means "no channels", not "not described yet" (fail-open).
         store.data_mut().mark_described();
-        let grants = store.data().grant_set().clone();
         drop(store);
-
-        if !grants.contains(Capability::Overrides)
-            && described.methods().iter().any(|method| method.overrides)
-        {
-            return Err(WasmError::Instantiate {
-                name: self.name.clone(),
-                source: wasmtime::Error::msg(format!(
-                    "app `{}` declares an `overrides` method without the `overrides` capability",
-                    self.name
-                )),
-            });
-        }
-        // `virtual-call` is the host's dispatch id for a Virtual DocType and
-        // `virtual-field` the one for a Virtual DocField. The lifecycle ids are
-        // the host's install/migrate/uninstall hooks. An app route with any of
-        // them would receive synthetic calls and its own requests under one
-        // label, so the collision fails the load instead of being resolved by
-        // guessing.
-        for (reserved, purpose) in [
-            (super::VIRTUAL_ROUTE_ID, "Virtual DocTypes"),
-            (super::VIRTUAL_FIELD_ROUTE_ID, "Virtual DocFields"),
-            (super::VIRTUAL_FIELDS_ROUTE_ID, "Virtual DocField batches"),
-            (super::APP_INSTALL_ROUTE_ID, "the install lifecycle hook"),
-            (super::APP_MIGRATE_ROUTE_ID, "the migrate lifecycle hook"),
-            (
-                super::APP_UNINSTALL_ROUTE_ID,
-                "the uninstall lifecycle hook",
-            ),
-        ] {
-            if described.routes().iter().any(|route| route.id == reserved) {
-                return Err(WasmError::Instantiate {
-                    name: self.name.clone(),
-                    source: wasmtime::Error::msg(format!(
-                        "route id `{reserved}` is reserved by the host for {purpose}"
-                    )),
-                });
-            }
-        }
 
         *self.network.write() = Some(crate::descriptor::NetworkSpec::from(described));
         Ok(())

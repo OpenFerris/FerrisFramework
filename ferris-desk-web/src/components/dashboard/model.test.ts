@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { parseUiFeed } from "./model";
+import { parseUiFeed, parseWidgetInstance } from "./model";
 import { formViewIn, requiresSatisfied } from "@/lib/ui-feed";
 
 const payload = {
@@ -132,5 +132,77 @@ describe("form.view selection", () => {
     const list = feed?.apps ?? [];
     expect(formViewIn(list, "Invoice", [])?.extension.component).toBe("letter");
     expect(formViewIn(list, "Task", [])).toBeNull();
+  });
+});
+
+
+describe("parseUiFeed visibility and nested containers", () => {
+  it("reads visible_in_editor false and container children recursively", () => {
+    const feed = parseUiFeed({
+      revision: "r",
+      apps: [
+        {
+          owner: "acme",
+          extensions: [],
+          dashboards: [],
+          widgets: [
+            { name: "public", label: "Public", component: "acme-public", type: "chart", events: [] },
+            {
+              name: "private",
+              label: "Private",
+              component: "acme-private",
+              type: "chart",
+              events: [],
+              visible_in_editor: false,
+            },
+          ],
+        },
+      ],
+    });
+    expect(feed?.apps[0]?.widgets.map((widget) => [widget.name, widget.visible_in_editor])).toEqual([
+      ["public", undefined],
+      ["private", false],
+    ]);
+    const instance = {
+      id: "box",
+      widget: "host.container",
+      params: [],
+      children: [{ id: "kpi", widget: "host.stat", params: [] }],
+    };
+    expect(parseUiFeed({ revision: "r", apps: [{ owner: "host", widgets: [], dashboards: [] }] })).toBeTruthy();
+    const board = parseUiFeed({
+      revision: "r",
+      apps: [{
+        owner: "acme",
+        extensions: [],
+        widgets: [],
+        dashboards: [{
+          id: "board", label: "Board", route: "/board", default: false,
+          widgets: [{ id: "desk", widget: "host.stat", params: [] }],
+          mobile_widgets: [{ id: "mob", widget: "host.action", params: [] }],
+        }],
+      }],
+    })?.apps[0]?.dashboards[0];
+    expect(board?.widgets.map((widget) => widget.id)).toEqual(["desk"]);
+    expect(board?.mobile_widgets?.map((widget) => widget.id)).toEqual(["mob"]);
+    const widgetDef = parseUiFeed({
+      revision: "r",
+      apps: [{
+        owner: "acme",
+        extensions: [],
+        dashboards: [],
+        widgets: [{
+          name: "chart", component: "acme-chart", type: "chart", params: [], events: [],
+          size: { span: 32, rows: 6 }, min: { span: 16, rows: 3 },
+          mobile_size: { span: 18, rows: 11 }, mobile_min: { span: 9, rows: 6 },
+        }],
+      }],
+    })?.apps[0]?.widgets[0];
+    expect(widgetDef?.mobile_size).toEqual({ span: 18, rows: 11 });
+    expect(widgetDef?.mobile_min).toEqual({ span: 9, rows: 6 });
+    expect(parseWidgetInstance(instance)).toMatchObject({
+      id: "box",
+      children: [{ id: "kpi", widget: "host.stat" }],
+    });
   });
 });

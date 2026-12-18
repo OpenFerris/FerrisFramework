@@ -61,10 +61,10 @@
    * ------------------------------------------------------------------ */
   .ferris-button {
     transition:
-      color 150ms cubic-bezier(0.4, 0, 0.2, 1),
-      background-color 150ms cubic-bezier(0.4, 0, 0.2, 1),
-      border-color 150ms cubic-bezier(0.4, 0, 0.2, 1),
-      box-shadow 150ms cubic-bezier(0.4, 0, 0.2, 1);
+      color var(--motion-fast) var(--motion-ease-gentle),
+      background-color var(--motion-fast) var(--motion-ease-gentle),
+      border-color var(--motion-fast) var(--motion-ease-gentle),
+      box-shadow var(--motion-fast) var(--motion-ease-gentle);
   }
   .ferris-button:focus-visible {
     border-color: var(--ring);
@@ -445,6 +445,18 @@
     background-color: var(--topbar);
     color: var(--topbar-foreground);
     border-bottom-color: var(--topbar-border);
+    /* A standalone phone app paints under the notch: keep the chrome out of
+       the unsafe area while its background still covers it. */
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
+  }
+  .ferris-mobile-topbar {
+    padding-top: var(--app-safe-top);
+  }
+  /* Two classes: app.css also paints `.ferris-topbar`, and the mobile row must
+     be the opaque, theme-aware strip behind the translucent status bar. */
+  .ferris-topbar.ferris-mobile-topbar {
+    background-color: var(--topbar);
   }
   /* Login gate: the brand mark and the primary action are one accent, the
      validation banner wears the destructive status tokens. */
@@ -524,12 +536,7 @@
   .ferris-desk-folder-wrap {
     --ferris-folder-ring: var(--ferris-folder-accent, color-mix(in oklab, var(--border) 100%, transparent));
     filter: drop-shadow(0 0 1px var(--ferris-folder-ring));
-    transition: transform 150ms ease, filter 150ms ease;
-  }
-
-  .group:hover .ferris-desk-folder-wrap {
-    transform: translateY(-0.125rem);
-    --ferris-folder-ring: var(--ferris-folder-accent, var(--border));
+    transition: transform var(--motion-fast) var(--motion-ease-gentle), filter var(--motion-fast) var(--motion-ease-gentle);
   }
 
   .ferris-desk-folder-wrap.is-highlighted,
@@ -551,7 +558,7 @@
     height: 0.56rem;
     background-color: var(--ferris-folder-accent, inherit);
     border-top-left-radius: 0.85rem;
-    transition: background-color 150ms ease;
+    transition: background-color var(--motion-fast) var(--motion-ease-gentle);
   }
 
   .ferris-desk-folder-shape::after {
@@ -563,7 +570,7 @@
     height: 0.55rem;
     background-color: var(--ferris-folder-accent, inherit);
     clip-path: polygon(0 0, 100% 100%, 0 100%);
-    transition: background-color 150ms ease;
+    transition: background-color var(--motion-fast) var(--motion-ease-gentle);
   }
 
   /* ------------------------------------------------------------------ *
@@ -784,13 +791,23 @@
     border-width: var(--ferris-board-border-width, 0);
     border-color: var(--ferris-board-border-color, transparent);
     box-shadow: var(--ferris-board-shadow, none);
-    /* The board is the screen: a fixed 48-column grid of square cells. A tile's
-       height follows its row span, so the board never scrolls and never grows
-       past the box it was given. */
-    overflow: hidden;
+    /* The board is the screen: a fixed stage (64 × 36 desktop, 36 × 64
+       mobile) of square cells, scaled to the view's width. When the scaled
+       stage is taller than the view the board scrolls vertically; a widget
+       that does not fit the stage is still not rendered. */
+    overflow-x: hidden;
+    overflow-y: auto;
   }
 
   .ferris-dashboard-tile {
+    /* Each tile resets the custom properties it would otherwise inherit: a
+       container's style stays its own and never leaks into its children. */
+    --ferris-tile-bg: transparent;
+    --ferris-tile-border-color: transparent;
+    --ferris-tile-border-width: 0;
+    --ferris-tile-radius: var(--radius-md);
+    --ferris-tile-padding: 0;
+    --ferris-tile-shadow: none;
     background-color: var(--ferris-tile-bg, transparent);
     border-style: solid;
     border-width: var(--ferris-tile-border-width, 0);
@@ -799,19 +816,25 @@
     box-shadow: var(--ferris-tile-shadow, none);
     padding: var(--ferris-tile-padding, 0);
     transition-property: left, top, width, height;
-    transition-duration: 200ms;
-    transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
-    animation: ferris-tile-in 180ms cubic-bezier(0.2, 0, 0, 1);
+    transition-duration: var(--motion-base);
+    transition-timing-function: var(--motion-ease-out);
   }
 
   /* Editing adds no surface of its own: the tile keeps exactly the background,
      border, radius and shadow its configuration declares, so the builder does
-     not repaint the board. The only change is the seam for the header strip:
-     the top edge and its two corners go away while the chrome is attached. */
-  .ferris-dashboard-tile--editing {
-    border-top-width: 0;
-    border-top-left-radius: 0;
-    border-top-right-radius: 0;
+     not repaint the board. */
+
+  /* While editing, a container shows its inner grid as a light dotted field
+     so the cells where children can be placed are visible through the empty
+     areas. Each tile above paints its own surface over its cells. */
+  .ferris-container-grid--editing {
+    background-image: radial-gradient(
+      circle,
+      color-mix(in oklab, var(--muted-foreground) 24%, transparent) 0.9px,
+      transparent 1.2px
+    );
+    background-repeat: repeat;
+    background-position: 0 0;
   }
 
   .ferris-dashboard-tile[data-dragging] {
@@ -819,12 +842,39 @@
     box-shadow: var(--shadow-lift);
   }
 
-  .ferris-dashboard-tile__chrome {
-    background-color: color-mix(in oklab, var(--muted) 40%, transparent);
-  }
-
   .ferris-dashboard-tile__resize {
     background-color: color-mix(in oklab, var(--muted) 60%, transparent);
+  }
+
+  /* The inspector's slide is a named view transition (app.css); its tabs
+     settle with a short fade so switching Layout/Parameters/Customisation
+     reads as a change. */
+  @keyframes ferris-inspector-tab-in {
+    from {
+      opacity: 0;
+      transform: translateY(0.25rem);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  .ferris-inspector-tab {
+    animation: ferris-inspector-tab-in var(--motion-base) var(--motion-ease-out);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .ferris-inspector-tab {
+      animation: none;
+    }
+  }
+
+  /* A narrow action keeps the glyph and drops the label. */
+  @container (max-width: 4rem) {
+    .ferris-action-label {
+      display: none;
+    }
   }
 
   /* A tile that declares a background, border or shadow owns the surface: a
@@ -840,16 +890,8 @@
     box-shadow: none !important;
   }
 
-  @keyframes ferris-tile-in {
-    from {
-      opacity: 0;
-      transform: scale(0.97);
-    }
-  }
-
   @media (prefers-reduced-motion: reduce) {
     .ferris-dashboard-tile {
-      animation: none;
       transition: none;
     }
   }

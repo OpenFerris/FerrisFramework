@@ -4,7 +4,8 @@
 //! host's `DocPerm` rows are the policy. Without a file to carry them, every
 //! app's `DocType`s are reachable only by `System Manager` until an operator
 //! creates rows by hand. This module closes that gap without changing the WIT
-//! contract: `docperm.toml` lives next to `plugin.toml` in the catalogue and
+//! contract: `docperm.toml` lives in the app's `world/` (`world/docperm.toml`
+//! in the source and package, copied to the site's instance world), and
 //! `ferris site install-app` upserts it into **that site's** database.
 //!
 //! The rows are the same shape `ferris role-permissions set` writes, so the
@@ -100,7 +101,7 @@ impl DocPermEntry {
     }
 }
 
-/// Apply the catalogue package's `docperm.toml` to `site`.
+/// Apply the app's `docperm.toml` from its world template to `site`.
 ///
 /// Returns how many rows were written; a package without the file applies
 /// nothing. The site must already exist (its database is opened here).
@@ -112,28 +113,46 @@ impl DocPermEntry {
 /// them is worse than one that fails.
 pub fn apply(catalogue: &SiteManager, site: &str, app: &str) -> Result<usize> {
     let path = catalogue
-        .global_app_dir(app)
+        .template_world(app)
         .with_context(|| format!("app `{app}` is not in the global catalogue"))?
         .join(DOCPERM_FILE);
     if !path.is_file() {
         return Ok(0);
     }
-    let text = std::fs::read_to_string(&path)
-        .with_context(|| format!("cannot read {}", path.display()))?;
-    let file: DocPermFile = toml::from_str(&text)
-        .with_context(|| format!("invalid permissions in {}", path.display()))?;
 
     let site_config = catalogue.get(site)?;
     let database = super::site_database(catalogue, &site_config);
     let runtime = crate::runtime::block_on_runtime(Some(2))?;
     let pool = runtime.block_on(ferris_db::create_pool(&database))?;
-    let store = DocPermStore::new(pool);
-    runtime.block_on(store.init())?;
+    runtime.block_on(apply_file(&pool, &path))
+}
+
+/// Apply `<world>/docperm.toml` to the database behind `pool`.
+///
+/// Used by `ferris dev` so an edit of the source world's permissions is applied
+/// without a manual `role-permissions set`. A missing file is a no-op.
+pub(crate) async fn apply_world(pool: &ferris_db::Db, world: &std::path::Path) -> Result<usize> {
+    let path = world.join(DOCPERM_FILE);
+    if !path.is_file() {
+        return Ok(0);
+    }
+    apply_file(pool, &path).await
+}
+
+async fn apply_file(pool: &ferris_db::Db, path: &std::path::Path) -> Result<usize> {
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
+    let file: DocPermFile = toml::from_str(&text)
+        .with_context(|| format!("invalid permissions in {}", path.display()))?;
+
+    let store = DocPermStore::new(pool.clone());
+    store.init().await?;
     let mut written = 0;
     for entry in file.permissions {
         let row = entry.into_row();
-        runtime
-            .block_on(store.upsert(&row))
+        store
+            .upsert(&row)
+            .await
             .with_context(|| format!("cannot apply permissions for `{}`", row.doctype))?;
         written += 1;
     }

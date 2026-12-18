@@ -279,6 +279,14 @@ pub async fn build_router(
         warn!("ui extensions (host): {warning}");
     }
 
+    // Builtin dashboards: one per declared workspace without an explicit
+    // `dashboard`, mirroring its DocType links. Registered under a distinct
+    // owner so the host's widget catalog stays intact.
+    let builtin_dashboards = crate::catalog::register_builtin_dashboards();
+    for warning in &builtin_dashboards.warnings {
+        warn!("ui extensions (host-boards): {warning}");
+    }
+
     // The Desk is a static SPA: resolve its bundle once, at boot. A missing
     // bundle is a warning, not a boot failure — the API must keep serving.
     #[cfg(feature = "web")]

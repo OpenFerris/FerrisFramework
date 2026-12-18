@@ -9,7 +9,7 @@
  */
 
 import { For, Show } from "solid-js";
-import { useNavigate } from "@solidjs/router";
+import { useViewTransitionNavigate } from "./view-transition";
 
 import {
   SidebarMenu,
@@ -46,7 +46,7 @@ export interface ItemListProps {
 }
 
 export function ItemList(props: ItemListProps): import("@solidjs/web").JSX.Element {
-  const navigate = useNavigate();
+  const navigate = useViewTransitionNavigate();
   const rows = (): Array<{ item: WorkspaceItem; id: string }> =>
     props.items.map((item) => ({ item, id: sidebarItemId("", item) }));
 

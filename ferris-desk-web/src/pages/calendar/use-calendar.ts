@@ -13,7 +13,7 @@
  * generation is closed instead of adopted.
  */
 
-import { useNavigate } from "@solidjs/router";
+import { useViewTransitionNavigate } from "@/app/view-transition";
 import {
   createMemo,
   createSignal,
@@ -42,23 +42,17 @@ import {
   openCollection,
 } from "@/lib/collection-list";
 import {
-  apiGet,
   errorText,
   listCommand,
   pushToast,
-  type FetchOutcome,
-  type FetchSuccess,
   type ListHooks,
 } from "@/lib/effects";
 import { asRow } from "@/lib/rows";
+import { loadMeta } from "@/lib/meta-cache";
 import { on } from "@/lib/solid-compat";
 import { translate } from "@/lib/translate";
 import { loadDesk, type ListArtifact, type WasmFailure } from "@/lib/wasm";
 import type { ListView } from "@/types/bridge";
-
-function succeeded(outcome: FetchOutcome): outcome is FetchSuccess {
-  return outcome.ok && outcome.status >= 200 && outcome.status < 300;
-}
 
 export interface CalendarDeps {
   /** The module segment of the route, "" when absent. */
@@ -89,7 +83,7 @@ export interface CalendarController {
 }
 
 export function useCalendar(deps: CalendarDeps): CalendarController {
-  const navigate = useNavigate();
+  const navigate = useViewTransitionNavigate();
 
   const cells = createMemo(() => periodCells(deps.anchor(), deps.scale()));
   const gridWindow = createMemo(() => periodWindow(cells()));
@@ -161,16 +155,16 @@ export function useCalendar(deps: CalendarDeps): CalendarController {
     }
     artifact = loaded.module;
 
-    const metaOutcome = await apiGet(`/api/doctype/meta/${encodeURIComponent(type)}`);
+    const metaBody = await loadMeta(type);
     if (stale()) {
       return;
     }
-    if (!succeeded(metaOutcome)) {
-      setFailure(errorText(metaOutcome, t("views.common.metadata_failed", [["doctype", type]])));
+    if (metaBody === null) {
+      setFailure(t("views.common.metadata_failed", [["doctype", type]]));
       return;
     }
-    const read = readCalendarMeta(metaOutcome.body, deps.dateFieldOverride());
-    setMetaRaw(metaOutcome.body);
+    const read = readCalendarMeta(metaBody, deps.dateFieldOverride());
+    setMetaRaw(metaBody);
     setMeta(read);
 
     const range = untrack(gridWindow);
@@ -185,7 +179,7 @@ export function useCalendar(deps: CalendarDeps): CalendarController {
       doctype: type,
       module: deskModule,
       viewId: CALENDAR_VIEW,
-      metaJson: JSON.stringify(metaOutcome.body),
+      metaJson: JSON.stringify(metaBody),
       filters: rangeFilters(read.dateField, read.endField, range.from, range.to),
       pageSize: CALENDAR_PAGE,
       hooks,

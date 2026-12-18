@@ -70,35 +70,22 @@ export interface DeskSidebarEntry {
  */
 export interface WorkspaceBlock {
   idx: number;
-  /** The row's `type` column (`Link`, `Card Break`, `DocType`, `URL`, …). */
+  /** The row's `type` column (`Link` or `Card Break`). */
   type: string;
   label: string;
   icon: string | null;
   link_type: string | null;
   link_to: string | null;
   url: string | null;
-  document_type: string | null;
-  /** `quick_list_filter`, kept as the stored JSON string. */
-  filter: string | null;
-  stats_filter: string | null;
-  color: string | null;
-  format: string | null;
-  doc_view: string | null;
-  chart_name: string | null;
-  number_card_name: string | null;
-  custom_block_name: string | null;
+  /** Fixed list filters as the stored JSON string (`ListFilter[]`). */
+  filters: string | null;
   description: string | null;
   hidden: boolean;
 }
 
-/** The six block lists of a workspace page, each in `idx` order. */
+/** The link rows of a workspace: its sidebar navigation. */
 export interface WorkspaceBlocks {
   links: WorkspaceBlock[];
-  shortcuts: WorkspaceBlock[];
-  charts: WorkspaceBlock[];
-  number_cards: WorkspaceBlock[];
-  quick_lists: WorkspaceBlock[];
-  custom_blocks: WorkspaceBlock[];
 }
 
 export interface DeskModule {
@@ -121,22 +108,11 @@ export interface DeskModule {
   kind?: string;
   parent_page?: string | null;
   roles?: string[];
+  /** Dashboard id this workspace renders (`Workspace.dashboard`). */
+  dashboard?: string | null;
+  /** Route this workspace opens for the viewer (`Workspace Default Link`). */
+  default_route?: string | null;
   blocks?: WorkspaceBlocks;
-}
-
-/** Whether a module carries any block a workspace page can paint. */
-export function hasWorkspaceBlocks(blocks: WorkspaceBlocks | undefined): boolean {
-  if (blocks === undefined) {
-    return false;
-  }
-  return (
-    blocks.links.length > 0 ||
-    blocks.shortcuts.length > 0 ||
-    blocks.charts.length > 0 ||
-    blocks.number_cards.length > 0 ||
-    blocks.quick_lists.length > 0 ||
-    blocks.custom_blocks.length > 0
-  );
 }
 
 export interface DeskIcon {
@@ -332,15 +308,7 @@ function parseBlock(value: unknown): WorkspaceBlock | null {
     link_type: optionalText(value.link_type),
     link_to: optionalText(value.link_to),
     url: optionalText(value.url),
-    document_type: optionalText(value.document_type),
-    filter: optionalText(value.filter),
-    stats_filter: optionalText(value.stats_filter),
-    color: optionalText(value.color),
-    format: optionalText(value.format),
-    doc_view: optionalText(value.doc_view),
-    chart_name: optionalText(value.chart_name),
-    number_card_name: optionalText(value.number_card_name),
-    custom_block_name: optionalText(value.custom_block_name),
+    filters: optionalText(value.filters),
     description: optionalText(value.description),
     hidden: bool(value.hidden, false),
   };
@@ -361,23 +329,9 @@ function parseBlockList(value: unknown): WorkspaceBlock[] {
  */
 export function parseWorkspaceBlocks(value: unknown): WorkspaceBlocks {
   if (!isRecord(value)) {
-    return {
-      links: [],
-      shortcuts: [],
-      charts: [],
-      number_cards: [],
-      quick_lists: [],
-      custom_blocks: [],
-    };
+    return { links: [] };
   }
-  return {
-    links: parseBlockList(value.links),
-    shortcuts: parseBlockList(value.shortcuts),
-    charts: parseBlockList(value.charts),
-    number_cards: parseBlockList(value.number_cards),
-    quick_lists: parseBlockList(value.quick_lists),
-    custom_blocks: parseBlockList(value.custom_blocks),
-  };
+  return { links: parseBlockList(value.links) };
 }
 
 /** One workspace module (the `/api/modules` entry or one page), or `null`. */
@@ -411,6 +365,8 @@ export function parseDeskModule(value: unknown): DeskModule | null {
     kind: text(value.kind),
     parent_page: optionalText(value.parent_page),
     roles,
+    dashboard: optionalText(value.dashboard),
+    default_route: optionalText(value.default_route),
     blocks: parseWorkspaceBlocks(value.blocks),
   };
 }

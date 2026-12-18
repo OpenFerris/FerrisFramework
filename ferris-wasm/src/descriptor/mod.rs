@@ -4,14 +4,15 @@
 //! advertises capabilities and one flat list of [`Declaration`]s. This module
 //! adapts that list to the host surfaces that consume it:
 //!
-//! - themes / folders / workspaces → the `ferris-core` registries,
-//! - methods → [`MethodSpec`],
+//! - themes and website routes → the `ferris-core` registries,
+//! - fixture-defined routes and methods → [`HostDefinitions`],
 //! - the whole descriptor → [`DescriptorJson`], the stable host-side JSON the
 //!   dev endpoint `/plugins/{name}` serves (projected from typed data, not by
 //!   echoing the guest's payload back).
 //!
-//! `DocType` declarations are deliberately absent: durable metadata lives as files under
-//! `plugins/<app>/` and is registered by the host, never declared here.
+//! Durable metadata — DocTypes and fixture definitions of routes, methods,
+//! folders, workspaces, form views, widgets and dashboards — lives as files
+//! under `plugins/<app>/` and is registered by the host, never declared here.
 //!
 //! Nothing here **decodes** app JSON: the plugin boundary is the generated
 //! records. The accessors below are the one place that turns the declaration
@@ -19,30 +20,31 @@
 //! …), so a new declaration kind is added here instead of being duplicated in
 //! every consumer.
 //!
-//! Split by concern: `registries` adapts the theme/workspace/widget specs,
+//! Split by concern: `definitions` projects fixture rows into runtime routes
+//! and methods, `registries` adapts the remaining theme/website declarations,
 //! `json` is the wire mirror the dev endpoint serializes, and `method` is the
 //! API method spec.
 
-use crate::ferris::framework::{
-    descriptor as wit, descriptor_network as network, descriptor_ui as ui, types,
-};
+use crate::ferris::framework::{descriptor as wit, descriptor_ui as ui, types};
 
+mod definitions;
 mod json;
 mod method;
 #[path = "network.rs"]
 mod network_spec;
 mod registries;
 
+pub use definitions::{HostDefinitions, METHOD_DOCTYPE, ROUTE_DOCTYPE};
 pub use json::{
     ConfigJson, DescriptorJson, HttpPolicyJson, RouteJson, SubscriptionJson, TlsClientJson,
     TlsServerJson,
 };
 pub use method::MethodSpec;
 pub use network_spec::{NetworkSpec, RouteKind, RouteSpec};
-pub use registries::{
-    DESK_MOUNTED_SLOT, dashboard_spec, form_view_spec, website_spec, widget_def_spec,
-    workspace_spec,
-};
+pub use registries::website_spec;
+
+/// The only UI extension slot the Solid Desk mounts.
+pub const DESK_MOUNTED_SLOT: &str = "form.view";
 
 /// The sections the rest of the host reads out of the flat declaration list.
 ///
@@ -52,18 +54,6 @@ pub use registries::{
 /// `http-policy`, `tls-client`, `tls-server`) resolve to the first declaration
 /// so a repeated one cannot silently change the surface halfway through.
 impl wit::Descriptor {
-    /// Every `route` declaration, in order.
-    #[must_use]
-    pub fn routes(&self) -> Vec<&network::Route> {
-        self.declarations
-            .iter()
-            .filter_map(|declaration| match declaration {
-                wit::Declaration::Route(route) => Some(route),
-                _ => None,
-            })
-            .collect()
-    }
-
     /// Every `theme` declaration, in order.
     #[must_use]
     pub fn themes(&self) -> Vec<&ui::Theme> {
@@ -71,79 +61,6 @@ impl wit::Descriptor {
             .iter()
             .filter_map(|declaration| match declaration {
                 wit::Declaration::Theme(theme) => Some(theme),
-                _ => None,
-            })
-            .collect()
-    }
-
-    /// Every `folder` declaration, in order.
-    #[must_use]
-    pub fn folders(&self) -> Vec<&ui::Folder> {
-        self.declarations
-            .iter()
-            .filter_map(|declaration| match declaration {
-                wit::Declaration::Folder(folder) => Some(folder),
-                _ => None,
-            })
-            .collect()
-    }
-
-    /// Every `workspace` declaration, in order.
-    #[must_use]
-    pub fn workspaces(&self) -> Vec<&ui::Workspace> {
-        self.declarations
-            .iter()
-            .filter_map(|declaration| match declaration {
-                wit::Declaration::Workspace(workspace) => Some(workspace),
-                _ => None,
-            })
-            .collect()
-    }
-
-    /// Every `method` declaration, in order.
-    #[must_use]
-    pub fn methods(&self) -> Vec<&ui::Method> {
-        self.declarations
-            .iter()
-            .filter_map(|declaration| match declaration {
-                wit::Declaration::Method(method) => Some(method),
-                _ => None,
-            })
-            .collect()
-    }
-
-    /// Every `form-view` declaration, in order. `form-view` is the only UI
-    /// extension slot the Solid Desk mounts.
-    #[must_use]
-    pub fn form_views(&self) -> Vec<&ui::FormView> {
-        self.declarations
-            .iter()
-            .filter_map(|declaration| match declaration {
-                wit::Declaration::FormView(view) => Some(view),
-                _ => None,
-            })
-            .collect()
-    }
-
-    /// Every `widget` definition, in order.
-    #[must_use]
-    pub fn widgets(&self) -> Vec<&ui::WidgetDef> {
-        self.declarations
-            .iter()
-            .filter_map(|declaration| match declaration {
-                wit::Declaration::Widget(widget) => Some(widget),
-                _ => None,
-            })
-            .collect()
-    }
-
-    /// Every `dashboard` declaration, in order.
-    #[must_use]
-    pub fn dashboards(&self) -> Vec<&ui::Dashboard> {
-        self.declarations
-            .iter()
-            .filter_map(|declaration| match declaration {
-                wit::Declaration::Dashboard(dashboard) => Some(dashboard),
                 _ => None,
             })
             .collect()
@@ -267,24 +184,15 @@ impl wit::Descriptor {
             })
     }
 
-    /// Whether the host must keep a live instance to run this app.
+    /// Whether the descriptor alone requires the host to keep a live instance.
     ///
-    /// Metadata-only apps (themes, folders, workspaces, form views, config,
-    /// locales, outbound policy) are projected from `describe()` and can be
-    /// dropped. Every declaration the host answers by calling a guest export
-    /// needs a worker: routes and methods (`handle-request`),
-    /// widgets/dashboards (`ui-widget`), websites and inbound TLS listeners.
-    /// Declared assets are static files under the app's `assets/`; only a
-    /// dynamic `ui-asset` needs a worker, and that is not visible in the
-    /// descriptor.
+    /// Routes, methods, hooks, widgets, dashboards and virtual DocTypes now
+    /// live in the world's fixtures and are checked by the loader; the
+    /// descriptor still needs a worker for website views and an inbound TLS
+    /// listener. Declared assets are static files under `assets/`.
     #[must_use]
     pub fn needs_process(&self) -> bool {
-        !self.routes().is_empty()
-            || !self.methods().is_empty()
-            || !self.widgets().is_empty()
-            || !self.dashboards().is_empty()
-            || !self.website().is_empty()
-            || self.tls_server().is_some()
+        !self.website().is_empty() || self.tls_server().is_some()
     }
 }
 

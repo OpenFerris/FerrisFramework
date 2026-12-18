@@ -25,6 +25,8 @@ import { Icon } from "@/app/icons";
 import { tOr } from "@/app/text";
 import { stampAge } from "@/lib/list-format";
 import { documentPath } from "@/lib/rows";
+import { useWorkspaceRoute } from "@/app/workspace-route";
+import { workspaceDocumentRoute } from "@/lib/modules";
 
 export interface KanbanCardDetail {
   label: string;
@@ -58,7 +60,11 @@ function moveLabel(target: string): string {
 }
 
 export function KanbanCard(props: KanbanCardProps) {
-  const href = () => documentPath(props.module, props.doctype, props.name);
+  const workspace = useWorkspaceRoute();
+  const href = () =>
+    workspace === null
+      ? documentPath(props.module, props.doctype, props.name)
+      : workspaceDocumentRoute(workspace.name, props.doctype, props.name);
   const created = () => stampAge(props.creation);
   const titleId = createUniqueId();
   const columnId = createUniqueId();
@@ -66,7 +72,7 @@ export function KanbanCard(props: KanbanCardProps) {
 
   return (
     <li
-      class="flex flex-col gap-1 rounded-md bg-background p-2 transition-[opacity,box-shadow] duration-150 focus-within:ring-[3px] focus-within:ring-ring/50 motion-reduce:transition-none"
+      class="flex flex-col gap-1 rounded-md bg-background p-2 transition-[opacity,box-shadow] duration-[var(--motion-base)] focus-within:ring-[3px] focus-within:ring-ring/50 motion-reduce:transition-none"
       draggable={boolAttr(props.movable && !props.busy)}
       aria-labelledby={`${titleId} ${columnId}`}
       aria-describedby={props.movable ? hintId : undefined}

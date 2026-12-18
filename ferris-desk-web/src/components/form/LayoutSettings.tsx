@@ -82,10 +82,7 @@ const GENERAL = (meta: unknown): readonly SettingControl[] => {
       key: "default_view",
       label: "components.form.view.default_view",
       hint: "components.form.view.default_view_hint",
-      choices: [
-        ["", "components.form.view.list"],
-        ...views.map((view) => [view, VIEW_LABELS[view]] as [string, string]),
-      ],
+      choices: views.map((view) => [view, VIEW_LABELS[view]] as [string, string]),
     },
   ];
 };

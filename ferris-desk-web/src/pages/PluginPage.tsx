@@ -55,6 +55,7 @@ export default function PluginPage(): JSX.Element {
             dashboardId={dashboard.id}
             label={dashboard.label === "" ? dashboard.id : dashboard.label}
             seed={dashboard.widgets}
+            mobileSeed={dashboard.mobile_widgets}
             declaredStyle={dashboard.style}
           />
         </div>

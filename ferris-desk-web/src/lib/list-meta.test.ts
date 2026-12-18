@@ -190,3 +190,12 @@ describe("timestamp helpers", () => {
     expect(docStatus(undefined)).toBe("draft");
   });
 });
+
+describe("readListMeta default_view", () => {
+  it("reads a declared view and ignores an unknown one", () => {
+    expect(readListMeta({ name: "Task", default_view: "calendar" }).defaultView).toBe("calendar");
+    expect(readListMeta({ name: "Task", default_view: "list" }).defaultView).toBe("list");
+    expect(readListMeta({ name: "Task" }).defaultView).toBeNull();
+    expect(readListMeta({ name: "Task", default_view: "timeline" }).defaultView).toBeNull();
+  });
+});

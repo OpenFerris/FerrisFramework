@@ -1,15 +1,16 @@
 // @vitest-environment jsdom
 /**
  * The widget settings drawer is the whole parameter pipeline: marker layout,
- * sections, the form controls and the Apply validation. This test renders it,
- * not the pure helpers, so a regression in the wiring is visible.
+ * sections, the form controls and live validation. This test renders it, not
+ * the pure helpers, so a regression in the wiring is visible.
  */
 
+import { createSignal } from "solid-js";
 import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { installCatalogue } from "@/lib/translate";
-import type { AppUi, WidgetDef, WidgetInstance, WidgetParam } from "@/lib/dashboard";
+import { DESKTOP_STAGE, type AppUi, type WidgetDef, type WidgetInstance, type WidgetParam } from "@/lib/dashboard";
 
 import { WidgetSettings } from "./WidgetSettings";
 
@@ -74,15 +75,17 @@ const definition: WidgetDef = {
 const apps: AppUi[] = [{ owner: "acme", dashboards: [], widgets: [definition] }];
 const instance: WidgetInstance = { id: "w1", widget: "acme.chart", params: [] };
 
-function renderSettings(onApply: (next: WidgetInstance) => void) {
+function renderSettings(onChange: (next: WidgetInstance) => void) {
   return render(() => (
     <WidgetSettings
+      stage={DESKTOP_STAGE}
       open
+      inline
       instance={instance}
       apps={apps}
       owner="acme"
       onClose={() => {}}
-      onApply={onApply}
+      onChange={onChange}
       onRemove={() => {}}
     />
   ));
@@ -95,7 +98,7 @@ async function tick(): Promise<void> {
 describe("WidgetSettings parameter layout", () => {
   it("paints the tabs and switches the active section", async () => {
     installCatalogue(
-      { "views.common.apply": "Apply", "views.dashboard.tab.parameters": "Parameters" },
+      { "views.dashboard.tab.parameters": "Parameters" },
       "en",
     );
     const { unmount } = renderSettings(() => {});
@@ -104,9 +107,6 @@ describe("WidgetSettings parameter layout", () => {
     fireEvent.click(screen.getByText("Parameters"));
     await tick();
 
-    // `@ui-sdk/solid` portals the dialog under a wrapper jsdom keeps
-    // `display:none`; the text/label queries still reach the real markup, which
-    // is what this wiring test needs (the browser paints it normally).
     expect(screen.getByText("Datos")).toBeTruthy();
     expect(screen.getByText("Avanzado")).toBeTruthy();
     expect(screen.getByLabelText("Modo")).toBeTruthy();
@@ -119,35 +119,109 @@ describe("WidgetSettings parameter layout", () => {
     unmount();
   });
 
-  it("blocks Apply on a visible required parameter and writes the draft", async () => {
+  it("emits live title and parameter edits without an Apply button", async () => {
     installCatalogue(
       {
-        "views.common.apply": "Apply",
         "views.dashboard.tab.parameters": "Parameters",
         "components.form.validation.required": "Required",
       },
       "en",
     );
-    let applied: WidgetInstance | undefined;
-    renderSettings((next) => {
-      applied = next;
-    });
+    let latest: WidgetInstance | undefined;
+    const [current, setCurrent] = createSignal<WidgetInstance>(instance);
+    render(() => (
+      <WidgetSettings
+        stage={DESKTOP_STAGE}
+        open
+        inline
+        instance={current()}
+        apps={apps}
+        owner="acme"
+        onClose={() => {}}
+        onChange={(next) => {
+          latest = next;
+          setCurrent(next);
+        }}
+        onRemove={() => {}}
+      />
+    ));
     await tick();
+    expect(screen.queryByText("Apply")).toBeNull();
 
     fireEvent.click(screen.getByText("Parameters"));
     await tick();
 
-    fireEvent.click(screen.getByText("Apply"));
+    const size = screen.getByLabelText(/Tamaño/) as HTMLInputElement;
+    fireEvent.input(size, { target: { value: "" } });
     await tick();
     expect(screen.getByText("Required")).toBeTruthy();
-    expect(applied).toBeUndefined();
+    expect(latest?.params ?? []).not.toContainEqual(["size", ""]);
 
-    const size = screen.getByLabelText(/Tamaño/) as HTMLInputElement;
     fireEvent.input(size, { target: { value: "10" } });
-    // Solid 2 schedules the re-render; Apply reads the settled draft.
     await tick();
-    fireEvent.click(screen.getByText("Apply"));
     await tick();
-    expect(applied?.params).toContainEqual(["size", "10"]);
+    expect(screen.queryByText("Required")).toBeNull();
+    expect(latest?.params).toContainEqual(["size", "10"]);
+    // The live parent update keeps the same instance and active tab.
+    expect(screen.getByText("Datos")).toBeTruthy();
+  });
+});
+
+
+describe("WidgetSettings advanced visibility", () => {
+  it("edits the base visible_when condition live and keeps the last valid value on error", async () => {
+    installCatalogue(
+      {
+        "views.dashboard.tab.advanced": "Advanced",
+        "views.dashboard.visibility.title": "Visibility condition",
+        "views.dashboard.visibility.hint": "Visibility hint",
+        "views.dashboard.visibility.invalid_json": "Invalid visibility JSON",
+      },
+      "en",
+    );
+    const stored: WidgetInstance = {
+      id: "w1",
+      widget: "acme.chart",
+      params: [["visible_when", '{"doc":"status","op":"equals","value":"Open"}']],
+    };
+    let latest: WidgetInstance | undefined = stored;
+    const [current, setCurrent] = createSignal<WidgetInstance>(stored);
+    render(() => (
+      <WidgetSettings
+        stage={DESKTOP_STAGE}
+        open
+        inline
+        instance={current()}
+        apps={apps}
+        owner="acme"
+        onClose={() => {}}
+        onChange={(next) => {
+          latest = next;
+          setCurrent(next);
+        }}
+        onRemove={() => {}}
+      />
+    ));
+    await tick();
+
+    fireEvent.click(screen.getByText("Advanced"));
+    await tick();
+    const input = screen.getByLabelText("Visibility condition") as HTMLTextAreaElement;
+    expect(input.value).toBe('{"doc":"status","op":"equals","value":"Open"}');
+
+    fireEvent.input(input, { target: { value: "" } });
+    await tick();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(latest?.params.some(([name]) => name === "visible_when")).toBe(false);
+
+    const valid = '{"method":"myapp.can_see","args":{"team":"ops"}}';
+    fireEvent.input(input, { target: { value: valid } });
+    await tick();
+    expect(latest?.params).toContainEqual(["visible_when", valid]);
+
+    fireEvent.input(input, { target: { value: "not-json" } });
+    await tick();
+    expect(screen.getByText("Invalid visibility JSON")).toBeTruthy();
+    expect(latest?.params).toContainEqual(["visible_when", valid]);
   });
 });

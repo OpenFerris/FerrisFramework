@@ -38,7 +38,7 @@ type DialogOverlayProps = Omit<
 const DialogOverlay = (props: DialogOverlayProps) => (
   <SdkDialogBackdrop
     {...props}
-    class={cn("bg-black/10 duration-100 data-ending-style:animate-out data-ending-style:fade-out-0 supports-backdrop-filter:backdrop-blur-xs data-open:animate-in data-open:fade-in-0 fixed inset-0 isolate z-50", props.class)}
+    class={cn("bg-black/10 duration-[var(--motion-slow)] ease-[var(--motion-ease-out)] data-ending-style:animate-out data-ending-style:fade-out-0 supports-backdrop-filter:backdrop-blur-xs data-open:animate-in data-open:fade-in-0 fixed inset-0 isolate z-50", props.class)}
   />
 )
 type DialogContentProps = (Omit<
@@ -59,7 +59,7 @@ const DialogContent = (props: DialogContentProps) => {
       <SdkDialogContent
         {...others}
         class={cn(
-          "grid max-h-[calc(100dvh-2rem)] max-w-[calc(100%-2rem)] gap-6 overflow-y-auto overscroll-contain rounded-xl bg-popover p-6 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 data-ending-style:animate-out data-ending-style:fade-out-0 data-ending-style:zoom-out-95 sm:max-w-md data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 fixed top-1/2 left-1/2 z-50 w-full -translate-x-1/2 -translate-y-1/2 outline-none",
+          "grid max-h-[calc(100dvh-2rem)] max-w-[calc(100%-2rem)] gap-6 overflow-y-auto overscroll-contain rounded-xl bg-popover p-6 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-[var(--motion-slow)] ease-[var(--motion-ease-out)] data-ending-style:animate-out data-ending-style:fade-out-0 data-ending-style:zoom-out-95 sm:max-w-md data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 fixed top-1/2 left-1/2 z-50 w-full -translate-x-1/2 -translate-y-1/2 outline-none",
           props.class
         )}
       >

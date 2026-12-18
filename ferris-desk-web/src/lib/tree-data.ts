@@ -13,7 +13,8 @@
 import type { JsonValue } from "@/types/bridge";
 
 import { t } from "@/app/text";
-import { apiGet, apiRequest, errorText } from "@/lib/effects";
+import { apiRequest, errorText } from "@/lib/effects";
+import { loadMeta } from "@/lib/meta-cache";
 
 /** Rows fetched per request while walking the doctype. */
 export const TREE_PAGE = 500;
@@ -34,16 +35,11 @@ function isTreeListBody(body: unknown): body is TreeListBody {
 }
 
 export async function fetchTreeMeta(doctype: string): Promise<unknown> {
-  const outcome = await apiGet(`/api/doctype/meta/${encodeURIComponent(doctype)}`);
-  if (!outcome.ok) {
-    throw new Error(outcome.message);
+  const body = await loadMeta(doctype);
+  if (body === null) {
+    throw new Error(t("views.common.metadata_failed", [["doctype", doctype]]));
   }
-  if (outcome.status < 200 || outcome.status >= 300) {
-    throw new Error(
-      errorText(outcome, t("views.common.metadata_failed", [["doctype", doctype]])),
-    );
-  }
-  return outcome.body;
+  return body;
 }
 
 export async function fetchTreePage(doctype: string, start: number): Promise<TreeListBody> {

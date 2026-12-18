@@ -125,8 +125,8 @@ function renderTable(
       onlyLiked={false}
       canCreate
       submittable
-      onPage={noop}
-      onPageSize={noop}
+      scrollRevision={0}
+      onLoadMore={noop}
       onSort={noop}
       onSelectAll={noop}
       onSelectRow={noop}
@@ -189,6 +189,43 @@ function viewWithRow(overrides: Partial<ListView> = {}): ListView {
     total: 1,
     ...overrides,
   });
+}
+
+/** A loaded page with more rows behind it, for the scroll tests. */
+function pageView(overrides: Partial<ListView> = {}): ListView {
+  const rows = Array.from({ length: 20 }, (_, index) => ({
+    name: `TASK-${index + 1}`,
+    subject: `Task ${index + 1}`,
+    status: "Open",
+    docstatus: 0,
+    modified: "2026-01-02T03:04:05Z",
+  }));
+  return listView({ rows, total: 100, has_more: true, ...overrides });
+}
+
+/** The scroll box, with the geometry jsdom does not compute. */
+function viewportWith(metrics: {
+  clientHeight: number;
+  scrollHeight: number;
+  scrollTop: number;
+}): HTMLElement {
+  const viewport = document.querySelector(
+    '[data-slot="table-viewport"]',
+  ) as HTMLElement;
+  Object.defineProperty(viewport, "clientHeight", {
+    configurable: true,
+    value: metrics.clientHeight,
+  });
+  Object.defineProperty(viewport, "scrollHeight", {
+    configurable: true,
+    value: metrics.scrollHeight,
+  });
+  Object.defineProperty(viewport, "scrollTop", {
+    configurable: true,
+    writable: true,
+    value: metrics.scrollTop,
+  });
+  return viewport;
 }
 
 /** The shared grid template every header and row must carry. */
@@ -312,8 +349,8 @@ describe("ListTable", () => {
         onlyLiked={false}
         canCreate
         submittable
-        onPage={vi.fn()}
-        onPageSize={vi.fn()}
+        scrollRevision={0}
+        onLoadMore={vi.fn()}
         onSort={vi.fn()}
         onSelectAll={vi.fn()}
         onSelectRow={vi.fn()}
@@ -405,5 +442,78 @@ describe("ListTable", () => {
     expect(overlay?.style.top).toBe("39px");
     expect(screen.getByRole("columnheader", { name: "Subject" })).toBeTruthy();
     expect(screen.getByText("0 of 0")).toBeTruthy();
+  });
+
+  it("has no pager: the list grows on scroll", () => {
+    renderTable(pageView());
+
+    expect(screen.queryByRole("button", { name: "Next page" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Previous page" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Rows per page" })).toBeNull();
+    expect(screen.queryByText(/Page \d+ of \d+/)).toBeNull();
+  });
+
+  it("asks for the next page when the viewport nears the end", () => {
+    const onLoadMore = vi.fn();
+    renderTable(pageView(), false, { onLoadMore });
+
+    const viewport = viewportWith({
+      clientHeight: 400,
+      scrollHeight: 2000,
+      scrollTop: 1400,
+    });
+    fireEvent.scroll(viewport);
+
+    expect(onLoadMore).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not ask again while the viewport is still far from the end", () => {
+    const onLoadMore = vi.fn();
+    renderTable(pageView(), false, { onLoadMore });
+
+    const viewport = viewportWith({
+      clientHeight: 400,
+      scrollHeight: 2000,
+      scrollTop: 0,
+    });
+    fireEvent.scroll(viewport);
+
+    expect(onLoadMore).not.toHaveBeenCalled();
+  });
+
+  it("does not ask for a page the server has none of", () => {
+    const onLoadMore = vi.fn();
+    renderTable(
+      pageView({ total: 20, has_more: false }),
+      false,
+      { onLoadMore },
+    );
+
+    const viewport = viewportWith({
+      clientHeight: 400,
+      scrollHeight: 2000,
+      scrollTop: 1600,
+    });
+    fireEvent.scroll(viewport);
+
+    expect(onLoadMore).not.toHaveBeenCalled();
+  });
+
+  it("tops up a page that does not cover the viewport", async () => {
+    const onLoadMore = vi.fn();
+    renderTable(pageView(), false, { onLoadMore });
+
+    // The fill check is queued after the render; give the box a real
+    // geometry first, then let the microtask run.
+    viewportWith({ clientHeight: 800, scrollHeight: 400, scrollTop: 0 });
+    await Promise.resolve();
+
+    expect(onLoadMore).toHaveBeenCalledTimes(1);
+  });
+
+  it("paints the append in flight over the last rows", () => {
+    renderTable(pageView({ loading_more: true }));
+
+    expect(screen.getByRole("status").textContent).toContain("Loading more…");
   });
 });

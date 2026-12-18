@@ -121,6 +121,7 @@ describe("resolveCollectionTarget", () => {
     expect(resolved).toEqual({
       module: "Projects",
       doctype: "Task",
+      workspace: null,
       newHref: "/desk/Projects/Task/new",
     });
   });
@@ -507,7 +508,7 @@ describe("collectionBarState", () => {
 
     expect(state.switcher?.current.href).toBe("/desk/Projects/Task/kanban");
     expect(state.switcher?.options.map((option) => option.href)).toEqual([
-      "/desk/Projects/Task",
+      "/desk/Projects/Task/list",
       "/desk/Projects/Task/kanban",
     ]);
   });

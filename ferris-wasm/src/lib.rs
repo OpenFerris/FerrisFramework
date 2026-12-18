@@ -11,7 +11,7 @@
 //! The app contract lives in `wit/ferris.wit` (`ferris:framework@0.4.0`): a
 //! package of **sixteen** interfaces — `types`, `data`, `http`,
 //! `streams`, `datagrams`, `dns`, `platform`, `config`, `cache`, `jobs`, `pki`,
-//! `process`, `events`, `descriptor-ui`, `descriptor-network` and
+//! `process`, `events`, `descriptor-ui` and
 //! `descriptor`. The `ferris-app` world imports fourteen of them and exports
 //! nine (`describe`, `handle-request`, `doctype-event`, `handle-stream`,
 //! `handle-stream-event`, `handle-datagram`, `handle-job`,
@@ -131,7 +131,7 @@ pub use bindings::{Descriptor, Error, FerrisApp, FerrisAppIndices, FerrisAppPre,
 // re-exported: the boundary adapter in `plugin::stream` converts the host pair
 // under `ferris_wasm::{Request, Response}` on the way in and back on the way
 // out.
-pub use crate::descriptor::MethodSpec;
+pub use crate::descriptor::{HostDefinitions, MethodSpec};
 pub use crate::ferris::framework::data::{
     AggregateRow, AggregateSpec, Document, Filter, OpKind, Query, Sort, WriteOp,
 };

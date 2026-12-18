@@ -13,12 +13,11 @@ use ferris_core::themes::ThemeSpec;
 use ferris_core::ui_extensions::{DashboardSpec, UiExtensionSpec, WebsiteSpec, WidgetDefSpec};
 use ferris_core::workspaces::{WorkspaceFolderSpec, WorkspaceSpec};
 
+use super::definitions::HostDefinitions;
 use super::method::MethodSpec;
-use super::registries::{
-    dashboard_spec, form_view_spec, website_spec, widget_def_spec, workspace_spec,
-};
+use super::network_spec::{RouteKind, RouteSpec};
+use super::registries::website_spec;
 use crate::ferris::framework::descriptor::Descriptor;
-use crate::ferris::framework::descriptor_network::{Route, RouteKind};
 use crate::ferris::framework::descriptor_ui::ConfigItem;
 use crate::ferris::framework::types::{
     ClientAuth, HttpPolicy, RedirectPolicy, RouteAuth, TlsClient, TlsMaterial, TlsServer,
@@ -58,7 +57,7 @@ impl From<&ConfigItem> for ConfigJson {
     }
 }
 
-/// One mounted route (mirror of `descriptor-network::route`). The listener and
+/// One mounted route projected from a fixture `Route` row. The listener and
 /// the TLS material are summarized as booleans/ids: the endpoint advertises the
 /// surface, not the secrets behind it.
 #[derive(Debug, Clone, Serialize)]
@@ -173,7 +172,7 @@ impl From<&Descriptor> for DescriptorJson {
                         .to_string()
                 })
                 .collect(),
-            routes: described.routes().into_iter().map(route_json).collect(),
+            routes: Vec::new(),
             auth_mode: route_auth_name(&described.auth_mode()).to_string(),
             http_policy: described.http_policy().map(http_policy_json),
             tls_client: described.tls_client().map(tls_client_json),
@@ -183,42 +182,12 @@ impl From<&Descriptor> for DescriptorJson {
                 .into_iter()
                 .map(ThemeSpec::from)
                 .collect(),
-            folders: described
-                .folders()
-                .into_iter()
-                .map(WorkspaceFolderSpec::from)
-                .collect(),
-            workspaces: described
-                .workspaces()
-                .into_iter()
-                .map(workspace_spec)
-                .collect(),
-            methods: described
-                .methods()
-                .into_iter()
-                .map(MethodSpec::from)
-                .collect(),
-            form_views: some_or_none(
-                described
-                    .form_views()
-                    .into_iter()
-                    .map(form_view_spec)
-                    .collect(),
-            ),
-            dashboards: some_or_none(
-                described
-                    .dashboards()
-                    .into_iter()
-                    .map(dashboard_spec)
-                    .collect(),
-            ),
-            widgets: some_or_none(
-                described
-                    .widgets()
-                    .into_iter()
-                    .map(widget_def_spec)
-                    .collect(),
-            ),
+            folders: Vec::new(),
+            workspaces: Vec::new(),
+            methods: Vec::new(),
+            form_views: None,
+            dashboards: None,
+            widgets: None,
             website: if website.is_empty() {
                 None
             } else {
@@ -260,6 +229,21 @@ impl From<&Descriptor> for DescriptorJson {
     }
 }
 
+impl DescriptorJson {
+    /// Fill the fixture-defined runtime surface (routes and methods) into the
+    /// projection served at `/plugins/{name}`.
+    #[must_use]
+    pub fn with_host_definitions(mut self, definitions: &HostDefinitions) -> Self {
+        self.routes = definitions
+            .routes
+            .iter()
+            .map(route_json_from_spec)
+            .collect();
+        self.methods = definitions.methods.clone();
+        self
+    }
+}
+
 /// An empty declaration list projects as an absent section.
 fn some_or_none<T>(items: Vec<T>) -> Option<Vec<T>> {
     if items.is_empty() { None } else { Some(items) }
@@ -267,7 +251,7 @@ fn some_or_none<T>(items: Vec<T>) -> Option<Vec<T>> {
 
 // -- route projections ------------------------------------------------------
 
-fn route_json(route: &Route) -> RouteJson {
+fn route_json_from_spec(route: &RouteSpec) -> RouteJson {
     RouteJson {
         id: route.id.clone(),
         method: route.method.clone(),

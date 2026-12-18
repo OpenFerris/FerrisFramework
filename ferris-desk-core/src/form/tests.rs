@@ -7,6 +7,8 @@ fn meta(fields: Vec<DynField>) -> DynMeta {
     DynMeta {
         name: "Task".to_owned(),
         is_submittable: true,
+        allow_write: true,
+        allow_create: true,
         allow_submit: true,
         allow_cancel: true,
         allow_amend: true,
@@ -83,6 +85,43 @@ fn a_loaded_document_builds_the_fields_and_the_baseline() {
     assert_eq!(view.default_tab, "");
     assert!(view.actions.can_save);
     assert!(view.actions.can_submit, "a draft may be submitted");
+}
+
+#[test]
+fn save_follows_the_write_and_create_policy_of_the_caller() {
+    let mut read_only = meta(vec![data_field("subject")]);
+    read_only.allow_write = false;
+    read_only.allow_create = false;
+    let mut state = FormState::new("Task", "desk");
+    reduce(
+        &mut state,
+        FormCommand::Loaded {
+            meta: read_only,
+            doc: json!({ "name": "TASK-1", "docstatus": 0, "subject": "Hola" }),
+            is_new: false,
+        },
+    );
+    assert!(
+        !state.view().actions.can_save,
+        "a caller without Write on an existing row must not see Save"
+    );
+
+    let mut create_only = meta(vec![data_field("subject")]);
+    create_only.allow_write = false;
+    create_only.allow_create = true;
+    let mut state = FormState::new("Task", "desk");
+    reduce(
+        &mut state,
+        FormCommand::Loaded {
+            meta: create_only,
+            doc: Value::Null,
+            is_new: true,
+        },
+    );
+    assert!(
+        state.view().actions.can_save,
+        "a new document follows Create, not Write"
+    );
 }
 
 #[test]

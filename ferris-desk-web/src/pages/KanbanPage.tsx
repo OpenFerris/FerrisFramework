@@ -18,9 +18,13 @@
  */
 
 import { ariaBool } from "@/lib/aria";
+import { useDeskModule } from "@/app/workspace-route";
+import { useRememberCollectionView } from "@/app/collection-view";
 import { on } from "@/lib/solid-compat";
 
-import { useLocation, useNavigate, useParams } from "@solidjs/router";
+import { useLocation, useParams } from "@solidjs/router";
+import { useViewTransitionNavigate } from "@/app/view-transition";
+import { createMinimumLoading } from "@/lib/loading";
 import { createTrackedEffect, createMemo, createSignal, onCleanup, Show } from "solid-js";
 
 import { t, tOr } from "@/app/text";
@@ -56,6 +60,7 @@ import {
 } from "@/lib/collection-kanban";
 import { fieldByName, fieldLabel } from "@/lib/collection-meta";
 import { closeCollection, KANBAN_PAGE, KANBAN_VIEW, openCollection } from "@/lib/collection-list";
+import { loadMeta } from "@/lib/meta-cache";
 import { useCollectionActions } from "@/lib/collection-actions";
 import { asRow } from "@/lib/rows";
 import { translate } from "@/lib/translate";
@@ -72,10 +77,10 @@ function queryValue(search: string, key: string): string {
 
 export default function KanbanPage() {
   const params = useParams();
-  const navigate = useNavigate();
+  const navigate = useViewTransitionNavigate();
   const location = useLocation();
 
-  const routeModule = () => params.module ?? "";
+  const routeModule = createMemo(() => useDeskModule());
   const doctype = () => params.doctype ?? "";
   const groupBy = createMemo(() => queryValue(location.search, "group_by"));
 
@@ -83,6 +88,7 @@ export default function KanbanPage() {
   /** The raw `DynMeta` payload: the collection bar reads it, see below. */
   const [metaRaw, setMetaRaw] = createSignal<unknown>(null);
   const [meta, setMeta] = createSignal<KanbanMeta | null>(null);
+  useRememberCollectionView(doctype, "kanban", () => metaRaw() !== null);
   /** The applied full-text term; the debounce owns when it reaches the core. */
   const [search, setSearch] = createSignal("");
   const [missing, setMissing] = createSignal<WasmFailure | null>(null);
@@ -165,10 +171,12 @@ export default function KanbanPage() {
   });
 
   /** The first page has not arrived yet: no rows to paint, a request in flight. */
-  const initialLoading = () => {
+  const firstLoadPending = () => {
     const current = view();
     return current !== null && current.loading && current.rows.length === 0;
   };
+  // A cold open holds the skeleton for the minimum, so it reads as a load.
+  const initialLoading = createMinimumLoading(firstLoadPending);
 
   const close = () => {
     closeCollection(artifact, handle);
@@ -240,16 +248,16 @@ export default function KanbanPage() {
     }
     artifact = loaded.module;
 
-    const metaOutcome = await apiGet(`/api/doctype/meta/${encodeURIComponent(type)}`);
+    const metaBody = await loadMeta(type);
     if (stale()) {
       return;
     }
-    if (!succeeded(metaOutcome)) {
-      setFailure(errorText(metaOutcome, `Could not load the metadata of ${type}`));
+    if (metaBody === null) {
+      setFailure(`Could not load the metadata of ${type}`);
       return;
     }
-    const read = readKanbanMeta(metaOutcome.body, groupBy());
-    setMetaRaw(metaOutcome.body);
+    const read = readKanbanMeta(metaBody, groupBy());
+    setMetaRaw(metaBody);
     setMeta(read);
 
     const deskModule = read.module !== "" ? read.module : routeModule() !== "" ? routeModule() : type;
@@ -259,7 +267,7 @@ export default function KanbanPage() {
       doctype: type,
       module: deskModule,
       viewId: KANBAN_VIEW,
-      metaJson: JSON.stringify(metaOutcome.body),
+      metaJson: JSON.stringify(metaBody),
       filters: [],
       pageSize: KANBAN_PAGE,
       hooks,

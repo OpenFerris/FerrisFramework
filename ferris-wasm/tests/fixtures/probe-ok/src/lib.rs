@@ -112,31 +112,10 @@ impl Guest for Probe {
                 ferris::framework::descriptor::Declaration::AuthMode(
                     ferris::framework::types::RouteAuth::None,
                 ),
-                ferris::framework::descriptor::Declaration::Route(
-                    ferris::framework::descriptor_network::Route {
-                        id: "probe".to_string(),
-                        method: "*".to_string(),
-                        path: "/".to_string(),
-                        kind: ferris::framework::descriptor_network::RouteKind::Http,
-                        auth: None,
-                        body_limit: None,
-                        tls_server: None,
-                        listener: None,
-                    },
-                ),
-                // One method, so a host test can drive
+                                // One method, so a host test can drive
                 // `/api/method/probe.context` end to end: the guest answers
                 // with its `platform.context`.
-                ferris::framework::descriptor::Declaration::Method(
-                    ferris::framework::descriptor_ui::Method {
-                        name: "probe.context".to_string(),
-                        params: Vec::new(),
-                        returns: "string".to_string(),
-                        description: "Echoes the platform context of the call".to_string(),
-                        overrides: false,
-                    },
-                ),
-            ],
+                            ],
             version: None,
         })
     }

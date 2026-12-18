@@ -114,13 +114,38 @@ pub(super) fn app_core_wasm_path_in(
     wasm_target::component_path(target_dir, target, package_name, profile)
 }
 
+/// Runtime-world root used by `ferris dev`.
+///
+/// The durable source is always `<app>/world`, never the runtime world. In a
+/// standalone app the runtime world sits under `[apps] wasm_dir` (by default
+/// `plugins/<app>`), separate from the source. In a bench the catalogue
+/// `apps/<app>/` is the source app directory itself, so writing runtime data
+/// there would duplicate `world/`; dev keeps its runtime world under
+/// `<bench>/plugins/<app>` instead.
+pub(crate) fn dev_worlds_root(
+    project_dir: &Path,
+    bench_root: &Path,
+    package_name: &str,
+    apps: &ferris_core::AppsConfig,
+) -> PathBuf {
+    let configured = plugin_boot::plugins_dir(project_dir, apps);
+    let runtime_world = configured.join(package_name);
+    if runtime_world == project_dir
+        || runtime_world == project_dir.join(ferris_core::site::TEMPLATE_WORLD)
+    {
+        bench_root.join("plugins")
+    } else {
+        configured
+    }
+}
+
 /// Publish the component and return whether it needs its own process.
-pub(super) fn load_plugin(
+pub(crate) fn load_plugin(
     rt: &tokio::runtime::Runtime,
     plugins: &Arc<PluginStore>,
     project_dir: &Path,
+    worlds_root: &Path,
     package_name: &str,
-    apps: &ferris_core::AppsConfig,
     target: &str,
 ) -> Result<bool> {
     let core_wasm = app_core_wasm_path(project_dir, target, package_name, "dev");
@@ -131,11 +156,19 @@ pub(super) fn load_plugin(
         );
     }
 
-    // The world directory is the app's, in dev too: exports and runtime data do
-    // not move to a different place when the app is deployed.
-    let dir = plugin_boot::plugins_dir(project_dir, apps);
-    let world = ferris_core::plugins::ensure_world_at(&dir, package_name)
+    // The runtime world is a projection of the app's durable `world/`: mirror
+    // the metadata there before validating/applying it. Data, files and
+    // secrets stay runtime-only in the mirror.
+    let world = ferris_core::plugins::ensure_world_at(worlds_root, package_name)
         .with_context(|| format!("cannot prepare the world for app `{package_name}`"))?;
+    crate::commands::plugin_world::ship_metadata(project_dir, &world).with_context(|| {
+        format!(
+            "cannot apply the app world of `{package_name}` from {}",
+            project_dir
+                .join(ferris_core::site::TEMPLATE_WORLD)
+                .display()
+        )
+    })?;
     tracing::debug!(app = %package_name, world = %world.display(), "app world ready");
 
     // Same publication path as `ferris serve` (compile → register DocTypes and
@@ -164,17 +197,18 @@ pub(super) fn load_plugin(
     Ok(needs_process)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn rebuild_and_reload(
     rt: &tokio::runtime::Runtime,
     plugins: &Arc<PluginStore>,
     project_dir: &Path,
+    worlds_root: &Path,
     package_name: &str,
-    apps: &ferris_core::AppsConfig,
     verbose: bool,
     debug_info: bool,
 ) -> Result<bool> {
     let target = build_app_wasm(project_dir, package_name, !verbose, debug_info)?;
-    let needs_process = load_plugin(rt, plugins, project_dir, package_name, apps, &target)?;
+    let needs_process = load_plugin(rt, plugins, project_dir, worlds_root, package_name, &target)?;
     // The router table is built once at boot, so a route the new component
     // declares is not mounted until `ferris dev` restarts.
     tracing::warn!(

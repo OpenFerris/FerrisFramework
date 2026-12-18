@@ -39,6 +39,8 @@ import { Icon } from "@/app/icons";
 import { tOr } from "@/app/text";
 import { nodeLabel, type FlatTreeRow, type TreeNode } from "@/lib/tree";
 import { documentPath } from "@/lib/rows";
+import { useWorkspaceRoute } from "@/app/workspace-route";
+import { workspaceDocumentRoute } from "@/lib/modules";
 
 /** One indentation step, in rem. Geometry only. */
 const INDENT_REM = 1.25;
@@ -80,7 +82,11 @@ export function TreeRows(props: TreeRowsProps) {
   /** The row that owns the roving `tabindex=0`; `null` until a row is seen. */
   const [active, setActive] = createSignal<string | null>(null);
 
-  const formPath = (name: string): string => documentPath(props.module, props.doctype, name);
+  const workspace = useWorkspaceRoute();
+  const formPath = (name: string): string =>
+    workspace === null
+      ? documentPath(props.module, props.doctype, name)
+      : workspaceDocumentRoute(workspace.name, props.doctype, name);
 
   const addChildPath = (node: TreeNode): string => {
     const base = `${formPath("new")}`;

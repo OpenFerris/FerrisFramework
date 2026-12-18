@@ -172,10 +172,10 @@ async fn dispatch(
     let Some(plugins) = app.plugins.clone() else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let Some(plugin) = plugins.get(name) else {
+    if plugins.get(name).is_none() {
         tracing::warn!(app = %name, "app namespace request for an app that is not loaded");
         return StatusCode::NOT_FOUND.into_response();
-    };
+    }
     if plugins.is_process_only(name) {
         return StatusCode::NOT_FOUND.into_response();
     }
@@ -203,7 +203,8 @@ async fn dispatch(
     // uses the same table. Unmatched paths are `session` (fail-closed), so an
     // app that wants a public endpoint says so.
     let (route_id, auth) = if api {
-        resolve_policy(plugin.network().as_ref(), req.method().as_str(), &path)
+        let network = plugins.network_for(name).ok();
+        resolve_policy(network.as_ref(), req.method().as_str(), &path)
     } else {
         // Pages are a Desk surface: always a session, always the Desk
         // `web_auth_guard` at mount; the app does not get to make one public.

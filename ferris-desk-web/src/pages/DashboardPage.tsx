@@ -33,6 +33,7 @@ import {
   type Dashboard,
   type UiFeed,
 } from "@/lib/dashboard";
+import { createMinimumLoading } from "@/lib/loading";
 
 type State =
   | { kind: "loading" }
@@ -45,6 +46,7 @@ export default function DashboardPage() {
     const current = state();
     return current.kind === "ready" ? current : null;
   });
+  const loading = createMinimumLoading(() => state().kind === "loading");
   let disposed = false;
 
   const load = async (): Promise<void> => {
@@ -70,7 +72,7 @@ export default function DashboardPage() {
 
   return (
     <div class="flex h-full min-h-0 flex-col overflow-hidden">
-      <Show when={state().kind === "loading"}>
+      <Show when={loading()}>
         <div class="flex flex-col gap-3 p-4" role="status" aria-live="polite">
           <span class="sr-only">{t("common.loading")}</span>
           <Skeleton class="h-8 w-56" />
@@ -88,7 +90,7 @@ export default function DashboardPage() {
         </div>
       </Show>
 
-      <Show when={ready()}>
+      <Show when={!loading() && ready()}>
         {(current) => {
           const found = defaultDashboard(current().feed);
           if (found !== null) {
@@ -99,6 +101,7 @@ export default function DashboardPage() {
                 dashboardId={found.dashboard.id}
                 label={found.dashboard.label}
                 seed={found.dashboard.widgets}
+                mobileSeed={found.dashboard.mobile_widgets}
                 declaredStyle={found.dashboard.style}
               />
             );

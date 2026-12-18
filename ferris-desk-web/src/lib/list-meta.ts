@@ -18,7 +18,18 @@
 import type { JsonValue } from "@/types/bridge";
 import type { ListColumn } from "@/types/bridge";
 import type { WorkflowSpec } from "@/types/workflow";
+import type { CollectionView } from "./list-views";
 export type { WorkflowSpec, WorkflowStateSpec, WorkflowTransitionSpec } from "@/types/workflow";
+
+/** Mirrors `CollectionView` wire names without importing the route module. */
+const COLLECTION_VIEW_NAMES: ReadonlySet<string> = new Set([
+  "list",
+  "kanban",
+  "calendar",
+  "tree",
+  "gantt",
+  "report",
+]);
 
 /** One field of `DynMeta.fields`, limited to what a list paints or filters. */
 export interface ListMetaField {
@@ -26,6 +37,8 @@ export interface ListMetaField {
   /** The doctype's label, or `null` to prettify the fieldname. */
   label: string | null;
   fieldtype: string;
+  /** Declared display scale for decimals (`null` when the field has none). */
+  precision?: number | null;
   /** Raw, newline-separated `Select` options. */
   options: string | null;
   inListView: boolean;
@@ -77,6 +90,8 @@ export interface ListMeta {
   hidden: boolean;
   /** `in_list_view`: the doctype declares the list among its collection views. */
   inListView: boolean;
+  /** Declared `default_view`, or `null` when unset (the list is the default). */
+  defaultView: CollectionView | null;
   /** The collection-view capabilities the view switcher reads. */
   inKanban: boolean;
   inCalendar: boolean;
@@ -119,6 +134,10 @@ function readField(value: unknown): ListMetaField | null {
     fieldname,
     label: label === "" ? null : label,
     fieldtype: asString(record.fieldtype),
+    precision:
+      typeof record.precision === "number" && Number.isFinite(record.precision)
+        ? Math.trunc(record.precision)
+        : null,
     options: typeof record.options === "string" ? record.options : null,
     inListView: record.in_list_view === true,
     inStandardFilter: record.in_standard_filter === true,
@@ -249,6 +268,7 @@ export function readListMeta(value: unknown): ListMeta {
       permissions: [],
       hidden: false,
       inListView: false,
+      defaultView: null,
       inKanban: false,
       inCalendar: false,
       inTreeView: false,
@@ -307,6 +327,10 @@ export function readListMeta(value: unknown): ListMeta {
         ? "series"
         : "uuid";
   const namingField = asString(record.naming_field);
+  const rawDefaultView = asString(record.default_view);
+  const defaultView = COLLECTION_VIEW_NAMES.has(rawDefaultView)
+    ? (rawDefaultView as CollectionView)
+    : null;
   return {
     name: asString(record.name),
     module: asString(record.module),
@@ -328,6 +352,7 @@ export function readListMeta(value: unknown): ListMeta {
     permissions,
     hidden: record.hidden === true,
     inListView: record.in_list_view === true,
+    defaultView,
     inKanban: record.in_kanban === true,
     inCalendar: record.in_calendar === true,
     inTreeView: record.in_tree_view === true,

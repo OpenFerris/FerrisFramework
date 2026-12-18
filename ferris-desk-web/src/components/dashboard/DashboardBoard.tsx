@@ -1,12 +1,13 @@
-
 /**
  * The dashboard surface: one absolutely positioned tile per widget, the pointer
- * gestures that move and resize it, and the row height the board draws with.
+ * gestures that move and resize it, and the fixed logical stage it draws on.
  *
- * The board never scrolls and never grows past its box. The configured row
- * height is a ceiling: when the content would not fit, the rows compress until
- * it does, down to [`MIN_ROW_HEIGHT`]. Drag and the move buttons clamp to the
- * rows that fit, so a widget can never be pushed below the fold.
+ * The board is one of two fixed stages (64 × 36 desktop at 1280 × 720, 36 × 64
+ * mobile at 360 × 640). The stage fills the board's width, so 720p, 1080p and
+ * 1440p show the same layout at different scales; when the scaled stage is
+ * taller than the view, the board scrolls vertically instead of shrinking. A
+ * widget that does not fit the stage is not rendered, and the stage is never
+ * moved or resized to make it fit.
  *
  * Geometry is the only inline style in the Desk that is data-dependent: a box
  * "starts at column 3 and measures 4×2" cannot be a Tailwind class, and dynamic
@@ -14,58 +15,34 @@
  * custom properties (`--ferris-tile-*`), never as literals, and the motion lives
  * in `.ferris-dashboard-tile` (`components.css`).
  *
- * The gesture arithmetic mirrors `views/dashboard/card.rs`: a pointer delta is
- * divided by the tile's own column pitch and by the board's row step, rounded,
- * then clamped by the contract's `MAX_COLUMNS`/`MAX_ROWS`/definition minimum.
- * Drag is not the only path: every tile carries four move buttons and its
- * settings panel edits width/height, so a keyboard user can do the same thing.
+ * A `host.container` tile paints a nested `DashboardTile` grid inside its own
+ * box; the tile component owns that recursion and the gesture arithmetic at
+ * both levels, while the board owns the single scale and drag session.
  */
 
-import { createMemo, createSignal, For, onSettled, Show, type Accessor } from "solid-js";
+import { createMemo, createSignal, For, onSettled } from "solid-js";
 
-import { Button } from "@/components/ui/button";
-import { Icon } from "@/app/icons";
-import { st, t, tOr } from "@/app/text";
 import {
-  COLUMN,
-  DEFAULT_GAP_PX,
-  MAX_ROWS,
-  maxSpanFrom,
-  ownsSurface,
+  cellPx,
   placementOf,
-  resolveSizing,
   sizingFor,
-  tileStyle,
-  tileVars,
-  widgetStyle,
   type AppUi,
   type Placement,
+  type Stage,
   type WidgetInstance,
 } from "@/lib/dashboard";
-import { WidgetHost } from "./WidgetHost";
-
-interface ActiveDrag {
-  id: string;
-  gesture: "move" | "resize";
-  originX: number;
-  originY: number;
-  start: Placement;
-  /** Column pitch in pixels: one cell plus the board gap. */
-  colStep: number;
-  rowStep: number;
-  minSpan: number;
-  minRows: number;
-  maxRow: number;
-}
+import { DashboardTile, type ActiveDrag } from "./DashboardTile";
 
 export interface DashboardBoardProps {
   apps: AppUi[];
   owner: string;
-  instances: Accessor<WidgetInstance[]>;
-  editing: Accessor<boolean>;
-  boardVars: Accessor<string>;
-  selectedId: Accessor<string | null>;
-  refresh: Accessor<number>;
+  stage: Stage;
+  instances: () => WidgetInstance[];
+  editing: () => boolean;
+  boardVars: () => string;
+  selectedId: () => string | null;
+  refresh: () => number;
+  documentData?: Record<string, unknown> | null;
   onSelect: (id: string | null) => void;
   onRemove: (id: string) => void;
   onPlace: (id: string, placement: Placement) => void;
@@ -74,7 +51,6 @@ export interface DashboardBoardProps {
 export function DashboardBoard(props: DashboardBoardProps) {
   const [preview, setPreview] = createSignal<{ id: string; placement: Placement } | null>(null);
   const [dragging, setDragging] = createSignal<ActiveDrag | null>(null);
-  const [dragOffset, setDragOffset] = createSignal<{ x: number; y: number }>({ x: 0, y: 0 });
   const [board, setBoard] = createSignal({ width: 0, height: 0 });
 
   let boardRef: HTMLDivElement | undefined;
@@ -84,7 +60,16 @@ export function DashboardBoard(props: DashboardBoardProps) {
     }
     const measure = (): void => {
       if (boardRef !== undefined) {
-        setBoard({ width: boardRef.clientWidth, height: boardRef.clientHeight });
+        const computed = getComputedStyle(boardRef);
+        const width =
+          boardRef.clientWidth -
+          parseFloat(computed.paddingLeft) -
+          parseFloat(computed.paddingRight);
+        const height =
+          boardRef.clientHeight -
+          parseFloat(computed.paddingTop) -
+          parseFloat(computed.paddingBottom);
+        setBoard({ width: Math.max(0, width), height: Math.max(0, height) });
       }
     };
     measure();
@@ -93,517 +78,116 @@ export function DashboardBoard(props: DashboardBoardProps) {
     return () => observer.disconnect();
   });
 
-  const ids = createMemo(() => props.instances().map((widget) => widget.id));
+  /** The instances that fit the fixed stage; the rest are not rendered. */
+  const rendered = createMemo(() =>
+    props.instances().filter((widget) => {
+      const sizing = sizingFor(props.apps, props.owner, widget.widget, props.stage);
+      const span = widget.span ?? sizing.size.span;
+      const rows = widget.rows ?? sizing.size.rows;
+      const col = widget.col ?? 0;
+      const row = widget.row ?? 0;
+      return (
+        span > 0 &&
+        rows > 0 &&
+        col >= 0 &&
+        row >= 0 &&
+        span <= props.stage.columns &&
+        rows <= props.stage.rows &&
+        col + span <= props.stage.columns &&
+        row + rows <= props.stage.rows
+      );
+    }),
+  );
 
-  /** The natural cell of a full-width 48-column grid. */
-  const naturalCell = createMemo(() => {
-    const width = board().width;
-    if (width <= 0) {
+  /**
+   * The landscape stage fills the board's width: the cell pitch follows the
+   * view, so a wider screen shows a bigger dashboard instead of shrinking it
+   * to fit the height, and the board scrolls when it is taller than the view.
+   *
+   * The portrait stage is the phone canvas: scaling it to a desktop width
+   * would blow the phone UI up 4–5×, so it also fits the view's height and is
+   * never wider than the board.
+   */
+  const scale = createMemo(() => {
+    const { width, height } = board();
+    if (width <= 0 || height <= 0) {
       return 0;
     }
-    return Math.max(0, (width - DEFAULT_GAP_PX * (COLUMN - 1)) / COLUMN);
+    const widthScale = width / props.stage.widthPx;
+    const portrait = props.stage.heightPx > props.stage.widthPx;
+    return portrait
+      ? Math.min(widthScale, height / props.stage.heightPx)
+      : widthScale;
   });
 
-  /**
-   * The rows the committed content spans: the bottom edge of the lowest tile.
-   * The preview in flight is excluded, so dragging never resizes the grid under
-   * the user's hand.
-   */
-  const contentRows = createMemo(() => {
-    const ends = props.instances().map((widget) => {
-      const sizing = sizingFor(props.apps, props.owner, widget.widget);
-      const box = placementOf(widget, sizing, COLUMN);
-      return box.row + box.rows;
-    });
-    return Math.max(1, ...ends);
+  /** Whether the scaled stage fits the view's height (it is centred then). */
+  const fitsVertically = createMemo(() => {
+    const { height } = board();
+    return height <= 0 || props.stage.heightPx * scale() <= height + 0.5;
   });
 
-  /**
-   * The square cell size: the full width across 48 columns, shrunk only when
-   * the content would not otherwise fit the board. Cells always stay square, so
-   * a tile's height follows its row span; the whole dashboard is visible without
-   * scrolling the page.
-   */
-  const cell = createMemo(() => {
-    const natural = naturalCell();
-    const height = board().height;
-    if (natural <= 0) {
-      return 0;
-    }
-    if (height <= 0) {
-      return natural;
-    }
-    const rows = Math.max(contentRows(), 1);
-    const fit = (height - DEFAULT_GAP_PX * (rows - 1)) / rows;
-    return Math.max(1, Math.min(natural, fit));
-  });
-
-  /** The grid's rendered width; centred in the board when the cell shrank. */
-  const gridWidth = createMemo(() => COLUMN * cell() + (COLUMN - 1) * DEFAULT_GAP_PX);
-
-  /**
-   * The rows that fit in the board's height at the square cell size. The board
-   * never scrolls, so a tile is never dragged below the last visible row.
-   */
-  const visibleRows = createMemo(() => {
-    const height = board().height;
-    const size = cell();
-    if (height <= 0 || size <= 0) {
-      return MAX_ROWS;
-    }
-    return Math.max(1, Math.floor((height + DEFAULT_GAP_PX) / (size + DEFAULT_GAP_PX)));
-  });
-
-  // Commit a keyboard nudge through the same normalize path as a pointer drop.
-  const nudge = (widget: WidgetInstance, dx: number, dy: number): void => {
-    const sizing = sizingFor(props.apps, props.owner, widget.widget);
-    const placed = placementOf(widget, sizing, COLUMN);
-    const col = Math.min(Math.max(placed.col + dx, 0), Math.max(COLUMN - placed.span, 0));
-    const maxRow = Math.max(visibleRows() - placed.rows, 0);
-    const row = Math.min(Math.max(placed.row + dy, 0), maxRow);
-    props.onPlace(widget.id, { ...placed, col, row });
+  const drag = {
+    preview,
+    setPreview,
+    dragging,
+    setDragging,
   };
 
   return (
     <div
       ref={(node) => (boardRef = node)}
-      class="ferris-dashboard-board min-h-0 flex-1"
+      class={`ferris-dashboard-board flex min-h-0 flex-1 justify-center ${
+        fitsVertically() ? "items-center" : "items-start"
+      }`}
       style={props.boardVars()}
-    >
-      <div
-        class="relative mx-auto h-full min-w-0"
-        style={gridWidth() > 0 ? `width: ${gridWidth()}px;` : undefined}
-      >
-        <For each={ids()}>
-          {(id) => (
-            <DashboardTile
-              id={id}
-              apps={props.apps}
-              owner={props.owner}
-              instances={props.instances}
-              cell={cell}
-              editing={props.editing}
-              selectedId={props.selectedId}
-              refresh={props.refresh}
-              maxRows={visibleRows}
-              preview={preview}
-              setPreview={setPreview}
-              dragging={dragging}
-              setDragging={setDragging}
-              dragOffset={dragOffset}
-              setDragOffset={setDragOffset}
-              onSelect={props.onSelect}
-              onRemove={props.onRemove}
-              onPlace={props.onPlace}
-              onNudge={nudge}
-            />
-          )}
-        </For>
-      </div>
-    </div>
-  );
-}
-
-interface TileProps {
-  id: string;
-  apps: AppUi[];
-  owner: string;
-  instances: Accessor<WidgetInstance[]>;
-  /** Measured square cell size, in pixels. */
-  cell: Accessor<number>;
-  editing: Accessor<boolean>;
-  selectedId: Accessor<string | null>;
-  refresh: Accessor<number>;
-  maxRows: Accessor<number>;
-  preview: Accessor<{ id: string; placement: Placement } | null>;
-  setPreview: (value: { id: string; placement: Placement } | null) => void;
-  dragging: Accessor<ActiveDrag | null>;
-  setDragging: (value: ActiveDrag | null) => void;
-  dragOffset: Accessor<{ x: number; y: number }>;
-  setDragOffset: (value: { x: number; y: number }) => void;
-  onSelect: (id: string | null) => void;
-  onRemove: (id: string) => void;
-  onPlace: (id: string, placement: Placement) => void;
-  onNudge: (widget: WidgetInstance, dx: number, dy: number) => void;
-}
-
-function DashboardTile(props: TileProps) {
-  let tileRef: HTMLDivElement | undefined;
-
-  const widget = createMemo(() => props.instances().find((entry) => entry.id === props.id));
-  const sizing = createMemo(() => {
-    const current = widget();
-    return current === undefined
-      ? resolveSizing("")
-      : sizingFor(props.apps, props.owner, current.widget);
-  });
-  const placed = createMemo(() => {
-    const current = widget();
-    if (current === undefined) {
-      return { col: 0, row: 0, span: 1, rows: 1 };
-    }
-    const box = placementOf(current, sizing(), COLUMN);
-    // The board never scrolls: a stored row past the visible grid is pulled up
-    // so its bottom edge still lands on screen.
-    const row = Math.min(box.row, Math.max(props.maxRows() - box.rows, 0));
-    return { ...box, row };
-  });
-  const shown = createMemo(() => {
-    const inFlight = props.preview();
-    return inFlight !== null && inFlight.id === props.id ? inFlight.placement : placed();
-  });
-  const appearance = createMemo(() => {
-    const current = widget();
-    return current === undefined ? {} : widgetStyle(props.apps, props.owner, current);
-  });
-  const boxStyle = createMemo(() => {
-    const geometry = tileStyle(shown(), DEFAULT_GAP_PX, props.cell());
-    const vars = tileVars(appearance());
-    const base = vars === "" ? geometry : `${geometry} ${vars}`;
-    return base;
-  });
-
-  const begin = (gesture: "move" | "resize", event: PointerEvent): void => {
-    if (!props.editing() || tileRef === undefined) {
-      return;
-    }
-    event.preventDefault();
-    event.stopPropagation();
-    tileRef.setPointerCapture(event.pointerId);
-    const start = placed();
-    const min = sizing().min;
-    // The board never scrolls: `maxRows` is the number of square rows that fit
-    // on screen, so a tile can never be dragged below it.
-    const maxRow = Math.max(0, props.maxRows() - start.rows);
-    const step = props.cell() + DEFAULT_GAP_PX;
-    props.setDragging({
-      id: props.id,
-      gesture,
-      originX: event.clientX,
-      originY: event.clientY,
-      start,
-      colStep: step || 1,
-      rowStep: step || 1,
-      minSpan: min.span,
-      minRows: min.rows,
-      maxRow,
-    });
-    props.setPreview(null);
-    props.setDragOffset({ x: 0, y: 0 });
-  };
-
-  const onMove = (event: PointerEvent): void => {
-    const drag = props.dragging();
-    if (drag === null || drag.id !== props.id) {
-      return;
-    }
-    const dCols = Math.round((event.clientX - drag.originX) / drag.colStep);
-    const dRows = Math.round((event.clientY - drag.originY) / drag.rowStep);
-    const next =
-      drag.gesture === "move"
-        ? {
-            col: Math.min(Math.max(drag.start.col + dCols, 0), Math.max(COLUMN - drag.start.span, 0)),
-            row: Math.min(Math.max(drag.start.row + dRows, 0), drag.maxRow),
-            span: drag.start.span,
-            rows: drag.start.rows,
-          }
-        : {
-            col: drag.start.col,
-            row: drag.start.row,
-            span: Math.min(
-              Math.max(drag.start.span + dCols, drag.minSpan),
-              Math.max(maxSpanFrom(drag.start.col, COLUMN), drag.minSpan),
-              COLUMN,
-            ),
-            rows: Math.min(
-              Math.max(drag.start.rows + dRows, drag.minRows),
-              Math.max(props.maxRows() - drag.start.row, drag.minRows),
-              MAX_ROWS,
-            ),
-          };
-    props.setPreview({ id: props.id, placement: next });
-  };
-
-  const onUp = (event: PointerEvent): void => {
-    const drag = props.dragging();
-    if (drag === null || drag.id !== props.id) {
-      return;
-    }
-    try {
-      tileRef?.releasePointerCapture(event.pointerId);
-    } catch {
-      // A lost capture already released it; the drop below is still valid.
-    }
-    props.setDragging(null);
-    props.setDragOffset({ x: 0, y: 0 });
-    const inFlight = props.preview();
-    props.setPreview(null);
-    if (inFlight !== null && inFlight.id === props.id) {
-      // Check collision: if the target cell overlaps another tile, revert.
-      const target = inFlight.placement;
-      const occupied = props.instances().some((w) => {
-        if (w.id === props.id) return false;
-        const otherSizing = sizingFor(props.apps, props.owner, w.widget);
-        const other = placementOf(w, otherSizing, COLUMN);
-        const colOverlap = target.col < other.col + other.span && target.col + target.span > other.col;
-        const rowOverlap = target.row < other.row + other.rows && target.row + target.rows > other.row;
-        return colOverlap && rowOverlap;
-      });
-      if (!occupied) {
-        props.onPlace(props.id, inFlight.placement);
-      }
-    }
-  };
-
-  /**
-   * Arrow keys move the tile; Shift+arrows resize it. Only the tile itself
-   * receives them, so the chrome's own controls keep their native keyboard
-   * behaviour. This is the keyboard twin of the drag/resize gesture: the same
-   * clamps and the same `onPlace` path, never a second geometry rule.
-   */
-  const onKeyDown = (event: KeyboardEvent): void => {
-    if (!props.editing() || event.target !== event.currentTarget) {
-      return;
-    }
-    const current = widget();
-    if (current === undefined) {
-      return;
-    }
-    const currentPlacement = placed();
-    const min = sizing().min;
-    let next: Placement | null = null;
-    switch (event.key) {
-      case "ArrowLeft":
-        next = event.shiftKey
-          ? {
-              ...currentPlacement,
-              span: Math.max(currentPlacement.span - 1, min.span),
-            }
-          : {
-              ...currentPlacement,
-              col: Math.max(currentPlacement.col - 1, 0),
-            };
-        break;
-      case "ArrowRight":
-        next = event.shiftKey
-          ? {
-              ...currentPlacement,
-              span: Math.min(currentPlacement.span + 1, Math.max(maxSpanFrom(currentPlacement.col, COLUMN), min.span)),
-            }
-          : {
-              ...currentPlacement,
-              col: Math.min(currentPlacement.col + 1, Math.max(COLUMN - currentPlacement.span, 0)),
-            };
-        break;
-      case "ArrowUp":
-        next = event.shiftKey
-          ? { ...currentPlacement, rows: Math.max(currentPlacement.rows - 1, min.rows) }
-          : { ...currentPlacement, row: Math.max(currentPlacement.row - 1, 0) };
-        break;
-      case "ArrowDown":
-        next = event.shiftKey
-          ? {
-              ...currentPlacement,
-              rows: Math.min(
-                currentPlacement.rows + 1,
-                Math.max(props.maxRows() - currentPlacement.row, min.rows),
-                MAX_ROWS,
-              ),
-            }
-          : {
-              ...currentPlacement,
-              row: Math.min(
-                currentPlacement.row + 1,
-                Math.max(props.maxRows() - currentPlacement.rows, 0),
-              ),
-            };
-        break;
-      default:
-        return;
-    }
-    if (next === null) {
-      return;
-    }
-    event.preventDefault();
-    props.onPlace(props.id, next);
-  };
-
-  const title = createMemo(() => {
-    const current = widget();
-    if (current === undefined) {
-      return "";
-    }
-    const def = props.apps
-      .flatMap((app) => app.widgets.map((entry) => ({ owner: app.owner, def: entry })))
-      .find((entry) => `${entry.owner}.${entry.def.name}` === current.widget);
-    return current.label ?? def?.def.label ?? current.widget;
-  });
-
-  return (
-    <div
-      ref={(node) => (tileRef = node)}
-      role="group"
-      aria-label={title()}
-      aria-current={props.selectedId() === props.id && props.editing() ? "true" : undefined}
-      aria-keyshortcuts={
-        props.editing() ? "ArrowLeft ArrowRight ArrowUp ArrowDown" : undefined
-      }
-      tabindex={props.editing() ? 0 : undefined}
-      class={["ferris-dashboard-tile group/tile absolute flex min-w-0 flex-col overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", {
-        "ferris-dashboard-tile--editing": props.editing(),
-        "ring-2 ring-ring": props.selectedId() === props.id && props.editing(),
-      }]}
-      style={boxStyle()}
-      data-dragging={props.dragging()?.id === props.id ? "true" : undefined}
-      data-surface={ownsSurface(appearance()) ? "true" : undefined}
-      onKeyDown={onKeyDown}
-      onPointerMove={onMove}
-      onPointerUp={onUp}
-      onLostPointerCapture={() => {
-        if (props.dragging()?.id === props.id) {
-          props.setDragging(null);
-          props.setPreview(null);
+      onClick={(event) => {
+        if (props.editing() && event.target === event.currentTarget) {
+          props.onSelect(null);
         }
       }}
-      onClick={(event) => {
-        event.stopPropagation();
-      }}
     >
-      <Show when={props.editing() && widget() !== undefined}>
+      {/* The wrapper owns the *scaled* size so the scroll container sees the
+          real content height; the inner box keeps the logical stage size and
+          is scaled from its top-left corner. */}
+      <div
+        class="relative shrink-0"
+        style={
+          scale() > 0
+            ? `width: ${props.stage.widthPx * scale()}px; height: ${props.stage.heightPx * scale()}px;`
+            : "width: 0; height: 0;"
+        }
+      >
         <div
-          class="ferris-dashboard-tile__chrome flex shrink-0 items-center gap-0.5 border-b px-1 py-0.5"
-          onClick={(event) => event.stopPropagation()}
+          class="absolute left-0 top-0 origin-top-left"
+          style={`width: ${props.stage.widthPx}px; height: ${props.stage.heightPx}px; transform: scale(${scale()});`}
+          onClick={(event) => {
+            if (props.editing() && event.target === event.currentTarget) {
+              props.onSelect(null);
+            }
+          }}
         >
-          <span
-            class="flex cursor-grab touch-none items-center rounded px-0.5 text-muted-foreground active:cursor-grabbing"
-            aria-hidden="true"
-            title={tOr("views.dashboard.drag_widget", "Drag widget")}
-            onPointerDown={(event) => begin("move", event)}
-          >
-            <span>⠿</span>
-          </span>
-          <span class="min-w-0 flex-1 truncate px-1 text-[0.7rem] text-muted-foreground">
-            <code>{widget()?.widget ?? ""}</code>
-          </span>
-
-          {/* A single-pointer alternative to dragging: one button per
-              direction, clamped exactly like the keyboard arrows. */}
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            aria-label={t("views.dashboard.move_up")}
-            title={t("views.dashboard.move_up")}
-            onClick={() => {
-              const current = widget();
-              if (current !== undefined) {
-                props.onNudge(current, 0, -1);
-              }
-            }}
-          >
-            <Icon name="chevron-up" class="size-3.5" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            aria-label={t("views.dashboard.move_down")}
-            title={t("views.dashboard.move_down")}
-            onClick={() => {
-              const current = widget();
-              if (current !== undefined) {
-                props.onNudge(current, 0, 1);
-              }
-            }}
-          >
-            <Icon name="chevron-down" class="size-3.5" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            aria-label={t("views.dashboard.move_left")}
-            title={t("views.dashboard.move_left")}
-            onClick={() => {
-              const current = widget();
-              if (current !== undefined) {
-                props.onNudge(current, -1, 0);
-              }
-            }}
-          >
-            <Icon name="chevron-left" class="size-3.5" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            aria-label={t("views.dashboard.move_right")}
-            title={t("views.dashboard.move_right")}
-            onClick={() => {
-              const current = widget();
-              if (current !== undefined) {
-                props.onNudge(current, 1, 0);
-              }
-            }}
-          >
-            <Icon name="chevron-right" class="size-3.5" />
-          </Button>
-
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            aria-label={t("views.dashboard.widget_settings")}
-            title={t("views.dashboard.settings")}
-            onClick={() => props.onSelect(props.id)}
-          >
-            <Icon name="settings" class="size-3.5" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            aria-label={t("views.dashboard.remove_widget")}
-            title={t("views.dashboard.remove")}
-            onClick={() => props.onRemove(props.id)}
-          >
-            <Icon name="x" class="size-3.5" />
-          </Button>
+          <For each={rendered()}>
+            {(widget) => (
+              <DashboardTile
+                apps={props.apps}
+                owner={props.owner}
+                id={widget.id}
+                instance={() => props.instances().find((entry) => entry.id === widget.id)}
+                stage={() => props.stage}
+                nested={false}
+                scale={scale}
+                editing={props.editing}
+                selectedId={props.selectedId}
+                refresh={props.refresh}
+                docData={props.documentData ?? null}
+                drag={drag}
+                onSelect={props.onSelect}
+                onPlace={props.onPlace}
+              />
+            )}
+          </For>
         </div>
-      </Show>
-
-      <div class="min-h-0 min-w-0 flex-1 overflow-hidden">
-        <Show
-          when={widget()}
-          fallback={<div class="h-full min-w-0" aria-hidden="true" />}
-        >
-          {(current) => (
-            <WidgetHost
-              apps={props.apps}
-              defaultOwner={props.owner}
-              reference={current().widget}
-              instanceId={current().id}
-              label={current().label}
-              showTitle={current().show_title}
-              subtitle={current().subtitle}
-              showSubtitle={current().show_subtitle}
-              params={current().params}
-              refresh={props.refresh()}
-            />
-          )}
-        </Show>
       </div>
-
-      <Show when={props.editing()}>
-        <button
-          type="button"
-          class="ferris-dashboard-tile__resize absolute right-0 bottom-0 size-4 cursor-nwse-resize touch-none rounded-tl-sm text-muted-foreground opacity-0 transition-opacity focus-visible:opacity-100 group-hover/tile:opacity-100"
-          aria-label={t("views.dashboard.resize_widget")}
-          onPointerDown={(event) => begin("resize", event)}
-          onClick={(event) => event.stopPropagation()}
-        >
-          <span aria-hidden="true" class="text-[0.65rem]">
-            ◢
-          </span>
-        </button>
-      </Show>
-      <Show when={widget() === undefined}>
-        <span class="sr-only">{st("common.loading")}</span>
-      </Show>
     </div>
   );
 }

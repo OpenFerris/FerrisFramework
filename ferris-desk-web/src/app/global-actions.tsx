@@ -20,7 +20,7 @@
  */
 
 import { createEffect, createMemo, createSignal, For, Show, type Accessor } from "solid-js";
-import { useNavigate } from "@solidjs/router";
+import { useViewTransitionNavigate } from "./view-transition";
 
 import { useSession } from "@/app/session";
 import { Icon } from "@/app/icons";
@@ -377,7 +377,7 @@ export function BarMenuRowView(props: { item: BarMenuRow }) {
         when={props.item.busy === true}
         fallback={
           <Show when={props.item.icon}>
-            {(icon) => <Icon name={icon()} class="size-4" />}
+            {(icon) => <Icon name={icon()} class="size-4 max-md:size-[1.125rem]" />}
           </Show>
         }
       >
@@ -467,7 +467,7 @@ export function BarActionButton(props: { button: BarButtonRow; primary: boolean 
     <Button
       variant={props.button.variant}
       size="sm"
-      class="max-md:h-10"
+      class="max-md:h-11"
       disabled={props.button.disabled || props.button.busy}
       aria-busy={ariaBool(props.button.busy)}
       title={props.button.label}
@@ -477,7 +477,7 @@ export function BarActionButton(props: { button: BarButtonRow; primary: boolean 
         when={props.button.busy}
         fallback={
           <Show when={props.button.icon}>
-            {(icon) => <Icon name={icon()} class="size-4" />}
+            {(icon) => <Icon name={icon()} class="size-4 max-md:size-[1.125rem]" />}
           </Show>
         }
       >
@@ -516,7 +516,7 @@ export interface GlobalActionBar {
  */
 export function useGlobalActionBar(hasPrimary: () => boolean): GlobalActionBar {
   const session = useSession();
-  const navigate = useNavigate();
+  const navigate = useViewTransitionNavigate();
   const runner = useActionRunner();
   const globals = useGlobalActions();
 

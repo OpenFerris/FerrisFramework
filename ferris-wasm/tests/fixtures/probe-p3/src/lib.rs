@@ -34,19 +34,7 @@ impl Guest for Probe {
                 ferris::framework::descriptor::Declaration::AuthMode(
                     ferris::framework::types::RouteAuth::None,
                 ),
-                ferris::framework::descriptor::Declaration::Route(
-                    ferris::framework::descriptor_network::Route {
-                        id: "probe-p3".to_string(),
-                        method: "*".to_string(),
-                        path: "/".to_string(),
-                        kind: ferris::framework::descriptor_network::RouteKind::Http,
-                        auth: None,
-                        body_limit: None,
-                        tls_server: None,
-                        listener: None,
-                    },
-                ),
-            ],
+                            ],
             version: None,
         })
     }

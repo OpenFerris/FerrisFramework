@@ -20,7 +20,7 @@
 export * from "./layout";
 export * from "./types";
 
-import type { GridSize } from "./layout";
+import { MAX_NESTING_DEPTH, type GridSize } from "./layout";
 import type {
   AppUi,
   Dashboard,
@@ -103,6 +103,7 @@ export function parseDashboardStyle(value: unknown): DashboardStyle {
     row_height_px: optionalNumber(value.row_height_px),
     max_rows: optionalNumber(value.max_rows),
     title_full_screen: optionalBool(value.title_full_screen),
+    expandable: optionalBool(value.expandable),
   };
 }
 
@@ -184,14 +185,18 @@ export function parseWidgetDef(value: unknown): WidgetDef | null {
     style_url: optionalText(value.style_url),
     size: gridSize(value.size),
     min: gridSize(value.min),
+    mobile_size: gridSize(value.mobile_size),
+    mobile_min: gridSize(value.mobile_min),
     style: parseStyle(value.style),
+    visible_in_editor: optionalBool(value.visible_in_editor),
   };
 }
 
-export function parseWidgetInstance(value: unknown): WidgetInstance | null {
+export function parseWidgetInstance(value: unknown, depth = 0): WidgetInstance | null {
   if (!isRecord(value)) {
     return null;
   }
+  const children = depth < MAX_NESTING_DEPTH ? parseWidgets(value.children, depth + 1) : [];
   return {
     id: text(value.id),
     widget: text(value.widget),
@@ -205,15 +210,16 @@ export function parseWidgetInstance(value: unknown): WidgetInstance | null {
     row: optionalNumber(value.row),
     rows: optionalNumber(value.rows),
     style: parseStyle(value.style),
+    ...(children.length > 0 ? { children } : {}),
   };
 }
 
-function parseWidgets(value: unknown): WidgetInstance[] {
+function parseWidgets(value: unknown, depth = 0): WidgetInstance[] {
   if (!Array.isArray(value)) {
     return [];
   }
   return value
-    .map(parseWidgetInstance)
+    .map((entry) => parseWidgetInstance(entry, depth))
     .filter((widget): widget is WidgetInstance => widget !== null);
 }
 
@@ -285,6 +291,7 @@ export function parseDashboard(value: unknown): Dashboard | null {
     default: value.default === true,
     style: hasKeys(style) ? style : undefined,
     widgets: parseWidgets(value.widgets),
+    mobile_widgets: parseWidgets(value.mobile_widgets),
   };
 }
 
@@ -341,6 +348,7 @@ export function parseDashboardLayout(value: unknown): DashboardLayout | null {
     editable: value.editable === true,
     customized: value.customized === true,
     widgets: parseWidgets(value.widgets),
+    mobile_widgets: parseWidgets(value.mobile_widgets),
     config: {
       dashboard_id: isRecord(value.config) ? optionalText(value.config.dashboard_id) : undefined,
       style: parseDashboardStyle(isRecord(value.config) ? value.config.style : undefined),

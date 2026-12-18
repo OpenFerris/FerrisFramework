@@ -32,6 +32,8 @@
  */
 
 import { on } from "@/lib/solid-compat";
+import { useDeskModule } from "@/app/workspace-route";
+import { useRememberCollectionView } from "@/app/collection-view";
 
 import { useParams } from "@solidjs/router";
 import { createTrackedEffect, createMemo, createSignal, onCleanup, Show } from "solid-js";
@@ -44,7 +46,8 @@ import { Badge } from "@/components/ui/badge";
 import { Notice, PageHeader, PageLoading } from "@/components/ui/page";
 import { t, tOr } from "@/app/text";
 import { useCollectionActions } from "@/lib/collection-actions";
-import { apiGet, apiRequest, errorText, pushToast } from "@/lib/effects";
+import { apiRequest, errorText, pushToast } from "@/lib/effects";
+import { loadMeta } from "@/lib/meta-cache";
 import { buildCsv, csvFilename } from "@/lib/list-export";
 import { readListMeta } from "@/lib/list-meta";
 import {
@@ -132,14 +135,11 @@ function isListBody(body: unknown): body is ListBody {
 }
 
 async function fetchMeta(doctype: string): Promise<unknown> {
-  const outcome = await apiGet(`/api/doctype/meta/${encodeURIComponent(doctype)}`);
-  if (!outcome.ok) {
-    throw new Error(outcome.message);
+  const body = await loadMeta(doctype);
+  if (body === null) {
+    throw new Error(t("views.common.metadata_failed", [["doctype", doctype]]));
   }
-  if (outcome.status < 200 || outcome.status >= 300) {
-    throw new Error(errorText(outcome, t("views.common.metadata_failed", [["doctype", doctype]])));
-  }
-  return outcome.body;
+  return body;
 }
 
 async function fetchList(
@@ -196,7 +196,7 @@ export default function ReportPage() {
     }
     return params.name ?? "";
   };
-  const routeModule = () => params.module ?? "";
+  const routeModule = createMemo(() => useDeskModule());
 
   const [meta, setMeta] = createSignal<unknown>(null);
   const [rows, setRows] = createSignal<JsonValue[]>([]);
@@ -204,6 +204,7 @@ export default function ReportPage() {
   const [counts, setCounts] = createSignal<StatusCounts | null>(null);
   const [loading, setLoading] = createSignal(true);
   const [failure, setFailure] = createSignal<string | null>(null);
+  useRememberCollectionView(doctype, "report", () => meta() !== null);
 
   const [period, setPeriod] = createSignal("");
   const [status, setStatus] = createSignal("");

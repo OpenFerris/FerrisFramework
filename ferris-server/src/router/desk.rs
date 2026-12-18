@@ -19,7 +19,8 @@
 //! never take the API down with it.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
+use std::time::SystemTime;
 
 use axum::{
     http::{HeaderValue, Method, StatusCode, header},
@@ -29,27 +30,42 @@ use tower::ServiceExt;
 use tower_http::services::ServeDir;
 use tracing::{info, warn};
 
+/// The `index.html` and the mtime it was read from.
+struct IndexState {
+    html: Arc<str>,
+    modified: Option<SystemTime>,
+}
+
 /// The resolved SPA: its directory and the `index.html` every client route gets.
 #[derive(Clone)]
 pub(crate) struct DeskAssets {
     dir: Arc<PathBuf>,
-    index: Arc<str>,
+    index: Arc<RwLock<IndexState>>,
 }
 
 impl DeskAssets {
     /// Resolve and load the bundle, or `None` when no `index.html` was found.
     ///
-    /// The index is read once: it is small, it must never be cached (the asset
-    /// names it references are content-hashed), and re-reading it per request
-    /// would put a disk read in front of every Desk navigation.
+    /// The index is cached with the mtime it was read from and re-read only
+    /// when that mtime changes: a rebuilt Desk bundle is picked up without
+    /// restarting the server, while the common navigation pays one cheap stat
+    /// instead of a disk read. The index itself stays `no-cache` because the
+    /// asset names it references are content-hashed.
     pub(crate) fn load() -> Option<Self> {
         let dir = resolve_dir()?;
-        match std::fs::read_to_string(dir.join("index.html")) {
+        let index_path = dir.join("index.html");
+        let modified = std::fs::metadata(&index_path)
+            .and_then(|metadata| metadata.modified())
+            .ok();
+        match std::fs::read_to_string(&index_path) {
             Ok(index) => {
                 info!(dir = %dir.display(), "Desk SPA bundle found");
                 Some(Self {
                     dir: Arc::new(dir),
-                    index: Arc::from(index),
+                    index: Arc::new(RwLock::new(IndexState {
+                        html: Arc::from(index),
+                        modified,
+                    })),
                 })
             }
             Err(error) => {
@@ -112,6 +128,34 @@ impl DeskAssets {
         }
     }
 
+    /// The current `index.html`, reloading it when the file on disk changed
+    /// since the last read (a Desk rebuild while the server is running).
+    fn current_index(&self) -> Arc<str> {
+        let path = self.dir.join("index.html");
+        let modified = std::fs::metadata(&path)
+            .and_then(|metadata| metadata.modified())
+            .ok();
+        {
+            let state = self.index.read().unwrap_or_else(|err| err.into_inner());
+            if state.modified == modified {
+                return Arc::clone(&state.html);
+            }
+        }
+        let Ok(html) = std::fs::read_to_string(&path) else {
+            let state = self.index.read().unwrap_or_else(|err| err.into_inner());
+            return Arc::clone(&state.html);
+        };
+        let html: Arc<str> = Arc::from(html);
+        let mut state = self.index.write().unwrap_or_else(|err| err.into_inner());
+        // Another request may have refreshed it while this one read the file.
+        if state.modified == modified {
+            return Arc::clone(&state.html);
+        }
+        state.html = Arc::clone(&html);
+        state.modified = modified;
+        html
+    }
+
     /// The SPA entry point. `no-cache` is deliberate: the HTML names hashed
     /// assets, so a stale copy after a deploy would request files that no
     /// longer exist.
@@ -121,7 +165,7 @@ impl DeskAssets {
                 (header::CONTENT_TYPE, "text/html; charset=utf-8"),
                 (header::CACHE_CONTROL, "no-cache"),
             ],
-            self.index.to_string(),
+            self.current_index().to_string(),
         )
             .into_response()
     }
@@ -147,4 +191,48 @@ fn resolve_dir() -> Option<PathBuf> {
         candidates.push(root.join("ferris-desk-web/dist"));
     }
     candidates.into_iter().find(|dir| usable(dir))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs::OpenOptions;
+    use std::time::Duration;
+
+    /// A rebuilt bundle is picked up without restarting the server: the cached
+    /// index is replaced when the file's mtime changes.
+    #[test]
+    fn reloads_the_index_when_the_file_changes() {
+        let dir = std::env::temp_dir().join(format!(
+            "ferris-desk-index-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("index.html");
+        std::fs::write(&path, "<html>v1</html>").expect("first index");
+        let modified = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+        let assets = DeskAssets {
+            dir: Arc::new(dir.clone()),
+            index: Arc::new(RwLock::new(IndexState {
+                html: Arc::from("<html>v1</html>"),
+                modified,
+            })),
+        };
+        assert_eq!(&*assets.current_index(), "<html>v1</html>");
+
+        std::fs::write(&path, "<html>v2</html>").expect("second index");
+        let file = OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .expect("index file");
+        file.set_modified(SystemTime::now() + Duration::from_secs(5))
+            .expect("bump mtime");
+        assert_eq!(&*assets.current_index(), "<html>v2</html>");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

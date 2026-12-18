@@ -21,7 +21,8 @@ use ferris_appd::supervisor::{AppQueue, DEFAULT_APP_NICE};
 use ferris_core::{AppsConfig, Value};
 use ferris_db::{Db, UpsertBuilder, UpsertSet};
 use ferris_wasm::{
-    CONFIG_TABLE, Descriptor, PluginStore, RuntimeConfig, SharedRuntime, config_table_columns,
+    CONFIG_TABLE, Descriptor, HostDefinitions, PluginStore, RuntimeConfig, SharedRuntime,
+    config_table_columns,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
@@ -279,6 +280,7 @@ pub fn new_store(
 /// function: they are projected from `describe()` and released.
 async fn spawn_process_apps(
     pool: Db,
+    store: &Arc<PluginStore>,
     worlds: &Path,
     components: &[AppComponent],
     process_names: &BTreeSet<String>,
@@ -325,6 +327,9 @@ async fn spawn_process_apps(
         )
         .await
         .with_context(|| format!("spawn process app `{name}`"))?;
+        // Routes and methods live in the world's fixtures, not the guest
+        // descriptor; enrich the host-facing descriptor the router reads.
+        let queue = enrich_process_queue(queue, store, name);
         info!(app = %name, "process app started (handlers detected)");
         apps.push(ProcessApp {
             name: name.clone(),
@@ -332,6 +337,51 @@ async fn spawn_process_apps(
         });
     }
     Ok(Some(ProcessApps::new(apps)))
+}
+
+/// Overlay the app's fixture-defined routes and methods onto the worker's
+/// host-facing descriptor so the router mounts them.
+#[must_use]
+pub(crate) fn enrich_process_queue(queue: AppQueue, store: &PluginStore, name: &str) -> AppQueue {
+    let Some(definitions) = store.host_definitions_of(name) else {
+        return queue;
+    };
+    let mut descriptor = queue.descriptor().clone();
+    descriptor.routes = definitions
+        .routes
+        .iter()
+        .map(|route| ferris_appd::protocol::ProcessRoute {
+            id: route.id.clone(),
+            method: route.method.clone(),
+            path: route.path.clone(),
+            kind: match route.kind {
+                ferris_wasm::descriptor::RouteKind::Http => "http",
+                ferris_wasm::descriptor::RouteKind::Stream => "stream",
+            }
+            .to_string(),
+            auth: match route.auth.as_ref() {
+                None => "inherit".to_string(),
+                Some(ferris_wasm::RouteAuth::None) => "none".to_string(),
+                Some(ferris_wasm::RouteAuth::Session) => "session".to_string(),
+                Some(ferris_wasm::RouteAuth::Capability(capability)) => {
+                    format!("capability:{capability}")
+                }
+            },
+            body_limit: route.body_limit,
+        })
+        .collect();
+    descriptor.methods = definitions
+        .methods
+        .iter()
+        .map(|method| ferris_appd::protocol::ProcessMethod {
+            name: method.name.clone(),
+            params: method.params.clone(),
+            returns: method.returns.clone(),
+            description: method.description.clone(),
+            overrides: method.overrides,
+        })
+        .collect();
+    queue.with_descriptor(descriptor)
 }
 
 /// The `ferris-appd` binary: `FERRIS_APPD_BIN` or a sibling of this executable.
@@ -412,9 +462,19 @@ pub async fn load(store: &Arc<PluginStore>, app: &AppComponent) -> Result<bool> 
         .await
         .with_context(|| format!("app `{}` failed to describe itself", app.name))?;
     store.cache_descriptor(&app.name, described.clone());
+    let host_definitions = match files.as_ref() {
+        Some((_, applied)) => HostDefinitions::from_bundle(&applied.bundle)
+            .with_context(|| format!("invalid runtime fixtures of app `{}`", app.name))?,
+        None => HostDefinitions::default(),
+    };
+    host_definitions
+        .validate_against(&described)
+        .with_context(|| format!("invalid runtime definitions of app `{}`", app.name))?;
+    store.set_host_definitions(&app.name, host_definitions.clone());
     // The host decides from `describe()` and the world's files: handlers need a
-    // worker; metadata and fixtures are projected and the instance is released.
+    // worker; metadata-only apps are projected and the instance is released.
     let needs_process = described.needs_process()
+        || host_definitions.needs_process()
         || files
             .as_ref()
             .is_some_and(|(_, applied)| bundle_needs_process(&applied.bundle));
@@ -770,6 +830,9 @@ pub async fn bootstrap(
                 .map(|(_, applied)| &applied.bundle);
             descriptor.is_some_and(Descriptor::needs_process)
                 || bundle.is_some_and(bundle_needs_process)
+                || store
+                    .host_definitions_of(&app.name)
+                    .is_some_and(|definitions| definitions.needs_process())
         })
         .map(|app| app.name.clone())
         .collect();
@@ -803,6 +866,7 @@ pub async fn bootstrap(
     );
     let process_apps = spawn_process_apps(
         pool.clone(),
+        &store,
         &dir,
         &all_discovered,
         &process_names,
@@ -949,6 +1013,16 @@ async fn apply_metadata_files(
         store
             .register_app_doctypes(&app.name, app_definitions.clone())
             .with_context(|| format!("cannot register the DocTypes of app `{}`", app.name))?;
+        let host_definitions = HostDefinitions::from_bundle(&applied.bundle)
+            .with_context(|| format!("invalid runtime fixtures of app `{}`", app.name))?;
+        let described = store
+            .describe_of(&app.name)
+            .await
+            .with_context(|| format!("cannot read the descriptor of app `{}`", app.name))?;
+        host_definitions
+            .validate_against(&described)
+            .with_context(|| format!("invalid runtime definitions of app `{}`", app.name))?;
+        store.set_host_definitions(&app.name, host_definitions);
         if applied.is_empty() {
             debug!(app = %app.name, "app world declares no file metadata");
         } else {

@@ -13,6 +13,23 @@ pub fn run(args: super::MigrateArgs, config: &CliConfig) -> Result<()> {
     let rt = crate::runtime::block_on_runtime(Some(2))?;
     let plugins = super::plugin_world::plugins_dir(&config.source.project_dir, &config.apps);
 
+    // A standalone source app keeps its durable metadata in `world/`; mirror it
+    // into the runtime world before applying, so `ferris migrate` consumes the
+    // same source `ferris dev` watches (without a manual copy step).
+    if !args.dry_run
+        && config.apps.wasm_dir == std::path::Path::new("plugins")
+        && config.source.project_dir.join("Cargo.toml").is_file()
+        && config
+            .source
+            .project_dir
+            .join(ferris_core::site::TEMPLATE_WORLD)
+            .is_dir()
+    {
+        let package = super::build::package_name(&config.source.project_dir)?;
+        let world = ferris_core::plugins::ensure_world_at(&plugins, &package)?;
+        super::plugin_world::ship_metadata(&config.source.project_dir, &world)?;
+    }
+
     rt.block_on(async {
         let database = core_database(&config.database, config.database.name.clone())?;
 

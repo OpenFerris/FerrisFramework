@@ -272,7 +272,14 @@ export function VersionHistory(props: VersionHistoryProps) {
                           when={entry.changedBy.trim() !== ""}
                           fallback={<span>{tOr("views.versions.unknown_actor", "Unknown user")}</span>}
                         >
-                          <UserName id={entry.changedBy} class="font-medium text-foreground" />
+                          <Show
+                            when={(entry.changedByLabel ?? "").trim() !== ""}
+                            fallback={<UserName id={entry.changedBy} class="font-medium text-foreground" />}
+                          >
+                            <span class="font-medium text-foreground" title={entry.changedBy}>
+                              {entry.changedByLabel}
+                            </span>
+                          </Show>
                         </Show>
                         <Show when={entry.changes.length > 0}>
                           <span aria-hidden="true">·</span>
@@ -303,7 +310,14 @@ export function VersionHistory(props: VersionHistoryProps) {
                             when={entry.changedBy.trim() !== ""}
                             fallback={<span class="font-medium text-foreground">{tOr("views.versions.unknown_actor", "Unknown user")}</span>}
                           >
-                            <UserName id={entry.changedBy} class="font-medium text-foreground" />
+                            <Show
+                              when={(entry.changedByLabel ?? "").trim() !== ""}
+                              fallback={<UserName id={entry.changedBy} class="font-medium text-foreground" />}
+                            >
+                              <span class="font-medium text-foreground" title={entry.changedBy}>
+                                {entry.changedByLabel}
+                              </span>
+                            </Show>
                           </Show>
                           <span aria-hidden="true">·</span>
                           <time datetime={entry.changedAt} title={entry.changedAt}>

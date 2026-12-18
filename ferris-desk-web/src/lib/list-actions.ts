@@ -4,9 +4,9 @@
  *
  * They are plain functions over explicit arguments (the server one is async),
  * so the page keeps the state and only reports the outcome. Persistence is the
- * core's: every `SetFilters`, `SetQuickFilters`, `SetSearch`, `ToggleColumn`,
- * `SortBy`, `SetPage` and `SetPageSize` returns the effects the adapter runs,
- * so there is no client-side "save view" write to duplicate.
+ * core's: every `SetFilters`, `SetQuickFilters`, `SetSearch`, `ToggleColumn`
+ * and `SortBy` returns the effects the adapter runs, so there is no
+ * client-side "save view" write to duplicate.
  */
 
 import { apiRequest, errorText, isSuccess } from "./effects";

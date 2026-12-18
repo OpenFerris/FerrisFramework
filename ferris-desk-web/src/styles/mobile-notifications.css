@@ -1,16 +1,17 @@
 /*
- * Mobile notifications: the same bottom-sheet system as the global search.
+ * Mobile notifications: a full-screen view.
  *
- * Below 48rem the anchored panel / right sheet becomes one tall sheet at the
- * bottom edge: rounded top, grab handle, drag-to-dismiss, and a single eased
- * slide in and out. Desktop keeps the anchored panel or the right sheet.
+ * Below 48rem the anchored panel / right sheet becomes the whole viewport: a
+ * back button and the tabs at the top, the feed underneath. It slides in from
+ * the bottom edge as one surface (no rounded sheet, no grab handle). Desktop
+ * keeps the anchored panel or the right sheet.
  */
 
 @media (width < 48rem) {
   [data-slot="notifications-scrim"] {
     animation: none;
     opacity: 1;
-    transition: opacity 220ms var(--motion-ease-out);
+    transition: opacity var(--motion-base) var(--motion-ease-out);
   }
   [data-slot="notifications-scrim"][data-state="closed"] {
     opacity: 0;
@@ -25,38 +26,39 @@
     /* Beat the desktop keyframes and the positioning utilities. */
     animation: none;
     position: fixed;
-    inset: auto 0 0 0;
+    inset: 0;
     width: 100%;
     max-width: none;
-    height: 90dvh;
-    min-height: 60dvh;
-    max-height: 90dvh;
+    height: 100dvh;
+    min-height: 0;
+    max-height: none;
     border-left-width: 0;
-    border-top: 1px solid var(--border);
-    border-radius: 1.25rem 1.25rem 0 0;
+    border-top: 0;
+    border-radius: 0;
+    padding-top: var(--app-safe-top);
     padding-bottom: env(safe-area-inset-bottom, 0px);
     background-color: var(--background);
-    box-shadow:
-      0 -18px 44px -26px color-mix(in oklab, var(--foreground) 55%, transparent),
-      0 -1px 0 0 var(--border);
-    transform: translateY(var(--sheet-drag-y, 0px));
+    box-shadow: none;
+    transform: translateX(0);
     opacity: 1;
     will-change: transform;
     transition:
-      transform 320ms var(--motion-ease-sheet),
-      opacity 200ms var(--motion-ease-out);
+      transform var(--motion-slow) var(--motion-ease-sheet),
+      opacity var(--motion-base) var(--motion-ease-out);
   }
 
   @starting-style {
     [data-slot="notifications-panel"] {
-      opacity: 0;
-      transform: translateY(100%);
+      opacity: 0.65;
+      transform: translateX(100%);
     }
   }
 
   [data-slot="notifications-panel"][data-state="closed"] {
-    opacity: 0;
-    transform: translateY(100%);
+    opacity: 0.65;
+    transform: translateX(100%);
+    transition-duration: var(--motion-base);
+    transition-timing-function: var(--motion-ease-gentle);
   }
 
   [data-slot="notifications-panel"][data-dragging="true"] {
@@ -64,31 +66,11 @@
   }
 
   .ferris-notification-handle {
-    display: flex;
-    flex: 0 0 auto;
-    align-items: center;
-    justify-content: center;
-    height: 1.75rem;
-    margin-top: 0.1rem;
-    cursor: grab;
-    touch-action: none;
-    user-select: none;
-    -webkit-user-select: none;
-    -webkit-tap-highlight-color: transparent;
-  }
-  .ferris-notification-handle::before {
-    content: "";
-    width: 2.5rem;
-    height: 0.28rem;
-    border-radius: 9999px;
-    background-color: color-mix(in oklab, var(--muted-foreground) 45%, transparent);
-  }
-  .ferris-notification-handle:active {
-    cursor: grabbing;
+    display: none;
   }
 
-  /* The sheet already clears the home indicator; the old floating-dock padding
-     would leave a dead band under the list. */
+  /* The full-screen view already clears the home indicator; the old
+     floating-dock padding would leave a dead band under the list. */
   [data-slot="notifications-panel"] [role="tabpanel"] {
     padding-bottom: 0.75rem;
   }

@@ -146,7 +146,7 @@ FerrisCore by relative path**.
 | `ferris-server` | axum router, server roles, module composition root, feature gate. The `web` role serves the Solid Desk SPA (static files) and the CMS. |
 | `ferris-cli` | `ferris init/new/dev/serve/run/build/app/migrate/generate/deploy/tenant/shell/benchmark/info/doctor/config/role-permissions`, with the available commands selected by the working directory (bench root, site, app or none). |
 
-Workspace: `resolver = "2"`, edition 2024, version **0.4.5**, Rust **1.100.0**,
+Workspace: `resolver = "2"`, edition 2024, version **0.5.0**, Rust **1.100.0**,
 MIT.
 
 ### The Desk is the Solid SPA
@@ -269,18 +269,22 @@ preopen is the sandbox. `ferris migrate` applies every enabled world's
 
 ### WIT contract and extensibility
 
-The contract is `ferris-wasm/wit/ferris.wit` (`ferris:framework@0.4.0`;
-sixteen interfaces: `types`, `data`, `http`, `streams`, `datagrams`,
+The contract is `ferris-wasm/wit/ferris.wit` (`ferris:framework@0.5.0`;
+fifteen interfaces: `types`, `data`, `http`, `streams`, `datagrams`,
 `dns`, `platform`, `config`, `cache`, `jobs`, `pki`, `process`, `events`,
-`descriptor-ui`, `descriptor-network` and `descriptor`, which composes the
-previous two). The `ferris-app` world imports fourteen of them and exports
-nine (`describe`, `handle-request`, `doctype-event`, `handle-stream`,
-`handle-stream-event`, `handle-datagram`, `handle-job`, `ui-asset`,
-`ui-widget`). `describe()` returns `descriptor { capabilities, declarations,
-version }`: one flat list of `declaration` variants (route, theme, folder,
-workspace, method, form-view, widget, dashboard, website, config, locale,
-asset, subscription, auth-mode, http-policy, tls-client, tls-server,
-requires-app). **The WIT package version and the workspace version are the same
+`descriptor-ui` and `descriptor`, which composes the previous one). The
+`ferris-app` world imports fourteen of them and exports nine (`describe`,
+`handle-request`, `doctype-event`, `handle-stream`, `handle-stream-event`,
+`handle-datagram`, `handle-job`, `ui-asset`, `ui-widget`). `describe()` returns
+`descriptor { capabilities, declarations, version }`: one flat list of runtime
+`declaration` variants (theme, website, config, locale, asset, subscription,
+auth-mode, http-policy, tls-client, tls-server, requires-app). Routes, methods,
+folders, workspaces, form views, widgets and dashboards are definitions stored
+as fixtures of their framework DocTypes (`Route`, `Method`, `Folder`,
+`Workspace`, `UI Extension`, `Widget`, `Dashboard`), not descriptor variants.
+Widget/dashboard geometry is expressed directly in stage cells (desktop 64 × 36,
+mobile 36 × 64), with optional distinct mobile widget footprints.
+**The WIT package version and the workspace version are the same
 number** in both `Cargo.toml` files, both WIT copies and
 `FerrisDocs/project.json`, guarded by `ferris-wasm/tests/wit_version.rs`.
 

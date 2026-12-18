@@ -21,8 +21,13 @@
  */
 
 import { ariaBool } from "@/lib/aria";
+import { useDeskModule, useWorkspaceRoute } from "@/app/workspace-route";
+import { useRememberCollectionView } from "@/app/collection-view";
+import { workspaceDocumentRoute } from "@/lib/modules";
 
-import { useLocation, useNavigate, useParams } from "@solidjs/router";
+import { useLocation, useParams } from "@solidjs/router";
+import { useViewTransitionNavigate } from "@/app/view-transition";
+import { createMinimumLoading } from "@/lib/loading";
 import { createMemo, createSignal, createTrackedEffect, For, onCleanup, Show } from "solid-js";
 
 import { t, tOr } from "@/app/text";
@@ -69,10 +74,10 @@ function queryValue(search: string, key: string): string {
 
 export default function CalendarPage() {
   const params = useParams();
-  const navigate = useNavigate();
+  const navigate = useViewTransitionNavigate();
   const location = useLocation();
 
-  const routeModule = () => params.module ?? "";
+  const routeModule = createMemo(() => useDeskModule());
   const doctype = () => params.doctype ?? queryValue(location.search, "doctype");
   const dateFieldOverride = createMemo(() => queryValue(location.search, "date_field"));
 
@@ -84,6 +89,7 @@ export default function CalendarPage() {
 
   const { view, meta, metaRaw, missing, failure, cells, gridWindow, byDay, load, reload } =
     useCalendar({ routeModule, doctype, dateFieldOverride, anchor, scale });
+  useRememberCollectionView(doctype, "calendar", () => metaRaw() !== null);
 
   const [doctypes, setDoctypes] = createSignal<Array<{ value: string; label: string }>>([]);
   const [doctypesError, setDoctypesError] = createSignal<string | null>(null);
@@ -95,8 +101,11 @@ export default function CalendarPage() {
     const declared = meta()?.module ?? "";
     return declared !== "" ? declared : routeModule() !== "" ? routeModule() : doctype();
   };
+  const workspace = useWorkspaceRoute();
   const newHref = () =>
-    `/desk/${encodeURIComponent(module())}/${encodeURIComponent(doctype())}/new`;
+    workspace === null
+      ? `/desk/${encodeURIComponent(module())}/${encodeURIComponent(doctype())}/new`
+      : workspaceDocumentRoute(workspace.name, doctype(), "new");
 
   const monthLong = (month: number): string => tOr(monthKey(month), MONTH_NAMES[month - 1] ?? "");
   const monthShort = (month: number): string =>
@@ -157,10 +166,12 @@ export default function CalendarPage() {
   };
 
   /** The first window has not arrived yet: no rows to paint, a request in flight. */
-  const initialLoading = () => {
+  const firstLoadPending = () => {
     const current = view();
     return current !== null && current.loading && current.rows.length === 0;
   };
+  // A cold open holds the skeleton for the minimum, so it reads as a load.
+  const initialLoading = createMinimumLoading(firstLoadPending);
 
   createTrackedEffect(() => {
     if (doctype() !== "" || doctypes().length > 0) {

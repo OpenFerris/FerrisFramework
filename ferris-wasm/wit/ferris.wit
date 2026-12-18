@@ -1,4 +1,4 @@
-// ferris:framework@0.4.5 — the app contract.
+// ferris:framework@0.5.0 — the app contract.
 //
 // An app imports the focused interfaces it needs — `types`, `data`, `http`,
 // `streams`, `datagrams`, `dns`, `platform`, `config`, `cache`, `jobs`, `pki`,
@@ -70,7 +70,7 @@
 // `/desk/<app>/*` and routes freely inside them; a declared root path still
 // goes through the host's validated, fail-closed route table.
 
-package ferris:framework@0.4.5;
+package ferris:framework@0.5.0;
 
 /// Wire types and the policy vocabulary every other interface shares.
 interface types {
@@ -1246,8 +1246,9 @@ interface events {
     notify: async func(to: string, channel: string, title: string, message: string) -> result<_, error>;
 }
 
-/// The UI half of a declaration: themes, navigation, methods, the one form view, the widget
-/// catalog, dashboards, website routes and config keys.
+/// The UI half of the runtime descriptor: themes, website routes and config keys. Durable UI
+/// definitions (folders, workspaces, methods, form views, widgets, dashboards, routes) live in
+/// the app world's fixture files.
 interface descriptor-ui {
     /// The fields of the doctype's own document that carry the dashboard format — the payload
     /// of `doc-view.dashboard-document`. Each name is optional and `none` means the canonical
@@ -1291,178 +1292,6 @@ interface descriptor-ui {
         vars: list<tuple<string, string>>,
     }
 
-    /// A group of workspace icons on the desk grid. `icon` is a Lucide name or an inline SVG
-    /// document (the Desk sanitizes SVG before rendering it).
-    record folder {
-        name: string,
-        label: string,
-        icon: option<string>,
-    }
-
-    /// One sidebar section; `folder` groups it on the desk grid, `none` puts its icon on the
-    /// grid itself.
-    record workspace {
-        name: string,
-        label: string,
-        module: string,
-        icon: option<string>,
-        folder: option<string>,
-        items: list<workspace-item>,
-    }
-
-    /// One sidebar link or group. Types cannot recurse, so groups are flattened: each row
-    /// carries an id unique within the workspace and an optional `parent` naming its group
-    /// (earlier in the list). A row with `doctype`/`route`/`href` is a link (`doctype` wins
-    /// over `href`); the host rebuilds the tree.
-    record workspace-item {
-        id: u32,
-        parent: option<u32>,
-        label: string,
-        icon: option<string>,
-        doctype: option<string>,
-        route: option<string>,
-        href: option<string>,
-        open-in-new-tab: bool,
-    }
-
-    /// One API method, registered on `/api/method/<name>` and dispatched to `handle-request`
-    /// with the reserved route id `method:<name>`, authorized as the authenticated caller.
-    /// `params` are `(name, type)` pairs.
-    record method {
-        name: string,
-        params: list<tuple<string, string>>,
-        returns: string,
-        description: string,
-        /// When true this declaration does not create a method: it replaces the handler of the
-        /// method with the same `name`. Requires the `overrides` capability; the host keeps an
-        /// ordered chain (base → apps) and `data.call` runs the next entry below.
-        overrides: bool,
-    }
-
-    /// The **only** UI extension the Solid Desk mounts: it replaces the body of a `DocType`'s
-    /// form while the host keeps the route, top bar, save and permissions. It must name its
-    /// doctype. On this view, `"$field"` in `props` is projected from the document
-    /// (`"$device_id"`); `requires` limits who sees it. There is no other slot: a toolbar
-    /// button, a list column or a form panel is added from the app's own JavaScript against
-    /// the Desk's stable DOM hooks.
-    record form-view {
-        doctype: option<string>,
-        component: string,
-        label: option<string>,
-        props: list<tuple<string, string>>,
-        requires: option<string>,
-    }
-
-    /// Footprint in the `grid-12` layout: 1..=12 columns, 1..=64 rows of 72 px.
-    record grid-size {
-        span: u8,
-        rows: u8,
-    }
-
-    /// Appearance of one widget: a definition's default or an instance's override. Every field
-    /// is `none` and inherits from the level below. A colour names a semantic token (`card`,
-    /// `muted`, `accent`, …) so themes keep working; `*-custom` is injected as a CSS custom
-    /// property, never a class name. Lengths are pixels bounded by the host.
-    record style-spec {
-        background: option<string>,
-        background-custom: option<string>,
-        border-color: option<string>,
-        border-width: option<u8>,
-        border-radius: option<u8>,
-        padding: option<u8>,
-        shadow: option<string>,
-    }
-
-    /// Appearance and geometry of a board: the desk default, an app declaration or a user
-    /// override. `none` inherits; `title-full-screen` `none` keeps the title drawn.
-    record dashboard-style {
-        background: option<string>,
-        background-custom: option<string>,
-        gap-px: option<u8>,
-        columns: option<u8>,
-        row-height-px: option<u8>,
-        max-rows: option<u8>,
-        title-full-screen: option<bool>,
-    }
-
-    /// Schema of one parameter a widget accepts. `value-type` is `string`, `number`, `bool`,
-    /// `doctype` or `json` (open; values travel as strings). `depends-on` is a form-renderer
-    /// expression deciding whether the panel shows it (empty or malformed shows it);
-    /// `read-only` renders it disabled while still storing the value, `hidden` keeps it out of
-    /// the panel without losing it.
-    record widget-param {
-        name: string,
-        label: option<string>,
-        value-type: string,
-        default: option<string>,
-        options: list<string>,
-        required: bool,
-        description: option<string>,
-        group: option<string>,
-        placeholder: option<string>,
-        depends-on: option<string>,
-        read-only: bool,
-        hidden: bool,
-    }
-
-    /// One widget definition published to the **global catalog**: any dashboard of any app
-    /// instances it by `owner.name`, and the definition owns the custom element (N instances
-    /// mount N copies). `code-path` is the module's asset path — the host serves the stored
-    /// `script` there so relative `import`s resolve; `none` serves
-    /// `/api/widgets/{app}/{name}/script.js`. `script` seeds the host's `Widget` DocType (the
-    /// runtime source of truth), `version` separates a definition change from an admin edit,
-    /// `renderer` marks a host-owned widget, `kind` drives the default renderer and span,
-    /// `events` refresh every instance, `size`/`min`/`style` seed new instances.
-    record widget-def {
-        name: string,
-        label: string,
-        component: string,
-        code-path: option<string>,
-        script: option<string>,
-        stylesheet: option<string>,
-        ssr: option<string>,
-        renderer: option<string>,
-        version: option<string>,
-        kind: string,
-        params: list<widget-param>,
-        description: option<string>,
-        requires: option<string>,
-        events: list<string>,
-        icon: option<string>,
-        category: option<string>,
-        preview: option<string>,
-        size: option<grid-size>,
-        min: option<grid-size>,
-        style: option<style-spec>,
-    }
-
-    /// One placement: a reference to a global definition (`owner.name`, or a bare name for this
-    /// dashboard's app) plus its configuration. `col`/`row` are 0-based (`none` = first free
-    /// cell); `span`/`rows` default to the kind's and the definition's; `style` layers over the
-    /// definition field by field.
-    record widget-instance {
-        id: string,
-        widget: string,
-        label: option<string>,
-        params: list<tuple<string, string>>,
-        span: option<u8>,
-        col: option<u8>,
-        row: option<u16>,
-        rows: option<u8>,
-        style: option<style-spec>,
-    }
-
-    /// One dashboard: a layout of widget instances. `route` must not shadow a reserved prefix;
-    /// `default` marks the one shown at `/`.
-    record dashboard {
-        id: string,
-        label: string,
-        route: string,
-        default: bool,
-        style: option<dashboard-style>,
-        widgets: list<widget-instance>,
-    }
-
     /// One website route. `kind` is `page` (inside the desk chrome, the default) or `bare`
     /// (alone); it stays open so further kinds need no wire change.
     record website-route {
@@ -1485,73 +1314,19 @@ interface descriptor-ui {
     }
 }
 
-/// The network half of a declaration: the routes the host mounts.
-interface descriptor-network {
-    use types.{route-auth, tls-server, stream-listen};
-
-    enum route-kind {
-        /// Plain HTTP, answered by `handle-request`.
-        http,
-        /// An HTTP upgrade or a mounted listener, handed to `handle-stream`. `%stream` is the
-        /// keyword escape WIT requires.
-        %stream,
-    }
-
-    /// One endpoint the app owns. `path` is a literal **prefix** mounted at the server root
-    /// (not under `/plugins/{app}`): `/x` claims `/x` and `/x/…`, the longest declared match
-    /// wins, and `"/"` is refused because it would claim the whole namespace. A first segment
-    /// the framework owns (`/api`, `/desk`, `/plugins`, `/assets`, …) is refused at load, as is
-    /// a path with placeholders or `..`. The host interprets no placeholders: it dispatches
-    /// with `route-id` and the guest parses `request.path`. `method` is `GET`, `POST`, … or `*`
-    /// (ignored for `%stream`, which only upgrades `GET`); `auth` inherits the declared
-    /// `auth-mode` when `none`; `body-limit` is bounded by the host's global body limit;
-    /// `tls-server` serves the app's certificate for an `http` route; `listener` is required
-    /// for a `%stream` route (without one it has no address and is never mounted) and ignored
-    /// for `http`. A route declared without the `routes` capability is a descriptor validation
-    /// error, not a silently unmounted endpoint.
-    record route {
-        id: string,
-        method: string,
-        path: string,
-        kind: route-kind,
-        auth: option<route-auth>,
-        body-limit: option<u32>,
-        tls-server: option<tls-server>,
-        listener: option<stream-listen>,
-    }
-}
-
 /// The typed shape of `describe()`: one flat list of declarations plus the capabilities the
 /// app asks for. The host projects the list by kind and derives its registries from it.
 interface descriptor {
     use types.{capability, route-auth, http-policy, tls-client, tls-server};
-    use descriptor-ui.{
-        theme, folder, workspace, method, form-view, widget-def, dashboard, website-route,
-        config-item,
-    };
-    use descriptor-network.{route};
+    use descriptor-ui.{theme, website-route, config-item};
 
-    /// One thing the app declares. Every entry is optional: an app lists only what it uses,
-    /// and an absent kind is an empty section, never a filled-in default. Durable metadata
-    /// (DocTypes, workflows, fixtures, hooks, reports, print formats, scripts) is **not**
-    /// declared here: it lives as files under `plugins/<app>/` and the host applies it from there.
+    /// One thing the app declares at runtime. Routes, folders, workspaces, methods, form views,
+    /// widgets and dashboards are durable metadata defined as fixtures in the app's world; the
+    /// descriptor carries themes, website routes, config schemas, locales, assets,
+    /// subscriptions, network policy and app dependencies.
     variant declaration {
-        /// Mount one HTTP or stream route.
-        route(route),
         /// Register one UI theme.
         theme(theme),
-        /// Group workspace icons on the desk grid.
-        folder(folder),
-        /// Register one sidebar workspace.
-        workspace(workspace),
-        /// Register one API method (or override an existing one).
-        method(method),
-        /// Replace the body of a DocType form. The only UI extension slot.
-        form-view(form-view),
-        /// Publish one widget definition to the global catalog.
-        widget(widget-def),
-        /// Register one dashboard.
-        dashboard(dashboard),
         /// Publish one website route.
         website(website-route),
         /// Declare one non-secret config key.

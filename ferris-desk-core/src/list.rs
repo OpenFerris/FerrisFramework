@@ -199,6 +199,10 @@ impl From<ListFilterOp> for FilterOp {
 #[ts(export)]
 pub struct ListQuery {
     pub filters: Vec<ListFilter>,
+    /// Filters owned by the route (a workspace link's fixed filters). They are
+    /// always applied and never persisted with the user's saved view.
+    #[serde(default)]
+    pub fixed_filters: Vec<ListFilter>,
     /// Filters edited by the quick rows outside the advanced dropdown.
     #[serde(default)]
     pub quick_filters: Vec<ListFilter>,
@@ -216,12 +220,15 @@ pub struct ListQuery {
 }
 
 impl ListQuery {
-    /// The structural filter tuples of both filter lists, as the engine reads
-    /// them. `None` when there is nothing to filter by.
+    /// The structural filter tuples of every filter list, as the engine reads
+    /// them. Fixed filters come first so a route-owned restriction cannot be
+    /// dropped by an OR group the user starts. `None` when there is nothing to
+    /// filter by.
     fn filters_json(&self) -> Option<String> {
         let active: Vec<(String, String, String, bool)> = self
-            .filters
+            .fixed_filters
             .iter()
+            .chain(self.filters.iter())
             .chain(self.quick_filters.iter())
             .map(ListFilter::tuple)
             .collect();

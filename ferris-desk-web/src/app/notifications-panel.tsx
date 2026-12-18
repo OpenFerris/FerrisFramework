@@ -36,6 +36,7 @@ import { AppDialog as Dialog } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 import { Icon } from "./icons";
+import { swipeDismiss } from "./swipe-dismiss";
 import { Events, NotificationList } from "./notifications-events";
 import { SettingsToggle } from "./notifications-settings";
 import { WhatsNew } from "./notifications-whats-new";
@@ -266,6 +267,11 @@ export function NotificationsPanel(props: NotificationsPanelProps) {
     props.onClose();
   };
 
+  // Full-screen on the phone: a right swipe goes back to the page underneath.
+  const swipe = swipeDismiss(close, {
+    ignore: '[data-slot="dialog-content"]',
+  });
+
   const onHandleDown = (event: PointerEvent): void => {
     if (event.pointerType === "mouse" && event.button !== 0) {
       return;
@@ -358,6 +364,7 @@ export function NotificationsPanel(props: NotificationsPanelProps) {
           aria-modal={ariaBool(modal())}
           aria-label={st("desk.notifications.title")}
           tabindex="-1"
+          {...swipe}
           style={{ "--sheet-drag-y": `${dragY()}px` }}
           class={[
             "fixed z-50 flex w-full flex-col border-l border-border bg-background shadow-2xl",
@@ -381,8 +388,20 @@ export function NotificationsPanel(props: NotificationsPanelProps) {
             defaultValue="notifications"
             class="flex min-h-0 flex-1 flex-col gap-0!"
           >
-            {/* Tabs on the left, panel actions inline on the right. */}
-            <div class="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2">
+            {/* Tabs on the left, panel actions inline on the right. On the
+                phone the view is full screen, so it closes with a back
+                chevron like every other screen. */}
+            <div class="flex shrink-0 items-center gap-1 border-b border-border px-2 py-2 md:px-3">
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                class="size-9 shrink-0 md:hidden"
+                aria-label={st("common.back")}
+                title={st("common.back")}
+                onClick={close}
+              >
+                <Icon name="chevron-left" class="size-5" />
+              </Button>
               <TabsList class="h-7! max-md:h-11!">
                 <TabsTrigger value="notifications" class="h-6! text-xs! max-md:h-10!">
                   {st("desk.notifications.title")}
@@ -419,7 +438,7 @@ export function NotificationsPanel(props: NotificationsPanelProps) {
                 <Button
                   variant="ghost"
                   size="icon-sm"
-                  class="size-7"
+                  class="size-7 max-md:hidden"
                   aria-label={st("common.close")}
                   title={st("common.close")}
                   onClick={close}

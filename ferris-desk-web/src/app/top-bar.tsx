@@ -17,7 +17,9 @@
  */
 
 import { For, Show } from "solid-js";
-import { useLocation, useNavigate } from "@solidjs/router";
+import { useLocation } from "@solidjs/router";
+
+import { useViewTransitionNavigate } from "./view-transition";
 
 import { useFormBar, type FormBarMenuItem } from "@/components/form/form-bar";
 import { ListIcon } from "@/components/list/icons";
@@ -39,7 +41,7 @@ import {
 } from "@/components/ui/dropdown";
 import { Spinner } from "@/components/ui/spinner";
 import { ariaBool } from "@/lib/aria";
-import { safeHref, type Workspace } from "@/lib/modules";
+import { isDocumentViewPath, safeHref, type Workspace } from "@/lib/modules";
 
 import type { Crumb } from "./crumbs";
 import { BarActionButton, BarMenuRowView, useGlobalActionBar } from "./global-actions";
@@ -66,17 +68,25 @@ export type { UserMenuProps } from "./user-menu";
 export interface TopBarProps {
   user: WebUser | null;
   workspaces: Workspace[];
+  /** The workspace the route belongs to; `null` on the grid and Settings. */
+  activeWorkspace: Workspace | null;
   site: SiteSettings;
   crumbs: Crumb[];
   unread: number;
   onOpenNotifications: () => void;
   onOpenTheme: () => void;
+  onOpenSearch: () => void;
+  onOpenProfile: () => void;
+  /** Go back in the current workspace's page history. */
+  onBack: () => void;
+  onToggleSidebar: () => void;
   notificationsOpen: boolean;
+  profileOpen: boolean;
 }
 
 export function TopBar(props: TopBarProps) {
   const location = useLocation();
-  const navigate = useNavigate();
+  const navigate = useViewTransitionNavigate();
   const formBar = useFormBar();
   // `null` everywhere except while a document form is mounted. The form route
   // has one bar: the form's breadcrumbs/status/actions replace the global
@@ -84,18 +94,150 @@ export function TopBar(props: TopBarProps) {
   // does (the search palette and the user menu stay in the rail).
   const form = () => formBar?.state() ?? null;
   const fullscreen = () => isFullscreen(form());
+  // A document bar (form or collection) names its DocType; a dashboard and the
+  // desk grid do not. The latter keep the site mark on desktop and no route
+  // title on the phone; a document keeps its back + title row.
+  const dashboardBar = (): boolean => form()?.doctype === undefined;
   const helpLink = () => safeHref(props.site.help_link);
   const siteLogo = () => safeHref(props.site.logo);
   const currentCrumb = () => currentCrumbLabel(props.crumbs, form()?.title ?? null);
+  // The workspace whose links the route is inside. The phone's navigation row
+  // shows the back button only there; every other route keeps the site mark
+  // that opens the drawer.
+  const barWorkspace = (): Workspace | null => props.activeWorkspace;
+  const documentFull = (): boolean => isDocumentViewPath(location.pathname);
+  const siteName = (): string => {
+    const prefix = props.site.title_prefix.trim();
+    return prefix === "" ? "Ferris Desk" : prefix;
+  };
 
   // The shell's global rows: the runner decides what is available, the hook
   // paints the three slots. A route's own primary wins the slot (see below).
   const globalBar = useGlobalActionBar(() => (form()?.primary ?? null) !== null);
+  // The phone's second row belongs to the view. It is painted only when at
+  // least one real element survives on a phone: a route crumb/back row, an
+  // action/button/primary, a switcher or the more menu. A read-only dashboard
+  // with no expand button (or Settings/plugin page with no shell action) has
+  // nothing there, so the row is dropped instead of painting an empty band;
+  // the navigation row above stays.
+  const mobileViewBar = (): boolean => {
+    const state = form();
+    const isFullscreen = fullscreen();
+    const hasMobileCrumbs =
+      !isFullscreen &&
+      (documentFull() || !dashboardBar()) &&
+      !isDeskHome(location.pathname) &&
+      props.crumbs.length > 0;
+    if (state !== null) {
+      const hasRouteActions =
+        visibleActions(state).length > 0 || visibleButtons(state).length > 0;
+      // Full screen drops the crumbs, the switcher, the primary action, the
+      // menus and the shell's global rows: only the chrome title and the
+      // `keepInFullscreen` actions survive there.
+      if (isFullscreen) {
+        const hasFullscreenTitle = (state.chrome?.title ?? "") !== "";
+        return hasRouteActions || hasFullscreenTitle;
+      }
+      const hasRoutePrimary = state.primary !== undefined && state.primary !== null;
+      const hasSwitcher = state.switcher !== undefined && state.switcher !== null;
+      const hasMore = state.groups.length > 0 || globalBar.menu().length > 0;
+      const hasGlobal =
+        globalBar.toolbar().length > 0 ||
+        globalBar.menu().length > 0 ||
+        globalBar.primary() !== null;
+      return (
+        hasMobileCrumbs ||
+        hasRouteActions ||
+        hasRoutePrimary ||
+        hasSwitcher ||
+        hasMore ||
+        hasGlobal
+      );
+    }
+    const hasFallbackActions =
+      !isFullscreen &&
+      (helpLink() !== null ||
+        globalBar.toolbar().length > 0 ||
+        globalBar.menu().length > 0 ||
+        globalBar.primary() !== null);
+    return hasMobileCrumbs || hasFallbackActions;
+  };
 
   return (
-    <header class="ferris-topbar sticky top-0 z-30 border-b text-foreground">
-      <div class="grid h-12 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-3">
-        <div class="flex min-w-0 max-w-[45vw] items-center gap-1 md:max-w-none">
+    <div class="ferris-topbar-shell sticky top-0 z-30 flex flex-col">
+      {/* The phone's navigation bar: back (inside a workspace) or the site
+          mark, then search, notifications and the account. It is its own row
+          above the route's bar, never merged with the view's breadcrumbs and
+          actions. */}
+      <div
+        class="ferris-mobile-topbar-slot md:hidden"
+        data-hidden={fullscreen() || documentFull() ? "true" : undefined}
+      >
+        <header
+          class="ferris-topbar ferris-mobile-topbar text-foreground md:hidden"
+          aria-hidden={fullscreen() || documentFull() ? "true" : undefined}
+          inert={fullscreen() || documentFull() ? "" : undefined}
+        >
+          <div class="flex h-14 items-center gap-1 px-3">
+            <div class="flex min-w-0 flex-1 items-center">
+              <Show
+                when={barWorkspace() !== null}
+                fallback={
+                  <button
+                    type="button"
+                    class="flex min-w-0 items-center gap-2 rounded-lg py-1 pl-1 pr-2 text-left transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                    aria-label={st("desk.nav.menu")}
+                    onClick={props.onToggleSidebar}
+                  >
+                    <span class="flex size-7 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-primary text-xs font-bold text-primary-foreground">
+                      <Show when={siteLogo()} fallback={<span aria-hidden="true">F</span>}>
+                        {(logo) => (
+                          <img
+                            src={logo()}
+                            alt=""
+                            class="size-full object-cover"
+                            decoding="async"
+                          />
+                        )}
+                      </Show>
+                    </span>
+                    <span class="min-w-0 flex-1 truncate text-sm font-semibold">
+                      {siteName()}
+                    </span>
+                  </button>
+                }
+              >
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  class="size-11 shrink-0"
+                  aria-label={st("common.back")}
+                  title={st("common.back")}
+                  onClick={props.onBack}
+                >
+                  <Icon name="chevron-left" class="size-4" />
+                </Button>
+              </Show>
+            </div>
+            <MobileAccountActions
+              user={props.user}
+              unread={props.unread}
+              notificationsOpen={props.notificationsOpen}
+              profileOpen={props.profileOpen}
+              onOpenSearch={props.onOpenSearch}
+              onOpenNotifications={props.onOpenNotifications}
+              onOpenProfile={props.onOpenProfile}
+            />
+          </div>
+        </header>
+      </div>
+
+      <header
+        class={["ferris-topbar border-b text-foreground", { "max-md:hidden": !mobileViewBar() }]}
+        data-safe={fullscreen() || documentFull() ? "true" : undefined}
+      >
+      <div class="grid h-12 grid-cols-[minmax(0,1fr)_minmax(0,auto)] items-center gap-3 px-3 max-md:h-14 max-md:gap-1 max-md:px-3">
+        <div class="flex min-w-0 max-w-[45vw] items-center gap-1 md:max-w-none max-md:max-w-none">
           <Show
             when={!fullscreen()}
             fallback={
@@ -109,7 +251,7 @@ export function TopBar(props: TopBarProps) {
           <Show when={form() === null || isDeskHome(location.pathname)}>
             <a
               href="/desk"
-              class="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-primary text-sm font-bold text-primary-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 max-md:size-10"
+              class="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-primary text-sm font-bold text-primary-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 max-md:hidden"
               title="Ferris Desk"
               aria-label={st("desk.topbar.home")}
             >
@@ -125,16 +267,40 @@ export function TopBar(props: TopBarProps) {
               </Show>
             </a>
           </Show>
-          <Show when={!isDeskHome(location.pathname) && props.crumbs.length > 0}>
+          <Show
+            when={
+              (documentFull() || !dashboardBar()) &&
+              !isDeskHome(location.pathname) &&
+              props.crumbs.length > 0
+            }
+          >
             <div class="flex min-w-0 flex-1 items-center gap-1.5 md:hidden">
-              <Show when={backCrumb(props.crumbs)}>
+              <Show when={documentFull()}>
+                <button
+                  type="button"
+                  class="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 max-md:size-11"
+                  aria-label={st("common.back")}
+                  onClick={props.onBack}
+                >
+                  <Icon name="chevron-left" class="size-4 max-md:size-[1.125rem]" />
+                </button>
+              </Show>
+              <Show
+                when={
+                  documentFull()
+                    ? null
+                    : barWorkspace() === null
+                      ? backCrumb(props.crumbs)
+                      : null
+                }
+              >
                 {(crumb) => (
                   <a
                     href={crumb().href ?? "/"}
-                    class="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 max-md:size-10"
+                    class="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 max-md:size-11"
                     aria-label={st("common.back")}
                   >
-                    <Icon name="chevron-left" class="size-4" />
+                    <Icon name="chevron-left" class="size-4 max-md:size-[1.125rem]" />
                   </a>
                 )}
               </Show>
@@ -164,11 +330,11 @@ export function TopBar(props: TopBarProps) {
                       <Show when={index() === 0 && crumb.href === "/desk"}>
                         <BreadcrumbLink
                           href="/desk"
-                          class="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:size-10"
+                          class="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:size-11"
                           aria-label={st("desk.topbar.home")}
                           title={st("desk.topbar.home")}
                         >
-                          <Icon name="home" class="size-4" />
+                          <Icon name="home" class="size-4 max-md:size-[1.125rem]" />
                         </BreadcrumbLink>
                       </Show>
                       <Show when={index() !== 0 || crumb.href !== "/desk"}>
@@ -232,23 +398,25 @@ export function TopBar(props: TopBarProps) {
           </Show>
         </div>
 
+        <div class="flex min-w-0 items-center justify-end gap-1">
         <Show
           when={form()}
           fallback={
-            <div class="flex items-center gap-1">
+            <div class="flex min-w-0 items-center gap-1">
               <Show when={!fullscreen()}>
               <Show when={helpLink() !== null}>
                 <Button
                   as="a"
                   variant="ghost"
                   size="icon-sm"
+                  class="max-md:size-11"
                   href={helpLink() ?? "#"}
                   target="_blank"
                   rel="noopener noreferrer"
                   title={st("desk.header.help")}
                   aria-label={st("desk.header.help")}
                 >
-                  <Icon name="book" class="size-4" />
+                  <Icon name="book" class="size-4 max-md:size-[1.125rem]" />
                 </Button>
               </Show>
 
@@ -260,11 +428,11 @@ export function TopBar(props: TopBarProps) {
               <Show when={globalBar.menu().length > 0}>
                 <DropdownMenu>
                   <DropdownMenuTrigger
-                    class="h-8 w-8 shrink-0 px-0 max-md:h-10 max-md:w-10"
+                    class="h-8 w-8 shrink-0 px-0 max-md:h-11 max-md:w-11"
                     aria-label={st("desk.topbar.more_actions")}
                     title={st("desk.topbar.more_actions")}
                   >
-                    <ListIcon name="more" class="size-4" />
+                    <ListIcon name="more" class="size-4 max-md:size-[1.125rem]" />
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
                     <For each={globalBar.menu()}>
@@ -306,23 +474,23 @@ export function TopBar(props: TopBarProps) {
                       <Button
                         variant="outline"
                         size="icon-sm"
-                        class="max-md:size-10"
+                        class="max-md:size-11"
                         aria-label={action.label}
                         title={action.label}
                         onClick={() => action.run?.()}
                       >
-                        <ListIcon name={action.icon} class="size-4" />
+                        <ListIcon name={action.icon} class="size-4 max-md:size-[1.125rem]" />
                       </Button>
                     }
                   >
                     {(menu) => (
                       <DropdownMenu>
                         <DropdownMenuTrigger
-                          class="size-8 shrink-0 px-0 max-md:h-10 max-md:w-10"
+                          class="size-8 shrink-0 px-0 max-md:h-11 max-md:w-11"
                           aria-label={action.label}
                           title={action.label}
                         >
-                          <ListIcon name={action.icon} class="size-4" />
+                          <ListIcon name={action.icon} class="size-4 max-md:size-[1.125rem]" />
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end">
                           <For each={menu()}>
@@ -349,7 +517,7 @@ export function TopBar(props: TopBarProps) {
                     <Button
                       variant={button.variant ?? "outline"}
                       size={iconOnly ? "icon-sm" : "sm"}
-                      class={iconOnly ? "max-md:size-10" : compact ? "max-md:h-10 max-md:w-10 max-md:px-0" : "max-md:h-10"}
+                      class={iconOnly ? "max-md:size-11" : compact ? "max-md:h-11 max-md:w-11 max-md:px-0" : "max-md:h-11"}
                       disabled={button.disabled === true || button.busy === true}
                       aria-busy={ariaBool(button.busy)}
                       title={button.title ?? button.label}
@@ -360,7 +528,7 @@ export function TopBar(props: TopBarProps) {
                         when={button.busy === true}
                         fallback={
                           <Show when={button.icon}>
-                            {(icon) => <ListIcon name={icon()} class="size-4" />}
+                            {(icon) => <ListIcon name={icon()} class="size-4 max-md:size-[1.125rem]" />}
                           </Show>
                         }
                       >
@@ -399,11 +567,11 @@ export function TopBar(props: TopBarProps) {
               <Show when={state().groups.length > 0 || globalBar.menu().length > 0}>
                 <DropdownMenu>
                   <DropdownMenuTrigger
-                    class="h-8 w-8 shrink-0 px-0 max-md:h-10 max-md:w-10"
+                    class="h-8 w-8 shrink-0 px-0 max-md:h-11 max-md:w-11"
                     aria-label={st("desk.topbar.more_actions")}
                     title={st("desk.topbar.more_actions")}
                   >
-                    <ListIcon name="more" class="size-4" />
+                    <ListIcon name="more" class="size-4 max-md:size-[1.125rem]" />
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
                     <For each={state().groups}>
@@ -440,12 +608,12 @@ export function TopBar(props: TopBarProps) {
                       <Button
                         variant="default"
                         size="sm"
-                        class="max-md:h-10"
+                        class="max-md:h-11"
                         disabled={primary().disabled}
                         onClick={() => primary().run?.()}
                       >
                         <Show when={primary().icon}>
-                          {(icon) => <ListIcon name={icon()} class="size-4" />}
+                          {(icon) => <ListIcon name={icon()} class="size-4 max-md:size-[1.125rem]" />}
                         </Show>
                         <span class={primary().icon === undefined ? undefined : "max-md:sr-only"}>
                           {primary().label}
@@ -457,7 +625,7 @@ export function TopBar(props: TopBarProps) {
                       <DropdownMenu>
                         <DropdownMenuTrigger
                           disabled={primary().disabled}
-                          class="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 max-md:h-10"
+                          class="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 max-md:h-11"
                         >
                           <span class={primary().icon === undefined ? undefined : "max-md:sr-only"}>
                             {primary().label}
@@ -497,8 +665,89 @@ export function TopBar(props: TopBarProps) {
             </div>
           )}
         </Show>
+        </div>
       </div>
-    </header>
+      </header>
+    </div>
+  );
+}
+
+/**
+ * The phone's persistent account cluster: search, the bell and the avatar.
+ *
+ * It belongs to the top bar on every route (forms included) because the rail
+ * is a drawer there; the search icon replaces the old dock's primary action.
+ */
+function MobileAccountActions(props: {
+  user: WebUser | null;
+  unread: number;
+  notificationsOpen: boolean;
+  profileOpen: boolean;
+  onOpenSearch: () => void;
+  onOpenNotifications: () => void;
+  onOpenProfile: () => void;
+}) {
+  const notificationLabel = () =>
+    props.unread > 0
+      ? st("desk.notifications.label_unread", [["count", String(props.unread)]])
+      : st("desk.notifications.title");
+
+  const initial = (): string => {
+    const current = props.user;
+    if (current === null) {
+      return "U";
+    }
+    const name =
+      current.full_name.trim() !== "" ? current.full_name : current.email.trim();
+    return name.slice(0, 1).toUpperCase() || "U";
+  };
+
+  return (
+    <div class="flex shrink-0 items-center gap-1 md:hidden">
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        class="size-11"
+        aria-label={st("desk.nav.search")}
+        title={st("desk.nav.search")}
+        onClick={props.onOpenSearch}
+      >
+        <Icon name="search" class="size-4" />
+      </Button>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        class="relative size-11"
+        title={notificationLabel()}
+        aria-label={notificationLabel()}
+        aria-expanded={props.notificationsOpen ? "true" : "false"}
+        onClick={props.onOpenNotifications}
+      >
+        <Icon name="bell" class="size-4" />
+        <Show when={props.unread > 0}>
+          <span
+            class="absolute right-1 top-1 size-2 rounded-full bg-primary"
+            aria-hidden="true"
+          />
+        </Show>
+      </Button>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        class="size-11"
+        aria-label={st("desk.topbar.user_menu")}
+        aria-expanded={props.profileOpen ? "true" : "false"}
+        title={props.user?.full_name ?? st("desk.topbar.user_menu")}
+        onClick={props.onOpenProfile}
+      >
+        <span
+          class="flex size-8 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary"
+          aria-hidden="true"
+        >
+          {initial()}
+        </span>
+      </Button>
+    </div>
   );
 }
 
@@ -542,7 +791,7 @@ function DeskAccountActions(props: {
         aria-expanded={props.notificationsOpen ? "true" : "false"}
         onClick={props.onOpenNotifications}
       >
-        <Icon name="bell" class="size-4" />
+        <Icon name="bell" class="size-4 max-md:size-[1.125rem]" />
         <Show when={props.unread > 0}>
           <span
             class="absolute right-1.5 top-1.5 size-2 rounded-full bg-primary"

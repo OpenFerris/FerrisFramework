@@ -26,7 +26,7 @@ use ferris_core::{DatabaseConfig as CoreDatabaseConfig, tenant};
 use tracing::{info, warn};
 
 mod args;
-mod docperm;
+pub(crate) mod docperm;
 pub use args::{SiteArgs, SiteCommand};
 
 use crate::config::CliConfig;
@@ -683,22 +683,21 @@ fn install_app(manager: &SiteManager, site: &str, app: &str, force: bool) -> Res
     let site_config = manager.get(site)?;
     let database = site_database(manager, &site_config);
     let instance = manager.instance_world(site, app)?;
-    // The world template normally ships `plugin.toml`; an app installed before
-    // service identities existed may not. Copy the catalogue manifest into the
-    // instance so the service-role request is available at boot, then validate
-    // it against the `grants.toml` the template carried.
-    let catalogue_manifest = package.join(ferris_core::site::PLUGIN_MANIFEST);
-    if catalogue_manifest.is_file() {
-        fs::copy(
-            &catalogue_manifest,
-            instance.join(ferris_core::site::PLUGIN_MANIFEST),
-        )
-        .with_context(|| {
-            format!(
-                "cannot copy the manifest of `{app}` into {}",
-                instance.display()
-            )
-        })?;
+    // The world template ships `plugin.toml` as part of its durable metadata.
+    // An app installed before that may not carry it, so fall back to the
+    // catalogue manifest only when the instance has none; an existing world
+    // manifest is never overwritten.
+    let instance_manifest = instance.join(ferris_core::site::PLUGIN_MANIFEST);
+    if !instance_manifest.is_file() {
+        let catalogue_manifest = package.join(ferris_core::site::PLUGIN_MANIFEST);
+        if catalogue_manifest.is_file() {
+            fs::copy(&catalogue_manifest, &instance_manifest).with_context(|| {
+                format!(
+                    "cannot copy the manifest of `{app}` into {}",
+                    instance.display()
+                )
+            })?;
+        }
     }
     #[cfg(feature = "wasm")]
     ferris_wasm::service_identity::ServiceIdentity::from_world(app, &instance)

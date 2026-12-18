@@ -258,8 +258,10 @@ impl PluginStore {
         }
     }
 
-    /// Apply the runtime registries an app declares in `describe()` (themes,
-    /// workspaces, folders and the UI extension catalogue).
+    /// Apply the runtime registries still declared in `describe()` (themes,
+    /// website routes and assets). Folders, workspaces, form views, widgets,
+    /// dashboards, methods and routes are fixture-backed DocTypes read from the
+    /// database.
     fn apply_descriptor_of(&self, module: &str, described: &Descriptor) -> Result<()> {
         let theme_registration = ferris_core::themes::register_themes(
             described
@@ -272,43 +274,9 @@ impl PluginStore {
             warn!("themes ({module}): {warning}");
         }
 
-        let workspace_registration = ferris_core::workspaces::register_app_workspaces(
-            module,
-            described
-                .folders()
-                .into_iter()
-                .map(ferris_core::workspaces::WorkspaceFolderSpec::from)
-                .collect(),
-            described
-                .workspaces()
-                .into_iter()
-                .map(descriptor::workspace_spec)
-                .collect(),
-        );
-        for warning in &workspace_registration.warnings {
-            warn!("workspaces ({module}): {warning}");
-        }
-
-        let mounted_extensions = described
-            .form_views()
-            .into_iter()
-            .map(descriptor::form_view_spec)
-            .collect();
-
         let ui_registration = ferris_core::ui_extensions::register_app_ui(
             module,
             ferris_core::ui_extensions::AppUiSpec {
-                extensions: mounted_extensions,
-                dashboards: described
-                    .dashboards()
-                    .into_iter()
-                    .map(descriptor::dashboard_spec)
-                    .collect(),
-                widgets: described
-                    .widgets()
-                    .into_iter()
-                    .map(descriptor::widget_def_spec)
-                    .collect(),
                 website: {
                     let website = described.website();
                     if website.is_empty() {
@@ -318,6 +286,7 @@ impl PluginStore {
                     }
                 },
                 assets: described.assets().into_iter().map(str::to_string).collect(),
+                ..ferris_core::ui_extensions::AppUiSpec::default()
             },
         );
         for warning in &ui_registration.warnings {
@@ -353,6 +322,9 @@ impl PluginStore {
     pub(super) async fn wire_events_of(self: &Arc<Self>, plugin: &Arc<PluginPool>) -> Result<()> {
         let described = plugin.descriptor().await?;
         self.apply_descriptor_of(plugin.name(), &described)?;
+        if let Some(definitions) = self.host_definitions_of(plugin.name()) {
+            plugin.apply_host_definitions(&definitions)?;
+        }
         self.wire_app_doctypes(plugin.name());
         Ok(())
     }

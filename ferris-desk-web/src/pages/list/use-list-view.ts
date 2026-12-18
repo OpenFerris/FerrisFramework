@@ -2,13 +2,14 @@
  * The list page's state machine: metadata -> `list_open` -> effects -> commands.
  *
  * The core owns the query, the order, the columns, the selection and the
- * paging. This hook paints nothing: it reads the DocType metadata, opens the
- * list handle, seeds the filter editor copies and dispatches every command
- * (sorting, paging, filters, columns, selection, bulk delete). The page keeps
- * the top-bar registry and the JSX; the widgets live in `components/list/`.
+ * loaded prefix. This hook paints nothing: it reads the DocType metadata,
+ * opens the list handle, seeds the filter editor copies and dispatches every
+ * command (sorting, appended pages, filters, columns, selection, bulk delete).
+ * The page keeps the top-bar registry and the JSX; the widgets live in
+ * `components/list/`.
  *
- * The selected names, the page size, "only my favourites" and the bulk progress
- * all travel in `ListView` (`selected`, `page_size`, `only_liked`,
+ * The selected names, the rows per request, "only my favourites" and the bulk
+ * progress all travel in `ListView` (`selected`, `page_size`, `only_liked`,
  * `bulk_progress`, `bulk_failure`); `listProjection` only tolerates a stale wasm
  * artifact. The applied filters and quick rows stay here because the view does
  * not carry them: they seed the panels and write "save view".
@@ -16,11 +17,13 @@
 
 import { on } from "@/lib/solid-compat";
 
-import { useNavigate, useParams } from "@solidjs/router";
+import { useLocation, useParams } from "@solidjs/router";
+import { useViewTransitionNavigate } from "@/app/view-transition";
 import { createMemo, createSignal, createTrackedEffect, onCleanup } from "solid-js";
 
 import { useSession } from "@/app/session";
 import { t, tOr } from "@/app/text";
+import { useDeskModule } from "@/app/workspace-route";
 import {
   listCommand,
   pushToast,
@@ -31,8 +34,10 @@ import {
   type ListHooks,
 } from "@/lib/effects";
 import { createHandleLease } from "@/lib/handle-lease";
+import { listCacheKey, peekList, rememberList } from "@/lib/list-cache";
 import { parseSavedView, withoutSavedSearch } from "@/lib/list-filters";
 import { loadMeta } from "@/lib/meta-cache";
+import { minimumElapsed } from "@/lib/loading";
 import { listProjection } from "@/lib/list-projection";
 import {
   canCreate as metaCanCreate,
@@ -47,15 +52,66 @@ import { isSingle } from "@/lib/meta";
 import { asRow, rowName, type Row } from "@/lib/rows";
 import { translate } from "@/lib/translate";
 import { loadDesk, openList, type ListArtifact, type WasmFailure } from "@/lib/wasm";
-import type { ListCommand, ListFilter, ListView, SavedViewState } from "@/types/bridge";
+import type { ListCommand, ListFilter, ListFilterOp, ListView, SavedViewState } from "@/types/bridge";
+
+/** The operators the structural filter contract accepts. */
+const FILTER_OPS = new Set<string>(["like", "equals", "in", "gt", "gte", "lt", "lte"]);
+
+/**
+ * The `?filters=` rows a workspace link carries.
+ *
+ * The value is the same structural JSON the Desk persists (`ListFilter[]`):
+ * `[{"field":"employee","op":"equals","value":"EMP-011"}]`. Malformed rows are
+ * dropped rather than sent to the engine, and the fixed rows never start an OR
+ * group, so a route restriction cannot be widened by a user's `or`.
+ */
+export function readFixedFilters(search: string): ListFilter[] {
+  const raw = new URLSearchParams(search).get("filters");
+  if (raw === null || raw.trim() === "") {
+    return [];
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(parsed)) {
+    return [];
+  }
+  const out: ListFilter[] = [];
+  for (const row of parsed) {
+    if (row === null || typeof row !== "object" || Array.isArray(row)) {
+      continue;
+    }
+    const record = row as Record<string, unknown>;
+    const field = typeof record.field === "string" ? record.field.trim() : "";
+    const op = typeof record.op === "string" ? record.op : "";
+    if (field === "" || !FILTER_OPS.has(op)) {
+      continue;
+    }
+    const value = record.value;
+    out.push({
+      field,
+      op: op as ListFilterOp,
+      value: typeof value === "string" ? value : JSON.stringify(value ?? ""),
+      or: false,
+    });
+  }
+  return out;
+}
 
 export function useListView() {
   const params = useParams();
-  const navigate = useNavigate();
+  const navigate = useViewTransitionNavigate();
   const session = useSession();
+  const location = useLocation();
+  const deskModule = createMemo(() => useDeskModule());
 
-  const moduleName = () => params.module ?? "";
+  const moduleName = () => deskModule();
   const doctype = () => params.doctype ?? "";
+  /** Filters the workspace link owns; applied but never persisted. */
+  const fixedFilters = createMemo(() => readFixedFilters(location.search));
 
   const [artifact, setArtifact] = createSignal<ListArtifact | null>(null);
   const [metaRaw, setMetaRaw] = createSignal<unknown>(null);
@@ -67,6 +123,13 @@ export function useListView() {
   const [quick, setQuick] = createSignal<ListFilter[]>([]);
   const [, setPersistKey] = createSignal<string | null>(null);
   const [bulkBatch, setBulkBatch] = createSignal(0);
+  // Bumped whenever the result set starts over (a filter, a search, a sort):
+  // the table returns to the top instead of keeping the offset of a prefix
+  // that no longer exists.
+  const [scrollRevision, setScrollRevision] = createSignal(0);
+  const resetScroll = (): void => {
+    setScrollRevision((value) => value + 1);
+  };
   const [importOpen, setImportOpen] = createSignal(false);
   const [bulkUpdateOpen, setBulkUpdateOpen] = createSignal(false);
   // A Single has no list: the one document is edited in place (list_view.rs).
@@ -92,6 +155,14 @@ export function useListView() {
   const canDelete = createMemo(() => metaCanDelete(meta(), session.user()?.roles ?? []));
   const canWrite = createMemo(() => metaCanWrite(meta(), session.user()?.roles ?? []));
 
+  /**
+   * The cache entry the current handle paints, and the metadata it was opened
+   * with. `load()` sets both; every envelope afterwards refreshes the entry, so
+   * a page/filter change is what the next visit paints.
+   */
+  let paintedCacheKey: string | null = null;
+  let listMeta: unknown = null;
+
   let hooks: ListHooks;
   hooks = {
     translate,
@@ -112,6 +183,13 @@ export function useListView() {
       }
       setPersistKey(envelope.persist_key);
       setView(envelope.view);
+      if (paintedCacheKey !== null) {
+        rememberList(paintedCacheKey, {
+          view: envelope.view,
+          metaRaw: listMeta,
+          single: false,
+        });
+      }
     },
   };
 
@@ -132,6 +210,7 @@ export function useListView() {
   const load = async (): Promise<void> => {
     const token = ++loadToken;
     const stale = () => disposed || token !== loadToken;
+    const startedAt = Date.now();
     const deskModule = moduleName();
     const type = doctype();
     if (type === "") {
@@ -140,14 +219,32 @@ export function useListView() {
     }
 
     close();
+    const cacheKey = listCacheKey(deskModule, type, fixedFilters());
+    const cached = peekList(cacheKey);
+    const fresh = cached !== null;
     setFailure(null);
     setMissing(null);
-    setView(null);
-    setMetaRaw(null);
-    setSingle(false);
-    setAdvanced([]);
-    setQuick([]);
     setBulkBatch(0);
+    paintedCacheKey = cacheKey;
+    if (fresh && cached !== null) {
+      // Paint the projection the tab already had; the handle below revalidates
+      // it. The saved view is the same source `openList` restores, so the
+      // filter editors match the rows on screen.
+      listMeta = cached.metaRaw;
+      setMetaRaw(cached.metaRaw);
+      setView(cached.view);
+      setSingle(cached.single);
+      seedFromSaved(
+        parseSavedView(withoutSavedSearch(readPersisted(viewKey(deskModule, type, "list")) ?? "")),
+      );
+    } else {
+      listMeta = null;
+      setView(null);
+      setMetaRaw(null);
+      setSingle(false);
+      setAdvanced([]);
+      setQuick([]);
+    }
 
     const loaded = await loadDesk("list");
     if (stale()) {
@@ -170,10 +267,16 @@ export function useListView() {
     if (isSingle(metaBody)) {
       // The Desk has no list for a Single: its one document is edited in place
       // at `/desk/:module/:doctype`, the same URL `list_view.rs` serves.
+      rememberList(cacheKey, {
+        view: null,
+        metaRaw: metaBody,
+        single: true,
+      });
       setSingle(true);
       return;
     }
     setMetaRaw(metaBody);
+    listMeta = metaBody;
 
     const key = viewKey(deskModule, type, "list");
     const savedText = withoutSavedSearch(readPersisted(key) ?? "");
@@ -207,7 +310,18 @@ export function useListView() {
       return;
     }
     setPersistKey(envelope.value.persist_key);
+    if (!fresh) {
+      await minimumElapsed(startedAt);
+      if (stale()) {
+        return;
+      }
+    }
     setView(envelope.value.view);
+    rememberList(cacheKey, {
+      view: envelope.value.view,
+      metaRaw: metaBody,
+      single: false,
+    });
     seedFromSaved(parseSavedView(savedForUi));
     // The core computed `persist_key`; if it ever disagrees with the mirrored
     // key, the saved view was read from the wrong entry. Warn instead of
@@ -221,8 +335,7 @@ export function useListView() {
       ...hooks,
       onEnvelope: (next) => {
         if (!stale()) {
-          setPersistKey(next.persist_key);
-          setView(next.view);
+          hooks.onEnvelope(next);
         }
       },
     };
@@ -240,12 +353,26 @@ export function useListView() {
     );
     if (stale()) {
       lease.release(loaded.module, opened);
+      return;
+    }
+    // Route-owned filters are applied after the saved view so `openList` never
+    // persists them with the user's entry. The core keeps them apart.
+    const fixed = fixedFilters();
+    if (fixed.length > 0) {
+      await send({ SetFixedFilters: fixed });
     }
   };
 
   createTrackedEffect(
     on(
-      () => [moduleName(), doctype()] as const,
+      () =>
+        [
+          moduleName(),
+          doctype(),
+          fixedFilters()
+            .map((filter) => `${filter.field}:${filter.op}:${filter.value}`)
+            .join("|"),
+        ] as const,
       () => {
         void load();
       },
@@ -257,14 +384,14 @@ export function useListView() {
     close();
   });
 
-  const send = (command: ListCommand): Promise<void> | undefined => {
+  function send(command: ListCommand): Promise<void> | undefined {
     const module = artifact();
     const target = lease.current();
     if (module === null || target === null) {
       return undefined;
     }
     return listCommand(module, target, command, hooks);
-  };
+  }
 
   // ── Selection ───────────────────────────────────────────────────────────
   // `ListView.selected` is the checked set; the core prunes it against the
@@ -281,11 +408,13 @@ export function useListView() {
   // ── Commands ────────────────────────────────────────────────────────────
   const applyFilters = (filters: ListFilter[]) => {
     setAdvanced(filters);
+    resetScroll();
     void send({ SetFilters: filters });
   };
 
   const applyQuickFilters = (filters: ListFilter[]) => {
     setQuick(filters);
+    resetScroll();
     void send({ SetQuickFilters: filters });
   };
 
@@ -293,30 +422,30 @@ export function useListView() {
     setAdvanced([]);
     setQuick([]);
     setSearch("");
+    resetScroll();
     void send("ClearFiltering");
   };
 
   const toggleOnlyLiked = () => {
+    resetScroll();
     void send({ SetOnlyLiked: !onlyLiked() });
   };
 
   const applySearch = (term: string) => {
     setSearch(term);
+    resetScroll();
     void send({ SetSearch: term });
   };
 
-  const setPage = (page: number) => {
-    if (!Number.isFinite(page) || page < 0) {
-      return;
-    }
-    void send({ SetPage: Math.trunc(page) });
-  };
-
-  const setPageSize = (size: number) => {
-    if (!Number.isFinite(size) || size <= 0) {
-      return;
-    }
-    void send({ SetPageSize: Math.trunc(size) });
+  /**
+   * Append the next page at the end of the loaded prefix.
+   *
+   * The list is one continuous scroll, not a page control: the table asks when
+   * the viewport nears the end, and the core refuses the request when there is
+   * nothing left, one is already in flight or the last one failed.
+   */
+  const loadMore = () => {
+    void send("NextPage");
   };
 
   // ── Export / print / copy ───────────────────────────────────────────────
@@ -444,7 +573,10 @@ export function useListView() {
     missing,
     advanced,
     quick,
+    fixedFilters,
     search,
+    scrollRevision,
+    resetScroll,
     bulkBatch,
     setBulkBatch,
     importOpen,
@@ -459,8 +591,7 @@ export function useListView() {
     applySearch,
     clearFilters,
     toggleOnlyLiked,
-    setPage,
-    setPageSize,
+    loadMore,
     toggleRow,
     selectedRows,
     exportRows,

@@ -12,7 +12,9 @@
  *   /desk/:module/:doctype/new    new document (compat route, see below)
  *   /desk/:module/:doctype/:name  DocRoute: layout / collection / document
  *   /report/:name                 legacy section routes
- *   /workspace/:name              a stored workspace page
+ *   /desk/workspace/:workspace    a workspace's native dashboard
+ *   /desk/workspace/:workspace/:doctype[/new|/:name]
+ *                                 the DocTypes and documents inside it
  *   /kanban/:doctype
  *   /calendar[/:doctype]
  *   /tree/:doctype
@@ -37,8 +39,10 @@ import { SessionProvider } from "@/app/session";
 import { PreferencesProvider } from "@/app/preferences";
 import { AppFrame } from "@/app/shell";
 import { ThemeProvider } from "@/app/theme";
+import { WorkspaceBoundary } from "@/app/workspace-route";
+import { reloadableView } from "@/app/reload";
 import { resolveDocSegment } from "@/app/routing";
-import { prefetchMeta, prefetchDesk, prefetchDocument } from "@/lib/prefetch";
+import { prefetchMeta, prefetchDesk, prefetchDocument, prefetchWorkspace } from "@/lib/prefetch";
 import { st } from "@/app/text";
 import { Toaster } from "@/components/ui/toast";
 import { UiFeedProvider } from "@/lib/ui-feed";
@@ -52,6 +56,7 @@ import PasswordResetPage from "@/pages/PasswordResetPage";
 import VerifyEmailPage from "@/pages/VerifyEmailPage";
 
 const CalendarPage = lazy(() => import("@/pages/CalendarPage"));
+const CollectionIndexPage = lazy(() => import("@/pages/CollectionIndexPage"));
 const ConsolePage = lazy(() => import("@/pages/ConsolePage"));
 const DesktopPage = lazy(() => import("@/pages/DesktopPage"));
 const DocumentRoute = lazy(() => import("@/app/document-route"));
@@ -63,7 +68,8 @@ const PluginPage = lazy(() => import("@/pages/PluginPage"));
 const ReportPage = lazy(() => import("@/pages/ReportPage"));
 const SettingsPage = lazy(() => import("@/pages/SettingsPage"));
 const TreePage = lazy(() => import("@/pages/TreePage"));
-const WorkspacePage = lazy(() => import("@/pages/WorkspacePage"));
+const WorkspaceCollectionPage = lazy(() => import("@/pages/WorkspaceCollectionPage"));
+const WorkspaceDashboardPage = lazy(() => import("@/pages/WorkspaceDashboardPage"));
 
 function Root(props: { children?: JSX.Element }) {
   return (
@@ -95,8 +101,8 @@ function Root(props: { children?: JSX.Element }) {
                   fallback={
                     <div class="flex w-full flex-col gap-3 p-4" role="status" aria-live="polite">
                       <span class="sr-only">{st("common.loading")}</span>
-                      <div class="h-8 w-48 animate-pulse rounded-md bg-foreground/10" />
-                      <div class="h-32 w-full animate-pulse rounded-xl bg-foreground/10" />
+                      <div data-slot="skeleton" class="h-8 w-48 animate-pulse rounded-md bg-foreground/10" />
+                      <div data-slot="skeleton" class="h-32 w-full animate-pulse rounded-xl bg-foreground/10" />
                     </div>
                   }
                 >
@@ -160,31 +166,69 @@ function DocRoute() {
   );
 }
 
+/** One workspace screen: the boundary reads the binding, the page paints it. */
+function WorkspaceHome(): JSX.Element {
+  return (
+    <WorkspaceBoundary>
+      <WorkspaceDashboardPage />
+    </WorkspaceBoundary>
+  );
+}
+
+function WorkspaceCollection(): JSX.Element {
+  return (
+    <WorkspaceBoundary>
+      <WorkspaceCollectionPage />
+    </WorkspaceBoundary>
+  );
+}
+
+function WorkspaceNew(): JSX.Element {
+  return (
+    <WorkspaceBoundary>
+      <FormPage />
+    </WorkspaceBoundary>
+  );
+}
+
+function WorkspaceDoc(): JSX.Element {
+  return (
+    <WorkspaceBoundary>
+      <DocumentRoute />
+    </WorkspaceBoundary>
+  );
+}
+
 /** A path no Desk route claimed: an app-declared page (`/pages/PluginPage`). */
 const Router = createRouter({
   // Hovering or focusing a link warms the route chunk before the click, so a
   // lazy page paints from cache instead of downloading on navigation.
   preloadLinks: intentPreload(),
   routes: [
-    { path: "/login", component: LoginPage },
-    { path: "/desk/reset", component: PasswordResetPage },
-    { path: "/desk/verify-email", component: VerifyEmailPage },
-    { path: "/", component: DeskRedirect },
-    { path: "/desk", component: DesktopPage },
-    { path: "/desk/console", component: ConsolePage },
-    { path: "/desk/:module/:doctype", component: ListPage, preload: ({ params }) => { void prefetchMeta(params.doctype ?? ""); void prefetchDesk("list"); } },
-    { path: "/desk/:module/:doctype/new", component: FormPage, preload: ({ params }) => { void prefetchMeta(params.doctype ?? ""); void prefetchDesk("form"); } },
-    { path: "/desk/:module/:doctype/:name", component: DocRoute, preload: ({ params }) => { void prefetchMeta(params.doctype ?? ""); void prefetchDesk("form"); if (params.name && params.name !== "new") { void prefetchDocument(params.doctype ?? "", params.name ?? "", false); } } },
-    { path: "/report/:name", component: ReportPage },
-    { path: "/workspace/:name", component: WorkspacePage },
-    { path: "/kanban/:doctype", component: KanbanPage },
-    { path: "/calendar", component: CalendarPage },
-    { path: "/calendar/:doctype", component: CalendarPage },
-    { path: "/tree/:doctype", component: TreePage },
-    { path: "/gantt/:doctype", component: GanttPage },
-    { path: "/settings", component: SettingsPage },
-    { path: "/settings/*rest", component: SettingsPage },
-    { path: "*", component: PluginPage },
+    { path: "/login", component: reloadableView(LoginPage) },
+    { path: "/desk/reset", component: reloadableView(PasswordResetPage) },
+    { path: "/desk/verify-email", component: reloadableView(VerifyEmailPage) },
+    { path: "/", component: reloadableView(DeskRedirect) },
+    { path: "/desk", component: reloadableView(DesktopPage) },
+    { path: "/desk/console", component: reloadableView(ConsolePage) },
+    /* The workspace family is literal and must outrank `/desk/:module/:doctype`:
+       the second segment is the workspace id, not a module. */
+    { path: "/desk/workspace/:workspace", component: reloadableView(WorkspaceHome), preload: ({ params }) => { void prefetchWorkspace(params.workspace ?? ""); } },
+    { path: "/desk/workspace/:workspace/:doctype/new", component: reloadableView(WorkspaceNew), preload: ({ params }) => { void prefetchWorkspace(params.workspace ?? ""); void prefetchMeta(params.doctype ?? ""); void prefetchDesk("form"); } },
+    { path: "/desk/workspace/:workspace/:doctype/:name", component: reloadableView(WorkspaceDoc), preload: ({ params }) => { void prefetchWorkspace(params.workspace ?? ""); void prefetchMeta(params.doctype ?? ""); void prefetchDesk("form"); if (params.name && params.name !== "new") { void prefetchDocument(params.doctype ?? "", params.name ?? "", false); } } },
+    { path: "/desk/workspace/:workspace/:doctype", component: reloadableView(WorkspaceCollection), preload: ({ params }) => { void prefetchWorkspace(params.workspace ?? ""); void prefetchMeta(params.doctype ?? ""); void prefetchDesk("list"); } },
+    { path: "/desk/:module/:doctype", component: reloadableView(CollectionIndexPage), preload: ({ params }) => { void prefetchMeta(params.doctype ?? ""); void prefetchDesk("list"); } },
+    { path: "/desk/:module/:doctype/new", component: reloadableView(FormPage), preload: ({ params }) => { void prefetchMeta(params.doctype ?? ""); void prefetchDesk("form"); } },
+    { path: "/desk/:module/:doctype/:name", component: reloadableView(DocRoute), preload: ({ params }) => { void prefetchMeta(params.doctype ?? ""); void prefetchDesk("form"); if (params.name && params.name !== "new") { void prefetchDocument(params.doctype ?? "", params.name ?? "", false); } } },
+    { path: "/report/:name", component: reloadableView(ReportPage) },
+    { path: "/kanban/:doctype", component: reloadableView(KanbanPage), preload: ({ params }) => { void prefetchMeta(params.doctype ?? ""); void prefetchDesk("list"); } },
+    { path: "/calendar", component: reloadableView(CalendarPage), preload: () => { void prefetchDesk("list"); } },
+    { path: "/calendar/:doctype", component: reloadableView(CalendarPage), preload: ({ params }) => { void prefetchMeta(params.doctype ?? ""); void prefetchDesk("list"); } },
+    { path: "/tree/:doctype", component: reloadableView(TreePage), preload: ({ params }) => { void prefetchMeta(params.doctype ?? ""); void prefetchDesk("list"); } },
+    { path: "/gantt/:doctype", component: reloadableView(GanttPage), preload: ({ params }) => { void prefetchMeta(params.doctype ?? ""); void prefetchDesk("list"); } },
+    { path: "/settings", component: reloadableView(SettingsPage) },
+    { path: "/settings/*rest", component: reloadableView(SettingsPage) },
+    { path: "*", component: reloadableView(PluginPage) },
   ],
 });
 

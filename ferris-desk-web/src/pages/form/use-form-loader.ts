@@ -14,7 +14,7 @@
  */
 
 import { createSignal, type Accessor } from "solid-js";
-import { useNavigate } from "@solidjs/router";
+import { useViewTransitionNavigate } from "@/app/view-transition";
 
 import { readTitleField } from "@/components/form/form-helpers";
 import { applyClientScripts } from "@/components/form/useClientScripts";
@@ -33,11 +33,13 @@ import {
   type ClientScriptEventResult,
   type FieldProperties,
 } from "@/lib/client-scripts";
+import { forgetForm, formCacheKey, peekForm, rememberForm } from "@/lib/form-cache";
 import { createHandleLease } from "@/lib/handle-lease";
 import { readPrefill, shouldPrefill } from "@/lib/form-query";
 import { isSingle } from "@/lib/meta";
 import { invalidateMeta, loadMeta } from "@/lib/meta-cache";
-import { loadDoc } from "@/lib/doc-cache";
+import { minimumElapsed } from "@/lib/loading";
+import { invalidateDoc, loadDoc } from "@/lib/doc-cache";
 import { translate } from "@/lib/translate";
 import {
   loadDesk,
@@ -87,7 +89,7 @@ export interface FormLoaderDeps {
 }
 
 export function useFormLoader(deps: FormLoaderDeps) {
-  const navigate = useNavigate();
+  const navigate = useViewTransitionNavigate();
 
   const [artifact, setArtifact] = createSignal<FormArtifact | null>(null);
   const [view, setView] = createSignal<FormView | null>(null);
@@ -111,19 +113,30 @@ export function useFormLoader(deps: FormLoaderDeps) {
   let scriptEvents = createClientScriptEventRegistry();
   /** Increments per `load()`; a slower earlier load must not paint over it. */
   let loadToken = 0;
+  /**
+   * The route values `load` captured synchronously. `useParams`/the workspace
+   * context can only be read under a reactive root, so no callback may call
+   * those accessors after an await; it reads these instead.
+   */
+  let currentType = "";
+  let currentName = "";
+  let currentIsNew = true;
+  let currentIsLayout = false;
+  /** The form-cache entry this opening paints, or `null` for a layout editor. */
+  let currentCacheKey: string | null = null;
 
   const close = () => {
     lease.releaseCurrent();
   };
 
   const fetchDocument = async () => {
-    if (deps.isLayout()) {
+    if (currentIsLayout) {
       return null;
     }
-    if (isSingle(metaValue) || !deps.isNew()) {
+    if (isSingle(metaValue) || !currentIsNew) {
       const single = isSingle(metaValue);
-      const name = single ? "" : deps.documentName();
-      const body = await loadDoc(deps.doctype(), name, single);
+      const name = single ? "" : currentName;
+      const body = await loadDoc(currentType, name, single);
       if (body === null) {
         return null;
       }
@@ -138,7 +151,7 @@ export function useFormLoader(deps: FormLoaderDeps) {
   async function refreshDoc(): Promise<void> {
     // A Single has no `:name` segment but still has a stored document; only a
     // genuinely empty (not-yet-created) record has nothing to read.
-    if (deps.isLayout() || (deps.isNew() && !isSingle(metaValue))) {
+    if (currentIsLayout || (currentIsNew && !isSingle(metaValue))) {
       setDoc(null);
       return;
     }
@@ -148,6 +161,16 @@ export function useFormLoader(deps: FormLoaderDeps) {
       setDoc(body);
       // A Client Script's `refresh` sees the same document the form now shows.
       await scriptEvents.emit("refresh", body);
+      const current = view();
+      if (current !== null && currentCacheKey !== null) {
+        rememberForm(currentCacheKey, {
+          view: current,
+          doc: body,
+          metaState: metaValue,
+          titleField: readTitleField(metaValue),
+          activeTab: activeTab(),
+        });
+      }
     }
   }
 
@@ -191,8 +214,8 @@ export function useFormLoader(deps: FormLoaderDeps) {
     if (module === null || target === null) {
       return;
     }
-    invalidateMeta(deps.doctype());
-    const body = await loadMeta(deps.doctype());
+    invalidateMeta(currentType);
+    const body = await loadMeta(currentType);
     // The metadata read is an await: the route may have moved on and released
     // this handle. Never dispatch into a form the page no longer owns.
     if (disposed || lease.current() !== target) {
@@ -201,7 +224,7 @@ export function useFormLoader(deps: FormLoaderDeps) {
     if (body === null) {
       pushToast(
         "error",
-        t("components.form.write.error.reload_meta", [["doctype", deps.doctype()]]),
+        t("components.form.write.error.reload_meta", [["doctype", currentType]]),
       );
       return;
     }
@@ -224,18 +247,22 @@ export function useFormLoader(deps: FormLoaderDeps) {
     },
     notify: pushToast,
     meta: () => metaValue,
-    isNew: deps.isNew,
+    isNew: () => currentIsNew,
     reload: async () => {
-      if (deps.isLayout()) {
+      if (currentIsLayout) {
         await refreshMeta();
         return;
       }
+      // A Reload is a read of the user's next state, never the 30 s snapshot
+      // that was cached before the write. Without this, a workflow transition
+      // re-read a draft and the badge/tabs stayed stale until a full page load.
+      invalidateDoc(currentType);
       const module = artifact();
       const target = lease.current();
       if (module === null || target === null) {
         return;
       }
-      if (deps.isNew() && !isSingle(metaValue)) {
+      if (currentIsNew && !isSingle(metaValue)) {
         // A new document has nothing to fetch; re-reading the metadata is what
         // resets the form to its declared defaults.
         await formCommand(
@@ -287,6 +314,15 @@ export function useFormLoader(deps: FormLoaderDeps) {
       }
     },
     onWrite: async (result) => {
+      // Every successful write moves the stored document under the cache. Drop
+      // the opening's entry before a save/submit/cancel reload or the next
+      // `refreshDoc` can answer with the pre-write snapshot.
+      if (result.ok) {
+        invalidateDoc(currentType);
+        if (currentCacheKey !== null) {
+          forgetForm(currentCacheKey);
+        }
+      }
       // Only a successful Save runs `after_save`; submit/cancel/delete keep
       // their server-side lifecycle and the other events are the script's own.
       if (disposed || !result.ok || result.verb !== "save" || result.doc === null) {
@@ -299,7 +335,16 @@ export function useFormLoader(deps: FormLoaderDeps) {
   const load = async (ports: FormScriptPorts) => {
     const token = ++loadToken;
     const stale = () => disposed || token !== loadToken;
+    const startedAt = Date.now();
     const type = deps.doctype();
+    const name = deps.documentName();
+    const module = deps.moduleName();
+    const isNew = deps.isNew();
+    const isLayout = deps.isLayout();
+    currentType = type;
+    currentName = name;
+    currentIsNew = isNew;
+    currentIsLayout = isLayout;
     if (type === "") {
       setFailure(t("components.form.load.no_doctype"));
       return;
@@ -315,13 +360,28 @@ export function useFormLoader(deps: FormLoaderDeps) {
     close();
     setFailure(null);
     setMissing(null);
-    setView(null);
-    setActiveTab(null);
     deps.onLoadStart();
-    setTitleField(null);
-    metaValue = null;
-    setMetaState(null);
-    setDoc(null);
+    const cacheKey = formCacheKey(type, name, isNew);
+    const cached = peekForm(cacheKey);
+    const fresh = cached !== null;
+    currentCacheKey = cacheKey;
+    if (fresh && cached !== null) {
+      // Paint the last opening while the fresh metadata/document and the new
+      // handle below replace it. The document read is still the authority.
+      metaValue = cached.metaState;
+      setMetaState(cached.metaState);
+      setTitleField(cached.titleField);
+      setDoc(cached.doc);
+      setView(cached.view);
+      setActiveTab(cached.activeTab);
+    } else {
+      setView(null);
+      setActiveTab(null);
+      setTitleField(null);
+      metaValue = null;
+      setMetaState(null);
+      setDoc(null);
+    }
 
     const loaded = await loadDesk("form");
     if (stale()) {
@@ -357,7 +417,7 @@ export function useFormLoader(deps: FormLoaderDeps) {
           document,
           t("components.form.load.document_failed", [
             ["doctype", type],
-            ["name", deps.documentName()],
+            ["name", name],
           ]),
         ),
       );
@@ -370,10 +430,10 @@ export function useFormLoader(deps: FormLoaderDeps) {
     const envelope = openForm(
       loaded.module,
       type,
-      deps.moduleName(),
+      module,
       JSON.stringify(metaValue),
       documentBody === null ? "" : JSON.stringify(documentBody),
-      deps.isNew() && !isSingle(metaValue),
+      isNew && !isSingle(metaValue),
     );
     if (!envelope.ok) {
       setFailure(
@@ -392,8 +452,21 @@ export function useFormLoader(deps: FormLoaderDeps) {
     if (!lease.adopt(loaded.module, opened, stale())) {
       return;
     }
+    if (!fresh) {
+      await minimumElapsed(startedAt);
+      if (stale()) {
+        return;
+      }
+    }
     setView(envelope.value.view);
     setActiveTab(envelope.value.view.default_tab);
+    rememberForm(cacheKey, {
+      view: envelope.value.view,
+      doc: documentBody as JsonValue,
+      metaState: metaValue,
+      titleField: readTitleField(metaValue),
+      activeTab: envelope.value.view.default_tab,
+    });
     const scoped: FormHooks = {
       ...hooks,
       onEnvelope: (next) => {
@@ -412,7 +485,7 @@ export function useFormLoader(deps: FormLoaderDeps) {
     // `/<doctype>/new?<field>=<value>`: the calendar's date and the tree's
     // parent links seed the declared field. Only a genuinely new, non-Single
     // document is seeded; a stored document is never rewritten from a URL.
-    if (shouldPrefill(deps.isNew(), isSingle(metaValue))) {
+    if (shouldPrefill(isNew, isSingle(metaValue))) {
       for (const seed of readPrefill(envelope.value.view.fields, deps.search)) {
         // Each prefill is an awaited command: a route change between two seeds
         // must stop the loop and release this handle before dispatching again.
@@ -440,7 +513,7 @@ export function useFormLoader(deps: FormLoaderDeps) {
     // Client Scripts run once per opening, after the form exists and after the
     // prefill has been dispatched. A failing script is logged by the loader and
     // never turns into a form error. The layout editor is not a document form.
-    if (!deps.isLayout()) {
+    if (!isLayout) {
       await applyClientScripts({
         doctype: () => type,
         view,

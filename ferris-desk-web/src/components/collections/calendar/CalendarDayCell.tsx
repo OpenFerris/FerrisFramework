@@ -51,7 +51,7 @@ export function CalendarDayCell(props: CalendarDayCellProps) {
 
   return (
     <td
-      class={["group relative h-24 min-w-0 border-b border-e border-border/60 p-1 align-top text-xs transition-colors duration-150 hover:bg-muted/30 motion-reduce:transition-none", {
+      class={["group relative h-24 min-w-0 border-b border-e border-border/60 p-1 align-top text-xs transition-colors duration-[var(--motion-base)] hover:bg-muted/30 motion-reduce:transition-none", {
         "opacity-50": faded(),
         "ring-2 ring-inset ring-ring/60": isToday(),
       }]}

@@ -88,6 +88,19 @@ async fn several_describe_reads_enter_the_guest_once() {
         return;
     }
     let store = store().await;
+    store.set_host_definitions(
+        "probe",
+        ferris_wasm::HostDefinitions {
+            routes: Vec::new(),
+            methods: vec![ferris_wasm::MethodSpec {
+                name: "probe.count".to_string(),
+                params: Vec::new(),
+                returns: "string".to_string(),
+                description: "The describe counter".to_string(),
+                overrides: false,
+            }],
+        },
+    );
     store
         .swap_load_with_name(&path, "probe")
         .await

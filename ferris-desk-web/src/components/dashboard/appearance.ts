@@ -65,12 +65,14 @@ export function boardStyle(
     background: local.background ?? global.background,
     background_custom: local.background_custom ?? global.background_custom,
     title_full_screen: local.title_full_screen ?? global.title_full_screen,
+    expandable: local.expandable ?? global.expandable,
   };
   const override = config.style;
   return {
     background: override.background ?? base.background,
     background_custom: override.background_custom ?? base.background_custom,
     title_full_screen: override.title_full_screen ?? base.title_full_screen,
+    expandable: override.expandable ?? base.expandable,
   };
 }
 

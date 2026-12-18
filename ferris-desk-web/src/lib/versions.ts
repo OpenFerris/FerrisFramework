@@ -62,6 +62,8 @@ interface VersionFieldDiff {
 export interface VersionEntry {
   version: number;
   changedBy: string;
+  /** The server's display label; the id remains the fallback/tooltip. */
+  changedByLabel?: string;
   /** RFC 3339, as stored. */
   changedAt: string;
   changeType: VersionChangeType;
@@ -166,6 +168,7 @@ function parseEntry(value: unknown): VersionEntry | null {
   return {
     version,
     changedBy: text(item["changed_by"]),
+    changedByLabel: text(item["changed_by_label"]),
     changedAt: text(item["changed_at"]),
     changeType: (CHANGE_TYPES.has(rawType) ? rawType : "Update") as VersionChangeType,
     comment: typeof item["comment"] === "string" ? item["comment"] : null,

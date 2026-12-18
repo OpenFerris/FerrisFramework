@@ -15,9 +15,9 @@ use std::path::Path;
 /// first `cargo check` is warning-free.
 ///
 /// Durable metadata is **not** part of `describe()`: `DocType`s live as one JSON
-/// file per doctype under `doctypes/`, with `fixtures/`, `hooks.json`, reports
-/// and scripts next to them (the scaffold writes that tree). `describe()` stays
-/// runtime-only.
+/// file per doctype under `world/doctypes/`, with `world/fixtures/`,
+/// `world/hooks.json`, reports and scripts next to them (the scaffold writes
+/// that tree). `describe()` stays runtime-only.
 ///
 /// Since contract 0.4.0 every export *and every import* is `async func`, so
 /// the generated `Guest` trait declares the nine as `async fn` and every call
@@ -50,9 +50,9 @@ pub(super) fn render_lib_rs(name: &str) -> String {
 //! development; `ferris serve` does not. A call outside the resulting set
 //! fails with `permission-denied`.
 //!
-//! DocTypes are **files**, not declarations: the host reads
-//! `plugins/{name}/doctypes/*.json` (plus fixtures, hooks, reports and
-//! scripts). `describe()` is runtime-only.
+//! DocTypes are **files**, not declarations: the app keeps them in
+//! `world/doctypes/*.json` (plus fixtures, hooks, reports and scripts), and
+//! the host reads them from the runtime world. `describe()` is runtime-only.
 
 wit_bindgen::generate!({{
     world: "ferris-app",
@@ -65,7 +65,7 @@ wit_bindgen::generate!({{
 // `config`, `cache`, `pki` and `process`; import one of those only when the
 // app calls it.
 use ferris::framework::{{
-    data, descriptor, descriptor_network, descriptor_ui, events, jobs, platform, streams, types,
+    data, descriptor, events, jobs, platform, streams, types,
 }};
 
 /// A response whose body is a `stream<u8>`.
@@ -112,10 +112,10 @@ fn all() -> data::Query {{
 struct MyComponent;
 
 impl Guest for MyComponent {{
-    /// The typed descriptor. `declarations` is a flat list, not one field per
-    /// kind: each entry is a `Declaration::{{Route, Method, …}}` and the host
-    /// builds its registries by matching on the variant. An absent kind is an
-    /// empty section, never a filled-in default.
+    /// The runtime descriptor: capabilities plus the declarations that remain
+    /// runtime-only (theme/website/config, locale, asset, subscription and the
+    /// network policy). Routes, methods, folders, workspaces, form views,
+    /// widgets and dashboards live in the world's `fixtures/*.json` files.
     async fn describe() -> Result<descriptor::Descriptor, Error> {{
         Ok(descriptor::Descriptor {{
             capabilities: vec![
@@ -133,74 +133,23 @@ impl Guest for MyComponent {{
                 // `None` makes this app's routes public; `Session` has the
                 // host answer 401 before dispatch and bind the caller.
                 descriptor::Declaration::AuthMode(types::RouteAuth::None),
-                // A prefix route: the host matches `/apps/{name}` and passes
-                // the matched id to `handle_request`. The guest parses the
-                // rest of `request.path` itself.
-                descriptor::Declaration::Route(descriptor_network::Route {{
-                    id: "app".to_string(),
-                    method: "*".to_string(),
-                    path: "/apps/{name}".to_string(),
-                    kind: descriptor_network::RouteKind::Http,
-                    auth: None,
-                    body_limit: None,
-                    tls_server: None,
-                    listener: None,
-                }}),
-                // The app's DocTypes are files, not declarations: ship
-                // `doctypes/Task.json` (next to `plugin.toml`) with the full
-                // `DoctypeMeta` JSON (fields, permissions, naming). The host
-                // validates and applies it at install/migrate; the generic
-                // list and form appear for every registered DocType.
-                // An API method at `/api/method/{name}.ping`. It reaches
-                // `handle_request` with the reserved route id
+                // DocTypes (`world/doctypes/Task.json`) and the runtime
+                // definitions are files, not declarations. The route
+                // (`world/fixtures/route.json`), API method
+                // (`world/fixtures/method.json`), grid folder
+                // (`world/fixtures/folder.json`) and workspace
+                // (`world/fixtures/workspace.json`) are durable fixture rows.
+                // The route id `app` receives `/apps/{name}` in
+                // `handle_request`; the method reaches it as
                 // `method:{name}.ping`.
-                descriptor::Declaration::Method(descriptor_ui::Method {{
-                    name: "{name}.ping".to_string(),
-                    params: Vec::new(),
-                    returns: "string".to_string(),
-                    description: "Health check".to_string(),
-                    overrides: false,
-                }}),
-                // Folder + workspace make the app visible in the Desk. A
-                // DocType alone is reachable by URL but has no sidebar entry.
-                descriptor::Declaration::Folder(descriptor_ui::Folder {{
-                    name: "apps".to_string(),
-                    label: "Apps".to_string(),
-                    icon: Some("package".to_string()),
-                }}),
-                descriptor::Declaration::Workspace(descriptor_ui::Workspace {{
-                    name: "{name}".to_string(),
-                    label: "{name}".to_string(),
-                    module: "{name}".to_string(),
-                    icon: Some("package".to_string()),
-                    folder: Some("apps".to_string()),
-                    items: vec![descriptor_ui::WorkspaceItem {{
-                        id: 1,
-                        parent: None,
-                        label: "Task".to_string(),
-                        icon: Some("check".to_string()),
-                        doctype: Some("Task".to_string()),
-                        route: None,
-                        href: None,
-                        open_in_new_tab: false,
-                    }}],
-                }}),
-                // The catalogue `locales/en.toml` ships alongside
-                // `plugin.toml`; the installer refuses a mismatch.
+                // The catalogue `world/locales/en.toml` ships with the world;
+                // the installer refuses a mismatch.
                 descriptor::Declaration::Locale("en".to_string()),
                 // A pubsub channel must be declared before `events::publish`
                 // accepts it. The declaration is the enforcement.
                 descriptor::Declaration::Subscription("app:announcements".to_string()),
-                // Optional: replace the Task form with an app custom element.
-                // Ship the element through an `Asset` declaration and
-                // `ui_asset`, then uncomment:
-                // descriptor::Declaration::FormView(descriptor_ui::FormView {{
-                //     doctype: Some("Task".to_string()),
-                //     component: "task-form".to_string(),
-                //     label: Some("Task".to_string()),
-                //     props: Vec::new(),
-                //     requires: None,
-                // }}),
+                // A UI extension (replacing the Task form) is a fixture row of
+                // the `UI Extension` DocType in `fixtures/`.
             ],
             version: None,
         }})

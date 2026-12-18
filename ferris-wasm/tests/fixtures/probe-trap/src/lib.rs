@@ -104,19 +104,7 @@ impl Guest for ProbeTrap {
                 ferris::framework::descriptor::Declaration::AuthMode(
                     ferris::framework::types::RouteAuth::None,
                 ),
-                ferris::framework::descriptor::Declaration::Route(
-                    ferris::framework::descriptor_network::Route {
-                        id: "probe".to_string(),
-                        method: "*".to_string(),
-                        path: "/".to_string(),
-                        kind: ferris::framework::descriptor_network::RouteKind::Http,
-                        auth: None,
-                        body_limit: None,
-                        tls_server: None,
-                        listener: None,
-                    },
-                ),
-                // Pubsub enforcement: only this channel is publishable.
+                                // Pubsub enforcement: only this channel is publishable.
                 ferris::framework::descriptor::Declaration::Subscription(
                     "probe:events".to_string(),
                 ),

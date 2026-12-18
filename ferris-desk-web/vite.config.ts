@@ -130,6 +130,13 @@ export default defineConfig({
   server: {
     port: 5173,
     strictPort: false,
+    // Cloudflare quick tunnels used to test the phone build through HTTPS.
+    // Vite rejects unknown Host headers (DNS rebinding protection) and the
+    // same list gates the HMR WebSocket handshake.
+    allowedHosts: [
+      "gig-prominent-solved-screensaver.trycloudflare.com",
+      ".trycloudflare.com",
+    ],
     fs: {
       // `../bindings` is generated outside this package; `../pkg` is served by
       // the plugin above, not by the fs allow-list.

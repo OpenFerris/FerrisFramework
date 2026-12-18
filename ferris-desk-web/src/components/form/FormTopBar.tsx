@@ -29,7 +29,8 @@ import {
   createTrackedEffect,
   onCleanup,
 } from "solid-js";
-import { useNavigate, type Navigator } from "@solidjs/router";
+import { type Navigator } from "@solidjs/router";
+import { useViewTransitionNavigate } from "@/app/view-transition";
 
 import {
   useFormBar,
@@ -42,6 +43,7 @@ import {
   type FormBarStatusVariant,
 } from "./form-bar";
 import { t } from "@/app/text";
+import { workspaceCollectionRoute } from "@/lib/modules";
 import type { ActionRunner, ActionSurface, DeclaredAction } from "@/lib/action-model";
 import { actionLabel } from "@/lib/form-doctype";
 import type { ListIconName } from "@/components/list/icons";
@@ -54,6 +56,8 @@ import { siteRoute } from "@/lib/website";
 export interface FormTopBarProps {
   view: FormView;
   module: string;
+  /** The workspace whose path scopes the list/new links, or `null` globally. */
+  workspace?: string | null;
   /** `DynMeta.title_field`, when the metadata declared one. */
   titleField: string | null;
   sidebarOpen: boolean;
@@ -100,7 +104,7 @@ export interface FormTopBarProps {
  */
 export function FormTopBar(props: FormTopBarProps) {
   const registry = useFormBar();
-  const navigate = useNavigate();
+  const navigate = useViewTransitionNavigate();
 
   const siteItem = (): FormBarMenuItem | null => websiteMenuItem(props.view);
 
@@ -506,7 +510,10 @@ function menuGroups(
   site: FormBarMenuItem | null,
   declaredGroups: readonly FormBarMenuGroup[],
 ): FormBarMenuGroup[] {
-  const listHref = `/desk/${encodeURIComponent(props.module)}/${encodeURIComponent(view.doctype)}`;
+  const listHref =
+    props.workspace === undefined || props.workspace === null
+      ? `/desk/${encodeURIComponent(props.module)}/${encodeURIComponent(view.doctype)}`
+      : workspaceCollectionRoute(props.workspace, view.doctype);
   const busy = view.saving || view.loading;
   const stored = hasStoredDocument(view);
 

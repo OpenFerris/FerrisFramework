@@ -16,7 +16,7 @@
  * the same action from the keyboard.
  */
 
-import { useNavigate } from "@solidjs/router";
+import { useViewTransitionNavigate } from "@/app/view-transition";
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 
 import { useSession } from "@/app/session";
@@ -67,7 +67,7 @@ function cellText(cell: ConsoleCell): string {
 
 export default function ConsolePage() {
   const session = useSession();
-  const navigate = useNavigate();
+  const navigate = useViewTransitionNavigate();
   const bar = useTopBar();
 
   const [draft, setDraft] = createSignal("SELECT 1 AS value");

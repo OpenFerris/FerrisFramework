@@ -46,6 +46,8 @@ import {
   type GanttZoom,
 } from "@/lib/gantt";
 import { documentPath } from "@/lib/rows";
+import { useWorkspaceRoute } from "@/app/workspace-route";
+import { workspaceDocumentRoute } from "@/lib/modules";
 
 /** Column width per zoom, in pixels. Also the keyboard's scroll step. */
 const CELL_WIDTH: Record<GanttZoom, number> = { day: 28, week: 64, month: 120 };
@@ -141,8 +143,11 @@ export function GanttBoard(props: GanttBoardProps) {
   const pxPerDay = () =>
     laneWidth() / Math.max(1, props.timeline.days);
 
+  const workspace = useWorkspaceRoute();
   const barLink = (bar: GanttBar): string =>
-    documentPath(props.module, props.doctype, bar.name);
+    workspace === null
+      ? documentPath(props.module, props.doctype, bar.name)
+      : workspaceDocumentRoute(workspace.name, props.doctype, bar.name);
 
   const rangeText = (bar: GanttBar): string =>
     `${formatDay(props.timeline.origin + bar.start)} → ${formatDay(props.timeline.origin + bar.end)}`;

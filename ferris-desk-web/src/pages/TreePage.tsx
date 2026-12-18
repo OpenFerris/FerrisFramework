@@ -47,6 +47,8 @@ import { Notice, PageHeader, PageLoading } from "@/components/ui/page";
 import { t, tOr } from "@/app/text";
 import { Icon } from "@/app/icons";
 import { useSession } from "@/app/session";
+import { useDeskModule } from "@/app/workspace-route";
+import { useRememberCollectionView } from "@/app/collection-view";
 import { useCollectionActions } from "@/lib/collection-actions";
 import { apiRequest, errorText, pushToast, readPersisted, writePersisted } from "@/lib/effects";
 import { canDelete, canWrite, readListMeta } from "@/lib/list-meta";
@@ -84,11 +86,12 @@ export default function TreePage() {
   const session = useSession();
 
   const doctype = () => params.doctype ?? "";
-  const routeModule = () => params.module ?? "";
+  const routeModule = createMemo(() => useDeskModule());
 
   const [config, setConfig] = createSignal<TreeConfig | null>(null);
   /** The raw `DynMeta` payload: the collection bar reads it, see below. */
   const [metaRaw, setMetaRaw] = createSignal<unknown>(null);
+  useRememberCollectionView(doctype, "tree", () => metaRaw() !== null);
   /** The rows as the server sent them; a write updates this copy. */
   const [documents, setDocuments] = createSignal<JsonValue[]>([]);
   const [total, setTotal] = createSignal(0);

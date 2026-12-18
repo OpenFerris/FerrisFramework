@@ -391,7 +391,7 @@ export function FormTour(props: FormTourProps) {
         aria-hidden="true"
       >
         <div
-          class="absolute inset-0 bg-foreground/40 transition-all duration-200 ease-out"
+          class="absolute inset-0 bg-foreground/40 transition-all duration-[var(--motion-base)] ease-[var(--motion-ease-out)]"
           style={{ "clip-path": clipPath() }}
         />
       </div>
@@ -402,7 +402,7 @@ export function FormTour(props: FormTourProps) {
         aria-modal="true"
         aria-labelledby={titleId}
         tabindex="-1"
-        class="fixed z-[100] rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-2xl outline-none transition-all duration-200 ease-out"
+        class="fixed z-[100] rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-2xl outline-none transition-all duration-[var(--motion-base)] ease-[var(--motion-ease-out)]"
         style={cardStyle()}
         onKeyDown={onKeyDown}
       >

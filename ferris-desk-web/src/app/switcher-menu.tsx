@@ -33,7 +33,7 @@ export function SwitcherMenu(props: {
         title={props.switcher.label}
       >
         <Show when={props.switcher.current.icon}>
-          {(icon) => <Icon name={icon()} class="size-4 shrink-0" />}
+          {(icon) => <Icon name={icon()} class="size-4 max-md:size-[1.125rem] shrink-0" />}
         </Show>
         <span class="max-md:sr-only">{props.switcher.current.label}</span>
         <Icon name="chevron-down" class="size-3.5" />

@@ -81,24 +81,28 @@ impl I18nConfig {
 /// Largest catalogue read at boot, matching the installer's cap.
 const MAX_CATALOGUE_BYTES: u64 = 512 * 1024;
 
-/// Merge every installed app's `locales/<tag>.toml` into `i18n`.
+/// Merge every installed app's `world/locales/<tag>.toml` into `i18n`.
 ///
-/// `apps_root` holds one directory per app (the global `apps/` catalogue, or a
-/// site's `plugins/` after `site install-app` copied the messages there). A file
-/// is skipped — with a warning naming it — when it is oversized, has an invalid
-/// tag or key, or is not valid TOML: one broken translation must not stop a site
-/// from booting, and the installer already refused it at install time.
+/// `root` is the project directory of a standalone app (its source world is
+/// `<root>/world/locales`), the global `apps/` catalogue (each app directory
+/// carries `locales/` at its runtime world root and its source template in
+/// `world/locales/`), or a site's `plugins/` after `site install-app` copied the
+/// app's world there. A file is skipped — with a warning naming it — when it is
+/// oversized, has an invalid tag or key, or is not valid TOML: one broken
+/// translation must not stop a site from booting, and the installer already
+/// refused it at install time.
 ///
 /// App catalogues layer over the embedded ones, so an app may translate its own
 /// DocType labels and `app.<app>.*` strings without touching the binary.
 #[must_use]
 pub fn merge_installed_app_catalogues(mut i18n: I18n, root: &Path) -> I18n {
     let mut merged = 0_usize;
+    let locales = ferris_core::site::LOCALES_DIR;
 
-    // Two layouts, one rule. A catalogue root (`apps/`, or a site's `plugins/`)
-    // holds one directory per app; a standalone project keeps its catalogues in
-    // `<project>/locales` with no app directory in between.
-    let (next, count) = merge_directory(i18n, &root.join(ferris_core::site::LOCALES_DIR));
+    // A standalone source project keeps its catalogues in `world/locales/`;
+    // the package/root copy never exists in the source tree.
+    let standalone = root.join(ferris_core::site::TEMPLATE_WORLD).join(locales);
+    let (next, count) = merge_directory(i18n, &standalone);
     i18n = next;
     merged += count;
 
@@ -109,10 +113,23 @@ pub fn merge_installed_app_catalogues(mut i18n: I18n, root: &Path) -> I18n {
             .collect();
         apps.sort_by_key(std::fs::DirEntry::file_name);
         for app in apps {
-            let (next, count) =
-                merge_directory(i18n, &app.path().join(ferris_core::site::LOCALES_DIR));
-            i18n = next;
-            merged += count;
+            // The standalone `<root>/world` directory is the source world
+            // itself, not an app directory; it was merged above.
+            if app.path() == root.join(ferris_core::site::TEMPLATE_WORLD) {
+                continue;
+            }
+            // An installed instance/catalogue app is a world at its root
+            // (`<app>/locales`) or, in a source/package tree, under `world/`.
+            for directory in [
+                app.path().join(locales),
+                app.path()
+                    .join(ferris_core::site::TEMPLATE_WORLD)
+                    .join(locales),
+            ] {
+                let (next, count) = merge_directory(i18n, &directory);
+                i18n = next;
+                merged += count;
+            }
         }
     }
 
@@ -212,18 +229,24 @@ mod tests {
         std::fs::remove_dir_all(root).ok();
     }
 
-    /// A standalone project keeps `locales/` next to `plugin.toml`, with no app
-    /// directory in between.
+    /// A standalone project keeps its catalogues in `world/locales/`, with no
+    /// app directory in between; a root-level copy is not read.
     #[test]
-    fn a_standalone_project_catalogue_is_read_from_its_own_directory() {
+    fn a_standalone_project_catalogue_is_read_from_world_locales() {
         let root =
             std::env::temp_dir().join(format!("ferris-i18n-standalone-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(root.join("locales")).expect("the fixture is created");
+        std::fs::create_dir_all(root.join("world/locales")).expect("the fixture is created");
+        std::fs::create_dir_all(root.join("locales")).expect("the legacy fixture is created");
         std::fs::write(
-            root.join("locales").join("es.toml"),
+            root.join("world/locales").join("es.toml"),
             "\"app.solo.greeting\" = \"Hola\"\n",
         )
         .expect("the catalogue is written");
+        std::fs::write(
+            root.join("locales").join("es.toml"),
+            "\"app.solo.greeting\" = \"Root\"\n",
+        )
+        .expect("the root copy is written");
 
         let i18n = merge_installed_app_catalogues(
             I18n::new(Locale::parse("en").expect("en parses"), Vec::new()),

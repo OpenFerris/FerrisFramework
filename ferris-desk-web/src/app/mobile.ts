@@ -8,6 +8,8 @@
  * simply the default.
  */
 
+import { parseMobileTabs, type MobileTabsOverride } from "@/lib/mobile-tabs";
+
 export const MOBILE_PREFS_STORAGE_KEY = "ferris.mobile.preferences";
 
 export interface MobilePrefs {
@@ -17,12 +19,15 @@ export interface MobilePrefs {
   sidebar_drawer: boolean;
   /** Show the form's right sidebar on mobile (used from M3). */
   form_sidebar: boolean;
+  /** The user's mobile tab overrides (global bar and per workspace). */
+  tabs: MobileTabsOverride;
 }
 
 export const DEFAULT_MOBILE_PREFS: MobilePrefs = {
   bottom_nav: true,
   sidebar_drawer: true,
   form_sidebar: false,
+  tabs: {},
 };
 
 function storage(): Storage | null {
@@ -61,6 +66,7 @@ export function parseMobilePrefsValue(value: unknown): MobilePrefs {
       typeof record.form_sidebar === "boolean"
         ? record.form_sidebar
         : DEFAULT_MOBILE_PREFS.form_sidebar,
+    tabs: parseMobileTabs(record.tabs),
   };
 }
 

@@ -1,6 +1,7 @@
 use super::artifact::{artifact_covers_sources, artifact_is_current, newest_source_mtime};
 use super::project::{
-    app_core_wasm_path, app_core_wasm_path_in, resolve_wasm_target, target_dir, target_dir_from,
+    app_core_wasm_path, app_core_wasm_path_in, dev_worlds_root, resolve_wasm_target, target_dir,
+    target_dir_from,
 };
 use super::watch::{DEBOUNCE, drain_pending, recv_change, should_rebuild, watch_and_reload};
 use notify::Event;
@@ -21,6 +22,40 @@ fn write(path: &str) -> Event {
 /// fails the test instead of hanging the suite.
 const TIMEOUT: Duration = Duration::from_secs(10);
 
+/// `ferris dev` keeps runtime worlds separate from the source `world/`: a
+/// standalone app uses `[apps] wasm_dir`, while a bench app whose catalogue
+/// directory is the source app itself uses `<bench>/plugins/`.
+#[test]
+fn dev_worlds_root_never_collides_with_the_source_app() {
+    let standalone_apps = ferris_core::AppsConfig {
+        wasm_dir: PathBuf::from("/srv/app/plugins"),
+        ..ferris_core::AppsConfig::default()
+    };
+    assert_eq!(
+        dev_worlds_root(
+            Path::new("/srv/app"),
+            Path::new("/srv/app"),
+            "app",
+            &standalone_apps
+        ),
+        Path::new("/srv/app/plugins")
+    );
+
+    let bench_apps = ferris_core::AppsConfig {
+        wasm_dir: PathBuf::from("/srv/bench/apps"),
+        ..ferris_core::AppsConfig::default()
+    };
+    assert_eq!(
+        dev_worlds_root(
+            Path::new("/srv/bench/apps/app"),
+            Path::new("/srv/bench"),
+            "app",
+            &bench_apps
+        ),
+        Path::new("/srv/bench/plugins")
+    );
+}
+
 #[test]
 fn rebuilds_on_source_edits_in_watched_roots() {
     for path in [
@@ -38,20 +73,25 @@ fn rebuilds_on_source_edits_in_watched_roots() {
     }
 }
 
-/// The app's file metadata is re-applied on a reload: a doc type, a locale or
-/// a hook must not wait for a manual restart.
+/// The app's durable metadata lives under `world/` and is re-applied on a
+/// reload: a doctype, locale, hook, permission or manifest edit must not wait
+/// for a manual restart.
 #[test]
-fn rebuilds_on_metadata_edits() {
+fn rebuilds_on_world_metadata_edits() {
     for path in [
-        "doctypes/Task.json",
-        "fixtures/task.json",
-        "locales/en.toml",
-        "reports/sales.json",
-        "print_formats/invoice.json",
-        "scripts/validate.rs",
-        "customizations/Task.json",
-        "hooks.json",
-        "plugin.toml",
+        "world/doctypes/Task.json",
+        "world/fixtures/task.json",
+        "world/locales/en.toml",
+        "world/reports/sales.json",
+        "world/print_formats/invoice.json",
+        "world/server_scripts/validate.json",
+        "world/client_scripts/report.json",
+        "world/actions/open.json",
+        "world/customizations/Task.json",
+        "world/hooks.json",
+        "world/docperm.toml",
+        "world/grants.toml",
+        "world/plugin.toml",
     ] {
         assert!(
             should_rebuild(&write(path)),

@@ -107,7 +107,7 @@ export function FormBody(props: FormBodyProps) {
               : "lg:grid-cols-1",
           ]}
         >
-          <div class="flex min-w-0 flex-col gap-6 max-lg:contents lg:col-start-1 lg:row-start-1 lg:h-full lg:min-h-0 lg:overflow-y-auto">
+          <div class="flex min-w-0 max-w-full flex-col gap-6 overflow-x-hidden max-lg:contents lg:col-start-1 lg:row-start-1 lg:h-full lg:min-h-0 lg:overflow-y-auto">
             <div class="order-1 flex min-w-0 flex-col gap-6 lg:order-none">
               {/* An app-declared whole view owns a stored document's body; the
                   bar and the leave guard stay on the page. */}
@@ -133,13 +133,13 @@ export function FormBody(props: FormBodyProps) {
                   <Show when={props.tabs.length > 1}>
                     <TabsList
                       variant="line"
-                      class="sticky top-0 z-10 w-full justify-start overflow-x-auto border-b border-border bg-background/92 backdrop-blur"
+                      class="sticky top-0 z-10 h-auto! w-full flex-wrap justify-start border-b border-border bg-background/92 backdrop-blur"
                     >
                       <For each={props.tabs} keyed={false}>
                         {(tab) => (
                           <TabsTrigger
                             value={tab()[0]}
-                            class="flex-none px-3 pb-2.5 data-[selected]:font-semibold"
+                            class="h-auto! flex-none px-3 py-1.5 data-[selected]:font-semibold"
                           >
                             {tab()[1] === "" ? t("components.form.general") : tab()[1]}
                           </TabsTrigger>

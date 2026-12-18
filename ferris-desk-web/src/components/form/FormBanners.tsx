@@ -18,6 +18,15 @@ export interface FormBannersProps {
   view: FormView;
 }
 
+/** Whether the document offers the Amend action the hint would name. */
+function canAmend(view: FormView): boolean {
+  return (
+    view.docstatus === 2 &&
+    view.actions.can_amend &&
+    (view.workflow === null || view.workflow.capabilities.includes("amend"))
+  );
+}
+
 export function FormBanners(props: FormBannersProps) {
   return (
     <div class="flex flex-col gap-3">
@@ -42,8 +51,10 @@ export function FormBanners(props: FormBannersProps) {
           tone="warning"
           message={
             props.view.docstatus === 1
-              ? t("components.form.status.submitted_readonly")
-              : t("components.form.status.cancelled_readonly")
+              ? t("components.form.status.submitted_readonly_plain")
+              : canAmend(props.view)
+                ? t("components.form.status.cancelled_readonly")
+                : t("components.form.status.cancelled_readonly_plain")
           }
         />
       </Show>

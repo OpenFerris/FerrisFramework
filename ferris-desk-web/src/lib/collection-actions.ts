@@ -23,7 +23,8 @@
  * from the hook so the rules can be pinned without a router or a session.
  */
 
-import { useNavigate, useParams } from "@solidjs/router";
+import { useParams } from "@solidjs/router";
+import { useViewTransitionNavigate } from "@/app/view-transition";
 import { createEffect, createSignal, onCleanup, type Accessor } from "solid-js";
 
 import { isIcon } from "@/app/icons";
@@ -61,13 +62,17 @@ import {
   type CollectionViewMode,
 } from "@/lib/list-views";
 import { documentPath } from "@/lib/rows";
+import { workspaceDocumentRoute } from "@/lib/modules";
+import { useWorkspaceRoute } from "@/app/workspace-route";
 import { loadDesk, type RulesArtifact } from "@/lib/wasm";
 
 /** Where a collection's documents live: module, DocType and the create URL. */
 interface CollectionTarget {
   module: string;
   doctype: string;
-  /** `/desk/<module>/<doctype>/new`, both segments path-encoded. */
+  /** The workspace whose path scopes the links, or `null` on the global routes. */
+  workspace: string | null;
+  /** `/desk/<module>/<doctype>/new` or the workspace-scoped variant. */
   newHref: string;
 }
 
@@ -82,11 +87,20 @@ export function resolveCollectionTarget(
   meta: ListMeta,
   routeModule: string,
   routeDoctype: string,
+  workspace: string | null = null,
 ): CollectionTarget {
   const doctype = meta.name.trim() !== "" ? meta.name : routeDoctype;
   const declaredModule = meta.module.trim() !== "" ? meta.module : routeModule;
   const module = declaredModule !== "" ? declaredModule : doctype;
-  return { module, doctype, newHref: documentPath(module, doctype, "new") };
+  return {
+    module,
+    doctype,
+    workspace,
+    newHref:
+      workspace === null
+        ? documentPath(module, doctype, "new")
+        : workspaceDocumentRoute(workspace, doctype, "new"),
+  };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -383,7 +397,12 @@ export function collectionBarState(options: CollectionBarOptions): FormBarState 
     surface,
     runner,
   } = options;
-  const modes: CollectionViewMode[] = viewModes(meta, target.module, target.doctype);
+  const modes: CollectionViewMode[] = viewModes(
+    meta,
+    target.module,
+    target.doctype,
+    target.workspace,
+  );
   const current = modes.find((mode) => mode.id === view) ?? modes[0];
   const switcher: FormBarSwitcher | null =
     modes.length > 1 && current !== undefined
@@ -463,9 +482,10 @@ export function useCollectionActions(
   options: CollectionActionOptions = {},
 ): void {
   const registry = useFormBar();
-  const navigate = useNavigate();
+  const navigate = useViewTransitionNavigate();
   const params = useParams();
   const session = useSession();
+  const workspace = useWorkspaceRoute();
   // The shell provides the runner in product code; a test or an embedded
   // surface can hand its own and avoid mounting the provider.
   const runner = options.runner ?? useActionRunner();
@@ -503,6 +523,7 @@ export function useCollectionActions(
         meta,
         params.module ?? "",
         params.doctype ?? "",
+        workspace?.name ?? null,
       );
       const roles = session.user()?.roles ?? [];
       const selection = options.selection?.() ?? [];

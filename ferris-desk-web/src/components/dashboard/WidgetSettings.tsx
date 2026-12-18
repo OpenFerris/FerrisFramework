@@ -4,15 +4,19 @@
  * declares. Its grid footprint is changed by dragging/resizing on the board,
  * never from this panel.
  *
- * The panel edits a draft; "Apply" writes it into the effective list and the
- * grid normalizes. Parameters are written back with the contract's rules
- * (`applyParams`): a non-check value equal to its definition default is not
- * frozen into the instance, an empty value removes the key, and a `Check`
- * stores `"1"` when checked and only stores `"0"` when that overrides a `"1"`
- * default. The `Personalización` tab writes the instance's own `StyleSpec`,
- * which the board resolves over the definition's declared style.
+ * Every edit is live: each change writes the instance immediately so the board
+ * beside the inspector repaints as you type or toggle (Cancel/Save in the bar
+ * still discard or persist the whole edit session). Parameters are written
+ * back with the contract's rules (`applyParams`): a non-check value equal to
+ * its definition default is not frozen into the instance, an empty value
+ * removes the key, and a `Check` stores `"1"` when checked and only stores
+ * `"0"` when that overrides a `"1"` default. An invalid parameter shows its
+ * validation error and keeps its last valid value on the board instead of
+ * sending the broken value. The `Personalización` tab writes the instance's
+ * own `StyleSpec`, which the board resolves over the definition's declared
+ * style.
  *
- * The live preview renders the **real widget** (`WidgetHost`) with the draft's
+ * The modal preview renders the **real widget** (`WidgetHost`) with the live
  * title, parameters and style, sized from its own footprint on the fixed grid.
  *
  * Parameters are laid out like a form: `Tab Break`, `Section Break` and
@@ -23,20 +27,20 @@
  * able to block "Apply"; a draft still keeps every stored value.
  */
 
-import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from "solid-js";
 
 import { SectionCard } from "@/components/form/SectionCard";
 import { AppSheet as Sheet } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
-import { Input, Select } from "@/components/ui/input";
+import { Input, Select, Textarea } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { t } from "@/app/text";
+import { ariaBool } from "@/lib/aria";
 import {
   applyParams,
   BORDER_TOKENS,
-  COLUMN,
-  DEFAULT_GAP_PX,
+  innerStage,
   MAX_BORDER_WIDTH,
   MAX_PADDING,
   MAX_RADIUS,
@@ -44,6 +48,7 @@ import {
   resolveRefIn,
   SHADOW_TOKENS,
   sizingFor,
+  type Stage,
   SURFACE_TOKENS,
   tileVars,
   type AppUi,
@@ -67,14 +72,23 @@ import {
   type ParamSection,
 } from "./param-layout";
 import { paramFieldState } from "./param-state";
+import {
+  parseVisibilityCondition,
+  VISIBILITY_ERROR_KEYS,
+  VISIBILITY_PARAM,
+} from "./visibility-conditions";
 
 export interface WidgetSettingsProps {
+  stage: Stage;
   open: boolean;
+  /** Dock the panel in the dashboard instead of opening a modal sheet. */
+  inline?: boolean;
   instance: WidgetInstance | undefined;
   apps: AppUi[];
   owner: string;
   onClose: () => void;
-  onApply: (instance: WidgetInstance) => void;
+  /** Called on every edit with the complete instance to paint live. */
+  onChange: (instance: WidgetInstance) => void;
   onRemove: (id: string) => void;
 }
 
@@ -88,8 +102,11 @@ export function WidgetSettings(props: WidgetSettingsProps) {
   const [values, setValues] = createSignal<Record<string, string>>({});
   const [errors, setErrors] = createSignal<Record<string, string>>({});
   const [style, setStyle] = createSignal<StyleSpec>({});
+  const [visibilityText, setVisibilityText] = createSignal("");
+  const [visibilityStored, setVisibilityStored] = createSignal("");
+  const [visibilityError, setVisibilityError] = createSignal<string | null>(null);
   const [activeTab, setActiveTab] = createSignal("");
-  const [topTab, setTopTab] = createSignal<"layout" | "parameters" | "customization">("layout");
+  const [topTab, setTopTab] = createSignal<"layout" | "parameters" | "customization" | "advanced">("layout");
   /** The core's rule engine, loaded on first use; `null` fails open. */
   const [rules, setRules] = createSignal<RulesArtifact | null>(null);
 
@@ -98,6 +115,12 @@ export function WidgetSettings(props: WidgetSettingsProps) {
       ? undefined
       : resolveRefIn(props.apps, props.owner, props.instance.widget)?.def;
 
+  // Stable primitive projections: a live edit replaces the instance object on
+  // every keystroke, so the controls must reset on a different id/widget, not
+  // on a new instance object for the same widget.
+  const instanceId = createMemo(() => props.instance?.id);
+  const instanceWidget = createMemo(() => props.instance?.widget);
+
   const params = (): WidgetParam[] => definition()?.params ?? [];
 
   /**
@@ -105,7 +128,7 @@ export function WidgetSettings(props: WidgetSettingsProps) {
    * unconditional panel keeps working (and stays cheap) without it.
    */
   createEffect(
-    () => [props.open, props.instance, rules()] as const,
+    () => [props.open, instanceWidget(), rules()] as const,
     ([open, , loaded]) => {
       if (!open || loaded !== null) {
         return;
@@ -144,21 +167,29 @@ export function WidgetSettings(props: WidgetSettingsProps) {
   const currentSections = (): ParamSection[] =>
     paramTabs().find((tab) => tab.key === tabKey())?.sections ?? [];
 
-  // Reset the draft whenever the panel opens on another instance.
+  // Reset the local controls only when the panel opens on another instance:
+  // a live edit updates `props.instance` on every keystroke and must not wipe
+  // the inputs or jump back to the first tab.
   createEffect(
-    () => [props.open, props.instance, props.apps, props.owner] as const,
-    ([open, instance]) => {
-      if (!open || instance === undefined) {
+    () => [props.open, instanceId(), props.apps, props.owner] as const,
+    ([open, id]) => {
+      const instance = untrack(() => props.instance);
+      if (!open || instance === undefined || id === undefined) {
         return;
       }
       setLabel(instance.label ?? "");
       setShowTitle(instance.show_title ?? true);
       setSubtitle(instance.subtitle ?? "");
       setShowSubtitle(instance.show_subtitle ?? false);
-      const sizing = sizingFor(props.apps, props.owner, instance.widget);
+      const sizing = sizingFor(props.apps, props.owner, instance.widget, props.stage);
       setSpan(instance.span ?? sizing.size.span);
       setRows(instance.rows ?? sizing.size.rows);
       setStyle(instance.style === undefined ? {} : { ...instance.style });
+      const visibility =
+        instance.params.find(([name]) => name === VISIBILITY_PARAM)?.[1] ?? "";
+      setVisibilityText(visibility);
+      setVisibilityStored(visibility);
+      setVisibilityError(null);
       // Seed every parameter, including the ones a condition hides right now:
       // `applyParams` writes the draft back, and an unseeded hidden value would
       // be erased on Apply.
@@ -173,80 +204,138 @@ export function WidgetSettings(props: WidgetSettingsProps) {
     },
   );
 
+  interface LiveOverride {
+    label?: string;
+    showTitle?: boolean;
+    subtitle?: string;
+    showSubtitle?: boolean;
+    values?: Record<string, string>;
+    style?: StyleSpec;
+    visibility?: string;
+  }
+
+  /**
+   * The complete instance the board and the preview read: current controls
+   * over the stored instance, with parameters normalized by the same
+   * `applyParams` rule the save path uses. A painted parameter with a
+   * validation error keeps its last valid stored value, so an intermediate
+   * invalid keystroke never paints a broken widget.
+   */
+  const liveInstance = (override: LiveOverride = {}): WidgetInstance | undefined => {
+    const current = props.instance;
+    if (current === undefined) {
+      return undefined;
+    }
+    const def = definition();
+    const nextLabel = override.label ?? label();
+    const nextShowTitle = override.showTitle ?? showTitle();
+    const nextSubtitle = override.subtitle ?? subtitle();
+    const nextShowSubtitle = override.showSubtitle ?? showSubtitle();
+    const nextValues = override.values ?? values();
+    const nextStyle = override.style ?? style();
+    const names = visibleParamNames(params(), nextValues, (expression, fieldsJson) =>
+      evaluateRule(rules(), expression, fieldsJson),
+    );
+    const painted = paintedParams(
+      buildParamLayout(params(), (param) => names.has(param.name)),
+    );
+    const invalid = validateParamValues(painted, nextValues);
+    const source: Record<string, string> = { ...nextValues };
+    for (const name of Object.keys(invalid)) {
+      const param = params().find((entry) => entry.name === name);
+      if (param !== undefined) {
+        source[name] = paramValue(current, param);
+      }
+    }
+    const withParams =
+      def === undefined ? current : applyParams(current, source, def.params);
+    const visibility = (override.visibility ?? visibilityStored()).trim();
+    const nextParams: Array<[string, string]> = withParams.params.filter(
+      ([name]) => name !== VISIBILITY_PARAM,
+    );
+    if (visibility !== "") {
+      nextParams.push([VISIBILITY_PARAM, visibility]);
+    }
+    return {
+      ...withParams,
+      params: nextParams,
+      label: nextLabel.trim() === "" ? undefined : nextLabel.trim(),
+      show_title: nextShowTitle,
+      subtitle: nextSubtitle.trim() === "" ? undefined : nextSubtitle,
+      show_subtitle: nextShowSubtitle,
+      // Geometry belongs to drag/resize; preserve it rather than overwriting
+      // with the values captured when the panel opened.
+      span: current.span ?? span(),
+      rows: current.rows ?? rows(),
+      style: Object.values(nextStyle).every((value) => value === undefined)
+        ? undefined
+        : nextStyle,
+    };
+  };
+
+  const emitLive = (override: LiveOverride = {}): void => {
+    const next = liveInstance(override);
+    if (next !== undefined) {
+      props.onChange(next);
+    }
+  };
+
+  const updateVisibility = (raw: string): void => {
+    setVisibilityText(raw);
+    if (raw.trim() === "") {
+      setVisibilityError(null);
+      setVisibilityStored("");
+      emitLive({ visibility: "" });
+      return;
+    }
+    const parsed = parseVisibilityCondition(raw);
+    if (!parsed.ok) {
+      setVisibilityError(t(VISIBILITY_ERROR_KEYS[parsed.error]));
+      return;
+    }
+    setVisibilityError(null);
+    const clean = raw.trim();
+    setVisibilityStored(clean);
+    emitLive({ visibility: clean });
+  };
+
   const updateStyle = (patch: Partial<StyleSpec>): void => {
-    setStyle((current) => {
-      const merged = { ...current, ...patch };
-      return Object.values(merged).every((value) => value === undefined) ? {} : merged;
-    });
+    const merged = { ...style(), ...patch };
+    const next =
+      Object.values(merged).every((value) => value === undefined) ? {} : merged;
+    setStyle(next);
+    emitLive({ style: next });
   };
 
   const setValue = (name: string, value: string): void => {
-    setValues((current) => ({ ...current, [name]: value }));
-    setErrors((current) => {
-      if (current[name] === undefined) {
-        return current;
-      }
-      const next = { ...current };
-      delete next[name];
-      return next;
-    });
+    const nextValues = { ...values(), [name]: value };
+    setValues(nextValues);
+    const param = params().find((entry) => entry.name === name);
+    if (param !== undefined) {
+      const code = validateParamValues([param], nextValues)[name];
+      setErrors((current) => {
+        if (code === undefined) {
+          if (current[name] === undefined) {
+            return current;
+          }
+          const next = { ...current };
+          delete next[name];
+          return next;
+        }
+        return { ...current, [name]: t(PARAM_ERROR_KEYS[code]) };
+      });
+    }
+    emitLive({ values: nextValues });
   };
 
-  const apply = (): void => {
-    const instance = props.instance;
-    const def = definition();
-    if (instance === undefined) {
-      return;
-    }
-    const nextErrors: Record<string, string> = {};
-    const codes = validateParamValues(paintedParams(paramTabs()), values());
-    for (const [name, code] of Object.entries(codes)) {
-      nextErrors[name] = t(PARAM_ERROR_KEYS[code]);
-    }
-    if (Object.keys(nextErrors).length > 0) {
-      setErrors(nextErrors);
-      return;
-    }
-    const withParams =
-      def === undefined ? instance : applyParams(instance, values(), def.params);
-    props.onApply({
-      ...withParams,
-      label: label().trim() === "" ? undefined : label().trim(),
-      show_title: showTitle(),
-      subtitle: subtitle().trim() === "" ? undefined : subtitle(),
-      show_subtitle: showSubtitle(),
-      span: span(),
-      rows: rows(),
-      style:
-        Object.values(style()).every((value) => value === undefined) ? undefined : style(),
-    });
-  };
-
-  /**
-   * The instance the preview mounts: the draft's title/chrome/params/style over
-   * the real reference. Parameters go through the same `applyParams` rule the
-   * save path uses, so a previewed widget reads exactly what a saved one will.
-   */
-  const previewInstance = (): WidgetInstance => {
-    const current = props.instance;
-    if (current === undefined) {
-      return { id: "", widget: "", params: [] };
-    }
-    const def = definition();
-    const withParams = def === undefined ? current : applyParams(current, values(), def.params);
-    return {
-      ...withParams,
-      label: label().trim() === "" ? undefined : label().trim(),
-      show_title: showTitle(),
-      subtitle: subtitle().trim() === "" ? undefined : subtitle(),
-      show_subtitle: showSubtitle(),
-      style: Object.values(style()).every((value) => value === undefined) ? undefined : style(),
-    };
-  };
+  /** The instance the modal preview mounts; the live board uses `emitLive`. */
+  const previewInstance = (): WidgetInstance =>
+    liveInstance() ?? { id: "", widget: "", params: [] };
 
   return (
     <Sheet
       open={props.open}
+      inline={props.inline}
       title={t("views.dashboard.widget_settings")}
       onClose={props.onClose}
       closeLabel={t("views.dashboard.close_settings")}
@@ -265,12 +354,6 @@ export function WidgetSettings(props: WidgetSettingsProps) {
           >
             {t("views.dashboard.remove")}
           </Button>
-          <Button variant="ghost" size="sm" onClick={props.onClose}>
-            {t("common.cancel")}
-          </Button>
-          <Button variant="default" size="sm" onClick={apply}>
-            {t("views.common.apply")}
-          </Button>
         </div>
       }
     >
@@ -280,18 +363,21 @@ export function WidgetSettings(props: WidgetSettingsProps) {
             {/* Live preview: the real widget with the draft's title, parameters
                 and style, in the free area to the left of the drawer.
                 Decorative — no pointer events, hidden on narrow screens. */}
-            <div
-              class="pointer-events-none fixed inset-y-0 left-64 right-0 z-0 hidden items-center justify-center p-6 lg:flex lg:right-[min(24rem,100vw)]"
-              aria-hidden="true"
-            >
-              <WidgetPreview
-                apps={props.apps}
-                owner={props.owner}
-                instance={previewInstance()}
-                span={span()}
-                rows={rows()}
-              />
-            </div>
+            <Show when={!props.inline}>
+              <div
+                class="pointer-events-none fixed inset-y-0 left-64 right-0 z-0 hidden items-center justify-center p-6 lg:flex lg:right-[min(24rem,100vw)]"
+                aria-hidden="true"
+              >
+                <WidgetPreview
+                  apps={props.apps}
+                  owner={props.owner}
+                  stage={props.stage}
+                  instance={previewInstance()}
+                  span={span()}
+                  rows={rows()}
+                />
+              </div>
+            </Show>
 
             <p class="truncate text-[0.7rem] text-muted-foreground">
               <code>{instance().widget}</code>
@@ -300,7 +386,14 @@ export function WidgetSettings(props: WidgetSettingsProps) {
             <Tabs
               value={topTab()}
               onValueChange={(value) =>
-                setTopTab((value as "layout" | "parameters" | "customization" | undefined) ?? "layout")
+                setTopTab(
+                  (value as
+                    | "layout"
+                    | "parameters"
+                    | "customization"
+                    | "advanced"
+                    | undefined) ?? "layout",
+                )
               }
               class="w-full"
             >
@@ -319,22 +412,32 @@ export function WidgetSettings(props: WidgetSettingsProps) {
                 <TabsTrigger value="customization" class="flex-none px-3 pb-2 text-xs data-[selected]:font-semibold">
                   {t("views.dashboard.tab.customization")}
                 </TabsTrigger>
+                <TabsTrigger value="advanced" class="flex-none px-3 pb-2 text-xs data-[selected]:font-semibold">
+                  {t("views.dashboard.tab.advanced")}
+                </TabsTrigger>
               </TabsList>
 
-              <TabsContent value="layout">
+              <TabsContent value="layout" class="ferris-inspector-tab">
                 <div class="flex flex-col gap-3 py-3">
                   <label class="flex flex-col gap-1.5">
                     <span class="text-xs font-medium">{t("views.dashboard.title_field")}</span>
                     <Input
                       value={label()}
                       placeholder={t("views.dashboard.title_placeholder")}
-                      onInput={(event) => setLabel(event.currentTarget.value)}
+                      onInput={(event) => {
+                        const value = event.currentTarget.value;
+                        setLabel(value);
+                        emitLive({ label: value });
+                      }}
                     />
                   </label>
                   <label class="flex items-center gap-2 text-xs">
                     <Checkbox
                       checked={showTitle()}
-                      onCheckedChange={(checked) => setShowTitle(checked)}
+                      onCheckedChange={(checked) => {
+                        setShowTitle(checked);
+                        emitLive({ showTitle: checked });
+                      }}
                     />
                     <span>{t("views.dashboard.show_title")}</span>
                   </label>
@@ -348,16 +451,22 @@ export function WidgetSettings(props: WidgetSettingsProps) {
                         const value = event.currentTarget.value;
                         const wasUnset = props.instance?.show_subtitle === undefined;
                         setSubtitle(value);
+                        let show = showSubtitle();
                         if (wasUnset && value.trim() !== "") {
                           setShowSubtitle(true);
+                          show = true;
                         }
+                        emitLive({ subtitle: value, showSubtitle: show });
                       }}
                     />
                   </label>
                   <label class="flex items-center gap-2 text-xs">
                     <Checkbox
                       checked={showSubtitle()}
-                      onCheckedChange={(checked) => setShowSubtitle(checked)}
+                      onCheckedChange={(checked) => {
+                        setShowSubtitle(checked);
+                        emitLive({ showSubtitle: checked });
+                      }}
                     />
                     <span>{t("views.dashboard.show_subtitle")}</span>
                   </label>
@@ -371,7 +480,7 @@ export function WidgetSettings(props: WidgetSettingsProps) {
               </TabsContent>
 
               <Show when={paramTabs().length > 0}>
-                <TabsContent value="parameters">
+                <TabsContent value="parameters" class="ferris-inspector-tab">
                   <Tabs
                     value={tabKey()}
                     onValueChange={(value) => setActiveTab(value ?? "")}
@@ -395,7 +504,7 @@ export function WidgetSettings(props: WidgetSettingsProps) {
                       </TabsList>
                     </Show>
 
-                    <TabsContent value={tabKey()}>
+                    <TabsContent value={tabKey()} class="ferris-inspector-tab">
                       <div class="flex flex-col gap-4 py-3">
                         <For each={currentSections()} keyed={false}>
                           {(section) => (
@@ -448,7 +557,7 @@ export function WidgetSettings(props: WidgetSettingsProps) {
                 </TabsContent>
               </Show>
 
-              <TabsContent value="customization">
+              <TabsContent value="customization" class="ferris-inspector-tab">
                 <div class="flex flex-col gap-3 py-3">
                   <label class="flex flex-col gap-1.5">
                     <span class="text-xs font-medium">{t("views.dashboard.style.background")}</span>
@@ -536,6 +645,34 @@ export function WidgetSettings(props: WidgetSettingsProps) {
                   </label>
                 </div>
               </TabsContent>
+
+              <TabsContent value="advanced" class="ferris-inspector-tab">
+                <div class="flex flex-col gap-3 py-3">
+                  <label class="flex flex-col gap-1.5">
+                    <span class="text-xs font-medium">
+                      {t("views.dashboard.visibility.title")}
+                    </span>
+                    <Textarea
+                      code
+                      rows={8}
+                      spellcheck={false}
+                      value={visibilityText()}
+                      aria-invalid={ariaBool(visibilityError() !== null)}
+                      onInput={(event) => updateVisibility(event.currentTarget.value)}
+                    />
+                  </label>
+                  <Show when={visibilityError()}>
+                    {(message) => (
+                      <p class="text-xs text-destructive" role="alert">
+                        {message()}
+                      </p>
+                    )}
+                  </Show>
+                  <p class="text-[0.65rem] leading-snug text-muted-foreground">
+                    {t("views.dashboard.visibility.hint")}
+                  </p>
+                </div>
+              </TabsContent>
             </Tabs>
           </>
         )}
@@ -567,13 +704,14 @@ function displayCustom(value: string | undefined): string {
 
 /**
  * The **real widget** (`WidgetHost`) with the draft's title, parameters and
- * style, sized from its footprint on the fixed 48-column grid. It measures its
+ * style, sized from its footprint on the fixed 64-column grid. It measures its
  * own width so a wide widget fits the free area; the container disables pointer
  * events, so the preview never intercepts the drawer's controls.
  */
 function WidgetPreview(props: {
   apps: AppUi[];
   owner: string;
+  stage: Stage;
   instance: WidgetInstance;
   span: number;
   rows: number;
@@ -595,10 +733,17 @@ function WidgetPreview(props: {
     return () => observer.disconnect();
   });
 
-  const gap = DEFAULT_GAP_PX;
-  const cell = (): number => (width() - gap * (COLUMN - 1)) / COLUMN;
-  const boxWidth = (): number => Math.max(props.span, 1) * cell() + Math.max(props.span - 1, 0) * gap;
-  const boxHeight = (): number => Math.max(props.rows, 1) * cell() + Math.max(props.rows - 1, 0) * gap;
+  // A mobile widget is physically tall: cap the cell pitch so the preview box
+  // stays inside the drawer instead of growing to the stage's full height.
+  const MAX_PREVIEW_HEIGHT = 420;
+  const gap = props.stage.gapPx;
+  const pitch = (): number =>
+    Math.min(
+      width() / props.stage.columns,
+      (MAX_PREVIEW_HEIGHT + gap) / Math.max(props.rows, 1),
+    );
+  const boxWidth = (): number => Math.max(props.span, 1) * pitch() - gap;
+  const boxHeight = (): number => Math.max(props.rows, 1) * pitch() - gap;
 
   const paint = (): string => {
     const style = props.instance.style ?? {};
@@ -642,6 +787,12 @@ function WidgetPreview(props: {
             showSubtitle={props.instance.show_subtitle}
             params={props.instance.params}
             refresh={0}
+            containerChildren={props.instance.children ?? []}
+            containerStage={innerStage(
+              props.stage,
+              Math.max(props.span, 1),
+              Math.max(props.rows, 1),
+            )}
           />
         </div>
       </div>

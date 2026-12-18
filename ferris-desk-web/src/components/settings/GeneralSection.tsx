@@ -19,9 +19,23 @@ import { usePreferences } from "@/app/preferences";
 import { useTheme } from "@/app/theme";
 import type { NotificationSettings } from "@/app/types";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input, Select } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import type { MobilePrefs } from "@/app/mobile";
 import { fetchNavigation, userFormRoute, type Workspace } from "@/lib/modules";
+import { applySidebarPrefs, workspaceSidebarPrefs } from "@/lib/sidebar-prefs";
+import {
+  defaultGlobalTabs,
+  fetchMobileNavigation,
+  leafItems,
+  mergeMobileTabs,
+  parseTabKey,
+  saveMobileNavigation,
+  tabKey,
+  workspaceTabItems,
+  type MobileTabsOverride,
+} from "@/lib/mobile-tabs";
 
 import {
   fetchDeskCatalogue,
@@ -29,6 +43,7 @@ import {
   fetchNotificationSettings,
   saveNotificationSettings,
 } from "./api";
+import DashboardAppearanceCard from "./DashboardAppearanceCard";
 import { Feedback, LoadingBlock, SettingsPanel } from "./Section";
 
 function valueOrDash(value: string): string {
@@ -44,7 +59,9 @@ export default function GeneralSection() {
         <DiagnosticsCard />
       </div>
       <AppearanceCard />
+      <DashboardAppearanceCard />
       <MobileCard />
+      <MobileTabsCard />
       <NotificationsCard />
     </div>
   );
@@ -93,6 +110,410 @@ function MobileCard() {
         />
       </div>
     </SettingsPanel>
+  );
+}
+
+/**
+ * The mobile tab bar: the user's selection and, for an administrator, the
+ * installation defaults every account inherits.
+ *
+ * Two layers, one editor. A toggle writes the user's `mobile_preferences.tabs`
+ * (optimistic, like the switches above); "Save defaults" writes the
+ * `Mobile Navigation` Single from the selection currently on screen. Inicio is
+ * fixed first in the global bar, and a workspace's unselected list falls back
+ * to its first four links, so a fresh install already has useful tabs.
+ */
+function MobileTabsCard() {
+  const preferences = usePreferences();
+  const session = useSession();
+  const [workspaces, setWorkspaces] = createSignal<Workspace[]>([]);
+  const [defaults, setDefaults] = createSignal<MobileTabsOverride>({});
+  const [selected, setSelected] = createSignal("");
+  const [saving, setSaving] = createSignal(false);
+  const [message, setMessage] = createSignal<string | null>(null);
+  const [failed, setFailed] = createSignal(false);
+
+  const prefs = (): MobilePrefs => preferences.preferences().mobile_preferences;
+  const override = (): MobileTabsOverride => prefs().tabs ?? {};
+  const config = createMemo(() => mergeMobileTabs(defaults(), override()));
+  // The editor offers the same entries the bar will draw: an entry the user's
+  // sidebar overlay hides is not a tab candidate.
+  const visibleItems = (workspace: Workspace): Workspace["items"] =>
+    applySidebarPrefs(
+      workspace.items,
+      workspaceSidebarPrefs(
+        preferences.preferences().sidebar_preferences,
+        workspace.name,
+      ),
+    );
+  const visibleWorkspace = (workspace: Workspace): Workspace => ({
+    ...workspace,
+    items: visibleItems(workspace),
+  });
+  const globalKeys = createMemo(() => {
+    const keys = config().global;
+    const base = keys.length > 0 ? keys : defaultGlobalTabs(workspaces());
+    return base.includes("desk") ? base : ["desk", ...base];
+  });
+  const current = createMemo<Workspace | null>(() => {
+    const list = workspaces();
+    return list.find((workspace) => workspace.name === selected()) ?? list[0] ?? null;
+  });
+  const currentKeys = createMemo(() => {
+    const workspace = current();
+    return workspace === null
+      ? []
+      : workspaceTabItems(visibleWorkspace(workspace), config()).map((tab) => tab.key);
+  });
+  // Keys the editor cannot draw as a checkbox: a route, URL or DocType the user
+  // added by hand. They stay listed with their own remove action.
+  const customGlobalKeys = createMemo(() =>
+    globalKeys().filter(
+      (key) => key !== "desk" && !workspaces().some((workspace) => workspace.name === key),
+    ),
+  );
+  const customWorkspaceKeys = createMemo(() => {
+    const workspace = current();
+    if (workspace === null) {
+      return [];
+    }
+    const known = new Set(leafItems(visibleItems(workspace)).map(tabKey));
+    return currentKeys().filter((key) => !known.has(key));
+  });
+  const isManager = (): boolean => {
+    const roles = session.user()?.roles ?? [];
+    return roles.includes("System Manager") || roles.includes("Administrator");
+  };
+
+  onSettled(() => {
+    void fetchNavigation().then((navigation) => {
+      if (navigation !== null) {
+        setWorkspaces(navigation.workspaces);
+        if (selected() === "" && navigation.workspaces[0] !== undefined) {
+          setSelected(navigation.workspaces[0].name);
+        }
+      }
+    });
+    void fetchMobileNavigation().then((value) => {
+      if (value !== null) {
+        setDefaults(value);
+      }
+    });
+  });
+
+  const writeTabs = (next: MobileTabsOverride): void => {
+    preferences.setMobilePrefs({ ...prefs(), tabs: next });
+  };
+
+  const toggleGlobal = (name: string, checked: boolean): void => {
+    const rest = globalKeys().filter((key) => key !== "desk" && key !== name);
+    writeTabs({
+      ...override(),
+      global: checked ? ["desk", ...rest, name] : ["desk", ...rest],
+    });
+  };
+
+  const clearGlobal = (): void => {
+    const next = { ...override() };
+    delete next.global;
+    writeTabs(next);
+  };
+
+  const toggleLink = (workspace: Workspace, key: string, checked: boolean): void => {
+    const keys = checked
+      ? [...currentKeys(), key]
+      : currentKeys().filter((entry) => entry !== key);
+    writeTabs({
+      ...override(),
+      workspaces: { ...(override().workspaces ?? {}), [workspace.name]: keys },
+    });
+  };
+
+  const clearWorkspace = (workspace: Workspace): void => {
+    const next = { ...(override().workspaces ?? {}) };
+    delete next[workspace.name];
+    writeTabs({ ...override(), workspaces: next });
+  };
+
+  const saveDefaults = async (): Promise<void> => {
+    setSaving(true);
+    setMessage(null);
+    const workspaceDefaults: Record<string, string[]> = {};
+    for (const workspace of workspaces()) {
+      workspaceDefaults[workspace.name] = workspaceTabItems(
+        visibleWorkspace(workspace),
+        config(),
+      ).map((tab) => tab.key);
+    }
+    const saved = await saveMobileNavigation({
+      global: globalKeys(),
+      workspaces: workspaceDefaults,
+    });
+    setSaving(false);
+    setFailed(!saved);
+    if (saved) {
+      setDefaults({ global: globalKeys(), workspaces: workspaceDefaults });
+      setMessage(
+        tOr("views.settings.mobile_tabs_saved", "Installation defaults saved."),
+      );
+    } else {
+      setMessage(
+        tOr(
+          "views.settings.mobile_tabs_save_error",
+          "The server rejected the defaults.",
+        ),
+      );
+    }
+  };
+
+  return (
+    <SettingsPanel
+      title={tOr("views.settings.mobile_tabs_title", "Tab bar")}
+      description={tOr(
+        "views.settings.mobile_tabs_description",
+        "Choose the tabs the phone shows. Home is always first and a workspace defaults to its first four links.",
+      )}
+    >
+      <Show
+        when={workspaces().length > 0}
+        fallback={
+          <p class="text-sm text-muted-foreground" role="status">
+            {tOr("views.settings.mobile_tabs_loading", "Loading workspaces…")}
+          </p>
+        }
+      >
+        <section class="flex flex-col gap-2" aria-labelledby="mobile-tabs-global">
+          <h3 id="mobile-tabs-global" class="text-sm font-medium text-foreground">
+            {tOr("views.settings.mobile_tabs_global", "Global tabs")}
+          </h3>
+          <p class="text-xs text-muted-foreground">
+            {tOr(
+              "views.settings.mobile_tabs_global_hint",
+              "Shown outside a workspace. Home is always the first tab.",
+            )}
+          </p>
+          <ul class="flex flex-col">
+            <li>
+              <label class="flex min-h-8 items-center gap-2 px-1 py-1 text-sm text-muted-foreground">
+                <Checkbox checked={true} disabled />
+                <span class="min-w-0 flex-1 truncate">{tOr("desk.nav.home", "Home")}</span>
+              </label>
+            </li>
+            <For each={workspaces()}>
+              {(workspace) => (
+                <li>
+                  <label class="flex min-h-8 cursor-pointer items-center gap-2 rounded-sm px-1 py-1 text-sm hover:bg-accent hover:text-accent-foreground">
+                    <Checkbox
+                      checked={globalKeys().includes(workspace.name)}
+                      onCheckedChange={(checked) => toggleGlobal(workspace.name, checked)}
+                    />
+                    <span class="min-w-0 flex-1 truncate">{workspace.label}</span>
+                  </label>
+                </li>
+              )}
+            </For>
+            <For each={customGlobalKeys()}>
+              {(key) => (
+                <li class="flex min-h-8 items-center gap-2 rounded-sm px-1 py-1 text-sm">
+                  <span class="min-w-0 flex-1 truncate text-muted-foreground">
+                    {describeTabKey(key)}
+                  </span>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() =>
+                      writeTabs({
+                        ...override(),
+                        global: globalKeys().filter((entry) => entry !== key),
+                      })
+                    }
+                  >
+                    {tOr("views.settings.mobile_tabs_remove", "Remove")}
+                  </Button>
+                </li>
+              )}
+            </For>
+          </ul>
+          <AddTabLink
+            onAdd={(key) => {
+              const rest = globalKeys().filter((entry) => entry !== key);
+              writeTabs({ ...override(), global: ["desk", ...rest, key] });
+            }}
+          />
+          <Button variant="ghost" size="sm" class="self-start" onClick={clearGlobal}>
+            {tOr("views.settings.mobile_tabs_reset_global", "Use default tabs")}
+          </Button>
+        </section>
+
+        <section class="flex flex-col gap-2 border-t border-border pt-4" aria-labelledby="mobile-tabs-workspace">
+          <h3 id="mobile-tabs-workspace" class="text-sm font-medium text-foreground">
+            {tOr("views.settings.mobile_tabs_workspace", "Workspace tabs")}
+          </h3>
+          <p class="text-xs text-muted-foreground">
+            {tOr(
+              "views.settings.mobile_tabs_workspace_hint",
+              "The selected links appear as tabs; the last tab opens the rest.",
+            )}
+          </p>
+          <Show when={current()}>
+            {(workspace) => (
+              <>
+                <Select
+                  class="h-8 max-w-xs"
+                  aria-label={tOr(
+                    "views.settings.mobile_tabs_workspace_label",
+                    "Workspace",
+                  )}
+                  value={workspace().name}
+                  onChange={(event) => setSelected(event.currentTarget.value)}
+                >
+                  <For each={workspaces()}>
+                    {(entry) => <option value={entry.name}>{entry.label}</option>}
+                  </For>
+                </Select>
+                <ul class="flex flex-col">
+                  <For each={leafItems(visibleItems(workspace()))}>
+                    {(item) => {
+                      const key = tabKey(item);
+                      return (
+                        <li>
+                          <label class="flex min-h-8 cursor-pointer items-center gap-2 rounded-sm px-1 py-1 text-sm hover:bg-accent hover:text-accent-foreground">
+                            <Checkbox
+                              checked={currentKeys().includes(key)}
+                              onCheckedChange={(checked) =>
+                                toggleLink(workspace(), key, checked)
+                              }
+                            />
+                            <span class="min-w-0 flex-1 truncate">
+                              {item.label || item.doctype || key}
+                            </span>
+                          </label>
+                        </li>
+                      );
+                    }}
+                  </For>
+                  <For each={customWorkspaceKeys()}>
+                    {(key) => (
+                      <li class="flex min-h-8 items-center gap-2 rounded-sm px-1 py-1 text-sm">
+                        <span class="min-w-0 flex-1 truncate text-muted-foreground">
+                          {describeTabKey(key)}
+                        </span>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => toggleLink(workspace(), key, false)}
+                        >
+                          {tOr("views.settings.mobile_tabs_remove", "Remove")}
+                        </Button>
+                      </li>
+                    )}
+                  </For>
+                </ul>
+                <AddTabLink onAdd={(key) => toggleLink(workspace(), key, true)} />
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  class="self-start"
+                  onClick={() => clearWorkspace(workspace())}
+                >
+                  {tOr("views.settings.mobile_tabs_reset_workspace", "Use default links")}
+                </Button>
+              </>
+            )}
+          </Show>
+        </section>
+
+        <Show when={isManager()}>
+          <section class="flex flex-col gap-2 border-t border-border pt-4">
+            <h3 class="text-sm font-medium text-foreground">
+              {tOr("views.settings.mobile_tabs_defaults_title", "Installation defaults")}
+            </h3>
+            <p class="text-xs text-muted-foreground">
+              {tOr(
+                "views.settings.mobile_tabs_defaults_hint",
+                "Save the current selection as the default every user inherits until they choose their own tabs.",
+              )}
+            </p>
+            <Button
+              variant="outline"
+              size="sm"
+              class="self-start"
+              disabled={saving()}
+              onClick={() => void saveDefaults()}
+            >
+              {saving()
+                ? tOr("desk.topbar.saving", "Saving…")
+                : tOr("views.settings.mobile_tabs_save_defaults", "Save defaults")}
+            </Button>
+            <Feedback kind={failed() ? "error" : "success"} message={message()} />
+          </section>
+        </Show>
+      </Show>
+    </SettingsPanel>
+  );
+}
+
+/** A saved custom key, printed as the target the user typed. */
+function describeTabKey(key: string): string {
+  return parseTabKey(key).target;
+}
+
+/**
+ * Add one link that is not a workspace or one of its stored links: a DocType,
+ * a Desk route or an external URL. The key carries its type prefix so the bar
+ * can resolve it without another request.
+ */
+function AddTabLink(props: { onAdd: (key: string) => void }) {
+  const [kind, setKind] = createSignal<"doctype" | "route" | "url">("doctype");
+  const [target, setTarget] = createSignal("");
+  const add = (): void => {
+    const value = target().trim();
+    if (value === "") {
+      return;
+    }
+    const key =
+      kind() === "doctype"
+        ? `doctype:${value}`
+        : kind() === "route"
+          ? `route:${value.startsWith("/") ? value : `/${value}`}`
+          : `url:${/^https?:\/\//i.test(value) ? value : `https://${value}`}`;
+    props.onAdd(key);
+    setTarget("");
+  };
+  return (
+    <div class="flex flex-wrap items-center gap-2">
+      <Select
+        class="h-8 w-32"
+        aria-label={tOr("views.settings.mobile_tabs_link_type", "Link type")}
+        value={kind()}
+        onChange={(event) =>
+          setKind(event.currentTarget.value as "doctype" | "route" | "url")
+        }
+      >
+        <option value="doctype">
+          {tOr("views.settings.mobile_tabs_link_doctype", "DocType")}
+        </option>
+        <option value="route">
+          {tOr("views.settings.mobile_tabs_link_route", "Desk route")}
+        </option>
+        <option value="url">
+          {tOr("views.settings.mobile_tabs_link_url", "URL")}
+        </option>
+      </Select>
+      <Input
+        class="h-8 min-w-0 flex-1"
+        aria-label={tOr("views.settings.mobile_tabs_link_target", "Target")}
+        placeholder={tOr(
+          "views.settings.mobile_tabs_link_placeholder",
+          "Work Part, /desk/settings, https://…",
+        )}
+        value={target()}
+        onInput={(event) => setTarget(event.currentTarget.value)}
+      />
+      <Button variant="outline" size="sm" onClick={add}>
+        {tOr("views.settings.mobile_tabs_add", "Add")}
+      </Button>
+    </div>
   );
 }
 

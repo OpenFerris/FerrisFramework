@@ -11,6 +11,11 @@ import type { ListFilter } from "./ListFilter";
  */
 export type ListQuery = { filters: Array<ListFilter>, 
 /**
+ * Filters owned by the route (a workspace link's fixed filters). They are
+ * always applied and never persisted with the user's saved view.
+ */
+fixed_filters: Array<ListFilter>, 
+/**
  * Filters edited by the quick rows outside the advanced dropdown.
  */
 quick_filters: Array<ListFilter>, search: string, order_by: string | null, limit_start: number, limit_page_length: number, fields: Array<string> | null, 

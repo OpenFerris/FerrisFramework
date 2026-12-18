@@ -30,7 +30,7 @@
      Components read these instead of repeating a width/height literal. */
   --sidebar-width: 16rem;
   --sidebar-width-icon: 3.75rem;
-  --bottom__nav__height: 4.25rem;
+  --bottom__nav__height: 4rem;
 
   /* Base palette — porcelain paper, ink, oxidised copper. */
   --background: oklch(0.981 0.004 85);
@@ -78,6 +78,8 @@
   --topbar: oklch(0.981 0.004 85 / 82%);
   --topbar-foreground: oklch(0.215 0.015 260);
   --topbar-border: oklch(0.905 0.006 85 / 80%);
+  /* Opaque chrome colour for the browser/PWA theme-color and status bar. */
+  --native-chrome: #f8f7f4;
 
   /* Soft embossed paper: one shadow family reads the same in both themes. */
   --shadow-ink: oklch(0.215 0.015 260 / 9%);
@@ -142,6 +144,7 @@
   --topbar: oklch(0.155 0.012 260 / 82%);
   --topbar-foreground: oklch(0.96 0.005 85);
   --topbar-border: oklch(1 0 0 / 10%);
+  --native-chrome: #0d1016;
 
   --shadow-ink: oklch(0 0 0 / 45%);
   --shadow-soft: none;

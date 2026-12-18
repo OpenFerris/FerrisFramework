@@ -4,12 +4,17 @@ import type { DeskIcon } from "@/app/types";
 import {
   fetchNavigation,
   invalidateNavigation,
+  workspaceCollectionRoute,
+  workspaceDocumentRoute,
+  routeIsActive,
   workspaceGroups,
+  workspacePageName,
+  workspacePageRoute,
   type Workspace,
 } from "./modules";
 
 function workspace(name: string): Workspace {
-  return { name, label: name, module: name, icon: null, items: [] };
+  return { name, label: name, module: name, icon: null, items: [], dashboard: null, defaultRoute: null };
 }
 
 function workspaceIcon(name: string): DeskIcon {
@@ -126,5 +131,60 @@ describe("workspaceGroups", () => {
     expect(groups[0]?.folder?.label).toBe("Empty");
     expect(groups[0]?.workspaces).toEqual([]);
     expect(groups[1]?.workspaces[0]?.name).toBe("users");
+  });
+});
+
+describe("workspace routes", () => {
+  it("mounts the workspace page under /desk/workspace", () => {
+    expect(workspacePageRoute("time tracking")).toBe("/desk/workspace/time%20tracking");
+  });
+
+  it("recognises the workspace on the page and its nested routes", () => {
+    expect(workspacePageName("/desk/workspace/time_tracking")).toBe("time_tracking");
+    expect(workspacePageName("/desk/workspace/time_tracking/Work%20Part")).toBe("time_tracking");
+    expect(workspacePageName("/desk/workspace/time_tracking/Work%20Part/PT-1")).toBe(
+      "time_tracking",
+    );
+    expect(workspacePageName("/desk/time_tracking/Work%20Part")).toBeNull();
+  });
+
+  it("keeps the collection mode in the query, not in a path segment", () => {
+    expect(workspaceCollectionRoute("time_tracking", "Work Part")).toBe(
+      "/desk/workspace/time_tracking/Work%20Part",
+    );
+    expect(workspaceCollectionRoute("time_tracking", "Work Part", "kanban")).toBe(
+      "/desk/workspace/time_tracking/Work%20Part?view=kanban",
+    );
+    expect(workspaceCollectionRoute("time_tracking", "Work Part", "list")).toBe(
+      "/desk/workspace/time_tracking/Work%20Part?view=list",
+    );
+    expect(workspaceDocumentRoute("time_tracking", "Work Part", "PT-1")).toBe(
+      "/desk/workspace/time_tracking/Work%20Part/PT-1",
+    );
+  });
+});
+
+describe("routeIsActive", () => {
+  it("ignores a link's query when comparing paths", () => {
+    expect(
+      routeIsActive(
+        "/desk/workspace/payroll/Work Part",
+        "/desk/workspace/payroll/Work Part?filters=%5B%5D",
+      ),
+    ).toBe(true);
+    expect(routeIsActive("/desk/workspace/payroll/Work Part/PT-1", "/desk/workspace/payroll/Work Part")).toBe(true);
+    expect(routeIsActive("/desk/workspace/payroll/Payslip", "/desk/workspace/payroll/Work Part")).toBe(false);
+  });
+
+  it("matches a percent-encoded address to the readable navigation route", () => {
+    expect(
+      routeIsActive(
+        "/desk/workspace/payroll/Work%20Part/PT-1",
+        "/desk/workspace/payroll/Work Part",
+      ),
+    ).toBe(true);
+    expect(
+      routeIsActive("/desk/workspace/payroll/Work%20Part", "/desk/workspace/payroll/Work Part"),
+    ).toBe(true);
   });
 });

@@ -2,6 +2,3 @@
 
 mod json;
 mod process;
-mod support;
-mod ui;
-mod workspaces;

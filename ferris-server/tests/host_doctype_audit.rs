@@ -187,7 +187,10 @@ fn audit(
                         errors,
                         format!("`{name}` links to unregistered DocType `{target}`"),
                     );
-                } else if matches!(field.fieldtype.as_str(), "Table" | "Table MultiSelect") {
+                } else if field.fieldtype == "Table" {
+                    // A `Table` owns real child rows, so its target must be a
+                    // child table. `Table MultiSelect` stores names in one
+                    // column and may point at any registered DocType.
                     if let Some(t) = get_doctype(target) {
                         if !t.is_child_table {
                             err(

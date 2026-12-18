@@ -48,6 +48,23 @@ fn appd_binary() -> Option<PathBuf> {
     candidate.exists().then_some(candidate)
 }
 
+/// Write the fixture definitions the probe's world carries now that routes and
+/// methods are fixture rows instead of `describe()` declarations.
+fn write_probe_fixtures(plugins: &std::path::Path) {
+    let fixtures = plugins.join("probe").join("fixtures");
+    std::fs::create_dir_all(&fixtures).expect("probe fixtures dir");
+    std::fs::write(
+        fixtures.join("route.json"),
+        r#"{"doctype":"Route","records":[{"name":"probe","method":"*","path":"/probe","kind":"http"}]}"#,
+    )
+    .expect("route fixture");
+    std::fs::write(
+        fixtures.join("method.json"),
+        r#"{"doctype":"Method","records":[{"name":"probe.echo","params":[],"returns":"json","description":"Echo"}]}"#,
+    )
+    .expect("method fixture");
+}
+
 fn request(path: &str) -> Request {
     Request {
         method: "GET".to_string(),
@@ -74,6 +91,7 @@ async fn bootstrap_spawns_a_process_app_and_calls_it_over_rpc() {
     let plugins = project.join("plugins");
     std::fs::create_dir_all(&plugins).expect("plugins dir");
     std::fs::copy(&probe, plugins.join("probe.wasm")).expect("copy probe");
+    write_probe_fixtures(&plugins);
 
     let mut wasm = WasmConfig::default();
     wasm.apps.insert(
@@ -142,6 +160,7 @@ async fn replacing_a_worker_serves_the_next_request() {
     let _ = std::fs::remove_dir_all(&project);
     std::fs::create_dir_all(&plugins).expect("plugins dir");
     std::fs::copy(&probe, plugins.join("probe.wasm")).expect("copy probe");
+    write_probe_fixtures(&plugins);
 
     let mut wasm = WasmConfig::default();
     wasm.apps.insert(

@@ -195,6 +195,8 @@ pub struct FormState {
     pub notice: Option<MessageKey>,
     pub pending_write: Option<PendingWrite>,
     pub last_write: Option<WriteOutcome>,
+    pub allow_write: bool,
+    pub allow_create: bool,
     pub allow_submit: bool,
     pub allow_cancel: bool,
     pub allow_amend: bool,
@@ -643,7 +645,12 @@ const fn actions_of(state: &FormState) -> FormActions {
     // saving disable every transition for the duration of the request.
     let ready = state.meta.is_some() && !state.loading && !state.saving;
     FormActions {
-        can_save: ready,
+        can_save: ready
+            && if state.is_new {
+                state.allow_create
+            } else {
+                state.allow_write
+            },
         can_submit: ready
             && !state.is_new
             && !state.is_single
@@ -808,6 +815,8 @@ const fn apply_meta(state: &mut FormState, meta: &DynMeta) {
     // `is_submittable` is the DocType declaration: a stale or wrong wire flag
     // must never offer a transition the doctype does not have. The engine still
     // authorizes the actual permission on the write.
+    state.allow_write = meta.allow_write;
+    state.allow_create = meta.allow_create;
     state.allow_submit = meta.is_submittable && meta.allow_submit;
     state.allow_cancel = meta.is_submittable && meta.allow_cancel;
     state.allow_amend = meta.is_submittable && meta.allow_amend;

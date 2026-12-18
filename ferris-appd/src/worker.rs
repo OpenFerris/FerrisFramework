@@ -14,10 +14,7 @@ use ferris_wasm::{
 };
 use tokio::net::UnixStream;
 
-use crate::protocol::{
-    HostToWorker, ProcessDescriptor, ProcessMethod, ProcessRoute, WorkerToHost, read_frame,
-    write_frame,
-};
+use crate::protocol::{HostToWorker, ProcessDescriptor, WorkerToHost, read_frame, write_frame};
 
 /// Connect to the supervisor and serve the app until `Shutdown` or failure.
 ///
@@ -255,38 +252,12 @@ pub async fn run(
     Ok(())
 }
 
-/// Route ids a descriptor declares, for the supervisor's dispatch table.
+/// The descriptor the guest reports. Routes and API methods are fixture-backed
+/// metadata; the host enriches this descriptor from the world before mounting.
 fn process_descriptor(descriptor: &ferris_wasm::Descriptor) -> ProcessDescriptor {
-    let routes = descriptor
-        .routes()
-        .into_iter()
-        .map(|route| ProcessRoute {
-            id: route.id.clone(),
-            method: route.method.clone(),
-            path: route.path.clone(),
-            kind: match route.kind {
-                ferris_wasm::ferris::framework::descriptor_network::RouteKind::Http => "http",
-                ferris_wasm::ferris::framework::descriptor_network::RouteKind::Stream => "stream",
-            }
-            .to_string(),
-            auth: auth_name(route.auth.as_ref()),
-            body_limit: route.body_limit,
-        })
-        .collect();
-    let methods = descriptor
-        .methods()
-        .into_iter()
-        .map(|method| ProcessMethod {
-            name: method.name.clone(),
-            params: method.params.clone(),
-            returns: method.returns.clone(),
-            description: method.description.clone(),
-            overrides: method.overrides,
-        })
-        .collect();
     ProcessDescriptor {
-        routes,
-        methods,
+        routes: Vec::new(),
+        methods: Vec::new(),
         auth_mode: auth_name(Some(&descriptor.auth_mode())),
     }
 }

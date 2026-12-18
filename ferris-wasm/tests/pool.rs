@@ -254,6 +254,19 @@ async fn describe_runs_once_for_a_pool_of_many_instances() {
         return;
     };
     let store = store_with(4).await;
+    store.set_host_definitions(
+        "probe",
+        ferris_wasm::HostDefinitions {
+            routes: Vec::new(),
+            methods: vec![ferris_wasm::MethodSpec {
+                name: "probe.count".to_string(),
+                params: Vec::new(),
+                returns: "string".to_string(),
+                description: "The describe counter".to_string(),
+                overrides: false,
+            }],
+        },
+    );
     store
         .swap_load_with_name(&probe, "probe")
         .await

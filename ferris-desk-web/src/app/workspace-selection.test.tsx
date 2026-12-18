@@ -72,7 +72,7 @@ describe("workspace selection", () => {
     expect(sessionStorage.getItem(PICKED_WORKSPACE_STORAGE_KEY)).toBeNull();
   });
 
-  it("pins from an effect, the phase /workspace/:name uses on mount", () => {
+  it("pins from an effect, the phase /desk/workspace/:workspace uses on mount", () => {
     function EffectProbe() {
       createEffect(
         () => undefined,

@@ -153,6 +153,7 @@ fn an_empty_order_falls_back_to_name_ascending() {
 #[test]
 fn the_query_builds_the_same_request_as_the_desk() {
     let query = ListQuery {
+        fixed_filters: vec![filter("employee", FilterOp::Equals, "EMP-011")],
         filters: vec![filter("status", FilterOp::Equals, "Open")],
         quick_filters: vec![filter("owner", FilterOp::Equals, "ada")],
         search: "  invoice  ".to_string(),
@@ -173,13 +174,15 @@ fn the_query_builds_the_same_request_as_the_desk() {
     assert_eq!(request.search.as_deref(), Some("  invoice  "));
     assert_eq!(request.only_liked, Some(true));
 
-    // Advanced filters first, then quick rows, each as `[field, op, value, or]`.
+    // Fixed filters first, then advanced, then quick, each as
+    // `[field, op, value, or]`.
     let filters: Value =
         serde_json::from_str(request.filters.as_deref().expect("there are filters"))
             .expect("filters are JSON");
     assert_eq!(
         filters,
         serde_json::json!([
+            ["employee", "equals", "EMP-011", false],
             ["status", "equals", "Open", false],
             ["owner", "equals", "ada", false],
         ])
@@ -626,6 +629,30 @@ fn select_all_only_selects_the_loaded_rows() {
         !state.all_page_checked(),
         "an empty page is not all checked"
     );
+}
+
+#[test]
+fn fixed_filters_survive_clearing_the_user_filters() {
+    let mut state = initialised();
+    reduce(
+        &mut state,
+        ListCommand::SetFixedFilters(vec![filter("employee", FilterOp::Equals, "EMP-011")]),
+    );
+    reduce(
+        &mut state,
+        ListCommand::SetFilters(vec![filter("status", FilterOp::Equals, "Open")]),
+    );
+    assert_eq!(state.query.fixed_filters.len(), 1);
+    assert_eq!(state.query.filters.len(), 1);
+
+    reduce(&mut state, ListCommand::ClearFiltering);
+    assert_eq!(
+        state.query.fixed_filters.len(),
+        1,
+        "the route owns the fixed filter"
+    );
+    assert!(state.query.filters.is_empty());
+    assert!(state.query.search.is_empty());
 }
 
 #[test]

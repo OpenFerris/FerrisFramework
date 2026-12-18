@@ -51,7 +51,7 @@ pub fn run(mut args: ServeArgs, config: &CliConfig) -> Result<()> {
     }
     // A site serves its own copies (`sites/<site>/plugins/<app>/locales`), so a
     // per-site install translates that site only; a bench without a site reads
-    // the catalogue (`apps/<app>/locales`).
+    // the catalogue (`apps/<app>/locales` and `apps/<app>/world/locales`).
     let catalogues = match args.site.as_deref() {
         Some(name) => Some(super::site::manager(&effective).plugins_root(name)?),
         None => None,
@@ -130,14 +130,15 @@ pub(in crate::commands) fn settings_for(
 /// The catalogue directory a bench-level command reads.
 ///
 /// `apps/` when the bench has one; for a standalone project (`--standalone`),
-/// its own directory, where `locales/` sits next to `plugin.toml`.
-fn default_catalogue_root(config: &CliConfig) -> Option<std::path::PathBuf> {
+/// its own directory, whose source catalogues live in `world/locales/`.
+pub(crate) fn default_catalogue_root(config: &CliConfig) -> Option<std::path::PathBuf> {
     let apps = super::site::manager(config).apps_root().to_path_buf();
     if apps.is_dir() {
         return Some(apps);
     }
     let standalone = config.source.project_dir.clone();
     standalone
+        .join(ferris_core::site::TEMPLATE_WORLD)
         .join(ferris_core::site::LOCALES_DIR)
         .is_dir()
         .then_some(standalone)
@@ -191,7 +192,10 @@ pub(in crate::commands) fn settings_for_with_features(
 /// instead of refusing to boot: a locale is presentation, and a typo in
 /// `supported` must not take the API down. `ferris doctor` prints the set, so
 /// the typo is still visible.
-fn build_i18n(config: &crate::config::I18nConfig, catalogues: Option<&std::path::Path>) -> I18n {
+pub(crate) fn build_i18n(
+    config: &crate::config::I18nConfig,
+    catalogues: Option<&std::path::Path>,
+) -> I18n {
     let default = Locale::parse(&config.default_locale).unwrap_or_default();
     let supported: Vec<Locale> = config
         .supported
@@ -288,6 +292,21 @@ pub(in crate::commands) fn start(settings: ServerSettings, config: &CliConfig) -
 
     #[cfg(feature = "wasm")]
     if needs_plugin_boot(&settings) {
+        // A standalone built app consumes its source `world/` as the origin:
+        // mirror the durable metadata into `plugins/<app>/` before bootstrapping.
+        if config.apps.wasm_dir == std::path::Path::new("plugins")
+            && config.source.project_dir.join("Cargo.toml").is_file()
+            && config
+                .source
+                .project_dir
+                .join(ferris_core::site::TEMPLATE_WORLD)
+                .is_dir()
+        {
+            let package = super::build::package_name(&config.source.project_dir)?;
+            let worlds = super::plugin_world::plugins_dir(&config.source.project_dir, &config.apps);
+            let world = ferris_core::plugins::ensure_world_at(&worlds, &package)?;
+            super::plugin_world::ship_metadata(&config.source.project_dir, &world)?;
+        }
         let pool = match settings.pool.clone() {
             Some(pool) => pool,
             None => {

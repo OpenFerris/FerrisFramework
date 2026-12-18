@@ -5,14 +5,15 @@
  * `/api/desk-layout` (order, folders, hidden icons) and every edit is saved
  * there. Folders hold workspaces only, so opening one ends in a dialog.
  *
- * Arrange mode is a real mode, not a hover state: a workspace opens on
- * double-click (or Enter) while resting, and only in arrange mode does dragging
+ * Arrange mode is a real mode, not a hover state: a workspace opens on a
+ * single click (or Enter) while resting, and only in arrange mode does dragging
  * pick it up. The same moves are available as buttons — ← / →, a menu with
  * hide/unhide and filing, and rename/delete for folders — so a keyboard user
  * never needs a drag to arrange the desk.
  */
 
-import { useLocation, useNavigate } from "@solidjs/router";
+import { useLocation } from "@solidjs/router";
+import { useViewTransitionNavigate } from "@/app/view-transition";
 import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show } from "solid-js";
 
 import {
@@ -34,14 +35,11 @@ import { pinWorkspace } from "@/app/workspace-selection";
 import {
   fetchNavigation,
   invalidateNavigation,
+  peekNavigation,
   type Workspace,
 } from "@/lib/modules";
 import { pushToast } from "@/lib/effects";
-import {
-  fetchWorkspacePages,
-  markWorkspacesWithPages,
-  workspaceOpenRoute,
-} from "@/lib/workspaces";
+import { workspaceOpenRoute } from "@/lib/workspaces";
 import { DesktopIconGrid } from "@/components/dashboard/DesktopTiles";
 import { DeleteFolderDialog, FolderFormDialog } from "@/components/desktop/FolderDialogs";
 import {
@@ -51,6 +49,7 @@ import {
   fetchDeskIcons,
   folderOf,
   moveToFolder,
+  peekDeskIcons,
   saveDeskIcons,
   seededIcons,
 } from "@/lib/desktop";
@@ -60,7 +59,7 @@ import { createFolderController } from "./desktop/use-folders";
 type State = "loading" | "ready" | "error";
 
 export default function DesktopPage() {
-  const navigate = useNavigate();
+  const navigate = useViewTransitionNavigate();
   const location = useLocation();
 
   // `/desk/` is the same screen, but the address bar should name the canonical
@@ -74,12 +73,25 @@ export default function DesktopPage() {
     },
   );
 
-  const [state, setState] = createSignal<State>("loading");
+  // The desktop is the return screen for every workspace: seed the signals
+  // from the tab's caches so the grid paints on the first frame. `load()` still
+  // revalidates both in the background.
+  const initialNavigation = peekNavigation();
+  const initialLayout = peekDeskIcons();
+  const [state, setState] = createSignal<State>(
+    initialNavigation === null ? "loading" : "ready",
+  );
   const [failure, setFailure] = createSignal<string | null>(null);
   const [notice, setNotice] = createSignal<string | null>(null);
-  const [workspaces, setWorkspaces] = createSignal<Workspace[]>([]);
-  const [icons, setIcons] = createSignal<DeskIcon[]>([]);
-  const [canArrange, setCanArrange] = createSignal(false);
+  const [workspaces, setWorkspaces] = createSignal<Workspace[]>(
+    initialNavigation?.workspaces ?? [],
+  );
+  const [icons, setIcons] = createSignal<DeskIcon[]>(
+    initialNavigation === null
+      ? []
+      : initialLayout ?? seededIcons(initialNavigation.workspaces),
+  );
+  const [canArrange, setCanArrange] = createSignal(initialLayout !== null);
   const [editing, setEditing] = createSignal(false);
   const [selectedId, setSelectedId] = createSignal<string | null>(null);
 
@@ -93,36 +105,54 @@ export default function DesktopPage() {
   const [deleteId, setDeleteId] = createSignal<string | null>(null);
 
   let disposed = false;
-  let confirmed: DeskIcon[] = [];
+  let confirmed: DeskIcon[] = initialLayout ?? [];
   let loadToken = 0;
 
   const load = async (): Promise<void> => {
     const token = ++loadToken;
     const stale = (): boolean => disposed || token !== loadToken;
-    setState("loading");
+    // The desktop is the return screen for every workspace: paint the grid the
+    // tab already holds, then revalidate. Without this, every return flashed a
+    // skeleton and re-read a layout the previous visit had just fetched.
+    const cachedNavigation = peekNavigation();
+    const cachedLayout = peekDeskIcons();
+    if (cachedNavigation !== null) {
+      setWorkspaces(cachedNavigation.workspaces);
+      const icons =
+        cachedLayout !== null ? cachedLayout : seededIcons(cachedNavigation.workspaces);
+      setIcons(icons);
+      confirmed = icons;
+      setCanArrange(cachedLayout !== null);
+      setState("ready");
+    } else {
+      setState("loading");
+    }
     setFailure(null);
-    const [navigation, layout, pages] = await Promise.all([
+    const [navigation, layout] = await Promise.all([
       fetchNavigation(),
       fetchDeskIcons(),
-      fetchWorkspacePages(),
     ]);
     if (stale()) {
       return;
     }
     if (navigation === null) {
-      setFailure(st("components.form.field.server_unavailable"));
-      setState("error");
+      // A failed refresh keeps the cached grid; only a first load is an error.
+      if (cachedNavigation === null) {
+        setFailure(st("components.form.field.server_unavailable"));
+        setState("error");
+      }
       return;
     }
-    // A workspace with stored blocks opens its page; a failed page read leaves
-    // every tile on its first link, exactly the pre-page behaviour.
-    setWorkspaces(
-      pages.ok ? markWorkspacesWithPages(navigation.workspaces, pages.value) : navigation.workspaces,
-    );
+    setWorkspaces(navigation.workspaces);
     if (layout.ok) {
       setIcons(layout.value);
       confirmed = layout.value;
       setCanArrange(true);
+      setNotice(null);
+    } else if (cachedLayout !== null) {
+      // The cached arrangement is still usable; the next write or reload will
+      // revalidate it. Surface the failure as a notice, not a blank screen.
+      setNotice(layout.message);
     } else {
       setIcons(seededIcons(navigation.workspaces));
       confirmed = seededIcons(navigation.workspaces);
@@ -321,13 +351,7 @@ export default function DesktopPage() {
       onDragEnd={arrange.onDragEnd}
     >
       <div class="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-5 p-4 sm:p-6">
-        <PageHeader
-          title={st("nav.desk")}
-          description={tOr(
-            "desk.desktop.subtitle",
-            "Your workspaces, shortcuts and tools in one place.",
-          )}
-        />
+        <PageHeader title={st("nav.desk")} />
 
         <Show when={failure()}>
           {(message) => (
@@ -389,24 +413,11 @@ export default function DesktopPage() {
               </Empty>
             }
           >
-            <div class="grid gap-5 lg:grid-cols-[minmax(0,1fr)_18rem]">
-              <section class="rounded-lg border border-border bg-background p-4 sm:p-6">
-                <div class="mb-5 flex flex-wrap items-end justify-between gap-2">
-                  <div class="flex flex-col gap-0.5">
-                    <h2 class="text-sm font-semibold text-foreground">
-                      {tOr("desk.desktop.workspaces", "Workspaces")}
-                    </h2>
-                    <p class="text-xs text-muted-foreground">
-                      {tOr(
-                        "desk.desktop.workspaces_hint",
-                        "Double-click a tile to open it; Edit arranges the grid.",
-                      )}
-                    </p>
-                  </div>
-                  <Badge variant="secondary" size="sm">
-                    {shown().length}
-                  </Badge>
-                </div>
+            <div class="flex flex-col gap-5">
+              <section class="flex flex-col gap-4">
+                <h2 class="text-sm font-semibold text-foreground">
+                  {tOr("desk.desktop.workspaces", "Workspaces")}
+                </h2>
                 <DesktopIconGrid
                   icons={shown()}
                   editing={editing}
@@ -421,69 +432,8 @@ export default function DesktopPage() {
                 />
               </section>
 
-              <aside class="flex h-fit flex-col gap-4 rounded-lg border border-border bg-background p-5">
-                <div class="flex flex-col gap-1">
-                  <h2 class="text-sm font-semibold text-foreground">
-                    {tOr("desk.desktop.tools", "Desk tools")}
-                  </h2>
-                  <p class="text-xs text-muted-foreground">
-                    {tOr(
-                      "desk.desktop.tools_hint",
-                      "Arrange what you see, or open the controls behind the Desk.",
-                    )}
-                  </p>
-                </div>
-                <dl class="grid grid-cols-3 gap-2 text-center">
-                  <div class="rounded-xl border bg-muted/40 px-1 py-2">
-                    <dt class="text-[0.625rem] text-muted-foreground">
-                      {tOr("desk.desktop.workspaces", "Workspaces")}
-                    </dt>
-                    <dd class="text-lg font-semibold tabular-nums">{shown().length}</dd>
-                  </div>
-                  <div class="rounded-xl border bg-muted/40 px-1 py-2">
-                    <dt class="text-[0.625rem] text-muted-foreground">
-                      {tOr("desk.desktop.folders", "Folders")}
-                    </dt>
-                    <dd class="text-lg font-semibold tabular-nums">{folders().length}</dd>
-                  </div>
-                  <div class="rounded-xl border bg-muted/40 px-1 py-2">
-                    <dt class="text-[0.625rem] text-muted-foreground">
-                      {t("desk.desktop.hidden")}
-                    </dt>
-                    <dd class="text-lg font-semibold tabular-nums">{hidden().length}</dd>
-                  </div>
-                </dl>
-                <div class="flex flex-col gap-2">
-                  <Show when={canArrange()}>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      class="justify-start"
-                      onClick={startNewFolder}
-                    >
-                      <Icon name="folder" class="size-4" />
-                      {t("desk.desktop.new_folder")}
-                    </Button>
-                  </Show>
-                  <Button as="a" variant="ghost" size="sm" class="justify-start" href="/settings">
-                    <Icon name="settings" class="size-4" />
-                    {st("nav.settings")}
-                  </Button>
-                  <Button
-                    as="a"
-                    variant="ghost"
-                    size="sm"
-                    class="justify-start"
-                    href="/settings/about"
-                  >
-                    <Icon name="book" class="size-4" />
-                    {st("desk.sidebar.getting_started")}
-                  </Button>
-                </div>
-              </aside>
-
               <Show when={editing() && hidden().length > 0}>
-                <section class="flex flex-col gap-3 lg:col-span-2">
+                <section class="flex flex-col gap-3">
                   <div class="flex items-center gap-2">
                     <h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
                       {t("desk.desktop.hidden")}
@@ -515,11 +465,11 @@ export default function DesktopPage() {
         open={folderDialog.open()}
         title={folderDialog.label()}
         onClose={folderDialog.close}
-        class="w-[30rem] max-w-[calc(100vw-2rem)]"
+        class="h-[32rem]! w-[34rem]! max-w-[calc(100vw-2rem)]! grid-rows-[auto_minmax(0,1fr)] sm:max-w-[34rem]!"
       >
         <div
           data-folder-scope={folderDialog.id() ?? ""}
-          class="max-h-[22rem] overflow-y-auto overscroll-contain"
+          class="min-h-0 overflow-y-auto overscroll-contain"
         >
           <Show
             when={folderDialog.members().length > 0}

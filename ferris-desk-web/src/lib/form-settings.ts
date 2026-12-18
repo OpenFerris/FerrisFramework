@@ -67,6 +67,10 @@ export function readDocSettings(meta: unknown): DocSettings {
     if (key === "search_fields" || key === "kanban_card_fields") {
       return listText(source[key]);
     }
+    if (key === "default_view") {
+      const declared = textOf(source[key]).trim();
+      return declared === "" ? "list" : declared;
+    }
     return textOf(source[key]);
   };
   return Object.fromEntries(DOC_SETTING_KEYS.map((key) => [key, read(key)])) as DocSettings;

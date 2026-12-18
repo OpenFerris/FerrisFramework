@@ -4,7 +4,7 @@
  * A route can name more than one workspace: `/desk/Selling/Item` belongs to
  * every workspace whose module is `Selling`, so the URL alone cannot decide
  * which one is active. This small store records the explicit choice made when
- * a workspace is opened (a desk tile, the switcher or `/workspace/{name}`) and
+ * a workspace is opened (a desk tile, the switcher or `/desk/workspace/{name}`) and
  * keeps it in `sessionStorage` so reloading a shared route leaves the same rail
  * in place.
  *

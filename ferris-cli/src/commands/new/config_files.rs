@@ -106,7 +106,7 @@ pub(super) fn render_app_catalogue(name: &str) -> String {
     format!(
         r#"# Translation catalogue for {name}.
 #
-# Add a file per tag (for example `locales/es.toml`) and the matching
+# Add a file per tag (for example `world/locales/es.toml`) and the matching
 # `Declaration::Locale` in `describe()`; the installer rejects a declaration
 # and a directory that disagree.
 "doctype.Task.label" = "Task"
@@ -119,9 +119,12 @@ pub(super) fn render_app_catalogue(name: &str) -> String {
     )
 }
 
-/// Write `locales/en.toml`, the catalogue the scaffold's descriptor declares.
+/// Write `world/locales/en.toml`, the catalogue the scaffold's descriptor
+/// declares.
 pub(super) fn write_locales(app_dir: &Path, name: &str) -> Result<()> {
-    let dir = app_dir.join(ferris_core::site::LOCALES_DIR);
+    let dir = app_dir
+        .join(ferris_core::site::TEMPLATE_WORLD)
+        .join(ferris_core::site::LOCALES_DIR);
     fs::create_dir_all(&dir)?;
     let path = dir.join("en.toml");
     if !path.exists() {
@@ -137,8 +140,10 @@ pub(super) fn write_locales(app_dir: &Path, name: &str) -> Result<()> {
 /// The scaffold grants the administrator full rights and leaves a commented
 /// example for another role.
 pub(super) fn write_docperm(app_dir: &Path, _name: &str) -> Result<()> {
+    let world = app_dir.join(ferris_core::site::TEMPLATE_WORLD);
+    fs::create_dir_all(&world)?;
     fs::write(
-        app_dir.join("docperm.toml"),
+        world.join("docperm.toml"),
         r#"# Access rules applied when a site installs this app.
 #
 # One [[permissions]] entry per role and DocType, same shape as

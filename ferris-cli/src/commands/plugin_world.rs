@@ -1,11 +1,12 @@
 //! Apply the metadata a plugin keeps in its world.
 //!
-//! A plugin's durable metadata lives in files under its **world**
-//! (`plugins/<app>/`): `doctypes/`, `fixtures/` (including `Workflow` rows),
-//! `hooks.json`,
-//! `reports/`, `print_formats/`, `server_scripts/`, `client_scripts/`, `actions/`
-//! and `customizations/`. The host reads them there and the database is a
-//! projection: `ferris app install`, `ferris site install-app` and
+//! A plugin's durable metadata lives in files under its **world** (`world/` in
+//! the app source and package, `plugins/<app>/` at runtime):
+//! `doctypes/`, `fixtures/` (including `Workflow` rows), `hooks.json`,
+//! `reports/`, `print_formats/`, `server_scripts/`, `client_scripts/`,
+//! `actions/`, `locales/`, `customizations/`, `docperm.toml`, `grants.toml`
+//! and the `plugin.toml` manifest. The host reads them there and the database
+//! is a projection: `ferris app install`, `ferris site install-app` and
 //! `ferris migrate` copy the tree into the world and apply it; `serve`/`dev`
 //! apply it before a component is published.
 //!
@@ -39,13 +40,19 @@ use ferris_schema::contract::customization::WorldCustomization;
 use ferris_schema::customization::{CustomField, PropertySetter};
 use tracing::{debug, info};
 
-/// The metadata entries an app keeps at its source root and ships into its
-/// world, in the contract's order.
+/// The metadata entries an app keeps in its `world/` directory, in the
+/// contract's order. `customizations/`, `locales/`, `docperm.toml`,
+/// `grants.toml` and `plugin.toml` live in the same world tree and travel with
+/// the metadata.
 ///
 /// The names come from [`ferris_api::app_metadata`] so the writer here and the
-/// reader there cannot drift. `customizations/` and `locales/` are not part of
-/// this list: they already have their own copy paths.
-pub const METADATA_ENTRIES: [&str; 8] = [
+/// reader there cannot drift.
+pub const DOCPERM_FILE: &str = "docperm.toml";
+pub const GRANTS_FILE: &str = "grants.toml";
+pub const CUSTOMIZATIONS_DIR: &str = "customizations";
+pub const LOCALES_DIR: &str = "locales";
+
+pub const METADATA_ENTRIES: [&str; 13] = [
     DOCTYPES_DIR,
     FIXTURES_DIR,
     HOOKS_FILE,
@@ -54,6 +61,11 @@ pub const METADATA_ENTRIES: [&str; 8] = [
     SERVER_SCRIPTS_DIR,
     CLIENT_SCRIPTS_DIR,
     ACTIONS_DIR,
+    LOCALES_DIR,
+    CUSTOMIZATIONS_DIR,
+    DOCPERM_FILE,
+    GRANTS_FILE,
+    ferris_core::site::PLUGIN_MANIFEST,
 ];
 
 /// Whether a pass applies a world's exported `customizations/`.
@@ -372,40 +384,44 @@ pub async fn apply_all_metadata(
     Ok(applied)
 }
 
-/// Copy the metadata tree of a package into a world.
+/// Copy the metadata tree of a package's `world/` into a runtime world.
 ///
 /// `package` is the app source (`apps/<app>/` in a bench) or an installed
-/// package directory; the tree may sit next to `plugin.toml` or inside its
-/// `world/` template (which is what `ferris build` writes). Both layouts are
-/// accepted, and the first one wins.
+/// package directory. The single source is `package/world/` (the `world/`
+/// template `ferris build` produces): metadata next to `plugin.toml` is never
+/// read, so a hand-copied root entry cannot shadow the world.
 ///
-/// `destination` is the world the runtime reads. It mirrors the package: an
-/// existing entry is replaced, and an entry the package no longer carries is
-/// removed, so a file deleted from the source stops being applied. The world is
-/// a copy of the files, never their second source of truth. Returns how many
-/// entries were written or removed.
+/// `destination` is the world the runtime reads. It mirrors the source world:
+/// an existing entry is replaced, and an entry the source no longer carries is
+/// removed, so a file deleted from `world/` stops being applied. The runtime
+/// world is a projection of the source, never a second source of truth.
+/// Returns how many entries were written or removed.
 ///
 /// # Errors
 ///
-/// The destination cannot be created, written or cleaned.
+/// The package has no `world/` directory, or the destination cannot be
+/// created, written or cleaned.
 pub fn ship_metadata(package: &Path, destination: &Path) -> Result<usize> {
+    let source_root = package.join(ferris_core::site::TEMPLATE_WORLD);
+    if !source_root.is_dir() {
+        anyhow::bail!(
+            "the app package {} has no world/ directory to ship metadata from",
+            package.display()
+        );
+    }
     let mut shipped = 0;
     for entry in METADATA_ENTRIES {
-        let source = [package.join(entry), package.join("world").join(entry)]
-            .into_iter()
-            .find(|path| path.exists());
+        let source = source_root.join(entry);
         let target = destination.join(entry);
-        let Some(source) = source else {
-            // The package no longer ships this entry: the world must not keep
-            // applying a copy the operator deleted.
+        if !source.exists() {
+            // The source world no longer carries this entry: the runtime world
+            // must not keep applying a copy the operator deleted.
             if remove_entry(&target)? {
                 shipped += 1;
             }
             continue;
-        };
+        }
         if source == target {
-            // A bench app installed into its own directory: the runtime reads
-            // the same tree, so there is nothing to copy.
             continue;
         }
         if source.is_dir() {
@@ -1155,21 +1171,30 @@ mod tests {
     }
 
     #[test]
-    fn shipping_metadata_copies_a_source_root_into_the_world() {
+    fn shipping_metadata_mirrors_the_world_directory_only() {
         let root = scratch_dir("metadata-ship");
         let package = root.join("package");
+        let source_world = package.join("world");
+        std::fs::create_dir_all(source_world.join("doctypes")).unwrap();
+        std::fs::write(source_world.join("doctypes/task.json"), "{}").unwrap();
+        std::fs::write(source_world.join("hooks.json"), "{}").unwrap();
+        // A legacy copy at the package root must be ignored: `world/` is the
+        // single source.
         std::fs::create_dir_all(package.join("doctypes")).unwrap();
-        std::fs::write(package.join("doctypes/task.json"), "{}").unwrap();
-        std::fs::write(package.join("hooks.json"), "{}").unwrap();
-        let world = root.join("world");
+        std::fs::write(package.join("doctypes/root.json"), "{}").unwrap();
+        let world = root.join("runtime/demo");
 
         let shipped = ship_metadata(&package, &world).unwrap();
-        assert_eq!(shipped, 2, "the two entries the package carries");
+        assert_eq!(shipped, 2, "the two entries the source world carries");
         assert!(world.join("doctypes/task.json").is_file());
         assert!(world.join("hooks.json").is_file());
+        assert!(
+            !world.join("doctypes/root.json").exists(),
+            "metadata at the package root is not a second source"
+        );
 
-        // A world is the source of truth: removing the file stops it applying.
-        std::fs::remove_file(package.join("doctypes/task.json")).unwrap();
+        // Removing the file from `world/` stops it applying in the runtime.
+        std::fs::remove_file(source_world.join("doctypes/task.json")).unwrap();
         ship_metadata(&package, &world).unwrap();
         assert!(
             !world.join("doctypes/task.json").exists(),
@@ -1178,7 +1203,7 @@ mod tests {
 
         // And the whole entry disappears with it, so a later install cannot
         // resurrect a directory the operator deleted.
-        std::fs::remove_dir_all(package.join("doctypes")).unwrap();
+        std::fs::remove_dir_all(source_world.join("doctypes")).unwrap();
         ship_metadata(&package, &world).unwrap();
         assert!(
             !world.join("doctypes").exists(),
@@ -1186,8 +1211,222 @@ mod tests {
         );
         assert!(
             world.join("hooks.json").is_file(),
-            "the entries still in the package are untouched"
+            "the entries still in source world are untouched"
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Fixtures seed every runtime definition DocType (routes, methods, widgets,
+    /// dashboards, workspaces, folders and UI extensions) with one apply pass;
+    /// the DB readers and the bundle projection see the same rows.
+    #[tokio::test]
+    #[allow(clippy::too_many_lines)] // one self-contained fixture bundle and its readers
+    async fn definition_fixtures_seed_the_runtime_registries() {
+        let pool = ferris_db::memory_db().await.unwrap();
+        let root = scratch_dir("definition-fixtures");
+        let suffix = uuid::Uuid::new_v4().simple().to_string();
+        let app_owner = format!("demo-{suffix}");
+        let world = root.join(&app_owner);
+        std::fs::create_dir_all(world.join("fixtures")).unwrap();
+        std::fs::write(
+            world.join("fixtures/definitions.json"),
+            format!(
+                r#"{{
+  "doctype": "Route",
+  "records": [
+    {{ "name": "app-{suffix}", "method": "*", "path": "/apps/{app_owner}", "kind": "http" }}
+  ]
+}}"#
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            world.join("fixtures/methods.json"),
+            format!(
+                r#"{{
+  "doctype": "Method",
+  "records": [
+    {{ "name": "{app_owner}.ping", "params": [], "returns": "string", "description": "Ping" }}
+  ]
+}}"#
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            world.join("fixtures/folders.json"),
+            r#"{
+  "doctype": "Folder",
+  "records": [{ "name": "demo-folder", "label": "Demo", "icon": "package" }]
+}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            world.join("fixtures/widgets.json"),
+            format!(
+                r#"{{
+  "doctype": "Widget",
+  "records": [
+    {{
+      "name": "{app_owner}.kpi",
+      "label": "KPI",
+      "app": "{app_owner}",
+      "widget_name": "kpi",
+      "component": "demo-kpi",
+      "kind": "stat",
+      "span": 16,
+      "rows": 3,
+      "mobile_span": 9,
+      "mobile_rows": 5
+    }}
+  ]
+}}"#
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            world.join("fixtures/dashboards.json"),
+            format!(
+                r#"{{
+  "doctype": "Dashboard",
+  "records": [
+    {{
+      "name": "board-{suffix}",
+      "label": "Board",
+      "route": "/board-{suffix}",
+      "widgets": [
+        {{
+          "widget_id": "kpi",
+          "widget": "{app_owner}.kpi",
+          "span": 16,
+          "col": 0,
+          "row": 0,
+          "rows": 3
+        }}
+      ],
+      "mobile_widgets": [
+        {{
+          "widget_id": "kpi",
+          "widget": "{app_owner}.kpi",
+          "span": 9,
+          "col": 0,
+          "row": 0,
+          "rows": 5
+        }}
+      ]
+    }}
+  ]
+}}"#
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            world.join("fixtures/workspaces.json"),
+            format!(
+                r#"{{
+  "doctype": "Workspace",
+  "records": [
+    {{
+      "name": "ws-{suffix}",
+      "label": "Workspace",
+      "title": "Workspace",
+      "module": "{app_owner}",
+      "icon": "package",
+      "folder": "demo-folder",
+      "type": "Workspace",
+      "standard": true,
+      "public": true,
+      "links": [
+        {{
+          "type": "Link",
+          "label": "Docs",
+          "link_type": "DocType",
+          "link_to": "ToDo"
+        }}
+      ]
+    }}
+  ]
+}}"#
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            world.join("fixtures/ui.json"),
+            format!(
+                r#"{{
+  "doctype": "UI Extension",
+  "records": [
+    {{
+      "name": "view-{suffix}",
+      "slot": "form.view",
+      "target_doctype": "ToDo",
+      "component": "demo-view",
+      "label": "Demo view",
+      "props": [["mode", "compact"]],
+      "requires": null
+    }}
+  ]
+}}"#
+            ),
+        )
+        .unwrap();
+
+        let applied = apply_world_metadata(&pool, &world, Customizations::Skip)
+            .await
+            .expect("definition fixtures apply");
+        assert!(applied.report.fixtures.created >= 7, "{:?}", applied.report);
+
+        let definitions = ferris_wasm::HostDefinitions::from_bundle(&applied.bundle)
+            .expect("route and method definitions project");
+        assert_eq!(definitions.routes.len(), 1);
+        assert_eq!(definitions.routes[0].path, format!("/apps/{app_owner}"));
+        assert_eq!(definitions.methods.len(), 1);
+        assert_eq!(definitions.methods[0].name, format!("{app_owner}.ping"));
+
+        let widgets = ferris_api::widgets::list_apps(&pool)
+            .await
+            .expect("widget rows read");
+        let widget_app = widgets
+            .iter()
+            .find(|app| app.owner == app_owner)
+            .expect("fixture widget owner");
+        assert_eq!(widget_app.widgets[0].name, "kpi");
+        assert_eq!(
+            widget_app.widgets[0].mobile_size,
+            Some(ferris_schema::contract::GridSize { span: 9, rows: 5 })
+        );
+
+        let dashboards = ferris_api::dashboards::db_apps(&pool).await;
+        let board_app = dashboards
+            .iter()
+            .find(|app| app.owner == app_owner)
+            .expect("fixture dashboard owner");
+        assert_eq!(board_app.dashboards[0].widgets[0].span, Some(16));
+        assert_eq!(board_app.dashboards[0].mobile_widgets[0].span, Some(9));
+
+        let extensions = ferris_api::ui_extensions_store::db_apps(&pool)
+            .await
+            .expect("ui extension rows read");
+        let extension_app = extensions
+            .iter()
+            .find(|app| app.owner == app_owner)
+            .expect("fixture extension owner");
+        assert_eq!(extension_app.extensions[0].component, "demo-view");
+        assert_eq!(extension_app.extensions[0].doctype.as_deref(), Some("ToDo"));
+
+        let folders = ferris_api::workspace_store::load_folders(&pool)
+            .await
+            .expect("folder rows read");
+        assert!(folders.iter().any(|folder| folder.name == "demo-folder"));
+        let pages = ferris_api::workspace_store::load_pages(&pool)
+            .await
+            .expect("workspace rows read");
+        let page = pages
+            .iter()
+            .find(|page| page.spec.name == format!("ws-{suffix}"))
+            .expect("fixture workspace");
+        assert_eq!(page.spec.folder.as_deref(), Some("demo-folder"));
+        assert_eq!(page.spec.items[0].doctype.as_deref(), Some("ToDo"));
+
         let _ = std::fs::remove_dir_all(&root);
     }
 }

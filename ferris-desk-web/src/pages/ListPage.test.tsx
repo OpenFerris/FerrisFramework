@@ -33,6 +33,8 @@ const state = vi.hoisted(() => ({
 
 vi.mock("@solidjs/router", () => ({
   useNavigate: () => vi.fn(),
+  useParams: () => ({ module: "Projects", doctype: "Task" }),
+  useLocation: () => ({ pathname: "/desk/Projects/Task", search: "" }),
 }));
 
 vi.mock("@/app/session", () => ({
@@ -225,7 +227,10 @@ vi.mock("@/pages/list/use-list-view", () => ({
     missing: () => null,
     advanced: () => state.advanced,
     quick: () => state.quick,
+    fixedFilters: () => [],
     search: () => "",
+    scrollRevision: () => 0,
+    resetScroll: () => undefined,
     bulkBatch: () => 0,
     setBulkBatch: () => undefined,
     importOpen: () => false,
@@ -240,8 +245,7 @@ vi.mock("@/pages/list/use-list-view", () => ({
     applySearch: () => undefined,
     clearFilters: () => undefined,
     toggleOnlyLiked: () => undefined,
-    setPage: () => undefined,
-    setPageSize: () => undefined,
+    loadMore: () => undefined,
     toggleRow: () => undefined,
     selectedRows: () => [],
     exportRows: () => undefined,

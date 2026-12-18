@@ -8,11 +8,14 @@
  * actions) and paints the table.
  */
 
-import { useNavigate } from "@solidjs/router";
-import { createMemo, createTrackedEffect, lazy, Loading, onCleanup, Show } from "solid-js";
+import { useViewTransitionNavigate } from "@/app/view-transition";
+import { createMemo, createTrackedEffect, For, lazy, Loading, onCleanup, Show } from "solid-js";
 
 import { useSession } from "@/app/session";
-import { tOr } from "@/app/text";
+import { useRememberCollectionView } from "@/app/collection-view";
+import { useDeskRoutes, useWorkspaceRoute } from "@/app/workspace-route";
+import { t, tOr } from "@/app/text";
+import { Badge } from "@/components/ui/badge";
 import { MissingArtifact } from "@/components/MissingArtifact";
 import { useFormBar, type FormBarSwitcher } from "@/components/form/form-bar";
 import { BulkFailureBanner, BulkRunningBanner, ErrorBanner } from "@/components/list/ListBanners";
@@ -32,9 +35,10 @@ import {
 } from "@/lib/collection-surface";
 import { visibleActions, type DeclaredAction } from "@/lib/form-doctype";
 import { viewModes } from "@/lib/list-views";
-import { asRow, documentPath, type Row } from "@/lib/rows";
+import { asRow, type Row } from "@/lib/rows";
 import { useListView } from "@/pages/list/use-list-view";
 import { useCustomPermissions } from "@/lib/custom-permissions";
+import type { ListFilter } from "@/types/bridge";
 
 // A Single opens the document form in place. Loading it only when a
 // Single is actually rendered keeps the form bundle out of every list.
@@ -54,7 +58,7 @@ const BulkDeleteDialog = lazy(async () => ({
 }));
 
 export default function ListPage() {
-  const navigate = useNavigate();
+  const navigate = useViewTransitionNavigate();
   const session = useSession();
   // The one runner the shell provides: the list's bar, its row menus and the
   // confirmation/parameter dialogs all execute through it.
@@ -79,6 +83,9 @@ export default function ListPage() {
     missing,
     advanced,
     quick,
+    fixedFilters,
+    scrollRevision,
+    resetScroll,
     bulkBatch,
     setBulkBatch,
     importOpen,
@@ -92,14 +99,33 @@ export default function ListPage() {
     applyQuickFilters,
     clearFilters,
     toggleOnlyLiked,
-    setPage,
-    setPageSize,
+    loadMore,
     toggleRow,
     selectedRows,
     exportRows,
     exportFiltered,
     filtered,
   } = useListView();
+
+  useRememberCollectionView(
+    doctype,
+    "list",
+    () => meta() !== null && !single(),
+  );
+
+  const routes = useDeskRoutes();
+  const workspace = useWorkspaceRoute();
+  const fixedFilterLabel = (filter: ListFilter): string => {
+    const field = filterFields().find((entry) => entry.fieldname === filter.field);
+    const label =
+      field?.label ??
+      filter.field
+        .split("_")
+        .filter((part) => part !== "")
+        .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+        .join(" ");
+    return `${label} ${filter.op} ${filter.value}`;
+  };
 
   const { engagement, likePending, toggleLike } = createListEngagement(
     doctype,
@@ -121,7 +147,7 @@ export default function ListPage() {
    * route is always the `list` mode.
    */
   const switcher = createMemo<FormBarSwitcher | null>(() => {
-    const modes = viewModes(meta(), moduleName(), doctype());
+    const modes = viewModes(meta(), moduleName(), doctype(), workspace?.name);
     if (modes.length <= 1) {
       return null;
     }
@@ -151,8 +177,14 @@ export default function ListPage() {
     }),
   );
 
-  /** A method may have changed rows; a route/widget has already left the page. */
-  const refreshList = () => void send("Reload");
+  /**
+   * A method may have changed rows; a route/widget has already left the page.
+   * The reload starts the prefix over, so the viewport returns to the top.
+   */
+  const refreshList = () => {
+    resetScroll();
+    void send("Reload");
+  };
 
   /**
    * The surface a collection action receives: the checked names, the applied
@@ -214,7 +246,7 @@ export default function ListPage() {
     const canNew = canCreate();
     const canErase = canDelete();
     const canEdit = canWrite();
-    const pageRows = (): Row[] => (view()?.rows ?? []).map(asRow);
+    const loadedRows = (): Row[] => (view()?.rows ?? []).map(asRow);
     // The Desk's list bar: the reload icon and the export dropdown, then one
     // primary that is "New" when nothing is selected and the selection menu
     // when rows are checked (`TopBarAction::SelectionMenu`). The page body is
@@ -259,7 +291,7 @@ export default function ListPage() {
               label: tOr("views.common.new", "New"),
               icon: "plus" as const,
               disabled: false,
-              run: () => void navigate(documentPath(moduleName(), doctype(), "new")),
+              run: () => void navigate(routes.document(doctype(), "new")),
             }
           : null;
     const actionParts = collectionActionBar({
@@ -277,7 +309,7 @@ export default function ListPage() {
         {
           icon: "refresh",
           label: tOr("views.common.reload", "Reload"),
-          run: () => void send("Reload"),
+          run: refreshList,
         },
         ...(meta()?.allowImport === true
           ? [
@@ -314,8 +346,8 @@ export default function ListPage() {
                     run: () => void exportFiltered("json"),
                   },
                   {
-                    label: tOr("views.list.export_page", "Export page"),
-                    run: () => void exportRows(pageRows()),
+                    label: tOr("views.list.export_page", "Export loaded rows"),
+                    run: () => void exportRows(loadedRows()),
                   },
                   // With nothing checked there is no selection to export: the
                   // row is absent, not drawn inert.
@@ -352,7 +384,10 @@ export default function ListPage() {
     <Show when={!single()} fallback={<FormPage />}>
     <section
       aria-label={meta()?.name ?? doctype()}
-      class="mx-auto flex h-full min-h-0 w-full min-w-0 flex-col gap-4 p-4"
+      class={[
+        "ferris-list-page mx-auto flex h-full min-h-0 w-full min-w-0 flex-col gap-4 p-4",
+        { "ferris-content-enter": view() !== null },
+      ]}
     >
 
       <Show when={missing()}>{(wasm) => <MissingArtifact failure={wasm()} />}</Show>
@@ -371,6 +406,18 @@ export default function ListPage() {
         {(current) => (
           <>
             <div class="p-3">
+              <Show when={fixedFilters().length > 0}>
+                <div class="mb-3 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                  <span>{t("desk.workspace.fixed_filters")}</span>
+                  <For each={fixedFilters()}>
+                    {(filter) => (
+                      <Badge variant="secondary" size="sm">
+                        {fixedFilterLabel(filter)}
+                      </Badge>
+                    )}
+                  </For>
+                </div>
+              </Show>
               <ListToolbar
                 view={current()}
                 allColumns={allColumns()}
@@ -403,9 +450,7 @@ export default function ListPage() {
             </Show>
 
             <Show when={projection().bulkFailure === null ? current().error : null}>
-              {(message) => (
-                <ErrorBanner message={message()} onRetry={() => void send("Reload")} />
-              )}
+              {(message) => <ErrorBanner message={message()} onRetry={refreshList} />}
             </Show>
 
             <div class="flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden">
@@ -422,15 +467,18 @@ export default function ListPage() {
                 filtered={filtered()}
                 onlyLiked={onlyLiked()}
                 canCreate={canCreate()}
-                onPage={setPage}
-                onPageSize={setPageSize}
-                onSort={(field) => void send({ ToggleSort: { field } })}
+                scrollRevision={scrollRevision()}
+                onLoadMore={loadMore}
+                onSort={(field) => {
+                  resetScroll();
+                  void send({ ToggleSort: { field } });
+                }}
                 onSelectAll={(checked) => void send({ SelectAllVisible: checked })}
                 onSelectRow={toggleRow}
                 onToggleLike={(name) => void toggleLike(name)}
                 onToggleOnlyLiked={toggleOnlyLiked}
-                onOpen={(name) => void navigate(documentPath(moduleName(), doctype(), name))}
-                onCreate={() => void navigate(documentPath(moduleName(), doctype(), "new"))}
+                onOpen={(name) => void navigate(routes.document(doctype(), name))}
+                onCreate={() => void navigate(routes.document(doctype(), "new"))}
                 onClearFilters={clearFilters}
                 rowActions={rowActions()}
                 rowActionEnabled={rowActionEnabled}
@@ -451,7 +499,7 @@ export default function ListPage() {
                   doctype={doctype()}
                   meta={current()}
                   onClose={() => setImportOpen(false)}
-                  onImported={() => void send("Reload")}
+                  onImported={refreshList}
                 />
               </Show>
               <Show when={bulkUpdateOpen()}>
@@ -461,7 +509,7 @@ export default function ListPage() {
                   names={view()?.selected ?? []}
                   meta={current()}
                   onClose={() => setBulkUpdateOpen(false)}
-                  onUpdated={() => void send("Reload")}
+                  onUpdated={refreshList}
                 />
               </Show>
             </>
