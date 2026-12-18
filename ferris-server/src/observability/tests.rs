@@ -1,5 +1,6 @@
 //! Regression tests for the observability producers.
 
+use super::logs::plugin_target;
 use super::{
     Mirrors, client_ip, is_external_api_request, should_log, system_ctx, upsert, view_target,
     write_doc,
@@ -25,7 +26,7 @@ fn view_target_only_matches_document_reads() {
 #[test]
 fn asset_prefixes_are_not_logged() {
     assert!(!should_log("/static/desk.css", 200));
-    assert!(!should_log("/pkg/ferris-web.js", 200));
+    assert!(!should_log("/pkg/desk_form.js", 200));
     assert!(!should_log(
         "/plugins/solmecbox/asset/ui/rule-chain/index.js",
         200
@@ -161,6 +162,7 @@ async fn memory_pool() -> Db {
         idle_timeout_secs: 300,
         max_lifetime_secs: 3600,
         ssl_mode: ferris_core::SslMode::Disable,
+        slow_query_ms: 500,
         schema: None,
     })
     .await
@@ -201,6 +203,139 @@ async fn path_log_rows_are_persisted_through_the_engine() {
     );
 }
 
+#[test]
+fn app_paths_resolve_to_an_app_and_export() {
+    assert_eq!(
+        plugin_target("/api/plugins/crm/customers/1"),
+        (Some("crm".to_string()), Some("handle-request".to_string()))
+    );
+    assert_eq!(
+        plugin_target("/plugins/crm"),
+        (Some("crm".to_string()), Some("describe".to_string()))
+    );
+    assert_eq!(
+        plugin_target("/api/resource/ToDo"),
+        (None, None),
+        "a framework path has no app"
+    );
+}
+
+/// The `Path Log` declaration owns `app`, `export` and `request_id` columns, so
+/// a row that carries them round-trips through the engine (and the lazy
+/// `ALTER TABLE` path adds them to a table created by an older build).
+#[tokio::test]
+async fn path_log_persists_app_export_and_request_id() {
+    crate::doctypes::register_doctypes();
+    let pool = memory_pool().await;
+    write_doc(
+        &pool,
+        "Path Log",
+        serde_json::json!({
+            "method": "POST",
+            "path": "/api/plugins/crm/customers",
+            "status_code": 201,
+            "duration_ms": 12,
+            "user": "Administrator",
+            "ip_address": "127.0.0.1",
+            "app": "crm",
+            "export": "handle-request",
+            "request_id": "req-42",
+        }),
+    )
+    .await
+    .expect("Path Log row with the app columns");
+
+    let engine = DocumentEngine::new(pool.clone());
+    let ctx = system_ctx("Path Log");
+    let (rows, total) = engine
+        .list(&ctx, &ListQuery::default())
+        .await
+        .expect("Path Log can be listed");
+    assert_eq!(total, 1);
+    let row = &rows[0];
+    assert_eq!(row.get("app").and_then(Value::as_str), Some("crm"));
+    assert_eq!(
+        row.get("export").and_then(Value::as_str),
+        Some("handle-request")
+    );
+    assert_eq!(
+        row.get("request_id").and_then(Value::as_str),
+        Some("req-42")
+    );
+}
+
+/// Retention deletes only `Path Log` rows older than the cutoff. `Error Log`
+/// and the other audit tables are deliberately outside its scope.
+#[tokio::test]
+async fn retention_removes_only_rows_older_than_the_cutoff() {
+    crate::doctypes::register_doctypes();
+    let pool = memory_pool().await;
+    let now = ferris_document::chrono::Utc::now().timestamp();
+    let old = write_doc(
+        &pool,
+        "Path Log",
+        serde_json::json!({
+            "method": "GET",
+            "path": "/old",
+            "status_code": 200,
+            "duration_ms": 1,
+            "user": "Administrator",
+            "ip_address": "",
+        }),
+    )
+    .await
+    .expect("old Path Log row");
+    let recent = write_doc(
+        &pool,
+        "Path Log",
+        serde_json::json!({
+            "method": "GET",
+            "path": "/recent",
+            "status_code": 200,
+            "duration_ms": 1,
+            "user": "Administrator",
+            "ip_address": "",
+        }),
+    )
+    .await
+    .expect("recent Path Log row");
+
+    // The engine stamped both rows with `now`; rewrite just the column under
+    // test, the same one retention compares against.
+    set_creation(&pool, &old, now - 40 * 86_400).await;
+    set_creation(&pool, &recent, now - 1 * 86_400).await;
+
+    let deleted = super::logs::purge_older_than(&pool, now - 30 * 86_400)
+        .await
+        .expect("retention runs");
+    assert_eq!(deleted, 1, "only the row past the cutoff was deleted");
+
+    let engine = DocumentEngine::new(pool.clone());
+    let ctx = system_ctx("Path Log");
+    let (rows, total) = engine
+        .list(&ctx, &ListQuery::default())
+        .await
+        .expect("Path Log can be listed");
+    assert_eq!(total, 1);
+    assert_eq!(
+        rows[0].get("name").and_then(Value::as_str),
+        Some(recent.as_str())
+    );
+}
+
+async fn set_creation(pool: &Db, name: &str, at: i64) {
+    let table = ferris_schema::migration::document_table("Path Log").expect("Path Log table");
+    let quoted = ferris_db::sql::Ident::new(&table)
+        .expect("valid table identifier")
+        .quote(pool.dialect());
+    pool.execute(&ferris_db::Stmt::new(
+        format!("UPDATE {quoted} SET creation = ? WHERE name = ?"),
+        vec![Value::from(at), Value::from(name)],
+    ))
+    .await
+    .expect("creation column updated");
+}
+
 /// SRV7 regression: the mirror path creates once and updates on the next tick
 /// instead of duplicating the row.
 #[tokio::test]
@@ -232,8 +367,8 @@ async fn mirrors_update_in_place() {
         .expect("RQ Job can be listed");
     assert_eq!(total, 1, "the second tick updates, it does not insert");
     assert_eq!(
-        rows[0].get("result").and_then(Value::as_i64),
-        Some(2),
+        rows[0].get("result").and_then(Value::as_str),
+        Some("2"),
         "the update carried the newest value"
     );
 }
@@ -285,4 +420,42 @@ async fn a_stable_named_mirror_updates_after_a_restart() {
         Some("0 1 * * *"),
         "the second process refreshed the existing row"
     );
+}
+
+/// The operational endpoints compute their payload on demand; the health probe
+/// is the cheap `SELECT 1` the old per-tick `System Health Report` row used to
+/// persist, without the table or the write.
+#[tokio::test]
+async fn the_live_health_snapshot_reports_the_database_and_version() {
+    let pool = ferris_db::memory_db().await.unwrap();
+    let snapshot = super::health_snapshot(&pool).await;
+    assert_eq!(
+        snapshot.get("status").and_then(serde_json::Value::as_str),
+        Some("Healthy")
+    );
+    assert_eq!(
+        snapshot.get("database").and_then(serde_json::Value::as_str),
+        Some("ok")
+    );
+    assert_eq!(
+        snapshot.get("version").and_then(serde_json::Value::as_str),
+        Some(env!("CARGO_PKG_VERSION"))
+    );
+    assert!(
+        snapshot
+            .get("checked_at")
+            .and_then(serde_json::Value::as_str)
+            .is_some()
+    );
+}
+
+/// The storage snapshot answers with the same shape the mirror rows had, so a
+/// caller can drop the stored table and read this instead.
+#[tokio::test]
+async fn the_live_storage_snapshot_lists_tables() {
+    let pool = ferris_db::memory_db().await.unwrap();
+    let tables = super::storage_snapshot(&pool).await.expect("storage query");
+    // SQLite always has its schema table; the assertion is about the shape, not
+    // the count.
+    assert!(tables.iter().all(|table| !table.name.is_empty()));
 }

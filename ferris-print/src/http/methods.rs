@@ -33,6 +33,8 @@ use super::{formats, preview};
 pub const RENDER_METHOD: &str = "print.render";
 pub const PREVIEW_METHOD: &str = "print.preview";
 pub const FORMATS_METHOD: &str = "print.formats.list";
+/// Short alias for [`FORMATS_METHOD`], the name the public contract uses.
+pub const FORMATS_ALIAS_METHOD: &str = "print.formats";
 pub const SAVE_FORMAT_METHOD: &str = "print.format.save";
 
 /// A finite float as a JSON number.
@@ -45,13 +47,13 @@ fn json_number(value: f64, what: &str) -> Result<Value> {
         .ok_or_else(|| invalid(format!("{what} is not a finite number")))
 }
 
-/// Register the four framework bases.
+/// Register the framework bases (and the `print.formats` alias).
 ///
 /// A duplicate base is a composition error (for example two builds in one
 /// process), not something to overwrite: it is logged and the first registration
 /// stays in place.
 pub fn install(methods: &MethodRegistry, host: Arc<PrintHost>) {
-    let bases: [(&'static str, Arc<dyn MethodHandler>); 4] = [
+    let bases: [(&'static str, Arc<dyn MethodHandler>); 5] = [
         (
             RENDER_METHOD,
             Arc::new(RenderMethod {
@@ -66,6 +68,12 @@ pub fn install(methods: &MethodRegistry, host: Arc<PrintHost>) {
         ),
         (
             FORMATS_METHOD,
+            Arc::new(FormatsMethod {
+                host: Arc::clone(&host),
+            }),
+        ),
+        (
+            FORMATS_ALIAS_METHOD,
             Arc::new(FormatsMethod {
                 host: Arc::clone(&host),
             }),
@@ -113,6 +121,11 @@ struct RenderParams {
     name: String,
     #[serde(flatten)]
     request: PrintRequest,
+    /// Alias for the output format (`pdf`, `svg`, `png`, `html`). The HTTP body
+    /// already calls it `format`; methods accept both spellings so a caller
+    /// that names the layout with `format` can still pick the output.
+    #[serde(default)]
+    output: Option<String>,
 }
 
 struct RenderMethod {
@@ -122,7 +135,19 @@ struct RenderMethod {
 #[async_trait]
 impl MethodHandler for RenderMethod {
     async fn call(&self, params: Value) -> Result<Value> {
-        let params: RenderParams = from_params(&params)?;
+        let mut params: RenderParams = from_params(&params)?;
+        if let Some(output) = params.output.take() {
+            // The public shape names the layout `format` and the output
+            // `output`. An explicit `print_format` still wins; without one the
+            // `format` value is read as the layout, which is what makes the
+            // documented `{doctype, name, format, output}` payload work.
+            if params.request.print_format.is_none()
+                && let Some(layout) = params.request.format.take()
+            {
+                params.request.print_format = Some(layout);
+            }
+            params.request.format = Some(output);
+        }
         let user = current_user(RENDER_METHOD)?;
         let output = render_document(
             &self.host,

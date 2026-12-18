@@ -27,9 +27,8 @@ use crate::router::state::AppState;
 pub(super) const CAPABILITY_HEADER: &str = "x-ferris-capability";
 
 /// The app config table the host writes (`config-set`, `tls-material.secret`).
-/// Duplicated from `ferris-wasm`'s private constant on purpose: the router reads
-/// the operator-visible row, and a rename must break both sides loudly.
-const CONFIG_TABLE: &str = "tabAppConfig";
+/// Published by `ferris-wasm`, which owns the schema: the router reads the
+/// operator-visible row through the same constant the writer uses.
 
 /// The slice of the application state a declared route needs.
 ///
@@ -156,7 +155,10 @@ pub fn collect(plugins: &PluginStore) -> Vec<(String, NetworkSpec)> {
     let mut declarations = Vec::new();
     for plugin in plugins.plugins() {
         let name = plugin.name().to_string();
-        match crate::router::plugins::run_blocking(|| plugins.network_for(&name)) {
+        if plugins.is_process_only(&name) {
+            continue;
+        }
+        match plugins.network_for(&name) {
             Ok(network) => declarations.push((name, network)),
             Err(e) => warn!(app = %name, error = %e, "app has no network declaration"),
         }
@@ -251,22 +253,23 @@ async fn declared_route_handler(
     let app = context.app.clone();
     let route_id = context.route_id.clone();
     let outcome =
-        run_plugin(move || plugins.handle_request_for_route(&app, &route_id, &request, user)).await;
+        run_plugin(plugins.handle_request_for_route_owned(&app, &route_id, request, user)).await;
 
     match outcome {
         Ok(reply) => Ok(plugin_response(reply)),
         Err(e) => {
-            let status = e
-                .downcast_ref::<ferris_wasm::WasmError>()
-                .and_then(ferris_wasm::WasmError::status)
-                .or_else(|| {
-                    let msg = e.to_string();
-                    (msg.contains("not loaded") || msg.contains("mismatch"))
-                        .then_some(StatusCode::NOT_FOUND.as_u16())
-                })
-                .and_then(|code| StatusCode::from_u16(code).ok())
-                .unwrap_or(StatusCode::BAD_REQUEST);
-            Err(status)
+            // Same status and JSON body as the `/plugins` and `/api/plugins`
+            // dispatch paths; this handler's `Err` side stays `StatusCode` for
+            // the edge checks above (`authorize`, the body cap).
+            let response = crate::router::plugin_error::plugin_error_response(&e);
+            warn!(
+                app = %app,
+                route = %route_id,
+                status = response.status().as_u16(),
+                error = %e,
+                "declared route request failed"
+            );
+            Ok(response)
         }
     }
 }
@@ -287,65 +290,16 @@ pub(super) async fn authorize(
         RouteAuth::None => Ok(None),
         RouteAuth::Session => session_user.map(Some).ok_or(StatusCode::UNAUTHORIZED),
         RouteAuth::Capability(name) => {
-            let key = format!("route.{name}.token");
-            let provisioned = read_config(plugins, &context.app, &key).await?;
-            let Some(expected) = provisioned else {
-                // The app asks for a capability it never provisioned: 403 tells
-                // the operator to set the key, 401 would look like a bad token.
-                warn!(
-                    app = %context.app,
-                    route = %context.route_id,
-                    key = %key,
-                    "capability route has no provisioned token"
-                );
-                return Err(StatusCode::FORBIDDEN);
-            };
-            let supplied = supplied.unwrap_or_default();
-            if constant_time_eq(supplied.as_bytes(), expected.as_bytes()) {
-                Ok(None)
-            } else {
-                Err(StatusCode::UNAUTHORIZED)
-            }
+            crate::router::capability::authorize_capability(
+                plugins.pool(),
+                &context.app,
+                name,
+                supplied,
+            )
+            .await?;
+            Ok(None)
         }
     }
-}
-
-/// Read one of the app's config values, if it exists.
-async fn read_config(
-    plugins: &PluginStore,
-    app: &str,
-    key: &str,
-) -> Result<Option<String>, StatusCode> {
-    use ferris_core::Value;
-    use ferris_db::Stmt;
-    let row = plugins
-        .pool()
-        .fetch_optional(&Stmt::new(
-            format!("SELECT value FROM {CONFIG_TABLE} WHERE plugin = ? AND key = ?"),
-            vec![Value::from(app), Value::from(key)],
-        ))
-        .await
-        .map_err(|e| {
-            error!(app = %app, key = %key, error = %e, "reading the app config failed");
-            StatusCode::INTERNAL_SERVER_ERROR
-        })?;
-    Ok(row.and_then(|row| row.opt_str("value")))
-}
-
-/// Compare two secrets without an early exit.
-///
-/// The lengths are compared first (a length is not a secret); the byte loop has
-/// no branch on the content, so the time does not tell an attacker how far a
-/// guess matched.
-pub(super) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut diff = 0u8;
-    for (left, right) in a.iter().zip(b) {
-        diff |= left ^ right;
-    }
-    diff == 0
 }
 
 /// The guest-visible path: what follows the matched prefix, always starting

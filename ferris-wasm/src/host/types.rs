@@ -5,6 +5,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use std::collections::HashMap;
+
 /// A document as the framework hands it to a plugin. `data` is the JSON body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocRecord {
@@ -44,7 +46,7 @@ pub struct StreamInfo {
     /// its cached identity (H4 / plan Fase 4).
     pub registration_id: String,
     /// The app-owned listener that accepted this connection, when there is one
-    /// (`io.stream-info.listener`).
+    /// (`streams.stream-info.listener`).
     pub listener: Option<String>,
     /// The datagram protocol the host attributed to the socket (`udp`, `raw`
     /// or `icmp`); `None` for a byte stream.
@@ -155,12 +157,237 @@ pub fn wit_client_identity(
     }
 }
 
+/// An inbound HTTP request as the host hands it to an app.
+///
+/// This is the **host-facing** record: callers (the server, tests, the
+/// synthetic lifecycle/Virtual `DocType` envelopes) build it with a plain
+/// `Vec<u8>` body and no store. Only the plugin boundary converts it into the
+/// generated `types.request`, whose `body` is a `stream<u8>`; the
+/// `StreamReader` never escapes [`crate::plugin`].
+///
+/// The body is still buffered here: the server reads the inbound body before
+/// the boundary (it enforces the route's limit on the way in), and the runtime
+/// lowers the buffer into one stream producer so the guest reads it as a
+/// stream. This is not a zero-copy path for the request.
+#[derive(Clone)]
+pub struct Request {
+    pub method: String,
+    /// What follows the app prefix (`/` for the prefix itself).
+    pub path: String,
+    /// The query string without `?`.
+    pub query: String,
+    /// Ordered `(name, value)` pairs; the server lowercases names on the way in.
+    pub headers: Vec<(String, String)>,
+    /// The request bytes, moved into the guest's `stream<u8>` at the boundary.
+    pub body: Vec<u8>,
+    /// The verified client certificate, when the connection presented one.
+    pub client_identity: Option<crate::ferris::framework::types::ClientIdentity>,
+}
+
+#[allow(clippy::missing_fields_in_debug)] // the body is reported as a length on purpose
+impl std::fmt::Debug for Request {
+    /// Hand-written so a payload is never printed by a `{:?}` in a log line or
+    /// an error message; only its length is reported.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Request")
+            .field("method", &self.method)
+            .field("path", &self.path)
+            .field("query", &self.query)
+            .field("headers", &self.headers)
+            .field("body_len", &self.body.len())
+            .field("client_identity", &self.client_identity)
+            .finish()
+    }
+}
+
+/// The app's HTTP response as the host receives it.
+///
+/// The guest returns `types.response`, whose `body` is a `stream<u8>`; the
+/// plugin boundary drains that stream into this buffer **while it still holds
+/// the instance lock**, because a returned `StreamReader` is only valid for the
+/// store that produced it. The response is therefore buffered at the boundary,
+/// not forwarded to axum as a live stream: true end-to-end response streaming
+/// needs the store lock for the body's whole lifetime, which is a separate
+/// design.
+#[derive(Debug, Clone)]
+pub struct Response {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    /// The bytes drained from the guest's `stream<u8>` before the lock was
+    /// released.
+    pub body: Vec<u8>,
+}
+
 /// The signed-in user (and roles) the host attached to this request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UserContext {
     pub name: String,
     pub email: String,
     pub roles: Vec<String>,
+}
+
+/// Where and for whom an operation runs — the host side of the WIT
+/// `platform.context` record.
+///
+/// `site` is the host's configured tenant and the other fields are resolved by
+/// the host for the current operation; a guest can read them but cannot choose
+/// the site.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExecutionContext {
+    /// Deployment/tenant name; host-configured, never a caller header.
+    pub site: String,
+    /// BCP 47 tag resolved for the caller, or the host default.
+    pub locale: String,
+    /// IANA timezone resolved for the caller, or the host default.
+    pub timezone: String,
+    /// Inbound request correlation id, or `None` off an HTTP request.
+    pub request_id: Option<String>,
+    /// The claimed job's id, or `None` when the call is not a background job.
+    ///
+    /// A job has no inbound request, so `request_id` stays `None` there; the
+    /// `job_id` is the correlation id an operator joins the guest's log lines
+    /// with the `RQ Job` row.
+    pub job_id: Option<String>,
+}
+
+impl Default for ExecutionContext {
+    /// Safe defaults for a host that configured nothing: the `default` site,
+    /// English and UTC. `request-id` is always absent here; it is per request.
+    fn default() -> Self {
+        Self {
+            site: "default".to_string(),
+            locale: "en".to_string(),
+            timezone: "UTC".to_string(),
+            request_id: None,
+            job_id: None,
+        }
+    }
+}
+
+impl ExecutionContext {
+    /// The host defaults, read from the deployment environment.
+    ///
+    /// `FERRIS_SITE_NAME`/`FERRIS_SITE`, `FERRIS_LOCALE` and
+    /// `FERRIS_TIMEZONE` let a multi-site or localized deployment name itself;
+    /// without them the context advertises the documented defaults instead of
+    /// guessing from an unrelated variable.
+    #[must_use]
+    pub fn from_environment() -> Self {
+        let site =
+            first_env(&["FERRIS_SITE_NAME", "FERRIS_SITE"]).unwrap_or_else(|| Self::default().site);
+        let locale = first_env(&["FERRIS_LOCALE"]).unwrap_or_else(|| Self::default().locale);
+        let timezone = first_env(&["FERRIS_TIMEZONE"]).unwrap_or_else(|| Self::default().timezone);
+        Self {
+            site,
+            locale,
+            timezone,
+            request_id: None,
+            job_id: None,
+        }
+    }
+}
+
+/// The request-scoped facts an inbound HTTP request contributes to the context.
+///
+/// Missing or malformed values fall back to the host defaults when the host
+/// merges them into [`ExecutionContext`]; nothing here can override the site.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RequestContext {
+    /// Correlation id from `x-request-id`, `x-correlation-id` or
+    /// `x-frappe-request-id`.
+    pub request_id: Option<String>,
+    /// First `accept-language` tag.
+    pub locale: Option<String>,
+    /// `x-timezone` / `x-time-zone`.
+    pub timezone: Option<String>,
+    /// The claimed job's id, for a `handle-job` call. Never read from a header.
+    pub job_id: Option<String>,
+}
+
+impl RequestContext {
+    /// The context of one background job: its id, and nothing a request would
+    /// have supplied (no request id, no caller locale or timezone).
+    #[must_use]
+    pub fn for_job(job_id: impl Into<String>) -> Self {
+        Self {
+            job_id: Some(job_id.into()),
+            ..Self::default()
+        }
+    }
+
+    /// Read the context headers the host forwards on an inbound request.
+    ///
+    /// Header names are matched case-insensitively even though the host
+    /// lowercases them on the way in, so a test or an embedder that builds the
+    /// record by hand gets the same result. Values are sanitized: a control
+    /// character, an over-long id or a non-locale tag is ignored rather than
+    /// echoed into a log line or a guest.
+    #[must_use]
+    pub fn from_headers(headers: &[(String, String)]) -> Self {
+        Self {
+            request_id: header(
+                headers,
+                &["x-request-id", "x-correlation-id", "x-frappe-request-id"],
+            )
+            .filter(|value| is_safe_request_id(value)),
+            locale: header(headers, &["accept-language"]).and_then(|value| first_locale(&value)),
+            timezone: header(headers, &["x-timezone", "x-time-zone"])
+                .filter(|value| is_safe_timezone(value)),
+            job_id: None,
+        }
+    }
+}
+
+/// First non-empty environment variable among `keys`.
+fn first_env(keys: &[&str]) -> Option<String> {
+    keys.iter().find_map(|key| {
+        std::env::var(key)
+            .ok()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+    })
+}
+
+/// First non-empty value of a header, trimmed.
+fn header(headers: &[(String, String)], names: &[&str]) -> Option<String> {
+    headers.iter().find_map(|(name, value)| {
+        names
+            .iter()
+            .any(|candidate| name.eq_ignore_ascii_case(candidate))
+            .then(|| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+    })
+}
+
+/// At most this many bytes for a correlation id (UUIDs, W3C trace ids).
+const MAX_REQUEST_ID: usize = 128;
+
+/// A correlation id is echoed to the guest and may reach a log: printable
+/// ASCII only, bounded, no whitespace.
+fn is_safe_request_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= MAX_REQUEST_ID
+        && value.chars().all(|c| c.is_ascii_graphic())
+}
+
+/// The first language tag of an `accept-language` value.
+fn first_locale(value: &str) -> Option<String> {
+    let tag = value.split(',').next()?.split(';').next()?.trim();
+    let valid = !tag.is_empty()
+        && tag.len() <= 35
+        && tag
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    valid.then(|| tag.to_string())
+}
+
+/// An IANA timezone or offset from `x-timezone`; bounded and character-safe.
+fn is_safe_timezone(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 64
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '_' | '+' | '-'))
 }
 
 /// A registered cron schedule as `scheduler::list-schedules` reports it — the host side
@@ -173,8 +400,19 @@ pub struct ScheduleInfo {
     pub enabled: bool,
 }
 
+/// The observable state of one enqueued job — the host side of the WIT
+/// `jobs/job-state` record.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JobState {
+    pub id: String,
+    /// The queue's `snake_case` status (`pending`, `running`, `success`, …).
+    pub status: String,
+    /// The failure text when the job ran and failed; `None` otherwise.
+    pub error: Option<String>,
+}
+
 /// One operator filter bound to a document field's string value — the host
-/// side of the WIT `docstore/filter` record, so [`HostApi`] stays free of the
+/// side of the WIT `data.filter` record, so [`HostApi`] stays free of the
 /// generated WIT types.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocFilter {
@@ -187,7 +425,7 @@ pub struct DocFilter {
     pub value: String,
 }
 
-/// Rich list parameters — the host side of the WIT `docstore/query` record.
+/// Rich list parameters — the host side of the WIT `data.query` record.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ListDocsQuery {
     /// Filters, joined with AND. "eq"/"like"/"in"/"gt"/"gte"/"lt"/"lte" are
@@ -195,6 +433,13 @@ pub struct ListDocsQuery {
     /// does not push down) are applied by the host after the engine match,
     /// which keeps pagination honest.
     pub filters: Vec<DocFilter>,
+    /// Advanced OR: every inner list is a conjunction (its filters are ANDed),
+    /// the groups are ORed with each other, and the result is ANDed with
+    /// `filters`. An empty outer list means no advanced groups.
+    pub or_groups: Vec<Vec<DocFilter>>,
+    /// The Desk's full-text term (case-insensitive substring over the
+    /// document). A blank term is no filter.
+    pub search: Option<String>,
     /// (field, "asc"|"desc") sort keys, applied in order.
     pub order_by: Vec<(String, String)>,
     /// Page size; the host caps a missing limit at 1000 rows.
@@ -206,7 +451,7 @@ pub struct ListDocsQuery {
 }
 
 /// One aggregation to compute — the host side of the WIT
-/// `docstore/aggregate-spec` record.
+/// `data.aggregate-spec` record.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocAggregateSpec {
     /// `"count"` | `"sum"` | `"avg"` | `"min"` | `"max"`.
@@ -218,7 +463,7 @@ pub struct DocAggregateSpec {
 }
 
 /// One group of an aggregation — the host side of the WIT
-/// `docstore/aggregate-row` record.
+/// `data.aggregate-row` record.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocAggregateRow {
     /// The `group-by` key values, in order.
@@ -227,7 +472,7 @@ pub struct DocAggregateRow {
     pub values: Vec<(String, String)>,
 }
 
-/// One write of a `data::apply-ops` batch — the host side of the WIT
+/// One write of a `data.apply` batch — the host side of the WIT
 /// `data.write` record.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocOp {
@@ -235,11 +480,24 @@ pub struct DocOp {
     pub kind: String,
     /// Target `DocType`.
     pub doctype: String,
-    /// Row name. Required by `update`/`delete`, ignored by `create`/`upsert`
-    /// (the body in `data` carries it).
+    /// Row name. Required by `update`/`delete`/`submit`/`cancel` unless
+    /// `reference` is set, ignored by `create`/`upsert` (the body in `data`
+    /// carries it).
     pub name: String,
+    /// Batch-local handle. A `create`/`upsert` registers the name it writes
+    /// under it; a later op in the same `apply` addresses that row through it.
+    pub reference: Option<String>,
     /// JSON body for `create`/`upsert`/`update`; `None` for `delete`.
+    ///
+    /// A field value may be `{"$ref": "<handle>"}`, which the engine replaces
+    /// with the name registered by an earlier `create`/`upsert` in the batch.
     pub data: Option<String>,
+    /// The canonical `modified` the client read, for optimistic concurrency.
+    ///
+    /// `update`/`submit`/`cancel`/`delete` compare it with the stored row before
+    /// writing; a mismatch is a `conflict`. `create` ignores it and `upsert`
+    /// checks it only when the body's name already exists.
+    pub expected_version: Option<String>,
     /// Whether the app's own handlers re-enter on this write.
     #[serde(default)]
     pub disposition: WriteDisposition,
@@ -260,7 +518,7 @@ pub enum WriteDisposition {
     Silent,
 }
 
-/// What a signed certificate is for — mirror of `platform.cert-usage`.
+/// What a signed certificate is for — mirror of `pki.cert-usage`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CertUsage {
     /// A client certificate: usable for mTLS against the host.
@@ -280,7 +538,7 @@ impl CertUsage {
     }
 }
 
-/// An outbound HTTP call — the host side of the WIT `io.request` record.
+/// An outbound HTTP call — the host side of the WIT `http.request` record.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct OutboundHttpRequest {
     pub method: String,
@@ -396,7 +654,7 @@ pub enum TlsProtocol {
     Tls13,
 }
 
-/// An outbound HTTP response — the host side of the WIT `io.response`
+/// An outbound HTTP response — the host side of the WIT `http.response`
 /// record.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OutboundHttpResponse {
@@ -410,7 +668,7 @@ pub struct OutboundHttpResponse {
 /// Named `ListenerTransport` rather than `StreamTransport` because the WIT
 /// `types.stream-transport` is re-exported under that name at the crate root;
 /// the two must not shadow each other. The three datagram variants travel here
-/// too: `io::connect-stream`/`io::listen-stream` refuse them (the datagram
+/// too: `streams.connect`/`streams.listen` refuse them (the datagram
 /// entry points are `udp-*`/`raw-open`), but the wire enum is shared and a
 /// silent coercion would be worse than the refusal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -458,7 +716,7 @@ impl std::fmt::Display for ListenerTransport {
 /// config store and its `secrets` grant, which the socket owner (the server's
 /// stream transport) has and this record — a snapshot of `describe()` — does
 /// not. Keeping it unresolved here is what lets the same value feed both a
-/// declared stream route and an imperative `io::listen-stream`.
+/// declared stream route and an imperative `streams.listen`.
 #[derive(Debug, Clone)]
 pub struct StreamListenerSpec {
     /// `websocket` | `tcp` | `tls` (datagram transports are refused).
@@ -481,7 +739,7 @@ pub struct StreamListenerSpec {
 }
 
 /// An outbound stream the guest asked for: the host side of
-/// `io.connect-spec`.
+/// `streams.connect-spec`.
 ///
 /// Like [`StreamListenerSpec`], the TLS policy travels as declared: the
 /// transport resolves `secret` material against the app's config.
@@ -523,7 +781,7 @@ pub struct OutboundPolicy {
 
 // -- datagram sockets -------------------------------------------------------
 
-/// One connected UDP socket the host holds: the host side of `io.udp-spec`.
+/// One connected UDP socket the host holds: the host side of `datagrams.udp-spec`.
 ///
 /// The guest never sees the descriptor: it names the peer and the bind policy,
 /// and every inbound datagram reaches `handle-datagram` for the returned
@@ -546,7 +804,7 @@ pub struct UdpSpec {
 }
 
 /// A UDP listener the host binds and the app owns: the host side of
-/// `io.udp-listener`.
+/// `datagrams.udp-listener`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UdpListenerSpec {
     /// Local bind address; `None` = the host's bind policy (loopback first).
@@ -580,7 +838,7 @@ impl std::fmt::Display for RawTransport {
     }
 }
 
-/// A raw/ICMP socket the host opens: the host side of `io.raw-spec`.
+/// A raw/ICMP socket the host opens: the host side of `datagrams.raw-spec`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RawSpec {
     /// `raw` or `icmp`.
@@ -596,7 +854,7 @@ pub struct RawSpec {
 
 // -- authoritative DNS ------------------------------------------------------
 
-/// The record types an authoritative zone may carry (`io.dns-record-type`).
+/// The record types an authoritative zone may carry (`dns.record-type`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DnsRecordType {
     A,
@@ -628,7 +886,7 @@ impl DnsRecordType {
     }
 }
 
-/// One resource record: the host side of `io.dns-record`.
+/// One resource record: the host side of `dns.record`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DnsRecord {
     /// Relative to the zone's `origin` (`""` and `"@"` are the apex).
@@ -643,7 +901,7 @@ pub struct DnsRecord {
     pub priority: Option<u16>,
 }
 
-/// The typed SOA of a zone: the host side of `io.dns-soa`.
+/// The typed SOA of a zone: the host side of `dns.soa`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DnsSoa {
     pub primary_ns: String,
@@ -657,7 +915,7 @@ pub struct DnsSoa {
 }
 
 /// One authoritative zone and where the host binds it: the host side of
-/// `io.dns-zone`.
+/// `dns.zone`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DnsZone {
     /// The zone apex, e.g. `example.test.`.
@@ -724,4 +982,96 @@ pub struct SchemaDoctypeMeta {
     pub is_submittable: bool,
     pub is_child_table: bool,
     pub is_single: bool,
+}
+
+/// The live stream state one host instance owns.
+///
+/// [`HostState`](super::HostState) is per instance while a stream outlives any
+/// single instance (a trap-recovered plugin must keep serving the connections
+/// the transport already accepted). This is the snapshot trap recovery hands
+/// from the poisoned instance to its replacement: the `streams` registry
+/// (`streams::info`, including the mTLS client identity) and the per-stream
+/// carry-over buffers (`streams::state`).
+#[derive(Debug, Clone, Default)]
+pub struct StreamState {
+    pub streams: HashMap<String, StreamInfo>,
+    pub buffers: HashMap<String, Vec<u8>>,
+}
+
+impl StreamState {
+    /// Whether there is anything to carry across.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.streams.is_empty() && self.buffers.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn headers(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+        pairs
+            .iter()
+            .map(|(name, value)| ((*name).to_string(), (*value).to_string()))
+            .collect()
+    }
+
+    /// The three correlation headers are accepted, the first one wins, and the
+    /// names match case-insensitively even if an embedder did not lowercase.
+    #[test]
+    fn a_request_id_comes_from_any_correlation_header() {
+        for name in [
+            "x-request-id",
+            "X-Request-Id",
+            "x-correlation-id",
+            "x-frappe-request-id",
+        ] {
+            let context = RequestContext::from_headers(&headers(&[(name, " req-1 ")]));
+            assert_eq!(context.request_id.as_deref(), Some("req-1"), "{name}");
+        }
+        let context = RequestContext::from_headers(&headers(&[
+            ("x-request-id", "first"),
+            ("x-correlation-id", "second"),
+        ]));
+        assert_eq!(context.request_id.as_deref(), Some("first"));
+    }
+
+    /// A locale is the first tag of `accept-language`, without its `q` value.
+    #[test]
+    fn a_locale_is_the_first_accept_language_tag() {
+        let context = RequestContext::from_headers(&headers(&[(
+            "accept-language",
+            "pt-BR, pt;q=0.9, en;q=0.8",
+        )]));
+        assert_eq!(context.locale.as_deref(), Some("pt-BR"));
+    }
+
+    /// Hostile or malformed values are dropped, not echoed to the guest or a
+    /// log line.
+    #[test]
+    fn malformed_context_headers_are_ignored() {
+        let too_long = "a".repeat(MAX_REQUEST_ID + 1);
+        let context = RequestContext::from_headers(&headers(&[
+            ("x-request-id", &too_long),
+            ("accept-language", "not a locale!"),
+            ("x-timezone", "Europe/Madrid\nX-Injected: 1"),
+        ]));
+        assert_eq!(context.request_id, None);
+        assert_eq!(context.locale, None);
+        assert_eq!(context.timezone, None);
+    }
+
+    /// A visible IANA timezone is accepted as-is.
+    #[test]
+    fn a_timezone_keeps_its_iana_name() {
+        let context = RequestContext::from_headers(&headers(&[(
+            "x-timezone",
+            "America/Argentina/Buenos_Aires",
+        )]));
+        assert_eq!(
+            context.timezone.as_deref(),
+            Some("America/Argentina/Buenos_Aires")
+        );
+    }
 }

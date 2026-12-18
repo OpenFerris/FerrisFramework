@@ -11,6 +11,25 @@ fn test_default_config() {
 }
 
 #[test]
+fn the_short_db_section_sets_the_slow_query_threshold() {
+    // `[db]` folds into `[database]` before the defaults are merged, so the
+    // concise spelling never collides with the serialized default section.
+    let file = toml::from_str::<toml::Value>("[db]\nslow_query_ms = 250\n").expect("toml");
+    let file = super::load::fold_db_section(file);
+    let mut merged = toml::Value::try_from(CliConfig::default()).unwrap();
+    merge_toml(&mut merged, file);
+    let config: CliConfig = merged.try_into().expect("config");
+    assert_eq!(config.database.slow_query_ms, 250);
+    assert_eq!(
+        config.database.r#type, "postgres",
+        "the rest of [database] keeps its defaults"
+    );
+
+    let default = CliConfig::default();
+    assert_eq!(default.database.slow_query_ms, 500);
+}
+
+#[test]
 fn test_partial_config_merges_defaults() {
     let partial = r#"
 [database]
@@ -35,6 +54,52 @@ name = "app"
 }
 
 #[test]
+fn wasm_section_only_carries_diagnostics() {
+    let text = r#"
+[wasm]
+backtraces = true
+# Legacy quota keys are ignored: the runtime is unbounded.
+http_call_budget_ms = 250
+max_http_call_budget_ms = 500
+instances_per_app = 4
+"#;
+    let mut merged = toml::Value::try_from(CliConfig::default()).unwrap();
+    merge_toml(&mut merged, toml::from_str::<toml::Value>(text).unwrap());
+    let config: CliConfig = merged.try_into().unwrap();
+    assert!(config.wasm.backtraces);
+    assert!(
+        !WasmConfig::default().backtraces,
+        "trap diagnostics stay off by default"
+    );
+}
+
+#[test]
+fn the_runtime_section_parses_and_is_validated() {
+    let text = r#"
+[runtime]
+worker_stack_mb = 24
+"#;
+    let mut merged = toml::Value::try_from(CliConfig::default()).unwrap();
+    merge_toml(&mut merged, toml::from_str::<toml::Value>(text).unwrap());
+    let config: CliConfig = merged.try_into().unwrap();
+    assert_eq!(config.runtime.worker_stack_mb, 24);
+    assert_eq!(
+        config.runtime.stack_bytes().expect("24 MiB is valid"),
+        24 << 20
+    );
+
+    // An absent section keeps the 16 MiB default.
+    assert_eq!(CliConfig::default().runtime.worker_stack_mb, 16);
+
+    // Below the hard floor is refused, above it but below the default warns.
+    let too_small = RuntimeConfig { worker_stack_mb: 1 };
+    assert!(too_small.stack_bytes().is_err());
+    let below_default = RuntimeConfig { worker_stack_mb: 8 };
+    assert!(below_default.stack_bytes().is_ok());
+    assert!(below_default.below_default_warning().is_some());
+}
+
+#[test]
 fn every_section_round_trips_through_toml() {
     let mut original = CliConfig::default();
     original.server.body_limit_mb = 96;
@@ -54,6 +119,7 @@ fn every_section_round_trips_through_toml() {
     original.scheduler.max_concurrent_jobs = 42;
     original.features.realtime = false;
     original.features.report = false;
+    original.runtime.worker_stack_mb = 24;
 
     let text = toml::to_string(&original).expect("an all-defaults config serializes");
     let parsed: CliConfig = toml::from_str(&text).expect("its own output parses");
@@ -75,6 +141,7 @@ fn every_section_round_trips_through_toml() {
     assert_eq!(parsed.scheduler.max_concurrent_jobs, 42);
     assert!(!parsed.features.realtime);
     assert!(!parsed.features.report);
+    assert_eq!(parsed.runtime.worker_stack_mb, 24);
 }
 
 /// A config file written before `[email]`/`[search]` existed (or with only
@@ -155,31 +222,6 @@ enabled = ["my-app"]
 }
 
 #[test]
-fn jwt_secret_has_no_usable_default() {
-    let config = CliConfig::default();
-    assert_eq!(config.auth.jwt_secret, None);
-    assert!(
-        config.require_jwt_secret().is_err(),
-        "a missing JWT secret must fail closed, never fall back to a placeholder"
-    );
-}
-
-#[test]
-fn rejects_placeholder_jwt_secret() {
-    let mut bad = CliConfig::default();
-    bad.auth.jwt_secret = Some("change-me-in-production".to_string());
-    assert!(bad.reject_insecure_jwt_secret().is_err());
-
-    let mut good = CliConfig::default();
-    good.auth.jwt_secret = Some("a-very-long-random-secret-0123456789".to_string());
-    assert!(good.reject_insecure_jwt_secret().is_ok());
-    assert_eq!(
-        good.require_jwt_secret().unwrap(),
-        "a-very-long-random-secret-0123456789"
-    );
-}
-
-#[test]
 fn parses_postgres_url_into_structured_config() {
     let mut db = DatabaseConfig {
         r#type: "sqlite".into(),
@@ -189,6 +231,7 @@ fn parses_postgres_url_into_structured_config() {
         user: "x".into(),
         password: "x".into(),
         max_connections: 20,
+        slow_query_ms: 500,
         ssl_mode: "prefer".into(),
     };
     assert!(super::load::apply_database_url(
@@ -203,7 +246,7 @@ fn parses_postgres_url_into_structured_config() {
     assert_eq!(db.name, "app");
 }
 
-/// N3: the derived `Debug` dumped `database.password` and `auth.jwt_secret`
+/// N3: the derived `Debug` dumped `database.password`
 /// in plaintext — a panic path or a stray `{:?}` leaked credentials while
 /// `ferris config show` redacted them at display time. `Debug` now redacts
 /// at the type level, so there is no formatting call that can leak.
@@ -212,7 +255,6 @@ fn debug_redacts_secrets_at_the_type_level() {
     let mut config = CliConfig::default();
     config.database.password = "db-p4ssw0rd".to_string();
     config.database.user = "bob".to_string();
-    config.auth.jwt_secret = Some("s3cr3t-jwt-zzz".to_string());
     config.redis.url = "redis://user:rd-p4ss@cache.internal:6379".to_string();
     config.secrets.key = Some("ab".repeat(32));
     config.custom.insert(
@@ -225,10 +267,6 @@ fn debug_redacts_secrets_at_the_type_level() {
     assert!(
         !dump.contains("db-p4ssw0rd"),
         "database password leaked: {dump}"
-    );
-    assert!(
-        !dump.contains("s3cr3t-jwt-zzz"),
-        "JWT secret leaked: {dump}"
     );
     assert!(!dump.contains("rd-p4ss"), "redis password leaked: {dump}");
     assert!(
@@ -270,6 +308,7 @@ fn rejects_unsupported_database_url_scheme() {
         user: "x".into(),
         password: "x".into(),
         max_connections: 20,
+        slow_query_ms: 500,
         ssl_mode: "prefer".into(),
     };
     assert!(!super::load::apply_database_url(
@@ -278,4 +317,21 @@ fn rejects_unsupported_database_url_scheme() {
     ));
     // Nothing was mutated.
     assert_eq!(db.r#type, "sqlite");
+}
+
+#[test]
+fn a_wasm_app_can_override_its_process_policy() {
+    let text = r#"
+[wasm.apps.probe]
+nice = 12
+call_timeout_ms = 60000
+cgroup_root = "/sys/fs/cgroup/ferris"
+"#;
+    let mut merged = toml::Value::try_from(CliConfig::default()).unwrap();
+    merge_toml(&mut merged, toml::from_str::<toml::Value>(text).unwrap());
+    let config: CliConfig = merged.try_into().unwrap();
+    let probe = config.wasm.apps.get("probe").expect("probe config");
+    assert_eq!(probe.nice, Some(12));
+    assert_eq!(probe.call_timeout_ms, Some(60_000));
+    assert_eq!(probe.cgroup_root.as_deref(), Some("/sys/fs/cgroup/ferris"));
 }

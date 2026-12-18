@@ -12,6 +12,7 @@ pub fn webhook_meta() -> DoctypeMeta {
         .title_field("request_url")
         .sort("modified", "desc")
         .allow_delete()
+        .field(FieldMeta::section_break("section_details").label("Details"))
         .field(
             FieldMeta::data("webhook_doctype")
                 .label("Document Type")
@@ -29,7 +30,7 @@ pub fn webhook_meta() -> DoctypeMeta {
         )
         .field(FieldMeta::small_text("condition").label("Condition"))
         .field(
-            FieldMeta::data("request_url")
+            FieldMeta::url("request_url")
                 .label("Request URL")
                 .required(),
         )

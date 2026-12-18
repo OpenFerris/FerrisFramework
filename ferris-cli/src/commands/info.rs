@@ -15,10 +15,33 @@ use tracing::info;
 pub fn run(config: &CliConfig) -> Result<()> {
     print_version_info();
     print_features(config);
+    print_runtime_config(config);
+    print_wasm_budgets(config);
     print_tool_info();
     print_project_info(&config.source.project_dir);
     print_dependencies();
     Ok(())
+}
+
+/// The worker stack the process runtime will use.
+///
+/// `serve`/`run`/`dev` read it from `[runtime]` (or
+/// `FERRIS_WORKER_STACK_MB`), so `ferris info` answers "why is the worker
+/// stack this size?" without starting a server.
+fn print_runtime_config(config: &CliConfig) {
+    info!("=== Runtime ===");
+    match config.runtime.stack_bytes() {
+        Ok(bytes) => {
+            info!(
+                "  worker stack: {} MiB ({} bytes)",
+                config.runtime.worker_stack_mb, bytes
+            );
+        }
+        Err(message) => info!("  worker stack: invalid — {message}"),
+    }
+    if let Some(warning) = config.runtime.below_default_warning() {
+        info!("  warning: {warning}");
+    }
 }
 
 /// What this binary contains, next to what `[features]` asks for.
@@ -38,6 +61,17 @@ fn print_features(config: &CliConfig) {
     for mismatch in features::mismatches(config, &compiled) {
         info!("  mismatch: {}", mismatch.reason());
     }
+}
+
+/// The guest resource policy from `[wasm]`.
+///
+/// There are no budgets, ceilings or pool sizes to print: the runtime is
+/// unbounded and the process is the failure unit. The line is still useful
+/// because it tells the operator what the deployment chose.
+fn print_wasm_budgets(config: &CliConfig) {
+    info!("=== WASM resources ===");
+    info!("  {}", config.wasm.policy_summary());
+    info!("  backtraces: {}", config.wasm.backtraces);
 }
 
 fn print_version_info() {

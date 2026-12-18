@@ -2,7 +2,8 @@
 //! columns, heartbeat-guarded recovery and the guarded update.
 
 use super::*;
-use crate::job::{Job, JobPriority, JobResult, JobStatus};
+use crate::JobPriority;
+use crate::job::{Job, JobResult, JobStatus};
 use chrono::Utc;
 use ferris_core::Value;
 use ferris_db::Stmt;
@@ -30,6 +31,7 @@ fn job(queue: &str, priority: JobPriority) -> Job {
         depends_on: vec!["job-a".to_string()],
         tags: vec!["nightly".to_string()],
         metadata: Default::default(),
+        created_by: None,
         created_at: Utc::now(),
         updated_at: Utc::now(),
         worker_id: None,
@@ -40,7 +42,7 @@ fn job(queue: &str, priority: JobPriority) -> Job {
 #[tokio::test]
 async fn a_job_survives_the_round_trip() {
     let store = store().await;
-    let mut original = job("default", JobPriority::High);
+    let mut original = job("default", JobPriority::High).with_user("ada@example.com");
     original.result = Some(JobResult {
         success: true,
         output: Some(ferris_core::Value::from("done")),
@@ -58,9 +60,87 @@ async fn a_job_survives_the_round_trip() {
     assert_eq!(loaded.priority, JobPriority::High);
     assert_eq!(loaded.depends_on, vec!["job-a".to_string()]);
     assert_eq!(loaded.tags, vec!["nightly".to_string()]);
+    assert_eq!(loaded.created_by.as_deref(), Some("ada@example.com"));
     assert_eq!(loaded.result.as_ref().map(|r| r.success), Some(true));
     // Nothing was set on the way in, so nothing may be invented on the way out.
     assert!(loaded.worker_id.is_none());
+}
+
+/// The claim hands back what `persist` wrote, so a worker can build its
+/// `JobContext` from the row it claimed.
+#[tokio::test]
+async fn a_claimed_job_keeps_its_principal() {
+    let store = store().await;
+    let original = job("default", JobPriority::Normal).with_user("ada@example.com");
+    store.persist(&original).await.unwrap();
+
+    let claimed = store
+        .claim("worker-1", "default", Utc::now())
+        .await
+        .unwrap()
+        .expect("the job is claimable");
+    assert_eq!(claimed.created_by.as_deref(), Some("ada@example.com"));
+
+    // Completion rewrites the columns from the decoded row; the principal is
+    // provenance and must not be dropped there either.
+    let mut completed = claimed;
+    completed.status = JobStatus::Success;
+    completed.result = Some(JobResult::success(ferris_core::Value::Null));
+    assert!(
+        store
+            .update_guarded(&completed, JobStatus::Running)
+            .await
+            .unwrap()
+    );
+    let stored = store.get(&original.id).await.unwrap().unwrap();
+    assert_eq!(stored.created_by.as_deref(), Some("ada@example.com"));
+}
+
+/// A job enqueued without a principal (a cron tick, a mirror) stays valid and
+/// does not acquire one on the way through the store.
+#[tokio::test]
+async fn a_job_without_a_principal_keeps_none() {
+    let store = store().await;
+    let original = job("default", JobPriority::Normal);
+    store.persist(&original).await.unwrap();
+
+    let stored = store.get(&original.id).await.unwrap().unwrap();
+    assert!(stored.created_by.is_none());
+}
+
+/// `jobs` was created before the principal column existed: booting the store
+/// must add it (`ensure_column`) and stay idempotent.
+#[tokio::test]
+async fn init_adds_created_by_to_an_existing_jobs_table() {
+    let db = ferris_db::memory_db().await.unwrap();
+    let without_principal: Vec<_> = super::schema::jobs_table()
+        .into_iter()
+        .filter(|column| column.name != "created_by")
+        .collect();
+    db.ensure_table(TAB_JOBS, &without_principal).await.unwrap();
+    assert!(
+        db.fetch_all(&Stmt::raw(format!("SELECT created_by FROM {TAB_JOBS}")))
+            .await
+            .is_err(),
+        "the fixture must start without the column"
+    );
+
+    let store = JobStore::new(db.clone());
+    store.init().await.unwrap();
+    // A second boot (and a table that already has the column) must not fail.
+    store.init().await.unwrap();
+
+    let original = job("default", JobPriority::Normal).with_user("ada@example.com");
+    store.persist(&original).await.unwrap();
+
+    let row = db
+        .fetch_one(&Stmt::new(
+            format!("SELECT created_by FROM {TAB_JOBS} WHERE id = ?"),
+            vec![Value::from(original.id.as_str())],
+        ))
+        .await
+        .unwrap();
+    assert_eq!(row.str("created_by").unwrap(), "ada@example.com");
 }
 
 #[tokio::test]
@@ -490,4 +570,42 @@ async fn purging_history_removes_only_old_terminal_jobs() {
         2,
         "the two surviving jobs keep one edge each"
     );
+}
+
+/// A restart leaves the previous run's worker row behind because `worker_id` is
+/// unique per run. The mirror must read live workers only and prune the rest;
+/// otherwise every past worker is presented as active.
+#[tokio::test]
+async fn stale_worker_rows_are_filtered_and_pruned() {
+    let store = store().await;
+    let queues = vec!["default".to_string()];
+    store
+        .heartbeat("worker-live", "running", &queues, 0)
+        .await
+        .unwrap();
+    store
+        .heartbeat("worker-dead", "running", &queues, 0)
+        .await
+        .unwrap();
+
+    let old = Utc::now().timestamp() - 3_600;
+    store
+        .db
+        .execute(&Stmt::new(
+            format!("UPDATE {TAB_JOB_WORKERS} SET last_heartbeat = ? WHERE worker_id = ?"),
+            vec![Value::from(old), Value::from("worker-dead")],
+        ))
+        .await
+        .unwrap();
+
+    let live = store.list_live_workers(60).await.unwrap();
+    assert_eq!(live.len(), 1, "only the heartbeating worker is live");
+    assert_eq!(live[0].worker_id, "worker-live");
+
+    assert_eq!(
+        store.prune_stale_workers(60).await.unwrap(),
+        1,
+        "the dead row is deleted"
+    );
+    assert_eq!(store.list_workers().await.unwrap().len(), 1);
 }

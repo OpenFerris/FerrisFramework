@@ -20,7 +20,7 @@ use super::support::*;
 #[tokio::test]
 async fn an_outbound_stream_connects_and_writes_to_its_peer() {
     let Some(store) = store().await else { return };
-    let transport = ServerStreams::new(store);
+    let transport = ServerStreams::new(store, None);
 
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
@@ -72,7 +72,7 @@ async fn an_outbound_stream_connects_and_writes_to_its_peer() {
 #[tokio::test]
 async fn a_private_stream_target_needs_the_grant() {
     let Some(store) = store().await else { return };
-    let transport = ServerStreams::new(store);
+    let transport = ServerStreams::new(store, None);
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
         .expect("listener binds");
@@ -91,7 +91,7 @@ async fn a_private_stream_target_needs_the_grant() {
 #[tokio::test]
 async fn an_outbound_websocket_echoes_through_the_guest() {
     let Some(store) = store().await else { return };
-    let transport = ServerStreams::new(store);
+    let transport = ServerStreams::new(store, None);
 
     let (port, mut received, server) = websocket_echo_server(None).await;
     let id = tokio::time::timeout(TIMEOUT, transport.connect("probe", &ws_spec(port)))
@@ -127,7 +127,7 @@ async fn an_outbound_websocket_echoes_through_the_guest() {
 #[tokio::test]
 async fn a_wss_stream_uses_the_apps_client_tls_policy() {
     let Some(store) = store().await else { return };
-    let transport = ServerStreams::new(Arc::clone(&store));
+    let transport = ServerStreams::new(Arc::clone(&store), None);
 
     let server_config = tls_routes::build_server_config(
         &fixture_text("server.crt"),

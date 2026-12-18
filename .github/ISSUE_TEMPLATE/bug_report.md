@@ -24,7 +24,7 @@ If applicable, add screenshots to help explain your problem.
 
 **Environment (please complete the following information):**
  - OS: [e.g. Linux, macOS, Windows]
- - Rust version: [e.g. 1.98.1]
+ - Rust version: [e.g. 1.100.0]
  - Ferris version: [e.g. 0.3.0]
 
 **Additional context**

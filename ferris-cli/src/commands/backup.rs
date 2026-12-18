@@ -473,7 +473,7 @@ fn copy_private_hashed(source: &Path, destination: &Path) -> Result<(String, u64
         .map_err(|e| anyhow::anyhow!("could not read {}: {e}", source.display()))?;
     write_private_file(destination, &bytes)?;
     let length = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-    Ok((ferris_server::tls::sha256_hex(&bytes), length))
+    Ok((ferris_core::crypto::sha256_hex(&bytes), length))
 }
 
 fn file_entry(root: &Path, path: &Path) -> Result<FileEntry> {
@@ -488,7 +488,7 @@ fn file_entry(root: &Path, path: &Path) -> Result<FileEntry> {
 fn sha256_file(path: &Path) -> Result<String> {
     let bytes =
         fs::read(path).map_err(|e| anyhow::anyhow!("could not read {}: {e}", path.display()))?;
-    Ok(ferris_server::tls::sha256_hex(&bytes))
+    Ok(ferris_core::crypto::sha256_hex(&bytes))
 }
 
 fn relative_path(root: &Path, path: &Path) -> Result<String> {
@@ -686,11 +686,11 @@ mod tests {
     #[test]
     fn sha256_is_the_standard_digest() {
         assert_eq!(
-            ferris_server::tls::sha256_hex(b""),
+            ferris_core::crypto::sha256_hex(b""),
             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
         );
         assert_eq!(
-            ferris_server::tls::sha256_hex(b"abc"),
+            ferris_core::crypto::sha256_hex(b"abc"),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
     }

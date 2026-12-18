@@ -7,7 +7,7 @@
 //! `process-wait` or `process-kill`). This runtime owns no reactor for it, so
 //! it forwards to the process-wide [`ProcessService`](crate::host::ProcessService)
 //! and answers `unsupported` when none is registered — the honest failure the
-//! WIT `platform::features` surface promises.
+//! WIT `platform.features` surface promises.
 
 use super::RealHostApi;
 use crate::host::{ProcessOutput, ProcessSpec, process_service};
@@ -18,7 +18,7 @@ impl RealHostApi {
         match process_service() {
             Some(service) => service.run(app, spec).await,
             None => Err(crate::host::BridgeError::unsupported(
-                "platform::process-run (no process supervisor registered in this process)",
+                "process.run (no process supervisor registered in this process)",
             )),
         }
     }
@@ -27,7 +27,7 @@ impl RealHostApi {
         match process_service() {
             Some(service) => service.spawn(app, spec).await,
             None => Err(crate::host::BridgeError::unsupported(
-                "platform::process-spawn (no process supervisor registered in this process)",
+                "process.spawn (no process supervisor registered in this process)",
             )),
         }
     }
@@ -36,7 +36,7 @@ impl RealHostApi {
         match process_service() {
             Some(service) => service.wait(app, process_id).await,
             None => Err(crate::host::BridgeError::unsupported(
-                "platform::process-wait (no process supervisor registered in this process)",
+                "process.wait (no process supervisor registered in this process)",
             )),
         }
     }
@@ -45,7 +45,7 @@ impl RealHostApi {
         match process_service() {
             Some(service) => service.kill(app, process_id).await,
             None => Err(crate::host::BridgeError::unsupported(
-                "platform::process-kill (no process supervisor registered in this process)",
+                "process.kill (no process supervisor registered in this process)",
             )),
         }
     }

@@ -353,6 +353,8 @@ impl SmtpClient {
             in_reply_to: None,
             references: vec![],
             attachments: vec![],
+            reference_doctype: None,
+            reference_name: None,
         };
 
         self.send(test_email).await
@@ -395,6 +397,11 @@ pub struct Email {
     pub in_reply_to: Option<String>,
     pub references: Vec<String>,
     pub attachments: Vec<Attachment>,
+    /// Optional document this message is about. The delivery log copies it
+    /// onto the `Communication` row, which is what makes the message appear in
+    /// that document's timeline.
+    pub reference_doctype: Option<String>,
+    pub reference_name: Option<String>,
 }
 
 impl Email {
@@ -434,6 +441,15 @@ impl Email {
 
     pub fn with_attachment(mut self, attachment: Attachment) -> Self {
         self.attachments.push(attachment);
+        self
+    }
+
+    /// Link the message to a document, so the delivery log can file the
+    /// `Communication` under it and the timeline can find it.
+    #[must_use]
+    pub fn with_reference(mut self, doctype: Option<String>, name: Option<String>) -> Self {
+        self.reference_doctype = doctype;
+        self.reference_name = name;
         self
     }
 }

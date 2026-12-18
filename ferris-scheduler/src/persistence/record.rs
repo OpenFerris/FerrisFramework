@@ -7,6 +7,7 @@
 
 use crate::schedule::{Schedule, ScheduleConfig};
 use chrono::{DateTime, Utc};
+use ferris_core::ports::JobPriority;
 use ferris_core::{Error, Result, ValidationError, Value};
 use ferris_db::Row;
 use serde::de::DeserializeOwned;
@@ -65,24 +66,24 @@ fn parse_json<T: DeserializeOwned>(value: &str, column: &str) -> Result<T> {
 }
 
 /// The integer form of a priority, and back.
-fn priority_from_i32(value: i32) -> Result<ferris_jobs::JobPriority> {
+fn priority_from_i32(value: i32) -> Result<JobPriority> {
     match value {
-        -10 => Ok(ferris_jobs::JobPriority::Low),
-        0 => Ok(ferris_jobs::JobPriority::Normal),
-        10 => Ok(ferris_jobs::JobPriority::High),
-        20 => Ok(ferris_jobs::JobPriority::Critical),
+        -10 => Ok(JobPriority::Low),
+        0 => Ok(JobPriority::Normal),
+        10 => Ok(JobPriority::High),
+        20 => Ok(JobPriority::Critical),
         other => Err(Error::Validation(ValidationError::Invalid(format!(
             "schedules.priority has unknown value {other}"
         )))),
     }
 }
 
-fn priority_to_i32(priority: ferris_jobs::JobPriority) -> i32 {
+fn priority_to_i32(priority: JobPriority) -> i32 {
     match priority {
-        ferris_jobs::JobPriority::Low => -10,
-        ferris_jobs::JobPriority::Normal => 0,
-        ferris_jobs::JobPriority::High => 10,
-        ferris_jobs::JobPriority::Critical => 20,
+        JobPriority::Low => -10,
+        JobPriority::Normal => 0,
+        JobPriority::High => 10,
+        JobPriority::Critical => 20,
     }
 }
 

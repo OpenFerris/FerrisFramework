@@ -175,14 +175,12 @@ pub(super) fn benchmark_jobs(args: &BenchmarkArgs, config: &CliConfig) -> Result
     let rt = crate::runtime::block_on_runtime(None)?;
 
     rt.block_on(async {
-        let client = redis::Client::open(url.as_str())
-            .map_err(|e| anyhow!("invalid redis URL {url}: {e}"))?;
-        let queue = ferris_jobs::JobQueue::new(
+        let queue = ferris_jobs::JobQueue::from_url(
             ferris_jobs::QueueConfig {
                 name: queue_name.clone(),
                 ..Default::default()
             },
-            client.clone(),
+            &url,
         )
         .await?;
 
@@ -198,6 +196,8 @@ pub(super) fn benchmark_jobs(args: &BenchmarkArgs, config: &CliConfig) -> Result
         // These jobs are durable and nothing will ever run them, so they are
         // removed instead of left for the next person to wonder about.
         let key = format!("queue:{queue_name}");
+        let client = redis::Client::open(url.as_str())
+            .map_err(|e| anyhow!("invalid redis URL {url}: {e}"))?;
         let mut conn = client
             .get_multiplexed_async_connection()
             .await

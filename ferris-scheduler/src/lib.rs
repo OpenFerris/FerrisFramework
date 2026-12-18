@@ -1,10 +1,14 @@
 //! Ferris Scheduler - Cron-based job scheduler
 
 mod leader;
+#[cfg(feature = "module")]
+pub mod module;
 pub mod persistence;
 pub mod schedule;
 pub mod scheduler;
 
+#[cfg(feature = "module")]
+pub use module::SchedulerModule;
 pub use persistence::{ScheduleRecord, ScheduleStore};
 pub use schedule::{
     CronExpression, Schedule, ScheduleConfig, ScheduleKind, ScheduledEvent, normalize_cron,

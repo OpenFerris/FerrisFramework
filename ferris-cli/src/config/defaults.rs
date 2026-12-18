@@ -9,14 +9,15 @@ use super::auth::AuthConfig;
 use super::cli::CliSettings;
 use super::database::DatabaseConfig;
 use super::files::FilesConfig;
+use super::i18n::I18nConfig;
 use super::project::ProjectConfig;
 use super::redis::RedisConfig;
+use super::runtime::RuntimeConfig;
 use super::server::{ServerConfig, default_body_limit_mb};
-use super::types::{CliConfig, ConfigSource};
+use super::types::{CliConfig, ConfigSource, EnvOverrides};
 
-/// Placeholder values that ships with `CliConfig::default()`. A JWT secret has
-/// no placeholder at all (it defaults to unset); the database defaults below
-/// are only bootstrap examples for a local dev database.
+/// Placeholder values that ship with `CliConfig::default()`. The database
+/// defaults below are only bootstrap examples for a local dev database.
 pub(super) const DEFAULT_DB_USER: &str = "ferris";
 pub(super) const DEFAULT_DB_PASSWORD: &str = "ferris";
 
@@ -39,6 +40,7 @@ impl Default for CliConfig {
                 user: DEFAULT_DB_USER.to_string(),
                 password: DEFAULT_DB_PASSWORD.to_string(),
                 max_connections: 20,
+                slow_query_ms: 500,
                 ssl_mode: "prefer".to_string(),
             },
             redis: RedisConfig {
@@ -51,7 +53,7 @@ impl Default for CliConfig {
                 workers: std::thread::available_parallelism()
                     .map(|n| n.get())
                     .unwrap_or(1),
-                request_timeout_secs: 60,
+                request_timeout_secs: 0,
                 body_limit_mb: default_body_limit_mb(),
                 roles: vec!["all".to_string()],
                 enable_cors: false,
@@ -60,12 +62,21 @@ impl Default for CliConfig {
                 pki: None,
                 external_url: None,
             },
+            runtime: RuntimeConfig::default(),
             auth: AuthConfig {
-                jwt_secret: None,
-                jwt_expiry_hours: 24,
-                refresh_expiry_days: 30,
                 password_min_length: 8,
-                mfa_enabled: false,
+                password_require_uppercase: true,
+                password_require_lowercase: true,
+                password_require_numbers: true,
+                password_require_symbols: false,
+                password_min_score: 0,
+                session_idle_timeout_minutes: 30,
+                session_timeout_minutes: 60,
+                max_login_attempts: 5,
+                lockout_duration_minutes: 15,
+                max_sessions_per_user: 5,
+                mfa_issuer: "Ferris".to_string(),
+                require_email_verification: false,
                 oauth: ferris_core::OAuthConfig::default(),
             },
             files: FilesConfig::default(),
@@ -74,10 +85,14 @@ impl Default for CliConfig {
             realtime: RealtimeConfig::default(),
             jobs: JobsConfig::default(),
             scheduler: SchedulerConfig::default(),
+            retention: ferris_core::config::RetentionConfig::default(),
             features: FeatureFlags::default(),
+            wasm: super::WasmConfig::default(),
             apps: ferris_core::AppsConfig::default(),
             secrets: ferris_core::SecretsConfig::default(),
+            i18n: I18nConfig::default(),
             cli: CliSettings::default(),
+            env_overrides: EnvOverrides::default(),
             custom: HashMap::new(),
             source: ConfigSource::default(),
         }

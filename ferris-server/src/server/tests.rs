@@ -5,22 +5,19 @@ use ferris_core::FeatureFlags;
 #[cfg(feature = "wasm")]
 use ferris_wasm::{PluginStore, RuntimeConfig, SharedRuntime};
 
-use super::boot::jwt_secret;
 #[cfg(feature = "wasm")]
 use super::boot::start_plugin_clock;
 use super::{bootstrap_authz, gate_roles};
 use crate::host_features;
 use crate::roles::{ServerRole, ServerRoles};
 
-/// Serialise the engine-touching tests in this binary against each other:
-/// the schema registry and the global engine are both process-wide.
-static SERIALISE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
+/// The schema registry and the global engine are process-wide; the suite
+/// shares one lock per binary.
 /// Isolates an engine-touching test: holds the serialise lock and restores
 /// the engine the test replaced. Both the schema registry and the global
 /// engine are process-wide.
 struct BootGuard {
-    _serialised: std::sync::MutexGuard<'static, ()>,
+    _serialised: crate::test_scope::ScopeGuard,
     previous: ferris_auth::permissions::PermissionEngine,
 }
 impl Drop for BootGuard {
@@ -30,7 +27,7 @@ impl Drop for BootGuard {
 }
 
 async fn isolated() -> (ferris_db::Db, BootGuard) {
-    let _serialised = SERIALISE.lock().unwrap_or_else(|e| e.into_inner());
+    let _serialised = crate::test_scope::lock();
     let pool = ferris_db::memory_db().await.unwrap();
     let previous = ferris_auth::permissions::global_engine_ref()
         .read()
@@ -164,70 +161,34 @@ async fn the_boot_path_loads_persisted_role_permissions() {
     assert!(denied.contains("no matching statement"), "{denied}");
 }
 
-/// §C4 regression: `Server::run` reaches for this seam at boot — a store
-/// with epoch interrupts enabled must get a live clock. That clock is what
-/// makes the CPU cap real: the host arms an epoch deadline around every
-/// plugin call, and before C4 nothing bumped the engine's epoch, so a
-/// plugin in an infinite loop hung its worker forever while looking
-/// protected. The guest below never returns; it completes (and the test
-/// fails) only when no clock was started.
+/// §C4 regression: the plugin store starts the epoch clock when it is built, so
+/// `Server::run`'s boot seam is idempotent and a store handed in by
+/// `ferris serve`/`ferris dev` (already clocked during the CLI's preload) is not
+/// double-ticked. A second clock would double the tick rate, and with it the
+/// CPU cap the host arms around every plugin call. That the clock actually
+/// traps a runaway guest is `ferris-wasm`'s test
+/// (`ferris-wasm/tests/epoch_deadline.rs`), so this one needs no `wasmtime`.
 #[cfg(feature = "wasm")]
 #[tokio::test]
-async fn c4_the_boot_starts_a_clock_that_interrupts_runaway_guests() {
+async fn c4_the_boot_seam_does_not_start_a_second_clock() {
     let (pool, _guard) = isolated().await;
     let runtime = Arc::new(
         SharedRuntime::new(RuntimeConfig {
+            enable_epoch_interrupts: true,
             // A 1 ms tick keeps the trap fast without racing the guest.
             epoch_increment_ms: 1,
             ..Default::default()
         })
         .unwrap(),
     );
+    // Building the store starts the clock (the CLI preload path).
     let store = Arc::new(PluginStore::new(runtime.clone(), pool));
 
-    // The seam `Server::run` calls at boot:
-    let clock = start_plugin_clock(Some(&store))
-        .expect("a store with epoch interrupts enabled must get a boot clock");
-    assert!(!clock.is_finished(), "the boot clock must stay alive");
-
-    // A guest that never returns, under the same deadline the host arms on
-    // every plugin call. The clock keeps bumping the engine's epoch from
-    // this tokio runtime while the guest spins on a worker thread, so the
-    // deadline fires and the call traps instead of hanging the worker.
-    let spin = wat::parse_str(
-        r#"(module
-            (func $busy nop)
-            (func (export "spin")
-                (loop (call $busy) (br 0))))"#,
-    )
-    .expect("sample wat");
-    let module = wasmtime::Module::new(runtime.engine(), spin).expect("compile spin");
-
-    let engine = runtime.engine().clone();
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    std::thread::spawn(move || {
-        let mut store = wasmtime::Store::new(&engine, ());
-        store.set_epoch_deadline(1);
-        let linker = wasmtime::Linker::new(&engine);
-        let instance = linker
-            .instantiate(&mut store, &module)
-            .expect("instantiate spin");
-        let spin = instance
-            .get_typed_func::<(), ()>(&mut store, "spin")
-            .expect("typed func");
-        let _ = tx.send(spin.call(&mut store, ()));
-    });
-
-    match tokio::time::timeout(std::time::Duration::from_secs(10), rx).await {
-        Ok(Ok(Err(_))) => {}
-        Ok(Ok(Ok(()))) => {
-            panic!("C4 regression: the runaway guest completed without being interrupted")
-        }
-        Ok(Err(_)) => panic!("spin thread ended without reporting"),
-        Err(_) => {
-            panic!("C4 regression: the runaway guest is still running — no live boot clock")
-        }
-    }
+    // The seam `Server::run` calls at boot: a no-op for an already clocked store.
+    assert!(
+        start_plugin_clock(Some(&store)).is_none(),
+        "the server must not start a second clock"
+    );
 }
 
 /// The flip side of the same seam: no plugin store configured, or a store
@@ -250,24 +211,6 @@ async fn c4_no_clock_without_plugins_or_with_interrupts_disabled() {
         ferris_db::memory_db().await.unwrap(),
     ));
     assert!(start_plugin_clock(Some(&store)).is_none());
-}
-
-/// SRV16 regression: a missing secret names the environment variable and
-/// the config key, instead of surfacing an empty-secret error later.
-#[test]
-fn missing_jwt_secret_names_the_setting() {
-    let config = ferris_core::Config::default();
-    let error = jwt_secret(&config).expect_err("no secret is configured");
-    let message = error.to_string();
-    assert!(message.contains("FERRIS_JWT_SECRET"), "{message}");
-    assert!(message.contains("[auth] jwt_secret"), "{message}");
-}
-
-#[test]
-fn a_configured_jwt_secret_is_returned_unchanged() {
-    let mut config = ferris_core::Config::default();
-    config.auth.jwt_secret = Some("a".repeat(32));
-    assert_eq!(jwt_secret(&config).unwrap(), "a".repeat(32));
 }
 
 #[test]

@@ -3,8 +3,8 @@
 use crate::account::EmailAccount;
 use crate::smtp::{Attachment, Email};
 use chrono::{DateTime, Utc};
+use ferris_core::ports::{JobPriority, JobRequest, JobRuntime, QueueSnapshot};
 use ferris_core::{EmailError, Error, Result, ValidationError, Value};
-use ferris_jobs::{JobPriority, JobQueue};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -27,6 +27,11 @@ pub struct EmailJob {
     pub attachments: Vec<AttachmentRef>,
     pub priority: JobPriority,
     pub scheduled_at: Option<DateTime<Utc>>,
+    /// Document the message is about, copied onto the `Communication` row.
+    #[serde(default)]
+    pub reference_doctype: Option<String>,
+    #[serde(default)]
+    pub reference_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -132,7 +137,7 @@ impl EmailJob {
 
 /// Email queue
 pub struct EmailQueue {
-    job_queue: Arc<JobQueue>,
+    runtime: Arc<dyn JobRuntime>,
     accounts: Arc<EmailAccountManager>,
     default_account: String,
     log: Option<Arc<dyn MailLog>>,
@@ -140,12 +145,12 @@ pub struct EmailQueue {
 
 impl EmailQueue {
     pub fn new(
-        job_queue: Arc<JobQueue>,
+        runtime: Arc<dyn JobRuntime>,
         accounts: Arc<EmailAccountManager>,
         default_account: String,
     ) -> Self {
         Self {
-            job_queue,
+            runtime,
             accounts,
             default_account,
             log: None,
@@ -198,8 +203,8 @@ impl EmailQueue {
         let account = self.accounts.get_account(account_name).await?;
         let job = Self::job_for(email, account_name, &account);
         self.enqueue_job(job, "send_email", |entry| {
-            entry.max_retries = 3;
-            entry.timeout = std::time::Duration::from_secs(60);
+            entry.max_retries = Some(3);
+            entry.timeout = Some(std::time::Duration::from_secs(60));
         })
         .await
     }
@@ -238,6 +243,8 @@ impl EmailQueue {
             attachments: vec![],
             priority: JobPriority::Normal,
             scheduled_at: None,
+            reference_doctype: None,
+            reference_name: None,
         };
 
         self.enqueue_job(job, "send_templated_email", |_| {}).await
@@ -285,6 +292,8 @@ impl EmailQueue {
                 .collect(),
             priority: JobPriority::Normal,
             scheduled_at: None,
+            reference_doctype: email.reference_doctype,
+            reference_name: email.reference_name,
         }
     }
 
@@ -296,7 +305,7 @@ impl EmailQueue {
         &self,
         job: EmailJob,
         name: &str,
-        adjust: impl FnOnce(&mut ferris_jobs::Job),
+        adjust: impl FnOnce(&mut JobRequest),
     ) -> Result<String> {
         let row = self.log_queued(&job).await?;
         let mut payload = serde_json::to_value(&job)?;
@@ -304,12 +313,12 @@ impl EmailQueue {
             payload["queue_row"] = serde_json::Value::String(row.to_string());
         }
 
-        let mut entry = ferris_jobs::Job::new(name.to_string(), ferris_core::Value::from(payload));
-        entry.queue = "email".to_string();
-        entry.priority = ferris_jobs::JobPriority::Normal;
-        adjust(&mut entry);
+        let mut request = JobRequest::new(name, Value::from(payload))
+            .on_queue("email")
+            .with_priority(JobPriority::Normal);
+        adjust(&mut request);
 
-        match self.job_queue.enqueue(entry).await {
+        match self.runtime.enqueue(&request).await {
             Ok(id) => Ok(id),
             Err(error) => {
                 // The row exists but nothing will ever drain it: record why,
@@ -343,32 +352,12 @@ impl EmailQueue {
     }
 
     /// Get queue stats
-    pub async fn get_stats(&self) -> Result<EmailQueueStats> {
+    pub async fn get_stats(&self) -> Result<QueueSnapshot> {
         // The email queue instance is typically backed by a JobQueue configured
         // for a different (e.g. global/default) queue, so query the *email*
         // queue specifically.
-        let stats = self.job_queue.get_queue_stats("email").await?;
-
-        Ok(EmailQueueStats {
-            queue_name: "email".to_string(),
-            queued: stats.queued,
-            processing: stats.processing,
-            completed: stats.completed,
-            failed: stats.failed,
-            dead_letter: stats.dead_letter,
-        })
+        self.runtime.snapshot("email").await
     }
-}
-
-/// Email queue statistics
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct EmailQueueStats {
-    pub queue_name: String,
-    pub queued: usize,
-    pub processing: usize,
-    pub completed: usize,
-    pub failed: usize,
-    pub dead_letter: usize,
 }
 
 /// Email account manager.
@@ -457,6 +446,8 @@ mod tests {
             attachments: vec![],
             priority: JobPriority::Normal,
             scheduled_at: None,
+            reference_doctype: None,
+            reference_name: None,
         };
 
         let json = serde_json::to_string(&job).unwrap();
@@ -510,6 +501,8 @@ mod tests {
             attachments,
             priority: JobPriority::Normal,
             scheduled_at: None,
+            reference_doctype: None,
+            reference_name: None,
         };
 
         let json = serde_json::to_string(&job).unwrap();
@@ -543,6 +536,8 @@ mod tests {
             attachments: vec![],
             priority: JobPriority::Normal,
             scheduled_at: None,
+            reference_doctype: None,
+            reference_name: None,
         };
         let mut payload = serde_json::to_value(&job).expect("payload");
         payload["queue_row"] = serde_json::json!("EQ-1");

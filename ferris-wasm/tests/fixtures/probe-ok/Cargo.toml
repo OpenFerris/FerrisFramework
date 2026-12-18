@@ -11,7 +11,9 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-wit-bindgen = "0.62"
+# `async-spawn` is what lets a guest return a `stream<u8>` body: the writer
+# lives in a spawned child task, because writing before returning deadlocks.
+wit-bindgen = { version = "0.62", features = ["async-spawn"] }
 uuid = { version = "1", features = ["v4"] }
 chrono = "0.4"
 

@@ -133,8 +133,18 @@ mod tests {
         assert!(!names.contains(&"realtime".to_string()));
         assert!(!names.contains(&"worker".to_string()));
         assert!(names.contains(&"api".to_string()));
-        assert!(names.contains(&"web".to_string()));
-        assert!(names.contains(&"scheduler".to_string()));
+        // `web` and `scheduler` survive the flag gate but not a build that
+        // compiled them out.
+        assert_eq!(
+            names.contains(&"web".to_string()),
+            host_features::is_compiled("web"),
+            "the web role survives exactly when its feature was compiled"
+        );
+        assert_eq!(
+            names.contains(&"scheduler".to_string()),
+            host_features::is_compiled("scheduler"),
+            "the scheduler role survives exactly when its feature was compiled"
+        );
     }
 
     #[test]
@@ -175,8 +185,8 @@ mod tests {
     #[test]
     fn a_feature_flag_for_a_compiled_out_vertical_is_named_in_the_error() {
         // The flags `validate_compiled_features` reads, in order. `web`,
-        // `integrations`, `wasm` and `api` have no `[features]` flag: they are
-        // compile-time only.
+        // `cms`, `integrations`, `wasm` and `api` have no `[features]` flag:
+        // they are compile-time only.
         const FLAGGED: [&str; 7] = [
             "realtime",
             "jobs",

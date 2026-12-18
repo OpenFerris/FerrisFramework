@@ -1,11 +1,9 @@
-use super::artifact::{artifact_covers_sources, newest_source_mtime};
-use super::hydrate::{
-    HYDRATE_BUNDLE_FILES, ensure_hydrate_bundle_from, publish_hydrate_bundle,
-    resolve_hydrate_source,
+use super::artifact::{artifact_covers_sources, artifact_is_current, newest_source_mtime};
+use super::project::{
+    app_core_wasm_path, app_core_wasm_path_in, dev_worlds_root, resolve_wasm_target, target_dir,
+    target_dir_from,
 };
-use super::project::app_core_wasm_path;
-use super::watch::{DEBOUNCE, drain_pending, recv_change, should_rebuild};
-use super::*;
+use super::watch::{DEBOUNCE, drain_pending, recv_change, should_rebuild, watch_and_reload};
 use notify::Event;
 use notify::EventKind;
 use notify::event::{ModifyKind, RemoveKind};
@@ -24,6 +22,40 @@ fn write(path: &str) -> Event {
 /// fails the test instead of hanging the suite.
 const TIMEOUT: Duration = Duration::from_secs(10);
 
+/// `ferris dev` keeps runtime worlds separate from the source `world/`: a
+/// standalone app uses `[apps] wasm_dir`, while a bench app whose catalogue
+/// directory is the source app itself uses `<bench>/plugins/`.
+#[test]
+fn dev_worlds_root_never_collides_with_the_source_app() {
+    let standalone_apps = ferris_core::AppsConfig {
+        wasm_dir: PathBuf::from("/srv/app/plugins"),
+        ..ferris_core::AppsConfig::default()
+    };
+    assert_eq!(
+        dev_worlds_root(
+            Path::new("/srv/app"),
+            Path::new("/srv/app"),
+            "app",
+            &standalone_apps
+        ),
+        Path::new("/srv/app/plugins")
+    );
+
+    let bench_apps = ferris_core::AppsConfig {
+        wasm_dir: PathBuf::from("/srv/bench/apps"),
+        ..ferris_core::AppsConfig::default()
+    };
+    assert_eq!(
+        dev_worlds_root(
+            Path::new("/srv/bench/apps/app"),
+            Path::new("/srv/bench"),
+            "app",
+            &bench_apps
+        ),
+        Path::new("/srv/bench/plugins")
+    );
+}
+
 #[test]
 fn rebuilds_on_source_edits_in_watched_roots() {
     for path in [
@@ -32,6 +64,34 @@ fn rebuilds_on_source_edits_in_watched_roots() {
         "wit/ferris.wit",
         "Cargo.toml",
         "Cargo.lock",
+        "README.md",
+    ] {
+        assert!(
+            should_rebuild(&write(path)),
+            "{path} should trigger a rebuild"
+        );
+    }
+}
+
+/// The app's durable metadata lives under `world/` and is re-applied on a
+/// reload: a doctype, locale, hook, permission or manifest edit must not wait
+/// for a manual restart.
+#[test]
+fn rebuilds_on_world_metadata_edits() {
+    for path in [
+        "world/doctypes/Task.json",
+        "world/fixtures/task.json",
+        "world/locales/en.toml",
+        "world/reports/sales.json",
+        "world/print_formats/invoice.json",
+        "world/server_scripts/validate.json",
+        "world/client_scripts/report.json",
+        "world/actions/open.json",
+        "world/customizations/Task.json",
+        "world/hooks.json",
+        "world/docperm.toml",
+        "world/grants.toml",
+        "world/plugin.toml",
     ] {
         assert!(
             should_rebuild(&write(path)),
@@ -41,15 +101,14 @@ fn rebuilds_on_source_edits_in_watched_roots() {
 }
 
 #[test]
-fn ignores_files_that_cannot_change_the_component() {
-    // Editor scratch files, docs and fixtures live under the same roots.
+fn ignores_files_that_cannot_change_the_app() {
+    // Editor scratch files and build output live under the same roots.
     for path in [
         "src/.#lib.rs",
         "src/#lib.rs#",
         "src/lib.rs~",
         "src/lib.rs.swp",
         "src/~lib.rs",
-        "README.md",
         "src/style.css",
     ] {
         assert!(
@@ -274,9 +333,56 @@ fn an_artifact_older_than_a_source_is_not_current() {
 
 #[test]
 fn the_component_lands_where_the_watcher_looks_for_it() {
-    let path = app_core_wasm_path(Path::new("/srv/app"), "my-app", "dev");
+    let path = app_core_wasm_path_in(
+        Path::new("/srv/app/target"),
+        "wasm32-wasip3",
+        "my-app",
+        "dev",
+    );
     assert!(
-        path.ends_with("target/wasm32-wasip2/debug/my_app.wasm"),
+        path.ends_with("target/wasm32-wasip3/debug/my_app.wasm"),
+        "{path:?}"
+    );
+    let legacy = app_core_wasm_path_in(
+        Path::new("/srv/app/target"),
+        "wasm32-wasip2",
+        "my-app",
+        "dev",
+    );
+    assert!(
+        legacy.ends_with("target/wasm32-wasip2/debug/my_app.wasm"),
+        "a legacy app keeps its wasip2 path: {legacy:?}"
+    );
+}
+
+/// `CARGO_TARGET_DIR` is how a bench (or CI) shares one build cache. Cargo
+/// resolves a relative value against the directory it runs in, which for
+/// `ferris dev` is the app directory; an absolute value is used as given.
+#[test]
+fn cargo_target_dir_overrides_the_project_target() {
+    let project = Path::new("/srv/app");
+
+    assert_eq!(
+        target_dir_from(project, Some(std::ffi::OsString::from("/srv/cache"))),
+        PathBuf::from("/srv/cache")
+    );
+    assert_eq!(
+        target_dir_from(project, Some(std::ffi::OsString::from("build-cache"))),
+        PathBuf::from("/srv/app/build-cache")
+    );
+    assert_eq!(
+        target_dir_from(project, None),
+        PathBuf::from("/srv/app/target")
+    );
+    assert_eq!(
+        target_dir_from(project, Some(std::ffi::OsString::new())),
+        PathBuf::from("/srv/app/target"),
+        "an empty variable means unset"
+    );
+
+    let path = app_core_wasm_path_in(Path::new("/srv/cache"), "wasm32-wasip3", "my-app", "dev");
+    assert!(
+        path.ends_with("wasm32-wasip3/debug/my_app.wasm"),
         "{path:?}"
     );
 }
@@ -284,6 +390,8 @@ fn the_component_lands_where_the_watcher_looks_for_it() {
 #[test]
 fn a_built_artifact_covers_every_source_it_was_built_from() {
     let dir = scratch_dir("artifact-covers");
+    // The target dir is shared, so a fixed name would inherit a stale artifact.
+    let package = format!("scratch-covers-{}", std::process::id());
     std::fs::create_dir_all(dir.join("src/desk")).unwrap();
     std::fs::create_dir_all(dir.join("wit")).unwrap();
     std::fs::write(dir.join("src/lib.rs"), "// a").unwrap();
@@ -292,24 +400,64 @@ fn a_built_artifact_covers_every_source_it_was_built_from() {
     std::fs::write(dir.join("Cargo.toml"), "[package]").unwrap();
 
     // Sources only, no artifact yet: nothing to compare, let the rebuild speak.
-    assert!(artifact_is_current(&dir, "scratch"));
-    std::fs::create_dir_all(dir.join("target/wasm32-wasip2/debug")).unwrap();
-    std::fs::write(
-        app_core_wasm_path(&dir, "scratch", "dev"),
-        b"\0asm\x0d\x00\x01\x00",
-    )
-    .unwrap();
+    assert!(artifact_is_current(&dir, &package));
+    std::fs::create_dir_all(target_dir(&dir).join("wasm32-wasip3/debug")).unwrap();
+    let wasm = app_core_wasm_path(&dir, "wasm32-wasip3", &package, "dev");
+    std::fs::write(&wasm, b"\0asm\x0d\x00\x01\x00").unwrap();
 
     assert!(
-        artifact_is_current(&dir, "scratch"),
+        artifact_is_current(&dir, &package),
         "an artifact written after the sources covers them"
     );
     assert!(newest_source_mtime(&dir).is_some());
     // A package name is normalized the same way in both places.
     assert!(
-        artifact_is_current(&dir, "scratch-app"),
+        artifact_is_current(&dir, &format!("{package}-unused")),
         "unused name must not panic"
     );
+    let _ = std::fs::remove_file(&wasm);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A new app declares `wasm32-wasip3`; one that declares nothing and has no
+/// artifact yet gets the default.
+#[test]
+fn an_undeclared_app_without_artifacts_resolves_to_wasip3() {
+    let dir = scratch_dir("default-target");
+    let package = format!("scratch-default-{}", std::process::id());
+    assert_eq!(resolve_wasm_target(&dir, &package), "wasm32-wasip3");
+}
+
+/// The compatibility rule: an app that still declares `wasm32-wasip2` must
+/// keep building there after the CLI default moved.
+#[test]
+fn an_app_that_declares_wasip2_resolves_to_wasip2() {
+    let dir = scratch_dir("declared-wasip2");
+    std::fs::create_dir_all(dir.join(".cargo")).unwrap();
+    std::fs::write(
+        dir.join(".cargo/config.toml"),
+        "[build]\ntarget = \"wasm32-wasip2\"\n",
+    )
+    .unwrap();
+    assert_eq!(resolve_wasm_target(&dir, "scratch"), "wasm32-wasip2");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// An app with no declaration but an existing wasip2 build stays where its
+/// artifact already is, instead of being silently rebuilt for another triple.
+#[test]
+fn an_undeclared_app_with_a_wasip2_artifact_stays_on_wasip2() {
+    let dir = scratch_dir("artifact-wasip2");
+    // The shared target dir keeps artifacts across tests, so the package name
+    // is unique: a leftover `scratch` from an earlier run would otherwise make
+    // the wasip3 candidate look present.
+    let package = format!("scratch-wasip2-{}", std::process::id());
+    std::fs::create_dir_all(&dir).unwrap();
+    let wasm = app_core_wasm_path(&dir, "wasm32-wasip2", &package, "dev");
+    std::fs::create_dir_all(wasm.parent().unwrap()).unwrap();
+    std::fs::write(&wasm, b"\0asm").unwrap();
+    assert_eq!(resolve_wasm_target(&dir, &package), "wasm32-wasip2");
+    let _ = std::fs::remove_file(&wasm);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -318,186 +466,4 @@ fn scratch_dir(label: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("ferris-dev-{label}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     dir
-}
-
-/// Write the two bundle files of a directory.
-fn write_bundle(dir: &Path, glue: &[u8], wasm: &[u8]) {
-    std::fs::create_dir_all(dir).unwrap();
-    std::fs::write(dir.join("ferris-web.js"), glue).unwrap();
-    std::fs::write(dir.join("ferris-web_bg.wasm"), wasm).unwrap();
-}
-
-/// The two hydrate files as `publish_hydrate_bundle` receives them.
-fn bundle_sources(root: &Path) -> Vec<(&'static str, PathBuf)> {
-    HYDRATE_BUNDLE_FILES
-        .iter()
-        .map(|name| (*name, root.join(name)))
-        .collect()
-}
-
-/// The regression this pins: a `ferris-web.js` of the *same length* but from
-/// an older build used to be considered current (length-only check) while a
-/// wasm of a different length was rewritten, leaving `./pkg` with a glue and
-/// a wasm from two builds — the mismatch that aborts the page with
-/// `LinkError: import object field ... is not a Function`. The bundle is
-/// published as a unit now, so a stale glue refreshes the wasm too.
-#[test]
-fn a_stale_glue_refreshes_the_whole_bundle() {
-    let root = scratch_dir("bundle-pair");
-    let pkg = root.join("pkg");
-    let src = root.join("src");
-    std::fs::create_dir_all(&pkg).unwrap();
-
-    // Same length as the source glue, different bytes: an older build.
-    std::fs::write(pkg.join("ferris-web.js"), b"old-glue").unwrap();
-    // Different length, so a size-only check would rewrite exactly this.
-    std::fs::write(pkg.join("ferris-web_bg.wasm"), b"old").unwrap();
-    write_bundle(&src, b"new-glue", b"new-wasm");
-
-    let written = publish_hydrate_bundle(&pkg, &bundle_sources(&src)).unwrap();
-
-    assert_eq!(written, 2, "a stale member must publish the whole bundle");
-    assert_eq!(
-        std::fs::read(pkg.join("ferris-web.js")).unwrap(),
-        b"new-glue",
-        "the stale same-length glue must be replaced"
-    );
-    assert_eq!(
-        std::fs::read(pkg.join("ferris-web_bg.wasm")).unwrap(),
-        b"new-wasm",
-        "the wasm must come from the same build as the glue"
-    );
-    std::fs::remove_dir_all(&root).unwrap();
-}
-
-/// A bundle that already matches is left alone: no rewrite, no `mtime` churn.
-#[test]
-fn a_current_bundle_is_not_rewritten() {
-    let root = scratch_dir("bundle-current");
-    let pkg = root.join("pkg");
-    let src = root.join("src");
-    write_bundle(&src, b"glue", b"wasm");
-    std::fs::create_dir_all(&pkg).unwrap();
-
-    assert_eq!(
-        publish_hydrate_bundle(&pkg, &bundle_sources(&src)).unwrap(),
-        2
-    );
-    assert_eq!(
-        publish_hydrate_bundle(&pkg, &bundle_sources(&src)).unwrap(),
-        0,
-        "the second pass must not touch an up-to-date bundle"
-    );
-    std::fs::remove_dir_all(&root).unwrap();
-}
-
-/// The bundle is compared on size and mtime: rebuilding `ferris-web`
-/// (a newer source) republishes the pair, and the installed copy is
-/// byte-identical to the checkout.
-#[test]
-fn file_sources_refresh_from_a_newer_checkout() {
-    let root = scratch_dir("bundle-file");
-    let src = root.join("src");
-    let pkg = root.join("pkg");
-    write_bundle(&src, b"glue", b"wasm");
-    std::fs::create_dir_all(&pkg).unwrap();
-
-    assert_eq!(
-        publish_hydrate_bundle(&pkg, &bundle_sources(&src)).unwrap(),
-        2
-    );
-    assert_eq!(std::fs::read(pkg.join("ferris-web.js")).unwrap(), b"glue");
-    assert_eq!(
-        publish_hydrate_bundle(&pkg, &bundle_sources(&src)).unwrap(),
-        0,
-        "an installed copy at least as new as the source is kept"
-    );
-    std::fs::remove_dir_all(&root).unwrap();
-}
-
-/// `ferris dev` in a project that already has `./pkg` must not copy the
-/// bundle onto itself: the same directory is a valid candidate and a copy
-/// would defeat the freshness check.
-#[test]
-fn a_bundle_already_in_place_is_left_alone() {
-    let root = scratch_dir("bundle-in-place");
-    let pkg = root.join("pkg");
-    write_bundle(&pkg, b"glue", b"wasm");
-
-    assert_eq!(
-        publish_hydrate_bundle(&pkg, &bundle_sources(&pkg)).unwrap(),
-        0,
-        "source == target must publish nothing"
-    );
-    assert_eq!(std::fs::read(pkg.join("ferris-web.js")).unwrap(), b"glue");
-    std::fs::remove_dir_all(&root).unwrap();
-}
-
-#[test]
-fn the_first_candidate_with_both_files_wins() {
-    let root = scratch_dir("bundle-candidates");
-    let only_glue = root.join("only-glue");
-    let complete = root.join("complete");
-    std::fs::create_dir_all(&only_glue).unwrap();
-    std::fs::write(only_glue.join("ferris-web.js"), b"glue").unwrap();
-    write_bundle(&complete, b"glue", b"wasm");
-
-    let resolved = resolve_hydrate_source(vec![only_glue, complete.clone()]);
-    assert_eq!(resolved, Some(complete), "a half bundle is not a bundle");
-    std::fs::remove_dir_all(&root).unwrap();
-}
-
-/// No bundle anywhere is not an error: the Desk renders server-side and the
-/// caller gets a warning, never a failed dev server. What must not happen is
-/// a `./pkg` directory created from nothing.
-#[test]
-fn no_bundle_anywhere_is_an_honest_ssr_only_fallback() {
-    let root = scratch_dir("bundle-absent");
-    std::fs::create_dir_all(&root).unwrap();
-
-    assert_eq!(resolve_hydrate_source(Vec::new()), None);
-    ensure_hydrate_bundle_from(&root, Vec::new()).expect("SSR-only is a valid dev server");
-    assert!(
-        !root.join("pkg").exists(),
-        "an absent bundle must not leave an empty pkg/ behind"
-    );
-    std::fs::remove_dir_all(&root).unwrap();
-}
-
-/// `ferris dev` must boot on a fresh `ferris new` project even though the
-/// scaffold deliberately writes no credential. The fill is dev-only: it never
-/// touches the caller's config (so `serve`/`run` keep failing closed) and it
-/// never writes the secret to disk.
-#[test]
-fn dev_fills_an_ephemeral_secret_without_touching_the_input() {
-    let mut config = crate::config::CliConfig::default();
-    config.auth.jwt_secret = None;
-
-    let dev = dev_config(&config);
-
-    let secret = dev.auth.jwt_secret.as_deref().expect("a dev secret");
-    assert!(secret.len() >= 32, "{secret}");
-    assert!(
-        config.auth.jwt_secret.is_none(),
-        "the caller's config must stay unmodified"
-    );
-}
-
-/// A configured secret is used verbatim; the production requirement is not
-/// weakened by the development exception.
-#[test]
-fn dev_keeps_a_configured_secret_and_the_production_path_still_refuses() {
-    let mut config = crate::config::CliConfig::default();
-    let configured = "a".repeat(32);
-    config.auth.jwt_secret = Some(configured.clone());
-
-    let dev = dev_config(&config);
-
-    assert_eq!(dev.auth.jwt_secret.as_deref(), Some(configured.as_str()));
-    assert!(
-        crate::config::CliConfig::default()
-            .require_jwt_secret()
-            .is_err(),
-        "serve/run must still fail without an operator secret"
-    );
 }

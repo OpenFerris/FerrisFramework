@@ -61,7 +61,29 @@ pub struct JobQueue {
 }
 
 impl JobQueue {
-    pub async fn new(config: QueueConfig, redis: RedisClient) -> Result<Self> {
+    /// Build a queue from a Redis URL.
+    ///
+    /// The `redis` crate is an implementation detail: callers hold a URL (an
+    /// environment variable or `settings.config.redis.url`) and the queue opens
+    /// the client. An unusable URL and an unreachable server both fail here, as
+    /// [`JobError::Connection`], before the queue is handed to a caller that
+    /// would otherwise fall back silently.
+    ///
+    /// # Errors
+    ///
+    /// `JobError::Connection` when the URL is invalid or the server does not
+    /// answer.
+    pub async fn from_url(config: QueueConfig, url: &str) -> Result<Self> {
+        let client = RedisClient::open(url)
+            .map_err(|e| JobError::Connection(format!("Redis connection failed: {e}")))?;
+        Self::new(config, client).await
+    }
+
+    /// Build a queue from an already opened Redis client.
+    ///
+    /// Crate-internal: outside this crate [`JobQueue::from_url`] is the entry
+    /// point, so no third party has to name `redis::Client`.
+    pub(crate) async fn new(config: QueueConfig, redis: RedisClient) -> Result<Self> {
         let client = redis.clone();
         // Test the connection now so a bad URL fails at construction rather
         // than on the first enqueue.
@@ -183,6 +205,15 @@ impl JobQueue {
     pub fn with_db(mut self, db: Db) -> Self {
         self.store = Some(JobStore::new(db));
         self
+    }
+
+    /// The queue's configured default name.
+    ///
+    /// A module that hands the host a request without a queue expects this one;
+    /// the worker consumes it (see `ferris_jobs::ports::JobQueuePort`).
+    #[must_use]
+    pub fn default_queue(&self) -> &str {
+        &self.config.name
     }
 
     /// Create the backing tables (no-op without a database).
@@ -450,6 +481,19 @@ impl JobQueue {
     #[allow(clippy::result_large_err)]
     pub async fn list_workers(&self) -> Result<Vec<crate::store::JobWorker>> {
         self.store()?.list_workers().await
+    }
+
+    /// Workers whose heartbeat is no older than `stale_after_secs`.
+    pub async fn list_live_workers(
+        &self,
+        stale_after_secs: i64,
+    ) -> Result<Vec<crate::store::JobWorker>> {
+        self.store()?.list_live_workers(stale_after_secs).await
+    }
+
+    /// Delete worker rows that have not heartbeated for `stale_after_secs`.
+    pub async fn prune_stale_workers(&self, stale_after_secs: i64) -> Result<u64> {
+        self.store()?.prune_stale_workers(stale_after_secs).await
     }
 
     /// Load, mutate and write a job back under a status guard.

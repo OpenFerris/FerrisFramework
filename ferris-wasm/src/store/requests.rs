@@ -1,12 +1,15 @@
 //! Request, stream, job and UI-asset entry points into a registered app.
 
 use anyhow::Result;
-use tracing::warn;
+use std::time::Instant;
+use tracing::{info, warn};
 
+use crate::error::Result as FResult;
 use ferris_auth::User;
+use ferris_auth::user_store::UserStore;
 
 use super::registry::PluginStore;
-use crate::{HttpRequest, Response, StreamEvent, StreamInfo};
+use crate::{Request, Response, StreamEvent, StreamInfo};
 
 impl PluginStore {
     /// Forward an HTTP request to the loaded plugin (dev-only route), checking
@@ -19,8 +22,19 @@ impl PluginStore {
     ///
     /// Returns an error when no plugin is loaded, the requested name does not
     /// match the loaded plugin, or the guest rejects the request.
-    pub fn handle_request(&self, name: &str, req: &HttpRequest) -> Result<Response> {
-        self.handle_request_as(name, req, None)
+    pub async fn handle_request(&self, name: &str, req: &Request) -> Result<Response> {
+        self.handle_request_owned(name, req.clone()).await
+    }
+
+    /// [`handle_request`](Self::handle_request) taking ownership of the
+    /// request, so the body is moved into the guest call instead of cloned.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when no plugin is loaded, the requested name does not
+    /// match the loaded plugin, or the guest rejects the request.
+    pub async fn handle_request_owned(&self, name: &str, req: Request) -> Result<Response> {
+        self.handle_request_as_owned(name, req, None).await
     }
 
     /// Like [`handle_request`](Self::handle_request), but binds `user` as the
@@ -29,61 +43,185 @@ impl PluginStore {
     /// dev-mode behaviour. The identity is scoped to the call by
     /// [`crate::Plugin::handle_request_for_route`].
     ///
+    /// Compatibility wrapper over [`Self::handle_request_as_owned`]: it clones
+    /// the request once.
+    ///
     /// # Errors
     ///
     /// Returns an error when no plugin is loaded, the requested name does not
     /// match the loaded plugin, or the guest rejects the request.
-    pub fn handle_request_as(
+    pub async fn handle_request_as(
         &self,
         name: &str,
-        req: &HttpRequest,
+        req: &Request,
         user: Option<User>,
     ) -> Result<Response> {
-        self.handle_request_for_route(name, crate::PLUGIN_ROUTE_ID, req, user)
+        self.handle_request_as_owned(name, req.clone(), user).await
+    }
+
+    /// [`handle_request_as`](Self::handle_request_as) taking ownership of the
+    /// request.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when no plugin is loaded, the requested name does not
+    /// match the loaded plugin, or the guest rejects the request.
+    pub async fn handle_request_as_owned(
+        &self,
+        name: &str,
+        req: Request,
+        user: Option<User>,
+    ) -> Result<Response> {
+        self.handle_request_for_route_owned(name, crate::PLUGIN_ROUTE_ID, req, user)
+            .await
     }
 
     /// Route an HTTP request into the app naming the matched route, so the
     /// guest receives the `route-id` (`route.id`, `plugins` for the
     /// app-wide prefix, or `method:<name>`).
     ///
+    /// Compatibility wrapper over [`Self::handle_request_for_route_owned`]: it
+    /// clones the request once.
+    ///
     /// # Errors
     ///
     /// Returns an error when no plugin is loaded, the requested name does not
     /// match the loaded plugin, or the guest rejects the request.
-    pub fn handle_request_for_route(
+    pub async fn handle_request_for_route(
         &self,
         name: &str,
         route_id: &str,
-        req: &HttpRequest,
+        req: &Request,
+        user: Option<User>,
+    ) -> Result<Response> {
+        self.handle_request_for_route_owned(name, route_id, req.clone(), user)
+            .await
+    }
+
+    /// [`handle_request_for_route`](Self::handle_request_for_route) taking
+    /// ownership of the request, so its body is moved into the guest call
+    /// instead of cloned.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when no plugin is loaded, the requested name does not
+    /// match the loaded plugin, or the guest rejects the request.
+    pub async fn handle_request_for_route_owned(
+        &self,
+        name: &str,
+        route_id: &str,
+        req: Request,
         user: Option<User>,
     ) -> Result<Response> {
         let Some(plugin) = self.get(name) else {
             warn!(requested = %name, "plugin request refused: no app is registered under that name");
             anyhow::bail!("plugin `{name}` is not loaded");
         };
-        let res = plugin.handle_request_for_route(route_id, req, user);
-        self.guard_trap(res, name).map_err(anyhow::Error::from)
+        let res = plugin
+            .handle_request_for_route_owned(route_id, req, user)
+            .await;
+        self.guard_trap(res, name)
+            .await
+            .map_err(anyhow::Error::from)
     }
 
     /// Route a declared API method into the loaded app's `handle-request` under
     /// the reserved `method:<name>` route id.
     ///
+    /// Compatibility wrapper over [`Self::handle_method_owned`]: it clones the
+    /// request once.
+    ///
     /// # Errors
     ///
     /// Returns an error when no plugin is loaded, the requested name does not
     /// match the loaded plugin, or the guest rejects the request.
-    pub fn handle_method(
+    pub async fn handle_method(
         &self,
         name: &str,
         method: &str,
-        req: &HttpRequest,
+        req: &Request,
+        user: Option<User>,
+    ) -> Result<Response> {
+        self.handle_method_owned(name, method, req.clone(), user)
+            .await
+    }
+
+    /// [`handle_method`](Self::handle_method) taking ownership of the request.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when no plugin is loaded, the requested name does not
+    /// match the loaded plugin, or the guest rejects the request.
+    pub async fn handle_method_owned(
+        &self,
+        name: &str,
+        method: &str,
+        req: Request,
         user: Option<User>,
     ) -> Result<Response> {
         let Some(plugin) = self.get(name) else {
             anyhow::bail!("plugin `{name}` is not loaded");
         };
-        let res = plugin.handle_method(method, req, user);
-        self.guard_trap(res, name).map_err(anyhow::Error::from)
+        let res = plugin.handle_method_owned(method, req, user).await;
+        self.guard_trap(res, name)
+            .await
+            .map_err(anyhow::Error::from)
+    }
+
+    /// Ask the loaded app to run one lifecycle hook under the reserved
+    /// `app-install`/`app-migrate`/`app-uninstall` id.
+    ///
+    /// `Ok(None)` means the app does not declare the hook (it answered `404` or
+    /// the typed `not-found`); callers treat that as success. Any other answer
+    /// is returned verbatim so the command can fail with the guest's status and
+    /// message.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when no plugin is loaded, the requested name does not
+    /// match the loaded plugin, or the guest traps/rejects the call.
+    pub async fn lifecycle_hook(
+        &self,
+        name: &str,
+        hook: crate::LifecycleHook,
+        from_version: Option<&str>,
+        to_version: Option<&str>,
+        user: Option<User>,
+    ) -> Result<Option<Response>> {
+        self.lifecycle_hook_for(name, name, hook, from_version, to_version, user)
+            .await
+    }
+
+    /// Like [`lifecycle_hook`](Self::lifecycle_hook), but the instance may be
+    /// registered under a different name than the app the envelope names.
+    ///
+    /// The global catalogue keeps `world/` beside the component, so its
+    /// throwaway store mounts that directory as the instance `world` while the
+    /// hook still reports the app's real name. Site and legacy callers use the
+    /// same name for both and need not know this exists.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when no plugin is loaded under `store_name`, or the
+    /// guest traps/rejects the call.
+    pub async fn lifecycle_hook_for(
+        &self,
+        store_name: &str,
+        app: &str,
+        hook: crate::LifecycleHook,
+        from_version: Option<&str>,
+        to_version: Option<&str>,
+        user: Option<User>,
+    ) -> Result<Option<Response>> {
+        let Some(plugin) = self.get(store_name) else {
+            anyhow::bail!("plugin `{store_name}` is not loaded");
+        };
+        let res = plugin
+            .lifecycle_hook(hook, app, from_version, to_version, user)
+            .await;
+        self.guard_trap(res, store_name)
+            .await
+            .map_err(anyhow::Error::from)
     }
 
     /// Announce a live stream (an accepted raw WebSocket, a gRPC/TCP
@@ -95,11 +233,16 @@ impl PluginStore {
     ///
     /// Returns an error when no plugin is loaded or the requested name does
     /// not match the loaded plugin.
-    pub fn register_stream(&self, name: &str, stream_id: &str, info: StreamInfo) -> Result<()> {
+    pub async fn register_stream(
+        &self,
+        name: &str,
+        stream_id: &str,
+        info: StreamInfo,
+    ) -> Result<()> {
         let Some(plugin) = self.get(name) else {
             anyhow::bail!("plugin `{name}` is not loaded");
         };
-        plugin.register_stream(stream_id, info);
+        plugin.register_stream(stream_id, info).await;
         Ok(())
     }
 
@@ -111,11 +254,11 @@ impl PluginStore {
     ///
     /// Returns an error when no plugin is loaded or the requested name does
     /// not match the loaded plugin.
-    pub fn unregister_stream(&self, name: &str, stream_id: &str) -> Result<()> {
+    pub async fn unregister_stream(&self, name: &str, stream_id: &str) -> Result<()> {
         let Some(plugin) = self.get(name) else {
             anyhow::bail!("plugin `{name}` is not loaded");
         };
-        plugin.unregister_stream(stream_id);
+        plugin.unregister_stream(stream_id).await;
         Ok(())
     }
 
@@ -128,8 +271,13 @@ impl PluginStore {
     ///
     /// Returns an error when no plugin is loaded, the requested name does not
     /// match the loaded plugin, or the guest rejects the chunk.
-    pub fn handle_stream(&self, name: &str, stream_id: &str, chunk: &[u8]) -> Result<Vec<u8>> {
-        self.handle_stream_as(name, stream_id, chunk, None)
+    pub async fn handle_stream(
+        &self,
+        name: &str,
+        stream_id: &str,
+        chunk: &[u8],
+    ) -> Result<Vec<u8>> {
+        self.handle_stream_as(name, stream_id, chunk, None).await
     }
 
     /// Like [`handle_stream`](Self::handle_stream), but binds `user` as the
@@ -139,7 +287,7 @@ impl PluginStore {
     ///
     /// Returns an error when no plugin is loaded, the requested name does not
     /// match the loaded plugin, or the guest rejects the chunk.
-    pub fn handle_stream_as(
+    pub async fn handle_stream_as(
         &self,
         name: &str,
         stream_id: &str,
@@ -149,8 +297,10 @@ impl PluginStore {
         let Some(plugin) = self.get(name) else {
             anyhow::bail!("plugin `{name}` is not loaded");
         };
-        let res = plugin.handle_stream_as(stream_id, chunk, user);
-        self.guard_trap(res, name).map_err(anyhow::Error::from)
+        let res = plugin.handle_stream_as(stream_id, chunk, user).await;
+        self.guard_trap(res, name)
+            .await
+            .map_err(anyhow::Error::from)
     }
 
     /// Forward one inbound datagram from a UDP, raw or ICMP socket to the
@@ -162,7 +312,7 @@ impl PluginStore {
     ///
     /// Returns an error when no plugin is loaded, the requested name does not
     /// match the loaded plugin, or the guest rejects the datagram.
-    pub fn handle_datagram(
+    pub async fn handle_datagram(
         &self,
         name: &str,
         stream_id: &str,
@@ -170,6 +320,7 @@ impl PluginStore {
         peer: &str,
     ) -> Result<Vec<u8>> {
         self.handle_datagram_as(name, stream_id, data, peer, None)
+            .await
     }
 
     /// Like [`handle_datagram`](Self::handle_datagram), but binds `user` as the
@@ -179,7 +330,7 @@ impl PluginStore {
     ///
     /// Returns an error when no plugin is loaded, the requested name does not
     /// match the loaded plugin, or the guest rejects the datagram.
-    pub fn handle_datagram_as(
+    pub async fn handle_datagram_as(
         &self,
         name: &str,
         stream_id: &str,
@@ -190,8 +341,10 @@ impl PluginStore {
         let Some(plugin) = self.get(name) else {
             anyhow::bail!("plugin `{name}` is not loaded");
         };
-        let res = plugin.handle_datagram_as(stream_id, data, peer, user);
-        self.guard_trap(res, name).map_err(anyhow::Error::from)
+        let res = plugin.handle_datagram_as(stream_id, data, peer, user).await;
+        self.guard_trap(res, name)
+            .await
+            .map_err(anyhow::Error::from)
     }
 
     /// Deliver one stream lifecycle event (`opened`, `closed`, `error`) to the
@@ -201,13 +354,14 @@ impl PluginStore {
     ///
     /// Returns an error when no plugin is loaded, the requested name does not
     /// match the loaded plugin, or the guest rejects the event.
-    pub fn handle_stream_event(
+    pub async fn handle_stream_event(
         &self,
         name: &str,
         stream_id: &str,
         event: StreamEvent,
     ) -> Result<()> {
         self.handle_stream_event_as(name, stream_id, event, None)
+            .await
     }
 
     /// Like [`handle_stream_event`](Self::handle_stream_event), but binds
@@ -217,7 +371,7 @@ impl PluginStore {
     ///
     /// Returns an error when no plugin is loaded, the requested name does not
     /// match the loaded plugin, or the guest rejects the event.
-    pub fn handle_stream_event_as(
+    pub async fn handle_stream_event_as(
         &self,
         name: &str,
         stream_id: &str,
@@ -227,8 +381,47 @@ impl PluginStore {
         let Some(plugin) = self.get(name) else {
             anyhow::bail!("plugin `{name}` is not loaded");
         };
-        let res = plugin.on_stream_event_as(stream_id, event, user);
-        self.guard_trap(res, name).map_err(anyhow::Error::from)
+        let res = plugin.on_stream_event_as(stream_id, event, user).await;
+        self.guard_trap(res, name)
+            .await
+            .map_err(anyhow::Error::from)
+    }
+
+    /// Resolve the principal a claimed job runs as.
+    ///
+    /// `user_id` is `Job.created_by`, which the host stamped at enqueue time:
+    /// the authenticated caller for a request-originated job, or `app:<name>`
+    /// for a cron/anonymous job. The guest never chooses this value; there is no
+    /// `handle-job` parameter for it. A real user is read from the site's
+    /// `User` table (with its roles); an `app:<name>` id resolves to the
+    /// registered service principal (with its approved roles).
+    ///
+    /// # Errors
+    ///
+    /// [`crate::WasmError::UnknownPrincipal`] when `user_id` names neither a
+    /// stored `User` nor a registered service principal. A job must not run
+    /// silently as an anonymous synthetic identity: the worker retries and then
+    /// dead-letters it, and the operator sees which principal is missing.
+    pub async fn resolve_job_user(&self, user_id: &str) -> FResult<User> {
+        if let Some(app) = user_id.strip_prefix(crate::service_identity::SERVICE_USER_PREFIX) {
+            return self
+                .service_user(app)
+                .ok_or_else(|| crate::WasmError::UnknownPrincipal {
+                    user_id: user_id.to_string(),
+                });
+        }
+        match UserStore::new(self.pool.clone()).find_by_id(user_id).await {
+            Ok(Some(stored)) => Ok(stored.to_user()),
+            Ok(None) => Err(crate::WasmError::UnknownPrincipal {
+                user_id: user_id.to_string(),
+            }),
+            Err(error) => {
+                warn!(user_id, %error, "job principal could not be read");
+                Err(crate::WasmError::UnknownPrincipal {
+                    user_id: user_id.to_string(),
+                })
+            }
+        }
     }
 
     /// Route one claimed background job into the `handle-job` export of the app
@@ -239,7 +432,7 @@ impl PluginStore {
     /// [`PluginStore::loaded`]: with N apps the last-loaded one used to run
     /// every app's jobs, so a schedule of app A executed B's code (or failed
     /// there) and any app could claim any type it liked through
-    /// `platform::enqueue-job` (WASM-007/SEC-11). See
+    /// `jobs.enqueue` (WASM-007/SEC-11). See
     /// [`PluginStore::owner_of_job`] for the naming rule.
     ///
     /// There is **no fallback**: with no app loaded, or no app owning the type,
@@ -253,8 +446,8 @@ impl PluginStore {
     ///
     /// Returns a typed `not-found` plugin error when no app owns `job_type`, and
     /// the guest's own rejection when the owning app fails the job.
-    pub fn handle_job(&self, job_type: &str, payload: &str) -> Result<String> {
-        self.handle_job_as(job_type, payload, None)
+    pub async fn handle_job(&self, job_type: &str, payload: &str) -> Result<String> {
+        self.handle_job_as(job_type, payload, None).await
     }
 
     /// Like [`handle_job`](Self::handle_job), but binds `user` as the ambient
@@ -264,20 +457,52 @@ impl PluginStore {
     ///
     /// Returns a typed `not-found` plugin error when no app owns `job_type`, and
     /// the guest's own rejection when the owning app fails the job.
-    pub fn handle_job_as(
+    pub async fn handle_job_as(
         &self,
         job_type: &str,
         payload: &str,
         user: Option<User>,
     ) -> Result<String> {
+        self.handle_job_bounded(job_type, payload, user, None, None)
+            .await
+    }
+
+    /// [`handle_job_as`](Self::handle_job_as) carrying the job row's own
+    /// `timeout` and `job_id`.
+    ///
+    /// The guest's epoch deadline is `min(timeout, job_call_budget_ms)`: the
+    /// operator ceiling always wins, and a job enqueued with a shorter timeout
+    /// is interrupted sooner. `None` means the operator's ceiling. `job_id` is
+    /// the claimed row's id: it reaches the guest as
+    /// `platform.context.job-id` and appears on the job's log line, while
+    /// `request-id` stays `none` (a job is not an HTTP request).
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed `not-found` plugin error when no app owns `job_type`, the
+    /// guest's own rejection when the owning app fails the job, and
+    /// [`crate::WasmError::Timeout`] (HTTP 504) when the budget expires.
+    pub async fn handle_job_bounded(
+        &self,
+        job_type: &str,
+        payload: &str,
+        user: Option<User>,
+        timeout: Option<std::time::Duration>,
+        job_id: Option<&str>,
+    ) -> Result<String> {
         // Keep the empty-store message the worker (and its retry/dead-letter
         // policy) has always seen: nothing is loaded, nothing can own the job.
         if self.plugins().is_empty() {
+            warn!(
+                job_id = job_id.unwrap_or("-"),
+                job_type, "job refused: no app is loaded"
+            );
             anyhow::bail!("no plugin loaded");
         }
         let Some(owner) = self.owner_of_job(job_type) else {
             if self.notice_once(format!("job:{job_type}")) {
                 warn!(
+                    job_id = job_id.unwrap_or("-"),
                     job_type,
                     "no loaded app owns this job type; refused (name app jobs `<app>.<job>`)"
                 );
@@ -288,13 +513,45 @@ impl PluginStore {
             ));
         };
         let Some(plugin) = self.get(&owner) else {
+            warn!(
+                job_id = job_id.unwrap_or("-"),
+                app = %owner,
+                job_type,
+                "the app that owns this job type is not registered"
+            );
             return Err(job_not_found(
                 &owner,
                 format!("app `{owner}` owns job type `{job_type}` but is not registered"),
             ));
         };
-        let res = plugin.on_job(job_type, payload, user);
-        self.guard_trap(res, &owner).map_err(anyhow::Error::from)
+        let started = Instant::now();
+        let res = plugin
+            .on_job(job_type, payload, user, timeout, job_id)
+            .await;
+        let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let job_id = job_id.unwrap_or("-");
+        match &res {
+            Ok(_) => info!(
+                job_id,
+                app = %owner,
+                job_type,
+                duration_ms,
+                result = "ok",
+                "job finished"
+            ),
+            Err(error) => warn!(
+                job_id,
+                app = %owner,
+                job_type,
+                duration_ms,
+                result = job_result(error),
+                error = %error,
+                "job failed"
+            ),
+        }
+        self.guard_trap(res, &owner)
+            .await
+            .map_err(anyhow::Error::from)
     }
 
     /// Serve one UI asset (script, stylesheet, image, …) of the loaded
@@ -304,12 +561,14 @@ impl PluginStore {
     ///
     /// Returns an error when no plugin is loaded, the requested name does not
     /// match the loaded plugin, or the guest rejects the path.
-    pub fn ui_asset(&self, name: &str, path: &str) -> Result<Vec<u8>> {
+    pub async fn ui_asset(&self, name: &str, path: &str) -> Result<Vec<u8>> {
         let Some(plugin) = self.get(name) else {
             anyhow::bail!("plugin `{name}` is not loaded");
         };
-        let res = plugin.ui_asset(path);
-        self.guard_trap(res, name).map_err(anyhow::Error::from)
+        let res = plugin.ui_asset(path).await;
+        self.guard_trap(res, name)
+            .await
+            .map_err(anyhow::Error::from)
     }
 
     /// SSR markup for one of the loaded plugin's widget definitions, for
@@ -321,13 +580,13 @@ impl PluginStore {
     ///
     /// Returns an error when no plugin is loaded, the requested name does not
     /// match the loaded plugin, or the guest rejects the widget reference.
-    pub fn ui_widget(
+    pub async fn ui_widget(
         &self,
         name: &str,
         widget: &str,
         params: &[(String, String)],
     ) -> Result<String> {
-        self.ui_widget_as(name, widget, params, None)
+        self.ui_widget_as(name, widget, params, None).await
     }
 
     /// Like [`ui_widget`](Self::ui_widget), but binds `user` as the ambient
@@ -338,7 +597,7 @@ impl PluginStore {
     ///
     /// Returns an error when no plugin is loaded, the requested name does not
     /// match the loaded plugin, or the guest rejects the widget reference.
-    pub fn ui_widget_as(
+    pub async fn ui_widget_as(
         &self,
         name: &str,
         widget: &str,
@@ -348,8 +607,19 @@ impl PluginStore {
         let Some(plugin) = self.get(name) else {
             anyhow::bail!("plugin `{name}` is not loaded");
         };
-        let res = plugin.ui_widget_as(widget, params, user);
-        self.guard_trap(res, name).map_err(anyhow::Error::from)
+        let res = plugin.ui_widget_as(widget, params, user).await;
+        self.guard_trap(res, name)
+            .await
+            .map_err(anyhow::Error::from)
+    }
+}
+
+/// How a failed guest call is classified for the job log line.
+fn job_result(error: &crate::WasmError) -> &'static str {
+    match error {
+        crate::WasmError::Timeout { .. } => "timeout",
+        crate::WasmError::Trap { .. } => "trap",
+        _ => "error",
     }
 }
 
@@ -369,7 +639,7 @@ fn job_not_found(owner: &str, message: String) -> anyhow::Error {
 
 #[cfg(test)]
 mod tests {
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
     use std::sync::Arc;
 
     use super::PluginStore;
@@ -387,7 +657,7 @@ mod tests {
     }
 
     fn fixture(dir: &str, file: &str) -> Option<PathBuf> {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+        let path = crate::test_support::resolve(&format!(
             "tests/fixtures/{dir}/target/wasm32-wasip2/debug/{file}.wasm"
         ));
         if path.exists() {
@@ -399,6 +669,67 @@ mod tests {
             );
             None
         }
+    }
+
+    /// An `app:<name>` job principal resolves to the registered service user
+    /// (with its approved roles); an id that names no stored user and no bound
+    /// service principal is a typed failure, not a silent role-less identity.
+    #[tokio::test]
+    async fn a_job_principal_resolves_the_app_identity_not_an_arbitrary_user() {
+        let root = std::env::temp_dir().join(format!(
+            "ferris-job-principal-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |duration| duration.as_nanos())
+        ));
+        let world = root.join("crm");
+        std::fs::create_dir_all(&world).expect("world");
+        std::fs::write(
+            world.join("plugin.toml"),
+            "name = \"crm\"\nservice_roles = [\"Sales\"]\n",
+        )
+        .expect("manifest");
+        crate::trust::GrantSet::new(
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            vec!["Sales".to_string()],
+        )
+        .save(&world.join("grants.toml"))
+        .expect("grants");
+
+        let store = store().await.with_worlds(&root);
+        store.bind_service_user("crm").expect("service identity");
+        let user = store.resolve_job_user("app:crm").await.expect("bound app");
+        assert_eq!(user.id, "app:crm");
+        assert_eq!(user.roles, vec!["Sales".to_string()]);
+
+        let unknown = store
+            .resolve_job_user("app:ghost")
+            .await
+            .expect_err("an unbound service app is refused");
+        assert!(
+            matches!(
+                unknown,
+                crate::WasmError::UnknownPrincipal { ref user_id } if user_id == "app:ghost"
+            ),
+            "unexpected error: {unknown}"
+        );
+
+        let missing = store
+            .resolve_job_user("nobody@example.com")
+            .await
+            .expect_err("a missing user is refused");
+        assert!(
+            matches!(
+                missing,
+                crate::WasmError::UnknownPrincipal { ref user_id }
+                    if user_id == "nobody@example.com"
+            ),
+            "unexpected error: {missing}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// WIT `handle-job` on `probe-ok` echoes `"{job-type}|{payload}"`; the trap
@@ -415,12 +746,13 @@ mod tests {
             return;
         };
         let store = store().await;
-        store.swap_load_with_name(&ok, "a").expect("load a");
-        store.swap_load_with_name(&trap, "b").expect("load b");
+        store.swap_load_with_name(&ok, "a").await.expect("load a");
+        store.swap_load_with_name(&trap, "b").await.expect("load b");
         assert_eq!(store.name().as_deref(), Some("b"), "b is the loaded app");
 
         let out = store
             .handle_job("a.nightly", "{\"doctype\":\"Task\"}")
+            .await
             .expect("the owner runs the job");
         assert_eq!(
             out, "a.nightly|{\"doctype\":\"Task\"}",
@@ -439,12 +771,13 @@ mod tests {
             return;
         };
         let store = store().await;
-        store.swap_load_with_name(&ok, "a").expect("load a");
-        store.swap_load_with_name(&trap, "b").expect("load b");
+        store.swap_load_with_name(&ok, "a").await.expect("load a");
+        store.swap_load_with_name(&trap, "b").await.expect("load b");
 
         for job_type in ["c.nightly", "task_nightly"] {
             let err = store
                 .handle_job(job_type, "{}")
+                .await
                 .expect_err("two apps make an unprefixed/foreign type ambiguous");
             assert!(
                 matches!(
@@ -467,10 +800,14 @@ mod tests {
             return;
         };
         let store = store().await;
-        store.swap_load_with_name(&ok, "probe").expect("load probe");
+        store
+            .swap_load_with_name(&ok, "probe")
+            .await
+            .expect("load probe");
         assert_eq!(store.owner_of_job("task_nightly").as_deref(), Some("probe"));
         let out = store
             .handle_job("task_nightly", "{}")
+            .await
             .expect("the only app runs it");
         assert_eq!(out, "task_nightly|{}");
     }
@@ -481,6 +818,7 @@ mod tests {
         let store = store().await;
         let err = store
             .handle_job("a.nightly", "{}")
+            .await
             .expect_err("no app can own the job");
         assert!(format!("{err}").contains("no plugin loaded"), "{err}");
     }

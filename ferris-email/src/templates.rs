@@ -125,6 +125,7 @@ impl TemplateEngine {
             let Some(replacement) = obj.get(key).map(|value| match value {
                 Value::String(s) => s.clone(),
                 Value::Number(n) => n.to_string(),
+                Value::Decimal(d) => ferris_core::canonical_decimal(*d),
                 Value::Bool(b) => b.to_string(),
                 _ => serde_json::to_string(value).unwrap_or_default(),
             }) else {
@@ -220,6 +221,54 @@ pub struct EmailTemplate {
 }
 
 impl EmailTemplate {
+    /// Build a template from an `Email Template` document.
+    ///
+    /// The stored row uses `template_name`, but the engine keys a template by
+    /// its own `name`; reading `name` as a fallback keeps a value from a test
+    /// or a hand-built `Value` working. A row without a name registers nothing:
+    /// there is no key the job handler could look up.
+    #[must_use]
+    pub fn from_value(value: &Value) -> Option<Self> {
+        let name = value
+            .get("template_name")
+            .and_then(Value::as_str)
+            .or_else(|| value.get("name").and_then(Value::as_str))
+            .map(str::trim)
+            .filter(|name| !name.is_empty())?
+            .to_string();
+        let text = |field: &str| {
+            value
+                .get(field)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|body| !body.is_empty())
+                .map(str::to_string)
+        };
+        let subject = value
+            .get("subject")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        // `variables` is a Small Text column: one name per line (comma is
+        // tolerated for a hand-written value).
+        let variables = value
+            .get("variables")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .split(['\n', ','])
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_string)
+            .collect();
+        Some(Self {
+            name,
+            subject,
+            html_template: text("html_template"),
+            text_template: text("text_template"),
+            variables,
+        })
+    }
+
     pub fn new(name: String, subject: String) -> Self {
         Self {
             name,
@@ -301,8 +350,8 @@ pub mod builtin {
             "welcome".to_string(),
             "Welcome to {{ app_name }}!".to_string(),
         )
-        .with_html(include_str!("templates/welcome.html").to_string())
-        .with_text(include_str!("templates/welcome.txt").to_string())
+        .with_html(include_str!("templates_assets/welcome.html").to_string())
+        .with_text(include_str!("templates_assets/welcome.txt").to_string())
         .with_variables(vec![
             "app_name".to_string(),
             "user_name".to_string(),
@@ -315,8 +364,8 @@ pub mod builtin {
             "password_reset".to_string(),
             "Reset your password".to_string(),
         )
-        .with_html(include_str!("templates/password_reset.html").to_string())
-        .with_text(include_str!("templates/password_reset.txt").to_string())
+        .with_html(include_str!("templates_assets/password_reset.html").to_string())
+        .with_text(include_str!("templates_assets/password_reset.txt").to_string())
         .with_variables(vec![
             "reset_url".to_string(),
             "user_name".to_string(),
@@ -326,8 +375,8 @@ pub mod builtin {
 
     pub fn notification_template() -> EmailTemplate {
         EmailTemplate::new("notification".to_string(), "{{ title }}".to_string())
-            .with_html(include_str!("templates/notification.html").to_string())
-            .with_text(include_str!("templates/notification.txt").to_string())
+            .with_html(include_str!("templates_assets/notification.html").to_string())
+            .with_text(include_str!("templates_assets/notification.txt").to_string())
             .with_variables(vec![
                 "title".to_string(),
                 "message".to_string(),
@@ -341,8 +390,8 @@ pub mod builtin {
             "invoice".to_string(),
             "Invoice {{ invoice_number }}".to_string(),
         )
-        .with_html(include_str!("templates/invoice.html").to_string())
-        .with_text(include_str!("templates/invoice.txt").to_string())
+        .with_html(include_str!("templates_assets/invoice.html").to_string())
+        .with_text(include_str!("templates_assets/invoice.txt").to_string())
         .with_variables(vec![
             "invoice_number".to_string(),
             "customer_name".to_string(),
@@ -380,6 +429,24 @@ mod tests {
         assert_eq!(template.name, "test");
         assert!(template.html_template.is_some());
         assert!(template.text_template.is_some());
+    }
+
+    #[test]
+    fn a_stored_email_template_row_becomes_an_engine_template() {
+        let value = ferris_core::value!({
+            "template_name": "Welcome",
+            "subject": "Hello {{ name }}",
+            "html_template": "<p>Hello {{ name }}</p>",
+            "text_template": "Hello {{ name }}",
+            "variables": "name\ncompany",
+        });
+        let template = EmailTemplate::from_value(&value).expect("named row");
+        assert_eq!(template.name, "Welcome");
+        assert_eq!(template.variables, vec!["name", "company"]);
+        assert!(template.html_template.is_some());
+
+        let unnamed = ferris_core::value!({ "subject": "No name" });
+        assert!(EmailTemplate::from_value(&unnamed).is_none());
     }
 
     #[test]

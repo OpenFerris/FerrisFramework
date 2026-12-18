@@ -13,6 +13,19 @@ fn every_doctype_registers_with_fields() {
     }
 }
 
+/// Integration DocTypes share the framework namespace; the static list must
+/// cover them even in a build where the `runtime` integration is off.
+#[test]
+fn integration_doctypes_are_statically_reserved() {
+    for meta in doctype_metas() {
+        assert!(
+            ferris_schema::is_reserved_doctype_name(&meta.name),
+            "{} is missing from RESERVED_DOCTYPE_NAMES",
+            meta.name
+        );
+    }
+}
+
 #[test]
 fn exactly_google_and_ldap_settings_are_singles() {
     register_doctypes();

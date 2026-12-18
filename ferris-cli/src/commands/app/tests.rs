@@ -30,12 +30,146 @@ fn package(parent: &Path, name: &str) -> PathBuf {
     let dir = parent.join(name);
     fs::create_dir_all(dir.join("world/customizations")).expect("world");
     fs::write(dir.join(format!("{name}.wasm")), b"\0asm").expect("component");
-    fs::write(
-        dir.join("plugin.toml"),
-        format!("name = \"{name}\"\nversion = \"1.2.3\"\n"),
-    )
-    .expect("manifest");
+    let manifest = format!("name = \"{name}\"\nversion = \"1.2.3\"\n");
+    fs::write(dir.join("plugin.toml"), &manifest).expect("manifest");
+    fs::write(dir.join("world/plugin.toml"), manifest).expect("world manifest");
     dir
+}
+
+fn requested() -> GrantSet {
+    GrantSet::new(
+        vec!["process".to_string(), "http-unrestricted".to_string()],
+        vec!["api.example.com".to_string()],
+        vec!["bin/convert".to_string()],
+        vec!["Sales User".to_string()],
+    )
+}
+
+fn options(yes: bool, grant: &[String]) -> InstallOptions<'_> {
+    options_with_roles(yes, grant, &[])
+}
+
+fn options_with_roles<'a>(
+    yes: bool,
+    grant: &'a [String],
+    grant_role: &'a [String],
+) -> InstallOptions<'a> {
+    InstallOptions {
+        trust: None,
+        allow_unsigned: false,
+        yes,
+        grant,
+        grant_role,
+    }
+}
+
+/// Without `--yes`/`--grant` the install stops before copying anything: there
+/// is no interactive prompt a non-TTY invocation could hang on.
+#[test]
+fn an_unsigned_package_is_refused_before_it_is_copied() {
+    let (root, catalogue) = scratch("unsigned");
+    let source = package(&root, "facturacion");
+    let error = install_package(&catalogue, &source, None, &options(false, &[]))
+        .expect_err("unsigned needs --allow-unsigned");
+    assert!(error.to_string().contains("--allow-unsigned"), "{error}");
+    assert!(
+        catalogue.global_apps().unwrap().is_empty(),
+        "a refused package never reaches the catalogue"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn approval_needs_a_flag_and_lists_the_request() {
+    let error = approve_grants("facturacion", &requested(), &options(false, &[]))
+        .expect_err("needs an explicit flag");
+    let text = error.to_string();
+    assert!(text.contains("--yes"), "{text}");
+    assert!(text.contains("process"), "{text}");
+    assert!(text.contains("api.example.com"), "{text}");
+    assert!(text.contains("bin/convert"), "{text}");
+}
+
+#[test]
+fn yes_approves_every_requested_grant() {
+    let approved =
+        approve_grants("facturacion", &requested(), &options(true, &[])).expect("approved");
+    assert_eq!(approved, requested());
+}
+
+#[test]
+fn grant_selects_individual_items() {
+    let wanted = vec![
+        "process".to_string(),
+        "http-unrestricted".to_string(),
+        "http:api.example.com".to_string(),
+        "process:bin/convert".to_string(),
+    ];
+    let roles = vec!["Sales User".to_string()];
+    let approved = approve_grants(
+        "facturacion",
+        &requested(),
+        &options_with_roles(false, &wanted, &roles),
+    )
+    .expect("approved");
+    assert_eq!(approved, requested());
+}
+
+#[test]
+fn an_unknown_grant_is_refused() {
+    let wanted = vec!["dns-server".to_string()];
+    let error = approve_grants("facturacion", &requested(), &options(false, &wanted))
+        .expect_err("not requested");
+    assert!(error.to_string().contains("dns-server"), "{error}");
+}
+
+#[test]
+fn approving_only_some_withholds_the_rest() {
+    let wanted = vec!["process".to_string()];
+    let roles = vec!["Sales User".to_string()];
+    let approved = approve_grants(
+        "facturacion",
+        &requested(),
+        &options_with_roles(false, &wanted, &roles),
+    )
+    .expect("approved");
+    assert!(approved.allows_capability("process"));
+    assert!(!approved.allows_http_host("api.example.com"));
+    assert!(!approved.allows_process_bin("bin/convert"));
+}
+
+/// A service role is all-or-nothing: requesting one the operator did not
+/// approve fails the install and names the role, instead of running the app
+/// with a narrower identity than its code expects.
+#[test]
+fn a_requested_service_role_must_be_approved() {
+    let wanted = vec![
+        "process".to_string(),
+        "http-unrestricted".to_string(),
+        "http:api.example.com".to_string(),
+        "process:bin/convert".to_string(),
+    ];
+    let error = approve_grants("facturacion", &requested(), &options(false, &wanted))
+        .expect_err("the role is not approved");
+    assert!(error.to_string().contains("Sales User"), "{error}");
+
+    let role = vec!["Sales User".to_string()];
+    let approved = approve_grants(
+        "facturacion",
+        &requested(),
+        &options_with_roles(false, &wanted, &role),
+    )
+    .expect("role approved");
+    assert!(approved.allows_role("Sales User"));
+
+    let unknown = vec!["System Manager".to_string()];
+    let error = approve_grants(
+        "facturacion",
+        &requested(),
+        &options_with_roles(false, &wanted, &unknown),
+    )
+    .expect_err("not requested");
+    assert!(error.to_string().contains("System Manager"), "{error}");
 }
 
 #[test]
@@ -124,6 +258,76 @@ fn a_bare_component_is_wrapped_installed_and_the_package_removed() {
     assert_eq!(catalogue.global_apps().unwrap(), vec!["demo"]);
     fs::remove_dir_all(&package).expect("cleanup");
     assert!(!package.exists());
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// The metadata tree travels with the package: the catalogue keeps a template
+/// copy and `site install-app` copies it into the instance world the host
+/// reads.
+#[test]
+fn the_metadata_tree_travels_with_the_package_into_the_site() {
+    let (root, catalogue) = scratch("metadata-copy");
+    let source = package(&root, "facturacion");
+    fs::create_dir_all(source.join("world/doctypes")).expect("doctypes template");
+    fs::write(
+        source.join("world/doctypes/task.json"),
+        r#"{"name": "Task", "fields": [{"fieldname": "subject", "fieldtype": "Data"}]}"#,
+    )
+    .expect("declaration");
+    fs::write(
+        source.join("world/hooks.json"),
+        r#"{"doc_events": {}, "scheduler": {}}"#,
+    )
+    .expect("hooks");
+    fs::create_dir_all(source.join("world/fixtures")).expect("fixtures template");
+    fs::write(
+        source.join("world/fixtures/workflows.json"),
+        r#"{
+            "doctype": "Workflow",
+            "records": [
+                {
+                    "name": "Task Approval",
+                    "doctype": "Task",
+                    "initial_state": "Draft",
+                    "is_active": 1,
+                    "states": [
+                        {"state": "Draft", "doc_status": "draft"},
+                        {"state": "Approved", "doc_status": "submitted"}
+                    ],
+                    "transitions": [
+                        {"action": "Approve", "from_state": "Draft", "to_state": "Approved"}
+                    ]
+                }
+            ]
+        }"#,
+    )
+    .expect("workflow fixture");
+
+    catalogue.install_global_app(&source).expect("install");
+    let installed = catalogue.global_app_dir("facturacion").unwrap();
+    assert!(
+        installed.join("world/doctypes/task.json").is_file(),
+        "the catalogue keeps the template the site copies"
+    );
+
+    let mut site = SiteConfig::new("erp");
+    site.host_name = "erp.example.com".to_string();
+    catalogue.create(site).expect("site");
+    catalogue
+        .install_app("erp", "facturacion", false)
+        .expect("install into the site");
+
+    let instance = catalogue.instance_world("erp", "facturacion").unwrap();
+    assert!(
+        instance.join("doctypes/task.json").is_file(),
+        "the site's world is what the host reads"
+    );
+    assert!(
+        instance.join("fixtures/workflows.json").is_file(),
+        "the workflow fixture travels with the metadata tree"
+    );
+    assert!(instance.join("hooks.json").is_file());
 
     let _ = fs::remove_dir_all(&root);
 }

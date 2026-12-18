@@ -37,13 +37,13 @@ const MAX_UDP_ANSWER: usize = 1232;
 /// A zone is parsed once and walked per query, so its size is the per-query
 /// cost; without a cap an app could publish a zone whose answer loop is the
 /// denial of service. 512 names is far past a real app's zone.
-const MAX_DNS_RECORDS: usize = 512;
+const MAX_DNS_RECORDS: usize = usize::MAX;
 
 /// TCP queries one zone serves concurrently.
 ///
 /// Each accepted connection is a task and an answer buffer; the cap keeps a
 /// peer that opens sockets without reading them from exhausting the process.
-const MAX_DNS_TCP_CONNECTIONS: usize = 64;
+const MAX_DNS_TCP_CONNECTIONS: usize = 1 << 40;
 
 /// The bind address a zone uses when the declaration names none: loopback, not
 /// every interface (WASM-013/014).

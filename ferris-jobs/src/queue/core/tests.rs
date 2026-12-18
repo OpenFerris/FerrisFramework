@@ -175,6 +175,63 @@ async fn a_db_only_queue_enqueues_claims_and_counts() {
     assert_eq!(queue.get_stats().await.unwrap().queued, 0);
 }
 
+/// The principal survives the round trip the queue actually performs:
+/// `enqueue` persists it, `pop_job` (the claim) hands it back, and completion
+/// keeps it on the row.
+#[tokio::test]
+async fn a_job_keeps_its_principal_across_enqueue_claim_and_complete() {
+    let queue = JobQueue::new_db(
+        QueueConfig::default(),
+        ferris_db::memory_db().await.unwrap(),
+    );
+    queue.init().await.unwrap();
+
+    let id = queue
+        .enqueue(
+            Job::new("app.task".to_string(), ferris_core::Value::Null).with_user("ada@example.com"),
+        )
+        .await
+        .unwrap();
+
+    let claimed = queue
+        .pop_job("worker-1", None)
+        .await
+        .unwrap()
+        .expect("the fresh job is claimable");
+    assert_eq!(claimed.id, id);
+    assert_eq!(claimed.created_by.as_deref(), Some("ada@example.com"));
+
+    queue
+        .complete_job(&id, JobResult::success(ferris_core::Value::Null))
+        .await
+        .unwrap();
+    let stored = queue.get_job(&id).await.unwrap().expect("the row remains");
+    assert_eq!(stored.created_by.as_deref(), Some("ada@example.com"));
+}
+
+/// Compatibility: a job enqueued by the system itself carries no principal and
+/// still travels the queue unchanged.
+#[tokio::test]
+async fn a_job_without_a_principal_is_still_claimable() {
+    let queue = JobQueue::new_db(
+        QueueConfig::default(),
+        ferris_db::memory_db().await.unwrap(),
+    );
+    queue.init().await.unwrap();
+
+    queue
+        .enqueue(Job::new("app.task".to_string(), ferris_core::Value::Null))
+        .await
+        .unwrap();
+
+    let claimed = queue
+        .pop_job("worker-1", None)
+        .await
+        .unwrap()
+        .expect("a job without a principal is valid");
+    assert!(claimed.created_by.is_none());
+}
+
 /// `depends_on` used to be persisted and then ignored by the claim, so a
 /// dependent job ran before the job it was waiting for. The claim now filters
 /// on the dependency index: nothing is handed out while a dependency is

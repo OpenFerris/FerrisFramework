@@ -15,16 +15,19 @@
 
 use std::sync::Arc;
 
+#[cfg(feature = "web")]
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{Path, Request, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{any, get};
+use axum::routing::any;
 use ferris_auth::User;
+use ferris_core::ClientIdentity;
 use ferris_wasm::descriptor::{NetworkSpec, RouteSpec};
-use ferris_wasm::{HttpRequest, PluginStore, RouteAuth};
+use ferris_wasm::{PluginStore, Request as PluginRequest, RouteAuth};
 
+use super::csrf::require_csrf_gate;
 use super::plugin_http::{PluginUser, plugin_response, to_wit_request_with_limit};
 use super::plugins::run_plugin;
 use super::state::AppState;
@@ -40,59 +43,18 @@ pub(super) const PAGE_ROUTE_ID: &str = "page";
 ///
 /// Mounted outside the `/api/*` router because `/api/plugins` is not a child the
 /// framework's resource permissions own, and the app's own JSON API must not
-/// inherit them. It carries **no** `require_auth_or_device`/`require_csrf`
-/// layer: the mount only resolves the optional caller (`bind_plugin_user`) and
-/// the mTLS facts (`bind_client_identity`), and [`dispatch`] enforces the policy
-/// the app declares for the matched route — `session` (with CSRF on cookie
-/// mutations), `capability`, or an explicitly public `none`, defaulting to
-/// `session` for anything undeclared. A layer cannot decide per path, and a
-/// router-wide session gate would make the documented public webhook impossible.
+/// inherit them. It carries **no** `require_auth_or_device` layer: the mount
+/// only resolves the optional caller (`bind_plugin_user`) and the mTLS facts
+/// (`bind_client_identity`), and [`dispatch`] enforces the policy the app
+/// declares for the matched route — `session`, `capability`, or an explicitly
+/// public `none`, defaulting to `session` for anything undeclared.
+///
+/// The CSRF gate is not a router layer either: the same prefix serves public
+/// `none` webhooks and `capability` callers. A `session` mutation is handed to
+/// the canonical [`require_csrf`](ferris_auth::middleware::require_csrf) gate
+/// inside [`dispatch`], once the policy is known.
 pub(super) fn api_router() -> Router<AppState> {
     Router::new().route("/api/plugins/{app}/{*rest}", any(api_dispatch))
-}
-
-/// Build the per-app page routes. Each app gets a **static** first segment
-/// (`/desk/<app>`), which is the only shape that can coexist with the Desk's
-/// `/desk/{module}/{doctype}` parameter routes.
-///
-/// A name that is already a `DocType` or a module is refused: `/desk/<that>`
-/// is the framework's, and a static route would shadow the list/form pages of
-/// the doctype. The refusal is logged (fail-closed), never silently mounted.
-#[cfg(feature = "web")]
-pub(super) fn desk_router(plugins: &Arc<PluginStore>) -> Router<AppState> {
-    let mut router = Router::new();
-    for plugin in plugins.plugins() {
-        let name = plugin.name().to_string();
-        if let Err(reason) = page_namespace_available(&name) {
-            tracing::warn!(app = %name, %reason, "app page namespace not mounted");
-            continue;
-        }
-        router = router
-            .route(&format!("/desk/{name}"), get(page_dispatch))
-            .route(&format!("/desk/{name}/{{*rest}}"), get(page_dispatch));
-    }
-    router
-}
-
-/// Why `/desk/<name>` cannot be an app namespace, if it cannot.
-#[cfg(feature = "web")]
-fn page_namespace_available(name: &str) -> Result<(), String> {
-    if ferris_schema::get_doctype(name).is_some() {
-        return Err(format!("a DocType called `{name}` defines /desk/<name>"));
-    }
-    if module_exists(name) {
-        return Err(format!("a module called `{name}` defines /desk/<name>/*"));
-    }
-    Ok(())
-}
-
-/// Whether `name` is the module segment of any registered doctype
-/// (`/desk/<module>/<doctype>`).
-#[cfg(feature = "web")]
-fn module_exists(name: &str) -> bool {
-    ferris_schema::list_doctypes_metas()
-        .iter()
-        .any(|meta| meta.module.eq_ignore_ascii_case(name))
 }
 
 async fn api_dispatch(
@@ -101,18 +63,6 @@ async fn api_dispatch(
     req: Request<Body>,
 ) -> Response {
     dispatch(&app, &name, rest, req, true).await
-}
-
-#[cfg(feature = "web")]
-async fn page_dispatch(
-    State(app): State<AppState>,
-    Path((name, rest)): Path<(String, String)>,
-    req: Request<Body>,
-) -> Response {
-    // Pages are a document surface: a session is required (`web_auth_guard`
-    // is applied where the router is mounted) and the guest gets the same
-    // caller identity the Desk has.
-    dispatch(&app, &name, rest, req, false).await
 }
 
 /// The auth policy for `path`, from the app's declared routes.
@@ -158,35 +108,6 @@ fn path_prefix(declared: &str, path: &str) -> bool {
     path == declared || path.starts_with(&format!("{declared}/"))
 }
 
-/// CSRF for cookie-authenticated mutations, mirroring the API middleware:
-/// safe methods, no session cookie and bearer callers are exempt.
-async fn csrf_ok(app: &AppState, headers: &axum::http::HeaderMap) -> bool {
-    let cookie_name = &app.auth.config.cookie_name;
-    let Some(sid) = headers
-        .get(axum::http::header::COOKIE)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|raw| {
-            raw.split(';')
-                .filter_map(|pair| pair.trim().split_once('='))
-                .find(|(name, _)| *name == cookie_name)
-                .map(|(_, value)| value.to_string())
-        })
-    else {
-        return true;
-    };
-    let Some(token) = headers
-        .get("x-csrf-token")
-        .and_then(|value| value.to_str().ok())
-    else {
-        return false;
-    };
-    app.auth
-        .session_manager
-        .validate_csrf_token(&sid, token)
-        .await
-        .unwrap_or(false)
-}
-
 /// A `capability(name)` route: the caller sends the provisioned token in
 /// `x-ferris-capability`; an unprovisioned capability is refused (403), not
 /// treated as a bad token.
@@ -198,11 +119,12 @@ async fn capability_ok(
 ) -> bool {
     use ferris_core::Value;
     use ferris_db::Stmt;
+    use ferris_wasm::CONFIG_TABLE;
     let key = format!("route.{capability}.token");
     let row = plugins
         .pool()
         .fetch_optional(&Stmt::new(
-            "SELECT value FROM tabAppConfig WHERE plugin = ? AND key = ?",
+            format!("SELECT value FROM {CONFIG_TABLE} WHERE plugin = ? AND key = ?"),
             vec![Value::from(name), Value::from(key.as_str())],
         ))
         .await
@@ -223,6 +145,22 @@ async fn capability_ok(
             == 0
 }
 
+/// Everything the guest forward needs that is known before the CSRF gate runs.
+///
+/// Cloneable so the gate can hand the request to a continuation without
+/// re-resolving the plugin, the policy or the caller.
+#[derive(Clone)]
+struct Forward {
+    plugins: Arc<PluginStore>,
+    name: String,
+    path: String,
+    route_id: String,
+    user: Option<User>,
+    client_identity: Option<ClientIdentity>,
+    request_id: Option<String>,
+    started: std::time::Instant,
+}
+
 /// Forward one request to the app that owns the first path segment.
 async fn dispatch(
     app: &AppState,
@@ -234,10 +172,13 @@ async fn dispatch(
     let Some(plugins) = app.plugins.clone() else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let Some(plugin) = plugins.get(name) else {
+    if plugins.get(name).is_none() {
         tracing::warn!(app = %name, "app namespace request for an app that is not loaded");
         return StatusCode::NOT_FOUND.into_response();
-    };
+    }
+    if plugins.is_process_only(name) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
 
     let user: Option<User> = req
         .extensions()
@@ -253,12 +194,17 @@ async fn dispatch(
     } else {
         format!("/{rest}")
     };
+    // Read the correlation id before the request is consumed and forwarded; it
+    // is a log field of the dispatch line, never a metric label.
+    let request_id = crate::request_context::request_id(req.headers());
+    let started = std::time::Instant::now();
 
     // The app declares the policy next to each route; `/api/plugins/<app>/…`
     // uses the same table. Unmatched paths are `session` (fail-closed), so an
     // app that wants a public endpoint says so.
     let (route_id, auth) = if api {
-        resolve_policy(plugin.network().as_ref(), req.method().as_str(), &path)
+        let network = plugins.network_for(name).ok();
+        resolve_policy(network.as_ref(), req.method().as_str(), &path)
     } else {
         // Pages are a Desk surface: always a session, always the Desk
         // `web_auth_guard` at mount; the app does not get to make one public.
@@ -268,46 +214,99 @@ async fn dispatch(
         *req.method(),
         axum::http::Method::GET | axum::http::Method::HEAD | axum::http::Method::OPTIONS
     );
+    let forward = Forward {
+        plugins,
+        name: name.to_string(),
+        path,
+        route_id,
+        user,
+        client_identity,
+        request_id,
+        started,
+    };
     match &auth {
+        // An explicitly public route owns its own authorization (a webhook
+        // signature, for example): there is no ambient credential for CSRF to
+        // protect, so the gate is deliberately skipped.
         RouteAuth::None => {}
         RouteAuth::Session => {
-            if user.is_none() {
+            if forward.user.is_none() {
                 return StatusCode::UNAUTHORIZED.into_response();
             }
-            if mutating && !csrf_ok(app, req.headers()).await {
-                return StatusCode::FORBIDDEN.into_response();
+            if mutating {
+                // The same prefix also serves public `none` and `capability`
+                // routes, so the CSRF gate cannot be a router layer. Hand the
+                // mutation to the canonical REST gate once the policy is known.
+                return require_csrf_gate(&app.auth, req, move |req| {
+                    let forward = forward.clone();
+                    async move { forward_to_guest(forward, req).await }
+                })
+                .await;
             }
         }
+        // A provisioned capability token is a non-ambient credential, verified
+        // by `capability_ok`; it never rides a browser cookie, so no CSRF.
         RouteAuth::Capability(capability) => {
-            if !capability_ok(plugins.as_ref(), name, capability, req.headers()).await {
+            if !capability_ok(forward.plugins.as_ref(), name, capability, req.headers()).await {
                 return StatusCode::UNAUTHORIZED.into_response();
             }
         }
     }
+    forward_to_guest(forward, req).await
+}
+
+/// Send the request to the guest and turn its reply (or failure) into a
+/// response.
+async fn forward_to_guest(forward: Forward, req: Request<Body>) -> Response {
+    let Forward {
+        plugins,
+        name,
+        path,
+        route_id,
+        user,
+        client_identity,
+        request_id,
+        started,
+    } = forward;
     // No plugin-specific byte cap: the request is bounded by the host's global
     // body limit (`[server] body_limit_mb`), the same ceiling every other route
     // of this process has. A cap here would silently truncate an app's API.
-    let request: HttpRequest =
+    let request: PluginRequest =
         match to_wit_request_with_limit(path, req, client_identity, usize::MAX).await {
             Ok(request) => request,
             Err(status) => return status.into_response(),
         };
 
-    let plugin = name.to_string();
     let route = route_id;
     let outcome =
-        run_plugin(move || plugins.handle_request_for_route(&plugin, &route, &request, user)).await;
+        run_plugin(plugins.handle_request_for_route_owned(&name, &route, request, user)).await;
 
     match outcome {
-        Ok(reply) => plugin_response(reply),
+        Ok(reply) => {
+            tracing::debug!(
+                app = %name,
+                export = "handle-request",
+                route = %route,
+                request_id = request_id.as_deref().unwrap_or("-"),
+                duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                status = reply.status,
+                "app request dispatched"
+            );
+            plugin_response(reply)
+        }
         Err(error) => {
-            let status = error
-                .downcast_ref::<ferris_wasm::WasmError>()
-                .and_then(ferris_wasm::WasmError::status)
-                .and_then(|code| StatusCode::from_u16(code).ok())
-                .unwrap_or(StatusCode::BAD_REQUEST);
-            tracing::warn!(app = %name, %error, "app namespace request failed");
-            status.into_response()
+            let response = super::plugin_error::plugin_error_response(&error);
+            tracing::warn!(
+                app = %name,
+                export = "handle-request",
+                route = %route,
+                request_id = request_id.as_deref().unwrap_or("-"),
+                duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                status = response.status().as_u16(),
+                %error,
+                "app namespace request failed"
+            );
+            response
         }
     }
 }

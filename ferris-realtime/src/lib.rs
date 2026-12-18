@@ -2,6 +2,8 @@
 
 pub mod events;
 pub mod handler;
+#[cfg(feature = "module")]
+pub mod module;
 pub mod presence;
 pub mod rooms;
 pub mod server;
@@ -10,6 +12,8 @@ pub use events::{
     CommentEventData, EventPayload, EventPriority, EventTarget, EventType, RealtimeEvent,
 };
 pub use handler::{ConnectionInfo, RealtimeHandler};
+#[cfg(feature = "module")]
+pub use module::RealtimeModule;
 pub use presence::{Presence, PresenceConnection, PresenceManager, UserStatus};
 pub use rooms::{Room, RoomManager, RoomType};
 pub use server::{

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use ferris_auth::{AuthState, JwtConfig, JwtManager, SessionConfig, SessionManager};
+use ferris_auth::{AuthState, SessionConfig};
 use ferris_wasm::{
     ListenerTransport, OutboundPolicy, OutboundStreamSpec, PluginStore, RuntimeConfig,
     SharedRuntime,
@@ -55,15 +55,26 @@ pub async fn store() -> Option<Arc<PluginStore>> {
     let store = Arc::new(PluginStore::new(runtime, pool));
     store
         .swap_load_with_name(&path, "probe")
+        .await
         .expect("probe-ok instantiates");
-    store.describe_of("probe").expect("probe describes itself");
+    store
+        .describe_of("probe")
+        .await
+        .expect("probe describes itself");
+    // These tests exercise the transport with a probe that declares its
+    // capabilities, not the approval policy. The store has no world (and
+    // therefore no grants.toml), so approve the declaration explicitly; the
+    // security tests in `host/state.rs` cover the unapproved case.
+    if let Some(pool) = store.get("probe") {
+        pool.approve_declared_grants().await;
+    }
     Some(store)
 }
 
 /// The stream transport over the shared probe, for the datagram and DNS tests.
 pub async fn transport() -> Option<ServerStreams> {
     let store = store().await?;
-    Some(ServerStreams::new(store))
+    Some(ServerStreams::new(store, None))
 }
 
 /// A store whose apps live under `root` (for the process supervisor tests).
@@ -80,11 +91,7 @@ pub async fn store_with_worlds(root: PathBuf) -> Arc<PluginStore> {
 }
 
 pub fn auth() -> AuthState {
-    AuthState::new(
-        JwtManager::new(JwtConfig::new("net-test-secret-at-least-32-bytes-long").unwrap()).unwrap(),
-        SessionManager::new(SessionConfig::default()),
-        SessionConfig::default(),
-    )
+    AuthState::new(SessionConfig::default())
 }
 
 pub fn connect_spec(port: u16, allow_private: bool) -> OutboundStreamSpec {

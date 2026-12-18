@@ -2,7 +2,14 @@
 //! ordering and multi-instance leadership.
 
 use super::*;
+use ferris_jobs::JobQueue;
 use ferris_jobs::QueueConfig;
+use ferris_jobs::ports::JobQueuePort;
+
+/// The port the scheduler now consumes, over the real queue the tests inspect.
+fn runtime(queue: &Arc<JobQueue>) -> Arc<dyn JobRuntime> {
+    Arc::new(JobQueuePort::new(queue.clone()))
+}
 
 async fn scheduler() -> Scheduler {
     let queue = Arc::new(JobQueue::new_db(
@@ -10,7 +17,7 @@ async fn scheduler() -> Scheduler {
         ferris_db::memory_db().await.unwrap(),
     ));
     queue.init().await.unwrap();
-    Scheduler::new(queue, ferris_db::memory_db().await.unwrap())
+    Scheduler::new(runtime(&queue), ferris_db::memory_db().await.unwrap())
         .await
         .unwrap()
 }
@@ -24,6 +31,37 @@ fn schedule(name: &str) -> Schedule {
             ..Default::default()
         },
     )
+}
+
+/// A schedule registered by an app runs as `app:<name>`; a framework schedule
+/// keeps no principal (the system enqueued it).
+#[tokio::test]
+async fn a_plugin_schedule_stamps_the_app_service_principal() {
+    let queue = Arc::new(JobQueue::new_db(
+        QueueConfig::default(),
+        ferris_db::memory_db().await.unwrap(),
+    ));
+    queue.init().await.unwrap();
+    let config = ScheduleConfig {
+        job_name: "crm.nightly".to_string(),
+        tags: vec!["plugin:crm".to_string()],
+        ..Default::default()
+    };
+    let id = build_and_enqueue(runtime(&queue).as_ref(), &config)
+        .await
+        .unwrap();
+    let job = queue.get_job(&id).await.unwrap().unwrap();
+    assert_eq!(job.created_by.as_deref(), Some("app:crm"));
+
+    let framework = ScheduleConfig {
+        job_name: "integrations_push_delivery".to_string(),
+        ..Default::default()
+    };
+    let id = build_and_enqueue(runtime(&queue).as_ref(), &framework)
+        .await
+        .unwrap();
+    let job = queue.get_job(&id).await.unwrap().unwrap();
+    assert_eq!(job.created_by, None);
 }
 
 /// SCH1: the returned id must be the id of the schedule that was added, not
@@ -144,10 +182,10 @@ async fn only_one_of_two_schedulers_enqueues_a_missed_run() {
     let (queue, db) = shared_db().await;
     seed_overdue(&db).await;
 
-    let first = Scheduler::with_config(queue.clone(), db.clone(), &SchedulerConfig::default())
+    let first = Scheduler::with_config(runtime(&queue), db.clone(), &SchedulerConfig::default())
         .await
         .expect("first scheduler");
-    let second = Scheduler::with_config(queue.clone(), db.clone(), &SchedulerConfig::default())
+    let second = Scheduler::with_config(runtime(&queue), db.clone(), &SchedulerConfig::default())
         .await
         .expect("second scheduler");
 
@@ -190,10 +228,10 @@ async fn a_follower_takes_over_an_expired_lease_and_catches_up() {
         tick_interval_secs: 1,
         ..Default::default()
     };
-    let leader = Scheduler::with_config(queue.clone(), db.clone(), &config)
+    let leader = Scheduler::with_config(runtime(&queue), db.clone(), &config)
         .await
         .expect("leader scheduler");
-    let follower = Scheduler::with_config(queue.clone(), db.clone(), &config)
+    let follower = Scheduler::with_config(runtime(&queue), db.clone(), &config)
         .await
         .expect("follower scheduler");
 
@@ -268,10 +306,10 @@ async fn shutting_down_hands_the_lease_to_a_follower() {
         tick_interval_secs: 1,
         ..Default::default()
     };
-    let first = Scheduler::with_config(queue.clone(), db.clone(), &config)
+    let first = Scheduler::with_config(runtime(&queue), db.clone(), &config)
         .await
         .expect("first scheduler");
-    let second = Scheduler::with_config(queue.clone(), db.clone(), &config)
+    let second = Scheduler::with_config(runtime(&queue), db.clone(), &config)
         .await
         .expect("second scheduler");
 
@@ -318,7 +356,9 @@ async fn a_corrupt_schedule_row_does_not_prevent_booting() {
     .await
     .expect("corrupt the row");
 
-    let scheduler = Scheduler::new(queue, db).await.expect("scheduler boots");
+    let scheduler = Scheduler::new(runtime(&queue), db)
+        .await
+        .expect("scheduler boots");
     let loaded = scheduler.list_schedules().await.expect("list");
     assert_eq!(loaded.len(), 1, "the healthy schedule still loads");
     assert_eq!(loaded[0].id, good_id);
@@ -337,7 +377,7 @@ async fn with_config_applies_tick_concurrency_and_retention() {
         ..SchedulerConfig::default()
     };
 
-    let scheduler = Scheduler::with_config(queue, db, &config)
+    let scheduler = Scheduler::with_config(runtime(&queue), db, &config)
         .await
         .expect("scheduler with config");
 
@@ -368,7 +408,7 @@ async fn with_config_rejects_an_unknown_timezone() {
         ..SchedulerConfig::default()
     };
 
-    let error = Scheduler::with_config(queue, db, &config)
+    let error = Scheduler::with_config(runtime(&queue), db, &config)
         .await
         .err()
         .expect("an unknown zone must fail");
@@ -385,7 +425,7 @@ async fn next_run_is_computed_in_the_configured_zone() {
         timezone: "Europe/Madrid".to_string(),
         ..SchedulerConfig::default()
     };
-    let scheduler = Scheduler::with_config(queue, db, &config)
+    let scheduler = Scheduler::with_config(runtime(&queue), db, &config)
         .await
         .expect("scheduler");
 
@@ -413,7 +453,7 @@ async fn a_leader_that_lost_the_lease_does_not_enqueue_the_catch_up() {
     seed_overdue(&db).await;
 
     let scheduler = Scheduler::with_config(
-        queue.clone(),
+        runtime(&queue),
         db.clone(),
         &SchedulerConfig {
             tick_interval_secs: 1,
@@ -456,10 +496,10 @@ async fn a_takeover_with_a_backlog_enqueues_once_and_fences_the_old_leader() {
         ..SchedulerConfig::default()
     };
 
-    let leader = Scheduler::with_config(queue.clone(), db.clone(), &config)
+    let leader = Scheduler::with_config(runtime(&queue), db.clone(), &config)
         .await
         .expect("leader");
-    let follower = Scheduler::with_config(queue.clone(), db.clone(), &config)
+    let follower = Scheduler::with_config(runtime(&queue), db.clone(), &config)
         .await
         .expect("follower");
     leader.start().await.expect("leader start");

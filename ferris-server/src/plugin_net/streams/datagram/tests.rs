@@ -4,6 +4,7 @@ use std::net::IpAddr;
 
 use super::super::raw::bind_authority;
 use super::parse::{raw_destination, resolve_peer};
+use super::pump::send_reply;
 use super::*;
 
 #[test]
@@ -82,4 +83,37 @@ fn a_private_datagram_target_needs_the_grant() {
     assert!(!denied.allows_address("192.168.0.10".parse().expect("ip")));
     let granted = crate::plugin_net::egress::EgressPolicy::from_env(true, true);
     assert!(granted.allows_address("127.0.0.1".parse().expect("ip")));
+}
+
+/// The reply goes back to the datagram's sender, and a connected socket sends
+/// through its peer when no address is carried over. This is the exact send
+/// the pump performs after `handle-datagram`.
+#[tokio::test]
+async fn a_reply_goes_back_to_the_sender() {
+    let receiver = UdpSocket::bind("127.0.0.1:0")
+        .await
+        .expect("a receiver socket binds");
+    let socket = UdpSocket::bind("127.0.0.1:0")
+        .await
+        .expect("a sender binds");
+    let mut buffer = [0_u8; 16];
+
+    // Unconnected: the datagram's origin is the destination.
+    send_reply(&socket, b"pong", Some(receiver.local_addr().expect("addr")))
+        .await
+        .expect("send the reply");
+    let (read, from) = receiver.recv_from(&mut buffer).await.expect("a reply");
+    assert_eq!(&buffer[..read], b"pong");
+    assert_eq!(from, socket.local_addr().expect("addr"));
+
+    // Connected: the socket already knows its peer.
+    socket
+        .connect(receiver.local_addr().expect("addr"))
+        .await
+        .expect("connect");
+    send_reply(&socket, b"again", None)
+        .await
+        .expect("send through the connection");
+    let (read, _) = receiver.recv_from(&mut buffer).await.expect("a reply");
+    assert_eq!(&buffer[..read], b"again");
 }

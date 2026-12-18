@@ -3,14 +3,14 @@
 use chrono::{DateTime, Utc};
 use ferris_core::{Result, Value};
 use ferris_db::{
-    Db, Stmt,
+    Db, Dialect, Stmt,
     sql::{UpsertBuilder, UpsertSet},
 };
 
 use super::columns::{MUTABLE_COLUMNS, job_columns, json, ts};
 use super::schema::{
-    TAB_JOB_DEPENDENCIES, TAB_JOB_WORKERS, TAB_JOBS, job_dependencies_table, job_workers_table,
-    jobs_table,
+    TAB_JOB_DEPENDENCIES, TAB_JOB_WORKERS, TAB_JOBS, created_by_column, job_dependencies_table,
+    job_workers_table, jobs_table,
 };
 use crate::job::{Job, JobStatus};
 
@@ -37,6 +37,18 @@ fn unique_dependencies(depends_on: &[String]) -> Vec<&str> {
         .collect()
 }
 
+/// The row-lock clause the claim appends to its candidate read.
+///
+/// SQLite locks the whole database for a writer and rejects the clause; the
+/// server engines take a per-row lock and skip rows another worker already
+/// holds.
+const fn claim_lock_clause(dialect: Dialect) -> &'static str {
+    match dialect {
+        Dialect::Postgres | Dialect::MySQL => " FOR UPDATE SKIP LOCKED",
+        Dialect::SQLite => "",
+    }
+}
+
 /// The SQL half of the job queue.
 #[derive(Clone)]
 pub struct JobStore {
@@ -52,6 +64,12 @@ impl JobStore {
     /// rely on.
     pub async fn init(&self) -> Result<()> {
         self.db.ensure_table(TAB_JOBS, &jobs_table()).await?;
+        // A `jobs` table created before the principal existed gains the column
+        // here; `ensure_column` tolerates the duplicate, so a fresh table (which
+        // already has it) and a second boot are both no-ops.
+        self.db
+            .ensure_column(TAB_JOBS, &created_by_column())
+            .await?;
         // `claim` reads the next due job for a queue by
         // (queue, status, priority, created_at).
         self.db
@@ -192,6 +210,13 @@ impl JobStore {
     /// candidate and only the one whose `UPDATE` still matches a claimable
     /// status walks away with the job.
     ///
+    /// On PostgreSQL and MySQL/MariaDB the candidate read takes a row lock with
+    /// `FOR UPDATE SKIP LOCKED`, so concurrent claimers queue on different rows
+    /// instead of all reading the same head-of-line row and losing the guarded
+    /// update. SQLite has no row locks (its write lock is the whole database)
+    /// and rejects the clause, so it keeps the plain read: the guarded `UPDATE`
+    /// still makes exactly one worker win there.
+    ///
     /// A job naming dependencies is only eligible once all of them are
     /// `success`; `depends_on` used to be persisted and then ignored here, so
     /// a dependent job ran immediately. A dependency whose row no longer
@@ -207,6 +232,9 @@ impl JobStore {
     ) -> Result<Option<Job>> {
         let mut tx = self.db.begin().await?;
 
+        // `SKIP LOCKED` is the claim's concurrency primitive on the server
+        // engines; SQLite does not understand the clause.
+        let skip_locked = claim_lock_clause(self.db.dialect());
         let row = tx
             .fetch_optional(&Stmt::new(
                 format!(
@@ -219,7 +247,7 @@ impl JobStore {
                            WHERE d.job_id = j.id AND dep.status <> 'success' \
                        ) \
                      ORDER BY j.priority DESC, j.created_at ASC \
-                     LIMIT 1"
+                     LIMIT 1{skip_locked}"
                 ),
                 vec![Value::from(queue), Value::from(now.timestamp())],
             ))
@@ -514,5 +542,24 @@ impl JobStore {
         rows.iter()
             .map(|row| Ok((row.str("status")?, row.count("count"))))
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_claim_locks_rows_on_server_engines_only() {
+        assert_eq!(
+            claim_lock_clause(Dialect::Postgres),
+            " FOR UPDATE SKIP LOCKED"
+        );
+        assert_eq!(claim_lock_clause(Dialect::MySQL), " FOR UPDATE SKIP LOCKED");
+        assert_eq!(
+            claim_lock_clause(Dialect::SQLite),
+            "",
+            "SQLite rejects FOR UPDATE"
+        );
     }
 }

@@ -18,7 +18,7 @@ use crate::persistence::ScheduleStore;
 use crate::schedule::Schedule;
 use chrono::Utc;
 use chrono_tz::Tz;
-use ferris_jobs::JobQueue;
+use ferris_core::ports::JobRuntime;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -29,7 +29,7 @@ use tracing::{error, info};
 /// reference to the `Arc<Scheduler>` it belongs to.
 pub(super) struct TickContext {
     pub(super) store: Arc<ScheduleStore>,
-    pub(super) job_queue: Arc<JobQueue>,
+    pub(super) runtime: Arc<dyn JobRuntime>,
     pub(super) schedules: Arc<RwLock<HashMap<String, Schedule>>>,
     pub(super) is_leader: Arc<AtomicBool>,
     pub(super) slots: Arc<Semaphore>,
@@ -85,7 +85,7 @@ pub(super) async fn tick_loop(context: TickContext, tick: std::time::Duration, w
             // replaying every missed tick.
             let next = schedule.calculate_next_run_in(context.timezone, now);
 
-            match build_and_enqueue(&context.job_queue, &schedule.config).await {
+            match build_and_enqueue(context.runtime.as_ref(), &schedule.config).await {
                 Ok(job_id) => {
                     info!("Triggered scheduled job: {} ({})", schedule.id, job_id);
                     if let Err(e) = context

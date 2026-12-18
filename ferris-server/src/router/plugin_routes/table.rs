@@ -44,6 +44,7 @@ pub(super) const FRAMEWORK_PREFIXES: &[&str] = &[
     "socket.io",
     "static",
     "tree",
+    "workspace",
 ];
 
 /// Why one declared route was refused.
@@ -369,21 +370,22 @@ fn is_method(method: &str) -> bool {
 mod tests {
     use super::FRAMEWORK_PREFIXES;
 
-    /// The Desk's route table, embedded so the prefix guard is checked against
-    /// the source of truth instead of a second hand-maintained copy (SRV-001).
-    const DESK_ROUTES: &str = include_str!("../../../../ferris-web/src/app/routes.rs");
+    /// The Desk's Solid route table, embedded so the prefix guard is checked
+    /// against the source of truth instead of a second hand-maintained copy
+    /// (SRV-001).
+    const DESK_ROUTES: &str = include_str!("../../../../ferris-desk-web/src/App.tsx");
 
-    /// First path segments of every literal `<Route path=path!("/…")>` in the
-    /// Desk table. Parametric and catch-all routes are skipped: they are not
+    /// First path segments of every literal `{ path: "/…" }` in the Desk
+    /// table. Parametric and catch-all routes are skipped: they are not
     /// literal prefixes and cannot collide with a declared route's first
     /// segment.
     fn desk_prefixes() -> Vec<String> {
         let mut prefixes = Vec::new();
         for line in DESK_ROUTES.lines() {
-            let Some(start) = line.find("path!(\"/") else {
+            let Some(start) = line.find("path: \"") else {
                 continue;
             };
-            let rest = &line[start + r#"path!("/"#.len()..];
+            let rest = &line[start + r#"path: "/"#.len()..];
             let Some(end) = rest.find('"') else {
                 continue;
             };

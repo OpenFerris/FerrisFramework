@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Ferris Desk">
+  <rect width="512" height="512" fill="#18181b" />
+  <g transform="translate(96 96) scale(10)">
+    <path d="M11 9h11v4h-7v3h6v4h-6v6h-4z" fill="#fafafa" />
+  </g>
+</svg>

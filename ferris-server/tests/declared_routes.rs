@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use ferris_auth::{AuthState, JwtConfig, JwtManager, SessionConfig, SessionManager};
+use ferris_auth::{AuthState, SessionConfig};
 use ferris_server::router::plugin_routes::{RouteMode, declared_route_router};
 use ferris_wasm::descriptor::{NetworkSpec, RouteKind, RouteSpec};
 use ferris_wasm::{PluginStore, RuntimeConfig, SharedRuntime};
@@ -57,19 +57,18 @@ async fn store() -> Option<Arc<PluginStore>> {
     let store = Arc::new(PluginStore::new(runtime, pool));
     store
         .swap_load_with_name(&path, "probe")
+        .await
         .expect("probe-ok instantiates");
     // `describe()` is what installs the grant and the network surface.
-    store.describe_of("probe").expect("probe describes itself");
+    store
+        .describe_of("probe")
+        .await
+        .expect("probe describes itself");
     Some(store)
 }
 
 fn auth() -> AuthState {
-    AuthState::new(
-        JwtManager::new(JwtConfig::new("route-test-secret-at-least-32-bytes-long").unwrap())
-            .unwrap(),
-        SessionManager::new(SessionConfig::default()),
-        SessionConfig::default(),
-    )
+    AuthState::new(SessionConfig::default())
 }
 
 fn spec(id: &str, method: &str, path: &str, auth: Option<ferris_wasm::RouteAuth>) -> RouteSpec {

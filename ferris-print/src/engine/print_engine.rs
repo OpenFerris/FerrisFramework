@@ -145,10 +145,10 @@ impl PrintEngine {
     /// honoured on the next request instead of requiring a registry reload.
     ///
     /// `paper_size`, `margins`, `orientation` and `scale` are applied as a
-    /// Typst page prelude; `watermark` becomes the page background. Anything
-    /// the renderer cannot honour is a typed error rather than a silent no-op.
-    /// `scale` is bounded (`0.1..=4.0`) and a PNG whose raster would exceed the
-    /// pixel ceiling is refused here, before Typst allocates it.
+    /// Typst page prelude; anything the renderer cannot honour is a typed error
+    /// rather than a silent no-op. `scale` is bounded (`0.1..=4.0`) and a PNG
+    /// whose raster would exceed the pixel ceiling is refused here, before Typst
+    /// allocates it.
     ///
     /// This call is synchronous and CPU-bound and has **no internal deadline**:
     /// a request path must run it through `http::render::render_with_limits`

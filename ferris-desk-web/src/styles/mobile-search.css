@@ -1,0 +1,86 @@
+/*
+ * Mobile search: the palette body on phones.
+ *
+ * The sheet itself is the shared builder (`app-sheet.tsx`); this file only
+ * gives the field, the results list and the rows their phone density.
+ */
+
+@media (width < 48rem) {
+  .ferris-search-field {
+    padding-top: 0.55rem;
+    padding-bottom: 0.7rem;
+  }
+
+  /* Esc is a keyboard affordance; a phone has no key to press. */
+  .ferris-search-field > span:last-child {
+    display: none;
+  }
+
+  /* The list owns the leftover height and scrolls with momentum; the panel
+     itself never scrolls. */
+  #desk-search-results {
+    display: flex;
+    flex-direction: column;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+  }
+
+  .ferris-search-row {
+    position: relative;
+    flex: 0 0 auto;
+  }
+
+  .ferris-search-row[data-search-active="true"] {
+    background-color: color-mix(in oklab, var(--accent) 72%, transparent);
+  }
+
+  .ferris-search-row[data-search-active="true"]::before {
+    content: "";
+    position: absolute;
+    inset-block: 0.5rem;
+    inset-inline-start: 0;
+    width: 2px;
+    border-radius: 9999px;
+    background-color: var(--primary);
+  }
+
+  .ferris-search-row__main {
+    min-height: 3rem;
+    gap: 0.65rem;
+    padding: 0.5rem 1rem;
+  }
+
+  .ferris-search-row__icon {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    width: 1.9rem;
+    height: 1.9rem;
+    border-radius: 0.55rem;
+    background-color: color-mix(in oklab, var(--muted) 82%, transparent);
+    color: var(--muted-foreground);
+  }
+
+  .ferris-search-row__main > span:last-child {
+    max-width: 42%;
+  }
+
+  /* Empty / loading / error sit in the middle of the tall sheet. */
+  .ferris-search-state {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.35rem;
+    margin: auto;
+    padding: 2rem 1.25rem;
+    text-align: center;
+    line-height: 1.45;
+  }
+
+  /* Tap targets only on a phone; the footer's key hints are noise there. */
+  .ferris-search-footer {
+    display: none;
+  }
+}

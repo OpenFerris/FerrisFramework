@@ -42,5 +42,5 @@ pub struct ServerConfig {
 }
 
 pub(super) const fn default_body_limit_mb() -> usize {
-    50
+    0
 }

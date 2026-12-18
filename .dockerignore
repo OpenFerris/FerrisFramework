@@ -5,6 +5,7 @@ target/
 .vscode/
 .idea/
 **/node_modules/
+**/.bun/
 **/dist/
 **/.astro/
 test.db

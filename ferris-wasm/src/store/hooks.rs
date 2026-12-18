@@ -39,15 +39,20 @@ fn plugin_error_to_core(err: &crate::WasmError) -> ferris_core::Error {
                     name: message.clone(),
                 })
             }
+            // The guest's kind declares one status, and every door answers the
+            // same one: a rate limit is `429` (the core variant that carries the
+            // retry window), a timeout is `504`. Mapping them onto `Validation`
+            // here made the same guest error a `422` on this path and a `429`/`504`
+            // on the virtual-provider path.
             crate::PluginErrorKind::RateLimited(seconds) => {
-                ferris_core::Error::Validation(ValidationError::Invalid(format!(
-                    "rate limited, retry after {seconds}s: {message}"
-                )))
+                ferris_core::Error::Auth(ferris_core::AuthError::TooManySessions(*seconds))
             }
-            crate::PluginErrorKind::Timeout => ferris_core::Error::Validation(
-                ValidationError::Invalid(format!("plugin timed out: {message}")),
-            ),
-            crate::PluginErrorKind::Internal => {
+            crate::PluginErrorKind::Timeout => {
+                ferris_core::Error::Job(ferris_core::JobError::Timeout)
+            }
+            crate::PluginErrorKind::Unsupported
+            | crate::PluginErrorKind::Unimplemented
+            | crate::PluginErrorKind::Internal => {
                 ferris_core::Error::Job(ferris_core::JobError::Failed(message.clone()))
             }
         },
@@ -57,10 +62,11 @@ fn plugin_error_to_core(err: &crate::WasmError) -> ferris_core::Error {
 
 /// Lifecycle points forwarded to the plugin, mapped to the kebab-case event
 /// names the WIT world documents. Insert emits `before-insert` + `created`
-/// (never `after-save`); update emits `before-save` + `after-save`. The
-/// `before-*` entries are delivered synchronously so the guest's `error`
-/// aborts the write; the rest observe it after the fact.
-pub(super) const EVENT_POINTS: [(HookPoint, &str); 19] = [
+/// (never `after-save`); update emits `before-save` + `after-save`; delete
+/// emits `trashed` and then `after-delete`. The `before-*` entries are
+/// delivered synchronously so the guest's `error` aborts the write; the rest
+/// observe it after the fact.
+pub(super) const EVENT_POINTS: [(HookPoint, &str); 20] = [
     (HookPoint::BeforeNaming, "before-naming"),
     (HookPoint::BeforeValidate, "before-validate"),
     (HookPoint::Validate, "validate"),
@@ -81,6 +87,7 @@ pub(super) const EVENT_POINTS: [(HookPoint, &str); 19] = [
     (HookPoint::OnChange, "on-change"),
     (HookPoint::BeforeDelete, "before-delete"),
     (HookPoint::OnTrash, "trashed"),
+    (HookPoint::AfterDelete, "after-delete"),
     (HookPoint::BeforeRename, "before-rename"),
     (HookPoint::AfterRename, "after-rename"),
 ];
@@ -138,6 +145,7 @@ pub(super) fn register_event_hook(
             let event = event.clone();
             let doctype = doc.doctype().to_string();
             let name = doc.name().to_string();
+            let request_id = ctx.request_id.clone();
             let fields: HashMap<String, Value> = doc.get_fields().clone();
             // Resolve the operation's identity: prefer the full ambient user
             // (scoped by `ferris_document::with_user`); otherwise rebuild a
@@ -165,29 +173,67 @@ pub(super) fn register_event_hook(
                 let canonical: serde_json::Value =
                     serde_json::to_value(Value::Object(fields)).unwrap_or_default();
                 let data = serde_json::to_string(&canonical).unwrap_or_else(|_| "{}".to_string());
-                // The plugin call is blocking; the engine may be driving us on
-                // a tokio worker, so park the current thread out of the
-                // scheduler while `Handle::current().block_on` inside the wasm
-                // host imports keeps working.
-                tokio::task::block_in_place(move || {
-                    if pre {
-                        store
-                            .on_doctype_event_pre(&event, &doctype, &name, &data, user)
-                            .map_err(|e| plugin_error_to_core(&e))
-                    } else {
-                        store
-                            .on_doctype_event(&event, &doctype, &name, &data, user)
-                            .map_err(|e| {
-                                ferris_core::Error::Job(ferris_core::JobError::Failed(
-                                    e.to_string(),
-                                ))
-                            })
-                    }
-                })?;
+                // The hook contract is already a boxed `Send` future, so the
+                // guest call is simply awaited here: no worker is parked and no
+                // helper thread is needed.
+                #[allow(clippy::result_large_err)]
+                // `ferris_core::Error` is the hook contract's error; boxing it here changes nothing downstream
+                if pre {
+                    store
+                        .on_doctype_event_pre(&event, &doctype, &name, &data, user)
+                        .await
+                        .map_err(|e| plugin_error_to_core(&e))?;
+                } else {
+                    store
+                        .on_doctype_event_with_context(
+                            &event,
+                            &doctype,
+                            &name,
+                            &data,
+                            user,
+                            request_id.as_deref(),
+                        )
+                        .await
+                        .map_err(|e| {
+                            ferris_core::Error::Job(ferris_core::JobError::Failed(e.to_string()))
+                        })?;
+                }
                 Ok(())
             })
         }),
         0,
         None,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::plugin_error_to_core;
+    use crate::{PluginErrorKind, WasmError};
+
+    fn kind(kind: PluginErrorKind) -> WasmError {
+        WasmError::PluginError {
+            name: "probe".to_string(),
+            call: "docstore.insert",
+            kind,
+            message: "guest said no".to_string(),
+        }
+    }
+
+    /// One guest kind, one HTTP status: the door a call arrives through must not
+    /// change the answer.
+    #[test]
+    fn the_guest_kind_decides_the_status() {
+        let status = |error: WasmError| {
+            ferris_api::router::error_response(plugin_error_to_core(&error))
+                .status()
+                .as_u16()
+        };
+
+        assert_eq!(status(kind(PluginErrorKind::Timeout)), 504);
+        assert_eq!(status(kind(PluginErrorKind::RateLimited(7))), 429);
+        assert_eq!(status(kind(PluginErrorKind::PermissionDenied)), 403);
+        assert_eq!(status(kind(PluginErrorKind::ValidationFailed)), 400);
+        assert_eq!(status(kind(PluginErrorKind::NotFound)), 404);
+    }
 }

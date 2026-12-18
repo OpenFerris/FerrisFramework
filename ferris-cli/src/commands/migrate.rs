@@ -7,13 +7,28 @@
 use super::db_map::core_database;
 use super::*;
 use crate::config::CliConfig;
-use crate::project;
 use tracing::{error, info};
 
 pub fn run(args: super::MigrateArgs, config: &CliConfig) -> Result<()> {
-    project::check_project_exists(&config.source.project_dir)?;
+    let rt = crate::runtime::block_on_runtime(Some(2))?;
+    let plugins = super::plugin_world::plugins_dir(&config.source.project_dir, &config.apps);
 
-    let rt = crate::runtime::block_on_runtime(None)?;
+    // A standalone source app keeps its durable metadata in `world/`; mirror it
+    // into the runtime world before applying, so `ferris migrate` consumes the
+    // same source `ferris dev` watches (without a manual copy step).
+    if !args.dry_run
+        && config.apps.wasm_dir == std::path::Path::new("plugins")
+        && config.source.project_dir.join("Cargo.toml").is_file()
+        && config
+            .source
+            .project_dir
+            .join(ferris_core::site::TEMPLATE_WORLD)
+            .is_dir()
+    {
+        let package = super::build::package_name(&config.source.project_dir)?;
+        let world = ferris_core::plugins::ensure_world_at(&plugins, &package)?;
+        super::plugin_world::ship_metadata(&config.source.project_dir, &world)?;
+    }
 
     rt.block_on(async {
         let database = core_database(&config.database, config.database.name.clone())?;
@@ -77,20 +92,60 @@ pub fn run(args: super::MigrateArgs, config: &CliConfig) -> Result<()> {
             return Err(anyhow::anyhow!("{failed} migration(s) failed"));
         }
 
-        // The app's own copy of its customizations wins at deploy time, the way
-        // Frappe applies fixtures on migrate. This is where an exported world
-        // becomes effective metadata again on a fresh database; `serve` does not
-        // do it so a Desk edit made after the last export is never silently
-        // reverted by a restart.
-        let plugins = super::plugin_world::plugins_dir(&config.source.project_dir, &config.apps);
-        let applied = super::plugin_world::apply_all(&pool, &plugins, &config.apps.enabled).await?;
-        if applied > 0 {
+        // The app's file metadata is the source of truth at deploy time:
+        // `doctypes/`, its exported `customizations/` and the fixtures/reports/
+        // scripts rows are applied in the contract's order, one report per app.
+        // `serve` only applies the bundle, so a Desk edit not yet exported is
+        // never reverted by a restart.
+        let applied = super::plugin_world::apply_all_metadata(
+            &pool,
+            &plugins,
+            &config.apps.enabled,
+            super::plugin_world::Customizations::Apply,
+        )
+        .await?;
+        // Base workflows and stored `Workflow` rows are part of the migrated
+        // state even when no app ships metadata.
+        ferris_document::ensure_base_capabilities(&pool).await?;
+        ferris_document::reload_workflows(&pool).await?;
+        for world in &applied {
             info!(
-                "Applied {applied} plugin customization(s) from {}.",
-                plugins.display()
+                "Applied app `{}` metadata from {}: {}; {} customization(s); \
+                 {} scheduler entry(ies).",
+                world.bundle.app,
+                plugins.display(),
+                super::plugin_world::counters_line(&world.report),
+                world.customizations,
+                world.schedules
             );
         }
 
         Ok(())
-    })
+    })?;
+
+    // Schema and metadata are migrated: let every enabled app run its own
+    // `app-migrate` hook. A failure fails the command; an app that does not
+    // implement the id answers 404 and is skipped. The pool is reopened because
+    // the one above belongs to the async scope. `--dry-run` never executes a
+    // hook: it would prepare the app while the command promised not to apply
+    // anything.
+    #[cfg(feature = "wasm")]
+    {
+        if !args.dry_run {
+            let database = core_database(&config.database, config.database.name.clone())?;
+            let pool = rt.block_on(ferris_db::create_pool(&database))?;
+            super::app_hooks::run_all(
+                &rt,
+                &pool,
+                &plugins,
+                &config.apps.enabled,
+                ferris_wasm::LifecycleHook::Migrate,
+                |_| (None, None),
+            )?;
+            for app in &config.apps.enabled {
+                super::lifecycle::record(Some(&pool), app, "migrate");
+            }
+        }
+    }
+    Ok(())
 }

@@ -1,5 +1,14 @@
-//! Schema registration and engine-hook wiring for a declared app.
+//! DocType registration, engine-hook wiring and descriptor registries.
+//!
+//! Durable metadata is **not** part of `describe()` anymore. The app's
+//! DocTypes live as one JSON document per file under
+//! `plugins/<app>/doctypes/*.json`; the CLI reads and validates that bundle and
+//! hands every definition to [`PluginStore::register_app_doctypes`]. That seam
+//! is the only way an app's schema reaches the engine. `describe()` still
+//! contributes the runtime registries (themes, workspaces, UI extensions),
+//! which [`PluginStore::wire_events_of`] applies at load.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
@@ -7,104 +16,257 @@ use tracing::{info, warn};
 
 use ferris_document::engine::DocumentEngine;
 use ferris_document::naming::NamingSeriesStore;
-use ferris_schema::try_register_app_doctype;
+use ferris_schema::{DoctypeMeta, try_register_app_doctype};
 
 use super::hooks::{EVENT_POINTS, register_event_hook};
 use super::registry::PluginStore;
-use crate::Plugin;
+use super::virtual_provider::{
+    WasmVirtualFieldBatchProvider, WasmVirtualFieldProvider, WasmVirtualProvider,
+};
+use crate::PluginPool;
 use crate::descriptor;
 use crate::ferris::framework::descriptor::Descriptor;
 
-/// Validate one declared `DocType` and append it to the registration batch.
+/// Validate one DocType and append it to the registration batch.
 ///
-/// Shared by the descriptor subset and `schema::declare-doctype`, so an app
-/// cannot bypass the canonical fieldtype or ownership checks by choosing the
-/// other surface.
+/// The metadata is the app's own declaration read from its world; the host
+/// checks the canonical fieldtype list, reserved names and cross-app
+/// ownership before any side effect.
 fn prepare_meta(
     module: &str,
-    meta: ferris_schema::DoctypeMeta,
-    prepared: &mut Vec<(ferris_schema::DoctypeMeta, String)>,
+    meta: DoctypeMeta,
+    prepared: &mut Vec<(DoctypeMeta, String)>,
 ) -> Result<()> {
-    ferris_schema::registry::validate_app_doctype(module, &meta)
+    ferris_schema::validate_app_doctype(module, &meta)
         .with_context(|| format!("app {module} cannot register DocType {}", meta.name))?;
-    // The meta is the fingerprint: a DocType edited in the app while the dev
-    // server runs must re-register, otherwise the schema the engine uses stays
-    // frozen at whatever the first reload declared.
+    // The meta is the fingerprint: a DocType edited while the dev server runs
+    // must re-register, otherwise the schema the engine uses stays frozen at
+    // whatever the first reload registered.
     let fingerprint = serde_json::to_string(&meta)?;
     prepared.push((meta, fingerprint));
     Ok(())
 }
 
+/// The virtual-provider binding one registered `DocType` needs.
+struct VirtualBinding {
+    name: String,
+    is_virtual: bool,
+    fields: Vec<String>,
+}
+
+/// The provider bindings a prepared batch carries: a virtual `DocType` is
+/// served by the app itself, and every field marked `virtual` gets its own
+/// `(doctype, field)` provider.
+fn virtual_bindings(prepared: &[(DoctypeMeta, String)]) -> Vec<VirtualBinding> {
+    prepared
+        .iter()
+        .map(|(meta, _)| VirtualBinding {
+            name: meta.name.clone(),
+            is_virtual: meta.is_virtual,
+            fields: meta
+                .fields
+                .iter()
+                .filter(|field| field.r#virtual)
+                .map(|field| field.fieldname.clone())
+                .collect(),
+        })
+        .collect()
+}
+
+/// Bind (or replace) the virtual `DocType`/field providers of one app.
+///
+/// The registries are process-wide and outlive a reload, so every pass replaces
+/// the previous `Weak` binding. Trap recovery does **not** need this pass: the
+/// provider is bound to the app's pool, and recovery replaces one instance
+/// inside that pool, so the existing `Weak` stays valid. Re-running
+/// `ensure_table` would be pure overhead.
+fn bind_virtual_providers(module: &str, plugin: &Arc<PluginPool>, bindings: &[VirtualBinding]) {
+    for binding in bindings {
+        // A virtual DocType is backed by the app's `virtual-call` export,
+        // never by `tab<DocType>`.
+        if binding.is_virtual {
+            ferris_document::register_virtual_doctype(
+                &binding.name,
+                Arc::new(WasmVirtualProvider::new(plugin, &binding.name)),
+            );
+            info!(
+                doctype = %binding.name,
+                module = %module,
+                app = %plugin.name(),
+                "app virtual DocType provider registered"
+            );
+        }
+        for field in &binding.fields {
+            ferris_document::register_virtual_field_with_context(
+                &binding.name,
+                field,
+                Arc::new(WasmVirtualFieldProvider::new(plugin, &binding.name, field)),
+            );
+            info!(
+                doctype = %binding.name,
+                field = %field,
+                module = %module,
+                app = %plugin.name(),
+                "app virtual field provider registered"
+            );
+        }
+        if !binding.fields.is_empty() {
+            ferris_document::register_virtual_field_batch(
+                &binding.name,
+                Arc::new(WasmVirtualFieldBatchProvider::new(
+                    plugin,
+                    &binding.name,
+                    binding.fields.clone(),
+                )),
+            );
+            info!(
+                doctype = %binding.name,
+                fields = binding.fields.len(),
+                module = %module,
+                app = %plugin.name(),
+                "app virtual field batch provider registered"
+            );
+        }
+    }
+}
+
 impl PluginStore {
-    /// Consume `describe()`: register the advertised `DocTypes` with the engine
-    /// and the schema registry so the framework knows them. Also registers any
-    /// `"themes"` the app declared (the extensible theme registry in
-    /// `ferris-core`). Idempotent, so it is safe to call again after a hot
-    /// reload. Returns the `DocTypes` that were wired on this call.
+    /// Register the DocTypes an app's files declare.
+    ///
+    /// `definitions` is one full `ferris_schema::DoctypeMeta` JSON document per
+    /// DocType — exactly what each `plugins/<app>/doctypes/*.json` file
+    /// contains. The bundle is validated as a whole before any side effect, so
+    /// a bad definition never leaves a half-registered schema. Registration is
+    /// keyed by `(app, doctype)`: the same definition applied twice is a no-op,
+    /// while an edited one re-registers, because the JSON is the fingerprint.
+    ///
+    /// The app does not have to be published yet (a migration registers before
+    /// serving); when its component is loaded, a virtual `DocType`/field is
+    /// bound to that instance as part of the same call.
     ///
     /// # Errors
     ///
-    /// Returns an error when no plugin is loaded or wiring the declared schema
-    /// fails.
-    pub fn register_doctypes(&self) -> Result<Vec<String>> {
-        let plugins = self.plugins();
-        if plugins.is_empty() {
-            anyhow::bail!("no plugin loaded");
+    /// Returns an error when a definition is not valid JSON, repeats another
+    /// definition in the same bundle, is refused by the schema registry, or the
+    /// engine cannot create its table. Nothing is registered on any error.
+    pub fn register_app_doctypes(
+        &self,
+        app: &str,
+        definitions: Vec<String>,
+    ) -> Result<Vec<String>> {
+        let module = app.to_string();
+        let mut prepared = Vec::with_capacity(definitions.len());
+        let mut seen = BTreeSet::new();
+        for definition in definitions {
+            let meta: DoctypeMeta = serde_json::from_str(&definition)
+                .with_context(|| format!("app {module} declared an invalid DocType JSON"))?;
+            if !seen.insert(meta.name.clone()) {
+                anyhow::bail!(
+                    "app {module} declares DocType {} more than once in the same bundle",
+                    meta.name
+                );
+            }
+            prepare_meta(&module, meta, &mut prepared)?;
         }
+        let plugin = self.get(app);
+        let wired = self.apply_prepared_doctypes(&module, prepared, plugin.as_ref())?;
+        // The caller finished registering this app: a drainer that a load path
+        // started right after the swap may now query the database.
+        self.mark_registration_complete();
+        Ok(wired)
+    }
+
+    /// Register a validated batch and return the DocTypes whose fingerprint
+    /// changed on this pass.
+    #[allow(clippy::significant_drop_tightening)] // `synced` is the dedup guard for the whole loop.
+    fn apply_prepared_doctypes(
+        &self,
+        module: &str,
+        prepared: Vec<(DoctypeMeta, String)>,
+        plugin: Option<&Arc<PluginPool>>,
+    ) -> Result<Vec<String>> {
+        let bindings = virtual_bindings(&prepared);
         let mut wired = Vec::new();
-        for plugin in plugins {
-            let described = self
-                .guard_trap(plugin.describe(), plugin.name())
-                .map_err(anyhow::Error::from)?;
-            let declared = plugin.take_declared_doctypes();
-            wired.extend(self.register_doctypes_of(plugin.name(), &described, &declared)?);
+        let mut synced = self
+            .synced
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !self.naming_ready.load(std::sync::atomic::Ordering::Acquire) {
+            // Construction could not prepare it (or this store was built over a
+            // database that was not ready yet). Retry once here, still before
+            // any registration side effect, and keep the failure loud: the
+            // first registration fails closed instead of registering against a
+            // missing `tab_series`.
+            crate::setup::block_on(NamingSeriesStore::ensure_table(&self.pool))?;
+            self.naming_ready
+                .store(true, std::sync::atomic::Ordering::Release);
+        }
+        for (meta, fingerprint) in prepared {
+            let name = meta.name.clone();
+            let key = (module.to_string(), name.clone());
+            let is_virtual = meta.is_virtual;
+            if synced.get(&key).is_none_or(|seen| *seen != fingerprint) {
+                try_register_app_doctype(module, meta)
+                    .with_context(|| format!("app {module} cannot register DocType {name}"))?;
+                // A virtual DocType owns no storage: its provider answers every
+                // operation, so there is no `tab…` table to materialise.
+                if !is_virtual {
+                    let engine = DocumentEngine::new(self.pool.clone());
+                    crate::setup::block_on(engine.ensure_table(&name))?;
+                }
+                synced.insert(key, fingerprint);
+                info!(doctype = %name, module = %module, "app DocType registered");
+                wired.push(name);
+            }
+        }
+        drop(synced);
+        // A virtual DocType is backed by the app's `virtual-call` export, never
+        // by `tab<DocType>`. Binding on every registration pass (not only when
+        // the schema fingerprint changed) is what rebinds a hot reload to the
+        // instance now running.
+        if let Some(plugin) = plugin {
+            bind_virtual_providers(module, plugin, &bindings);
         }
         Ok(wired)
     }
 
-    /// As [`Self::register_doctypes`], for a plugin that is not published yet.
+    /// Wire the lifecycle hooks of every DocType already registered for `app`.
     ///
-    /// This is what makes a reload atomic: the new component's `DocTypes` reach
-    /// the registry and the engine *before* it becomes the plugin requests are
-    /// served from, so no request ever sees the two halves disagree.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the plugin's `describe()` call fails or a schema
-    /// registration fails.
-    #[allow(clippy::significant_drop_tightening)] // `synced` is the dedup guard for the whole loop: each iteration reads and writes it.
-    pub fn register_doctypes_of(
-        &self,
-        module: &str,
-        described: &Descriptor,
-        declared: &[String],
-    ) -> Result<Vec<String>> {
-        let module = module.to_string();
-
-        // Validate the **whole** descriptor before any side effect. Themes,
-        // workspaces and UI extensions are registered below; if a later DocType
-        // were refused, a reload would have left those changes applied without
-        // the schema they belong to. Building and checking the metadata first
-        // also lets the strict fieldtype allowlist fail with the exact field.
-        let mut prepared = Vec::with_capacity(described.doctypes.len());
-        for dt in &described.doctypes {
-            let meta = descriptor::doctype_meta(dt, &module);
-            prepare_meta(&module, meta, &mut prepared)?;
+    /// The hook set is a property of the app, not of one instance, so a reload
+    /// re-runs this against the same `(app, doctype)` records. Metadata
+    /// registration is [`Self::register_app_doctypes`]; the files pipeline calls
+    /// this after it has registered the bundle (hooks themselves will come from
+    /// `plugins/<app>/hooks.json` in that phase).
+    pub fn wire_app_doctypes(self: &Arc<Self>, app: &str) {
+        if self.is_process_only(app) {
+            // The process worker owns its lifecycle hooks; the host store only
+            // keeps the metadata/UI projection.
+            return;
         }
-        // The escape hatch: `schema::declare-doctype` staged the full metadata
-        // during `describe()`. Validate and register it through the same path as
-        // a descriptor declaration, so the two cannot disagree about ownership,
-        // reserved names or fieldtypes.
-        for definition in declared {
-            let meta: ferris_schema::DoctypeMeta = serde_json::from_str(definition)
-                .with_context(|| format!("app {module} declared an invalid DocType JSON"))?;
-            prepare_meta(&module, meta, &mut prepared)?;
+        let names: Vec<String> = self
+            .synced
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .keys()
+            .filter(|(owner, _)| owner == app)
+            .map(|(_, doctype)| doctype.clone())
+            .collect();
+        for doctype in names {
+            for (point, event) in EVENT_POINTS {
+                register_event_hook(self.clone(), &doctype, point, event);
+            }
         }
+    }
 
+    /// Apply the runtime registries still declared in `describe()` (themes,
+    /// website routes and assets). Folders, workspaces, form views, widgets,
+    /// dashboards, methods and routes are fixture-backed DocTypes read from the
+    /// database.
+    fn apply_descriptor_of(&self, module: &str, described: &Descriptor) -> Result<()> {
         let theme_registration = ferris_core::themes::register_themes(
             described
-                .themes
-                .iter()
+                .themes()
+                .into_iter()
                 .map(ferris_core::themes::ThemeSpec::from)
                 .collect(),
         );
@@ -112,106 +274,58 @@ impl PluginStore {
             warn!("themes ({module}): {warning}");
         }
 
-        let workspace_registration = ferris_core::workspaces::register_app_workspaces(
-            &module,
-            described
-                .folders
-                .iter()
-                .map(ferris_core::workspaces::WorkspaceFolderSpec::from)
-                .collect(),
-            described
-                .workspaces
-                .iter()
-                .map(descriptor::workspace_spec)
-                .collect(),
-        );
-        for warning in &workspace_registration.warnings {
-            warn!("workspaces ({module}): {warning}");
-        }
-
         let ui_registration = ferris_core::ui_extensions::register_app_ui(
-            &module,
+            module,
             ferris_core::ui_extensions::AppUiSpec {
-                extensions: described
-                    .ui_extensions
-                    .iter()
-                    .flatten()
-                    .map(descriptor::ui_extension_spec)
-                    .collect(),
-                dashboards: described
-                    .dashboards
-                    .iter()
-                    .flatten()
-                    .map(descriptor::dashboard_spec)
-                    .collect(),
-                widgets: described
-                    .widgets
-                    .iter()
-                    .flatten()
-                    .map(descriptor::widget_def_spec)
-                    .collect(),
-                website: described.website.as_deref().map(descriptor::website_spec),
-                assets: described.assets.clone().unwrap_or_default(),
+                website: {
+                    let website = described.website();
+                    if website.is_empty() {
+                        None
+                    } else {
+                        Some(descriptor::website_spec(&website))
+                    }
+                },
+                assets: described.assets().into_iter().map(str::to_string).collect(),
+                ..ferris_core::ui_extensions::AppUiSpec::default()
             },
         );
         for warning in &ui_registration.warnings {
             warn!("ui extensions ({module}): {warning}");
         }
-
-        let mut wired = Vec::new();
-        let mut synced = self
-            .synced
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if synced.is_empty() {
-            // First registration: make sure naming series work on a fresh DB.
-            crate::setup::block_on(NamingSeriesStore::ensure_table(&self.pool))?;
-        }
-        for (meta, fingerprint) in prepared {
-            let name = meta.name.clone();
-            let key = (module.clone(), name.clone());
-            if synced.get(&key).is_some_and(|seen| *seen == fingerprint) {
-                continue;
-            }
-            try_register_app_doctype(&module, meta)
-                .with_context(|| format!("app {module} cannot register DocType {name}"))?;
-            let engine = DocumentEngine::new(self.pool.clone());
-            crate::setup::block_on(engine.ensure_table(&name))?;
-            synced.insert(key, fingerprint);
-            info!(doctype = %name, module = %module, "app DocType registered");
-            wired.push(name);
-        }
-        Ok(wired)
+        Ok(())
     }
 
-    /// Wire the plugin's `DocTypes` into the engine lifecycle: every create /
-    /// save / submit / cancel / trash of those `DocTypes` is forwarded to the
-    /// plugin's `doctype_event` export. Idempotent across hot reloads.
+    /// Wire the plugin's registered `DocTypes` into the engine lifecycle: every
+    /// create / save / submit / cancel / trash of those `DocTypes` is forwarded
+    /// to the plugin's `doctype_event` export. Idempotent across hot reloads.
     ///
     /// # Errors
     ///
     /// Returns an error when no plugin is loaded or wiring fails.
-    pub fn wire_engine_events(self: &Arc<Self>) -> Result<()> {
+    pub async fn wire_engine_events(self: &Arc<Self>) -> Result<()> {
         self.start_drainer();
+        // The caller wired the registered DocTypes itself: nothing else is
+        // coming, so the drainer must not wait for a load-path registration.
+        self.mark_registration_complete();
         let plugin = self
             .loaded()
             .ok_or_else(|| anyhow::anyhow!("no plugin loaded"))?;
-        self.wire_events_of(&plugin)
+        self.wire_events_of(&plugin).await
     }
 
-    /// Wire the lifecycle hooks of a plugin that is not published yet. The
-    /// `describe()` call here is deliberately **not** trap-guarded: this plugin
-    /// is not published, so a trap must fail the reload cleanly (the previous
-    /// plugin stays serving) instead of [`PluginStore::recover_after_trap`]
-    /// swapping in a half-wired component.
-    pub(super) fn wire_events_of(self: &Arc<Self>, plugin: &Plugin) -> Result<()> {
-        let described = plugin.describe()?;
-        let declared = plugin.take_declared_doctypes();
-        for doctype in self.register_doctypes_of(plugin.name(), &described, &declared)? {
-            for (point, event) in EVENT_POINTS {
-                register_event_hook(self.clone(), &doctype, point, event);
-            }
+    /// Wire the descriptor registries and the DocTypes of a plugin that is not
+    /// published yet. The description is read from the instance's cache
+    /// (describing it first if this is the first consumer) and is deliberately
+    /// **not** trap-guarded: this plugin is not published, so a trap must fail
+    /// the reload cleanly (the previous plugin stays serving) instead of
+    /// [`PluginStore::recover_after_trap`] swapping in a half-wired component.
+    pub(super) async fn wire_events_of(self: &Arc<Self>, plugin: &Arc<PluginPool>) -> Result<()> {
+        let described = plugin.descriptor().await?;
+        self.apply_descriptor_of(plugin.name(), &described)?;
+        if let Some(definitions) = self.host_definitions_of(plugin.name()) {
+            plugin.apply_host_definitions(&definitions)?;
         }
+        self.wire_app_doctypes(plugin.name());
         Ok(())
     }
 }

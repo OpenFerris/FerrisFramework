@@ -17,20 +17,63 @@ wit_bindgen::generate!({
     path: "../../../wit/ferris.wit",
 });
 
-/// A 200 text reply; the host supplies `content-type: text/plain` when the
-/// response sets none.
-fn text(body: String) -> Response {
-    Response {
-        status: 200,
-        headers: vec![],
-        body: body.into_bytes(),
+// `response`/`text` (a 200 with a streamed body) and the stream mechanics.
+include!("../../guest_support.rs");
+
+/// `locale|timezone|request-id|credential-seen` for the current call, read
+/// from `platform.context`. The last field proves the host never forwards
+/// cookies or `authorization` on the `/api/method` path.
+async fn context_answer(headers: &[(String, String)]) -> String {
+    match ferris::framework::platform::context().await {
+        Ok(context) => {
+            let credential = headers.iter().any(|(name, _)| {
+                name.eq_ignore_ascii_case("cookie") || name.eq_ignore_ascii_case("authorization")
+            });
+            format!(
+                "{}|{}|{}|{credential}",
+                context.locale,
+                context.timezone,
+                context.request_id.unwrap_or_else(|| "-".to_string()),
+            )
+        }
+        Err(_) => "error|error|-|false".to_string(),
     }
+}
+
+/// Sleep for `ms` milliseconds in short slices.
+///
+/// The loop is the point: wasmtime's epoch check runs at guest loop
+/// back-edges, so one long `sleep` would only observe an expired deadline when
+/// it woke up. Sleeping in 1 ms slices lets the interrupt land near the budget,
+/// which is what the host budget tests measure.
+fn sleep_ms(ms: u64) {
+    let start = std::time::Instant::now();
+    let target = std::time::Duration::from_millis(ms);
+    while start.elapsed() < target {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
+/// A JSON string literal for `value` (quotes and backslashes escaped).
+fn json_string(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for c in value.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            _ => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 struct Probe;
 
-/// The typed descriptor: capabilities, one catch-all route, and no doctypes,
-/// UI or API methods. Every list is `[]` and every optional section is `None`.
+/// The typed descriptor: capabilities, an explicit public `auth-mode`, one
+/// catch-all route and the one API method, with no doctypes, themes,
+/// workspaces or other UI declarations (an absent kind is an empty section).
 ///
 /// `routes` is what makes `handle-request` reachable at all ("empty:
 /// `handle-request` is never called"), so the probe claims the whole namespace
@@ -38,7 +81,11 @@ struct Probe;
 /// below: declaring a capability is a request the operator may refuse, and the
 /// host then answers `permission-denied` instead of silently narrowing.
 impl Guest for Probe {
-    fn describe() -> Result<ferris::framework::descriptor::Descriptor, Error> {
+    async fn describe() -> Result<ferris::framework::descriptor::Descriptor, Error> {
+        // A small fixed cost so the budget test can prove `describe` uses its
+        // own deadline: 5 ms passes the default 30 s budget and exceeds a
+        // deliberately tiny test budget.
+        sleep_ms(5);
         Ok(ferris::framework::descriptor::Descriptor {
             capabilities: vec![
                 ferris::framework::types::Capability::Routes,
@@ -59,34 +106,17 @@ impl Guest for Probe {
                 // grant (WASM-006).
                 ferris::framework::types::Capability::HttpUnrestricted,
             ],
-            routes: vec![ferris::framework::descriptor::Route {
-                id: "probe".to_string(),
-                method: "*".to_string(),
-                path: "/".to_string(),
-                kind: ferris::framework::descriptor::RouteKind::Http,
-                auth: None,
-                body_limit: None,
-                tls_server: None,
-                listener: None,
-            }],
-            auth_mode: ferris::framework::types::RouteAuth::None,
-            http_policy: None,
-            tls_client: None,
-            tls_server: None,
-            doctypes: Vec::new(),
-            themes: Vec::new(),
-            folders: Vec::new(),
-            workspaces: Vec::new(),
-            methods: Vec::new(),
-            ui_extensions: None,
-            dashboards: None,
-            widgets: None,
-            website: None,
-            assets: None,
-            subscriptions: None,
-            config: None,
-            plugin_version: None,
-            requires: None,
+            declarations: vec![
+                // Every route below declares no `auth`, so the app default is
+                // what makes the probe public (the wire default is `session`).
+                ferris::framework::descriptor::Declaration::AuthMode(
+                    ferris::framework::types::RouteAuth::None,
+                ),
+                                // One method, so a host test can drive
+                // `/api/method/probe.context` end to end: the guest answers
+                // with its `platform.context`.
+                            ],
+            version: None,
         })
     }
 
@@ -95,8 +125,29 @@ impl Guest for Probe {
     /// matches the prefix, the guest owns the rest. The id is deliberately not validated: the host also dispatches an
     /// app-wide request under its own reserved id, and a fixture that rejected
     /// anything but its declared id would fail that path for no reason.
-    fn handle_request(_route_id: String, req: HttpRequest) -> Result<Response, Error> {
-        match req.path.as_str() {
+    async fn handle_request(_route_id: String, req: Request) -> Result<Response, Error> {
+        let Request {
+            method,
+            path,
+            query,
+            headers,
+            body: inbound,
+            client_identity: _,
+        } = req;
+        // Drain the inbound body before dispatching: the host keeps writing
+        // the request stream until the guest reads it, so a route that
+        // ignores the body still has to consume it or the writer hangs.
+        let body = inbound.collect().await;
+        // Budget probe: `/sleep/<ms>` burns the guest for a known wall time so
+        // the host can prove each export's epoch deadline independently.
+        if let Some(ms) = path.strip_prefix("/sleep/") {
+            let ms = ms
+                .parse::<u64>()
+                .map_err(|error| Error::ValidationFailed(format!("bad sleep: {error}")))?;
+            sleep_ms(ms);
+            return Ok(text(format!("slept|{ms}")));
+        }
+        match path.as_str() {
             "/time" => {
                 let unix_ms = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
@@ -121,22 +172,21 @@ impl Guest for Probe {
             // Typed request in, typed response out: `METHOD|QUERY|header|`
             // followed by the raw body bytes (binary-safe both ways).
             "/echo" => {
-                let header = req
-                    .headers
+                let header = headers
                     .iter()
                     .find(|(name, _)| name == "x-probe-key")
                     .map(|(_, value)| value.clone())
                     .unwrap_or_else(|| "-".to_string());
-                let mut body = format!("{}|{}|{}|", req.method, req.query, header).into_bytes();
-                body.extend(req.body);
-                Ok(Response {
-                    status: 200,
-                    headers: vec![("x-probe".to_string(), "echo".to_string())],
-                    body,
-                })
+                let mut reply = format!("{method}|{query}|{header}|").into_bytes();
+                reply.extend(body);
+                Ok(response(
+                    200,
+                    vec![("x-probe".to_string(), "echo".to_string())],
+                    reply,
+                ))
             }
             // H7 proof: the guest performs the exact host-side write the
-            // SolmecBOX hot path does (a `write-doc` on its own doctype) and
+            // SolmecBOX hot path does (a `data.write` on its own doctype) and
             // reports the outcome, so the host test can prove a
             // certificate-authenticated, session-less request is authorised
             // under certificate service mode and denied without it.
@@ -145,38 +195,95 @@ impl Guest for Probe {
             // stamps the row but re-enters none of the app's own handlers,
             // which is what a guest call the host cannot re-enter needs.
             "/write-eq" => {
-                let body = r#"{"name":"H7-1","probe":"ok"}"#;
-                let write = ferris::framework::data::Write {
+                let payload = r#"{"name":"H7-1","probe":"ok"}"#;
+                let write = ferris::framework::data::WriteOp {
                     kind: ferris::framework::data::OpKind::Upsert,
                     doctype: "Equipo".to_string(),
                     name: None,
-                    data: Some(body.to_string()),
+                    ref_: None,
+                    data: Some(payload.to_string()),
+                    expected_version: None,
                     disposition: ferris::framework::data::WriteDisposition::Silent,
                 };
-                match ferris::framework::data::write_doc(&write) {
+                match ferris::framework::data::write(write).await {
                     Ok(Some(doc)) => Ok(text(format!("ok|{}", doc.name))),
                     Ok(None) => Err(Error::Internal("upsert returned no document".to_string())),
-                    Err(e) => Ok(Response {
-                        status: 403,
-                        headers: vec![("content-type".to_string(), "text/plain".to_string())],
-                        body: format!("denied|{e}").into_bytes(),
-                    }),
+                    Err(e) => Ok(response(
+                        403,
+                        vec![("content-type".to_string(), "text/plain".to_string())],
+                        format!("denied|{e}").into_bytes(),
+                    )),
                 }
             }
+            // Lifecycle hooks: the host sends `POST /app-install`,
+            // `/app-migrate` or `/app-uninstall` with the app and versions. The
+            // echo proves the reserved id and the body crossed; the `fail`
+            // marker lets a host test pin that a non-2xx answer is propagated.
+            "/app-install" | "/app-migrate" | "/app-uninstall" => {
+                let body = String::from_utf8_lossy(&body).into_owned();
+                // Budget probe: a lifecycle hook declared for
+                // `slow-lifecycle` burns 200 ms, so the host can prove the
+                // lifecycle budget is independent from the HTTP one.
+                if body.contains("\"app\":\"slow-lifecycle\"") {
+                    sleep_ms(200);
+                }
+                // The lifecycle identity probe: an install hook runs as the
+                // site operator, so a real DocType write must be authorized.
+                if path == "/app-install" && body.contains("\"app\":\"probe-write\"") {
+                    let write = ferris::framework::data::WriteOp {
+                        kind: ferris::framework::data::OpKind::Upsert,
+                        doctype: "Equipo".to_string(),
+                        name: None,
+                        ref_: None,
+                        data: Some(r#"{"name":"LIFECYCLE-1","probe":"install"}"#.to_string()),
+                        expected_version: None,
+                        disposition: ferris::framework::data::WriteDisposition::Silent,
+                    };
+                    return match ferris::framework::data::write(write).await {
+                        Ok(Some(doc)) => Ok(text(format!("wrote|{}", doc.name))),
+                        Ok(None) => {
+                            Err(Error::Internal("upsert returned no document".to_string()))
+                        }
+                        Err(error) => Ok(response(
+                            403,
+                            vec![( "content-type".to_string(), "text/plain".to_string())],
+                            format!("denied|{error}").into_bytes(),
+                        )),
+                    };
+                }
+                if path == "/app-migrate" && body.contains("\"from_version\":\"fail\"") {
+                    return Ok(response(
+                        500,
+                        vec![(
+                            "content-type".to_string(),
+                            "text/plain; charset=utf-8".to_string(),
+                        )],
+                        b"migration failed".to_vec(),
+                    ));
+                }
+                Ok(text(format!("{path}|{body}")))
+            }
+            // The request's `platform.context`: locale, timezone, correlation
+            // id and whether a credential header ever crossed. `/context` is
+            // the host-level probe; `/api/method/probe.context` is the same
+            // answer for the synthetic `/api/method` forward, wrapped as a JSON
+            // string because the RPC path hands the reply back as a `Value`.
+            "/context" => Ok(text(context_answer(&headers).await)),
+            "/api/method/probe.context" => Ok(text(json_string(&context_answer(&headers).await))),
             // A status and headers of the guest's own choosing.
-            "/teapot" => Ok(Response {
-                status: 418,
-                headers: vec![(
+            "/teapot" => Ok(response(
+                418,
+                vec![(
                     "content-type".to_string(),
                     "text/teapot; charset=utf-8".to_string(),
                 )],
-                body: b"short and stout".to_vec(),
-            }),
-            _ => Err(Error::NotFound(format!("unknown route: {}", req.path))),
+                b"short and stout".to_vec(),
+            )),
+            _ => Err(Error::NotFound(format!("unknown route: {path}"))),
         }
     }
 
-    fn doctype_event(
+    async fn doctype_event(
         _event: String,
         _doctype: String,
         _name: String,
@@ -185,11 +292,21 @@ impl Guest for Probe {
         Ok(())
     }
 
-    fn ui_asset(_path: String) -> Result<Vec<u8>, Error> {
+    /// One asset route is a probe: `current-user` answers the id of the
+    /// ambient identity the host bound for *this* call. The identity-scope
+    /// regression test drives it after a `doctype-event` bound a user, to prove
+    /// the next export starts anonymous (R2).
+    async fn ui_asset(path: String) -> Result<Vec<u8>, Error> {
+        if path == "current-user" {
+            return match ferris::framework::platform::current_user().await {
+                Ok(user) => Ok(user.name.into_bytes()),
+                Err(error) => Err(error),
+            };
+        }
         Err(Error::NotFound("no assets".to_string()))
     }
 
-    fn ui_widget(_widget: String, _params: Vec<(String, String)>) -> Result<String, Error> {
+    async fn ui_widget(_widget: String, _params: Vec<(String, String)>) -> Result<String, Error> {
         Err(Error::NotFound("no widget".to_string()))
     }
 
@@ -197,13 +314,13 @@ impl Guest for Probe {
     /// `handle-stream` → the bytes the host relays to the peer. The guest keeps
     /// no per-connection state, which is enough to tell "the frame crossed" from
     /// "the host dropped it".
-    fn handle_stream(_stream_id: String, chunk: Vec<u8>) -> Result<Vec<u8>, Error> {
+    async fn handle_stream(_stream_id: String, chunk: Vec<u8>) -> Result<Vec<u8>, Error> {
         Ok(chunk)
     }
 
     /// Chunks are data only; open/close/error arrive here. The probe
     /// has no per-connection state, so it only proves the export is dispatched.
-    fn handle_stream_event(_stream_id: String, _event: StreamEvent) -> Result<(), Error> {
+    async fn handle_stream_event(_stream_id: String, _event: StreamEvent) -> Result<(), Error> {
         Ok(())
     }
 
@@ -211,14 +328,68 @@ impl Guest for Probe {
     /// a UDP or raw socket can prove the datagram crossed the boundary. The
     /// probe declares no datagram capability, so this is only reachable when
     /// the host itself calls the export.
-    fn handle_datagram(_stream_id: String, data: Vec<u8>, _peer: String) -> Result<Vec<u8>, Error> {
+    async fn handle_datagram(
+        _stream_id: String,
+        data: Vec<u8>,
+        _peer: String,
+    ) -> Result<Vec<u8>, Error> {
         Ok(data)
     }
 
     /// Echo the job back so the host test can prove both the `job-type` and the
-    /// JSON `payload` crossed the boundary intact.
-    fn handle_job(job_type: String, payload: String) -> Result<String, Error> {
-        Ok(format!("{job_type}|{payload}"))
+    /// JSON `payload` crossed the boundary intact. Two job types are identity
+    /// probes: `current-user` answers the ambient principal and `write-equipo`
+    /// performs a real `data.write`, so a host test can prove a job acts as the
+    /// user (or service principal) the job row names, not as an arbitrary
+    /// payload field.
+    async fn handle_job(job_type: String, payload: String) -> Result<String, Error> {
+        match job_type.as_str() {
+            // Budget probe: the payload is the millisecond count.
+            "sleep" => {
+                let ms = payload
+                    .trim()
+                    .trim_matches('"')
+                    .parse::<u64>()
+                    .map_err(|error| Error::ValidationFailed(format!("bad sleep: {error}")))?;
+                sleep_ms(ms);
+                Ok(format!("slept|{ms}"))
+            }
+            "current-user" => match ferris::framework::platform::current_user().await {
+                Ok(user) => Ok(format!("{}|{}", user.name, user.roles.join(","))),
+                Err(error) => Err(error),
+            },
+            // The execution-context probe: `site|locale|timezone|request-id|job-id`.
+            // A job has no request, so the fourth field is `-` and the fifth is
+            // the claimed job's id.
+            "context" => match ferris::framework::platform::context().await {
+                Ok(context) => Ok(format!(
+                    "{}|{}|{}|{}|{}",
+                    context.site,
+                    context.locale,
+                    context.timezone,
+                    context.request_id.unwrap_or_else(|| "-".to_string()),
+                    context.job_id.unwrap_or_else(|| "-".to_string()),
+                )),
+                Err(error) => Err(error),
+            },
+            "write-equipo" => {
+                let write = ferris::framework::data::WriteOp {
+                    kind: ferris::framework::data::OpKind::Upsert,
+                    doctype: "Equipo".to_string(),
+                    name: None,
+                    ref_: None,
+                    data: Some(r#"{"name":"JOB-1","probe":"job"}"#.to_string()),
+                    expected_version: None,
+                    disposition: ferris::framework::data::WriteDisposition::Silent,
+                };
+                match ferris::framework::data::write(write).await {
+                    Ok(Some(doc)) => Ok(format!("ok|{}", doc.name)),
+                    Ok(None) => Err(Error::Internal("upsert returned no document".to_string())),
+                    Err(error) => Err(error),
+                }
+            }
+            _ => Ok(format!("{job_type}|{payload}")),
+        }
     }
 }
 

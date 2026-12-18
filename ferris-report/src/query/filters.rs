@@ -216,7 +216,13 @@ pub fn declared_filters(query: &str) -> Vec<ReportFilter> {
 /// One report cell, decoded through [`Row`] so the dialect differences live in
 /// one place. A `NULL`, or a column the result set does not carry, is an empty
 /// report cell and reads as [`Value::Null`].
-pub(super) fn read_value(row: &Row, field: &str) -> Result<Value> {
+///
+/// A column the report declares as `Currency`/`Percent` is read as an exact
+/// `Decimal`; every other type keeps the historical string/integer/float
+/// decoding. The fieldtype is part of the report definition, so this is the
+/// only place that knows a numeric cell is money rather than an `f64`.
+#[allow(clippy::result_large_err)] // the crate-wide taxonomy; boxing it would leak
+pub(super) fn read_value(row: &Row, field: &str, fieldtype: &str) -> Result<Value> {
     // A declared column the SQL does not return used to become `Null` in every
     // row, which reads as "all values are empty" instead of "the report is
     // broken" (RPT6).
@@ -224,6 +230,11 @@ pub(super) fn read_value(row: &Row, field: &str) -> Result<Value> {
         return Err(Error::Validation(ValidationError::Invalid(format!(
             "report column '{field}' is not present in the query result"
         ))));
+    }
+    if matches!(fieldtype, "Currency" | "Percent")
+        && let Some(decimal) = row.opt_decimal(field)
+    {
+        return Ok(Value::Decimal(decimal));
     }
     Ok(row
         .opt_str(field)

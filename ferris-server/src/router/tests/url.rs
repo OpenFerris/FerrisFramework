@@ -1,11 +1,7 @@
-//! SRV2 / SRV15 regressions: the advertised origin follows the explicit
-//! setting and TLS, and `run_blocking` stays off `block_in_place` unless the
-//! runtime is multi-threaded.
+//! SRV2 regression: the advertised origin follows the explicit setting and TLS.
 use ferris_core::{Config, DatabaseConfig};
 
 use super::super::oauth::public_base_url;
-#[cfg(feature = "wasm")]
-use super::super::plugins::run_blocking;
 use crate::server::ServerSettings;
 
 fn settings(host: &str, port: u16) -> ServerSettings {
@@ -40,18 +36,4 @@ fn tls_selects_https_for_the_fallback() {
 fn plain_http_is_the_default_fallback() {
     let settings = settings("127.0.0.1", 8000);
     assert_eq!(public_base_url(&settings), "http://127.0.0.1:8000");
-}
-
-#[cfg(feature = "wasm")]
-#[test]
-fn run_blocking_executes_outside_a_runtime() {
-    assert_eq!(run_blocking(|| 7), 7);
-}
-
-#[cfg(feature = "wasm")]
-#[tokio::test(flavor = "current_thread")]
-async fn run_blocking_does_not_panic_on_a_current_thread_runtime() {
-    // SRV15: `block_in_place` panics on a current-thread runtime, which is
-    // exactly the reactor `#[tokio::test]` builds.
-    assert_eq!(run_blocking(|| 7), 7);
 }

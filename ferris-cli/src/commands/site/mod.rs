@@ -17,14 +17,16 @@
 //! (`serve`, `run`, `dev`), and the `421` Host allow-list belongs to the same
 //! decision: a process is authoritative for its site's `host_name`.
 
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use ferris_core::site::{SiteConfig, SiteManager, is_valid_site_name};
 use ferris_core::{DatabaseConfig as CoreDatabaseConfig, tenant};
 use tracing::{info, warn};
 
 mod args;
+pub(crate) mod docperm;
 pub use args::{SiteArgs, SiteCommand};
 
 use crate::config::CliConfig;
@@ -37,7 +39,7 @@ use crate::config::CliConfig;
 /// database that cannot be opened, an app that is not in the catalogue, or an
 /// I/O failure under `sites/`.
 pub fn run(args: SiteArgs, config: &CliConfig) -> Result<()> {
-    let manager = manager();
+    let manager = manager(config);
     match args.command {
         SiteCommand::New {
             name,
@@ -59,26 +61,77 @@ pub fn run(args: SiteArgs, config: &CliConfig) -> Result<()> {
             },
         ),
         SiteCommand::List => list_sites(&manager),
-        SiteCommand::Info { site } => site_info(&manager, &site),
+        SiteCommand::Use { site } => use_site(&manager, &site),
+        SiteCommand::Info { site } => site_info(&manager, &required_site(site)?),
         SiteCommand::Delete { site, force } => delete_site(&manager, &site, force),
-        SiteCommand::Enable { site } => set_enabled(&manager, &site, true),
-        SiteCommand::Disable { site } => set_enabled(&manager, &site, false),
-        SiteCommand::Migrate { site, target } => migrate_site(&manager, &site, target),
-        SiteCommand::InstallApp { app, site, force } => install_app(&manager, &site, &app, force),
+        SiteCommand::Enable { site } => set_enabled(&manager, &required_site(site)?, true),
+        SiteCommand::Disable { site } => set_enabled(&manager, &required_site(site)?, false),
+        SiteCommand::Migrate { site, target } => {
+            migrate_site(&manager, &required_site_flag(site)?, target)
+        }
+        SiteCommand::InstallApp { app, site, force } => {
+            install_app(&manager, &required_site_flag(site)?, &app, force)
+        }
         SiteCommand::UninstallApp { app, site, purge } => {
-            uninstall_app(&manager, &site, &app, purge)
+            uninstall_app(&manager, &required_site_flag(site)?, &app, purge)
         }
     }
 }
 
-/// The sites registry of this project.
+/// The site a subcommand acts on: its argument, or the enclosing site when
+/// `context::prepare` filled it in.
+fn required_site(site: Option<String>) -> Result<String> {
+    site.ok_or_else(|| {
+        anyhow::anyhow!(
+            "this subcommand needs a site name; pass `<site>` or run it from inside `sites/<site>`"
+        )
+    })
+}
+
+/// The same, for the subcommands whose site is a `--site` flag.
+fn required_site_flag(site: Option<String>) -> Result<String> {
+    site.ok_or_else(|| {
+        anyhow::anyhow!(
+            "this subcommand needs a site name; pass `--site <name>` or run it from inside `sites/<site>`"
+        )
+    })
+}
+
+/// The sites registry of this bench.
 ///
-/// [`SiteManager::default`] is `FERRIS_SITES_DIR`/`FERRIS_APPS_DIR`, else
-/// `<project>/sites` and `<project>/apps` from `FERRIS_PROJECT_DIR` or the
-/// working directory. `main` moves to the project before dispatching, so the
-/// default and `--dir` agree without a second configuration source.
-pub(in crate::commands) fn manager() -> SiteManager {
-    SiteManager::default()
+/// `FERRIS_SITES_DIR`/`FERRIS_APPS_DIR` win when set; otherwise the roots are
+/// `<bench>/sites` and `<bench>/apps`. Resolving them from the bench root (not
+/// the current directory) is what lets `ferris app install` work from inside
+/// `apps/<app>/` without creating a second, empty catalogue there.
+pub(in crate::commands) fn manager(config: &CliConfig) -> SiteManager {
+    let root = &config.source.bench_root;
+    let sites = std::env::var_os("FERRIS_SITES_DIR")
+        .map_or_else(|| root.join("sites"), std::path::PathBuf::from);
+    let apps = std::env::var_os("FERRIS_APPS_DIR")
+        .map_or_else(|| root.join("apps"), std::path::PathBuf::from);
+    SiteManager::new(sites, apps)
+}
+
+/// The configured default site (`ferris site use` / `default_site`), if any.
+///
+/// `ferris serve` without `--site` uses it; a bench with no default keeps the
+/// historical behaviour of serving the project config.
+pub(crate) fn default_site_name(config: &CliConfig) -> Result<Option<String>> {
+    Ok(manager(config).default_site()?)
+}
+
+/// `ferris use <site>`: the same selection as `ferris site use`.
+pub fn use_current(config: &CliConfig, site: &str) -> Result<()> {
+    use_site(&manager(config), site)
+}
+
+fn use_site(manager: &SiteManager, site: &str) -> Result<()> {
+    manager.set_current_site(site)?;
+    info!(
+        "Current site is now '{}'; `ferris serve` without --site uses it.",
+        site
+    );
+    Ok(())
 }
 
 /// The arguments of `site new`, grouped so the provisioning function keeps a
@@ -119,14 +172,31 @@ fn create_site(manager: &SiteManager, cli: &CliConfig, new: NewSite) -> Result<(
     let db_name = new.db_name.unwrap_or_else(|| site.database.name.clone());
     site.database = database_for(cli, db_name, new.db_type.as_deref())?;
     site.redis_url.clone_from(&cli.redis.url);
+    // A new site starts with the bench's language policy; the operator can
+    // still edit `site_config.json` afterwards.
+    site.default_locale.clone_from(&cli.i18n.default_locale);
+    site.supported_locales.clone_from(&cli.i18n.normalized());
+
+    if site.database.r#type == ferris_core::DatabaseType::SQLite {
+        if plain_db_file_name(&site.database.name).is_none() {
+            anyhow::bail!(
+                "a SQLite `--db-name` is a file name, not a path: the database lives at \
+                 `sites/<site>/private/<name>`"
+            );
+        }
+        // The file is created when the pool opens, below; its directory has to
+        // exist first (the rest of the layout is written after provisioning, so
+        // a failed host check leaves no site behind).
+        manager.ensure_private_dir(&site.name)?;
+    }
 
     ensure_host_free(manager, &site)?;
-    provision_operator(&site, &new.admin_email, &new.admin_password)?;
+    provision_operator(manager, &site, &new.admin_email, &new.admin_password)?;
 
     let site = manager.create(site)?;
     info!("Site '{}' created", site.name);
     info!("  host:     {}", site.host_name);
-    info!("  database: {}", site.database.name);
+    info!("  database: {}", site_database(manager, &site).name);
     info!("  admin:    {}", new.admin_email);
     info!("  files:    {}", site.files_path.display());
     info!(
@@ -183,10 +253,115 @@ fn ensure_host_free(manager: &SiteManager, site: &SiteConfig) -> Result<()> {
 /// a database that already exists is supported, so the login is looked up first
 /// and an existing one is reported instead of duplicated (a second row for the
 /// same email is not a second account, it is a broken install).
-fn provision_operator(site: &SiteConfig, admin_email: &str, admin_password: &str) -> Result<()> {
+/// The site's database with a relative SQLite file anchored inside the site.
+///
+/// A site is one directory: `sites/<site>/private/<db>` is where its SQLite
+/// file lives, so it moves with the site, stays inside the `0700` private root
+/// and disappears with `site delete` instead of being orphaned at the bench
+/// root. `site_config.json` keeps the bare name the operator wrote.
+///
+/// A site created before this layout kept the file at the bench root; the first
+/// command that opens the site adopts it, moving the file and its `-wal`/`-shm`
+/// once. A name that is not a bare file name is left at the bench root with a
+/// warning: older configs may hold a path, and moving it would change its
+/// meaning.
+pub(super) fn site_database(
+    manager: &SiteManager,
+    site: &SiteConfig,
+) -> ferris_core::DatabaseConfig {
+    let mut database = site.database.clone();
+    if database.r#type != ferris_core::DatabaseType::SQLite
+        || database.name.is_empty()
+        || !Path::new(&database.name).is_relative()
+    {
+        return database;
+    }
+
+    let bench_root = manager
+        .sites_root()
+        .parent()
+        .unwrap_or_else(|| Path::new("."));
+
+    let Some(file_name) = plain_db_file_name(&database.name) else {
+        warn!(
+            site = %site.name,
+            database = %database.name,
+            "the SQLite `db_name` is not a file name; leaving it at the bench root"
+        );
+        database.name = bench_root.join(&database.name).display().to_string();
+        return database;
+    };
+
+    let Ok(private) = manager.ensure_private_dir(&site.name) else {
+        database.name = bench_root.join(&database.name).display().to_string();
+        return database;
+    };
+    let target = private.join(file_name);
+    adopt_bench_database(manager, file_name, &target);
+    database.name = target.display().to_string();
+    database
+}
+
+/// A bare file name (`acme`), never `.`, `..` or a path.
+fn plain_db_file_name(name: &str) -> Option<&str> {
+    let mut components = Path::new(name).components();
+    match (components.next(), components.next()) {
+        (Some(std::path::Component::Normal(file)), None) => file.to_str(),
+        _ => None,
+    }
+}
+
+/// Move a pre-layout SQLite file (and its sidecars) from the bench root into
+/// the site's private directory, once.
+fn adopt_bench_database(manager: &SiteManager, file_name: &str, target: &Path) {
+    if target.exists() {
+        return;
+    }
+    let bench_root = manager
+        .sites_root()
+        .parent()
+        .unwrap_or_else(|| Path::new("."));
+    let legacy = bench_root.join(file_name);
+    if !legacy.is_file() {
+        return;
+    }
+    for suffix in ["", "-wal", "-shm"] {
+        let mut from = legacy.clone().into_os_string();
+        from.push(suffix);
+        let from = PathBuf::from(from);
+        if !from.is_file() {
+            continue;
+        }
+        let mut to = target.as_os_str().to_os_string();
+        to.push(suffix);
+        let to = PathBuf::from(to);
+        if let Err(error) = std::fs::rename(&from, &to) {
+            warn!(
+                from = %from.display(),
+                to = %to.display(),
+                %error,
+                "could not move the site database into its private directory"
+            );
+            return;
+        }
+    }
+    info!(
+        from = %legacy.display(),
+        to = %target.display(),
+        "moved the site database into the site's private directory"
+    );
+}
+
+fn provision_operator(
+    manager: &SiteManager,
+    site: &SiteConfig,
+    admin_email: &str,
+    admin_password: &str,
+) -> Result<()> {
+    let database = site_database(manager, site);
     let rt = crate::runtime::block_on_runtime(None)?;
     rt.block_on(async {
-        let pool = match ferris_db::create_pool(&site.database).await {
+        let pool = match ferris_db::create_pool(&database).await {
             Ok(pool) => pool,
             Err(error) => anyhow::bail!(
                 "cannot open the database `{}` of site `{}` (create it first): {error}",
@@ -249,31 +424,83 @@ fn list_sites(manager: &SiteManager) -> Result<()> {
 }
 
 fn site_info(manager: &SiteManager, name: &str) -> Result<()> {
+    for line in site_info_lines(manager, name)? {
+        println!("{line}");
+    }
+    Ok(())
+}
+
+/// The lines `ferris site info` prints. Split from the printing so a test can
+/// assert on the effective arbitrary config without capturing stdout.
+fn site_info_lines(manager: &SiteManager, name: &str) -> Result<Vec<String>> {
     let site = manager.get(name)?;
     let plugins = manager.plugins_root(&site.name)?;
-    println!("name:       {}", site.name);
-    println!("host:       {}", site.host_name);
-    println!("enabled:    {}", site.enabled);
+    let mut lines = vec![
+        format!("name:       {}", site.name),
+        format!("host:       {}", site.host_name),
+        format!("enabled:    {}", site.enabled),
+    ];
     match site.database.r#type {
         ferris_core::DatabaseType::SQLite => {
-            println!("database:   SQLite {}", site.database.name);
+            // Show the file the process will open, not just the bare name in
+            // `site_config.json`: a site's SQLite database lives under its own
+            // `private/`.
+            lines.push(format!(
+                "database:   SQLite {}",
+                site_database(manager, &site).name
+            ));
         }
         kind => {
-            println!(
+            lines.push(format!(
                 "database:   {kind:?} {} on {}:{}",
                 site.database.name, site.database.host, site.database.port
-            );
+            ));
         }
     }
-    println!("redis:      {}", crate::config::redact_url(&site.redis_url));
-    println!("files:      {}", site.files_path.display());
-    println!("plugins:    {}", plugins.display());
-    println!("apps:       {}", site.apps.join(", "));
+    lines.push(format!(
+        "redis:      {}",
+        crate::config::redact_url(&site.redis_url)
+    ));
+    lines.push(format!("files:      {}", site.files_path.display()));
+    lines.push(format!("plugins:    {}", plugins.display()));
+    lines.push(format!("apps:       {}", site.apps.join(", ")));
+    let versions: Vec<String> = site
+        .apps
+        .iter()
+        .map(|app| {
+            site.app_versions
+                .get(app)
+                .map_or_else(|| format!("{app}=?"), |version| format!("{app}={version}"))
+        })
+        .collect();
+    lines.push(format!("versions:   {}", versions.join(", ")));
     let overrides: Vec<&str> = site.plugins.keys().map(String::as_str).collect();
-    println!("overrides:  {}", overrides.join(", "));
-    println!("created:    {}", site.created_at);
-    println!("updated:    {}", site.updated_at);
-    Ok(())
+    lines.push(format!("overrides:  {}", overrides.join(", ")));
+    // Arbitrary `frappe.conf` keys: the site's own plus the common defaults,
+    // exactly the view `site.conf(key)` resolves. Never print a credential.
+    for (key, value) in site.conf_values() {
+        lines.push(format!(
+            "config:     {key} = {}",
+            display_config_value(&key, &value)
+        ));
+    }
+    lines.push(format!("created:    {}", site.created_at));
+    lines.push(format!("updated:    {}", site.updated_at));
+    Ok(lines)
+}
+
+/// Render an arbitrary config value, redacting secret-looking keys.
+fn display_config_value(key: &str, value: &serde_json::Value) -> String {
+    let key = key.to_ascii_lowercase();
+    if key.contains("password")
+        || key.contains("passwd")
+        || key.contains("secret")
+        || key.contains("token")
+        || key.contains("private_key")
+    {
+        return "<redacted>".to_string();
+    }
+    value.to_string()
 }
 
 fn delete_site(manager: &SiteManager, name: &str, force: bool) -> Result<()> {
@@ -323,10 +550,18 @@ fn set_enabled(manager: &SiteManager, name: &str, enabled: bool) -> Result<()> {
 /// exported customization effective on a fresh database.
 fn migrate_site(manager: &SiteManager, name: &str, target: Option<u32>) -> Result<()> {
     let site = manager.get(name)?;
+    let materialized = manager.materialize_instance_components(name)?;
+    if materialized > 0 {
+        info!(
+            "Site '{}': materialized {} legacy symlinked component(s) into copies",
+            site.name, materialized
+        );
+    }
     let plugins = manager.plugins_root(&site.name)?;
-    let rt = crate::runtime::block_on_runtime(None)?;
+    let database = site_database(manager, &site);
+    let rt = crate::runtime::block_on_runtime(Some(2))?;
     rt.block_on(async {
-        let pool = ferris_db::create_pool(&site.database).await?;
+        let pool = ferris_db::create_pool(&database).await?;
 
         let mut runner = ferris_schema::MigrationRunner::for_db(&pool);
         runner.add_schema_migrations()?;
@@ -362,21 +597,179 @@ fn migrate_site(manager: &SiteManager, name: &str, target: Option<u32>) -> Resul
             ));
         }
 
-        let applied = super::plugin_world::apply_all(&pool, &plugins, &site.apps).await?;
-        if applied > 0 {
+        // The site's app worlds are the source of truth at deploy time: the
+        // bundle, its exported customizations and its fixture/metadata rows are
+        // applied in the contract's order, one report per app.
+        let applied = super::plugin_world::apply_all_metadata(
+            &pool,
+            &plugins,
+            &site.apps,
+            super::plugin_world::Customizations::Apply,
+        )
+        .await?;
+        for world in &applied {
             info!(
-                "Site '{}': applied {applied} plugin customization(s) from {}.",
+                "Site '{}': applied app `{}` metadata from {}: {}; {} customization(s); \
+                 {} scheduler entry(ies).",
                 site.name,
-                plugins.display()
+                world.bundle.app,
+                plugins.display(),
+                super::plugin_world::counters_line(&world.report),
+                world.customizations,
+                world.schedules
             );
         }
         Ok(())
-    })
+    })?;
+
+    // The schema and the metadata are migrated: let each enabled app run its
+    // own `app-migrate` hook. A failure fails the command; a `404` means the
+    // app declares no hook and is skipped. The pool is reopened because the
+    // one above belongs to the async scope.
+    #[cfg(feature = "wasm")]
+    {
+        let pool = rt.block_on(ferris_db::create_pool(&database))?;
+        let config = manager.get(&site.name)?;
+        super::app_hooks::run_all(
+            &rt,
+            &pool,
+            &plugins,
+            &config.apps,
+            ferris_wasm::LifecycleHook::Migrate,
+            |app| {
+                let version = config.app_versions.get(app).cloned();
+                (version.clone(), version)
+            },
+        )?;
+        for app in &config.apps {
+            super::lifecycle::record(Some(&pool), app, "migrate");
+        }
+    }
+    Ok(())
 }
 
+#[cfg_attr(not(feature = "wasm"), allow(unreachable_code, unused_variables))]
 fn install_app(manager: &SiteManager, site: &str, app: &str, force: bool) -> Result<()> {
+    #[cfg(feature = "wasm")]
+    let catalogue = manager.app_manifest(app)?;
+    #[cfg(feature = "wasm")]
+    super::app::validate_component(&catalogue.wasm, &catalogue.name)?;
+    // The catalogue was validated when it was installed; this catches a file
+    // edited in place (or copied by hand) before it reaches the site's boot.
+    let package = manager.global_app_dir(app)?;
+    // Refuse before touching the site and say what `--force` actually does:
+    // Core guards the same state, but its short message does not describe the
+    // upgrade. The instance is the unit that is replaced.
+    if !force && manager.instance_world(site, app)?.is_dir() {
+        return Err(already_installed_error(site, app));
+    }
+    let tags = super::app_catalogues::validate(&package, None)?;
+    if !tags.is_empty() {
+        info!("App '{app}' translates itself into: {}", tags.join(", "));
+    }
+    // The files are the source of truth: validate the package's metadata before
+    // the instance is written, so a bad file aborts the install instead of
+    // leaving a site that cannot boot. The template world is what a site
+    // copies; `ferris build`/`ferris app install` ship the tree there.
+    let template = package.join(ferris_core::site::TEMPLATE_WORLD);
+    if template.is_dir() {
+        super::plugin_world::read_world_metadata(&template).with_context(|| {
+            format!("app `{app}` has invalid metadata in {}", template.display())
+        })?;
+    }
+    #[cfg(feature = "wasm")]
+    let previous_version = manager.installed_app_version(site, app)?;
     let manifest = manager.install_app(site, app, force)?;
+    let site_config = manager.get(site)?;
+    let database = site_database(manager, &site_config);
     let instance = manager.instance_world(site, app)?;
+    // The world template ships `plugin.toml` as part of its durable metadata.
+    // An app installed before that may not carry it, so fall back to the
+    // catalogue manifest only when the instance has none; an existing world
+    // manifest is never overwritten.
+    let instance_manifest = instance.join(ferris_core::site::PLUGIN_MANIFEST);
+    if !instance_manifest.is_file() {
+        let catalogue_manifest = package.join(ferris_core::site::PLUGIN_MANIFEST);
+        if catalogue_manifest.is_file() {
+            fs::copy(&catalogue_manifest, &instance_manifest).with_context(|| {
+                format!(
+                    "cannot copy the manifest of `{app}` into {}",
+                    instance.display()
+                )
+            })?;
+        }
+    }
+    #[cfg(feature = "wasm")]
+    ferris_wasm::service_identity::ServiceIdentity::from_world(app, &instance)
+        .with_context(|| format!("app `{app}` has an invalid service identity"))?;
+    #[cfg(not(feature = "wasm"))]
+    anyhow::bail!(
+        "this `ferris` build has no wasm support; rebuild with `--features wasm` to install apps"
+    );
+    let rt = crate::runtime::block_on_runtime(Some(2))?;
+    let pool = rt.block_on(ferris_db::create_pool(&database))?;
+    // The instance world is now in the site: apply the app's file metadata to
+    // that site's database before anything else reads it (the `docperm.toml`
+    // rows below grant access to these DocTypes and the `app-install` hook may
+    // write rows). Install is deploy time, so the exported customizations are
+    // part of the pass.
+    let metadata = rt
+        .block_on(super::plugin_world::apply_world_metadata(
+            &pool,
+            &instance,
+            super::plugin_world::Customizations::Apply,
+        ))
+        .with_context(|| format!("app `{app}` has invalid metadata in {}", instance.display()))?;
+    info!(
+        "App '{app}' metadata applied from {}: {}; {} customization(s); \
+         {} scheduler entry(ies).",
+        instance.display(),
+        super::plugin_world::counters_line(&metadata.report),
+        metadata.customizations,
+        metadata.schedules
+    );
+    let applied = docperm::apply(manager, site, app)?;
+    if applied > 0 {
+        info!("Applied {applied} permission row(s) from the app package");
+    }
+    // The app is now in the site: validate its `requires-apps` against what the
+    // site has installed and enabled. An absent dependency or a cycle fails the
+    // install here instead of leaving a site that cannot boot.
+    #[cfg(feature = "wasm")]
+    {
+        let site_config = manager.get(site)?;
+        let plugins = manager.plugins_root(site)?;
+        let components = super::plugin_boot::discover(&plugins, &site_config.apps)?;
+        // A throwaway pool: this pass only compiles and describes the
+        // components to order them; nothing is written.
+        let probe = rt.block_on(ferris_db::memory_db())?;
+        rt.block_on(super::plugin_boot::validate_dependencies(
+            probe,
+            &plugins,
+            &components,
+        ))?;
+    }
+    // The world and the component are now in the site and the metadata and
+    // permissions are applied: let the app prepare its own data/schema before
+    // the command reports success. An app with no `app-install` hook answers
+    // 404 and is skipped; any other failure fails the install instead of being
+    // swallowed.
+    #[cfg(feature = "wasm")]
+    {
+        let plugins = manager.plugins_root(site)?;
+        let component = instance.join(format!("{app}.wasm"));
+        super::app_hooks::run_component(
+            &rt,
+            pool.clone(),
+            &plugins,
+            app,
+            &component,
+            ferris_wasm::LifecycleHook::Install,
+            previous_version.as_deref(),
+            Some(&manifest.version),
+        )?;
+    }
+    super::lifecycle::record(Some(&pool), app, "install");
     info!(
         "Installed {} {} in site '{}' at {}",
         manifest.name,
@@ -387,8 +780,47 @@ fn install_app(manager: &SiteManager, site: &str, app: &str, force: bool) -> Res
     Ok(())
 }
 
+/// The refusal `site install-app` gives over an existing instance.
+///
+/// It names every effect of `--force`, because the short Core guard
+/// ("pass force to upgrade it") leaves the operator guessing whether the
+/// site's data or the approved grants are replaced.
+fn already_installed_error(site: &str, app: &str) -> anyhow::Error {
+    anyhow::anyhow!(
+        "app `{app}` is already installed in site `{site}`; pass `--force` to replace the \
+         instance's world (component, manifest, metadata, locales and grants.toml) and \
+         re-apply its metadata and fixtures. The site's data, files and secrets are kept \
+         and `config.toml` is merged; the catalogue's grants.toml replaces the instance's \
+         approval."
+    )
+}
+
 fn uninstall_app(manager: &SiteManager, site: &str, app: &str, purge: bool) -> Result<()> {
+    // Best effort, while the instance (data, files, secrets and component) is
+    // still there. A failed or absent hook never blocks the uninstall.
+    #[cfg(feature = "wasm")]
+    {
+        let plugins = manager.plugins_root(site)?;
+        let instance = manager.instance_world(site, app)?;
+        let component = instance.join(format!("{app}.wasm"));
+        let previous_version = manager.installed_app_version(site, app).unwrap_or(None);
+        super::app_hooks::run_best_effort(
+            &component,
+            &plugins,
+            app,
+            ferris_wasm::LifecycleHook::Uninstall,
+            previous_version.as_deref(),
+            None,
+        );
+    }
     manager.uninstall_app(site, app, purge)?;
+    let site_config = manager.get(site)?;
+    let rt = crate::runtime::block_on_runtime(Some(1))?;
+    let pool = rt.block_on(ferris_db::create_pool(&site_database(
+        manager,
+        &site_config,
+    )))?;
+    super::lifecycle::record(Some(&pool), app, "uninstall");
     if purge {
         warn!(
             "Site '{site}': purged the instance of `{app}` (its data, files and secrets). \
@@ -418,8 +850,8 @@ fn uninstall_app(manager: &SiteManager, site: &str, app: &str, purge: bool) -> R
 /// allow-list is installed here for the same reason the site exists: this
 /// process is authoritative for `host_name` and must answer `421` to anything
 /// else.
-pub(in crate::commands) fn apply_site_by_name(config: &mut CliConfig, name: &str) -> Result<()> {
-    let manager = manager();
+pub(crate) fn apply_site_by_name(config: &mut CliConfig, name: &str) -> Result<()> {
+    let manager = manager(config);
     if !manager.exists(name) {
         anyhow::bail!(
             "site `{name}` does not exist in {}; run `ferris site list`",
@@ -428,6 +860,18 @@ pub(in crate::commands) fn apply_site_by_name(config: &mut CliConfig, name: &str
     }
     let mut site = manager.get(name)?;
     usable(&site)?;
+    // Upgrade a pre-copy installation in place: the site keeps serving its
+    // pinned component instead of whatever the catalogue contains next.
+    let materialized = manager.materialize_instance_components(name)?;
+    if materialized > 0 {
+        info!(
+            "Site '{}': materialized {} legacy symlinked component(s) into copies",
+            site.name, materialized
+        );
+    }
+    // Anchor a relative SQLite file before it is copied into the CLI config,
+    // even when `FERRIS_SITES_DIR` points somewhere other than `<bench>/sites`.
+    site.database = site_database(&manager, &site);
     let plugins = manager.plugins_root(&site.name)?;
     // A `site_config.json` copied from Frappe carries no `files_path`. Empty
     // means "this site's private root", never "the process working directory".
@@ -468,11 +912,51 @@ pub(in crate::commands) fn apply_site(
     site: &SiteConfig,
     plugins_root: &Path,
 ) {
-    apply_database(config, &site.database);
-    config.redis.url.clone_from(&site.redis_url);
+    // Precedence: environment > site_config > common_site_config > default.
+    // `DATABASE_URL`/`REDIS_URL` are applied by the loader before this merge,
+    // so a site must not replace an endpoint the deployment injected.
+    if !config.env_overrides.database {
+        apply_database(config, &site.database);
+        // `site new` created the SQLite file at the bench root. A command run
+        // from an app directory must open that same file, not a second one
+        // next to the app, so a relative name is anchored before any pool
+        // exists.
+        if config.database.r#type == "sqlite"
+            && !config.database.name.is_empty()
+            && Path::new(&config.database.name).is_relative()
+        {
+            config.database.name = config
+                .source
+                .bench_root
+                .join(&config.database.name)
+                .display()
+                .to_string();
+        }
+    }
+    if !config.env_overrides.redis {
+        config.redis.url.clone_from(&site.redis_url);
+    }
     config.files.local_path = site.files_path.display().to_string();
     config.apps.enabled.clone_from(&site.apps);
     config.apps.wasm_dir = plugins_root.to_path_buf();
+    // `allow_cors` and `max_file_size` are the two Frappe keys this engine
+    // implements. Absent means "keep the bench value".
+    if let Some(allow_cors) = site.allow_cors {
+        config.server.enable_cors = allow_cors;
+    }
+    if let Some(bytes) = site.max_file_size {
+        // `[files] max_file_size_mb` is the engine's unit; Frappe stores
+        // bytes. Round up so a non-zero limit never becomes "unlimited".
+        config.files.max_file_size_mb = bytes.div_ceil(1024 * 1024);
+    }
+    // The site is the deployment unit: its language policy wins over the
+    // bench default exactly like its database and files root.
+    config.i18n.default_locale.clone_from(&site.default_locale);
+    config.i18n.supported.clone_from(&site.supported_locales);
+    // Resource policy is not site-configurable: the runtime is unbounded and
+    // the pool derives its size instead of exposing `plugins.<app>.instances`.
+    // A legacy `instances` key is ignored on purpose (0.x is greenfield; there
+    // is no quota to configure).
 }
 
 /// Map the core database config back onto the CLI's string-typed one.

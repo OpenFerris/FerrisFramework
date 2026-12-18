@@ -49,8 +49,9 @@ pub fn email_account_meta() -> DoctypeMeta {
         .title_field("email")
         .sort("modified", "desc")
         .allow_delete()
+        .field(FieldMeta::section_break("section_details").label("Details"))
         .field(
-            FieldMeta::data("email")
+            FieldMeta::email("email")
                 .label("Email")
                 .required()
                 .in_list_view(),
@@ -60,7 +61,7 @@ pub fn email_account_meta() -> DoctypeMeta {
                 .label("Display Name")
                 .in_list_view(),
         )
-        .field(FieldMeta::data("from_email").label("From Email"))
+        .field(FieldMeta::email("from_email").label("From Email"))
         .field(FieldMeta::data("smtp_server").label("SMTP Server"))
         .field(
             FieldMeta::int("smtp_port")
@@ -116,6 +117,7 @@ pub fn communication_meta() -> DoctypeMeta {
         .title_field("subject")
         .sort("creation", "desc")
         .allow_delete()
+        .field(FieldMeta::section_break("section_details").label("Details"))
         .field(FieldMeta::data("subject").label("Subject").in_list_view())
         .field(FieldMeta::data("sender").label("Sender").in_list_view())
         .field(FieldMeta::text("recipients").label("Recipients"))
@@ -147,7 +149,10 @@ pub fn communication_meta() -> DoctypeMeta {
                 .description("Name, content type and decoded size of each attachment."),
         )
         .field(FieldMeta::link("reference_doctype", "DocType").label("Reference DocType"))
-        .field(FieldMeta::data("reference_name").label("Reference Document"))
+        .field(
+            FieldMeta::dynamic_link("reference_name", "reference_doctype")
+                .label("Reference Document"),
+        )
         .field(
             FieldMeta::select("status", "Open\nReplied\nClosed")
                 .label("Status")
@@ -194,6 +199,7 @@ pub fn email_queue_meta() -> DoctypeMeta {
         .title_field("subject")
         .sort("creation", "asc")
         .allow_delete()
+        .field(FieldMeta::section_break("section_details").label("Details"))
         .field(FieldMeta::data("account").label("Account"))
         .field(FieldMeta::data("sender").label("Sender"))
         .field(FieldMeta::text("recipients").label("Recipients"))
@@ -216,7 +222,10 @@ pub fn email_queue_meta() -> DoctypeMeta {
         .field(FieldMeta::data("message_id").label("Message ID"))
         .field(FieldMeta::link("communication", "Communication").label("Communication"))
         .field(FieldMeta::link("reference_doctype", "DocType").label("Reference DocType"))
-        .field(FieldMeta::data("reference_name").label("Reference Document"))
+        .field(
+            FieldMeta::dynamic_link("reference_name", "reference_doctype")
+                .label("Reference Document"),
+        )
         .permission(system_manager())
 }
 
@@ -225,16 +234,17 @@ pub fn email_queue_meta() -> DoctypeMeta {
 pub fn email_template_meta() -> DoctypeMeta {
     DoctypeMeta::new("Email Template", MODULE)
         .description("A reusable subject/body template.")
-        .title_field("name")
+        .title_field("template_name")
         .sort("modified", "desc")
         .allow_delete()
+        .field(FieldMeta::section_break("section_details").label("Details"))
         .field(
-            FieldMeta::data("name")
-                .label("Name")
+            FieldMeta::data("template_name")
+                .label("Template Name")
                 .required()
                 .in_list_view(),
         )
-        .field(FieldMeta::data("subject").label("Subject"))
+        .field(FieldMeta::data("subject").label("Subject").in_list_view())
         .field(
             FieldMeta::code("html_template")
                 .label("HTML Template")
@@ -310,6 +320,7 @@ pub fn inbound_email_meta() -> DoctypeMeta {
         .title_field("subject")
         .sort("received_at", "desc")
         .allow_delete()
+        .field(FieldMeta::section_break("section_details").label("Details"))
         .field(FieldMeta::data("subject").label("Subject").in_list_view())
         .field(FieldMeta::data("from").label("From").in_list_view())
         .field(FieldMeta::text("to").label("To"))
@@ -390,6 +401,19 @@ mod tests {
             let got = get_doctype(&meta.name).expect("registered");
             assert_eq!(got.module, MODULE, "{}", meta.name);
             assert!(!got.fields.is_empty(), "{} needs fields", meta.name);
+        }
+    }
+
+    /// Every email DocType is in the static reserved set, so an app cannot
+    /// claim a name before this crate registers it.
+    #[test]
+    fn email_doctypes_are_statically_reserved() {
+        for meta in doctype_metas() {
+            assert!(
+                ferris_schema::is_reserved_doctype_name(&meta.name),
+                "{} is missing from RESERVED_DOCTYPE_NAMES",
+                meta.name
+            );
         }
     }
 

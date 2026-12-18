@@ -4,8 +4,6 @@
 #[cfg(feature = "wasm")]
 use std::sync::Arc;
 
-use anyhow::Result;
-
 use ferris_core::Config;
 #[cfg(feature = "wasm")]
 use ferris_wasm::PluginStore;
@@ -16,7 +14,7 @@ use tracing::{info, warn};
 ///
 /// Order matters and is the reason this is not inside `build_router`: only
 /// DocTypes *already registered* are translated, and the framework ones are
-/// registered eagerly by `ferris_api::core_doctypes::register_core_doctypes`,
+/// registered eagerly by `ferris_api::register_doctypes`,
 /// so registration has to happen first. `build_router` calls the install too —
 /// it is idempotent — but by then the engine would already exist with the core
 /// DocTypes missing from it.
@@ -60,32 +58,20 @@ pub(super) fn install_secret_keyring(config: &Config) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Resolve the JWT signing secret, or fail with an actionable boot error.
+/// §C4 boot seam: make sure the WASM epoch clock is running for whatever plugin
+/// store the operator configured.
 ///
-/// SRV16: `ferris-auth` rejects an empty secret with a message that never names
-/// the setting, and the old `unwrap_or_default()` deferred that failure to an
-/// unrelated place. This is the one seam that decides what the operator is told
-/// and what the rest of the boot path receives.
-pub(super) fn jwt_secret(config: &ferris_core::Config) -> Result<String> {
-    config.auth.jwt_secret.clone().ok_or_else(|| {
-        anyhow::anyhow!(
-            "FERRIS_JWT_SECRET is not configured: the server requires a JWT signing \
-             secret of at least 32 characters (env FERRIS_JWT_SECRET or [auth] jwt_secret)"
-        )
-    })
-}
-
-/// §C4 boot seam: start the WASM epoch clock for whatever plugin store the
-/// operator configured.
-///
-/// The plugin host arms an epoch deadline around every plugin call, but the
+/// The plugin host arms an epoch deadline around every plugin call, and the
 /// deadline only fires while a background clock keeps bumping the shared
-/// engine's epoch (`SharedRuntime::spawn_epoch_clock`). Before C4 no
-/// production path started that clock, so a plugin in an infinite loop hung
-/// its worker forever while looking protected. [`Server::run`] calls this at
-/// boot for every configured store; keeping the returned handle for the serve
-/// lifetime and aborting on shutdown is up to the caller. Returns `None` when
-/// no plugins are configured or the store's runtime has epoch interrupts off.
+/// engine's epoch. [`PluginStore::new`] now starts that clock when it runs
+/// inside a tokio runtime, which covers the CLI's preload/`describe` work; this
+/// seam keeps `Server::run` self-sufficient for a store built elsewhere. The
+/// start is idempotent, so a store that already has a clock returns `None` and
+/// is **not** ticked twice. Keeping the returned handle for the serve lifetime
+/// and aborting on shutdown is up to the caller.
+///
+/// Returns `None` when no plugins are configured, when the store's runtime has
+/// epoch interrupts off, or when its clock is already running.
 ///
 /// Compiled only with the `wasm` feature: without a guest runtime there is no
 /// deadline to arm.
@@ -94,7 +80,7 @@ pub fn start_plugin_clock(
     plugins: Option<&Arc<PluginStore>>,
 ) -> Option<tokio::task::JoinHandle<()>> {
     match plugins {
-        Some(plugins) => plugins.runtime().spawn_epoch_clock(),
+        Some(plugins) => plugins.runtime().ensure_epoch_clock(),
         None => None,
     }
 }

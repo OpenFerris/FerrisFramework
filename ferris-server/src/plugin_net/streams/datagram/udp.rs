@@ -21,14 +21,14 @@ impl ServerStreams {
         app: &str,
         spec: &UdpSpec,
     ) -> Result<String> {
-        self.admit_udp(app, "io::udp-connect")?;
+        self.admit_udp(app, "io::udp-connect").await?;
         let Some(port) = spec.port.filter(|port| *port != 0) else {
             anyhow::bail!("io::udp-connect: `{}` needs a peer port", spec.address);
         };
         // The peer goes through the same allow-list and private-address rule as
         // a `connect-stream` target: a UDP socket to a host the app could not
         // call over TCP was the same hole with a different protocol on it.
-        let policy = self.datagram_policy(app);
+        let policy = self.datagram_policy(app).await;
         let remote = policy
             .resolve(spec.address.trim(), port)
             .await
@@ -98,7 +98,8 @@ impl ServerStreams {
                 tasks: vec![task],
                 info,
             },
-        );
+        )
+        .await;
         Ok(id)
     }
 
@@ -107,7 +108,7 @@ impl ServerStreams {
         app: &str,
         spec: &UdpListenerSpec,
     ) -> Result<String> {
-        self.admit_udp(app, "io::udp-listen")?;
+        self.admit_udp(app, "io::udp-listen").await?;
         self.datagrams()
             .admit("io::udp-listen", super::super::MAX_DATAGRAM_SOCKETS)?;
         let host = spec
@@ -116,7 +117,7 @@ impl ServerStreams {
             .map(str::trim)
             .filter(|host| !host.is_empty())
             .unwrap_or(DEFAULT_DATAGRAM_HOST);
-        self.admit_bind(app, host, "io::udp-listen")?;
+        self.admit_bind(app, host, "io::udp-listen").await?;
         let port = spec.port.filter(|port| *port != 0).unwrap_or(0);
         let bind = bind_authority(Some(host), Some(port));
         let socket = UdpSocket::bind(&bind)
@@ -158,7 +159,8 @@ impl ServerStreams {
                 tasks: vec![task],
                 info: datagram_info("udp", local_addr.to_string(), None, local_addr.port()),
             },
-        );
+        )
+        .await;
         Ok(id)
     }
 
@@ -169,7 +171,7 @@ impl ServerStreams {
         datagram: &[u8],
         peer: Option<&str>,
     ) -> Result<()> {
-        self.admit_udp(app, "io::udp-send")?;
+        self.admit_udp(app, "io::udp-send").await?;
         let peer = match peer {
             Some(raw) => {
                 let address = resolve_peer(raw).await?;
@@ -177,7 +179,7 @@ impl ServerStreams {
                 // received; a guest naming a peer is choosing where to send, so
                 // the private rule applies (WASM-005). The allow-list gates the
                 // `udp-connect` target, which is where the socket is created.
-                if !self.datagram_policy(app).allows_address(address.ip()) {
+                if !self.datagram_policy(app).await.allows_address(address.ip()) {
                     return Err(BridgeError::unsupported(format!(
                         "io::udp-send: peer `{raw}` is a private address and this app does not \
                          hold `http-unrestricted`"
@@ -191,9 +193,6 @@ impl ServerStreams {
             .await
     }
 
-    // The body awaits the shared close path; clippy's `unused_async` misfires
-    // on the `let _ = run_guest(...).await` shape inside `close_datagram`.
-    #[allow(clippy::unused_async)]
     pub(in crate::plugin_net::streams) async fn udp_close(
         &self,
         app: &str,

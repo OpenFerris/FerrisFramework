@@ -1,0 +1,214 @@
+/*
+ * The mobile tab bar: a floating, safe-area-aware dock sized to its fixed
+ * tabs. Search, notifications and the account live in the top bar; this bar
+ * only navigates. One indicator travels horizontally between tabs, and the
+ * dock shrinks around the items (a single tab stays centred).
+ */
+
+.ferris-mobile-nav {
+  left: 50%;
+  right: auto;
+  bottom: 0;
+  width: fit-content;
+  max-width: calc(100vw - 1rem);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  transform: translate(-50%, 0);
+  opacity: 1;
+  transition:
+    transform var(--motion-slow) var(--motion-ease-sheet, cubic-bezier(0.22, 1, 0.36, 1)),
+    opacity var(--motion-base) var(--motion-ease-out);
+  pointer-events: none;
+}
+
+/* The visible pill is the dock; the nav wrapper only centres it and reserves
+   the home-indicator strip without painting a tall background. */
+.ferris-mobile-nav__dock {
+  position: relative;
+  display: flex;
+  width: max-content;
+  max-width: 100%;
+  min-height: var(--bottom__nav__height, 4rem);
+  align-items: center;
+  gap: var(--mobile-tab-gap, 0.125rem);
+  overflow-x: auto;
+  padding: 0.4rem 0.45rem;
+  scrollbar-width: none;
+  border: 1px solid color-mix(in oklab, var(--sidebar-border) 85%, transparent);
+  border-radius: var(--radius-xl);
+  background-color: color-mix(in oklab, var(--sidebar) 86%, transparent);
+  color: var(--sidebar-foreground);
+  box-shadow:
+    var(--shadow-lift),
+    0 1px 0 0 color-mix(in oklab, var(--sidebar-foreground) 6%, transparent) inset;
+  -webkit-backdrop-filter: blur(16px) saturate(1.25);
+  backdrop-filter: blur(16px) saturate(1.25);
+  pointer-events: auto;
+}
+
+.ferris-mobile-nav--closing {
+  opacity: 0;
+  transform: translate(-50%, 100%);
+  pointer-events: none;
+}
+
+.ferris-mobile-nav__dock::-webkit-scrollbar {
+  display: none;
+}
+
+/* Global <-> workspace: the dock resizes to the new tab set and the labels
+   enter from the side the user is moving towards. The inline width is set by
+   `mobile-shell.tsx` only for the duration of the swap. */
+.ferris-mobile-nav__dock[data-context-anim] {
+  transition: width 220ms var(--motion-ease-out);
+}
+
+.ferris-mobile-nav__dock[data-context-anim] [data-dock-item] {
+  animation: ferris-nav-context-in 220ms var(--motion-ease-out) both;
+}
+
+.ferris-mobile-nav__dock[data-context-anim="out"] [data-dock-item] {
+  animation-name: ferris-nav-context-out;
+}
+
+.ferris-mobile-nav__dock[data-context-anim] [data-dock-item]:nth-child(2) {
+  animation-delay: 0ms;
+}
+.ferris-mobile-nav__dock[data-context-anim] [data-dock-item]:nth-child(3) {
+  animation-delay: 8ms;
+}
+.ferris-mobile-nav__dock[data-context-anim] [data-dock-item]:nth-child(4) {
+  animation-delay: 16ms;
+}
+.ferris-mobile-nav__dock[data-context-anim] [data-dock-item]:nth-child(5) {
+  animation-delay: 24ms;
+}
+.ferris-mobile-nav__dock[data-context-anim] [data-dock-item]:nth-child(6) {
+  animation-delay: 32ms;
+}
+.ferris-mobile-nav__dock[data-context-anim] [data-dock-item]:nth-child(n + 7) {
+  animation-delay: 40ms;
+}
+
+@keyframes ferris-nav-context-in {
+  from {
+    opacity: 0;
+    transform: translateX(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes ferris-nav-context-out {
+  from {
+    opacity: 0;
+    transform: translateX(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+/* One selected surface for the whole bar: it travels horizontally instead of
+   every tab painting and un-painting its own background. */
+.ferris-mobile-nav__indicator {
+  position: absolute;
+  top: 0.4rem;
+  bottom: 0.4rem;
+  left: 0.45rem;
+  z-index: 0;
+  width: var(--mobile-tab-width, 4rem);
+  border-radius: 0.8rem;
+  background-color: color-mix(in oklab, var(--primary) 13%, transparent);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(
+    calc(
+      var(--tab-index, 0) *
+        (var(--mobile-tab-width, 4rem) + var(--mobile-tab-gap, 0.125rem))
+    )
+  );
+  transition:
+    transform var(--motion-base) var(--motion-ease-out),
+    opacity var(--motion-fast) var(--motion-ease-out);
+}
+
+.ferris-mobile-nav__indicator[data-visible="true"] {
+  opacity: 1;
+}
+
+[data-dock-item] {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  flex: 0 0 var(--mobile-tab-width, 4rem);
+  width: var(--mobile-tab-width, 4rem);
+  min-width: var(--mobile-tab-width, 4rem);
+  min-height: 2.75rem;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  border-radius: 0.8rem;
+  padding-inline: 0.25rem;
+  color: color-mix(in oklab, var(--sidebar-foreground) 62%, transparent);
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  transition:
+    background-color var(--motion-fast) var(--motion-ease-gentle),
+    color var(--motion-fast) var(--motion-ease-gentle),
+    transform var(--motion-fast) var(--motion-ease-out);
+}
+
+[data-dock-item]:active {
+  transform: scale(0.93);
+}
+
+/* The base button stacks icon over label; let the dock's gap own the spacing
+   instead of the old per-icon margin. */
+[data-dock-item] > svg {
+  margin-bottom: 0;
+}
+
+/* A fixed 4rem tab keeps the bar compact and predictable; a long DocType
+   label truncates instead of resizing the dock. */
+[data-dock-item] > span:last-child {
+  padding-inline: 0.1rem;
+  font-size: 0.625rem;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+}
+
+[data-dock-item][aria-current="page"] {
+  background-color: transparent;
+  color: var(--primary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ferris-mobile-nav {
+    transform: translate(-50%, 0);
+    transition: none;
+  }
+  @starting-style {
+    .ferris-mobile-nav {
+      opacity: 1;
+      transform: translate(-50%, 0);
+    }
+  }
+  .ferris-mobile-nav__indicator {
+    transition: none;
+  }
+  .ferris-mobile-nav__dock[data-context-anim] {
+    transition: none;
+  }
+  .ferris-mobile-nav__dock[data-context-anim] [data-dock-item] {
+    animation: none;
+  }
+  [data-dock-item] {
+    transition: none;
+  }
+  [data-dock-item]:active {
+    transform: none;
+  }
+}

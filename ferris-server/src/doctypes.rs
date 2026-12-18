@@ -6,10 +6,10 @@
 //! module only declares the metas and registers them, and the host calls it
 //! from [`crate::catalog::register_doctype_catalog`] (§14.1).
 //!
-//! `Activity Log` and `Access Log` are deliberately **not** declared here: they
-//! are declared by `ferris-auth` (the Users section) so the install has one
-//! declaration of each (§16.2/§16.9, plan §11 #8). The System workspace may
-//! still link to them; a link is not a declaration.
+//! `Activity Log`, `Access Log` and `Audit Event` are deliberately **not**
+//! declared here: they are declared by `ferris-auth` (the Users section) so the
+//! install has one declaration of each (§16.2/§16.9, plan §11 #8). The System
+//! workspace may still link to them; a link is not a declaration.
 #![allow(clippy::doc_markdown)]
 
 use ferris_schema::{DoctypeMeta, FieldMeta, RolePermission};
@@ -41,30 +41,13 @@ fn audit_read() -> RolePermission {
     RolePermission::new("System Manager").read()
 }
 
-/// A generated health snapshot of the running install.
-#[must_use]
-pub fn system_health_report_meta() -> DoctypeMeta {
-    DoctypeMeta::new("System Health Report", MODULE)
-        .description("A generated health snapshot of the running install.")
-        .sort("creation", "desc")
-        .allow_delete()
-        .field(
-            FieldMeta::select("status", "Healthy\nDegraded\nDown")
-                .label("Status")
-                .default_value("Healthy")
-                .in_list_view(),
-        )
-        .field(FieldMeta::code("details").label("Details").options("JSON"))
-        .field(FieldMeta::datetime("generated_at").label("Generated At"))
-        .permission(system_manager())
-}
-
 /// Single: install-wide system defaults.
 #[must_use]
 pub fn system_settings_meta() -> DoctypeMeta {
     DoctypeMeta::new("System Settings", MODULE)
         .single()
         .description("Install-wide system defaults.")
+        .field(FieldMeta::section_break("section_details").label("Details"))
         .field(FieldMeta::link("language", "Language").label("Language"))
         .field(FieldMeta::data("time_zone").label("Time Zone"))
         .field(FieldMeta::data("date_format").label("Date Format"))
@@ -93,6 +76,7 @@ pub fn path_log_meta() -> DoctypeMeta {
         .description("A recorded request path and its outcome.")
         .sort("creation", "desc")
         .read_only()
+        .field(FieldMeta::section_break("section_details").label("Details"))
         .field(FieldMeta::data("method").label("Method").in_list_view())
         .field(FieldMeta::data("path").label("Path").in_list_view())
         .field(
@@ -101,15 +85,22 @@ pub fn path_log_meta() -> DoctypeMeta {
                 .in_list_view(),
         )
         .field(FieldMeta::int("duration_ms").label("Duration (ms)"))
+        .field(FieldMeta::data("app").label("App"))
+        .field(FieldMeta::data("export").label("Export"))
+        .field(FieldMeta::data("request_id").label("Request ID"))
         .field(FieldMeta::link("user", "User").label("User"))
         .field(FieldMeta::data("ip_address").label("IP Address"))
         .permission(audit_read())
 }
 
 /// A released version of the application.
+///
+/// This is the release record, **not** the per-document history: that lives in
+/// `tab_version` (`ferris_document::versioning`). The name is `App Version` so
+/// the two cannot be confused by a workspace link, a report or an app.
 #[must_use]
-pub fn version_meta() -> DoctypeMeta {
-    DoctypeMeta::new("Version", MODULE)
+pub fn app_version_meta() -> DoctypeMeta {
+    DoctypeMeta::new("App Version", MODULE)
         .description("A released version of the application.")
         .title_field("version")
         .sort("released_on", "desc")
@@ -134,15 +125,9 @@ pub fn version_meta() -> DoctypeMeta {
 pub fn scheduled_job_type_meta() -> DoctypeMeta {
     DoctypeMeta::new("Scheduled Job Type", MODULE)
         .description("The cron definition of one schedulable job.")
-        .title_field("name")
         .sort("next_execution", "asc")
         .allow_delete()
-        .field(
-            FieldMeta::data("name")
-                .label("Name")
-                .required()
-                .in_list_view(),
-        )
+        .field(FieldMeta::section_break("section_details").label("Details"))
         .field(
             FieldMeta::data("cron_format")
                 .label("Cron Format")
@@ -170,6 +155,7 @@ pub fn scheduled_job_log_meta() -> DoctypeMeta {
         .description("One execution of a scheduled job.")
         .sort("creation", "desc")
         .allow_delete()
+        .field(FieldMeta::section_break("section_details").label("Details"))
         .field(
             FieldMeta::link("job_type", "Scheduled Job Type")
                 .label("Job Type")
@@ -196,6 +182,7 @@ pub fn rq_job_meta() -> DoctypeMeta {
         .title_field("job_id")
         .sort("creation", "desc")
         .allow_delete()
+        .field(FieldMeta::section_break("section_details").label("Details"))
         .field(
             FieldMeta::data("job_id")
                 .label("Job ID")
@@ -248,6 +235,7 @@ pub fn error_log_meta() -> DoctypeMeta {
         .description("A captured server error.")
         .sort("creation", "desc")
         .read_only()
+        .field(FieldMeta::section_break("section_details").label("Details"))
         .field(
             FieldMeta::data("error_type")
                 .label("Error Type")
@@ -255,7 +243,10 @@ pub fn error_log_meta() -> DoctypeMeta {
         )
         .field(FieldMeta::text("error").label("Error").in_list_view())
         .field(FieldMeta::link("reference_doctype", "DocType").label("Reference DocType"))
-        .field(FieldMeta::data("reference_name").label("Reference Document"))
+        .field(
+            FieldMeta::dynamic_link("reference_name", "reference_doctype")
+                .label("Reference Document"),
+        )
         .field(FieldMeta::text("traceback").label("Traceback"))
         .permission(audit_read())
 }
@@ -267,6 +258,7 @@ pub fn api_request_log_meta() -> DoctypeMeta {
         .description("A recorded API call and its outcome.")
         .sort("creation", "desc")
         .read_only()
+        .field(FieldMeta::section_break("section_details").label("Details"))
         .field(FieldMeta::data("method").label("Method").in_list_view())
         .field(FieldMeta::data("url").label("URL").in_list_view())
         .field(
@@ -275,6 +267,9 @@ pub fn api_request_log_meta() -> DoctypeMeta {
                 .in_list_view(),
         )
         .field(FieldMeta::int("duration_ms").label("Duration (ms)"))
+        .field(FieldMeta::data("app").label("App"))
+        .field(FieldMeta::data("export").label("Export"))
+        .field(FieldMeta::data("request_id").label("Request ID"))
         .field(FieldMeta::link("user", "User").label("User"))
         .field(FieldMeta::data("ip_address").label("IP Address"))
         .permission(audit_read())
@@ -294,49 +289,44 @@ pub fn view_log_meta() -> DoctypeMeta {
                 .in_list_view(),
         )
         .field(
-            FieldMeta::data("reference_name")
+            FieldMeta::dynamic_link("reference_name", "reference_doctype")
                 .label("Reference Document")
                 .in_list_view(),
         )
         .permission(audit_read())
 }
 
-/// Report: table sizes in the database.
+/// One SMS delivery attempt made by the `sms` notification channel.
+///
+/// The row is written by the host after the provider answers (success or
+/// failure), so an operator can audit what left the installation. Like the
+/// other audit logs it is append-only from the Desk's point of view:
+/// `System Manager` may read it, no REST caller may create, edit or delete it.
 #[must_use]
-pub fn database_storage_usage_by_tables_meta() -> DoctypeMeta {
-    DoctypeMeta::new("Database Storage Usage By Tables", MODULE)
-        .description("Report: table sizes in the database.")
-        .sort("modified", "desc")
-        .field(FieldMeta::data("table_name").label("Table").in_list_view())
-        .field(FieldMeta::int("rows").label("Rows").in_list_view())
+pub fn sms_log_meta() -> DoctypeMeta {
+    DoctypeMeta::new("SMS Log", MODULE)
+        .description("One SMS delivery attempt made by the notification host.")
+        .sort("creation", "desc")
+        .read_only()
+        .field(FieldMeta::section_break("section_details").label("Details"))
         .field(
-            FieldMeta::float("size_mb")
-                .label("Size (MB)")
+            FieldMeta::data("sms_to")
+                .label("To")
+                .required()
                 .in_list_view(),
         )
-        .permission(system_manager())
-}
-
-/// Report: prepared-report throughput and timings.
-#[must_use]
-pub fn prepared_report_analytics_meta() -> DoctypeMeta {
-    DoctypeMeta::new("Prepared Report Analytics", MODULE)
-        .description("Report: prepared-report throughput and timings.")
-        .sort("modified", "desc")
+        .field(FieldMeta::data("title").label("Title").in_list_view())
+        .field(FieldMeta::text("message").label("Message"))
         .field(
-            FieldMeta::link("report", "Report")
-                .label("Report")
-                .in_list_view(),
-        )
-        .field(
-            FieldMeta::select("status", "Queued\nCompleted\nFailed")
+            FieldMeta::select("status", "Sent\nFailed")
                 .label("Status")
-                .default_value("Queued")
+                .default_value("Sent")
                 .in_list_view(),
         )
-        .field(FieldMeta::int("row_count").label("Row Count"))
-        .field(FieldMeta::int("duration_ms").label("Duration (ms)"))
-        .permission(system_manager())
+        .field(FieldMeta::data("provider").label("Provider"))
+        .field(FieldMeta::data("provider_id").label("Provider Message ID"))
+        .field(FieldMeta::text("error").label("Error"))
+        .permission(audit_read())
 }
 
 /// Every DocType this crate declares, in registration order.
@@ -344,10 +334,9 @@ pub fn prepared_report_analytics_meta() -> DoctypeMeta {
 pub fn doctype_metas() -> Vec<DoctypeMeta> {
     vec![
         // Direct
-        system_health_report_meta(),
         system_settings_meta(),
         path_log_meta(),
-        version_meta(),
+        app_version_meta(),
         // Jobs
         scheduled_job_type_meta(),
         scheduled_job_log_meta(),
@@ -357,9 +346,8 @@ pub fn doctype_metas() -> Vec<DoctypeMeta> {
         error_log_meta(),
         api_request_log_meta(),
         view_log_meta(),
+        sms_log_meta(),
         // Reports
-        database_storage_usage_by_tables_meta(),
-        prepared_report_analytics_meta(),
     ]
 }
 
@@ -401,10 +389,23 @@ mod tests {
             idle_timeout_secs: 300,
             max_lifetime_secs: 3600,
             ssl_mode: ferris_core::SslMode::Disable,
+            slow_query_ms: 500,
             schema: None,
         })
         .await
         .expect("memory pool")
+    }
+
+    /// The server's System DocTypes are framework names.
+    #[test]
+    fn system_doctypes_are_statically_reserved() {
+        for meta in doctype_metas() {
+            assert!(
+                ferris_schema::is_reserved_doctype_name(&meta.name),
+                "{} is missing from RESERVED_DOCTYPE_NAMES",
+                meta.name
+            );
+        }
     }
 
     #[test]
@@ -425,6 +426,26 @@ mod tests {
             .map(|m| m.name)
             .collect();
         assert_eq!(singles, vec!["System Settings"]);
+    }
+
+    /// The release record is `App Version`; `Version` is the per-document
+    /// history in `tab_version` and must not be declared as a DocType.
+    #[test]
+    fn the_release_record_does_not_collide_with_document_history() {
+        register_doctypes();
+        let names: Vec<_> = doctype_metas().into_iter().map(|m| m.name).collect();
+        assert!(names.iter().any(|n| n == "App Version"));
+        assert!(
+            !names.iter().any(|n| n == "Version"),
+            "`Version` belongs to tab_version, not the DocType catalog"
+        );
+        let meta = get_doctype("App Version").expect("registered");
+        for field in ["version", "released_on", "commit", "notes"] {
+            assert!(
+                meta.fields.iter().any(|f| f.fieldname == field),
+                "App Version is missing {field}"
+            );
+        }
     }
 
     #[test]
@@ -449,6 +470,7 @@ mod tests {
             error_log_meta(),
             api_request_log_meta(),
             view_log_meta(),
+            sms_log_meta(),
         ];
         for meta in metas {
             assert!(!meta.allow_delete, "{} must not offer delete", meta.name);

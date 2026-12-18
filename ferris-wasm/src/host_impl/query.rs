@@ -6,34 +6,169 @@ use crate::host::{DocFilter, DocRecord, ListDocsQuery};
 use anyhow::Result;
 use ferris_core::Value;
 use ferris_document::engine::ListQuery;
+use ferris_schema::contract::ListRequest;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
-/// Host-side range rows the engine would otherwise cap: the window pulled when
-/// a plugin list needs post-processing (`ne`/`between` predicates or composite
-/// ordering).
-pub(super) const MAX_RANGE_ROWS: u32 = 10_000;
-
-/// Refuse a post-processed query whose candidate set hit the scan cap.
+/// Host-side range rows the engine pulls when a plugin list needs
+/// post-processing (`ne`/`between` predicates or composite ordering).
 ///
-/// The engine was asked for `MAX_RANGE_ROWS + 1` rows; more than the cap means
-/// the set was truncated. Returning the partial count would make `count` and
-/// the `list` total disagree with the data, which is exactly the silent failure
-/// this host is not allowed to produce.
+/// The runtime is unbounded: `u32::MAX` is the wire limit of the query, not a
+/// resource quota. A set that large is the guest's problem (and the process
+/// dies with it under `fail_fast`), never a truncated answer.
+pub(super) const MAX_RANGE_ROWS: u32 = u32::MAX;
+
+/// The scan cap is gone; the helper stays so the call sites do not need a
+/// second shape, and it can only fail at the `u32` wire limit.
 pub(super) fn ensure_scan_within_cap(rows: usize, cap: u32) -> Result<()> {
     if rows > cap as usize {
         return Err(anyhow::Error::new(ferris_core::Error::Validation(
             ferris_core::ValidationError::Constraint(format!(
-                "query matches more than {cap} rows; add an equality filter, \
-                 narrow the range, or use aggregate"
+                "the query result exceeds the u32 row counter ({cap})"
             )),
         )));
     }
     Ok(())
 }
 
-/// Page size for a `list-docs` query that omits `limit`.
+/// Page size for a `data.list` query that omits `limit`.
 const DEFAULT_LIMIT: u32 = 1000;
+
+/// Validation failure on the plugin boundary, with the same taxonomy the
+/// engine uses.
+fn invalid(message: impl Into<String>) -> anyhow::Error {
+    anyhow::Error::new(ferris_core::Error::Validation(
+        ferris_core::ValidationError::Invalid(message.into()),
+    ))
+}
+
+impl ListDocsQuery {
+    /// True when the typed query uses the advanced fields (`search` or
+    /// `or-groups`). Their semantics live in the one `ListRequest` runner; a
+    /// query that uses neither keeps the historical engine path untouched.
+    pub(super) const fn has_advanced_list(&self) -> bool {
+        self.search.is_some() || !self.or_groups.is_empty()
+    }
+
+    /// The typed query as the structural `ListRequest` of
+    /// `POST /api/resource/{doctype}/list` and [`DocStore::list_requested`].
+    ///
+    /// `filters` stay `ANDed`. Each `or-groups` entry is a conjunction and the
+    /// groups are ORed; the expansion repeats the base filters in every group so
+    /// the engine's group grammar expresses `filters AND (g1 OR g2 OR …)`. The
+    /// first row of each group after the first starts a new OR group. `search`
+    /// travels unchanged. `fields` is projected by the caller (the typed record
+    /// keeps the system fields).
+    ///
+    /// [`DocStore::list_requested`]: ferris_api::DocStore::list_requested
+    pub(super) fn to_list_request(&self) -> Result<ListRequest> {
+        let rows = self.structural_filter_rows()?;
+        let filters = if rows.is_empty() {
+            None
+        } else {
+            Some(serde_json::to_string(&rows)?)
+        };
+        let order_by = if self.order_by.is_empty() {
+            None
+        } else {
+            Some(
+                self.order_by
+                    .iter()
+                    .map(|(field, direction)| {
+                        let direction = if direction.eq_ignore_ascii_case("desc") {
+                            "desc"
+                        } else {
+                            "asc"
+                        };
+                        format!("{field} {direction}")
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            )
+        };
+        Ok(ListRequest {
+            limit_start: u64::from(self.offset.unwrap_or(0)),
+            limit_page_length: u64::from(self.limit.unwrap_or(DEFAULT_LIMIT)),
+            filters,
+            order_by,
+            search: self.search.clone(),
+            // The caller projects the row, preserving the system fields the
+            // typed `doc.data` always carries.
+            fields: None,
+            only_liked: None,
+            cursor: None,
+        })
+    }
+
+    /// `filters` plus every `or-groups` entry as the Desk's
+    /// `[[field, op, value, or?], …]` rows, with the OR expansion described in
+    /// [`Self::to_list_request`].
+    ///
+    /// `ne`/`between` have no structural token: a typed query that uses either
+    /// keeps the host query-engine path, and combining it with the advanced
+    /// fields is a typed validation failure that points at `data.list-json`.
+    pub(super) fn structural_filter_rows(&self) -> Result<Vec<(String, String, String, bool)>> {
+        if self.or_groups.is_empty() {
+            return self
+                .filters
+                .iter()
+                .map(|filter| Self::structural_row(filter, false))
+                .collect();
+        }
+        if self.or_groups.iter().any(Vec::is_empty) {
+            return Err(invalid(
+                "`or-groups` may not contain an empty group; omit the field or add a filter",
+            ));
+        }
+
+        let mut rows = Vec::new();
+        for (index, group) in self.or_groups.iter().enumerate() {
+            let starts_group = index > 0;
+            if self.filters.is_empty() {
+                for (position, filter) in group.iter().enumerate() {
+                    rows.push(Self::structural_row(filter, starts_group && position == 0)?);
+                }
+            } else {
+                for (position, filter) in self.filters.iter().enumerate() {
+                    rows.push(Self::structural_row(filter, starts_group && position == 0)?);
+                }
+                for filter in group {
+                    rows.push(Self::structural_row(filter, false)?);
+                }
+            }
+        }
+        Ok(rows)
+    }
+
+    fn structural_row(filter: &DocFilter, or: bool) -> Result<(String, String, String, bool)> {
+        let op = match filter.op.as_str() {
+            "eq" => "equals",
+            "like" => "like",
+            "in" => "in",
+            "gt" => "gt",
+            "gte" => "gte",
+            "lt" => "lt",
+            "lte" => "lte",
+            "ne" | "between" => {
+                return Err(invalid(format!(
+                    "typed `{}` cannot be combined with `search`/`or-groups`; use data.list-json",
+                    filter.op
+                )));
+            }
+            other => {
+                return Err(invalid(format!(
+                    "unsupported data.list operator `{other}` (use eq, ne, like, in, gt, gte, lt, lte, between)"
+                )));
+            }
+        };
+        Ok((
+            filter.field.clone(),
+            op.to_string(),
+            filter.value.clone(),
+            or,
+        ))
+    }
+}
 
 impl RealHostApi {
     /// Split a rich plugin list query into what the engine answers (equality
@@ -46,7 +181,20 @@ impl RealHostApi {
     pub(super) fn list_query_to_engine(
         query: &ListDocsQuery,
     ) -> Result<(ListQuery, Vec<DocFilter>)> {
-        let mut engine = ListQuery::default();
+        let mut engine = ListQuery {
+            search: query.search.clone(),
+            ..Default::default()
+        };
+        // OR groups have no equality-map shortcut: expand them into the
+        // structural rows the engine's own grouping rule understands. The
+        // expansion is shared with `ListRequest`, so both paths agree on
+        // `filters AND (g1 OR g2)`.
+        if !query.or_groups.is_empty() {
+            let rows = query.structural_filter_rows()?;
+            let json = serde_json::to_string(&rows)?;
+            engine.filter_ops = ferris_document::parse_list_filters(&json);
+            return Ok((engine, Vec::new()));
+        }
         let mut serial = Vec::new();
         for filter in &query.filters {
             match filter.op.as_str() {
@@ -68,7 +216,7 @@ impl RealHostApi {
                 "ne" | "between" => serial.push(filter.clone()),
                 other => {
                     anyhow::bail!(
-                        "unsupported list-docs operator `{other}` (use eq, ne, like, in, gt, gte, lt, lte, between)"
+                        "unsupported data.list operator `{other}` (use eq, ne, like, in, gt, gte, lt, lte, between)"
                     )
                 }
             }
@@ -164,13 +312,12 @@ impl RealHostApi {
         let in_memory = force_scan || !serial_predicates.is_empty() || query.order_by.len() > 1;
         if in_memory {
             engine_query.order_by = None;
-            // One past the cap is the sentinel that tells us the candidate set
-            // did not fit: a truncated set would make `total` (and therefore
-            // `count`) silently wrong, so it is refused instead.
+            // Unbounded policy: one past the wire limit is the sentinel; the
+            // result is never truncated, so `total` and `count` agree.
             engine_query.limit = Some(MAX_RANGE_ROWS.saturating_add(1));
             engine_query.offset = Some(0);
         } else {
-            // Missing `limit` is capped by the host, honest and bounded.
+            // Missing `limit` uses the default page; the caller may raise it.
             engine_query.limit = query.limit.or(Some(DEFAULT_LIMIT));
             engine_query.offset = query.offset;
             // A single sort key is delegated so the engine can push it down.
@@ -182,7 +329,11 @@ impl RealHostApi {
             }
         }
 
-        let (documents, engine_total) = self.engine.list(&self.ctx(doctype), &engine_query).await?;
+        // The declaration travels with the context: a Virtual DocType has no
+        // `tab…` shape, and its provider (not SQL) answers the query (A9).
+        let meta = ferris_schema::get_doctype(doctype);
+        let ctx = self.doc_context(doctype, meta.as_deref());
+        let (documents, engine_total) = self.engine.list(&ctx, &engine_query).await?;
 
         if !in_memory {
             // The engine owned the predicates, the page and the count.
@@ -194,9 +345,9 @@ impl RealHostApi {
         }
 
         // Host-side predicates the engine cannot answer (`ne`, `between`),
-        // evaluated over the full candidate set before paginating. The check
-        // runs *before* them: the cap bounds the scan, and a set larger than it
-        // was truncated, so any total derived from it would lie.
+        // evaluated over the full candidate set before paginating. There is no
+        // resource cap: a set larger than the wire counter is an error, never a
+        // truncated total.
         let mut documents = documents;
         ensure_scan_within_cap(documents.len(), MAX_RANGE_ROWS)?;
         for predicate in &serial_predicates {
@@ -227,12 +378,22 @@ pub(super) fn cell_value(value: &Value, field: &str) -> String {
         Some(Value::String(text)) => text.clone(),
         Some(Value::Bool(flag)) => flag.to_string(),
         Some(Value::Number(number)) => number.to_string(),
+        Some(Value::Decimal(number)) => ferris_core::canonical_decimal(*number),
         Some(other) => serde_json::to_string(other).unwrap_or_default(),
     }
 }
 
 /// Numeric-aware comparison that falls back to case-insensitive text.
+///
+/// Exact decimals win over `f64`, mirroring the server's in-Rust filter and
+/// sort, so a guest sees the same order the Desk does.
 fn cmp_str(a: &str, b: &str) -> Ordering {
+    if let (Ok(x), Ok(y)) = (
+        a.parse::<rust_decimal::Decimal>(),
+        b.parse::<rust_decimal::Decimal>(),
+    ) {
+        return x.cmp(&y);
+    }
     match (a.parse::<f64>(), b.parse::<f64>()) {
         (Ok(x), Ok(y)) => x.partial_cmp(&y).unwrap_or(Ordering::Equal),
         _ => a.to_lowercase().cmp(&b.to_lowercase()),

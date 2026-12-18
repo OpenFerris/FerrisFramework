@@ -1,6 +1,8 @@
 //! Reading what the loaded apps declare: `describe`, its JSON projection and
 //! the API method list.
 
+use std::sync::Arc;
+
 use anyhow::Result;
 
 use super::registry::PluginStore;
@@ -16,25 +18,43 @@ impl PluginStore {
     ///
     /// Returns an error when no plugin is loaded or the guest's `describe`
     /// call fails.
-    pub fn describe(&self) -> Result<Descriptor> {
+    pub async fn describe(&self) -> Result<Descriptor> {
         let Some(plugin) = self.loaded() else {
             anyhow::bail!("no plugin loaded");
         };
-        self.describe_of(plugin.name())
+        self.describe_of(plugin.name()).await
     }
 
     /// `describe()` of the app registered under `name` (SRV17).
+    ///
+    /// Served from the app pool's cached description, so a `/plugins/{name}`
+    /// read or an API method call only re-enters the guest when the app has
+    /// not described itself yet — once for the whole pool, not once per
+    /// instance.
     ///
     /// # Errors
     ///
     /// Returns an error when no app is registered under `name` or its
     /// `describe()` call fails.
-    pub fn describe_of(&self, name: &str) -> Result<Descriptor> {
+    pub async fn describe_of(&self, name: &str) -> Result<Descriptor> {
         let Some(plugin) = self.get(name) else {
-            anyhow::bail!("plugin `{name}` is not loaded");
+            return self
+                .descriptors
+                .read()
+                .get(name)
+                .cloned()
+                .ok_or_else(|| anyhow::anyhow!("plugin `{name}` is not loaded"));
         };
-        let res = plugin.describe();
-        self.guard_trap(res, name).map_err(anyhow::Error::from)
+        let res = plugin
+            .descriptor()
+            .await
+            .map(|descriptor| (*descriptor).clone());
+        let described = self
+            .guard_trap(res, name)
+            .await
+            .map_err(anyhow::Error::from)?;
+        self.cache_descriptor(name, described.clone());
+        Ok(described)
     }
 
     /// The `describe` descriptor projected onto the stable JSON surface the
@@ -45,8 +65,8 @@ impl PluginStore {
     ///
     /// Returns an error when no plugin is loaded, the guest's `describe` call
     /// fails, or the projection cannot be serialized.
-    pub fn describe_json(&self) -> Result<String> {
-        let described = self.describe()?;
+    pub async fn describe_json(&self) -> Result<String> {
+        let described = self.describe().await?;
         serde_json::to_string(&descriptor::DescriptorJson::from(&described))
             .map_err(|e| anyhow::anyhow!("failed to serialize describe() projection: {e}"))
     }
@@ -57,9 +77,14 @@ impl PluginStore {
     ///
     /// Returns an error when no app is registered under `name` or its
     /// `describe()` call fails.
-    pub fn describe_json_for(&self, name: &str) -> Result<String> {
-        let described = self.describe_of(name)?;
-        serde_json::to_string(&descriptor::DescriptorJson::from(&described))
+    pub async fn describe_json_for(&self, name: &str) -> Result<String> {
+        let described = self.describe_of(name).await?;
+        let json = descriptor::DescriptorJson::from(&described);
+        let json = match self.host_definitions_of(name) {
+            Some(definitions) => json.with_host_definitions(&definitions),
+            None => json,
+        };
+        serde_json::to_string(&json)
             .map_err(|e| anyhow::anyhow!("failed to serialize describe() projection: {e}"))
     }
 
@@ -70,9 +95,11 @@ impl PluginStore {
     ///
     /// Returns an error when no plugin is loaded or the guest's `describe`
     /// call fails.
-    pub fn methods(&self) -> Result<Vec<MethodSpec>> {
-        let described = self.describe()?;
-        Ok(described.methods.iter().map(MethodSpec::from).collect())
+    pub async fn methods(&self) -> Result<Vec<MethodSpec>> {
+        let Some(plugin) = self.loaded() else {
+            anyhow::bail!("no plugin loaded");
+        };
+        self.methods_for(plugin.name()).await
     }
 
     /// The network surface the loaded app declared: routes, capabilities, the
@@ -103,19 +130,50 @@ impl PluginStore {
         let Some(plugin) = self.get(name) else {
             anyhow::bail!("plugin `{name}` is not loaded");
         };
-        plugin
+        let mut network = plugin
             .network()
-            .ok_or_else(|| anyhow::anyhow!("plugin `{name}` has not described itself yet"))
+            .ok_or_else(|| anyhow::anyhow!("plugin `{name}` has not described itself yet"))?;
+        if let Some(definitions) = self.host_definitions_of(name) {
+            network = network.with_routes(definitions.routes.clone());
+        }
+        Ok(network)
     }
 
     /// The API methods the app registered under `name` declares (SRV17).
+    ///
+    /// Served from the pool's cached description; only the first read on a
+    /// fresh app enters the guest.
     ///
     /// # Errors
     ///
     /// Returns an error when no app is registered under `name` or the guest's
     /// `describe()` call fails.
-    pub fn methods_for(&self, name: &str) -> Result<Vec<MethodSpec>> {
-        let described = self.describe_of(name)?;
-        Ok(described.methods.iter().map(MethodSpec::from).collect())
+    pub async fn methods_for(&self, name: &str) -> Result<Vec<MethodSpec>> {
+        Ok(self.method_specs_for(name).await?.to_vec())
+    }
+
+    /// The app's declared API methods as the cached `Arc` slice, without the
+    /// per-call deep clone [`Self::methods_for`] performs.
+    ///
+    /// The `/api/method` handler runs this on every call just to confirm the
+    /// method is still declared; both it and boot registration only need to
+    /// read the specs, so they borrow the pool's cache instead of rebuilding a
+    /// vector of every method.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when no app is registered under `name` or the guest's
+    /// `describe()` call fails.
+    pub async fn method_specs_for(&self, name: &str) -> Result<Arc<[MethodSpec]>> {
+        let Some(plugin) = self.get(name) else {
+            anyhow::bail!("plugin `{name}` is not loaded");
+        };
+        if let Some(definitions) = self.host_definitions_of(name) {
+            return Ok(definitions.methods.clone().into());
+        }
+        let res = plugin.methods_cached().await;
+        self.guard_trap(res, name)
+            .await
+            .map_err(anyhow::Error::from)
     }
 }

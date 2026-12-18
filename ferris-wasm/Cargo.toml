@@ -14,15 +14,29 @@ workspace = true
 [dependencies]
 thiserror = { workspace = true }
 anyhow = { workspace = true }
+rust_decimal = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+sha2 = { workspace = true }
+base64 = { workspace = true }
+# Ed25519 publisher signatures (`src/trust.rs`). Same `ring` the TLS stack
+# already pins; no second crypto backend is added.
+ring = { workspace = true }
+toml = "0.8"
 tracing = { workspace = true }
 parking_lot = { workspace = true }
 tokio = { workspace = true }
-wasmtime = { version = "49", default-features = true }
-wasmtime-wasi = { version = "49", default-features = true }
-wasmtime-wasi-io = { version = "49" }
+# Exact pins: `wasmparser`/`wit-component` below are exact too, and the three
+# wasmtime crates must resolve to one graph. A caret here let a minor bump
+# silently pull a second wasmparser version.
+wasmtime = { version = "=49.0.1", default-features = true }
+wasmtime-wasi = { version = "=49.0.1", default-features = true }
+wasmtime-wasi-io = { version = "=49.0.1" }
 wit-component = { version = "=0.258.0" }
+# Read-only artifact scan (threads/shared memory) in `src/sandbox`. Pinned to
+# the same wasmparser the wasmtime 49 and wit-component 0.258 graph already
+# resolves; this adds a direct edge, not a new package.
+wasmparser = { version = "=0.258.3", default-features = false, features = ["std", "component-model"] }
 async-trait = { workspace = true }
 reqwest = { workspace = true }
 rustls = { workspace = true }
@@ -33,9 +47,12 @@ ferris-core = { path = "../../FerrisCore/ferris-core" }
 ferris-auth = { path = "../../FerrisCore/ferris-auth" }
 ferris-document = { path = "../../FerrisCore/ferris-document" }
 ferris-schema = { path = "../../FerrisCore/ferris-schema" }
+# `data::list-docs-json` reuses `DocStore::list_requested`, the same runner the
+# REST list route uses. Calling the engine directly here would be a second
+# implementation of filters/search/pagination, which is exactly what the
+# contract forbids.
+ferris-api = { path = "../../FerrisCore/ferris-api" }
 ferris-jobs = { path = "../ferris-jobs" }
-ferris-scheduler = { path = "../ferris-scheduler" }
-redis = { workspace = true }
 
 [dev-dependencies]
 wat = "1"

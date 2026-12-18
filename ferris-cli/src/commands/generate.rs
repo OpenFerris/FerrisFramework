@@ -12,7 +12,7 @@
 use super::*;
 use crate::config::CliConfig;
 use crate::project;
-use ferris_schema::registry::list_doctypes_metas;
+use ferris_schema::list_doctypes_metas;
 use serde_json::json;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -170,7 +170,7 @@ fn generate_schema(args: &super::GenerateArgs) -> Result<()> {
                 "is_virtual": d.is_virtual,
                 "is_single": d.is_single,
                 "is_child_table": d.is_child_table,
-                "track_changes": d.track_changes,
+                "track_changes": d.tracks_changes(),
                 "allow_rename": d.allow_rename,
                 "allow_copy": d.allow_copy,
                 "allow_delete": d.allow_delete,

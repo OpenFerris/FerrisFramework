@@ -35,6 +35,22 @@ async fn stream_state_round_trips_and_is_released_on_close() {
     );
 }
 
+/// A guest cannot use `streams.set-state` to pin an unbounded host buffer.
+#[tokio::test]
+async fn stream_state_is_unbounded() {
+    let host = test_host(memory_pool().await);
+    host.register_stream("s-big", StreamInfo::new("websocket"));
+    let big = vec![0_u8; 1024 * 1024 + 1];
+    host.streams_set_state("s-big", &big)
+        .await
+        .expect("state is not resource-capped");
+    assert_eq!(
+        host.streams_state("s-big").await.expect("state").len(),
+        big.len(),
+        "the whole buffer is stored"
+    );
+}
+
 /// H4: re-registering the same id from a different connection (a different
 /// verified client certificate) is a recreation — the age and the
 /// `registration-id` are re-stamped so a guest can tell it apart and drop

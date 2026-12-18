@@ -20,8 +20,12 @@
 pub mod account;
 pub mod doctypes;
 pub mod handlers;
+#[cfg(feature = "module")]
+pub mod http;
+pub mod hub;
 pub mod imap;
 pub mod inbound;
+pub mod log;
 #[cfg(feature = "module")]
 pub mod module;
 pub mod queue;
@@ -30,17 +34,25 @@ pub mod templates;
 pub mod workspaces;
 
 pub use account::{AccountManager, EmailAccount, EmailAccountConfig, ImapConfig};
+pub use ferris_core::ports::QueueSnapshot;
 pub use handlers::{EmailJobHandler, SendEmailHandler, SendTemplatedEmailHandler};
+#[cfg(feature = "module")]
+pub use http::{EmailTransport, install_transport};
+pub use hub::{
+    EmailHub, EmailHubMailer, build_hub, email_hub_mailer, hub, imap_config, install_hub,
+};
+#[cfg(feature = "module")]
+pub use hub::{ImapPollers, start_imap_pollers};
 pub use imap::{ImapClient, ImapError, ImapSession};
 pub use inbound::{
     EngineInboundStore, ImapPoller, InboundAttachment, InboundEmail, InboundError,
     InboundProcessor, InboundStore, PollReport, PollerConfig, ProcessedInbound,
 };
+pub use log::{DbMailLog, load_email_templates, settings_default_account};
 #[cfg(feature = "module")]
 pub use module::EmailModule;
 pub use queue::{
-    AttachmentRef, EmailAccountManager, EmailJob, EmailQueue, EmailQueueStats, MailLog,
-    QueuedEmailJob,
+    AttachmentRef, EmailAccountManager, EmailJob, EmailQueue, MailLog, QueuedEmailJob,
 };
 pub use smtp::{Attachment, Email, SmtpClient, SmtpConfig};
-pub use templates::{EmailTemplate, TemplateEngine};
+pub use templates::{EmailRender, EmailTemplate, TemplateEngine};

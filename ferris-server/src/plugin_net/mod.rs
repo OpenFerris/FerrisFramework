@@ -68,7 +68,10 @@ impl PluginNetwork {
         plugins: &Arc<PluginStore>,
         auth: &AuthState,
     ) -> Self {
-        let transport = Arc::new(ServerStreams::new(Arc::clone(plugins)));
+        let transport = Arc::new(ServerStreams::new(
+            Arc::clone(plugins),
+            settings.process_apps.clone(),
+        ));
         if !ferris_wasm::set_stream_service(transport.clone() as Arc<dyn ferris_wasm::StreamService>)
         {
             warn!(
@@ -124,21 +127,4 @@ impl PluginNetwork {
         );
         network
     }
-}
-
-/// Run one blocking guest call off the reactor.
-///
-/// The WIT imports are synchronous and the component runs on a `wasmtime::Store`
-/// behind a mutex: calling one from an async task would park the reactor for the
-/// duration of the guest's work. `spawn_blocking` gives it a dedicated thread on
-/// every runtime flavour (a test's current-thread runtime included), which
-/// `block_in_place` cannot.
-pub(crate) async fn run_guest<F, T>(operation: F) -> anyhow::Result<T>
-where
-    F: FnOnce() -> anyhow::Result<T> + Send + 'static,
-    T: Send + 'static,
-{
-    tokio::task::spawn_blocking(operation)
-        .await
-        .map_err(|e| anyhow::anyhow!("plugin call task failed: {e}"))?
 }

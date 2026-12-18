@@ -34,10 +34,9 @@ pub fn system_workspace() -> WorkspaceSpec {
         .module(crate::doctypes::MODULE)
         .icon("Server")
         .folder(FERRIS_FOLDER)
-        .item(Item::doctype("System Health Report"))
         .item(Item::doctype("System Settings"))
         .item(Item::doctype("Path Log"))
-        .item(Item::doctype("Version"))
+        .item(Item::doctype("App Version"))
         .group(
             "Jobs",
             vec![
@@ -55,15 +54,10 @@ pub fn system_workspace() -> WorkspaceSpec {
                 Item::doctype("Access Log"),
                 Item::doctype("API Request Log"),
                 Item::doctype("View Log"),
+                Item::doctype("SMS Log"),
             ],
         )
-        .group(
-            "Reports",
-            vec![
-                Item::doctype("Database Storage Usage By Tables"),
-                Item::doctype("Prepared Report Analytics"),
-            ],
-        )
+        .group("Reports", vec![])
 }
 
 /// Register this crate's Desk workspace, returning the names and any validation
@@ -104,17 +98,15 @@ mod tests {
             "API Request Log",
             "Access Log",
             "Activity Log",
-            "Database Storage Usage By Tables",
             "Error Log",
             "Path Log",
-            "Prepared Report Analytics",
             "RQ Job",
             "RQ Worker",
+            "SMS Log",
             "Scheduled Job Log",
             "Scheduled Job Type",
-            "System Health Report",
             "System Settings",
-            "Version",
+            "App Version",
             "View Log",
         ];
         linked.sort_unstable();

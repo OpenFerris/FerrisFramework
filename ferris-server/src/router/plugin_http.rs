@@ -5,25 +5,26 @@ use std::sync::Arc;
 use axum::{
     body::{Body, to_bytes},
     extract::{Extension, FromRequestParts, Path as AxumPath, Query as AxumQuery, Request, State},
-    http::{StatusCode, header},
+    http::{HeaderMap, HeaderValue, StatusCode, Uri, header},
     middleware::Next,
-    response::Response,
+    response::{IntoResponse, Response},
 };
 use ferris_auth::AuthState;
 use ferris_auth::User;
 use ferris_auth::middleware::OptionalUser;
 use ferris_core::ClientIdentity;
 use ferris_wasm::{
-    HttpRequest, PluginStore, Response as PluginResponse, WasmError, sanitize_response_headers,
+    PluginStore, Request as PluginRequest, Response as PluginResponse, sanitize_response_headers,
 };
 use serde::Deserialize;
 use tracing::warn;
 
 use super::plugins::{PLUGIN_BODY_LIMIT_BYTES, run_plugin};
+use super::process_app::ProcessApps;
 use crate::client_identity::PluginClientIdentity;
 
 /// Ambient identity bound to plugin HTTP requests. Resolved from the desk
-/// session (bearer token or cookie) before the plugin runs; `None` means the
+/// session cookie before the plugin runs; `None` means the
 /// caller was anonymous, which the plugin's `session` import reports as a
 /// guest rather than a fabricated identity.
 #[derive(Clone)]
@@ -59,7 +60,7 @@ pub(super) async fn plugin_describe(
     // park this worker out of the scheduler while it runs. `describe_json_for`
     // projects the typed WIT `descriptor` record onto the stable JSON surface
     // `/plugins/{name}` has served since 1.x, resolving the app by name (SRV17).
-    let desc = run_plugin(move || plugins.describe_json_for(&name)).await;
+    let desc = run_plugin(plugins.describe_json_for(&name)).await;
     match desc {
         Ok(desc) => axum::response::Response::builder()
             .header("content-type", "application/json")
@@ -78,7 +79,10 @@ pub(super) async fn plugin_describe(
 /// back to `application/octet-stream`.
 pub(super) async fn plugin_ui_asset(
     State(plugins): State<Arc<PluginStore>>,
+    Extension(process_apps): Extension<Option<Arc<ProcessApps>>>,
     AxumPath((name, path)): AxumPath<(String, String)>,
+    headers: HeaderMap,
+    uri: Uri,
 ) -> Result<axum::response::Response, StatusCode> {
     let content_type = asset_content_type(&path);
     // The `Widget` DocType owns widget source. When the row declares this
@@ -102,17 +106,148 @@ pub(super) async fn plugin_ui_asset(
                 StatusCode::INTERNAL_SERVER_ERROR
             });
     }
-    let bytes = run_plugin(move || plugins.ui_asset(&name, &path)).await;
+    // A declared asset is a file shipped in the app's `assets/` directory. Serve
+    // it without waking the guest: a metadata-only app has no live instance, but
+    // its CSS/JS/images still belong to the Desk. Only a dynamic asset (no file
+    // on disk) falls through to `ui-asset`, which requires an execution app.
+    if let Some(world) = plugins.world_of(&name)
+        && let Some(bytes) = static_asset(&world, &path)
+    {
+        return Ok(asset_response(
+            bytes,
+            content_type,
+            &path,
+            uri.query(),
+            headers.get(header::IF_NONE_MATCH),
+        ));
+    }
+    // The worker owns the app's `ui-asset` export once the host releases its
+    // metadata instance. Serve it through the same queue as requests.
+    if let Some(process) = process_apps.as_ref().and_then(|apps| apps.get(&name)) {
+        return match process.caller.ui_asset(&path).await {
+            Ok(bytes) => Ok(asset_response(
+                bytes,
+                content_type,
+                &path,
+                uri.query(),
+                headers.get(header::IF_NONE_MATCH),
+            )),
+            Err(_) => Err(StatusCode::NOT_FOUND),
+        };
+    }
+    let asset_path = path.clone();
+    let bytes = run_plugin(plugins.ui_asset(&name, &asset_path)).await;
     match bytes {
-        Ok(bytes) => axum::response::Response::builder()
-            .header("content-type", content_type)
-            .body(Body::from(bytes))
-            .map_err(|error| {
-                tracing::error!(%error, "building the plugin asset response failed");
-                StatusCode::INTERNAL_SERVER_ERROR
-            }),
+        Ok(bytes) => Ok(asset_response(
+            bytes,
+            content_type,
+            &path,
+            uri.query(),
+            headers.get(header::IF_NONE_MATCH),
+        )),
         Err(_) => Err(StatusCode::NOT_FOUND),
     }
+}
+
+/// Cache policy for an asset whose URL carries a content hash.
+///
+/// The app owns its build (Vite, esbuild, a hand-written bundle): the server
+/// does not compile `.ts`/`.scss` or invent a manifest. It does guarantee the
+/// browser can cache what the app shipped: a hashed name/`?v=` is immutable for
+/// a year, and an unhashed request revalidates every five minutes with the
+/// weak `ETag` below. The manifest in `plugin.toml` carries no per-asset hashes
+/// today, so the hash is computed from the bytes the guest returns.
+const ASSET_CACHE_IMMUTABLE: &str = "public, max-age=31536000, immutable";
+const ASSET_CACHE_REVALIDATE: &str = "public, max-age=300, must-revalidate";
+
+/// Build the `200`/`304` response for one app asset.
+///
+/// The `ETag` is a weak digest of the uncompressed bytes: the server may gzip
+/// or brotli the body, so a strong validator would be a lie. `If-None-Match`
+/// still lets a revalidation answer `304` without a body.
+///
+/// The asset is **moved** into the response body: the digest is computed from
+/// the borrow first, so a `100 KiB`–`2 MiB` bundle is not copied a second time
+/// per `GET`.
+fn asset_response(
+    bytes: Vec<u8>,
+    content_type: &'static str,
+    path: &str,
+    query: Option<&str>,
+    if_none_match: Option<&HeaderValue>,
+) -> axum::response::Response {
+    let etag = asset_etag(&bytes);
+    let cache = asset_cache_control(path, query);
+    let not_modified = if_none_match.is_some_and(|value| etag_matches(value, &etag));
+    let mut builder = axum::response::Response::builder()
+        .header(header::CONTENT_TYPE, content_type)
+        .header(header::ETAG, &etag)
+        .header(header::CACHE_CONTROL, cache);
+    if not_modified {
+        builder = builder.status(StatusCode::NOT_MODIFIED);
+        return builder.body(Body::empty()).unwrap_or_else(|error| {
+            tracing::error!(%error, "building the 304 asset response failed");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        });
+    }
+    builder.body(Body::from(bytes)).unwrap_or_else(|error| {
+        tracing::error!(%error, "building the plugin asset response failed");
+        StatusCode::INTERNAL_SERVER_ERROR.into_response()
+    })
+}
+
+/// Weak `ETag` over the asset bytes.
+fn asset_etag(bytes: &[u8]) -> String {
+    format!("W/\"{}\"", ferris_core::crypto::sha256_hex(bytes))
+}
+
+/// Immutable only when the URL names the content; otherwise a short,
+/// revalidating cache.
+fn asset_cache_control(path: &str, query: Option<&str>) -> &'static str {
+    if has_content_hash(path, query) {
+        ASSET_CACHE_IMMUTABLE
+    } else {
+        ASSET_CACHE_REVALIDATE
+    }
+}
+
+/// Whether the path or query carries something that looks like a content hash:
+/// `app.3f2a1b9c.js`, `app-3f2a1b9c.js` or `?v=3f2a1b9c`.
+fn has_content_hash(path: &str, query: Option<&str>) -> bool {
+    let in_query = query.is_some_and(|query| {
+        query.split('&').any(|pair| {
+            let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+            matches!(key, "v" | "hash" | "version" | "digest") && looks_like_hash(value)
+        })
+    });
+    if in_query {
+        return true;
+    }
+    path.rsplit('/').next().is_some_and(|file| {
+        let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
+        stem.split(['.', '-', '_']).any(looks_like_hash)
+    })
+}
+
+/// A Vite/rollup-style digest: 8–64 hex characters.
+///
+/// A short all-digit token (`20260101`) is a date, not a digest, so a short
+/// name also needs at least one `a`–`f`; long tokens are accepted as-is.
+fn looks_like_hash(value: &str) -> bool {
+    (8..=64).contains(&value.len())
+        && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+        && (value.len() >= 16 || value.bytes().any(|byte| byte.is_ascii_alphabetic()))
+}
+
+/// `If-None-Match` comparison with weak semantics (the server's `ETag` is weak).
+fn etag_matches(header: &HeaderValue, etag: &str) -> bool {
+    let Ok(raw) = header.to_str() else {
+        return false;
+    };
+    let ours = etag.strip_prefix("W/").unwrap_or(etag);
+    raw.split(',').map(str::trim).any(|candidate| {
+        candidate == "*" || candidate.strip_prefix("W/").unwrap_or(candidate) == ours
+    })
 }
 
 /// Query string of [`plugin_ui_widget`]: `params` carries the instance's
@@ -130,6 +265,7 @@ pub(super) struct WidgetSsrQuery {
 /// hydrates.
 pub(super) async fn plugin_ui_widget(
     State(plugins): State<Arc<PluginStore>>,
+    Extension(process_apps): Extension<Option<Arc<ProcessApps>>>,
     AxumPath((name, widget)): AxumPath<(String, String)>,
     Extension(PluginUser(user)): Extension<PluginUser>,
     AxumQuery(query): AxumQuery<WidgetSsrQuery>,
@@ -144,7 +280,16 @@ pub(super) async fn plugin_ui_widget(
         .unwrap_or_default();
     // Bind the ambient session so SSR that reads documents is authorized as
     // the real caller — the same identity the live widget will read as.
-    let html = run_plugin(move || plugins.ui_widget_as(&name, &widget, &params, user)).await;
+    let html = if let Some(process) = process_apps.as_ref().and_then(|apps| apps.get(&name)) {
+        let user = user.as_ref().map(|user| ferris_wasm::UserContext {
+            name: user.id.clone(),
+            email: user.email.clone(),
+            roles: user.roles.clone(),
+        });
+        process.caller.ui_widget(&widget, &params, user).await
+    } else {
+        run_plugin(plugins.ui_widget_as(&name, &widget, &params, user)).await
+    };
     match html {
         Ok(html) => axum::response::Response::builder()
             .header("content-type", "text/html; charset=utf-8")
@@ -155,6 +300,28 @@ pub(super) async fn plugin_ui_widget(
             }),
         Err(_) => Err(StatusCode::NOT_FOUND),
     }
+}
+
+/// Read one static asset under `world/assets/`.
+///
+/// The path is guest-controlled, so absolute components, `..` and any symlink
+/// that escapes the asset root are refused before the host reads a byte.
+fn static_asset(world: &std::path::Path, path: &str) -> Option<Vec<u8>> {
+    use std::path::Component;
+    let relative = std::path::Path::new(path);
+    if relative.is_absolute()
+        || relative
+            .components()
+            .any(|component| !matches!(component, Component::Normal(_) | Component::CurDir))
+    {
+        return None;
+    }
+    let root = world.join("assets").canonicalize().ok()?;
+    let file = root.join(relative).canonicalize().ok()?;
+    if !file.starts_with(&root) || !file.is_file() {
+        return None;
+    }
+    std::fs::read(file).ok()
 }
 
 /// Map an asset path extension to a content type for `plugin_ui_asset`.
@@ -210,29 +377,39 @@ pub(super) async fn plugin_handle_request(
     } else {
         format!("/{rest}")
     };
+    let request_id = crate::request_context::request_id(req.headers());
+    let started = std::time::Instant::now();
     let request = to_wit_request(path, req, client_identity).await?;
 
-    let outcome = run_plugin(move || plugins.handle_request_as(&name, &request, user)).await;
+    let outcome = run_plugin(plugins.handle_request_as_owned(&name, request, user)).await;
 
     match outcome {
-        Ok(reply) => Ok(plugin_response(reply)),
+        Ok(reply) => {
+            tracing::debug!(
+                app = %name,
+                export = "handle-request",
+                request_id = request_id.as_deref().unwrap_or("-"),
+                duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                status = reply.status,
+                "plugin request dispatched"
+            );
+            Ok(plugin_response(reply))
+        }
         Err(e) => {
-            // A typed `WasmError` carries the semantic status the guest chose
-            // (`PluginError::status()`: 404/403/422/409/429, traps → 500).
-            // Host-side guards ("no plugin loaded", name mismatch) still mean
-            // the plugin cannot serve this route → 404. Anything else keeps the
-            // historical 400.
-            let status = e
-                .downcast_ref::<WasmError>()
-                .and_then(WasmError::status)
-                .or_else(|| {
-                    let msg = e.to_string();
-                    (msg.contains("not loaded") || msg.contains("mismatch"))
-                        .then_some(StatusCode::NOT_FOUND.as_u16())
-                })
-                .and_then(|code| StatusCode::from_u16(code).ok())
-                .unwrap_or(StatusCode::BAD_REQUEST);
-            Err(status)
+            // The typed status the guest chose, the host's "cannot serve this
+            // route" guards, and the small JSON body all live in `plugin_error`
+            // so the three dispatch paths cannot drift.
+            let response = super::plugin_error::plugin_error_response(&e);
+            warn!(
+                app = %name,
+                export = "handle-request",
+                request_id = request_id.as_deref().unwrap_or("-"),
+                duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                status = response.status().as_u16(),
+                error = %e,
+                "plugin request failed"
+            );
+            Ok(response)
         }
     }
 }
@@ -251,9 +428,14 @@ pub(super) fn plugin_response(resp: PluginResponse) -> axum::response::Response 
         StatusCode::INTERNAL_SERVER_ERROR
     });
     let mut builder = axum::response::Response::builder().status(status);
-    if !headers.iter().any(|(name, _)| name == "content-type") {
+    if !headers
+        .iter()
+        .any(|(name, _)| *name == header::CONTENT_TYPE)
+    {
         builder = builder.header(header::CONTENT_TYPE, "text/plain; charset=utf-8");
     }
+    // The pairs are already validated `HeaderName`/`HeaderValue`s, so the
+    // builder does not parse (or copy) them a second time.
     for (name, value) in headers {
         builder = builder.header(name, value);
     }
@@ -272,7 +454,7 @@ pub(super) fn plugin_response(resp: PluginResponse) -> axum::response::Response 
     }
 }
 
-/// Project an axum request into the typed `HttpRequest` the guest sees:
+/// Project an axum request into the typed `Request` the guest sees:
 /// method and path verbatim, the query string **without** the leading `?`
 /// (absent → empty), header values as lossy UTF-8 (a `string` field cannot
 /// carry raw header bytes), the body as **raw bytes** — no UTF-8
@@ -282,7 +464,7 @@ pub(super) async fn to_wit_request(
     path: String,
     req: Request<Body>,
     client_identity: Option<ClientIdentity>,
-) -> Result<HttpRequest, StatusCode> {
+) -> Result<PluginRequest, StatusCode> {
     to_wit_request_with_limit(path, req, client_identity, PLUGIN_BODY_LIMIT_BYTES).await
 }
 
@@ -297,7 +479,7 @@ pub(super) async fn to_wit_request_with_limit(
     req: Request<Body>,
     client_identity: Option<ClientIdentity>,
     limit: usize,
-) -> Result<HttpRequest, StatusCode> {
+) -> Result<PluginRequest, StatusCode> {
     let method = req.method().as_str().to_owned();
     let query = req.uri().query().unwrap_or_default().to_owned();
     let headers = req
@@ -313,7 +495,7 @@ pub(super) async fn to_wit_request_with_limit(
     let body = to_bytes(req.into_body(), limit)
         .await
         .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
-    Ok(HttpRequest {
+    Ok(PluginRequest {
         method,
         path,
         query,
@@ -321,4 +503,207 @@ pub(super) async fn to_wit_request_with_limit(
         body: body.to_vec(),
         client_identity: client_identity.map(ferris_wasm::wit_client_identity),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ferris_wasm::{PluginStore, SharedRuntime};
+
+    fn request_etag(response: &axum::response::Response) -> String {
+        response
+            .headers()
+            .get(header::ETAG)
+            .and_then(|value| value.to_str().ok())
+            .expect("every asset response carries an ETag")
+            .to_string()
+    }
+
+    /// A plugin response keeps duplicate headers (the builder appends, it does
+    /// not replace) and gets the documented text/plain default only when the
+    /// guest named no `content-type`.
+    #[test]
+    fn a_plugin_response_keeps_duplicates_and_defaults_the_content_type() {
+        let response = plugin_response(PluginResponse {
+            status: 201,
+            headers: vec![
+                ("X-Multi".to_string(), "one".to_string()),
+                ("x-multi".to_string(), "two".to_string()),
+            ],
+            body: b"ok".to_vec(),
+        });
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let values = response
+            .headers()
+            .get_all("x-multi")
+            .iter()
+            .map(|value| value.to_str().expect("ASCII test value"))
+            .collect::<Vec<_>>();
+        assert_eq!(values, vec!["one", "two"]);
+        assert_eq!(
+            response.headers().get(header::CONTENT_TYPE).unwrap(),
+            "text/plain; charset=utf-8"
+        );
+
+        let typed = plugin_response(PluginResponse {
+            status: 200,
+            headers: vec![("Content-Type".to_string(), "application/json".to_string())],
+            body: Vec::new(),
+        });
+        assert_eq!(
+            typed.headers().get_all(header::CONTENT_TYPE).iter().count(),
+            1,
+            "the default is not appended beside the guest's content-type"
+        );
+        assert_eq!(
+            typed.headers().get(header::CONTENT_TYPE).unwrap(),
+            "application/json"
+        );
+    }
+
+    /// An unhashed URL revalidates; a hashed one is immutable. Both carry a
+    /// stable weak ETag computed from the bytes.
+    #[test]
+    fn assets_carry_a_stable_etag_and_a_cache_policy() {
+        let plain = asset_response(
+            b"console.log(1)".to_vec(),
+            "application/javascript; charset=utf-8",
+            "ui/app.js",
+            None,
+            None,
+        );
+        assert_eq!(plain.status(), StatusCode::OK);
+        assert_eq!(
+            plain.headers().get(header::CACHE_CONTROL).unwrap(),
+            ASSET_CACHE_REVALIDATE
+        );
+        assert!(request_etag(&plain).starts_with("W/\""));
+
+        let hashed = asset_response(
+            b"console.log(1)".to_vec(),
+            "application/javascript; charset=utf-8",
+            "ui/app.3f2a1b9c.js",
+            None,
+            None,
+        );
+        assert_eq!(
+            hashed.headers().get(header::CACHE_CONTROL).unwrap(),
+            ASSET_CACHE_IMMUTABLE
+        );
+        assert_eq!(
+            request_etag(&plain),
+            request_etag(&hashed),
+            "the ETag is a digest of the bytes, not of the URL"
+        );
+
+        let query = asset_response(
+            b"body{}".to_vec(),
+            "text/css; charset=utf-8",
+            "ui/app.css",
+            Some("v=3f2a1b9c"),
+            None,
+        );
+        assert_eq!(
+            query.headers().get(header::CACHE_CONTROL).unwrap(),
+            ASSET_CACHE_IMMUTABLE
+        );
+    }
+
+    /// A `200` moves the asset into the body unchanged: the `ETag` is computed
+    /// from the borrow, the bytes are not copied again.
+    #[tokio::test]
+    async fn a_200_moves_the_asset_bytes_into_the_body() {
+        let bytes = b"console.log(1)".to_vec();
+        let response = asset_response(
+            bytes.clone(),
+            "application/javascript; charset=utf-8",
+            "ui/app.js",
+            None,
+            None,
+        );
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("the asset body is readable");
+        assert_eq!(&body[..], bytes.as_slice());
+    }
+
+    #[tokio::test]
+    async fn a_matching_if_none_match_is_304_without_a_body() {
+        let first = asset_response(
+            b"body".to_vec(),
+            "application/javascript; charset=utf-8",
+            "ui/app.js",
+            None,
+            None,
+        );
+        let etag = HeaderValue::from_str(&request_etag(&first)).unwrap();
+        let cached = asset_response(
+            b"body".to_vec(),
+            "application/javascript; charset=utf-8",
+            "ui/app.js",
+            None,
+            Some(&etag),
+        );
+        assert_eq!(cached.status(), StatusCode::NOT_MODIFIED);
+        assert_eq!(request_etag(&cached), request_etag(&first));
+        let body = axum::body::to_bytes(cached.into_body(), usize::MAX)
+            .await
+            .expect("the 304 body is readable");
+        assert!(body.is_empty(), "a 304 carries no body");
+    }
+
+    #[test]
+    fn only_lookalike_digests_trigger_the_immutable_policy() {
+        assert!(has_content_hash("ui/app.3f2a1b9c.js", None));
+        assert!(has_content_hash("ui/app.css", Some("hash=deadbeef")));
+        assert!(!has_content_hash("ui/app.js", Some("v=1")));
+        assert!(!has_content_hash("ui/app.js", None));
+        assert!(!has_content_hash("ui/index-20260101.js", None));
+    }
+
+    #[test]
+    fn static_assets_are_confined_to_the_assets_directory() {
+        let world = std::env::temp_dir().join(format!("ferris-assets-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&world);
+        std::fs::create_dir_all(world.join("assets/ui")).expect("assets dir");
+        std::fs::write(world.join("assets/ui/app.js"), b"console.log(1)").expect("asset");
+        assert_eq!(
+            static_asset(&world, "ui/app.js").as_deref(),
+            Some(&b"console.log(1)"[..])
+        );
+        assert!(static_asset(&world, "../secret").is_none());
+        assert!(static_asset(&world, "/etc/passwd").is_none());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("/etc/hostname", world.join("assets/leak"))
+                .expect("symlink");
+            assert!(
+                static_asset(&world, "leak").is_none(),
+                "a symlink out of assets/ is refused"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&world);
+    }
+
+    /// An app that is not loaded is a `404`, never an empty `200`.
+    #[tokio::test]
+    async fn an_unknown_app_asset_is_404() {
+        let store = Arc::new(PluginStore::new(
+            Arc::new(SharedRuntime::default()),
+            ferris_db::memory_db().await.expect("memory db"),
+        ));
+        let outcome = plugin_ui_asset(
+            State(store),
+            Extension(None),
+            AxumPath(("missing".to_string(), "ui/app.js".to_string())),
+            HeaderMap::new(),
+            Uri::from_static("/plugins/missing/asset/ui/app.js"),
+        )
+        .await;
+        assert_eq!(
+            outcome.expect_err("no app is loaded"),
+            StatusCode::NOT_FOUND
+        );
+    }
 }

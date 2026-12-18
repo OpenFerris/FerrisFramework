@@ -1,25 +1,31 @@
 //! Numeric accumulation for `docstore::aggregate`.
 
 use crate::host::DocAggregateSpec;
-use ferris_core::Value;
+use ferris_core::{Value, canonical_decimal};
+use rust_decimal::Decimal;
 
 /// Running accumulator for one aggregate over one group.
+///
+/// Accumulation is exact (`Decimal`): a document read from the store carries
+/// `Value::Decimal` for `Currency`/`Percent`, and a JSON number is parsed
+/// lexically. The rendered answer is the canonical decimal string the WIT
+/// contract already uses.
 pub(super) struct AggregateAcc {
     /// Rows seen (the `count` value).
     count: u64,
     /// Running sum of the numeric values seen.
-    sum: f64,
+    sum: Decimal,
     /// How many values parsed as numbers (the `avg` divisor).
     numeric: u64,
-    min: Option<f64>,
-    max: Option<f64>,
+    min: Option<Decimal>,
+    max: Option<Decimal>,
 }
 
 impl AggregateAcc {
     pub(super) const fn new(_spec: &DocAggregateSpec) -> Self {
         Self {
             count: 0,
-            sum: 0.0,
+            sum: Decimal::ZERO,
             numeric: 0,
             min: None,
             max: None,
@@ -44,44 +50,28 @@ impl AggregateAcc {
     }
 
     /// Render the accumulator for `func` ("count"/"sum"/"avg"/"min"/"max").
-    // `numeric` counts rows, so its magnitude is bounded by the scan cap and the
-    // `u64 -> f64` cast is exact in practice.
-    #[allow(clippy::cast_precision_loss)]
     pub(super) fn render(&self, func: &str) -> String {
         match func {
             "count" => self.count.to_string(),
-            "sum" => render_number(self.sum),
+            "sum" => canonical_decimal(self.sum),
             "avg" => {
                 if self.numeric == 0 {
                     String::new()
                 } else {
-                    render_number(self.sum / self.numeric as f64)
+                    canonical_decimal((self.sum / Decimal::from(self.numeric)).round_dp(9))
                 }
             }
-            "min" => self.min.map_or_else(String::new, render_number),
-            "max" => self.max.map_or_else(String::new, render_number),
+            "min" => self.min.map_or_else(String::new, canonical_decimal),
+            "max" => self.max.map_or_else(String::new, canonical_decimal),
             _ => String::new(),
         }
     }
 }
 
-/// Numeric view of a document field for the numeric aggregates: a JSON number,
-/// or a string that parses as one.
-fn aggregate_number(value: Option<&Value>) -> Option<f64> {
-    let value = value?;
-    value
-        .as_f64()
-        .or_else(|| value.as_str().and_then(|text| text.parse().ok()))
-}
-
-/// Canonical decimal rendering: whole numbers without a trailing `.0`, other
-/// finite numbers as-is.
-fn render_number(value: f64) -> String {
-    if value.is_finite() && value.fract() == 0.0 && value.abs() < 1e15 {
-        format!("{}", value as i64)
-    } else {
-        value.to_string()
-    }
+/// Exact view of a document field for the numeric aggregates: a `Decimal`, a
+/// JSON number parsed lexically, or a numeric string.
+fn aggregate_number(value: Option<&Value>) -> Option<Decimal> {
+    value?.as_decimal()
 }
 
 /// Default result key for an aggregate that specified no alias.

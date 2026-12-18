@@ -1,0 +1,34 @@
+[package]
+name = "ferris-desk-wasm"
+version = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+rust-version = { workspace = true }
+authors = { workspace = true }
+repository = { workspace = true }
+description = "wasm-bindgen facade for the Ferris Desk core, one artifact per feature"
+
+[lib]
+# `cdylib` for the browser artifact; `rlib` so the native tests and the Tauri
+# adapter can link the same facade without a second implementation.
+crate-type = ["cdylib", "rlib"]
+
+[lints]
+workspace = true
+
+[features]
+# Nothing by default: each artifact is built with exactly the feature it serves
+# (`--no-default-features --features form`), so a form bundle never carries the
+# list engine.
+default = []
+rules = []
+form = ["rules"]
+list = []
+
+[dependencies]
+ferris-desk-core = { path = "../ferris-desk-core" }
+serde_json = { workspace = true }
+# The boundary returns JSON strings; the TypeScript types of the payloads are
+# the ones `ferris-desk-core` already exports with `ts-rs`, so this crate does
+# not declare a second copy.
+wasm-bindgen = "0.2"

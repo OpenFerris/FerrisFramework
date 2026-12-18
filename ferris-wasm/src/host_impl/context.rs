@@ -12,11 +12,11 @@
 //! `User` or a role, exactly like any other principal.
 
 use super::RealHostApi;
-use crate::host::UserContext;
+use crate::host::{ExecutionContext, RequestContext, UserContext};
 use anyhow::Result;
 use ferris_auth::user::User;
-use ferris_core::Value;
 use ferris_document::engine::EngineContext;
+use ferris_schema::DoctypeMeta;
 
 impl RealHostApi {
     /// The host user behind the current operation (plugin ambient identity).
@@ -99,6 +99,35 @@ impl RealHostApi {
         ctx
     }
 
+    /// [`Self::ctx`] carrying the registered declaration of `doctype`.
+    ///
+    /// The engine needs the metadata to recognize a **Virtual `DocType`** (it
+    /// has no `tab…` shape to read, so without it the engine would query an
+    /// empty table instead of calling the provider — audit A9) and to apply
+    /// field level read policy to the rows the provider answers. `meta` is the
+    /// registry handle and must outlive the context, which every caller gets by
+    /// declaring the lookup before the context.
+    pub(super) fn doc_context<'a>(
+        &'a self,
+        doctype: &str,
+        meta: Option<&'a DoctypeMeta>,
+    ) -> EngineContext<'a> {
+        let mut ctx = self.ctx(doctype);
+        if let Some(meta) = meta {
+            // The declaration is authoritative for naming, exactly as the REST
+            // store's `context` does: without this the host kept the implicit
+            // "series if any, else UUID" resolution and a `naming_type: field`
+            // DocType created by a guest ignored its `naming_field`. The series
+            // travels too, or a declared `naming_series` would resolve to
+            // `Series` with an empty pattern and fall back to a UUID.
+            ctx.naming_series.clone_from(&meta.naming_series);
+            ctx.naming_type = meta.effective_naming_type();
+            ctx.naming_field.clone_from(&meta.naming_field);
+        }
+        ctx.meta = meta;
+        ctx
+    }
+
     /// The user as plugins see it. Anonymous means an honest guest — never a
     /// fabricated administrator.
     pub(super) fn to_user_context(user: Option<User>) -> UserContext {
@@ -116,6 +145,36 @@ impl RealHostApi {
                 roles: guest.roles,
             }
         }
+    }
+
+    // -- execution context and log ------------------------------------------
+
+    /// The deployment defaults merged with the current request's facts.
+    ///
+    /// The site is always the host's configured tenant: a caller header cannot
+    /// rename it. Locale and timezone fall back to the defaults when the
+    /// request did not carry a usable value, and the request id is exactly the
+    /// inbound one (or `None` off an HTTP request).
+    pub(super) async fn execution_context(&self) -> Result<ExecutionContext> {
+        let base = self.context.lock().clone();
+        let request = self.request_context.lock().clone();
+        Ok(ExecutionContext {
+            site: base.site,
+            locale: request.locale.unwrap_or(base.locale),
+            timezone: request.timezone.unwrap_or(base.timezone),
+            request_id: request.request_id,
+            job_id: request.job_id,
+        })
+    }
+
+    /// Write the guest's line through the host's tracing subscriber.
+    pub(super) fn log(&self, app: &str, level: &str, message: &str) -> Result<()> {
+        crate::host::log::write(app, level, message)
+    }
+
+    /// Bind the request-scoped facts for the operation about to run.
+    pub(super) fn set_request_context(&self, context: Option<RequestContext>) {
+        *self.request_context.lock() = context.unwrap_or_default();
     }
 
     /// The service principal plugin-side in-app notifications are written as —
@@ -146,34 +205,24 @@ impl RealHostApi {
         title: &str,
         message: &str,
     ) -> Result<()> {
-        let data = serde_json::json!({
-            "user": to,
-            "notification_type": "General",
-            "title": title,
-            "description": message,
-            "route": "/",
-            "is_read": false,
-        });
-        let mut ctx = EngineContext::new("Notification", "");
-        ctx.user = Some(Self::notification_service_user());
-        let created = self
-            .engine
-            .create_owned_by(&ctx, to, Value::from_json(data))
-            .await?;
-        // Fan the stored row out to any live Desktop session over the
-        // process-wide hook, exactly as `ferris-api`'s producer does. The wire
-        // shape mirrors the Desk feed (`read`, not `is_read`).
-        let payload = serde_json::json!({
-            "id": created.get("name").and_then(|v| v.as_str()).unwrap_or(""),
-            "title": title,
-            "description": message,
-            "route": "/",
-            "created_at": created.get("creation").and_then(|v| v.as_str()).unwrap_or(""),
-            "read": false,
-        });
-        ferris_core::notifications::publish(to, Value::from_json(payload));
+        push_in_app_notification(self.engine.db(), to, title, message).await?;
         Ok(())
     }
+}
+
+/// Raise an in-app notification for `to` through the API's producer.
+///
+/// The payload, the service identity and the fan-out are the panel's: this crate
+/// only supplies the recipient and the text. Keeping one producer is what makes
+/// a plugin notification and a login notification render identically, and it is
+/// why `ferris-wasm` depends on `ferris-api` for this one call.
+pub(super) async fn push_in_app_notification(
+    pool: &ferris_db::Db,
+    to: &str,
+    title: &str,
+    message: &str,
+) -> ferris_core::Result<()> {
+    ferris_api::panel::push_notification(pool, to, title, message, "/").await
 }
 
 #[cfg(test)]
@@ -236,5 +285,50 @@ mod tests {
             RealHostApi::certificate_service_user("   ", Some("   ")).is_none(),
             "blank facts are not an identity"
         );
+    }
+
+    /// A guest-triggered notification is produced **once**, through the panel's
+    /// producer: one stored `Notification` row, addressed to the recipient.
+    #[tokio::test]
+    async fn a_guest_notification_is_stored_once_by_the_panel_producer() {
+        use ferris_db::Stmt;
+
+        let db = ferris_db::memory_db().await.expect("in-memory db");
+        ferris_schema::register_doctype(ferris_api::doctypes::notification_meta());
+
+        super::push_in_app_notification(&db, "guest@example.com", "Hello", "World")
+            .await
+            .expect("the panel producer stores the notification");
+
+        let count = rows(&db).await;
+        assert_eq!(count, 1, "one call must produce exactly one row");
+
+        let row = db
+            .fetch_one(&Stmt::new(
+                "SELECT \"user\", title FROM tabNotification",
+                vec![],
+            ))
+            .await
+            .expect("the stored row is readable");
+        assert_eq!(row.opt_str("user").as_deref(), Some("guest@example.com"));
+        assert_eq!(row.opt_str("title").as_deref(), Some("Hello"));
+
+        // A second call is a second notification, not a duplicate of the first.
+        super::push_in_app_notification(&db, "guest@example.com", "Again", "World")
+            .await
+            .expect("stored");
+        assert_eq!(rows(&db).await, 2);
+    }
+
+    async fn rows(db: &ferris_db::Db) -> i64 {
+        use ferris_db::Stmt;
+        db.fetch_one(&Stmt::new(
+            "SELECT COUNT(*) AS total FROM tabNotification",
+            vec![],
+        ))
+        .await
+        .expect("count")
+        .opt_i64("total")
+        .unwrap_or_default()
     }
 }

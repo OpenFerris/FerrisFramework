@@ -9,6 +9,7 @@
 use crate::config::DatabaseConfig as CliDatabaseConfig;
 use anyhow::Result;
 use ferris_core::{DatabaseConfig, DatabaseType, config::SslMode};
+#[cfg(any(test, feature = "wasm"))]
 use std::path::Path;
 
 /// The database types a config may name, and their spellings.
@@ -102,6 +103,7 @@ pub(crate) fn core_database(cli: &CliDatabaseConfig, name: String) -> Result<Dat
         password: cli.password.clone(),
         max_connections: cli.max_connections.max(1),
         min_connections: 0,
+        slow_query_ms: cli.slow_query_ms,
         ssl_mode: parse_ssl_mode(cli)?,
         ..DatabaseConfig::default()
     };
@@ -115,6 +117,7 @@ pub(crate) fn core_database(cli: &CliDatabaseConfig, name: String) -> Result<Dat
 
 /// Whether the project runs on SQLite, which needs neither a server nor an SSL
 /// mode. An unrecognised type is not SQLite, and `core_database` will say so.
+#[cfg(any(test, feature = "wasm"))]
 pub(crate) fn is_sqlite(cli: &CliDatabaseConfig) -> bool {
     matches!(parse_database_type(cli), Ok(DatabaseType::SQLite))
 }
@@ -122,6 +125,7 @@ pub(crate) fn is_sqlite(cli: &CliDatabaseConfig) -> bool {
 /// SQLite keeps its database in a file, and a bare relative name is resolved
 /// against the process working directory, which is the project directory only
 /// because `main` moves there for `--dir`.
+#[cfg(any(test, feature = "wasm"))]
 pub(crate) fn sqlite_file(cli: &CliDatabaseConfig) -> std::path::PathBuf {
     Path::new(&cli.name).to_path_buf()
 }
@@ -140,6 +144,7 @@ mod tests {
             user: "ferris".into(),
             password: "ferris".into(),
             max_connections: 20,
+            slow_query_ms: 500,
             ssl_mode: ssl_mode.into(),
         }
     }

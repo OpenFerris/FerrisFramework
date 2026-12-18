@@ -1,7 +1,7 @@
 //! Jobs queue E2E over a real Redis server.
 //!
-//! `JobQueue::new` pings Redis at construction, `enqueue` writes the job into
-//! the `queue:<name>` sorted set and `get_queue_stats` reads it back. These tests
+//! `JobQueue::from_url` pings Redis at construction, `enqueue` writes the job
+//! into the `queue:<name>` sorted set and `get_queue_stats` reads it back. These tests
 //! run whenever a Redis server answers on `REDIS_URL`
 //! (`redis://127.0.0.1:6379` by default) and skip silently otherwise, so the
 //! suite stays green on hosts without Redis. CI starts a `redis:7` service
@@ -18,24 +18,28 @@ use ferris_jobs::{Job, JobPriority, JobQueue, JobResult, QueueConfig};
 use redis::Client as RedisClient;
 use std::time::Duration;
 
+/// The Redis URL the E2E suite talks to.
+fn redis_url() -> String {
+    std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379".to_string())
+}
+
 /// Open a Redis client only when a server answers `PING` right now.
 async fn redis_client() -> Option<RedisClient> {
-    let url = std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379".to_string());
-    let client = RedisClient::open(url).ok()?;
+    let client = RedisClient::open(redis_url()).ok()?;
     let mut conn = client.get_multiplexed_async_connection().await.ok()?;
     let pong: String = redis::cmd("PING").query_async(&mut conn).await.ok()?;
     if pong == "PONG" { Some(client) } else { None }
 }
 
-/// Build a `JobQueue` on a live Redis server with a unique queue name and a
-/// memory store. Callers must already hold a `redis_client()`.
-async fn queue(client: RedisClient, unique: &str) -> JobQueue {
+/// Build a `JobQueue` through the public entry point on a live Redis server,
+/// with a unique queue name and a memory store.
+async fn queue(url: &str, unique: &str) -> JobQueue {
     let db = memory_db().await.expect("in-memory db");
     let config = QueueConfig {
         name: unique.to_string(),
         ..Default::default()
     };
-    let queue = JobQueue::new(config, client)
+    let queue = JobQueue::from_url(config, url)
         .await
         .expect("job queue over redis")
         .with_db(db);
@@ -52,6 +56,7 @@ fn job(queue: &str) -> Job {
 
 #[tokio::test]
 async fn redis_round_trip_enqueue_claim_complete() {
+    let url = redis_url();
     let Some(client) = redis_client().await else {
         eprintln!("REDIS E2E: no redis server, skipping");
         return;
@@ -61,7 +66,7 @@ async fn redis_round_trip_enqueue_claim_complete() {
         .get_multiplexed_async_connection()
         .await
         .expect("redis conn");
-    let queue = queue(client, &unique).await;
+    let queue = queue(&url, &unique).await;
 
     let id = queue.enqueue(job(&unique)).await.expect("enqueue");
 
@@ -113,6 +118,7 @@ async fn redis_round_trip_enqueue_claim_complete() {
 /// its backoff deadline as the score) and leaves it again when it is claimed.
 #[tokio::test]
 async fn redis_failed_job_returns_to_the_waiting_set() {
+    let url = redis_url();
     let Some(client) = redis_client().await else {
         eprintln!("REDIS E2E: no redis server, skipping");
         return;
@@ -122,7 +128,7 @@ async fn redis_failed_job_returns_to_the_waiting_set() {
         .get_multiplexed_async_connection()
         .await
         .expect("redis conn");
-    let queue = queue(client, &unique).await;
+    let queue = queue(&url, &unique).await;
 
     let id = queue
         .enqueue(job(&unique).with_max_retries(2))
@@ -152,6 +158,7 @@ async fn redis_failed_job_returns_to_the_waiting_set() {
 /// gauge keeps matching the durable queue.
 #[tokio::test]
 async fn redis_orphan_recovery_returns_the_job_to_the_waiting_set() {
+    let url = redis_url();
     let Some(client) = redis_client().await else {
         eprintln!("REDIS E2E: no redis server, skipping");
         return;
@@ -161,7 +168,7 @@ async fn redis_orphan_recovery_returns_the_job_to_the_waiting_set() {
         .get_multiplexed_async_connection()
         .await
         .expect("redis conn");
-    let queue = queue(client, &unique).await;
+    let queue = queue(&url, &unique).await;
 
     queue.enqueue(job(&unique)).await.expect("enqueue");
     queue
@@ -192,12 +199,12 @@ async fn redis_orphan_recovery_returns_the_job_to_the_waiting_set() {
 
 #[tokio::test]
 async fn redis_priority_order_is_respected() {
-    let Some(client) = redis_client().await else {
+    if redis_client().await.is_none() {
         eprintln!("REDIS E2E: no redis server, skipping");
         return;
-    };
+    }
     let unique = format!("e2e-prio-{}", uuid::Uuid::new_v4());
-    let queue = queue(client, &unique).await;
+    let queue = queue(&redis_url(), &unique).await;
     let worker = format!("worker-{}", uuid::Uuid::new_v4());
 
     let mut low = job(&unique);
@@ -227,12 +234,12 @@ async fn redis_priority_order_is_respected() {
 
 #[tokio::test]
 async fn redis_future_jobs_stay_queued_until_due() {
-    let Some(client) = redis_client().await else {
+    if redis_client().await.is_none() {
         eprintln!("REDIS E2E: no redis server, skipping");
         return;
-    };
+    }
     let unique = format!("e2e-future-{}", uuid::Uuid::new_v4());
-    let queue = queue(client, &unique).await;
+    let queue = queue(&redis_url(), &unique).await;
 
     let in_an_hour = chrono::Utc::now() + chrono::Duration::hours(1);
     let id = queue

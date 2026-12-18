@@ -168,6 +168,7 @@ fn csv_value(value: &Value) -> String {
         // A negative number opens with `-`, which a spreadsheet evaluates; the
         // TSV path already neutralises it, so CSV must too (RPT7).
         Value::Number(n) => csv_cell(&n.to_string()),
+        Value::Decimal(d) => csv_cell(&ferris_core::canonical_decimal(*d)),
         other => csv_cell(&other.to_json().to_string()),
     }
 }
@@ -188,7 +189,7 @@ fn csv_cell(value: &str) -> String {
 /// formula-adjacent) is evaluated when the exported file is opened. Prefixing
 /// such a cell with a single quote preserves the value while making it inert.
 /// This mirrors the client-side export in
-/// `ferris-web/src/api/export.rs::push_csv_field`, which already defended
+/// the retired Leptos exporter (`push_csv_field`), which already defended
 /// against the same attack.
 fn neutralise_formula(value: &str) -> String {
     if value

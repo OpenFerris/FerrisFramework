@@ -53,6 +53,10 @@ pub(super) fn job_columns(job: &Job) -> Result<Vec<(&'static str, Value)>> {
         ("depends_on", json(&job.depends_on)?),
         ("tags", json(&job.tags)?),
         ("metadata", json(&job.metadata)?),
+        (
+            "created_by",
+            job.created_by.as_deref().map_or(Value::Null, Value::from),
+        ),
         ("created_at", Value::from(job.created_at.timestamp())),
         ("updated_at", Value::from(job.updated_at.timestamp())),
         (
@@ -66,7 +70,9 @@ pub(super) fn job_columns(job: &Job) -> Result<Vec<(&'static str, Value)>> {
 /// Columns whose value may change after the row is created.
 ///
 /// `created_at` is deliberately absent: it records when the job was created and
-/// must not move when the row is updated. Everything else is mutable — omitting
+/// must not move when the row is updated. `created_by` is absent for the same
+/// reason: it is provenance, not state, so a later `persist` of a decoded row
+/// cannot rewrite who asked for the job. Everything else is mutable — omitting
 /// `scheduled_at` here is what made retry backoff inert (JOB2).
 pub(super) const MUTABLE_COLUMNS: &[&str] = &[
     "name",

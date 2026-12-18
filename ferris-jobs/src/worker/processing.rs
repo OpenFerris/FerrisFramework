@@ -90,8 +90,21 @@ impl<H: JobHandler + 'static> Worker<H> {
                             let _permit = permit; // Hold permit until job completes
 
                                         let start = std::time::Instant::now();
-                                        let context = JobContext::new(job.id.clone(), job.name.clone(), job.queue.clone())
-                                            .with_attempt(job.retries + 1);
+                                        let mut context = JobContext::new(job.id.clone(), job.name.clone(), job.queue.clone())
+                                            .with_attempt(job.retries + 1)
+                                            // The handler narrows its guest epoch
+                                            // budget with this, so the row's
+                                            // timeout is enforced inside the
+                                            // guest too, not only by the outer
+                                            // tokio timeout.
+                                            .with_timeout(job.timeout);
+                                        // The principal the job was enqueued for
+                                        // travels with the row; the handler gets
+                                        // it as `ctx.user_id` instead of having
+                                        // to dig it out of the payload.
+                                        if let Some(created_by) = job.created_by.clone() {
+                                            context = context.with_user(created_by);
+                                        }
 
                                         let payload_value: ferris_core::Value = job.payload.clone();
                                         let json_value = match serde_json::to_value(&payload_value) {

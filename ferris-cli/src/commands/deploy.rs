@@ -5,8 +5,9 @@
 //! but log a warning, `--target kubernetes` without a `k8s/` directory logged
 //! "skipping manifest application" and then reported success, and
 //! `--target binary` copied nothing at all — it looked for
-//! `target/release/ferris-app`, and a Ferris app is a `cdylib` for
-//! `wasm32-wasip2`, which produces no native binary under that name. The
+//! `target/release/ferris-app`, and a Ferris app is a `cdylib` for a wasm
+//! component target (`wasm32-wasip3`, or `wasm32-wasip2` on an older app),
+//! which produces no native binary under that name. The
 //! runtime `CARGO_PKG_NAME` lookup that chose that name was always `None`.
 //!
 //! What can honestly be deployed from an app project is the plugin itself. The
@@ -23,18 +24,22 @@ use std::path::{Path, PathBuf};
 use tracing::{info, warn};
 
 pub fn run(args: super::DeployArgs, config: &CliConfig) -> Result<()> {
-    project::check_project_exists(&config.source.project_dir)?;
+    // Works from the app directory and from the bench root (single app).
+    let project_dir = super::build::resolve_app_dir(config, None)?;
+    project::check_project_exists(&project_dir)?;
 
     if !args.skip_build {
         info!("Building the plugin...");
-        super::build::build_plugin(&config.source.project_dir, "release")?;
+        super::build::build_plugin(&project_dir, "release", false)?;
     }
 
     match args.target {
         super::DeployTarget::Docker => deploy_docker(&args)?,
         super::DeployTarget::Kubernetes => deploy_kubernetes(&args)?,
         super::DeployTarget::Serverless => deploy_serverless(&args)?,
-        super::DeployTarget::Binary => deploy_binary(&config.source.project_dir, &args)?,
+        super::DeployTarget::Binary => {
+            deploy_binary(&project_dir, &config.source.bench_root, &args)?
+        }
     }
 
     Ok(())
@@ -58,7 +63,7 @@ fn deploy_docker(args: &super::DeployArgs) -> Result<()> {
     // registry that has nothing to do with the user's. Push only when asked for,
     // with the registry the user names.
     let Some(registry) = args.registry.as_deref() else {
-        info!("Built {image} locally. Pass --registry to tag and push it.");
+        info!("No image was built: pass --registry to run docker build, tag and push {image}.");
         return Ok(());
     };
 
@@ -118,7 +123,7 @@ fn deploy_dir_for(env: &str, to: Option<&str>) -> Result<PathBuf> {
 }
 
 /// Copy the plugin and the config to `/opt/ferris/<env>` (or `--to`).
-fn deploy_binary(project_dir: &Path, args: &super::DeployArgs) -> Result<()> {
+fn deploy_binary(project_dir: &Path, bench_root: &Path, args: &super::DeployArgs) -> Result<()> {
     let plugin_name = super::build::package_name(project_dir)?;
     let plugin = super::build::plugin_path(project_dir, &plugin_name);
     if !plugin.is_file() {
@@ -141,7 +146,12 @@ fn deploy_binary(project_dir: &Path, args: &super::DeployArgs) -> Result<()> {
     std::fs::copy(&plugin, &target)?;
     info!("Plugin copied to {}", target.display());
 
-    let config_src = project_dir.join("config");
+    let local_config = project_dir.join("config");
+    let config_src = if local_config.is_dir() {
+        local_config
+    } else {
+        bench_root.join("config")
+    };
     if config_src.is_dir() {
         let deployed_config = deploy_dir.join("config");
         let copied = copy_deployable(&config_src, &deployed_config)?;
@@ -151,6 +161,13 @@ fn deploy_binary(project_dir: &Path, args: &super::DeployArgs) -> Result<()> {
         );
     }
 
+    write_service_files(&deploy_dir)?;
+    info!(
+        "Wrote nginx.conf and supervisord.conf to {} (examples, not an orchestrator: \
+         adjust the binary path, port and TLS)",
+        deploy_dir.display()
+    );
+
     // The plugin is not a program: something else has to load it. Saying so is the
     // difference between a deployed artifact and a deployed app.
     info!(
@@ -158,6 +175,86 @@ fn deploy_binary(project_dir: &Path, args: &super::DeployArgs) -> Result<()> {
          `ferris serve --api` from {}, with plugins/ next to the config.",
         deploy_dir.display()
     );
+    Ok(())
+}
+
+/// Write two **examples** next to a binary deployment: an nginx reverse proxy
+/// and a supervisor program. They are not an orchestrator; Docker/Kubernetes
+/// remain the supported multi-process targets.
+fn write_service_files(deploy_dir: &Path) -> Result<()> {
+    std::fs::create_dir_all(deploy_dir.join("logs"))?;
+    let root = deploy_dir.display();
+    // `$host` and the forwarded headers are what a Ferris server expects; the
+    // WebSocket and SSE blocks are the two routes that break with a bare
+    // `proxy_pass`.
+    let nginx = format!(
+        "# Ferris reverse proxy example for {root}\n\
+         # TLS terminates here; `external_url` must be the public https origin.\n\
+         server {{\n\
+         \x20   listen 80;\n\
+         \x20   server_name _;\n\
+         \n\
+         \x20   location / {{\n\
+         \x20       proxy_pass http://127.0.0.1:8000;\n\
+         \x20       proxy_http_version 1.1;\n\
+         \x20       proxy_set_header Host $host;\n\
+         \x20       proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n\
+         \x20       proxy_set_header X-Forwarded-Proto $scheme;\n\
+         \x20   }}\n\
+         \n\
+         \x20   location /socket.io/ {{\n\
+         \x20       proxy_pass http://127.0.0.1:8000;\n\
+         \x20       proxy_http_version 1.1;\n\
+         \x20       proxy_set_header Upgrade $http_upgrade;\n\
+         \x20       proxy_set_header Connection \"upgrade\";\n\
+         \x20   }}\n\
+         \n\
+         \x20   location /events {{\n\
+         \x20       proxy_pass http://127.0.0.1:8000;\n\
+         \x20       proxy_buffering off;\n\
+         \x20   }}\n\
+         }}\n"
+    );
+    std::fs::write(deploy_dir.join("nginx.conf"), nginx)?;
+
+    let supervisor = format!(
+        "; Ferris supervisor example for {root}\n\
+         ; Use one `scheduler` process: two would run the same cron twice.\n\
+         [supervisord]\n\
+         logfile={root}/logs/supervisord.log\n\
+         pidfile={root}/logs/supervisord.pid\n\
+         \n\
+         [program:ferris]\n\
+         command=ferris serve --api --web --realtime\n\
+         directory={root}\n\
+         autostart=true\n\
+         autorestart=true\n\
+         stopasgroup=true\n\
+         killsig=TERM\n\
+         stdout_logfile={root}/logs/ferris.log\n\
+         stderr_logfile={root}/logs/ferris.err.log\n\
+         \n\
+         [program:ferris-worker]\n\
+         command=ferris serve --worker\n\
+         directory={root}\n\
+         autostart=true\n\
+         autorestart=true\n\
+         stopasgroup=true\n\
+         killsig=TERM\n\
+         stdout_logfile={root}/logs/worker.log\n\
+         stderr_logfile={root}/logs/worker.err.log\n\
+         \n\
+         [program:ferris-scheduler]\n\
+         command=ferris serve --scheduler\n\
+         directory={root}\n\
+         autostart=true\n\
+         autorestart=true\n\
+         stopasgroup=true\n\
+         killsig=TERM\n\
+         stdout_logfile={root}/logs/scheduler.log\n\
+         stderr_logfile={root}/logs/scheduler.err.log\n"
+    );
+    std::fs::write(deploy_dir.join("supervisord.conf"), supervisor)?;
     Ok(())
 }
 
@@ -301,6 +398,7 @@ mod tests {
         std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"my-app\"\n").unwrap();
         let err = deploy_binary(
             &dir,
+            &dir,
             &super::super::DeployArgs {
                 target: super::super::DeployTarget::Binary,
                 env: "production".into(),
@@ -350,6 +448,63 @@ mod tests {
             );
         }
         assert_eq!(copied, 2, "only the TOML and the notes are deployable");
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn binary_deploy_writes_the_plugin_config_and_service_examples() {
+        let dir = std::env::temp_dir().join(format!(
+            "ferris-deploy-binary-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        let project = dir.join("project");
+        std::fs::create_dir_all(project.join("plugins")).unwrap();
+        std::fs::write(
+            project.join("Cargo.toml"),
+            "[package]\nname = \"my-app\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        std::fs::write(project.join("plugins/my-app.wasm"), b"\0asm").unwrap();
+        std::fs::create_dir_all(project.join("config")).unwrap();
+        std::fs::write(project.join("config/ferris.toml"), "").unwrap();
+
+        let target = dir.join("deploy");
+        deploy_binary(
+            &project,
+            &project,
+            &super::super::DeployArgs {
+                target: super::super::DeployTarget::Binary,
+                env: "production".into(),
+                skip_build: true,
+                to: Some(target.display().to_string()),
+                registry: None,
+            },
+        )
+        .unwrap();
+
+        assert!(target.join("plugins/my-app.wasm").is_file());
+        assert!(target.join("config/ferris.toml").is_file());
+        assert!(target.join("logs").is_dir());
+        let nginx = std::fs::read_to_string(target.join("nginx.conf")).unwrap();
+        assert!(
+            nginx.contains("proxy_pass http://127.0.0.1:8000"),
+            "{nginx}"
+        );
+        assert!(nginx.contains("upgrade"), "{nginx}");
+        let supervisor = std::fs::read_to_string(target.join("supervisord.conf")).unwrap();
+        for program in [
+            "[program:ferris]",
+            "[program:ferris-worker]",
+            "[program:ferris-scheduler]",
+        ] {
+            assert!(supervisor.contains(program), "missing {program}");
+        }
+        assert!(
+            supervisor.contains("ferris serve --scheduler"),
+            "{supervisor}"
+        );
 
         std::fs::remove_dir_all(&dir).unwrap();
     }

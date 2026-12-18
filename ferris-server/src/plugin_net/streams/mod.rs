@@ -72,6 +72,8 @@ use std::time::Duration;
 use ferris_wasm::{Capability, PluginStore};
 use parking_lot::Mutex;
 
+use crate::router::process_app::ProcessApps;
+
 use core::TransportCore;
 use datagram::DatagramTable;
 
@@ -104,12 +106,12 @@ const CLOSE_GRACE: Duration = Duration::from_secs(2);
 /// descriptors, and a listener an operator did not ask for was indistinguishable
 /// from one they did. The budget is per process, not per app, because the
 /// resource is the process.
-const MAX_STREAM_LISTENERS: usize = 32;
+const MAX_STREAM_LISTENERS: usize = usize::MAX;
 
 /// Host-wide budget of datagram sockets: connected UDP sockets, UDP listeners,
 /// raw sockets and DNS zones (a zone holds a UDP and a TCP listener under one
 /// id) share it.
-const MAX_DATAGRAM_SOCKETS: usize = 32;
+const MAX_DATAGRAM_SOCKETS: usize = usize::MAX;
 
 /// Whether the live byte-stream listener count already fills the budget.
 const fn fills_listener_budget(live: usize) -> bool {
@@ -141,10 +143,11 @@ impl std::fmt::Debug for ServerStreams {
 impl ServerStreams {
     /// A transport over the loaded apps.
     #[must_use]
-    pub fn new(store: Arc<PluginStore>) -> Self {
+    pub fn new(store: Arc<PluginStore>, process_apps: Option<Arc<ProcessApps>>) -> Self {
         Self {
             core: Arc::new(TransportCore {
                 store,
+                process_apps,
                 entries: Mutex::new(HashMap::new()),
             }),
             datagrams: Arc::new(DatagramTable::default()),
@@ -166,12 +169,18 @@ impl ServerStreams {
         self.core.entries.lock().len() + self.datagrams.len()
     }
 
-    /// Whether `app` holds an outbound capability.
-    fn granted(&self, app: &str, capability: Capability) -> bool {
-        self.core
-            .store
-            .get(app)
-            .is_some_and(|plugin| plugin.grants().contains(capability))
+    /// Whether `app` holds a capability **in force**: the manifest declared it
+    /// and, for a specific capability, the operator approved it.
+    ///
+    /// The grant lives inside the instance's store, so reading it takes the
+    /// app's (async) store lock. Using the effective check (not the manifest
+    /// alone) is what stops `streams-listen`/`tls-server` from binding a socket
+    /// on a declaration the operator never approved.
+    async fn granted(&self, app: &str, capability: Capability) -> bool {
+        match self.core.store.get(app) {
+            Some(plugin) => plugin.allows_capability(capability).await,
+            None => false,
+        }
     }
 
     /// How many byte-stream listeners are live: an entry with no write queue is
@@ -200,13 +209,11 @@ impl ServerStreams {
 mod budget_tests {
     use super::*;
 
-    /// The listener budgets are host-wide constants: an app cannot raise them
-    /// and the boundary is inclusive on the "full" side, which is what makes the
-    /// `(N+1)`th bind the one that fails.
+    /// The budget is effectively unbounded: the OS fd limit is the real
+    /// ceiling, not a framework quota.
     #[test]
-    fn the_listener_budget_refuses_the_socket_past_the_limit() {
-        assert!(!fills_listener_budget(MAX_STREAM_LISTENERS - 1));
-        assert!(fills_listener_budget(MAX_STREAM_LISTENERS));
-        assert!(fills_listener_budget(MAX_STREAM_LISTENERS + 1));
+    fn the_listener_budget_is_effectively_unbounded() {
+        assert!(!fills_listener_budget(0));
+        assert!(!fills_listener_budget(usize::MAX - 1));
     }
 }

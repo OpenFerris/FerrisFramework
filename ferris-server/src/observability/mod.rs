@@ -39,11 +39,14 @@ use ferris_db::Db;
 use ferris_document::engine::{DocumentEngine, EngineContext};
 use tracing::debug;
 
+mod audit;
 mod logs;
 mod mirrors;
 
+pub use audit::{AUDIT_DOCTYPE, install as install_document_audit, record_document_write};
 pub use logs::{record_access, record_activity, record_request};
 pub use mirrors::spawn;
+pub(crate) use mirrors::{health_snapshot, storage_snapshot};
 
 /// Owner of every framework-written row, matching the convention the rest of
 /// the install uses for system documents.
@@ -60,7 +63,7 @@ const SNAPSHOT_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30
 /// **compile-time** decision (`jobs`, `scheduler`): a field that is absent from
 /// the build is absent from the struct, so the snapshot cannot be handed a
 /// store whose feature is off and the call sites cannot drift.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Sources {
     /// The shared default queue: `RQ Job` and `RQ Worker` mirrors.
     #[cfg(feature = "jobs")]
@@ -111,6 +114,7 @@ pub const AUDIT_DOCTYPES: &[&str] = &[
     "Error Log",
     "Activity Log",
     "Access Log",
+    "Audit Event",
 ];
 
 /// Tag that makes re-installing the guard replace the previous registration
@@ -210,6 +214,7 @@ fn trusted_proxy_snapshot() -> Vec<TrustedProxy> {
 }
 
 /// Create on first sight, update afterwards.
+#[cfg(any(feature = "jobs", feature = "scheduler", feature = "report"))]
 async fn upsert(
     pool: &Db,
     mirrors: &mut Mirrors,
@@ -234,7 +239,15 @@ async fn upsert(
         .and_then(serde_json::Value::as_str)
         .filter(|name| !name.is_empty())
         .map(str::to_string);
-    match write_doc(pool, doctype, data.clone()).await {
+    // A stable-name mirror must pass through the explicit-name escape hatch:
+    // `write_doc` is for rows the engine names itself. Without that, every
+    // restart mints a fresh UUID and the mirror duplicates the row.
+    let created = if stable_name.is_some() {
+        write_named_doc(pool, doctype, data.clone()).await
+    } else {
+        write_doc(pool, doctype, data.clone()).await
+    };
+    match created {
         Ok(name) => {
             mirrors.names.insert(key, name);
         }
@@ -255,6 +268,7 @@ async fn upsert(
     }
 }
 
+#[cfg(any(feature = "jobs", feature = "scheduler", feature = "report"))]
 async fn engine_update(pool: &Db, doctype: &str, name: &str, data: serde_json::Value) {
     let engine = DocumentEngine::new(pool.clone());
     let ctx = system_ctx(doctype);
@@ -769,3 +783,60 @@ mod audit_network_tests {
 
 #[cfg(test)]
 mod tests;
+
+/// The sources the module's `boot` hands to the mirrors.
+///
+/// The composition root installs them before `Module::boot` runs; the module
+/// then owns the spawned task for the serve lifetime. Keeping the spawn here
+/// means the lifecycle is a module's, not a line in `Server::run`.
+static SOURCES: std::sync::OnceLock<Sources> = std::sync::OnceLock::new();
+
+/// Install the stores the mirrors read. First installation wins.
+pub fn install_sources(sources: Sources) -> bool {
+    SOURCES.set(sources).is_ok()
+}
+
+/// The live mirror task, owned by [`ObservabilityModule`].
+static TASK: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>> = std::sync::Mutex::new(None);
+
+/// The state-driven mirrors (`RQ Job`, `RQ Worker`, schedules, versions).
+///
+/// A module so `Server::run` does not have to know when they start: it installs
+/// the sources, boots the modules, and the mirrors start with the rest.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct ObservabilityModule;
+
+#[async_trait::async_trait]
+impl ferris_api::Module for ObservabilityModule {
+    fn name(&self) -> &'static str {
+        "observability"
+    }
+
+    fn order(&self) -> ferris_api::ModuleOrder {
+        ferris_api::ModuleOrder::Vertical
+    }
+
+    async fn boot(&self, ctx: &ferris_api::ServiceContext) -> ferris_core::Result<()> {
+        let sources = SOURCES.get().cloned().unwrap_or_default();
+        let task = crate::observability::spawn(ctx.db.clone(), sources);
+        let mut slot = TASK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if slot.is_some() {
+            task.abort();
+            tracing::info!("observability: mirrors already running; keeping the first task");
+            return Ok(());
+        }
+        *slot = Some(task);
+        Ok(())
+    }
+
+    async fn shutdown(&self, _ctx: &ferris_api::ServiceContext) {
+        let mut slot = TASK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(task) = slot.take() {
+            task.abort();
+        }
+    }
+}

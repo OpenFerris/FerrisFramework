@@ -20,9 +20,10 @@ use ferris_core::host_features::{self as registry, HostFeatures};
 ///
 /// `full` is included on purpose: it is a reported capability ("all of the
 /// above"), not only an alias.
-pub const FEATURES: [&str; 12] = [
+pub const FEATURES: [&str; 13] = [
     "api",
     "web",
+    "cms",
     "realtime",
     "jobs",
     "scheduler",
@@ -37,8 +38,9 @@ pub const FEATURES: [&str; 12] = [
 
 /// The verticals a `full` build contains. `api` is the base and is not listed:
 /// it is not a vertical.
-const VERTICALS: [&str; 10] = [
+const VERTICALS: [&str; 11] = [
     "web",
+    "cms",
     "realtime",
     "jobs",
     "scheduler",
@@ -59,6 +61,7 @@ pub fn is_compiled(name: &str) -> bool {
     match name {
         "api" => true,
         "web" => cfg!(feature = "web"),
+        "cms" => cfg!(feature = "cms"),
         "realtime" => cfg!(feature = "realtime"),
         "jobs" => cfg!(feature = "jobs"),
         "scheduler" => cfg!(feature = "scheduler"),
@@ -131,6 +134,19 @@ mod tests {
     fn full_is_the_union_of_every_vertical() {
         let all = VERTICALS.iter().all(|name| is_compiled(name));
         assert_eq!(is_compiled("full"), all);
+    }
+
+    /// `cms` is a vertical, `web` carries it, and `full` (the union of
+    /// [`VERTICALS`]) therefore reports it. The `cfg` guards keep the
+    /// assertion meaningful only in the builds where it can hold; a default
+    /// test build compiles both `cms` and `web`.
+    #[test]
+    fn cms_is_a_vertical_implied_by_web_and_full() {
+        assert!(VERTICALS.contains(&"cms"));
+        #[cfg(feature = "web")]
+        assert!(is_compiled("cms"), "a web build always carries cms");
+        #[cfg(feature = "full")]
+        assert!(is_compiled("cms"), "a full build carries cms");
     }
 
     #[test]

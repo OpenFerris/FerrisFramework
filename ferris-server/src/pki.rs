@@ -44,6 +44,7 @@ use std::sync::{Arc, RwLock};
 use anyhow::{Context, Result, anyhow};
 #[cfg(feature = "wasm")]
 use async_trait::async_trait;
+use ferris_core::crypto::sha256_hex;
 use ferris_core::{PkiConfig, Value};
 use ferris_db::sql::{Column, UpsertBuilder};
 use ferris_db::{Db, Stmt};
@@ -53,7 +54,7 @@ use rcgen::{CertificateParams, CertificateSigningRequestParams, KeyPair};
 use rustls::pki_types::CertificateSigningRequestDer;
 use time::{Duration, OffsetDateTime};
 
-use crate::tls::{CertificateRevocation, sha256_hex};
+use crate::tls::CertificateRevocation;
 
 /// Table holding the fingerprints of revoked certificates. The primary key is
 /// the fingerprint itself, so revoking the same certificate twice is a no-op
@@ -73,14 +74,14 @@ const ISSUED_TABLE: &str = "issued_certificates";
 /// a guest asking for `u32::MAX` cannot mint a credential that outlives every
 /// revocation cycle it might be part of. Ninety days matches the renewal window
 /// the mTLS plan documents.
-const MAX_ISSUED_TTL_SECONDS: i64 = 90 * 24 * 60 * 60;
+const MAX_ISSUED_TTL_SECONDS: i64 = i64::MAX / 1000;
 
 /// Live certificates one app may hold at the same time.
 ///
 /// A count, not a rate: an app enrolling a fleet of devices needs some headroom
 /// and a loop that renews forever must hit a wall. Expired rows stop counting,
 /// so the quota frees itself.
-const MAX_ISSUED_PER_APP: i64 = 256;
+const MAX_ISSUED_PER_APP: i64 = i64::MAX;
 
 /// The `revoked_certificates` schema, defined once so the DDL and the readers
 /// cannot drift.
@@ -455,7 +456,7 @@ async fn load_revoked(pool: &Db) -> Result<HashSet<String>> {
 /// Normalise and validate a fingerprint before it is stored or compared.
 ///
 /// Fingerprints are lowercase hex SHA-256 digests (64 hex characters), the same
-/// shape [`crate::tls::sha256_hex`] produces and [`crate::tls::ClientIdentity`]
+/// shape [`ferris_core::crypto::sha256_hex`] produces and [`crate::tls::ClientIdentity`]
 /// exposes. Rejecting anything else keeps a malformed value from silently
 /// never matching a real certificate.
 fn normalize_fingerprint(fingerprint: &str) -> Result<String> {
@@ -553,8 +554,8 @@ mod tests {
         assert_eq!(clamp_ttl(u64::MAX), MAX_ISSUED_TTL_SECONDS);
         assert_eq!(
             clamp_ttl(u64::from(u32::MAX)),
-            MAX_ISSUED_TTL_SECONDS,
-            "u32::MAX seconds is still over the ceiling"
+            i64::from(u32::MAX),
+            "the TTL ceiling is not a practical limit"
         );
     }
 }

@@ -1,6 +1,5 @@
 use axum::body::Body;
 
-use super::super::pages::axum_page_path;
 use super::super::plugin_http::to_wit_request;
 
 /// P1 (WIT 2.0.0): everything the wire carries — method, query string
@@ -49,18 +48,4 @@ async fn absent_query_is_empty_not_none() {
     assert_eq!(got.query, "");
     assert!(got.body.is_empty());
     assert!(got.headers.is_empty());
-}
-
-/// Declared plugin paths arrive in leptos/`:param` form; axum only
-/// understands `{param}` (and `{*rest}` for splats). Getting this wrong
-/// makes `leptos_routes` register a pattern axum rejects at boot.
-#[test]
-fn declared_plugin_paths_become_axum_patterns() {
-    assert_eq!(axum_page_path("/status"), "/status");
-    assert_eq!(axum_page_path("/blog/:slug"), "/blog/{slug}");
-    assert_eq!(axum_page_path("/docs/*rest"), "/docs/{*rest}");
-    assert_eq!(axum_page_path("/"), "/");
-    // Trailing and doubled slashes collapse; `{}` segments pass through.
-    assert_eq!(axum_page_path("status/"), "/status");
-    assert_eq!(axum_page_path("/blog/{slug}"), "/blog/{slug}");
 }

@@ -1,14 +1,14 @@
-use super::schema::sha256_hex;
-use super::*;
-
+use ferris_core::crypto::sha256_hex;
 use ferris_core::{Error, ValidationError};
 use ferris_db::Db;
+
+use super::*;
 
 #[test]
 fn test_store_config() {
     let config = StoreConfig::default();
     assert_eq!(config.backend, StorageBackend::Local);
-    assert_eq!(config.max_file_size_mb, 50);
+    assert_eq!(config.max_file_size_mb, 0, "zero means unbounded");
 }
 
 #[test]

@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use anyhow::Result;
-use ferris_core::{Config, DatabaseConfig, RealtimeConfig};
+use ferris_core::{Config, DatabaseConfig, I18n, RealtimeConfig};
 use ferris_db::Db;
 #[cfg(feature = "wasm")]
 use ferris_wasm::PluginStore;
@@ -40,21 +40,20 @@ pub struct ServerSettings {
     /// and silently get nothing).
     #[cfg(feature = "wasm")]
     pub plugins: Option<Arc<PluginStore>>,
+    /// Process-isolated apps, booted by the CLI before the router is built.
+    #[cfg(feature = "wasm")]
+    pub process_apps: Option<Arc<crate::router::process_app::ProcessApps>>,
     /// Shared database pool to reuse across the API and dev plugins. When unset
     /// the server opens its own pool from `database`.
     pub pool: Option<Db>,
-    /// Dev mode: serve `/static/desk.css` live from this generated file instead
-    /// of the stylesheet compiled into the binary. Lets theme/CSS edits apply
-    /// on refresh without a server restart.
-    pub desk_css_dev: Option<std::path::PathBuf>,
     /// Dev mode: enables affordances that are only correct while the desk is
     /// rebuilt in place. Set by `ferris dev`, never by `ferris serve`.
     ///
-    /// Today it drives `Cache-Control: no-store` on `/pkg`. The hydrate bundle
+    /// Today it drives `Cache-Control: no-store` on `/pkg`. The wasm artifact
     /// keeps the same file names across rebuilds, so without it a browser can
-    /// reuse the previous `ferris-web.js` against the freshly built wasm and
-    /// then fail to instantiate with `LinkError: import object field ... is not
-    /// a Function` as soon as a new `web-sys` import enters the hydrate graph:
+    /// reuse the previous `desk_form.js`/`desk_list.js` against the freshly
+    /// built wasm and then fail to instantiate with `LinkError: import object
+    /// field ... is not a Function` as soon as a new import enters the module:
     /// the glue has to be generated from the very wasm it loads.
     pub dev: bool,
     /// Optional policy document loaded on top of the DocType-declared rules.
@@ -70,6 +69,9 @@ pub struct ServerSettings {
     /// when the server terminates mTLS. `None` means chain validation alone
     /// decides (no revocation list configured).
     pub revocation: Option<Arc<dyn CertificateRevocation>>,
+    /// Locale policy and embedded catalogues (`GET /api/i18n`, Desk
+    /// negotiation). The CLI replaces the English-only default before boot.
+    pub i18n: I18n,
 }
 
 impl ServerSettings {
@@ -90,16 +92,18 @@ impl ServerSettings {
             // preloaded. Callers must add origins explicitly.
             enable_cors: false,
             cors_origins: Vec::new(),
-            request_timeout_secs: 60,
-            body_limit_mb: 50,
+            request_timeout_secs: 0,
+            body_limit_mb: 0,
             realtime: RealtimeConfig::default(),
             #[cfg(feature = "wasm")]
             plugins: None,
+            #[cfg(feature = "wasm")]
+            process_apps: None,
             pool: None,
-            desk_css_dev: None,
             dev: false,
             policy_path: None,
             revocation: None,
+            i18n: I18n::default(),
         }
     }
 

@@ -33,6 +33,11 @@ fn private_targets_are_recognised_without_resolving_a_name() {
         "fd00::1",
         "fe80::1",
         "100.64.0.1",
+        // The stream path used to accept these; `ferris_core::net` refuses them
+        // on both surfaces now.
+        "192.0.2.1",
+        "198.51.100.7",
+        "203.0.113.42",
     ] {
         assert!(host_is_private_literal(host), "{host} must be private");
     }

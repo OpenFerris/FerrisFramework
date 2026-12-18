@@ -86,6 +86,7 @@ pub fn integrations_workspace() -> WorkspaceSpec {
                 ],
             ),
         ],
+        dashboard: None,
     }
 }
 

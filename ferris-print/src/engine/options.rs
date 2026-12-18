@@ -44,7 +44,6 @@ pub(super) struct ResolvedPrint {
     pub(super) orientation: Orientation,
     /// Output scale: a pixel ratio for PNG, a content scale for paged exports.
     pub(super) scale: f32,
-    pub(super) watermark: Option<String>,
 }
 
 impl ResolvedPrint {
@@ -94,19 +93,12 @@ impl ResolvedPrint {
                 ))));
             }
         }
-        let watermark = options
-            .watermark
-            .clone()
-            .map(|text| text.trim().to_string())
-            .filter(|text| !text.is_empty());
-
         Ok(Self {
             format: options.format,
             paper,
             margins,
             orientation,
             scale,
-            watermark,
         })
     }
 
@@ -131,13 +123,6 @@ impl ResolvedPrint {
             "#set page(paper: {paper}, margin: (top: {}mm, bottom: {}mm, left: {}mm, right: {}mm), flipped: {flipped}",
             self.margins.top, self.margins.bottom, self.margins.left, self.margins.right
         );
-        if let Some(watermark) = &self.watermark {
-            let _ = write!(
-                prelude,
-                ", background: place(center + horizon, rotate(-45deg, text(size: 64pt, fill: luma(200), \"{}\")))",
-                escape_typst_string(watermark)
-            );
-        }
         prelude.push_str(")\n");
         // PNG's `scale` is the pixel ratio applied at export; the paged formats
         // have no such knob, so the content itself is scaled.
@@ -157,14 +142,6 @@ fn unsupported(what: &str) -> Error {
     Error::Validation(ValidationError::Invalid(format!(
         "unsupported print option: {what}"
     )))
-}
-
-/// Escape a value for a Typst string literal (`"..."`).
-fn escape_typst_string(value: &str) -> String {
-    value
-        .replace('\\', "\\\\")
-        .replace('"', "\\\"")
-        .replace(['\n', '\r'], " ")
 }
 
 #[cfg(test)]

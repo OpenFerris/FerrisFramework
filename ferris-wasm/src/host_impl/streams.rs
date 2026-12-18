@@ -8,6 +8,14 @@ use crate::host::{
 };
 use anyhow::Result;
 
+/// Bytes a guest may leave as unconsumed carry-over state for one stream.
+///
+/// `streams.set-state` is the contract for an HTTP-framed stream: the guest
+/// returns the bytes it did not consume and receives them on the next call.
+/// The runtime is unbounded: `usize::MAX` means no framework cap; the process
+/// cgroup is the ceiling.
+pub(super) const MAX_STREAM_STATE_BYTES: usize = usize::MAX;
+
 impl RealHostApi {
     // -- streams ------------------------------------------------------------
 
@@ -23,7 +31,7 @@ impl RealHostApi {
         match stream_service() {
             Some(transport) => transport.connect(app, spec).await,
             None => Err(crate::host::BridgeError::unimplemented(
-                "io::connect-stream (no stream transport registered in this process)",
+                "streams.connect (no stream transport registered in this process)",
             )),
         }
     }
@@ -36,7 +44,7 @@ impl RealHostApi {
         match stream_service() {
             Some(transport) => transport.listen(app, spec).await,
             None => Err(crate::host::BridgeError::unimplemented(
-                "io::listen-stream (no stream transport registered in this process)",
+                "streams.listen (no stream transport registered in this process)",
             )),
         }
     }
@@ -50,7 +58,7 @@ impl RealHostApi {
         match stream_service() {
             Some(transport) => transport.send(app, stream_id, bytes).await,
             None => Err(crate::host::BridgeError::unimplemented(
-                "io::send-stream (no stream transport registered in this process)",
+                "streams.send (no stream transport registered in this process)",
             )),
         }
     }
@@ -59,7 +67,7 @@ impl RealHostApi {
         match stream_service() {
             Some(transport) => transport.close(app, stream_id).await,
             None => Err(crate::host::BridgeError::unimplemented(
-                "io::close-stream (no stream transport registered in this process)",
+                "streams.close (no stream transport registered in this process)",
             )),
         }
     }
@@ -75,7 +83,7 @@ impl RealHostApi {
         match stream_service() {
             Some(transport) => transport.udp_connect(app, spec).await,
             None => Err(crate::host::BridgeError::unsupported(
-                "io::udp-connect (no datagram transport registered in this process)",
+                "datagrams.udp-connect (no datagram transport registered in this process)",
             )),
         }
     }
@@ -84,7 +92,7 @@ impl RealHostApi {
         match stream_service() {
             Some(transport) => transport.udp_listen(app, spec).await,
             None => Err(crate::host::BridgeError::unsupported(
-                "io::udp-listen (no datagram transport registered in this process)",
+                "datagrams.udp-listen (no datagram transport registered in this process)",
             )),
         }
     }
@@ -99,7 +107,7 @@ impl RealHostApi {
         match stream_service() {
             Some(transport) => transport.udp_send(app, stream_id, datagram, peer).await,
             None => Err(crate::host::BridgeError::unsupported(
-                "io::udp-send (no datagram transport registered in this process)",
+                "datagrams.udp-send (no datagram transport registered in this process)",
             )),
         }
     }
@@ -108,7 +116,7 @@ impl RealHostApi {
         match stream_service() {
             Some(transport) => transport.udp_close(app, stream_id).await,
             None => Err(crate::host::BridgeError::unsupported(
-                "io::udp-close (no datagram transport registered in this process)",
+                "datagrams.udp-close (no datagram transport registered in this process)",
             )),
         }
     }
@@ -117,7 +125,7 @@ impl RealHostApi {
         match stream_service() {
             Some(transport) => transport.raw_open(app, spec).await,
             None => Err(crate::host::BridgeError::unsupported(
-                "io::raw-open (no raw-socket transport registered in this process)",
+                "datagrams.raw-open (no raw-socket transport registered in this process)",
             )),
         }
     }
@@ -136,7 +144,7 @@ impl RealHostApi {
                     .await
             }
             None => Err(crate::host::BridgeError::unsupported(
-                "io::raw-send (no raw-socket transport registered in this process)",
+                "datagrams.raw-send (no raw-socket transport registered in this process)",
             )),
         }
     }
@@ -145,7 +153,7 @@ impl RealHostApi {
         match stream_service() {
             Some(transport) => transport.raw_close(app, stream_id).await,
             None => Err(crate::host::BridgeError::unsupported(
-                "io::raw-close (no raw-socket transport registered in this process)",
+                "datagrams.raw-close (no raw-socket transport registered in this process)",
             )),
         }
     }
@@ -154,7 +162,7 @@ impl RealHostApi {
         match stream_service() {
             Some(transport) => transport.dns_serve(app, zone).await,
             None => Err(crate::host::BridgeError::unsupported(
-                "io::dns-serve (no DNS transport registered in this process)",
+                "dns.serve (no DNS transport registered in this process)",
             )),
         }
     }
@@ -168,7 +176,7 @@ impl RealHostApi {
         match stream_service() {
             Some(transport) => transport.dns_update(app, listener_id, zone).await,
             None => Err(crate::host::BridgeError::unsupported(
-                "io::dns-update (no DNS transport registered in this process)",
+                "dns.update (no DNS transport registered in this process)",
             )),
         }
     }
@@ -177,7 +185,7 @@ impl RealHostApi {
         match stream_service() {
             Some(transport) => transport.dns_stop(app, listener_id).await,
             None => Err(crate::host::BridgeError::unsupported(
-                "io::dns-stop (no DNS transport registered in this process)",
+                "dns.stop (no DNS transport registered in this process)",
             )),
         }
     }
@@ -205,6 +213,12 @@ impl RealHostApi {
     pub(super) async fn streams_set_state(&self, stream_id: &str, pending: &[u8]) -> Result<()> {
         if !self.streams.lock().contains_key(stream_id) {
             anyhow::bail!("unknown or closed stream `{stream_id}`");
+        }
+        if pending.len() > MAX_STREAM_STATE_BYTES {
+            anyhow::bail!(
+                "stream `{stream_id}` left {} bytes of carry-over state; the limit is {MAX_STREAM_STATE_BYTES}",
+                pending.len()
+            );
         }
         let mut buffers = self.stream_buffers.lock();
         if pending.is_empty() {
@@ -272,5 +286,20 @@ impl RealHostApi {
             .lock()
             .get(stream_id)
             .and_then(|info| info.client_identity.clone())
+    }
+
+    /// Take the live stream registry and carry-over buffers (trap recovery).
+    pub(super) fn take_stream_state(&self) -> crate::host::StreamState {
+        crate::host::StreamState {
+            streams: std::mem::take(&mut *self.streams.lock()),
+            buffers: std::mem::take(&mut *self.stream_buffers.lock()),
+        }
+    }
+
+    /// Install a snapshot taken from the instance this one replaces.
+    pub(super) fn restore_stream_state(&self, state: crate::host::StreamState) {
+        let crate::host::StreamState { streams, buffers } = state;
+        self.streams.lock().extend(streams);
+        self.stream_buffers.lock().extend(buffers);
     }
 }

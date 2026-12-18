@@ -1,30 +1,21 @@
-//! OAuth adapters over `ferris-auth`'s real OAuth2/OIDC client.
+//! OAuth configuration adapters over `ferris-auth`'s OAuth2/OIDC types.
 //!
 //! The catalog models three DocTypes that all describe an OAuth client —
 //! [`Social Login Key`](super::names::SOCIAL_LOGIN_KEY) (this install as the
 //! client of an external provider), [`OAuth Provider`](super::names::OAUTH_PROVIDER)
 //! (same shape, self-documenting) and [`Connected App`](super::names::CONNECTED_APP)
 //! — and this module turns those stored rows into the
-//! [`OAuthProviderConfig`] [`ferris_auth::oauth`] understands, then drives both
-//! halves of the dance:
+//! [`OAuthProviderConfig`] [`ferris_auth::oauth`] understands:
+//! [`load_social_login_keys`] / [`load_connected_apps`] read the enabled DocType
+//! rows, so the runtime reads OAuth clients from the database instead of a
+//! static list.
 //!
-//! * [`start`] builds the provider's authorization URL (state + PKCE S256
-//!   challenge) to bounce the browser to.
-//! * [`exchange_code`] swaps the code the provider sends back for tokens at the
-//!   configured token endpoint; [`AuthorizeState::complete`] first checks the
-//!   `state` the provider echoed.
-//! * [`load_social_login_keys`] / [`load_connected_apps`] turn the enabled
-//!   DocType rows into provider configs, so the runtime reads OAuth clients
-//!   from the database instead of a static list.
-//!
-//! The token call is made by `ferris-auth`'s client, which is exercised against
-//! a local test endpoint in this module's tests — the same transport the
-//! running server uses.
+//! The authorization-code dance and the token/userinfo calls are `ferris-auth`'s
+//! and are driven by the host's OAuth routes, not here.
 
-use ferris_auth::oauth::{OAuthClient, OAuthProviderConfig, PkceMethod, TokenResponse};
+use ferris_auth::oauth::{OAuthProviderConfig, PkceMethod};
 use ferris_core::secret::SecretValue;
 use ferris_core::{Error, Result, ValidationError, Value};
-use serde::{Deserialize, Serialize};
 
 use super::names::{CONNECTED_APP, SOCIAL_LOGIN_KEY};
 use super::state::{IntegrationsContext, ValueMap};
@@ -35,59 +26,6 @@ fn str_field(doc: &Value, key: &str) -> String {
         .and_then(|v| v.as_str())
         .unwrap_or_default()
         .to_string()
-}
-
-/// What [`start`] hands back: navigate the browser to `url`, persist `state`
-/// (and `pkce_verifier`) until the callback.
-///
-/// The value is `Serialize` so a host can store it server-side (keyed by the
-/// browser session) between the redirect and the callback; never trust a
-/// `state`/verifier supplied by the client.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AuthorizeState {
-    pub url: String,
-    pub state: String,
-    pub pkce_verifier: Option<String>,
-}
-
-impl AuthorizeState {
-    /// Whether the provider echoed the `state` this flow minted (RFC 6749
-    /// §10.12), compared without an early exit.
-    #[must_use]
-    pub fn accepts_state(&self, echoed: &str) -> bool {
-        constant_time_eq(self.state.as_bytes(), echoed.as_bytes())
-    }
-
-    /// Validate the echoed `state` and exchange the code for tokens.
-    ///
-    /// # Errors
-    ///
-    /// Rejects a mismatched `state` before any network call; otherwise the
-    /// token endpoint's error propagates from [`exchange_code`].
-    pub async fn complete(
-        self,
-        config: OAuthProviderConfig,
-        code: String,
-        echoed_state: &str,
-    ) -> Result<TokenResponse> {
-        if !self.accepts_state(echoed_state) {
-            return Err(Error::Validation(ValidationError::Invalid(
-                "OAuth state does not match the flow that minted it".to_string(),
-            )));
-        }
-        exchange_code(config, code, self.pkce_verifier).await
-    }
-}
-
-fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
-    if left.len() != right.len() {
-        return false;
-    }
-    let mut diff = 0u8;
-    for (&a, &b) in left.iter().zip(right) {
-        diff |= a ^ b;
-    }
-    diff == 0
 }
 
 /// A `Check` field as a boolean (`true`/`"1"`/`1`), accepting the shapes the
@@ -157,6 +95,11 @@ fn build_config(
         } else {
             vec![redirect_uri]
         },
+        // A DocType-declared provider gets the secure default; a row whose
+        // userinfo omits `email_verified` is refused at login rather than
+        // trusted. OIDC is not implemented, so the token is never validated.
+        require_verified_email: true,
+        oidc: false,
     })
 }
 
@@ -273,68 +216,10 @@ async fn load_all(
     Ok(configs)
 }
 
-/// Build the authorization URL to navigate the browser to.
-///
-/// # Errors
-///
-/// Fails when the provider configuration is rejected by the OAuth client.
-pub fn start(config: OAuthProviderConfig) -> Result<AuthorizeState> {
-    let client = OAuthClient::new(config).map_err(|e| {
-        Error::Validation(ValidationError::Invalid(format!(
-            "OAuth provider rejected: {e}"
-        )))
-    })?;
-    let (mut url, state, verifier) = client.authorize_url()?;
-    // `ferris-auth` hands the state back out of band; the browser must carry it
-    // in the URL so the provider can echo it on the redirect.
-    url.query_pairs_mut().append_pair("state", &state);
-    Ok(AuthorizeState {
-        url: url.to_string(),
-        state,
-        pkce_verifier: verifier,
-    })
-}
-
-/// Swap the code the provider redirected back for tokens (async; hits the
-/// configured token endpoint with `client_id`/`client_secret`/`redirect_uri`
-/// and, when PKCE was used, the verifier).
-///
-/// # Errors
-///
-/// Fails when the provider configuration is rejected or the token endpoint
-/// errors (bad code, expired verifier, transport).
-pub async fn exchange_code(
-    config: OAuthProviderConfig,
-    code: String,
-    pkce_verifier: Option<String>,
-) -> Result<TokenResponse> {
-    let client = OAuthClient::new(config).map_err(|e| {
-        Error::Validation(ValidationError::Invalid(format!(
-            "OAuth provider rejected: {e}"
-        )))
-    })?;
-    client.exchange_code(code, pkce_verifier).await
-}
-
-/// Fetch the provider's user profile with `access_token` (RFC 6750 bearer).
-///
-/// # Errors
-///
-/// Fails when the provider configuration is rejected or the userinfo request
-/// errors (expired token, transport).
-pub async fn user_info(config: OAuthProviderConfig, access_token: &str) -> Result<Value> {
-    let client = OAuthClient::new(config).map_err(|e| {
-        Error::Validation(ValidationError::Invalid(format!(
-            "OAuth provider rejected: {e}"
-        )))
-    })?;
-    client.get_user_info(access_token).await
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runtime::testing::{TestServer, exclusive, test_context};
+    use crate::runtime::testing::{exclusive, test_context};
 
     fn secret() -> SecretValue {
         SecretValue::new("csecret")
@@ -379,31 +264,6 @@ mod tests {
     }
 
     #[test]
-    fn authorize_url_embeds_client_redirect_state_and_pkce() {
-        let cfg = provider_config(
-            &row(
-                "https://auth.example/authorize",
-                "https://auth.example/token",
-                true,
-            ),
-            Some(&secret()),
-        )
-        .unwrap();
-        let start = start(cfg).expect("authorize url");
-        assert!(start.url.starts_with("https://auth.example/authorize"));
-        assert!(start.url.contains("client_id=cid"));
-        assert!(start.url.contains("redirect_uri="));
-        assert!(start.url.contains("state="));
-        assert!(start.url.contains("code_challenge="), "{}", start.url);
-        assert!(
-            start.url.contains("code_challenge_method=S256"),
-            "{}",
-            start.url
-        );
-        assert!(start.pkce_verifier.is_some(), "PKCE is on by default");
-    }
-
-    #[test]
     fn a_pkce_custom_field_can_opt_a_provider_out() {
         let mut doc = row(
             "https://auth.example/authorize",
@@ -414,100 +274,7 @@ mod tests {
             fields.insert("pkce".to_string(), Value::Bool(false));
         }
         let cfg = provider_config(&doc, Some(&secret())).unwrap();
-        let start = start(cfg).expect("authorize url");
-        assert!(!start.url.contains("code_challenge="));
-        assert!(start.pkce_verifier.is_none());
-    }
-
-    #[tokio::test]
-    async fn exchange_code_posts_the_authorization_code() {
-        let server = TestServer::start(
-            200,
-            r#"{"access_token":"at-123","token_type":"Bearer","expires_in":3600}"#,
-        );
-        let cfg = provider_config(
-            &row(
-                "https://auth.example/authorize",
-                &format!("{}/token", server.url),
-                true,
-            ),
-            Some(&secret()),
-        )
-        .unwrap();
-
-        let tokens = exchange_code(cfg, "the-code".to_string(), None)
-            .await
-            .expect("token exchange");
-
-        assert_eq!(tokens.access_token, "at-123");
-        assert_eq!(tokens.token_type, "Bearer");
-
-        let requests = server.received();
-        assert_eq!(requests.len(), 1);
-        let req = &requests[0];
-        assert_eq!(req.method, "POST");
-        assert!(req.path.starts_with("/token"));
-        let body = req.body_text();
-        assert!(body.contains("grant_type=authorization_code"), "{body}");
-        assert!(body.contains("code=the-code"), "{body}");
-        assert!(body.contains("client_id=cid"), "{body}");
-        assert!(
-            body.contains("redirect_uri=http%3A%2F%2Flocalhost%2Fcb"),
-            "{body}"
-        );
-    }
-
-    #[tokio::test]
-    async fn token_endpoint_errors_surface() {
-        let server = TestServer::start(401, r#"{"error":"invalid_client"}"#);
-        let cfg = provider_config(
-            &row(
-                "https://auth.example/authorize",
-                &format!("{}/token", server.url),
-                true,
-            ),
-            Some(&secret()),
-        )
-        .unwrap();
-        assert!(exchange_code(cfg, "bad".to_string(), None).await.is_err());
-    }
-
-    #[test]
-    fn a_flow_only_accepts_the_state_it_minted() {
-        let cfg = provider_config(
-            &row(
-                "https://auth.example/authorize",
-                "https://auth.example/token",
-                true,
-            ),
-            Some(&secret()),
-        )
-        .unwrap();
-        let flow = start(cfg).expect("authorize url");
-        assert!(flow.accepts_state(&flow.state));
-        assert!(!flow.accepts_state("another-flow"));
-        assert!(!flow.accepts_state(""));
-    }
-
-    #[tokio::test]
-    async fn complete_rejects_a_mismatched_state_before_the_token_call() {
-        let cfg = provider_config(
-            &row(
-                "https://auth.example/authorize",
-                "https://127.0.0.1:1/token",
-                true,
-            ),
-            Some(&secret()),
-        )
-        .unwrap();
-        let flow = start(cfg.clone()).expect("authorize url");
-        // The token endpoint is unreachable; a state mismatch must fail before
-        // any network call, so the error is a validation one.
-        let error = flow
-            .complete(cfg, "code".to_string(), "wrong-state")
-            .await
-            .expect_err("a mismatched state must be rejected");
-        assert!(matches!(error, Error::Validation(_)), "{error:?}");
+        assert!(!cfg.pkce_enabled);
     }
 
     /// INT-01: the runtime reads enabled `Social Login Key` rows instead of a

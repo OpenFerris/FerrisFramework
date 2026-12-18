@@ -46,9 +46,9 @@ where
 
 /// The identity scoped for the current task, if any.
 ///
-/// Read it **before** the blocking WASM call: `block_in_place` runs the closure
-/// outside the task's polling context, where the task-local is not visible
-/// (the same constraint `ferris_document::current_user` documents).
+/// The request path copies it into the WIT request **before** awaiting the
+/// guest, so the plugin sees the certificate facts of the request that carried
+/// them rather than whatever task-local the call resumes under.
 pub fn current_client_identity() -> Option<ClientIdentity> {
     CURRENT_CLIENT_IDENTITY.try_with(Clone::clone).ok()
 }

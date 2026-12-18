@@ -179,7 +179,6 @@ fn render_format_applies_page_options_and_returns_a_pdf() {
             right: 8.0,
         }),
         scale: Some(0.9),
-        watermark: Some("DRAFT".to_string()),
         ..Default::default()
     };
     let pdf = test_engine()
@@ -217,7 +216,7 @@ fn html_rejects_a_content_scale_instead_of_ignoring_it() {
 }
 
 #[test]
-fn the_page_prelude_carries_paper_margins_orientation_and_watermark() {
+fn the_page_prelude_carries_paper_margins_and_orientation() {
     let resolved = ResolvedPrint::resolve(
         &test_format("x"),
         &PrintOptions {
@@ -229,7 +228,6 @@ fn the_page_prelude_carries_paper_margins_orientation_and_watermark() {
                 left: 7.0,
                 right: 8.0,
             }),
-            watermark: Some("A\"B".to_string()),
             ..Default::default()
         },
     )
@@ -239,7 +237,6 @@ fn the_page_prelude_carries_paper_margins_orientation_and_watermark() {
     assert!(prelude.contains("flipped: true"), "{prelude}");
     assert!(prelude.contains("top: 5mm"), "{prelude}");
     assert!(prelude.contains("right: 8mm"), "{prelude}");
-    assert!(prelude.contains("A\\\"B"), "{prelude}");
 }
 
 /// The generic layout the API prints when a `DocType` has no `Print Format` must

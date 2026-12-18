@@ -1,0 +1,100 @@
+/*
+ * Mobile notifications: a full-screen view.
+ *
+ * Below 48rem the anchored panel / right sheet becomes the whole viewport: a
+ * back button and the tabs at the top, the feed underneath. It slides in from
+ * the bottom edge as one surface (no rounded sheet, no grab handle). Desktop
+ * keeps the anchored panel or the right sheet.
+ */
+
+@media (width < 48rem) {
+  [data-slot="notifications-scrim"] {
+    animation: none;
+    opacity: 1;
+    transition: opacity var(--motion-base) var(--motion-ease-out);
+  }
+  [data-slot="notifications-scrim"][data-state="closed"] {
+    opacity: 0;
+  }
+  @starting-style {
+    [data-slot="notifications-scrim"] {
+      opacity: 0;
+    }
+  }
+
+  [data-slot="notifications-panel"] {
+    /* Beat the desktop keyframes and the positioning utilities. */
+    animation: none;
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    max-width: none;
+    height: 100dvh;
+    min-height: 0;
+    max-height: none;
+    border-left-width: 0;
+    border-top: 0;
+    border-radius: 0;
+    padding-top: var(--app-safe-top);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    background-color: var(--background);
+    box-shadow: none;
+    transform: translateX(0);
+    opacity: 1;
+    will-change: transform;
+    transition:
+      transform var(--motion-slow) var(--motion-ease-sheet),
+      opacity var(--motion-base) var(--motion-ease-out);
+  }
+
+  @starting-style {
+    [data-slot="notifications-panel"] {
+      opacity: 0.65;
+      transform: translateX(100%);
+    }
+  }
+
+  [data-slot="notifications-panel"][data-state="closed"] {
+    opacity: 0.65;
+    transform: translateX(100%);
+    transition-duration: var(--motion-base);
+    transition-timing-function: var(--motion-ease-gentle);
+  }
+
+  [data-slot="notifications-panel"][data-dragging="true"] {
+    transition: none;
+  }
+
+  .ferris-notification-handle {
+    display: none;
+  }
+
+  /* The full-screen view already clears the home indicator; the old
+     floating-dock padding would leave a dead band under the list. */
+  [data-slot="notifications-panel"] [role="tabpanel"] {
+    padding-bottom: 0.75rem;
+  }
+}
+
+@media (width < 48rem) and (prefers-reduced-motion: reduce) {
+  [data-slot="notifications-panel"],
+  [data-slot="notifications-scrim"] {
+    transition: none;
+  }
+  @starting-style {
+    [data-slot="notifications-panel"] {
+      opacity: 1;
+      transform: none;
+    }
+    [data-slot="notifications-scrim"] {
+      opacity: 1;
+    }
+  }
+}
+
+/* The handle only belongs to the phone sheet. */
+@media (width >= 48rem) {
+  .ferris-notification-handle {
+    display: none;
+  }
+}

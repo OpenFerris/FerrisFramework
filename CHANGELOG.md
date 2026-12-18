@@ -5,7 +5,823 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] — 2026-12-13
+
+### Cambiado
+
+- **Contrato WIT (breaking):** `ferris:framework@0.5.0`. El record `workspace`
+  gana el campo final `dashboard: option<string>` (id del dashboard nativo) y
+  el record `workspace-item` gana `filters: option<string>` (JSON serializado
+  de filtros fijos).
+
+### Añadido
+
+- **Widget de acción y KPI reactivo.** `host.action` pinta un botón que ocupa
+  todo su tile (texto e icono escalan con `cqh`) y ejecuta `navigate`, `url` o
+  `method` (`POST /api/method/{name}` con argumentos JSON). `host.stat` llena
+  el tile y escala el número con su altura mediante container queries.
+- **Dashboards builtin variados.** El seed de cada workspace elige plantilla
+  por número de enlaces DocType (KPI a ancho completo + acción; split con dos
+  stats, dos acciones y trend/tabla; o layout rico con acciones y trend/tabla
+  o tabla completa), con tamaños que caben en desktop y móvil.
+- **Dashboards builtin nativos:** el servidor registra un dashboard host por
+  cada workspace declarado sin `dashboard` explícito, con id/ruta
+  `/board/<name>` y widgets `host.stat`/`host.table` derivados de los
+  DocType links del workspace.
+
+## [0.4.5] — 2026-12-07
+
+### Cambiado
+
+- **El runtime WASM deja de presupuestar recursos.** Una app usa la CPU y la
+  memoria de la máquina: sin `StoreLimits`, sin epoch por llamada, sin cap de
+  respuesta y sin el límite de 1 MiB de `/plugins`. El proceso es la unidad de
+  fallo (`fail_fast`): un trap, un timeout o un fallo de memoria tumba el
+  servidor entero y el supervisor externo (systemd/k8s/cgroup) lo reinicia.
+- **`[wasm]` se reduce a diagnóstico.** Desaparecen los presupuestos por export,
+  sus techos, el pool configurable y los overrides por app; solo queda
+  `backtraces`. `plugins.<app>.instances` se ignora. La política de recursos se
+  reporta como `unbounded` en `ferris info`/`ferris doctor`.
+- **Los caps de las APIs del host dejan de ser cuotas.** Escaneo del docstore,
+  cache, log, streams, DNS, procesos, PKI, email, subida de ficheros y body HTTP
+  pasan a valores efectivamente ilimitados; los límites de protocolo (datagrama
+  de 65 535 B, DNS UDP 1 232 B, wasm32 4 GiB) y todo el sandbox de seguridad
+  (grants, mundos, permisos, allowlists, escaneo de artefactos) se mantienen.
+- **Prueba de extremo a extremo**: `ferris-wasm/tests/unbounded.rs` carga una
+  app de prueba que asigna 128 MiB y ejecuta 11 s de CPU (por encima de los
+  antiguos 64 MiB y 10 s) y comprueba que un import sin capability sigue
+  devolviendo `permission-denied`.
+
 ## [Unreleased]
+
+### Añadido
+
+- **Rejilla por celdas de escenario y definiciones por fixtures.** El contrato de
+  dashboards deja de usar la unidad declarada 12 × 12: `Widget`, `Dashboard` y
+  las instancias usan celdas exactas de cada escenario (escritorio 64 × 36,
+  móvil 36 × 64) y los widgets pueden declarar `mobile_size`/`mobile_min`
+  (`mobile_span`/`mobile_rows`/`mobile_min_span`/`mobile_min_rows` en el DocType
+  `Widget`). Las definiciones de `Route`, `Method`, `Folder`, `Workspace`,
+  `UI Extension`, `Widget` y `Dashboard` se declaran ahora como fixtures
+  (`fixtures/*.json`) de sus DocTypes en lugar de `declarations` de
+  `describe()`; el pipeline sella el `app` propietario y el host construye las
+  rutas, métodos, workspaces, folders, extensiones, widgets y dashboards desde
+  esas filas. El scaffold `ferris new` genera los fixtures correspondientes.
+- **Dashboard desktop/móvil independientes.** El fixture `Dashboard` separa
+  `widgets` (escritorio) y `mobile_widgets` (móvil), en celdas exactas de cada
+  escenario; `DashboardSpec`, el feed `Dashboard` y el seed del host conservan
+  ambas listas (con fallback proporcional de móvil a escritorio cuando
+  `mobile_widgets` está vacío). El Desk recibe `mobile_widgets`, lo parsea y lo
+  usa como seed móvil en los dashboards declarados.
+- **Hijos de contenedor.** En el fixture `Dashboard`, las filas `Dashboard
+  Widget` llevan `parent_widget` para declarar los hijos de un `host.container`
+  como filas planas posteriores (el padre debe aparecer antes y el host
+  reconstruye el árbol `children` en orden de declaración hasta 8 niveles; una
+  referencia huérfana o futura pasa a primer nivel con aviso).
+- **Condiciones de visibilidad base para todos los widgets.** Nueva pestaña
+  **Avanzado** en el inspector del widget con el parámetro reservado
+  `visible_when` (árbol JSON `all`/`any`/`not`) que admite hojas `doc` (campos
+  del documento actual en dashboards de documento), `method` (`POST
+  /api/method/{name}` con `args`, `field` y comparación; por defecto `true`) y
+  `query` (consultas nombradas con `{queries, visible_when}`), con los mismos
+  operadores que `host.action`. El widget oculto conserva siempre su celda y
+  tamaño (`visibility: hidden` en vista); en edición sigue visible para poder
+  configurarlo. Un fallo de método/consulta o JSON inválido hace fail-open.
+- **Columnas visibles en `host.table`.** Nuevo parámetro `columns` (array JSON
+  de nombres de campo o `{field, label}`) que declara qué columnas se pintan y
+  en qué orden; vacío conserva Nombre/Creado/Estado. La misma declaración
+  construye la proyección `fields` de `POST /api/resource/{doctype}/list`, las
+  cabeceras usan la etiqueta del DocType o el override, los números respetan el
+  locale/precisión del campo, los `Check` se pintan como ✓/— y
+  `status`/`docstatus` como badge de ciclo de vida. `columns` inválido muestra
+  un error explícito.
+- **Contenedor de widgets (`host.container`).** Widget envoltorio con un mini
+  grid interno: sus hijos son instancias normales (mismas propiedades,
+  parámetros, estilos, acciones y gestos de arrastrar/redimensionar que
+  cualquier widget) con grid propia derivada del `span`/`rows` del contenedor,
+  renombrado de ids global, normalización recursiva en servidor y cliente hasta
+  8 niveles y reflujo de hijos al redimensionar el contenedor. El contenedor
+  tiene apariencia independiente (fondo, borde, radio, padding, sombra) y se
+  añaden hijos desde la paleta con el contenedor seleccionado; los hijos se
+  guardan en `WidgetInstance.children` en cada escenario.
+- **Aislamiento visual del contenedor.** Las variables de estilo del
+  contenedor ya no se heredan a los widgets internos: cada tile reinicia su
+  propio `--ferris-tile-*` y las personalizaciones (fondo, borde, radio, padding,
+  sombra) son independientes. Editar ya no recorta el borde superior ni el
+  radio de los tiles, el contenedor muestra una rejilla punteada leve en modo
+  edición, y los botones `host.action` pueden redimensionarse por encima de su
+  mínimo de 2 × 2 celdas.
+- **Visibilidad de widgets en el editor visual.** El DocType `Widget` gana
+  `visible_in_editor` (check, por defecto `1`) y el contrato `WidgetDef` el
+  booleano homónimo: con `false` el widget no aparece en la paleta del editor
+  de dashboards, pero sigue resolviendo y renderizando desde fixtures, documentos
+  `Dashboard`/`Dashboard Widget`, seeds de app y layouts guardados. El sync del
+  seed no pisa el ajuste del administrador cuando el descriptor no declara
+  `visible_in_editor`.
+
+- **Política real de historial por DocType.** `track_changes` por fin decide:
+  ausente equivale a `true`, `false` desactiva `tab_version` y un DocType
+  `is_submittable` se audita siempre. Los campos y DocTypes virtuales quedan
+  fuera por diseño, y un `update` que solo mueve `modified`/`modified_by` no
+  añade una versión. Los DocTypes de telemetría pueden dejar de generar
+  millones de snapshots al día sin perder el estado vivo.
+- **Retención y anclaje del historial.** `[retention] version_days` purga el
+  prefijo antiguo conservando al menos una versión y dejando un ancla en
+  `tab_version_anchor` para que `verify_chain` siga verificando la parte
+  retenida. `ferris version anchor|verify` firma con Ed25519 el conjunto de
+  tips en un NDJSON externo, y el scheduler escribe un ancla al día cuando
+  `version_anchor_path`/`version_anchor_key` están configurados. `ferris
+  doctor` avisa si el log crece sin retención.
+- **Campos virtuales por página.** `data.list` solo computa los campos virtuales
+  que la proyección `fields` pide; el detalle sigue computándolos todos. Los
+  proveedores se agrupan por campo (`compute_many`) y el host WASM añade
+  `POST /virtual-fields`, que resuelve una página y varios campos en un solo
+  RPC (`virtual-field` queda como fallback para componentes antiguos). Un campo
+  derivado solo de columnas almacenadas puede registrarse con
+  `register_virtual_field_sql` y resolverse en el mismo `SELECT`. Un memo por
+  petición reutiliza los valores de proveedores `cacheable` entre la lista y el
+  detalle.
+
+- **Widgets host con filtros, agregados y tendencias configurables.** `host.stat`
+  acepta `filters` JSON, `aggregate` (`count`/`sum`/`avg`/`min`/`max`) y `field`
+  numérico además de `docstatus`; el estado se envía con las palabras del motor
+  (`draft`/`submitted`/`cancelled`) y los valores `0`/`1`/`2` antiguos se siguen
+  traduciendo. `host.table` admite `filters` para tablas como partes pendientes
+  de aprobar o nóminas pendientes. `host.trend` admite `date_field`,
+  `aggregate`, `field` y `filters`, agrupando por día en el servidor los campos
+  `Date` (horas o importe facturable por fecha de trabajo) o en el cliente los
+  `Datetime`. Los números y decimales se formatean con el locale de la cuenta
+  (separador decimal y de miles). Las etiquetas de `host.action` pueden ser
+  claves de catálogo con `title` para `{title}`; los seeds builtin y de Solmec
+  usan claves traducidas en vez de textos literales en inglés.
+
+- **`ferris dev` recarga los catálogos i18n de la app.** Editar
+  `locales/*.toml` con el servidor de desarrollo abierto actualiza las
+  traducciones de todas las rutas (incluidos `/api/i18n` y el feed de UI) sin
+  reiniciar el proceso: los clones del router comparten el conjunto de
+  catálogos y el hot reload lo sustituye. En Solmec, `make world` vuelve a
+  copiar las locales al mundo de desarrollo.
+
+- **Títulos de widget traducidos y refresco sin parpadeo.** Las etiquetas de
+  instancia guardadas en el layout pueden ser claves del catálogo (por ejemplo
+  las de los widgets de Solmec); el cliente las resuelve al pintar el título
+  con el locale de la cuenta, además del propio feed. El heartbeat de 15 s
+  mantiene el último KPI/gráfica/tabla visible mientras recarga en segundo
+  plano, sin volver a `…` ni al esqueleto de carga.
+
+- **Tipos y condiciones complejas en `host.action`.** `variant` admite todos
+  los tipos del botón (`primary`, `danger`, `secondary`, `warning`, `success`,
+  `info`, `muted`, `bordered`, `link`, …), más `disabled` estático y un
+  `conditions` JSON con `queries` sobre cualquier DocType (filtros, orden,
+  límite, campos o agregado `count`/`sum`/`avg`/`min`/`max`) y árboles
+  `disabled_when`/`hidden_when`/`variant_when` con `all`/`any`/`not` y
+  comparaciones complejas. El Dashboard gana la opción **Permitir pantalla
+  completa** (`expandable` en `DashboardStyle`, por tablero y en la base
+  global): si está desactivada no se pinta el botón de expandir; en móvil la
+  barra de ruta deja de pintarse cuando no queda ningún elemento real.
+
+### Cambiado
+
+- **El tablero es un escenario fijo 16:9 / 9:16.** Desktop 1280 × 720 (64 × 36
+  celdas de 20 px) y móvil 360 × 640 (36 × 64 de 10 px). La app declara
+  `size`/`min` en 12 × 12 y cada dashboard guarda una colocación desktop y otra
+  móvil; el editor tiene conmutador Desktop/Mobile y en un teléfono el tablero
+  es de solo lectura. El escenario se escala al ancho disponible y, si su alto
+  supera la vista, el tablero hace scroll vertical; un widget que no cabe en la
+  rejilla no se pinta. Las colocaciones de 48 columnas se ignoran y vuelven al
+  seed.
+- **Los widgets host son planos y compactos.** `host.links` y `host.table`
+  declaran 12 × 2, `host.trend` 6 × 2 y `host.stat` 3 × 1 (unidad 12 × 12);
+  solo declaran 6 px de padding, **sin fondo, borde, radio ni sombra**, y los
+  dashboards builtin declaran el tablero transparente. La tipografía interna
+  baja (cabecera 0.7 rem, stat `text-sm`, tabla 0.7 rem, enlaces `text-xs`) y
+  el seed builtin usa enlaces de 2 filas, stats de 3 columnas, tabla de 2 filas
+  y acciones de 1 fila; `host.action` declara 3 × 1 con icono y texto más
+  pequeños. El KPI tiene un mínimo de 3 × 3 celdas de la escena en desktop y
+  móvil, y muestra solo el valor (sin icono). El botón tiene un mínimo de
+  2 × 2 celdas de la escena en ambos escenarios y puede crecer más alto como
+  cualquier widget, con icono y texto más pequeños (la etiqueta se oculta en
+  contenedores estrechos). En móvil, `host.table`, `host.trend` y `host.action` ocupan las 36 columnas
+  para no recortar fechas, etiquetas ni texto de botón. El tablero ya no detiene el click: los enlaces
+  internos navegan con el router, sin recargar. El escenario móvil se ajusta a
+  ancho y alto (no se agranda 4–5× al previsualizarlo en desktop).
+- **Soltar en una celda ocupada o fuera de la rejilla devuelve el widget a su
+  origen.** El destino debe quedar dentro de la escena y libre de otros
+  widgets; si se superpone o sale del grid, no se modifica ni se reordena el
+  tablero. Un destino válido se confirma en su sitio sin mover al resto.
+- **Configuración de widgets y tablero en vivo.** Los cambios del inspector
+  (título, subtítulo, parámetros y estilo del widget; fondo y título a pantalla
+  completa del tablero) se aplican al tablero mientras se editan, sin botones
+  Aplicar/Cancelar locales; Cancelar/Guardar de la edición descartan o
+  persisten todo. Un parámetro inválido muestra su error y conserva el último
+  valor válido en el tablero. La base global ya no se edita desde el tablero:
+  se movió a **Ajustes → General → Tableros**, donde se guarda o restaura con
+  permiso de escritura sobre `Dashboard Settings`.
+- **Modo edición rediseñado.** En desktop, Editar entra en pantalla completa y
+  oculta el botón de salir: solo Cancelar y Guardar salen (y restauran el
+  chrome). Los widgets son de solo visualización (`pointer-events: none` +
+  `inert`), se arrastran directamente desde cualquier punto (sin pestaña
+  superior ni botones de movimiento) y un clic sin arrastre abre la ficha
+  lateral del widget. La ficha queda siempre acoplada y muestra la
+  configuración del tablero cuando no hay widget seleccionado; el botón de
+  configuración de la barra desaparece y Desktop/Mobile se unifican en un solo
+  toggle. Las lecturas de los widgets se cachean por heartbeat: cambiar de
+  escenario o seleccionar durante la edición no refetch. Al entrar en edición
+  la sidebar de navegación se desliza a la izquierda mientras el panel sale de
+  la derecha a la misma velocidad; al salir se invierte. Los tabs del inspector
+  hacen fade y todo respeta `prefers-reduced-motion`. El teclado sigue moviendo con flechas y
+  redimensionando con Shift+flechas.
+- **El sandbox OS del worker desaparece.** Se eliminan `sandbox.rs`, el
+  `Sandbox::Bubblewrap` del supervisor, la clave `[wasm.apps.<app>] sandbox` y
+  el check de `bwrap` en `ferris doctor`, y el perfil `sandboxed` de
+  `RuntimeConfig` (solo tests/embedders). El aislamiento queda en el sandbox
+  WASM (capabilities, mundo montado, escáner de artefactos) y, si el operador
+  lo pide, en `nice`/cgroup/liveness.
+- **Builds dev sin DWARF.** `ferris dev` y `ferris build --profile dev` pasan
+  `CARGO_PROFILE_DEV_DEBUG=0`, salvo que `[wasm] backtraces = true`. El
+  componente de SolmecBOX baja de 41,6 MB a 8,9 MB, y tanto el host como el
+  worker dejan de retener ~32 MB de debug info cada uno.
+- **SQLite deja de mapear la base de datos en el proceso.** `mmap_size` pasa a
+  0 y la caché por conexión a 4 MiB: una DB grande ya no se pagina dentro del
+  RSS al consultarla. En SolmecBOX (DB de ~122 MB) desaparecen los picos
+  periódicos de 80–160 MB del host; el servidor queda plano en ~120 MB y el
+  único pico restante es Argon2 (~64 MB) al hacer login, que se libera.
+- **El host libera también la instancia de las apps con handlers.** Una vez
+  arrancado el worker, el store descarta la copia de metadata/UI; `ui-asset`,
+  `ui-widget` y `handle-job` se sirven por RPC al worker. Solo una app con
+  DocTypes/campos virtuales conserva la instancia del host. El servidor de
+  SolmecBOX baja de ~230 MB a ~99 MB y el worker queda en ~226 MB (total ~325 MB);
+  `make dev-release` construye el servidor/appd en release para un dev de bajo
+  consumo.
+- **`ferris-appd` se elige automáticamente.** Desaparece `isolation =
+  "process"`: una app que declara handlers (rutas, métodos, widgets,
+  dashboards, website, listener TLS, hooks o DocTypes virtuales) corre en su
+  worker; una app que solo declara metadata o fixtures se proyecta desde
+  `describe()` y **se libera**, sin instancia viva ni proceso. El descriptor
+  queda cacheado para `/plugins/<app>`. Esto reduce el idle de un bench con
+  apps de metadata de ~400 MB a ~150–180 MB y elimina el suelo de dos
+  instancias para hooks (esos eventos los ejecuta el worker).
+- **`make` sustituye al script `build`.** `make build` compila el Desk SPA, el
+  binario `ferris` y `ferris-appd` (el worker de proceso) con el toolchain del
+  contenedor; `PROFILE=release` produce la variante de release. El resto de
+  entradas son `make bin`, `make appd`, `make desk`, `make wasm`, `make dev
+  [ARGS=...] [DEV_DIR=...]`, `make test`, `make check`, `make lint`,
+  `make desk-check`, `make ci`, `make doctor`, `make clean` y `make smoke`.
+  `make` rechaza ejecutarse con un UID/GID distinto del dueño del checkout y
+  `make image` construye la imagen con esos valores, para que el bind mount de
+  `target/` siga siendo escribible (root en Podman rootless se mapea a un
+  subuid, no al usuario).
+
+### Corregido
+- **El shell móvil volvía a fallar al navegar.** `documentFull` se declaraba
+  después del `createEffect` que lo lee; la referencia TDZ detenía el sistema
+  reactivo y la app solo respondía en la carga inicial (`/`). La memo ahora se
+  declara antes del efecto y la navegación entre rutas vuelve a funcionar.
+
+- **El scaffold de `ferris new` vuelve a compilar.** El `WriteOp` del ejemplo
+  declara ya el campo `ref` que el contrato WIT exige.
+- **La identidad del worker de proceso conserva id y email.** El puente
+  llamaba a `User::system_user(name, email)` cuando la firma es `(email,
+  full_name)`: generaba un id nuevo, ponía el id en `email` y rompía las reglas
+  de propietario. Un único `user_from_context` reconstruye el principal en el
+  host y en el worker.
+- **Un evento DocType propio ya no bloquea el worker.** Si la app está dentro
+  de una llamada al host (por ejemplo `data.write` con `EmitEvents`), el hook
+  de proceso omite el evento reentrante con un aviso en vez de encolarlo tras
+  la llamada y bloquear ambos lados.
+
+### Añadido
+
+- **Conectores salientes y `ferris dev` de proceso**: `streams.connect/listen/
+  send/close`, `udp_*`, `raw_*` y `dns_*` viajan por RPC al host; el transporte
+  del host entrega chunks/eventos/datagramas al worker de la app. `ferris dev`
+  arranca una app `isolation = "process"` en su worker, mantiene el store solo
+  para metadata/UI y, al cambiar el componente, recompila y sustituye el worker
+  sin reiniciar el host (los métodos/rutas nuevos siguen necesitando reinicio).
+- **Proceso por app (fase 0)**: `ferris-appd` ejecuta una app en su propio
+  proceso y el host la supervisa por un socket Unix con cola FIFO. El host
+  mantiene sus workers para HTTP/auth/BD y solo espera IPC, así que una app con
+  CPU no bloquea al host. Un trap reinicia **solo** el proceso de la app; el
+  host sobrevive. `ferris-appd/tests/process_isolation.rs` lo prueba en un
+  runtime current-thread. La app de prueba (`probe-unbounded`) añade `/ping` y
+  `/trap`.
+- **RPC del `HostApi` (fase 1)**: el worker no tiene BD ni red; cada import
+  (`docstore`, `session`, `config`, `cache`, `schema`, `naming`, `http`,
+  `scheduler`, `process`, `pki`, `streams` sin fds) viaja por un segundo socket
+  al host, que ejecuta el `RealHostApi` con el usuario del request y los
+  grants. Los métodos async del trait tienen un default `unsupported` para que
+  un host parcial no tenga que rellenar los 73. `platform.current-user` y el
+  `http` denegado se prueban a través del RPC.
+- **Prioridad y liveness (fase 2)**: el worker arranca con `nice` (el host
+  conserva su prioridad), `Worker::pause/resume` expone `SIGSTOP`/`SIGCONT`
+  entre llamadas, y `Worker::spawn_with` acepta un deadline de liveness que
+  mata y reinicia solo esa app. La prueba verifica el `nice` relativo, la
+  pausa/reanudación y el reinicio por cuelgue.
+- **Proceso por app en `ferris serve` (fase 3)**: `[wasm.apps.<app>]
+  isolation = "process"` saca la app del `PluginStore` in-process y la arranca
+  con `ferris-appd` en el boot. El servidor registra sus métodos en
+  `/api/method/<name>` y monta sus rutas declaradas con auth `none`/`session`/
+  `capability`, reutilizando las capas de sesión, CSRF e identidad. El worker
+  recibe el usuario del request y llama al `RealHostApi` del host por RPC; sus
+  DocTypes/metadatos se aplican a la base del host. Los streams de proceso
+  quedan fuera de esta fase.
+- **cgroups, sandbox y métricas (fase 2 completa)**: `Cgroup` crea el cgroup
+  v2 por app y escribe `cpu.weight`/`cpu.max`/`memory.max`/`pids.max`;
+  `Sandbox::Bubblewrap` envuelve el worker con rootfs de solo lectura,
+  `/world` rw, `/proc`/`/dev` privados y sin red; `Worker::metrics` lee
+  RSS/CPU de `/proc/<pid>`. `Sandbox::None` y `Cgroup::none` son los fallbacks
+  para hosts sin privilegios o sin `bwrap`.
+
+- **Diagnóstico y flujo de desarrollo para apps de proceso**: `ferris doctor` verifica
+  que haya `ferris-appd` resoluble (junto al binario o por `FERRIS_APPD_BIN`), avisa si
+  `sandbox = true` sin `bwrap` en PATH y si `cgroup_root` no es escribible; `ferris dev`
+  avisa y no publica in-process las apps con `isolation = "process"`.
+
+### Corregido
+
+- **Concurrencia y rendimiento de la base de datos**: el contador de naming
+  series y el de `Document Naming Rule` se incrementan de forma atómica en una
+  sola sentencia (`ON CONFLICT … RETURNING` / `LAST_INSERT_ID`); un create
+  concurrente ya no puede repetir nombre, fallar con `AlreadyExists` ni
+  bloquearse en MariaDB. SQLite deja de estar capado a una conexión (WAL +
+  `BEGIN IMMEDIATE` + `busy_timeout`), y el pool usa `max_connections` (8 por
+  defecto). Las transacciones dejan de abrir una segunda conexión para shares,
+  metadata o `fetch_from`. El fallback de listas se acota a 50 000 filas y
+  devuelve un error tipado en vez de materializar la tabla; el caso `owner +
+  shares` se empuja a SQL. `tab_series` se crea una vez por base, `table_exists`
+  se cachea y el lock DDL es por base. `dyn_meta` cachea el payload y filtra por
+  DocType en SQL. Los DocTypes de log no escriben historial; las integraciones
+  cachean “sin configuración” 30 s e invalidan al escribir configuración; el tag
+  sync no consulta si no hay tags. PostgreSQL recibe `statement_timeout`,
+  `idle_in_transaction_session_timeout` y `search_path`; MySQL/MariaDB recibe su
+  timeout de sentencia y `READ COMMITTED` (evita el error 1020 de MariaDB 11.8).
+  `[server] workers` se aplica al runtime, el claim de jobs usa `FOR UPDATE SKIP
+  LOCKED` y la autenticación por API key resuelve la clave con un `SELECT`
+  indexado. Añadido `ferris-document/tests/bench_db.rs` como benchmark
+  reproducible.
+- **Memoria del servidor**: `I18n` comparte el mapa de catálogos con `Arc`, así
+  que clonar el estado del router es O(1) (RSS de 435 MB a 48,5 MB en la API
+  mínima; de 740,8 MB a 116,2 MB con una app). El hilo de hot-reload de `ferris
+  dev` usa el stack configurado del worker (16 MiB) en vez del default de 2 MiB,
+  y el cap de arenas glibc se aplica antes de arrancar el runtime.
+
+### Añadido
+
+- **Outbox duradero de eventos `after-*` (P0.5)**: los eventos de documento que
+  un plugin observa después del commit (`created`, `after-save`, `on-update`,
+  …) se persisten en `app_event_outbox` antes de intentar entregarlos. Un cupo
+  lleno, un reinicio, una recarga en caliente o un trap ya no pierden el
+  evento: el drenador lo reclama de forma atómica, lo entrega a la app dueña y
+  registra el resultado. Un fallo se reintenta con backoff exponencial y acaba
+  en `dead` (nunca se ignora); `list_dead_events`/`retry_dead_events` permiten
+  listarlos y reprocesarlos, y `event_outbox_snapshot` publica el gauge de
+  pendientes y los contadores por app. El cupo por app es una cuota de entrega
+  (lote y en vuelo), no de admisión: una escritura confirmada nunca se rechaza
+  ni se descarta.
+- **Server Script y Script Report con Rhai**: nuevo crate `ferris-script`
+  (sandbox sin imports, `eval`, red, ficheros ni runtime; presupuesto de
+  operaciones, pila, tamaños y 2 s). `Server Script` ejecuta sus filas
+  `DocType Event` en los hooks Before/After Insert/Save/Submit/Cancel/Delete;
+  `Before Save`/`After Save` también rodean el alta, porque el motor emite
+  puntos de inserción distintos. Las filas `API` se publican como
+  `/api/method/script.<script_name>`; el catálogo se recarga al guardar/borrar
+  una fila. La sintaxis se valida al guardar el `Server Script` o el `Report`
+  (un error es `400`), y una fila inválida heredada se omite con aviso en vez
+  de tumbar el hook. `Report` con `report_type = "Script Report"` ejecuta su
+  Rhai y su `query(sql)` pasa por `ReportEngine`, conservando la sentencia
+  única de solo lectura, el tope de filas, el deadline y el permiso `Report`;
+  la definición no publica ni SQL ni script. Los campos `script` de
+  `Server Script` y `Report` declaran `Rhai`.
+- **Client Script cargado por el Desk**: `GET /api/scripts/client/{doctype}`
+  (autenticado) entrega los `name`/`script` enabled para el DocType. `FormPage`
+  los ejecuta una vez por apertura como módulo blob con `import()`, nunca con
+  `eval`/`new Function`, y expone la API mínima `ferris`: `doc`, `get_value`,
+  `set_value`, `refresh`, `refresh_field`, `set_field_property`, `call`,
+  `notify`, `log`, los eventos de ciclo de vida y los de campo/fila
+  (`on_field_change`, `on_row_add`, `on_row_remove`, `on_row_change`). El
+  reducer puro emite `FormEvent` (`FieldChanged`, `RowAdded`, `RowRemoved`,
+  `RowChanged`) sólo ante un cambio real; el envelope wasm los publica y el
+  Desk los entrega tras aplicar la vista, con una guarda de pasada que evita
+  reentradas y ping-pong. `refresh_field` repinta un campo desde el core sin
+  leer el documento y `set_field_property` cambia `label`/`read_only`/`hidden`
+  sólo en la vista (lista blanca), nunca metadata persistida. Cada escritura
+  pasa por los comandos del core del formulario; un script que falla se
+  registra y se salta sin tumbar el documento. El servidor sigue revalidando
+  cada escritura y no ejecuta el JavaScript.
+- **Workspace pages**: `/workspace/:name` abre la página guardada de un
+  `Workspace` con shortcuts, tarjetas de links, charts, number cards, quick
+  lists y bloques de HTML saneado. Cada bloque lee su propio documento; si falta
+  la configuración se declara y enlaza a donde se edita, y un chart pinta un
+  agregado real en lugar de una serie inventada. `GET /api/workspaces` lista las
+  páginas visibles (ocultas incluidas), `GET /api/workspace/{name}` lee una,
+  `PUT` guarda y regenera `content` desde las columnas, `DELETE` rechaza las
+  `standard` y `POST /api/workspace/{name}/reset` reaplica la declaración.
+  Ajustes → Workspaces gestiona la lista y enlaza al formulario genérico; el
+  rail añade la sección «More in <module>» con los workspaces hermanos. Sin dock
+  v16 ni editor visual.
+- **Portal raw con `Web Page` y `Web Form`**: ambos DocTypes guardan `html`,
+  `javascript` y `css`; una ruta publicada sirve ese HTML como documento propio,
+  con el CSS en `<head>`, el JS en `<body>` y el nonce CSP en **todos** los
+  `<script>`. No hay `Web Form Field`, constructor de campos ni render desde
+  metadata: el editor es el formulario genérico del DocType. El `POST` de la
+  ruta de un `Web Form` acepta JSON o form-urlencoded, crea **un** documento en
+  `doc_type`, rechaza columnas del motor (`owner`, `name`, `docstatus`, …) y
+  responde `{ "ok": true, "name": … }`; un invitado solo escribe si
+  `allow_guest` está activo, la fila no exige login y el destino es
+  `Lead`/`Contact`. El sitio mantiene `robots.txt`/`sitemap.xml`, y sus scripts
+  usan `/api/resource` con la sesión. El portal autenticado, los endpoints
+  `/api/website/*` y la página `/desk/portal/:form` se retiran. Faltan adjuntos,
+  formularios multi-paso y un editor visual de HTML.
+- **API de email mínima**: `POST /api/email/send`,
+  `/api/email/inbox/{name}/reply`, `/api/email/inbox/{name}/status` y
+  `/api/email/groups/{name}/send` envían, responden, archivan y escriben a un
+  grupo con CSRF, rol `System Manager`, remitente de la cuenta configurada y
+  límite por usuario. La UI es el listado/formulario genérico de los DocTypes
+  (`Inbound Email`, `Email Template`, …): no hay `ReplyDialog`, composer, inbox
+  propio ni alias `/desk/email/inbox`. Las filas de `Email Template` se cargan
+  en el motor de plantillas al arrancar. Siguen fuera los adjuntos salientes y
+  entrantes, el unsubscribe público firmado, las carpetas IMAP y un
+  composer/bandeja dedicados.
+- **System Console de solo lectura**: `GET /api/console/methods` publica los
+  handlers Rust registrados y `POST /api/console/query` ejecuta una sentencia
+  `SELECT`/`WITH` por el runner de `ferris-report`. Solo `System Manager` o
+  `Administrator`, con CSRF, 100 KiB de SQL, 10 000 filas, 15 s y 10
+  consultas/minuto. `/desk/console` ofrece editor, límite, resultados dinámicos
+  y catálogo de métodos con insertar/copiar, enlazado desde Ajustes. No evalúa
+  JavaScript ni Python y no guarda historial ni exporta.
+- **Ventana de inactividad configurable**: `[auth] session_idle_timeout_minutes`
+  (30 por defecto) es la ventana deslizante; `session_timeout_minutes` sigue
+  siendo la vida absoluta.
+- **Política de contraseñas aplicada**: `password_min_length` y
+  `password_require_uppercase/lowercase/numbers/symbols` se comprueban al crear,
+  cambiar y restablecer una contraseña.
+- **Verificación de email exigible**: `[auth] require_email_verification`
+  (`false` por defecto) rechaza el login de una cuenta sin `email_verified`; un
+  email verificado por el proveedor OAuth satisface la política.
+- **Límite de fallos por clave de API**: tras 10 secretos incorrectos en 15
+  minutos la clave se rechaza aunque llegue el secreto correcto.
+- **Recuperación y verificación**: `POST /api/auth/password-reset/request`
+  (siempre `204`, sin enumeración), `POST /api/auth/password-reset/confirm`,
+  `POST /api/auth/email/verify/request` y `POST /api/auth/email/verify/confirm`.
+- **Invitaciones**: `POST/GET/DELETE /api/auth/invitations` (solo
+  `System Manager`) y `POST /api/auth/invitations/accept` (pública).
+- **Ciclo de vida de claves de API**: `POST/GET/DELETE /api/auth/api-keys`, por
+  cuenta; el secreto se devuelve una sola vez y nunca el digest.
+- **Auditoría de fallos**: `Activity Log` registra `login_failed` además de
+  `login` y `logout`.
+- **i18n**: etiquetas de `mfa_last_step`, `oauth_subject`, `email_verified`,
+  `email_verification_key`, `email_verification_expires_at`,
+  `reset_password_expires_at` y de los campos de `User Invitation`; se elimina
+  la clave huérfana `field.User Invitation.expires_on.label`.
+- **Desk Solid completo (M7)**: páginas de app, páginas `bare` y con parámetro,
+  dashboards y widgets de código, y vista de documento declarada (`form.view`),
+  servidos desde `/api/ui-extensions` con carga de assets por app.
+- **Barra superior global**: `useTopBar` publica título, insignia, acción
+  principal y acciones de icono desde cada ruta; las vistas de colección usan
+  `useCollectionActions`. Buscador, notificaciones y cuenta siguen visibles
+  cuando una ruta posee la barra, también en móvil (solo iconos).
+- **Seguridad de cuenta en Ajustes**: sesiones activas con revocación, cambio de
+  contraseña, API keys (alta una vez y revocación) y MFA.
+- **Constructor de DocTypes**: catálogo de fieldtypes y módulos, búsqueda
+  global, campos de layout/rol y borrado seguro (`DELETE` con comprobaciones).
+- **Rendimiento de entrega**: Brotli/gzip en el router y `Cache-Control`
+  inmutable para los assets con hash; `index.html` sigue `no-cache`.
+- **Print Center mínimo**: el formulario elige Print Format guardado o el
+  builtin, salida PDF/HTML, previsualiza contra `POST /api/print/preview/{doctype}`
+  y descarga/imprime el render real de `POST /api/print/{doctype}/{name}`. La
+  geometría (papel, márgenes, orientación y escala) se edita en el `Print
+  Format` genérico; el diálogo no la duplica.
+- **Sidebar personalizable**: cada usuario reordena, oculta y restaura las
+  entradas de su workspace desde el menú de workspaces. La preferencia vive en
+  `User.sidebar_preferences` y viaja por `GET/PUT /api/auth/preferences`;
+  `ferris.sidebar.preferences` es solo la cache local del primer paint y la
+  definición compartida del workspace no se modifica.
+- **Report Builder (List Report)**: panel de informes guardados en la ruta de
+  informe con columnas, filtros, orden y límite; la definición versionada vive
+  en `Report.query`, se ejecuta por el endpoint de lista y exporta CSV.
+  Script Report se ejecuta por su propio camino Rhai; Custom Report se lista y
+  se declara no ejecutable.
+- **Query Report en el Desk**: `GET /api/report` y `GET /api/report/{name}`
+  publican la definición de un `Report` sin su SQL, incluidos los filtros
+  `:placeholder` que declara; el panel pinta un control por filtro (tipo y
+  opciones tomados del DocType) y ejecuta por `POST /api/report/{name}/run`,
+  con export CSV por `/api/report/{name}/export`. El motor de `ferris-report`
+  sigue siendo el único que valida (solo lectura, permisos, tope de filas y
+  deadline). Script Report tiene su propio runner Rhai; Custom Report sigue
+  declarado como no ejecutable.
+- **Importación con mapping visual**: cada columna del CSV se asigna a un campo
+  del DocType (o se ignora), con mapping inicial por fieldname/etiqueta y vista
+  previa del resultado antes de importar.
+- **Matriz de paridad**: la página de paridad de FerrisDocs declara lo
+  implementado, lo parcial y el gap restante frente a Frappe, enlaza las
+  decisiones de arquitectura y está enlazada desde el README.
+- **Preferencias completas en User**: tema, sidebar, layout móvil, vistas
+  guardadas, estado del árbol e historial/búsquedas del palette son campos de
+  `User` (`theme`, `sidebar_preferences`, `mobile_preferences`,
+  `view_preferences`, `tree_preferences`, `search_preferences`) y se leen y
+  escriben por `GET/PUT /api/auth/preferences`; el formulario de User las
+  muestra en su pestaña Preferences. La UI sigue leyendo `localStorage` para el
+  primer paint, pero el servidor es la fuente de verdad y limpia las claves que
+  la cuenta ya no tiene.
+- **User Permissions como DocType**: Ajustes → Permisos ya no mantiene un editor
+  paralelo; enlaza a la lista y al formulario del DocType `User Permission`, que
+  usa la validación, los hooks y el refresco de reglas del motor. La API admin
+  `GET/POST/DELETE /api/authz/user-permissions` sigue disponible para
+  administración programática, con catálogo de usuarios/DocTypes, estados de
+  carga/vacío/error y refresco inmediato del snapshot.
+- **Un solo editor de Tags**: el campo `tags` deja de pintarse en el cuerpo del
+  formulario; el panel del sidebar sigue siendo el único control, con el mismo
+  valor y permisos.
+- **Historial y versiones fusionados**: la sección History tiene pestañas
+  Versions/Activity; cada versión se expande en el sitio y muestra actor, fecha,
+  tipo y diff por campo, y restaurar aplica el snapshot mediante el motor,
+  registra una versión nueva y avisa de que el formulario debe recargarse.
+- **Telemetría fuera del historial**: `last_login`, `login_count` y cualquier
+  campo `read_only`/virtual ya no cuentan como edición ni se restauran desde un
+  snapshot; `record_login` escribe el contador con un `UPDATE` atómico, sin
+  crear una versión por inicio de sesión. Las versiones antiguas sin cambios
+  visibles se ocultan en el panel.
+- **Entrada única en `/desk`**: `/` ya no renderiza un dashboard; redirige a
+  `/desk` con `replace`, así que la barra de direcciones y el historial no
+  conservan una portada intermedia.
+- **Identidad Ferris Foundry**: paleta de porcelana, tinta y cobre; rail oscuro,
+  top bar translúcido, retícula técnica, tarjetas con sombra de papel y barra
+  móvil flotante. Los temas built-in se pintan con los tokens CSS y la paridad
+  pasa a comprobar nombres, no valores (ADR 0010).
+- **Formularios y listas reestructurados**: el formulario agrupa cada sección en
+  una tarjeta, las tabs quedan pegadas al scroll y el sidebar es una tarjeta
+  propia; la lista usa una barra de búsqueda/acciones separada de los filtros
+  rápidos, y la tabla vive en su superficie. La cabecera móvil del formulario
+  deja una sola línea de título para que Save y el menú respiren.
+- **Movimiento de respuesta**: barra activa del sidebar, píldora de la barra
+  móvil y hover de filas/tarjetas animan la acción, con `prefers-reduced-motion`
+  respetado.
+- **Pasada de UI/UX en todo el Desk**: `PageHeader`, `Notice` y `PageLoading`
+  unifican títulos, banners y primeras lecturas; las pantallas de calendario,
+  Kanban, árbol, Gantt, informes, dashboards, escritorio y ajustes comparten
+  jerarquía y estados vacíos con un siguiente paso. Los controles móviles y los
+  cierres de diálogos/sheets tienen objetivos de 40 px, y las tablas, agendas y
+  barras de acciones ya no desbordan en pantallas pequeñas.
+
+### Cambiado
+
+- **DocTypes de framework coherentes (P1.15)**: el DocType de release pasa a
+  `App Version`; `tab_version` sigue siendo el historial del documento. Se
+  retiran `Role Profile`, `Module Profile`, `User.role_profile` y
+  `Notification Log` (nadie los leía). `Has Role` queda como child table de
+  `Workspace.roles` y `visible_to` la aplica. `User` declara
+  `first_name`/`last_name`/`phone`/`company`; `Report` declara
+  `module`/`is_standard`/`disabled` y su runner rechaza las deshabilitadas;
+  `Print Format` declara `disabled`. La lista de reservados cubre todos los
+  DocTypes de framework y el builder de DocTypes usa la misma comprobación.
+- **WIT 0.4.0 — exports de app asíncronos (desarrollo)**: el contrato de
+  desarrollo permanece en `ferris:framework@0.4.0` y las nueve funciones del
+  mundo `ferris-app` (`describe`, `handle-request`, `doctype-event`,
+  `handle-stream`, `handle-stream-event`, `handle-datagram`, `handle-job`,
+  `ui-asset` y `ui-widget`) pasan a `async func`. El host conduce cada llamada
+  como tarea concurrente del invitado (`Store::run_concurrent`), que es lo que
+  permite suspenderse en E/S de WASI p3 sin bloquear el worker; las interfaces
+  importadas siguen siendo síncronas y el invitado las llama igual que antes.
+  Un invitado implementa las nueve como `async fn`; `wit_bindgen::generate!` no
+  lleva `async: true` y el tipo de lift lo decide el WIT. Es un cambio de
+  contrato pendiente de versión: pre-1.0, dos `0.x` distintos no enlazan. Los
+  invitados y el scaffold siguen compilando para `wasm32-wasip2` en este
+  cambio; el target `wasm32-wasip3` llega en una fase posterior. El workspace y
+  FerrisCore siguen en 0.4.0 durante el desarrollo; la versión compartida se
+  fija en la release (una sola versión compartida).
+- **Documentación en FerrisDocs**: la matriz de paridad, las ADR y el backlog de
+  refactor salen del repositorio y viven en el sitio público, con una página de
+  decisiones que resume las catorce ADR. El README, `VERSIONING.md` y el README
+  del Desk apuntan a las páginas publicadas. `docs/` queda eliminado.
+- **Refactor del Desk cerrado**: los 19 archivos TypeScript/TSX que superaban
+  600 líneas se parten en módulos cohesivos con fachadas compatibles; solo los
+  dos catálogos CSS (`app.css`, `components.css`) siguen por encima del umbral.
+- **Rust 1.100.0**: `rust-toolchain.toml`, la imagen de desarrollo (`rust:1.100.0`),
+  CI, `rust-version` del workspace y el scaffold de `ferris new` suben del
+  1.98.1 al 1.100.0. Los targets wasm y el resto del toolchain no cambian.
+- **Frontend sobre Bun**: `ferris-desk-web` usa Bun 1.4.5 con `bun.lock`;
+  desaparece `package-lock.json`. La imagen de desarrollo, CI, `sh ./build` y
+  `ferris dev` instalan con `bun install --frozen-lockfile` y compilan con
+  `bun run build`; las auditorías y el E2E se ejecutan con `bun`. Bun es el
+  único runtime JavaScript de la imagen.
+- **Desk Leptos eliminado**: se retira el crate `ferris-web`, su catálogo
+  `style/`, sus scripts y el job de paridad visual. El workspace queda en 16
+  crates y 6 miembros por defecto; la guarda de prefijos del servidor lee ahora
+  la tabla de rutas Solid (`ferris-desk-web/src/App.tsx`). Se eliminan las
+  dependencias de workspace que solo usaba el Desk Leptos (`leptos`,
+  `leptos_config`, `any_spawner`, `validator`, `sqlx`, `axum-macros`,
+  `data-encoding`, `metrics`/OpenTelemetry) y `tower` pasa a ser opcional
+  (`web`). Los builds de `api`, `full` y `check-cli` quedan sin warnings
+  propios; solo permanece el aviso de `async fn` en el trait de Core.
+- **`ferris-print` mínimo**: el crate queda en el motor (Jinja/Typst →
+  PDF/SVG/PNG/HTML) y tres endpoints: `GET /api/print/formats/{doctype}`,
+  `POST /api/print/preview/{doctype}` y `POST /api/print/{doctype}/{name}`. Se
+  retiran el DocType `Letterhead` y su enlace en el workspace Printing, los
+  campos `letterhead`/`watermark` de `Print Format` y `Print Settings`, los
+  endpoints `/api/print/letterheads` y `/api/print/presets`, los
+  `PRESETS`/`TemplatePreset`, el render de cabecera, pie, logo y marca de agua,
+  y el constructor visual del Desk (`PrintFormatBuilder*`) con sus selectores.
+  `Print Format` conserva engine, plantilla, parámetros, datos de ejemplo,
+  papel, márgenes, orientación y escala; se edita con el formulario genérico.
+  `Print Settings` solo papel, orientación y escala. Sin migración destructiva:
+  las columnas existentes dejan de leerse.
+- **Cookie de sesión**: `__Host-ferris_session` con `Secure` cuando hay TLS
+  configurado **o** `[server] external_url` es `https://`; en caso contrario,
+  `ferris_session` sin `Secure` (solo desarrollo). El borrado usa el mismo
+  nombre, `Path`, `Secure` y `Domain`.
+- **MFA con re-autenticación**: `POST /api/auth/mfa/enable|activate|disable`
+  exigen la contraseña de la cuenta; `activate` y `disable` exigen además un
+  código TOTP o, en `disable`, un código de respaldo.
+- **OAuth2 + userinfo, no OIDC**: un `id_token` no se valida, un proveedor con
+  `oidc = true` se rechaza al arrancar y `require_verified_email` vale `true`
+  por defecto.
+- **Claves de API**: secreto guardado como digest `sha256:<64 hex>`; las filas
+  heredadas `$argon2...` se actualizan en el primer uso correcto; claves
+  caducadas o revocadas se rechazan. Las cuotas por clave quedan en la pasarela.
+- **Varias réplicas**: el bloqueo de login y el paso TOTP se persisten en la
+  fila del usuario, el `state` de OAuth en `tab_oauth_state` y la instantánea de
+  `User Permission` se refresca cada 30 s por instancia.
+- **Sin slots de extensión**: no se portan `shell.*`, `form.toolbar.*`,
+  `list.*` ni sus anclas; el JS de la app modifica el DOM con el contrato
+  estable de ADR 0007. Se conservan páginas, dashboards/widgets y `form.view`.
+- **Tabla virtualizada**: cabecera y filas comparten una plantilla de columnas
+  medida (etiqueta + valor más ancho). La primera columna se limita en móvil
+  para que el título siga visible; el UUID completo queda en el `title`.
+- **Formularios estilo Frappe**: tabs compactas alineadas a la izquierda con
+  subrayado activo y línea completa, secciones largas en dos columnas desde
+  `md`, checks en línea con su etiqueta y densidad vertical más ajustada.
+- **Form Tours**: los tours guardados en `Form Tour` se ofrecen en el menú del
+  formulario y se pintan con foco sobre el campo, tarjeta de paso, teclado
+  (flechas/Escape), salto y guardado al finalizar (`save_on_completion`).
+- **Importación de datos**: el botón Importar de la lista lee CSV/JSON, permite
+  asignar cada columna a un campo, muestra una vista previa y llama a
+  `POST /api/data/import/{doctype}`; el informe por fila se pinta en el diálogo.
+- **Edición masiva**: la selección de la lista ofrece "Bulk edit" para aplicar
+  un campo a todos los documentos seleccionados mediante
+  `POST /api/data/bulk-update/{doctype}`, con el resultado por fila.
+- **Links**: el campo muestra el nombre humano del documento seleccionado, no
+  el UUID; la lupa y el botón de limpiar son visibles, el placeholder nombra el
+  DocType destino y `User.roles` usa un selector múltiple con chips en lugar del
+  JSON crudo.
+- **Historial del formulario**: los actores se resuelven en una sola consulta
+  batch, los ids históricos sin cuenta muestran «Unknown user» y los comentarios
+  cargan con una línea de estado en vez de un bloque gris.
+
+### Corregido
+
+- **Aprobación de capacidades en el host WASM**: `http-unrestricted` y
+  `tls-client.verify = false` exigen ahora el manifiesto **y** la aprobación del
+  operador; los listeners `%stream` (`streams-listen`/`tls-server`) consultan la
+  aprobación efectiva. `platform.grants` devuelve el conjunto efectivo y
+  `platform.features` reporta `udp`/`raw-sockets`/`dns-server`/`process` cuando
+  el host puede servirlos. `ferris dev` aprueba las capacidades y hosts
+  declarados, y conserva esa aprobación tras una recuperación por trap.
+- **Boundary de respuesta WASM acotado**: el drenaje de `types.response.body`
+  tiene un tope de 8 MiB y un deadline de 30 s; un body mayor o un stream que no
+  completa falla con error tipado, nunca con un `200` truncado, y la instancia
+  se reemplaza como tras un trap. El estado de `streams.set-state` está limitado
+  a 1 MiB.
+- **Registro de DocTypes en SQLite**: la tabla de naming series se prepara antes
+  de abrir el drenador de eventos y éste espera a que termine el registro, así
+  que un pool SQLite de una conexión ya no falla con `pool exhausted` al cargar
+  un Virtual DocType.
+- **Descriptor profundo**: el árbol de `workspace.items` se construye de forma
+  iterativa con profundidad acotada; una cadena de miles de niveles ya no puede
+  desbordar la pila del host.
+- **Taxonomía de errores WASM**: `unsupported`/`unimplemented` vuelven a ser
+  `501` en las rutas directas (el camino `/api/method/*` conserva el mensaje y
+  degrada a `500` mientras Core no tenga variante 501). Se elimina la variante
+  muerta `CompileCache`.
+- **Carreras de admisión y backend**: cada pool limita sus propias llamadas
+  (solo con más de una instancia, para no ocultar el lock wait de una sola);
+  Redis, la cola de jobs, el DDL de configuración, el cliente HTTP y el cron se
+  abren una vez por store, no una por instancia ni por recuperación. El SHA-256
+  y el escaneo de shared memory se calculan una vez por carga.
+- **Loop de desarrollo**: el watcher recarga `doctypes/`, `fixtures/`,
+  `locales/`, `hooks.json`, `plugin.toml` y el resto de metadata; `RUST_LOG` y
+  `[wasm] backtraces` son configurables; los errores de rutas custom devuelven
+  un cuerpo JSON; `ferris dev` ejecuta worker y scheduler, admite `--no-desk` y
+  avisa de que una ruta nueva necesita reinicio. `ferris doctor` compara el
+  target WASM real de la app.
+- **CI de componentes WASM**: el job `Test` instala `wasm32-wasip2/wasip3`,
+  compila los ocho probes y falla si un fixture requerido no aparece, en vez de
+  dar verde con los tests E2E saltados.
+- **Memoria de arranque del servidor**: `Router::layer` clona su estado por
+  cada ruta; el logger de peticiones y el guard de páginas públicas recibían
+  `AppState` por valor y multiplicaban el registro de métodos, i18n y OpenAPI
+  por el número de rutas. Ahora comparten `Arc<AppState>`: un servidor
+  `api+web+realtime` idle baja de ~1,15 GB a ~0,52 GB de RSS.
+- **Sesión anónima**: `principal_from_extensions` ya no hace `flush()` de una
+  sesión sin id, que hacía que `tower-sessions` avisara en cada petición sin
+  cookie.
+- **Contrato del artefacto wasm**: antes de inicializar, cada feature comprueba
+  que su artefacto exporta `form_*`/`list_*`; un build viejo o cruzado falla con
+  un mensaje que pide `sh scripts/build-wasm.sh` en vez de un error opaco en el
+  primer dispatch.
+- **Handles wasm por generación**: un formulario o una lista libera su handle
+  exactamente una vez y una carga obsoleta ya no cierra el estado de la
+  generación nueva al cambiar de ruta.
+- **401 transitorio**: la sesión revalida con `probeSession()` antes de abrir el
+  diálogo de relogin; un 401 de un keep-alive o un proxy no expulsa al usuario,
+  y un cambio de identidad invalida la navegación cacheada.
+- **Etiquetas accesibles i18n**: breadcrumb, combobox, command palette y spinner
+  usan claves en/es, y la cabecera de la lista muestra «Cargando…» en lugar de
+  «0 of 0» mientras carga.
+- **Lecturas de arranque**: la política de idioma y la navegación se comparten
+  por pestaña (una petición, no una por consumidor); un fallo no se cachea.
+- **Columnas desalineadas en móvil**: cada fila y la cabecera resolvían
+  `max-content` por separado; ahora reciben los mismos `minmax(<px>, 1fr)`.
+- **Acciones de ruta desaparecían**: notificaciones y cuenta se mantienen en la
+  barra aunque una vista de formulario/colección publique las suyas.
+- **Barra superior en móvil**: etiquetas largas pasan a icon-only y las
+  acciones no desbordan la cabecera.
+- **DocTypes personalizados al arrancar**: el registro carga todas las filas,
+  no solo la primera página; regresión cubierta en `ferris-document`.
+- **Informe, Kanban, árbol, Gantt, calendario y dashboard**: corregidos el
+  apilado de la tabla de informe, la búsqueda de Kanban, el reintento del
+  catálogo, el revertir de permisos y los guards de colaboración al crear.
+- **Bloqueos `database is locked`**: en SQLite las transacciones de escritura
+  abren con `BEGIN IMMEDIATE` (evita `SQLITE_BUSY_SNAPSHOT`) y las escrituras de
+  esquema se serializan; el E2E deja de ver 500 intermitentes.
+- **`docstatus` en widgets y vistas custom**: el widget de tabla y
+  `data-docstatus` leen la palabra (`draft`/`submitted`/`cancelled`) en vez de
+  convertirla con `Number()`/`as_i64`.
+- **Portada sin dashboards**: estado vacío de producto con «Open the Desk» en
+  lugar de la explicación de `describe()`; el CTA lleva al escritorio.
+- **Fechas y tarjetas**: el informe muestra la fecha local legible, la tarjeta
+  Kanban etiqueta la fecha de creación con icono y edad relativa, y el Gantt
+  marca los cambios de mes en el eje.
+- **Calendario y accesibilidad**: días con nombre completo traducido, etiqueta
+  «crear el {date}», error y reintento al cargar la lista de DocTypes, y sin
+  doble estado vacío.
+- **Búsqueda global**: `listbox`/`option` con `aria-activedescendant`, Escape
+  cierra, limpia y devuelve el foco; el subtítulo de recientes usa la etiqueta
+  del DocType.
+- **Permisos, Gantt y ajustes i18n**: catálogo de derechos DocPerm, zoom del
+  Gantt y pestaña DocTypes ya existen en en/es (antes caían al inglés).
+- **Controles**: campos de solo lectura con fondo atenuado, «Copiar JSON»
+  deshabilitado en documentos nuevos, Tags oculto si el DocType no lo declara,
+  motivo en Print/Filters deshabilitados y elementos de sidebar sin ruta ya no
+  navegan a `#`.
+- **Barra móvil**: los accesos globales (búsqueda, notificaciones, cuenta) viven
+  en la barra inferior/menú lateral; la barra superior deja sitio a las acciones
+  de ruta y ya no recorta iconos.
+
+### Seguridad
+
+- **Secreto TOTP cifrado**: `User.mfa_secret` es un campo `Secret` (AES-256-GCM);
+  sin clave `[secrets]`, habilitar o rotar MFA falla cerrado.
+- **Anti-replay compartido**: `User.mfa_last_step` se actualiza de forma
+  condicional y atómica, así que un TOTP no se repite ni contra otra réplica.
+- **Enlace de identidad OAuth**: el `sub` del proveedor se vincula a
+  `User.oauth_subject`; un email sin `email_verified: true` o un `sub` distinto
+  se rechazan.
+- **Sin enumeración**: la petición de restablecimiento responde igual para una
+  cuenta existente, una deshabilitada o una dirección desconocida.
+- La cookie de sesión ya no viaja sin `Secure` detrás de un proxy HTTPS.
+
+## [0.4.0] - 2026-11-23
+
+**Minor bump** (`0.3.0 → 0.4.0`): `Cargo.toml`, `ferris-wasm/wit/ferris.wit` y la
+copia de cada app se mueven juntos, y `FerrisDocs/project.json` publica el mismo
+número. La adición al contrato (`descriptor.locales`) es compatible; en `0.x` un
+cambio de contrato es minor. La política vive en [`VERSIONING.md`](VERSIONING.md).
+
+### Añadido
+
+- **Layout `apps/` + `sites/`**: `ferris new` escribe el bench (una app bajo
+  `apps/<app>/`, un `config/ferris.toml` en la raíz, `sites/` vacío) y
+  `--standalone` conserva el layout de una sola app.
+- **App por sitio con versión fijada**: `site install-app` copia el componente en
+  vez de enlazarlo, `app_versions` registra la versión instalada y los enlaces
+  heredados se materializan al arrancar o migrar.
+- **Multi-sitio real**: `ferris serve --all-sites` publica todos los sitios en un
+  puerto y enruta por `Host`, un proceso por sitio, `421` para un host
+  desconocido y WebSocket por *splice*.
+- **Desk traducido de punta a punta** (`en`/`es`, 1.031 claves de interfaz):
+  catálogos embebidos, `DeskI18n` en `ferris-web-shared`, handles `Copy` en la
+  librería de UI y cobertura verificada por test.
+- **Selector de idioma por cuenta**: `User.language`, `PUT /api/auth/language`
+  tras el gate CSRF y precedencia «preferencia del usuario → `Accept-Language` →
+  idioma del sitio».
+- **i18n de metadatos**: DocTypes, campos, workspaces, carpetas, grupos y temas
+  se resuelven en el servidor al proyectar `/api/doctype/meta`, `/api/modules`,
+  `/api/desk-layout`, `/api/ui-extensions` y `/api/themes`, con la convención
+  `doctype.<X>.label`, `field.<X>.<campo>.label`, `workspace.<X>.label`, etc.
+  Los identificadores (nombre de DocType, `fieldname`, rutas, permisos) no se
+  traducen nunca.
+- **Catálogos de app**: una app declara `descriptor.locales` en WIT y envía
+  `locales/<tag>.toml` junto a `plugin.toml`. `ferris app install` valida tags,
+  claves, TOML y tamaño; `site install-app` los copia al sitio; el arranque los
+  fusiona sobre los catálogos embebidos y `GET /api/i18n` anuncia los idiomas.
+  `ferris doctor` informa de catálogos inválidos sin impedir el arranque.
+
+### Cambiado
+
+- La documentación de `configuracion/i18n` cubre la política, los metadatos y el
+  formato de los catálogos de app; las páginas de CLI, sitios y apps reflejan el
+  layout nuevo.
+
 
 ## [0.3.0] - 2026-11-22
 
@@ -285,12 +1101,12 @@ is in [`VERSIONING.md`](VERSIONING.md).
   compatibilidad (patch sin WIT, minor retrocompatible, major rompe). Un test de
   `ferris-wasm` falla si las dos copias del contrato o la versión de Cargo
   divergen. La política vive en `VERSIONING.md` y en
-  `docs-site/src/content/docs/referencia/versionado.md`.
+  [`FerrisDocs — Versionado`](https://openferris.github.io/FerrisDocs/referencia/versionado/).
 - **Documentación versionada**: `starlight-versions` publica la copia actual en
   `/` y archiva cada versión en `/<slug>/` con un selector en la cabecera. La
   versión se lee de `Cargo.toml` y se inyecta en el sitio; no hay una cifra
   duplicada en las páginas.
-- **Wiki completa en `docs-site/`**: sitio Astro 7 + Starlight (Vite) en español
+- **Wiki completa en FerrisDocs**: sitio Astro 7 + Starlight (Vite) en español
   con la arquitectura de las 21 crates, DocTypes/campos/naming/docstatus,
   virtual fields y virtual DocTypes, controladores, permisos, Actions/Links,
   Customize, workflows, CLI completa, `config/ferris.toml`, API HTTP, Desk y
